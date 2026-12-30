@@ -98,7 +98,7 @@ const idOf = (name: string) =>
 
 const OFFLINE: BotCopyOutcome = {
   kind: "not-sent",
-  message: "Not connected to the engine.",
+  message: "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
   why: "offline",
 };
 

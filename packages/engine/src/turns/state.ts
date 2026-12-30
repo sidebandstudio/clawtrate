@@ -489,6 +489,7 @@ type TurnView = Pick<
   | "givingAtStop"
   | "privateAtStop"
   | "attempt"
+  | "finishedOn"
   | "firstAttempt"
   | "recoveriesSince"
   | "turnStart"
@@ -713,7 +714,8 @@ export function turnView(db: DatabaseSync): TurnView {
       const failed = db
         .prepare(
           `SELECT turns.id, turns.ended_at, turns.subscription_id FROM tasks
-             JOIN turns ON turns.task_id = tasks.id AND turns.status = 'failed'
+             JOIN turns ON turns.task_id = tasks.id AND (turns.status = 'failed'
+               OR (turns.status = 'stopped' AND turns.stop_reason = 'limit'))
            WHERE tasks.bot_id = ? ORDER BY turns.ended_at DESC, turns.rowid DESC LIMIT 1`,
         )
         .get(botId);
@@ -854,6 +856,17 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId);
       return row === undefined ? undefined : toAttempt(row);
     },
+    finishedOn: (taskId, model) =>
+      db
+        .prepare(
+          `SELECT DISTINCT ran.subscription_id FROM turns
+             JOIN turn_attempts AS ran ON ran.turn_id = turns.id
+           WHERE turns.task_id = ? AND turns.status = 'finished' AND ran.model = ?
+             AND ran.generation = (SELECT MAX(generation) FROM turn_attempts WHERE turn_id = turns.id)
+             AND ran.subscription_id IS NOT NULL`,
+        )
+        .all(taskId, model)
+        .map((row) => String(row.subscription_id)),
     firstAttempt(turnId) {
       const row = db
         .prepare(
@@ -1647,6 +1660,22 @@ const projectors: Record<string, Projector> = {
       `UPDATE turn_attempts SET phase = 'ended', started_at = NULL, updated_at = ?
        WHERE turn_id = ? AND generation = (SELECT MAX(generation) FROM turn_attempts WHERE turn_id = ?)`,
     ).run(event.occurredAt, turnId, turnId);
+  },
+  /**
+   * The task no longer has `model` of its own, which its bot's program doesn't offer: what waits in
+   * it for its bot as it is now, and for that model, is sent for the bot's model and effort instead.
+   */
+  "turn.model.left"(db, event) {
+    const taskId = event.taskId!;
+    const now = sendsFor(db, taskId);
+    if (!now) return;
+    const waiting = db.prepare("SELECT id FROM turns WHERE task_id = ? AND status = 'queued'");
+    for (const { id } of waiting.all(taskId)) {
+      const sent = sentFor(db, String(id));
+      if (!sent || sent.model !== event.payload.model || sent.agent !== now.agent) continue;
+      if (sent.subscription !== now.subscription || sent.worksOn !== now.worksOn) continue;
+      keepSentFor(db, String(id), { ...sent, model: now.model, effort: now.effort });
+    }
   },
   /** A waiting turn that can't run on what it was sent for: it waits for the person's answer. */
   "turn.held"(db, event) {

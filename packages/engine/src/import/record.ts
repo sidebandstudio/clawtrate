@@ -32,6 +32,7 @@ import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
   CHAT_CHANGED,
   CHAT_WRITTEN_IN,
+  NO_SUCH_TASK,
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
@@ -921,12 +922,12 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     const row = typeof importId === "string" ? state.importRow(importId) : undefined;
     if (row === undefined) return { refused: "No such import." };
     if (row.status === "running") return { refused: "That import is still running." };
-    if (typeof taskId !== "string") return { refused: "That task does not exist." };
+    if (typeof taskId !== "string") return { refused: NO_SUCH_TASK };
     const bot = row.bots.find((each) => Object.hasOwn(each.added ?? {}, taskId));
     const was = bot?.added?.[taskId];
     if (was === undefined) return { refused: "That import added no such task." };
     const task = state.task(taskId);
-    if (task === undefined) return { refused: "That task does not exist." };
+    if (task === undefined) return { refused: NO_SUCH_TASK };
     if (task.botId !== bot?.botId) return { refused: "That import added no such task." };
     if (state.botTurnRunning(task.botId)) return { refused: WORKING };
     if (state.writtenSince(task.id, was.ordinal)) return { refused: CHAT_WRITTEN_IN };

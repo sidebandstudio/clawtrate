@@ -1670,6 +1670,91 @@ test.describe("steering, queueing and holding", () => {
     await expect(announcer(page)).toHaveText("Sends when it's done");
   });
 
+  for (const by of ["mouse", "keyboard"] as const)
+    test(`#7273: the run ends as the Send menu is open: the row pressed by ${by} sends nothing, and the words stay in the box`, async ({
+      page,
+    }) => {
+      await open(page, "run-working", "&gateway=on");
+      await field(page).fill("Then send me a");
+      await page.getByRole("button", { name: "How to send: Now" }).click();
+      const menu = page.getByRole("menu", { name: "How to send" });
+      const rows = menu.locator(".menu-item");
+      const names = ["Tell it now↵", "Send when it's done⌥↵", "Start as new task⇧⌘↵"];
+      await expect(rows).toHaveText(names);
+      await page.keyboard.press("ArrowDown");
+      const place = (await rows.nth(1).boundingBox())!;
+      await setRun(page, { state: "completed", textComplete: true, endedAt: Date.now() });
+      // Every row is where it was: the ones for the run are over, the new task is not.
+      await expect(rows.nth(1)).toHaveAttribute("aria-disabled", "true");
+      await expect(rows).toHaveText(names);
+      await expect(rows.nth(0)).toHaveAttribute("aria-disabled", "true");
+      await expect(rows.nth(2)).not.toHaveAttribute("aria-disabled");
+      await expect(rows.nth(1)).toBeFocused();
+      if (by === "mouse") {
+        await page.mouse.click(place.x + place.width / 2, place.y + place.height / 2);
+      } else await page.keyboard.press("Enter");
+      await expect(menu).toHaveCount(0);
+      await expect(field(page)).toBeFocused();
+      await expect(field(page)).toHaveValue("Then send me a");
+      await expect(page.getByTestId("outgoing").filter({ hasText: "Then send me a" })).toHaveCount(
+        0,
+      );
+    });
+
+  test("#7273: with focus back in the box, Escape still closes the Send menu once the run has ended", async ({
+    page,
+  }) => {
+    await open(page, "run-working", "&gateway=on");
+    await field(page).fill("Then send me a");
+    await page.getByRole("button", { name: "How to send: Now" }).click();
+    const menu = page.getByRole("menu", { name: "How to send" });
+    await page.keyboard.press("ControlOrMeta+i");
+    await expect(menu.locator(":focus")).toHaveCount(1);
+    // A focused menu keeps window shortcuts (#7463). Move focus without a pointer press.
+    await field(page).focus();
+    await expect(field(page)).toBeFocused();
+    await setRun(page, { state: "completed", textComplete: true, endedAt: Date.now() });
+    await expect(menu.locator(".menu-item").first()).toHaveAttribute("aria-disabled", "true");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(field(page)).toBeFocused();
+    await expect(field(page)).toHaveValue("Then send me a");
+  });
+
+  test("#7273: Escape returns to How to send when another run takes over with the menu open", async ({
+    page,
+  }) => {
+    await open(page, "run-working", "&gateway=on");
+    await field(page).fill("Then send me a");
+    const word = page.getByRole("button", { name: "How to send: Now" });
+    await word.press("Enter");
+    const menu = page.getByRole("menu", { name: "How to send" });
+    const now = menu.getByRole("menuitemradio", { name: "Tell it now" });
+    await expect(now).toBeFocused();
+    // The next snapshot has a different run, with the same button and different choices.
+    await setRun(page, { id: "run-next" });
+    await expect(now).toHaveAttribute("aria-disabled", "true");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(word).toBeFocused();
+    await expect(field(page)).toHaveValue("Then send me a");
+  });
+
+  test("#7273: Escape goes back to the box when what opened the Send menu went with the run", async ({
+    page,
+  }) => {
+    await open(page, "run-working", "&gateway=on");
+    await field(page).fill("Then send me a");
+    const word = page.getByRole("button", { name: "How to send: Now" });
+    await word.click();
+    await setRun(page, { state: "completed", textComplete: true, endedAt: Date.now() });
+    await expect(word).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu", { name: "How to send" })).toHaveCount(0);
+    await expect(field(page)).toBeFocused();
+    await expect(field(page)).toHaveValue("Then send me a");
+  });
+
   test("F-061: the shortcuts in the Send menu end on one line, with the tick's column free beside them", async ({
     page,
   }) => {
@@ -2436,7 +2521,12 @@ test.describe("errors and resync", () => {
         const run = transcript.runs.find((each: Run) => each.stopError !== null)!;
         id = run.id;
         const runs = [
-          { ...run, stopError: "The engine didn't confirm it.", stopUnconfirmed: true as const },
+          {
+            ...run,
+            stopError:
+              "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+            stopUnconfirmed: true as const,
+          },
           { ...run, id: "newer", stopError: null },
         ];
         return { ...state, transcripts: { ...state.transcripts, [key]: { ...transcript, runs } } };
