@@ -160,6 +160,24 @@ describe("memory provenance", () => {
     expect(forget(place, id, TASK, "bot", "Never said.", PLANNER, 9500)).toBeUndefined();
   });
 
+  it("#7258: listing a bot's memory looks the bot up once, however many notes it has", () => {
+    const { place, botsRoot, id } = setUp();
+    const listed = (count: number) => {
+      const notes = Array.from({ length: count }, (_, n) => `- Note ${n}.\n`);
+      writeFileSync(join(botsRoot, id, "MEMORY.md"), notes.join(""));
+      const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+      const found = listMemory(place, id).items;
+      // What was brought over is read once too, and its query names the bot's own time.
+      const looks = prepare.mock.calls.filter(
+        ([sql]) => /created_at.* FROM bots WHERE id/s.test(sql) && !/ FROM imports/.test(sql),
+      );
+      prepare.mockRestore();
+      return { notes: found.length, looks: looks.length };
+    };
+    expect(listed(3)).toEqual({ notes: 3, looks: 1 });
+    expect(listed(300)).toEqual({ notes: 300, looks: 1 });
+  });
+
   it("#3546: an edit or a removal from the app is the person's, and refused once the item changed", () => {
     const { place, botsRoot, id } = setUp();
     remember(place, id, TASK, "personal", "Lives in Lisbon.", PLANNER, 1000);
@@ -612,7 +630,7 @@ describe("the archive of what a bot forgot", () => {
     const first = "- [Hall](https://example.com/a)\n";
     const last = "- [Hall](https://example.com/b)\n";
     writeFileSync(file, first + last);
-    forget(place, id, TASK, "bot", "Hall", { ...READER, botId: id }, 2000);
+    forget(place, id, TASK, "bot", "[Hall](https://example.com/a)", { ...READER, botId: id }, 2000);
     expect(readFileSync(file, "utf8")).toBe(last);
     restore(place, id, "turn-2", "Hall");
     expect(readFileSync(file, "utf8")).toBe(first + last);
@@ -691,8 +709,8 @@ describe("the archive of what a bot forgot", () => {
     const file = join(botsRoot, id, "MEMORY.md");
     const content = "- [Hall](https://example.com/a)\n- [Hall](https://example.com/b)\n";
     writeFileSync(file, content);
-    for (const turnId of ["turn-2", "turn-3"])
-      forget(place, id, TASK, "bot", "Hall", { ...READER, botId: id, turnId }, 2000);
+    forget(place, id, TASK, "bot", "[Hall](https://example.com/a)", { ...READER, botId: id }, 2000);
+    forget(place, id, TASK, "bot", "Hall", { ...READER, botId: id, turnId: "turn-3" }, 2000);
     for (const turnId of turns) restore(place, id, turnId, "Hall");
     expect(readFileSync(file, "utf8").split("\n").toSorted()).toEqual(
       content.split("\n").toSorted(),
@@ -870,16 +888,43 @@ describe("the archive of what a bot forgot", () => {
     expect(() => restore(shut, id, "turn-2", "Coffee.")).toThrow(/only the owner/);
   });
 
-  it("#6429: forgetting a block that joins its neighbours still keeps the words for Undo", () => {
+  it("#6429: forgetting a block between two notes keeps its words for Undo", () => {
     const { place, botsRoot, id } = setUp();
     const file = join(botsRoot, id, "MEMORY.md");
-    writeFileSync(file, "First.\n~~~\nPlan.\n~~~\nLast.\n");
+    const original = "First.\n~~~\nPlan.\n~~~\nLast.\n";
+    writeFileSync(file, original);
     forget(place, id, TASK, "bot", "Plan.", { ...READER, botId: id }, 2000);
-    expect(readFileSync(file, "utf8")).toBe("First.\nLast.\n");
-    expect(readFileSync(join(botsRoot, id, "archive/memory.md"), "utf8")).not.toContain('"cut":');
+    expect(readFileSync(file, "utf8")).toBe("First.\n\nLast.\n");
+    expect(readFileSync(join(botsRoot, id, "archive/memory.md"), "utf8")).toContain('"cut":');
     restore(place, id, "turn-2", "Plan.");
-    expect(readFileSync(file, "utf8")).toBe("First.\nLast.\n\n- Plan.\n");
+    expect(readFileSync(file, "utf8")).toBe(original);
   });
+
+  it.each(["\n", "\r\n"])(
+    "#7908: Forget keeps the notes around a code block separate and Undo restores its link and lines with %j",
+    (end) => {
+      const { place, botsRoot, id } = setUp();
+      const file = join(botsRoot, id, "MEMORY.md");
+      const original = [
+        "First.",
+        "~~~md",
+        "See [the plan](https://example.com/plan).",
+        "  Today.",
+        "~~~",
+        "Last.",
+        "",
+      ].join(end);
+      writeFileSync(file, original);
+      const notes = () => listMemory(place, id).items.map((item) => item.text);
+      const before = notes();
+      expect(before).toEqual(["First.", "See the plan.\nToday.", "Last."]);
+      forget(place, id, TASK, "bot", before[1]!, { ...READER, botId: id }, 2000);
+      expect(notes()).toEqual(["First.", "Last."]);
+      restore(place, id, "turn-2", "See the plan.");
+      expect(readFileSync(file, "utf8")).toBe(original);
+      expect(notes()).toEqual(before);
+    },
+  );
 
   it("#6429: Undo restores an older archive's words even in a file with a byte order mark", () => {
     const { place, botsRoot, id } = setUp();

@@ -197,6 +197,7 @@ export function QuoteAction({
   place,
   bot,
   empty,
+  reason,
   full,
   tags,
   send,
@@ -205,6 +206,7 @@ export function QuoteAction({
   place: QuotePlace;
   bot: string;
   empty: boolean;
+  reason: string | null;
   full: boolean;
   /** The engine takes a place that counts the reply's tags. */
   tags: boolean;
@@ -255,12 +257,22 @@ export function QuoteAction({
       const sight = wrap.getBoundingClientRect();
       const rects = Array.from(range.getClientRects());
       const visible = rects.filter((rect) => inSight([rect], sight));
-      const end = visible.at(-1);
-      el.hidden = !end;
+      // Hidden, the box would take the keyboard with it: while a comment is written it stays at the
+      // edge its passage went past (#7274).
+      const end = visible.at(-1) ?? (editing ? rects.at(-1) : undefined);
+      el.hidden = !visible.length && !editing;
       if (!end) return;
-      const above = end.bottom + el.offsetHeight + 8 > sight.bottom;
-      const top = above ? visible[0]!.top - el.offsetHeight - 8 : end.bottom + 8;
-      el.style.top = Math.max(4, top - sight.top) + "px";
+      if (visible.length) {
+        const above = end.bottom + el.offsetHeight + 8 > sight.bottom;
+        const top = above ? visible[0]!.top - el.offsetHeight - 8 : end.bottom + 8;
+        el.style.top = Math.max(4, top - sight.top) + "px";
+      } else {
+        // Clear of the header, as what the chat scrolls to is.
+        const chat = wrap.querySelector(".transcript");
+        const clear = chat ? Number.parseFloat(getComputedStyle(chat).scrollPaddingTop) || 4 : 4;
+        const lowest = sight.height - el.offsetHeight - 8;
+        el.style.top = Math.max(clear, Math.min(end.bottom + 8 - sight.top, lowest)) + "px";
+      }
       el.style.left =
         Math.max(4, Math.min(sight.width - el.offsetWidth - 4, end.right - sight.left - 16)) + "px";
     };
@@ -312,6 +324,7 @@ export function QuoteAction({
     };
   }, [selected, editing, wrap]);
   if (!selected) return null;
+  const canSend = empty && reason === null;
   const add = (now: boolean) => {
     const { messageId, text, at, cut, tags: counted } = selected;
     if (
@@ -355,11 +368,12 @@ export function QuoteAction({
               // A held key sends nothing, and adds nothing to the draft (#5578).
               if (event.repeat) return;
               const now = event.metaKey || event.ctrlKey;
-              if (!now || empty) add(now);
+              if (!now || canSend) add(now);
             }}
           />
+          {reason && <div role="status">{reason}</div>}
           <div className="quote-buttons">
-            {empty && (
+            {canSend && (
               <button type="button" className="button" data-size="sm" onClick={() => add(true)}>
                 Send
               </button>
@@ -421,7 +435,7 @@ export function QuoteNavigation({
   askEarlier: (source: "quote") => boolean;
   /** A quote's original is to be found: every message is drawn. */
   onOpen: () => void;
-  /** How many times Jump to latest was pressed. */
+  /** Jumps to the latest message in this window, including a send from its composer. */
   jumps: number;
 }) {
   const [pending, setPending] = useState<QuoteJump | null>(null);
@@ -436,11 +450,11 @@ export function QuoteNavigation({
   // The newest action wins (#3401): Jump to latest, a send or the reader's own scrolling drops a
   // quote still waiting for its page, with what it would say, light and offer as Back. The page
   // itself still comes.
-  const sent = transcript.outbox.at(-1)?.id;
-  const [seen, setSeen] = useState({ jumps, sent });
-  if (seen.jumps !== jumps || seen.sent !== sent) {
-    setSeen({ jumps, sent });
-    if (pending && (seen.jumps !== jumps || sent !== undefined)) {
+  // The outbox also changes when someone queues a message on another device or window.
+  const [seen, setSeen] = useState(jumps);
+  if (seen !== jumps) {
+    setSeen(jumps);
+    if (pending) {
       setPending(null);
       setStatus(null);
     }

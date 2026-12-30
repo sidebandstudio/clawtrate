@@ -146,6 +146,33 @@ async function chat() {
   };
 }
 
+it("#7463: a focused menu, listbox or select keeps the draft, run and Dictate untouched", async () => {
+  const at = await chat();
+  vi.stubGlobal("getSelection", () => "A passage");
+  const hold = (selector: string) => {
+    const item = { closest: (what: string) => (what.split(", ").includes(selector) ? {} : null) };
+    Object.assign(document, { activeElement: item });
+    return item;
+  };
+  for (const selector of ['[role="menu"]', '[role="listbox"]', "select"]) {
+    const item = hold(selector);
+    for (const key of ["Enter", ".", "i", "l"])
+      expect(await press(key, COMMAND, item), key).toBe(false);
+    expect(at.draft()).toBe(DRAFT);
+  }
+  Object.assign(document, { activeElement: null });
+  await at.listen();
+  const item = hold('[role="menu"]');
+  expect(await press("Enter", COMMAND, item)).toBe(false);
+  expect(await press(".", COMMAND, item)).toBe(false);
+  expect(await press("Escape", {}, item)).toBe(false);
+  expect(at.listening()).toBe(true);
+  expect(at.asked).toEqual([]);
+  Object.assign(document, { activeElement: null });
+  expect(await press(".", COMMAND)).toBe(true);
+  expect(at.asked).toEqual(["stopRun"]);
+});
+
 describe("#7075: a dialog over the chat keeps the window's keys from it", () => {
   it("#7075: with a draft, ⌘Return sends nothing and ⌘. stops nothing until the dialog has closed", async () => {
     const at = await chat();

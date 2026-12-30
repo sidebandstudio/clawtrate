@@ -16,24 +16,24 @@ export const FOLDER_LINE = "Its folder, with its job, instructions, memory, skil
 const appName = (name: string): string =>
   /[,.:;“”"]|\b(?:and|more)\b/i.test(name) ? `“${name}”` : name;
 
-/**
- * The saved apps the bot made, for the person who deletes it. They leave Apps with the bot whether
- * its folder goes or stays, and Undo brings them back with it.
- */
+/** The card is visible to everyone in the chat, so only the dialog gives names. */
+export function appsStayLine(count: number, names?: string[]): string {
+  const what = count === 1 ? "Your saved app stays" : `Your ${count} saved apps stay`;
+  if (!names) return `${what} in Apps.`;
+  const more = count > names.length ? ` and ${count - names.length} more` : "";
+  return `${what} in Apps (${names.map(appName).join(", ")}${more}).`;
+}
+
+/** On an older engine deleting the bot still takes its apps. */
 export function appsGoLine({ count, names }: { count: number; names: string[] }): string {
   const goes =
     count === 1
       ? "Its app goes too, with everything kept in it"
       : `Its ${count} apps go too, with everything kept in them`;
+  if (names.length === 0) return goes + ".";
   const more = count > names.length ? ` and ${count - names.length} more` : "";
   return `${goes}: ${names.map(appName).join(", ")}${more}.`;
 }
-
-/** The same on a bot's card, which everyone in the chat reads: how many, and no names. */
-export const appsOnCardLine = (count: number): string =>
-  count === 1
-    ? "The app it made, with everything kept in it"
-    : `The ${count} apps it made, with everything kept in them`;
 
 export const saidElsewhereLine = (name: string): string => `What ${name} said in other bots' tasks`;
 

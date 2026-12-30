@@ -35,7 +35,7 @@ import { refusalNow, STOP_TASKS_WAIT_MS, UNHEARD_NOTICES } from "../adapter.ts";
 import { Secrets } from "../codex/scrub.ts";
 import { agentCommands, KEPT_OWN_COMMANDS, type OfferedCommand } from "../commands.ts";
 import { forConversation, turnText } from "../context.ts";
-import { isPicture, withFiles, withUnseenFiles } from "../files.ts";
+import { isPicture, withFiles, withPictureNames, withUnseenFiles } from "../files.ts";
 import { homeOf } from "../paths.ts";
 import { ruleKind } from "../rules.ts";
 import { OpenWork } from "../settle.ts";
@@ -1507,18 +1507,24 @@ export class ClaudeSession implements AgentSession {
    */
   #message(input: SteerInput & Pick<TurnInput, "context" | "history" | "command">): SDKUserMessage {
     const pictures: PictureBlock[] = [];
+    const pictureFiles: TurnFile[] = [];
     const others: TurnFile[] = [];
     for (const file of input.files ?? []) {
       const picture = pictureOf(file);
       if (picture === undefined) others.push(file);
-      else pictures.push(picture);
+      else {
+        pictures.push(picture);
+        pictureFiles.push(file);
+      }
     }
     const limited = this.#input.answersOnly === true;
-    const text = turnText(input, others, limited ? withUnseenFiles : withFiles);
+    const text = turnText(
+      { ...input, text: withPictureNames(input.text, pictureFiles, input.command) },
+      others,
+      limited ? withUnseenFiles : withFiles,
+    );
     const content: SDKUserMessage["message"]["content"] =
-      pictures.length === 0
-        ? text
-        : [...pictures, ...(text === "" ? [] : [{ type: "text" as const, text }])];
+      pictures.length === 0 ? text : [...pictures, { type: "text", text }];
     const uuid = this.#deps.newUuid() as NonNullable<SDKUserMessage["uuid"]>;
     const plain = input.command !== true && /^\s*\//u.test(text);
     return {

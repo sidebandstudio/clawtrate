@@ -1,15 +1,18 @@
 // What the desktop app keeps a second time of what is typed in its page and not sent or saved (#6853):
 // the entries of the page's storage that hold it, as they are there. That is a message's draft, a
 // message on its way, a form, an answer, a note, words on a page of Settings and an app entry waiting to save.
-// Nothing is in them that isn't in that storage: a secret answer never is. Each is copied and given
-// back whole, whatever it says.
+// An app entry can be kept here alone when storage is full. A secret answer is never copied.
 
+/** The receipt for one write, and the fingerprint of any browser value it replaces. */
+type Receipt = { token: string; prior?: string };
 /** One entry as it is now, null for gone. */
-export type DraftChange = { name: string; value: string | null };
+export type DraftChange = { name: string; value: string | null; only?: Receipt };
+/** App entries kept only in the file, by storage name and the receipt for that exact write. */
+type Only = { only?: [name: string, receipt: Receipt][] };
 /** All of them, under the id that the page's storage they are a copy of has too. */
-export type DraftCopy = { id: string; drafts: [name: string, value: string][] };
+export type DraftCopy = Only & { id: string; drafts: [name: string, value: string][] };
 /** `id`: the one the copy on the disk has. `full`: the disk has no room for what is newer. */
-export type DraftCopyState = { id: string | null; full: boolean };
+export type DraftCopyState = { id: string | null; full: boolean; copied?: string[] };
 
 /** What the app's host does for its page. */
 export type DraftCopyHost = {
@@ -19,7 +22,7 @@ export type DraftCopyHost = {
    * The page has these and no others. Without an id they get a new one. `aside`: what is on the
    * disk is put aside first, as the page couldn't take it.
    */
-  draftsAre(all: { id: string | null; drafts: DraftCopy["drafts"]; aside: boolean }): void;
+  draftsAre(all: Only & { id: string | null; drafts: DraftCopy["drafts"]; aside: boolean }): void;
   /** All that one step of the page changed: a draft that moved is never told as gone alone. */
   draftsChanged(changes: DraftChange[], atOnce: boolean): void;
   /** Hears the state once the page said what it has, and as it changes. */

@@ -10,6 +10,7 @@ import {
   newSendId,
   randomId,
   unansweredSend,
+  UPDATE_TO_TRY_AGAIN,
   type ClawtrateState,
   type ConnectionSettings,
   type ConnectOptions,
@@ -98,7 +99,6 @@ import {
   createRequests,
   EngineRefusal,
   NOT_CONNECTED,
-  UPDATE_TO_TRY_AGAIN,
   type Committed,
 } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket, type MarkEnd } from "./socket.ts";
@@ -188,9 +188,13 @@ type Going = Sent & {
   botId: string | undefined;
   shown: Shown;
   row: OutgoingMessage;
-  /** Whether this client had read its task at the press, and the newest message it held then. */
+  /**
+   * Whether this client had read its task at the press, the newest message it held then that didn't
+   * wait, and the ones that did: each of those stands lower once it goes to its bot (#6307).
+   */
   read: boolean;
   after: string | undefined;
+  waits: ReadonlySet<string>;
   /** This client's messages to the task pressed before it and still on their way then. */
   before: readonly Going[];
   messageId: string | null;
@@ -285,6 +289,8 @@ export type EngineClientOptions = {
    * itself: without it the engine sends the request without the draft.
    */
   showsDrafts?: boolean;
+  /** Setup can show a signed-in program that needs a paid plan. */
+  showsNeedsPlan?: boolean;
   /**
    * The app reads which of a bot's words were on the way to its answer (`TranscriptItem.progress`),
    * as a call does to leave them out of what it reads aloud. An app says so for itself: without it
@@ -508,6 +514,8 @@ export interface EngineClient extends HostClient {
   hideOwn(text: string): string;
   /** `hideOwn` for an excerpt the engine cut, a piece of the credential at its edges too. */
   hideOwnExcerpt(text: string): string;
+  /** Last event covered by the complete list of bots on this connection. */
+  readonly shellSequence: number;
   /** A bot as the engine's latest shell has it, whatever its status. */
   bot(botId: string): ShellBot | undefined;
   /** How far in the engine's record its latest shell goes: what a person who looks now has seen. */
@@ -632,6 +640,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsMailFiles = false,
     showsT3Code = false,
     showsDrafts = false,
+    showsNeedsPlan = false,
     readsProgress = false,
     showsServiceWaits = false,
     showsWorkspaces = false,
@@ -674,7 +683,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** What a bot may do without asking, as a card shows the same command. */
   const shownAllowed = <B extends ShellBot>(bot: B): B => {
     const allowed = hiddenIn(bot.allowed, hideOwn);
-    return allowed === undefined || allowed === bot.allowed ? bot : { ...bot, allowed };
+    const allowedReads = hiddenIn(bot.allowedReads, hideOwn);
+    return allowed === bot.allowed && allowedReads === bot.allowedReads
+      ? bot
+      : {
+          ...bot,
+          ...(allowed && { allowed }),
+          ...(allowedReads && { allowedReads }),
+        };
   };
   const clientId = randomId();
   const requests = createRequests(randomId(), () => store.get().connection);
@@ -1075,6 +1091,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           kind: "connection.understands",
           payload: {
             agents: [...KNOWN_AGENTS],
+            allowedReads: true,
             recovery: true,
             quotes: true,
             mail: true,
@@ -1086,6 +1103,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             t3Code: showsT3Code,
             markCode: showsMarkCode,
             drafts: showsDrafts,
+            ...(showsNeedsPlan && { needsPlan: true }),
             parts: true,
           },
         });
@@ -1098,6 +1116,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           ...{ t: "follow", stream: "shell" },
           ...(frame.botTeams && { botTeams: true as const }),
           ...(frame.apps && { apps: true as const }),
+          ...(frame.appsStay && { appsStay: true as const }),
           ...(frame.shellChanges && { changes: true as const }),
         };
         send(shellFollow);
@@ -1799,6 +1818,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           message.role === "person" &&
           message.checkInId === null &&
           message.fromBot === null &&
+          !going.waits.has(message.id) &&
           !before.has(message.commandId ?? ""),
       );
     // Where it was pressed isn't in what was read: never told by the time, as two clocks may differ.
@@ -1983,8 +2003,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       if (
         kind === "message.send" &&
-        payload.asRun !== undefined &&
-        !store.get().connection.sendsAsRun
+        ((payload.asRun !== undefined && !store.get().connection.sendsAsRun) ||
+          (payload.retryOn !== undefined && !store.get().connection.retryTargets))
       )
         return Promise.reject(new Error(UPDATE_TO_TRY_AGAIN));
       const going = outgoing === undefined ? undefined : sendings.get(outgoing.id);
@@ -2038,7 +2058,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       // Where the engine will put it, by what the record holds now: into the running turn, after
       // the turns waiting, or a turn of its own.
       const turns = records.get(taskId)?.turns ?? [];
-      const after = records.get(taskId)?.messages.at(-1)?.id;
+      const waits = new Set(
+        turns.flatMap(({ status, messageId }) => (status === "queued" ? [messageId] : [])),
+      );
+      const after = records.get(taskId)?.messages.findLast(({ id }) => !waits.has(id))?.id;
       const running = runningTurn(records.get(taskId));
       const steer = running?.steers && !shown.queue && !shown.handTo ? running.turn : undefined;
       const busy =
@@ -2094,6 +2117,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         shown,
         read: records.has(taskId),
         after,
+        waits,
         before,
         row: behind || (queues && ahead.length > 0) ? waiting : row,
         messageId: null,
@@ -2447,6 +2471,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return hideOwn;
     },
     hideOwnExcerpt,
+    get shellSequence() {
+      return shellSequence;
+    },
     bot: (botId) => bots.find((bot) => bot.id === botId),
     seen: () => shellSequence,
     subscriptions: () => subscriptions,

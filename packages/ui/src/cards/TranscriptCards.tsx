@@ -28,6 +28,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { listenForShortcuts } from "../window-keys.ts";
 import { markJump } from "../folds.ts";
 import { keepShown, scrollToMessage } from "../reading-line.ts";
 import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
@@ -56,7 +57,7 @@ import { mayDispatch, routineMessage, sentToTask } from "./model.ts";
 import { Announcer } from "./parts.tsx";
 import { cardDomId, placeCards, refKey, type CardRef } from "./placement.ts";
 import { LateQuestionCard } from "./LateQuestionCard.tsx";
-import { QuestionCardView } from "./QuestionCard.tsx";
+import { QuestionCardView, UnsentAnswers } from "./QuestionCard.tsx";
 import { RequestBoundary } from "./RequestBoundary.tsx";
 import { StartedTaskCardView } from "./StartedTaskCard.tsx";
 import { ServiceCardView } from "./ServiceCard.tsx";
@@ -321,8 +322,7 @@ export function CardScope({
         if (goBack(taskKey, openTask)) event.preventDefault();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
   }, [taskKey, openTask]);
 
   const scope = useMemo(
@@ -510,6 +510,7 @@ export function TrailingCards({ except }: { except?: ReadonlySet<string> }) {
   );
   return (
     <>
+      <UnsentAnswers />
       {placement.trailing
         .filter((ref) => !drawn.has(`${ref.kind}:${ref.id}`) && !placed.has(refKey(ref)))
         .map((ref) => (

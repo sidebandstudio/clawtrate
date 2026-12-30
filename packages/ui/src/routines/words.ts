@@ -1,5 +1,6 @@
 import type { Bot, ConnectionState, Routine, RoutineChatFile, RoutineFile } from "@clawtrate/core";
 import {
+  clock,
   fullWhen,
   offsetAt,
   otherZone,
@@ -139,7 +140,7 @@ export const zoneOf = (routine: Pick<Routine, "schedule">) =>
   routineZone(routine.schedule) ?? viewerZone();
 
 /** "today at 8:00 AM", "Dec 15 at 8:00 AM", in `tz`. */
-const whenAt = (ms: number, now: number, tz: string) =>
+export const whenAt = (ms: number, now: number, tz: string) =>
   when(ms, now, tz).replace(/ (\d{1,2}:\d{2}\s[AP]M)$/u, " at $1");
 
 /** `whenAt` in the routine's zone, named where it isn't the viewer's. */
@@ -237,19 +238,76 @@ export function teamHoldWords(routine: Routine, hold: keyof typeof TEAM_HOLD): s
   return `Paused. ${(stopped && routine.lastError) || `${why} ${next}`}`;
 }
 
+/**
+ * A one-time routine whose time has passed: nothing is left to resume, so it isn't called paused.
+ * One the engine holds for its team keeps the words of that.
+ */
+export const isOver = (routine: Routine, now: number): boolean =>
+  !routine.enabled &&
+  routine.schedule.kind === "at" &&
+  routine.schedule.at !== null &&
+  Date.parse(routine.schedule.at) <= now &&
+  teamHold(routine) === null;
+
+/** What the page of a paused routine says, and its editor in place of a next run. */
+export const PAUSED = "Paused. It won't run until resumed.";
+
+export function runTimeWords(
+  routine: Routine,
+  at: number,
+  now: number,
+  say: (ms: number, now: number, tz: string) => string = fullWhen,
+): string {
+  const timeZone = zoneOf(routine);
+  const time = say(at, now, timeZone);
+  // An hourly routine can run twice at the same wall time when the clocks go back.
+  const other = at === routine.skipAt ? routine.nextRunAt : routine.skipAt;
+  if (other == null || say(other, now, timeZone) !== time) return time;
+  const offset = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "shortOffset" })
+    .formatToParts(at)
+    .find((part) => part.type === "timeZoneName");
+  return offset ? `${time} (${offset.value})` : time;
+}
+
+/** `fullWhen` with "at" before the time. */
+const fullAt = (ms: number, now: number, tz: string) =>
+  fullWhen(ms, now, tz).replace(/, (?=[^,]+$)/u, " at ");
+
+/** "Tomorrow at 9:00 AM", "Fri Jan 1 at 9:00 AM": how the editor says a next and a skipped run. */
+export function previewTime(routine: Routine, at: number, now: number): string {
+  const viewer = viewerZone();
+  const time = runTimeWords(routine, at, now, (...when) =>
+    fullAt(...when).replace(/^(Today|Tomorrow|Yesterday), .*(?= at )/u, "$1"),
+  );
+  return zoneOf(routine) === viewer ? time : `${time} (${clock(at, viewer)} your time)`;
+}
+
+/** "today at 9:00 AM", "Wed Dec 30 at 9:00 AM": the skipped run in a list row and its menu. */
+export const skippedTime = (routine: Routine, at: number, now: number) =>
+  runTimeWords(routine, at, now, (...when) =>
+    fullAt(...when)
+      .replace(/^Today, .*(?= at )/u, "today")
+      .replace(/^(?:Tomorrow|Yesterday), /u, ""),
+  );
+
 /** The next time the gateway reported, in the routine's zone. */
 export function nextRunWords(routine: Routine, now: number): string {
+  if (isOver(routine, now)) return "None scheduled";
   if (!routine.enabled) return "None while paused";
-  if (routine.nextRunAt !== null) return fullWhen(routine.nextRunAt, now, zoneOf(routine));
+  if (routine.nextRunAt !== null) return runTimeWords(routine, routine.nextRunAt, now);
   return routine.schedule.kind === "at" && routine.lastRunAt !== null
     ? "None: it ran once and is done"
     : "None scheduled";
 }
 
 /** The time zone note below Next run in the routine's detail. */
-export function nextRunZoneWords(routine: Routine, _now: number, on?: string): string | null {
-  const at = routine.nextRunAt;
-  if (at === null || !routine.enabled) return null;
+export function nextRunZoneWords(
+  routine: Routine,
+  _now: number,
+  on?: string,
+  at = routine.enabled ? routine.nextRunAt : null,
+): string | null {
+  if (at === null) return null;
   const tz = routineZone(routine.schedule);
   if (!tz)
     return routine.schedule.kind === "cron"

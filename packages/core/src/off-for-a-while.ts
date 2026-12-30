@@ -96,8 +96,11 @@ export const stillOff = (until: number, now: number): boolean =>
 /** How a device writes a time of day: its locale, and 12 or 24 hours where the person chose. */
 export type ClockStyle = { locale?: string; hour12?: boolean };
 
-/** A time of day as a sentence has it: "8 AM", "5:30 PM", or "08:00" on a 24-hour clock. */
-export function timeWords(at: Date, { locale, hour12 }: ClockStyle = {}): string {
+/**
+ * A time of day as a sentence has it: "8 AM", "5:30 PM", or "08:00" on a 24-hour clock. With `whole`
+ * its minutes always show: "8:00 AM".
+ */
+export function timeWords(at: Date, { locale, hour12 }: ClockStyle = {}, whole = false): string {
   // By its cycle: some regions write midnight as 24:00 when only told that it isn't 12 hours.
   const chosen = hour12 === undefined ? {} : hour12 ? { hour12 } : { hourCycle: "h23" as const };
   const as = (more: Intl.DateTimeFormatOptions) =>
@@ -105,7 +108,7 @@ export function timeWords(at: Date, { locale, hour12 }: ClockStyle = {}): string
   const half = as({ hour: "numeric" }).resolvedOptions().hour12 === true;
   const words = as(
     half
-      ? { hour: "numeric", ...(at.getMinutes() !== 0 && { minute: "2-digit" }) }
+      ? { hour: "numeric", ...((whole || at.getMinutes() !== 0) && { minute: "2-digit" }) }
       : { hour: "2-digit", minute: "2-digit" },
   );
   return words.format(at).replace(/\s/gu, " ");

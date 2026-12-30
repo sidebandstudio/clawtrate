@@ -343,6 +343,26 @@ it("#6052: a file the host lost says so on its chip, with no press of Send", asy
   await back.close();
 });
 
+it("#7439: adding the first missing map again sends it ahead of the second map of the same name", async () => {
+  const host = hostOf();
+  const at = await box(engineId(), host);
+  onTestFinished(followHeldFiles(at.bridge));
+  await at.add("map.txt", "East gate open.");
+  await at.add("map.txt", "West gate shut.");
+  host.store.release([host.holds()[0]!]);
+  await minutes(1);
+  expect(at.chips()[0]).toContain(LOST);
+  await at.add("map.txt", "East gate open.");
+  await at.press();
+  const [sent] = host.messages();
+  const files = host.store.get(sent!.attachmentIds);
+  expect(files.map((file) => Buffer.from(file.content, "base64").toString())).toEqual([
+    "East gate open.",
+    "West gate shut.",
+  ]);
+  await at.close();
+});
+
 it("#6052: with no answer from the host, a file's chip stays as it is", async () => {
   const [engine, host] = [engineId(), hostOf()];
   const at = await box(engine, host);

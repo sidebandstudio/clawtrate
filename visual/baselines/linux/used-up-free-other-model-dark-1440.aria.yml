@@ -128,7 +128,7 @@
     - paragraph:
       - status
     - button "Try again"
-    - button "Try again at 7:20 PM"
+    - button "Try again at 7:20 PM, if this Mac is awake"
     - button "View in Providers"
     - button "Get help"
     - status

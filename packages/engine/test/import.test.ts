@@ -1376,6 +1376,35 @@ describe("bringing bots over", () => {
     expect(tasksOf(e).find((task) => task.title === "Twice")).toEqual(twice);
   });
 
+  it("#7361: a different skill with the same name stays separate, and a matching partial copy finishes", async () => {
+    const made = makeHome();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const bot = (await importAll(e)).bots[0]!.botId!;
+    const here = join(e.botsRoot, bot, "skills/tea");
+    const there = join(made.mainWorkspace, "skills/tea");
+    const skill = "---\nname: tea\ndescription: Tea\n---\n";
+    write(join(here, "SKILL.md"), skill + "Local.");
+    write(join(there, "SKILL.md"), skill + "From the garden.");
+    write(join(there, "a.md"), "Leaves.");
+    write(join(there, "b.md"), "Water.");
+    const result = (await importAll(e)).bots[0]!;
+    expect(result.left.skillNameTaken).toBe(1);
+    expect(result.came.skills).toBeUndefined();
+    expect(readdirSync(here)).toEqual(["SKILL.md"]);
+    expect(readFileSync(join(here, "SKILL.md"), "utf8")).toBe(skill + "Local.");
+
+    write(join(here, "SKILL.md"), skill + "From the garden.");
+    write(join(here, "b.md"), "Different.");
+    expect((await importAll(e)).bots[0]?.left.skillNameTaken).toBe(1);
+    expect(existsSync(join(here, "a.md"))).toBe(false);
+    expect(readFileSync(join(here, "b.md"), "utf8")).toBe("Different.");
+
+    write(join(here, "b.md"), "Water.");
+    expect((await importAll(e)).bots[0]?.came.skills).toBe(1);
+    expect(readFileSync(join(here, "a.md"), "utf8")).toBe("Leaves.");
+    expect((await importAll(e)).bots[0]?.came.skills).toBeUndefined();
+  });
+
   it("counts a skill file it cannot write and goes on to the next bot", async () => {
     const made = makeHome();
     // A name Windows keeps for a device.

@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { SkillsSection } from "../src/bots/BotSkills.tsx";
 import { setBotSettingsOpener, settlement } from "../src/bots/settings-request.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { botsNamed, followerIds, foundBy, skillRows } from "../src/settings/skills-list.ts";
 import { SKILLS_WORDS as W } from "../src/settings/skills-words.ts";
 import { skillsGone, skillsShown, useSkillsSection } from "../src/settings/SkillsPage.tsx";
@@ -164,7 +165,7 @@ async function mount(
     state?: ClawtrateState;
     answer?: (command: BridgeCommand, library: SkillLibrary) => unknown;
     /** What each skill says; a test changes it as another device would. */
-    says?: { versionId: string; text: string };
+    says?: { versionId: string; text: string; made?: string };
     /** Refuses the next read of a skill's text. */
     unread?: { next: boolean };
     /** What a skill's files are, for What's different. */
@@ -718,6 +719,43 @@ describe("Settings › Skills", () => {
     await page.focus();
     expect(page.typed()).toBeUndefined();
     expect(page.shown()).not.toContain("The connection was lost.");
+  });
+
+  it("#5912: the first list of a start drops no change, neither over a bot's copy of a shared skill nor over a skill that is gone", async () => {
+    const engine = "engine-first-list";
+    const keys = ["wren/tide", "wren/old-name", "wren/gone", "/s-gone"].map(
+      (of) => `engine:${engine}|skill-edit:${of}`,
+    );
+    for (const key of keys) writeDraft(key, key);
+    const [on, off] = [stands("wren"), stands("otto")];
+    await mount(
+      { shared: [shared("tide", on, off)], own: [own("otto", "wind")] },
+      { state: stateOf(BOTS, { gatewayId: engine }) },
+    );
+    expect(keys.map(readDraft)).toEqual(keys);
+  });
+
+  it("#5912: a change typed over a skill stays when another has its name now, and the page says so", async () => {
+    const says = { versionId: "a", text: "How.", made: "1" };
+    const page = await mount(
+      { shared: [], own: [own("otto", "again")] },
+      { says, answer: keeping(says) },
+    );
+    await page.open("own:otto:again");
+    await page.press(`${W.edit} again`);
+    await page.type("Mine.");
+    await page.press("Back to Skills");
+    // The bot's skill was removed, and another was made under its name.
+    Object.assign(says, { versionId: "b", text: "Another way.", made: "2" });
+    await page.open("own:otto:again");
+    expect(page.typed()).toBe("Mine.");
+    expect(page.shown()).toContain(W.anotherSince);
+    expect(page.shown()).toContain("Another way.");
+    expect(page.shown()).not.toContain(W.changedSince);
+    await page.press(W.cancel);
+    expect([page.typed(), page.sent]).toEqual([undefined, []]);
+    expect(page.shown()).toContain("Another way.");
+    expect(page.shown()).not.toContain(W.anotherSince);
   });
 
   it("#4321: what is typed while a save is on its way stays, and the next save goes over what was just saved", async () => {
@@ -1352,6 +1390,33 @@ describe("Settings › Skills", () => {
     expect(page.switched("pip")).toEqual([true, false]);
   });
 
+  it("#7149: a refused Delete reads the skill again before a new question", async () => {
+    for (const ownOnly of [true, false]) {
+      const says = { versionId: "v-1", text: "How." };
+      const library = ownOnly
+        ? { shared: [], own: [own("wren", "tide")] }
+        : { shared: [shared("tide", stands("wren"))], own: [] };
+      const page = await mount(library, {
+        state: giving,
+        says,
+        answer: () => {
+          throw new Error("This skill changed.");
+        },
+      });
+      await page.open(ownOnly ? "own:wren:tide" : "shared:s-tide");
+      await page.press(W.delete);
+      Object.assign(says, { versionId: "v-2", text: "The new instructions." });
+      await page.press(W.deleteIt);
+      expect(page.sent[0]).toMatchObject(ownOnly ? { hash: "v-1" } : { versionId: "v-1" });
+      expect(page.shown()).toContain(says.text);
+      expect(page.shown()).toContain("This skill changed.");
+      expect(page.all((node) => node.props["data-testid"] === "confirm")).toHaveLength(0);
+      await page.press(W.delete);
+      await page.press(W.deleteIt);
+      expect(page.sent[1]).toMatchObject(ownOnly ? { hash: "v-2" } : { versionId: "v-2" });
+    }
+  });
+
   const deletes = (library: SkillLibrary, skill: SharedSkill) => (command: BridgeCommand) => {
     const gone = command.type === "deleteSharedSkill";
     library.shared = gone ? [] : [skill];
@@ -1365,7 +1430,7 @@ describe("Settings › Skills", () => {
     const page = await mount(library, { state: giving, answer: deletes(library, tide) });
     await page.open("shared:s-tide");
     await page.press(W.delete);
-    expect(page.shown()).toContain(W.stops("Wren and Otto", 2));
+    expect(page.shown()).toContain(`${W.stops("Wren and Otto", 2)} You can undo this. `);
     expect(page.shown()).toContain(W.changesGo("Otto", 1));
     await page.press("Cancel");
     expect(page.sent).toEqual([]);
@@ -1379,7 +1444,7 @@ describe("Settings › Skills", () => {
     expect(page.rows()).toEqual(["shared:s-tide"]);
   });
 
-  it("#4321: a bot's own skill is deleted into its archive, and a refused delete says why where it was asked", async () => {
+  it("#4321, #7369: a bot's own skill is deleted into its archive, which the question says, and a refused delete says why where it was asked", async () => {
     let refuses = true;
     const page = await mount(
       { shared: [], own: [own("wren", "tide")] },
@@ -1393,6 +1458,9 @@ describe("Settings › Skills", () => {
     );
     await page.open("own:wren:tide");
     await page.press(W.delete);
+    // #7369: it isn't under Deleted later, as a shared one is.
+    expect(page.shown()).toContain("It goes to Wren's archive. You can undo this right after.");
+    expect(page.shown()).not.toContain(W.canUndo);
     await page.press(W.deleteIt);
     const [dialog] = page.all((node) => node.props["data-testid"] === "confirm");
     expect(page.text(dialog!)).toContain("Wren is gone.");
@@ -1502,6 +1570,22 @@ describe("Settings › Skills", () => {
     expect(page.shown()).toContain(W.wasOn(""));
     expect(offers()).toBe(1);
     expect(page.button(W.bringBackOf("old"))).toBeDefined();
+  });
+
+  it("#7432: a skill the bot keeps where only it changes it can be deleted, and not edited", async () => {
+    const its = { ...own("wren", "tide"), editable: false };
+    const page = await mount(
+      { shared: [], own: [its] },
+      { state: giving, answer: () => ({ archived: "tide-1" }) },
+    );
+    await page.open("own:wren:tide");
+    expect(page.shown()).toContain(W.onlyIts("Wren"));
+    expect(page.all((node) => node.props["data-edit-skill"] === "")).toEqual([]);
+    await page.press(W.delete);
+    await page.press(W.deleteIt);
+    expect(page.sent.at(-1)).toMatchObject({ type: "removeBotSkill", botId: "wren", name: "tide" });
+    await page.press(W.undo);
+    expect(page.sent.at(-1)).toMatchObject({ type: "restoreBotSkill", archived: "tide-1" });
   });
 
   it("#4321: a device that only reads has no Join, no Delete and nothing to bring back", async () => {
