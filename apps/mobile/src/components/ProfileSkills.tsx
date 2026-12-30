@@ -1,4 +1,5 @@
 import {
+  CONNECTION_CHANGED,
   MAX_SKILL_DESCRIPTION_CHARS,
   MAX_SKILL_FILE_BYTES,
   refusedOwnSkill,
@@ -25,6 +26,7 @@ import {
   waitingBeside,
 } from "../../../../packages/ui/src/settings/skills-words.ts";
 import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import type { PhoneClient } from "../engine.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { profileWords } from "../profile-read.ts";
 import { useRuntime } from "../runtime.ts";
@@ -33,6 +35,19 @@ import { FormSwitch, useFormAlert, Words } from "./FormWords.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 type Undo = { text: string } & ({ archived: string } | { skillId: string });
+
+type Draft = { name: string; description: string; text: string; base: BotSkillRead | null };
+
+// A notification can replace the whole navigation stack. Each computer keeps its client.
+const drafts = new WeakMap<PhoneClient, Map<string, Map<string | null, Draft>>>();
+
+function skillDrafts(client: PhoneClient, botId: string) {
+  let bots = drafts.get(client);
+  if (!bots) drafts.set(client, (bots = new Map()));
+  let kept = bots.get(botId);
+  if (!kept) bots.set(botId, (kept = new Map()));
+  return kept;
+}
 
 export function useSkillChanges(
   botId: string,
@@ -54,25 +69,28 @@ export function useSkillChanges(
       current.current = null;
     };
   });
-  const run = async (
-    work: (stamp: GatewayStamp) => Promise<Undo | void>,
-    refused?: (error: unknown) => boolean,
-  ) => {
+  const check = () => {
     const now = client.store.get();
     if (
       !shown ||
       current.current !== page ||
-      pending.current ||
       !now.connection.canManage ||
       !now.connection.library ||
       !now.bots.some((each) => each.id === botId)
     )
-      return;
+      throw new Error(CONNECTION_CHANGED);
+    return editStamp(now, shown);
+  };
+  const run = async (
+    work: (stamp: GatewayStamp) => Promise<Undo | void>,
+    refused?: (error: unknown) => boolean,
+  ) => {
+    if (!shown || current.current !== page || pending.current) return;
     pending.current = true;
     setBusy(true);
     setFailure(undefined);
     try {
-      const stamp = editStamp(now, shown);
+      const stamp = check();
       const next = await work(stamp);
       setUndo(next ? { ...next, botId, stamp } : null);
       if (next) AccessibilityInfo.announceForAccessibility(next.text);
@@ -97,6 +115,8 @@ export function useSkillChanges(
     });
   return {
     run,
+    check,
+    drafts: skillDrafts(client, botId),
     busy,
     failure,
     clear: () => setFailure(undefined),
@@ -108,8 +128,16 @@ export function useSkillChanges(
 
 type Changes = ReturnType<typeof useSkillChanges>;
 
-export function SkillActions({ changes, add }: { changes: Changes; add: () => void }) {
-  const { failure, undo, held } = changes;
+export function SkillActions({
+  changes,
+  open,
+  clean,
+}: {
+  changes: Changes;
+  open: (name: string | null) => void;
+  clean: (text: string) => string;
+}) {
+  const { failure, undo, held, drafts } = changes;
   useFormAlert(failure);
   return (
     <>
@@ -125,12 +153,24 @@ export function SkillActions({ changes, add }: { changes: Changes; add: () => vo
           />
         </>
       )}
+      {[...drafts.keys()].map(
+        (key) =>
+          key !== null && (
+            <UIButton
+              key={key}
+              testID={`skill-resume-${key}`}
+              label={`Resume editing ${clean(key)}`}
+              modifiers={[disabled(held)]}
+              onPress={() => open(key)}
+            />
+          ),
+      )}
       <UIButton
         testID="skill-add"
-        label={W.add}
+        label={drafts.has(null) ? "Resume new skill" : W.add}
         systemImage="plus"
         modifiers={[disabled(held)]}
-        onPress={add}
+        onPress={() => open(null)}
       />
     </>
   );
@@ -164,6 +204,14 @@ export function SharedSkills({
       if (changes.held || away || next === on) return;
       void changes.run(
         async (stamp) => {
+          if (archiveOwn) {
+            const { shared } = await send({ type: "listSharedSkills" });
+            changes.check();
+            const current = shared.find((each) => each.id === skillId);
+            if (current?.name !== skill.name || current.versionId !== skill.versionId)
+              throw new Error("This shared skill changed. Check it before turning it on.");
+            if (!client.store.get().connection.libraryOwn) throw new Error(CONNECTION_CHANGED);
+          }
           await send({
             type: "switchSharedSkill",
             skillId,
@@ -210,12 +258,11 @@ export function SharedSkills({
   });
 }
 
-type Draft = { name: string; description: string; text: string; base: BotSkillRead | null };
 const blank: Draft = { name: "", description: "", text: "", base: null };
 
 export function SkillEditor({
   back,
-  close,
+  close: onClose,
   botId,
   bot,
   agent,
@@ -245,13 +292,24 @@ export function SkillEditor({
   const { c } = useTheme();
   const [read, retry] = useKeyedRead(name === null ? null : scope, load);
   const skill = read.status === "ready" ? read.value : null;
-  const [draft, setDraft] = useState<Draft | null>(name === null ? blank : null);
+  const { drafts } = changes;
+  const [draft, setDraft] = useState<Draft | null>(
+    () => drafts.get(name) ?? (name === null ? blank : null),
+  );
   const base = draft?.base ?? blank;
   const dirty =
     draft &&
     (draft.name !== base.name ||
       draft.description !== base.description ||
       draft.text !== base.text);
+  useLayoutEffect(() => {
+    if (dirty) drafts.set(name, draft);
+    else drafts.delete(name);
+  }, [drafts, name, draft, dirty]);
+  const close = () => {
+    if (drafts.get(name) === draft) drafts.delete(name);
+    onClose();
+  };
   const leave = () => {
     if (changes.busy) return;
     if (!dirty) return close();

@@ -3770,7 +3770,7 @@ function count(value: unknown, max: number, what: string): number {
  * last reported them, or null before it has reported any.
  */
 export type BotSkills = {
-  own: { name: string; editable: boolean; shared?: true }[];
+  own: { name: string; editable: boolean; shared?: true; description?: string }[];
   agent: { name: string; description: string | null }[] | null;
   /** The shared skills the bot's last run didn't bring it, each with why. */
   left?: { name: string; why: string }[];

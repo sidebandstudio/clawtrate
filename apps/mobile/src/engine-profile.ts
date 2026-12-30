@@ -11,11 +11,13 @@ import {
   sameStamp,
   withModelsOf,
   type AccountsState,
+  type BotSkills,
   type CatalogModel,
   type FastMode,
   type GatewayStamp,
   type InstructionFile,
   type ModelRef,
+  type SkillLibrary,
 } from "@clawtrate/core";
 import { AGENT_NAMES, DEFAULT_MODEL, type EngineClient } from "@clawtrate/engine-client";
 
@@ -83,43 +85,38 @@ function skillsOf(answer: unknown) {
   const rows = new Map<string, SkillRow>();
   for (const each of listed as Skill[]) {
     if (each?.kind !== "skill" || typeof each.name !== "string" || rows.has(each.name)) continue;
-    rows.set(each.name, {
-      key: each.name,
-      name: shown(each.name, 256),
-      description: shown(typeof each.description === "string" ? each.description : "", 2048),
-      enabled: null,
-      hasCard: each.source === "bot",
-      path: null,
-    });
+    rows.set(each.name, skillRow(each.name, each.description, each.source === "bot"));
   }
   return { rows: [...rows.values()], truncated: false };
 }
 
+function skillRow(
+  name: string,
+  description: string | null | undefined,
+  hasCard: boolean,
+): SkillRow {
+  return {
+    key: name,
+    name: shown(name, 256),
+    description: shown(typeof description === "string" ? description : "", 2048),
+    enabled: null,
+    hasCard,
+    path: null,
+  };
+}
+
 /** The agent's last report can predate a skill added or changed in the bot's folder. */
-export function withOwnSkills(
-  rows: SkillRow[],
-  own: readonly { name: string; description?: string | null; shared?: true }[],
-) {
-  const listed = new Map(rows.map((row) => [row.key, row]));
-  const skills = new Map<string, SkillRow>();
-  for (const { name, description, shared } of own) {
-    if (skills.has(name)) continue;
-    skills.set(name, {
-      key: name,
-      name: shown(name, 256),
-      description: description
-        ? shown(description, 2048)
-        : (listed.get(name)?.description ?? shown("")),
-      enabled: null,
-      hasCard: true,
-      ...(shared && { shared }),
-      path: null,
-    });
-  }
-  for (const row of rows) {
-    if (!skills.has(row.key)) skills.set(row.key, row.hasCard ? { ...row, shared: true } : row);
-  }
-  return [...skills.values()];
+export function profileSkillRows(folder: BotSkills, listed: SkillLibrary | null, botId: string) {
+  const descriptions = new Map(
+    listed?.own.filter((each) => each.botId === botId).map((each) => [each.name, each.description]),
+  );
+  const rows = folder.own.map(({ name, description, shared }) => ({
+    ...skillRow(name, descriptions.get(name) || description, true),
+    ...(shared && { shared }),
+  }));
+  for (const { name, description } of folder.agent ?? [])
+    rows.push(skillRow(name, description, false));
+  return rows;
 }
 
 /** What an agent's own skill's card says in place of its text, in the desk's words. */

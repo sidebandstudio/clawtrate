@@ -781,8 +781,12 @@ export const BOT_COMMANDS = {
             .map(({ name, description }) => ({ name, description: description ?? null }));
     // Its copy of a shared skill is in its folder too, and none of its own.
     const isCopy = (name: string) => its?.own.every((each) => each.name !== name) === true;
+    const descriptions = new Map(
+      commands.filter((each) => each.kind === "skill").map((each) => [each.name, each.description]),
+    );
     const found = [...own].map(([name, editable]) => ({
       ...{ name, editable },
+      ...(descriptions.get(name) && { description: descriptions.get(name)! }),
       ...(isCopy(name) && { shared: true as const }),
     }));
     return {

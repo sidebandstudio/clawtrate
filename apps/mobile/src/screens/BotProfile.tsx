@@ -119,7 +119,7 @@ import {
   profileWords,
   type createProfileReader,
 } from "../profile-read.ts";
-import { agentNameOf, agentSkillWords, withOwnSkills } from "../engine-profile.ts";
+import { agentNameOf, agentSkillWords, profileSkillRows } from "../engine-profile.ts";
 import { useRuntime } from "../runtime.ts";
 import { useMachine } from "../machine.ts";
 import { notConnected } from "../presentation/gateway-state.ts";
@@ -592,34 +592,22 @@ export function BotProfile({
   const skillsKey =
     scope === null
       ? null
-      : JSON.stringify([
-          scope,
-          skillSaves,
-          bot.commandsRev,
-          running,
-          state.connection.library,
-          bot.worksOn,
-        ]);
+      : JSON.stringify([scope, skillSaves, state.connection.library, bot.worksOn]);
   const [skills, retrySkills] = useKeyedRead(skillsKey, () =>
     ask(
       "skills",
       async () => {
-        const [reported, listed, folder] = await Promise.all([
-          client.readProfileSkills(bot.id, stamp),
-          engine && state.connection.library
-            ? send({ type: "listSharedSkills" }).catch(() => null)
-            : null,
-          // The shared library only lists the folders of bots that run here.
-          engine && (!state.connection.library || bot.worksOn !== undefined)
-            ? send({ type: "listBotSkills", botId: bot.id }).catch(() => null)
-            : null,
+        if (!engine || !state.connection.library)
+          return { ...(await client.readProfileSkills(bot.id, stamp)), listed: null, own: [] };
+        const [folder, listed] = await Promise.all([
+          send({ type: "listBotSkills", botId: bot.id }),
+          send({ type: "listSharedSkills" }).catch(() => null),
         ]);
-        const own = folder?.own ?? listed?.own.filter((each) => each.botId === bot.id);
         return {
-          ...reported,
+          rows: profileSkillRows(folder, listed, bot.id),
+          truncated: false,
           listed,
-          own: own ?? [],
-          rows: own ? withOwnSkills(reported.rows, own) : reported.rows,
+          own: folder.own.filter((each) => !each.shared),
         };
       },
       skillsKey!,
@@ -1409,7 +1397,12 @@ export function BotProfile({
                                     .join(" · ")}
                                   id={`profile-skill-${row.key}`}
                                   onPress={() => {
-                                    if (engine && row.hasCard && !row.shared) {
+                                    if (
+                                      engine &&
+                                      connection.library &&
+                                      row.hasCard &&
+                                      !row.shared
+                                    ) {
                                       skillChanges.clear();
                                       setDetail({ kind: "botSkill", key: row.key, description });
                                     } else setDetail({ kind: "skill", key: row.key });
@@ -1429,10 +1422,11 @@ export function BotProfile({
                     {engine && !skillReason && listed && (
                       <SkillActions
                         changes={skillChanges}
-                        add={() => {
+                        clean={clean}
+                        open={(key) => {
                           if (skillChanges.held) return;
                           skillChanges.clear();
-                          setDetail({ kind: "botSkill", key: null, description: "" });
+                          setDetail({ kind: "botSkill", key, description: "" });
                         }}
                       />
                     )}
@@ -1664,6 +1658,9 @@ export function BotProfile({
                         )}
                         {skill && (
                           <>
+                            {engine && skill.hasCard && skillReason && (
+                              <Txt color="text-muted">{skillReason}</Txt>
+                            )}
                             {unusedNames.includes(skill.key) && (
                               <Txt color="text-muted" testID="profile-skill-unused">
                                 {unusedLine(name)}

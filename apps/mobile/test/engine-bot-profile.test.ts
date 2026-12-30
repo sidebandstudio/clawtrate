@@ -910,6 +910,152 @@ describe("a bot's profile on the engine", () => {
       view.root.findByProps({ label: "Back to profile" }).props.onPress({ nativeEvent: {} }),
     );
 
+  it("#8206: after a notification replaces the profile, the skill draft can be resumed and discarded", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await openOwn(view);
+    await pressButton(view, "skill-edit");
+    await typeSkill(view, "description", "Prune roses.");
+    await typeSkill(view, "text", "Keep three buds.");
+    await act(async () => view.unmount());
+
+    const returned = await profile(chosen);
+    await waitFor(() => ids(returned).includes("profile-skill-prune"));
+    expect(ids(returned)).toContain("skill-resume-prune");
+    await pressButton(returned, "skill-resume-prune");
+    expect(control(returned, "skill-description").value).toBe("Prune roses.");
+    expect(control(returned, "skill-text").value).toBe("Keep three buds.");
+    await backFromSkill(returned);
+    await act(async () =>
+      alert.mock.calls.at(-1)![2].find((each) => each.text === "Discard")!.onPress!(),
+    );
+    expect(ids(returned)).not.toContain("skill-resume-prune");
+    await openOwn(returned);
+    expect(ids(returned)).not.toContain("skill-text");
+  });
+
+  it("#8206: confirming an old choice cannot archive a bot's skill under a shared skill's new name", async () => {
+    const chosen = await pip();
+    const { engine, session, stamp, botId, sent } = chosen;
+    await session.apply({
+      type: "addBotSkill",
+      botId,
+      stamp,
+      name: "water",
+      description: "Water plants.",
+      text: "Every morning.",
+    });
+    const { skillId, versionId } = await session.apply({
+      type: "shareSkill",
+      name: "prune",
+      from: { description: "Shared.", text: "In spring." },
+      botIds: [],
+      stamp,
+    });
+    const view = await profile(chosen);
+    const id = `skill-switch-${skillId}`;
+    await waitFor(() => ids(view).includes(id));
+    const before = alert.mock.calls.length;
+    await act(async () => control(view, id).onIsOnChange(true));
+    await waitFor(() => alert.mock.calls.length > before);
+    const useShared = alert.mock.calls
+      .at(-1)![2]
+      .find((each) => each.text === "Use the shared one")!;
+    await engine.call("library.rename", { skillId, versionId, name: "water" });
+    await act(async () => useShared.onPress!());
+    await waitFor(
+      () =>
+        tree(view).includes("This shared skill changed") ||
+        sent.some((each) => each.type === "switchSharedSkill" && !!each.archiveOwn),
+    );
+    expect(sent.filter((each) => each.type === "switchSharedSkill")).toEqual([
+      { type: "switchSharedSkill", skillId, botId, on: true, stamp },
+    ]);
+    await waitFor(() => ids(view).includes(id));
+    expect(control(view, id).isOn).toBe(false);
+    expect(tree(view)).toContain("This shared skill changed");
+  });
+
+  it("#8206: an older engine's skill card needs only its name, description and text", async () => {
+    const chosen = await pip({ skills: true });
+    chosen.engine.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, library: false, libraryOwn: false },
+    }));
+    const read = chosen.engine.read.bind(chosen.engine);
+    vi.spyOn(chosen.engine, "read").mockImplementation(async (kind, payload) =>
+      kind === "bot.skill"
+        ? { name: "prune", description: "Prune.", text: "Older instructions." }
+        : read(kind, payload),
+    );
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-skill-prune"));
+    await pressButton(view, "profile-skill-prune");
+    await waitFor(() => ids(view).includes("profile-document") || tree(view).includes("Try again"));
+    expect(tree(view)).toContain("Older instructions.");
+    expect(ids(view)).not.toContain("skill-edit");
+  });
+
+  it("#8206: an installed shared skill has a readable row before the agent reports it, ahead of agent-only skills", async () => {
+    const chosen = await pip();
+    const { botId, stamp, session, engine } = chosen;
+    const { skillId } = await session.apply({
+      type: "shareSkill",
+      name: "water",
+      from: { description: "Water plants.", text: "Water at dawn." },
+      botIds: [botId],
+      stamp,
+    });
+    const { key } = await session.apply({ type: "createTask", botId, text: "Hi", label: null });
+    await until(engine, (state) =>
+      state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
+    );
+    const count = chosen.reads("bot.commands").length;
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes(`skill-switch-${skillId}`));
+    expect(ids(view)).toContain("profile-skill-water");
+    expect(ids(view).indexOf("profile-skill-water")).toBeLessThan(
+      ids(view).indexOf("profile-skill-seed"),
+    );
+    expect(chosen.reads("bot.commands")).toHaveLength(count + 1);
+    await openOwn(view, "water");
+    expect(tree(view)).toContain("Water at dawn.");
+    expect(ids(view)).not.toContain("skill-edit");
+  });
+
+  it("#8206: runs refresh unused skills without reloading the library or interrupting an open skill editor", async () => {
+    const chosen = await pip({ skills: true });
+    const { botId, engine, sent } = chosen;
+    const view = await profile(chosen);
+    await openOwn(view);
+    await pressButton(view, "skill-edit");
+    await typeSkill(view, "text", "Still typing.");
+    const reads = () =>
+      sent.filter(
+        (each) =>
+          each.type === "listSharedSkills" ||
+          each.type === "listBotSkills" ||
+          each.type === "readBotSkill",
+      );
+    const before = reads();
+    for (const status of ["running", "done"] as const) {
+      const looks = sent.filter((each) => each.type === "listUnusedSkills").length;
+      await act(async () =>
+        engine.store.update((state) => ({
+          ...state,
+          bots: state.bots.map((bot) => ({ ...bot, commandsRev: (bot.commandsRev ?? 0) + 1 })),
+          tasksByBot: {
+            ...state.tasksByBot,
+            [botId]: state.tasksByBot[botId]!.map((task) => ({ ...task, status })),
+          },
+        })),
+      );
+      await waitFor(() => sent.filter((each) => each.type === "listUnusedSkills").length > looks);
+      expect(reads()).toEqual(before);
+      expect(control(view, "skill-text")).toMatchObject({ editable: true, value: "Still typing." });
+    }
+  });
+
   it("#8206: adds a skill before a run, edits its words and removes and restores the version it read", async () => {
     const chosen = await pip();
     const { botId, stamp, sent, session } = chosen;
