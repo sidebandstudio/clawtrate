@@ -130,6 +130,13 @@ import type { Push, PushKind } from "../push.ts";
 import { NOT_YET } from "../not-available.ts";
 import { Providers, PROVIDERS_TITLE, type Rename } from "./Providers.tsx";
 import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
+import { usePairedDevices } from "../paired-devices.ts";
+import {
+  deviceActions,
+  lastSeen,
+  pairedDetails,
+} from "../../../../packages/ui/src/setup/paired-devices.ts";
+import { PAIRED_WORDS as P } from "../../../../packages/ui/src/setup/paired-device-words.ts";
 import { OwnMarkSheet } from "../components/OwnMarkSheet.tsx";
 import {
   ownMark,
@@ -750,7 +757,114 @@ function OwnMarkRow({
   );
 }
 
+function PairedDevices({
+  devices: { read, note, busy, ask, retry, failed },
+  machine,
+}: {
+  devices: NonNullable<ReturnType<typeof usePairedDevices>>;
+  machine: string;
+}) {
+  const stack = stacked(useWindowDimensions().fontScale);
+  useSaid(note?.text ?? failed);
+  const rows = read?.kind === "listed" ? read.devices : [];
+  const details = pairedDetails(rows);
+  const Actions = stack ? VStack : HStack;
+  const button = (label: string, spoken: string, press: () => void, destructive = false) => (
+    <UIButton
+      {...(destructive && { role: "destructive" as const })}
+      onPress={press}
+      modifiers={[buttonStyle("bordered"), accessibilityLabel(spoken), disabled(busy)]}
+    >
+      <UIText
+        modifiers={[
+          multilineTextAlignment("center"),
+          frame({ minHeight: 44, ...(stack && { maxWidth: Infinity }) }),
+        ]}
+      >
+        {label}
+      </UIText>
+    </UIButton>
+  );
+  return (
+    <Group title={P.group}>
+      {!read && !note && <Words color="text-muted">{M.loading}</Words>}
+      {note && <Words color={note.alert ? "danger" : "text-muted"}>{note.text}</Words>}
+      {failed && <Words color="text-muted">{failed}</Words>}
+      {read?.kind === "failed" && !read.notAllowed && button(P.tryAgain, P.tryAgain, retry)}
+      {read?.kind === "listed" && rows.length === 0 && (
+        <Words color="text-muted">{P.empty(machine)}</Words>
+      )}
+      {read?.kind === "listed" &&
+        rows.map((device) => {
+          const self = device.id === read.self;
+          const { rename, remove } = deviceActions(device, read.self);
+          const detail = details.get(device.id) ?? null;
+          const which = P.which(device.name, detail);
+          const line = [
+            device.person,
+            detail,
+            !rename && (remove || self ? P.cantRename : P.cantChange),
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          const label = (
+            <VStack alignment="leading" spacing={2}>
+              <Words>{device.name}</Words>
+              {self && (
+                <Words style="subheadline" color="text-muted">
+                  {P.thisDevice}
+                </Words>
+              )}
+            </VStack>
+          );
+          const status = device.connected ? (
+            <Value value={P.connected} dot="connected" />
+          ) : (
+            <Words style="subheadline" color="text-muted">
+              {lastSeen(device.lastSeenAt)}
+            </Words>
+          );
+          return (
+            <VStack key={device.id} alignment="leading" spacing={6}>
+              {stack || !device.connected ? (
+                <>
+                  {label}
+                  {status}
+                </>
+              ) : (
+                <HStack spacing={8}>
+                  {label}
+                  <Spacer />
+                  {status}
+                </HStack>
+              )}
+              {line !== "" && (
+                <Words style="subheadline" color="text-muted">
+                  {line}
+                </Words>
+              )}
+              {(rename || remove) && (
+                <Actions spacing={8}>
+                  {rename &&
+                    button(P.rename, `${P.rename} ${which}`, () => ask("rename", device, which))}
+                  {remove &&
+                    button(
+                      P.remove,
+                      `${P.remove} ${which}`,
+                      () => ask("remove", device, which),
+                      true,
+                    )}
+                </Actions>
+              )}
+            </VStack>
+          );
+        })}
+    </Group>
+  );
+}
+
 function GatewayDetails({
+  paired,
   connection,
   look,
   updateRow,
@@ -758,6 +872,7 @@ function GatewayDetails({
   connection: ConnectionState;
   look: ModifierConfig[];
   updateRow: ReactNode;
+  paired: ReturnType<typeof usePairedDevices>;
 }) {
   const { c } = useTheme();
   const runtime = useRuntime();
@@ -766,6 +881,11 @@ function GatewayDetails({
   const machine = engine
     ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
     : undefined;
+  const list = paired?.read;
+  const ownName =
+    list?.kind === "listed"
+      ? list.devices.find((device) => device.id === list.self)?.name
+      : undefined;
   const mark = useOwnMark(runtime.ownMark);
   const marking = mark && machine !== undefined ? ownMarkView(mark.state, machine) : null;
   const press = (which: MarkButton["press"]) => void mark?.model[which]();
@@ -858,7 +978,9 @@ function GatewayDetails({
       )}
       <Group title={W.device}>
         <LabeledContent label={<Words color="text-muted">Name</Words>}>
-          <Words testID="gateway-device">{engineSession ? engineSession.name : DEVICE_NAME}</Words>
+          <Words testID="gateway-device">
+            {engineSession ? (ownName ?? engineSession.name) : DEVICE_NAME}
+          </Words>
         </LabeledContent>
         {deviceId ? (
           <LabeledContent label={<Words color="text-muted">Device ID</Words>}>
@@ -896,6 +1018,7 @@ function GatewayDetails({
           </VStack>
         )}
       </Group>
+      {paired && machine !== undefined && <PairedDevices devices={paired} machine={machine} />}
       {marking?.row && <OwnMarkRow row={marking.row} onPress={press} />}
       <Hosted>
         <View style={{ gap: S["space-5"] }}>
@@ -1065,6 +1188,13 @@ export function Settings({
   const machine = engine
     ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
     : undefined;
+  // A popped page stays drawn for the slide out. Its alerts stop taking presses as soon as it goes.
+  const paired = usePairedDevices(
+    visible && page === "gateway" ? runtime.pairedDevices : undefined,
+    connection,
+    machine ?? "",
+    redact,
+  );
   const connected = connection.status === "connected";
   const canUpdate = manage && (connected || asked);
   const updateWords =
@@ -1210,7 +1340,7 @@ export function Settings({
   const updateTerms = "Software updates engine version Clawtrate";
   const computers = matches(
     engine
-      ? `${M.machines} machines connect pair add access device address version forget ${multiple ? "" : machine} ${canUpdate ? "" : updateTerms}`
+      ? `${M.machines} machines connect pair add access device paired devices rename remove address version forget ${multiple ? "" : machine} ${canUpdate ? "" : updateTerms}`
       : `${W.gateway} ${redact(settingsGatewayName(connection))} connect address access version`,
   );
   const named =
@@ -1609,6 +1739,7 @@ export function Settings({
         titled(
           (computer && machineLabel(computer)) ?? titles.gateway,
           <GatewayDetails
+            paired={paired}
             key={runtime.generation}
             connection={connection}
             look={look}
