@@ -13,6 +13,7 @@ import {
   type BotBinding,
   type BridgeCommand,
   type ClawtrateState,
+  type EngineAgent,
   type GatewayAccount,
   type GatewayStamp,
   type Routine,
@@ -1066,6 +1067,43 @@ describe("#1649: Get help on a failed run, on iPhone", () => {
   const checked = (drawn: Drawn) =>
     all(drawn, "help-sheet").length === 1 && all(drawn, "help-status").length === 0;
 
+  it("#8258: the last failed run opens Update in Get help for a program that blocks this bot, then offers the message again", async () => {
+    const made = await onEngine([
+      [{ type: "end", outcome: "failed", failure: { kind: "other", tooOldToAsk: true } }],
+      [{ type: "end", outcome: "finished" }],
+    ]);
+    await made.send();
+    await until(() => made.t().runs[0]?.state === "failed");
+    const drawn = await drawEngine(made);
+    const { store } = made.chat.me.client;
+    const current = { agent: "codex", state: "ready" } as EngineAgent;
+    const old = { ...current, programNeeds: "asks", canUpdate: true } as const;
+    const show = (program: EngineAgent, permissions: "ask" | "full") =>
+      act(async () =>
+        store.update((state) => ({
+          ...state,
+          bots: state.bots.map((bot) => ({ ...bot, permissions })),
+          engineAgents: [program],
+        })),
+      );
+    await show(old, "full");
+    expect(textOf(one(drawn, "turn-error-help"))).toBe("Get help");
+    await show(old, "ask");
+    expect(textOf(one(drawn, "turn-error-help"))).toBe("Update");
+    await press(one(drawn, "turn-error-help"));
+    await act(() => until(() => checked(drawn)));
+    expect(textOf(one(drawn, "update-codex"))).toBe("Update");
+    expect(of(drawn, "updateAgent")).toEqual([]);
+    await show(current, "ask");
+    await act(() => until(() => checked(drawn)));
+    expect(all(drawn, "update-codex")).toHaveLength(0);
+    await press(one(drawn, "help-close"));
+    expect(textOf(one(drawn, "turn-error-help"))).toBe("Get help");
+    await press(one(drawn, "turn-error-retry"));
+    expect(of(drawn, "sendAgain")).toHaveLength(1);
+    await act(() => until(() => made.t().runs[1]?.state === "completed"));
+  });
+
   it("#1649: a failed run's Get help opens a sheet of the engine's checks in the Mac's words, and Check again checks the same run", async () => {
     const made = await failedOnEngine();
     const drawn = await drawEngine(made);
@@ -1857,4 +1895,33 @@ describe("#5276: a routine skipped while its plan was used up on iPhone", () => 
     await act(async () => old({ nativeEvent: {} }));
     expect(of(drawn, "runRoutineNow")).toEqual([]);
   });
+});
+
+it("#8282: a Stop held while the next run starts stops neither run", async () => {
+  const pace = paced();
+  const made = await onEngine(
+    [[PAUSE, { type: "say", pieces: ["Both disks have room."] }], [PAUSE]],
+    pace,
+  );
+  await made.send();
+  await until(() => made.t().runs[0]?.state === "running");
+  await made.chat.session.apply({
+    type: "sendMessage",
+    key: made.chat.key,
+    text: "And the backup?",
+    mode: "queue",
+    attachmentIds: [],
+  });
+  const drawn = await drawEngine(made);
+  const held = one(drawn, "stop");
+  await act(async () => {
+    await pace.next();
+    await until(() => made.t().runs[1]?.state === "running");
+  });
+  // Pressability drops a press whose button is gone.
+  expect(one(drawn, "stop") === held).toBe(false);
+  await press(one(drawn, "stop"));
+  expect(of(drawn, "stopRun")).toEqual([
+    { type: "stopRun", key: made.chat.key, runId: made.t().runs[1]!.id },
+  ]);
 });

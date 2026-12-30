@@ -107,7 +107,7 @@ export type Push = {
   /** This engine was removed: its bots' names go from the extension, and none are written again. */
   forget(engineId: string): void;
   /** "Show what bots say": null in a build without briefs. */
-  showWords: { on: Store<boolean>; set(on: boolean): void } | null;
+  showWords: { on: Store<boolean>; widgets?: boolean; set(on: boolean): void } | null;
   choices: Store<PushChoices>;
   setKind(kind: PushKind, on: boolean): void;
   device: Store<boolean | number>;
@@ -155,6 +155,7 @@ const phones = new WeakMap<
     startToken: string | undefined;
     tokens: Map<string, { token: string; address: Promise<string> }>;
     words: Store<boolean>;
+    wordsSaved: boolean;
     device: Store<boolean | number>;
     forgot: Promise<void>;
     moved: Store<number>;
@@ -177,10 +178,15 @@ export function createPush(
     device: createStore<boolean | number>(
       saved === "off" ? false : stillOff(Number(saved), Date.now()) ? Number(saved) : true,
     ),
+    wordsSaved: !widgets,
     words: createStore(briefs !== null && kept.get(SHOW_WORDS) === "on"),
     forgot: Promise.resolve(),
     moved: createStore(0),
   };
+  const syncWords = () => {
+    if (widgets && !phone.wordsSaved) phone.wordsSaved = widgets.showWords(phone.words.get());
+  };
+  syncWords();
   phones.set(host, phone);
   const { words, device } = phone;
   // Once a launch. Given the address it kept, the sender keeps it with this launch's token; one it
@@ -227,6 +233,8 @@ export function createPush(
   const waiting = createStore(typeof device.get() === "number" && kept.get(waitingKey) === "on");
   waiting.subscribe(() => kept.set(waitingKey, waiting.get() ? "on" : ""));
   const choices = createStore(keptChoices(kept.get(choicesKey)));
+  // What this computer last took of the pause (`device`).
+  let taken = waiting.get() ? null : device.get();
   // The zone quiet hours last went in, or null when none went.
   let zoneSent: string | null = null;
   const updates = new Map<string, { token: string; sending: boolean }>();
@@ -281,7 +289,11 @@ export function createPush(
         ...(zoneSent && { quiet: { ...quiet, timeZone: zoneSent } }),
         ...(pushBotCode && { botCode: true }),
       });
-      if (pushOffUntil && on === device.get()) waiting.set(false);
+      if (pushOffUntil) taken = on;
+      if (pushOffUntil && on === device.get()) {
+        waiting.set(false);
+        kept.set(waitingKey, "");
+      }
       writeNames();
     } else if (answer === "denied" || on === false) await engine.call("device.push.clear", {});
     if (widgets && gatewayId && !forgotten) {
@@ -306,6 +318,7 @@ export function createPush(
     return tell(answer).catch((error: unknown) => {
       if (mine !== tells) throw error;
       missed = true;
+      if (typeof device.get() === "number" && taken !== device.get()) waiting.set(true);
       if (error instanceof EngineRefusal) {
         const next = Math.min(wait * 2, PUSH_RETRY_MAX_MS);
         retry = setTimeout(() => quietly(told(permission.get() ?? answer, next)), wait);
@@ -372,6 +385,8 @@ export function createPush(
   const stopDevice = device.subscribe(() => {
     const connected = engine.store.get().connection.status === "connected";
     waiting.set(!connected && typeof device.get() === "number");
+    // The app may close before this computer answers.
+    if (typeof device.get() === "number") kept.set(waitingKey, "on");
     if (connected && canTell()) quietly(told(permission.get()!));
   });
   // A computer not connected now is given the new address with its next connection.
@@ -465,7 +480,11 @@ export function createPush(
     },
     showWords: briefs && {
       on: words,
+      widgets: !!widgets,
       set: (on) => {
+        if (widgets && !widgets.showWords(on))
+          throw new Error("This iPhone couldn't save this choice.");
+        phone.wordsSaved = true;
         kept.set(SHOW_WORDS, on ? "on" : "");
         phone.forgot = on ? Promise.resolve() : briefs.forget();
         words.set(on);
@@ -475,6 +494,7 @@ export function createPush(
     sent: () =>
       quietly((looked ??= now().then((answer) => (answer === "undetermined" ? ask() : undefined)))),
     foreground: (open) => {
+      if (open) syncWords();
       const before = permission.get();
       const moved = zoneSent !== null && zoneSent !== viewerZone();
       quietly(

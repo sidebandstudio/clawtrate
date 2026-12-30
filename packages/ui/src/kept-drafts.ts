@@ -13,7 +13,7 @@ export type Kept = {
 /** The browser's storage. The iPhone app reads a page's notes through here and has none: it throws. */
 export const storage = () => (globalThis as { localStorage?: Kept }).localStorage!;
 export function readDraft(key: string): string {
-  return drafts.has(key) ? drafts.get(key)! : keptDraft(key);
+  return drafts.get(key) ?? mine.get(key) ?? keptDraft(key);
 }
 
 // A message box's draft is one value, written at once: what its words are for, then the words (#6864).
@@ -76,13 +76,22 @@ const mine = new Map<string, string>();
 /** The box of `key` is drawn with `words`: read from the browser, unless they were typed here. */
 export function drawnWith(key: string, words: string): void {
   if (!drafts.has(key)) mine.set(key, words);
+  if (!choices.has(key)) choices.set(key, keptChoices(key));
 }
 /** The box of `key` is drawn no longer. */
 export function drawnNoMore(key: string): void {
-  if (!drafts.has(key)) mine.delete(key);
+  if (drafts.has(key)) return;
+  mine.delete(key);
+  choices.delete(key);
 }
 /** All the browser keeps for `key` goes into what this window writes there next. */
-export const takeOver = (key: string): void => void mine.set(key, keptDraft(key));
+export function takeOver(key: string): void {
+  const kept = keptDraft(key);
+  const here = choices.get(key);
+  if (here && kept && kept !== mine.get(key))
+    choices.set(key, togetherWith(here, keptChoices(key)));
+  mine.set(key, kept);
+}
 /** What stands above and below this window's words in `kept`. With no box drawn, all is as it read it. */
 function around(key: string, kept: string): [above: string, below: string] {
   const words = mine.get(key) ?? kept;
@@ -128,7 +137,7 @@ export function keepAnswers(key: string, answers: string | null, sent = false): 
 function takeIn(key: string): void {
   if (storage().getItem(WORDS_ALONE + key) === null) return;
   // Keep the hold before an edit leaves just one entry, even if the app ends between writes.
-  if (needsRecipient(key)) storage().setItem(partAt("-hand-to", key), "null");
+  if (keptNeedsRecipient(key)) storage().setItem(partAt("-hand-to", key), "null");
   storage().setItem(ENTRY + key, entryValue(keptEntry(key).words, null));
   storage().removeItem(WORDS_ALONE + key);
 }
@@ -236,6 +245,12 @@ export function writeEntry(
     const theirs = `\n${others}\n`.includes(`\n${words}\n`);
     const all = theirs || !words ? others : both(both(above, words), below);
     const own = theirs ? "" : words;
+    const here = choices.get(key);
+    try {
+      if (here && words) saveChoices(key, here, others);
+    } catch {
+      // Even if the hold or the app won't fit, keep the words.
+    }
     if (!all) removeEntry(key);
     else if (words && (!others || others === words)) putEntry(key, all, answers, beside);
     else if (all !== kept.words || (words && kept.answers !== answers)) {
@@ -243,6 +258,7 @@ export function writeEntry(
       // What this window's words are for says nothing of all of them.
       ours.delete(key);
     }
+    if (!words && here?.to === "null") here.to = null;
     mine.set(key, own);
   });
 }
@@ -294,11 +310,12 @@ const PARTS = [
   "-held-files",
   "-unread-files",
 ] as const;
-const partAt = (part: (typeof PARTS)[number], key: string) => `clawtrate.draft${part}.${key}`;
+const MOVED = [...PARTS, "-why"] as const;
+const partAt = (part: (typeof MOVED)[number], key: string) => `clawtrate.draft${part}.${key}`;
 
 /** Two versions left words for one box. Its one saved recipient can't speak for both.
  * A stored null in place of the bot means the person still has to pick one with @. */
-export function needsRecipient(key: string): boolean {
+export function keptNeedsRecipient(key: string): boolean {
   try {
     if (storage().getItem(partAt("-hand-to", key)) === "null") return true;
     const older = storage().getItem(WORDS_ALONE + key);
@@ -311,26 +328,55 @@ export function needsRecipient(key: string): boolean {
 }
 
 // An empty id keeps this draft untagged even beside an app. Only null inherits the app.
-const draftApps = new Map<string, string | null>();
+type Choices = { to: string | null; app: string | null };
+const togetherWith = (here: Choices, there: Choices): Choices => ({
+  to: here.to === there.to ? here.to : "null",
+  app: here.app === there.app ? here.app : "",
+});
+const choices = new Map<string, Choices>();
+export function keptChoices(key: string): Choices {
+  try {
+    const to = keptNeedsRecipient(key) ? "null" : storage().getItem(partAt("-hand-to", key));
+    return { to, app: storage().getItem(partAt("-app", key)) };
+  } catch {
+    return { to: null, app: null };
+  }
+}
+export const draftRecipient = (key: string) => (choices.get(key) ?? keptChoices(key)).to;
+export const needsRecipient = (key: string) => draftRecipient(key) === "null";
 /** Whether `value` at the entry `name` says that the person took the app out of a draft. */
 export const takesAppOut = (name: string, value: string): boolean =>
   value === "" && name.startsWith(partAt("-app", ""));
-export function readDraftApp(key: string): string | null {
-  if (draftApps.has(key)) return draftApps.get(key)!;
+export const readDraftApp = (key: string) => (choices.get(key) ?? keptChoices(key)).app;
+
+function saveChoices(key: string, here: Choices, others: string) {
+  const kept = keptChoices(key);
+  const { to, app } = others ? togetherWith(here, kept) : here;
+  if (to !== kept.to) {
+    try {
+      if (to === null) storage().removeItem(partAt("-hand-to", key));
+      else storage().setItem(partAt("-hand-to", key), to);
+    } catch {
+      if (to !== null) storage().setItem(partAt("-hand-to", key), "null");
+    }
+  }
+  if (app !== kept.app) {
+    if (app === null) storage().removeItem(partAt("-app", key));
+    else storage().setItem(partAt("-app", key), app);
+  }
+}
+export function changeChoices(key: string, change: Partial<Choices>): void {
+  const here = { ...(choices.get(key) ?? keptChoices(key)), ...change };
+  choices.set(key, here);
   try {
-    return storage().getItem(partAt("-app", key));
+    const others = keptBeside(key);
+    if (!others || mine.get(key)) saveChoices(key, here, others);
   } catch {
-    return null;
+    // Storage may be unavailable; the draft still lives for this page.
   }
 }
 export function writeDraftApp(key: string, app: string | null): void {
-  try {
-    if (app !== null) storage().setItem(partAt("-app", key), app);
-    else storage().removeItem(partAt("-app", key));
-    draftApps.delete(key);
-  } catch {
-    draftApps.set(key, app);
-  }
+  changeChoices(key, { app });
 }
 
 /** One tag covers the whole draft. Words for different apps go back together without one. */
@@ -382,7 +428,7 @@ export const holdsKept = (key: string): boolean =>
   PARTS.some((part) => storage().getItem(partAt(part, key)) !== null);
 /** Whether the words at `key` are for this page alone (`secret`). */
 export const isSecretDraft = (key: string): boolean => (unkept.get(key) ?? Infinity) < Infinity;
-/** Whether this window wrote the words of `key`: it reads any other from the browser each time. */
+/** Whether this window wrote the words of `key` or only drew them from storage. */
 export const typedHere = (key: string): boolean => drafts.has(key);
 /**
  * What the message box on screen shows: another window that ends the chat ends what the browser keeps
@@ -405,45 +451,61 @@ export function letGoTyped(key: string): void {
   drafts.delete(key);
   ours.delete(key);
   mine.delete(key);
-  draftApps.delete(key);
+  choices.delete(key);
   if (unkept.delete(key)) for (const tell of unkeptReaders) tell();
 }
 
-/**
- * Moves what the browser keeps of the draft `from` to `to` and marks it decided: all of it, or
- * nothing when storage refuses any of that (false), the draft then still where it was. Never
- * throws, also when storage doesn't take that back: a chat is drawn with it.
- */
-export function moveKept(from: string, to: string): boolean {
-  let store: Kept;
-  let parts: (readonly [(typeof PARTS)[number], string])[];
+// Older builds join as soon as they see words. Give them the app and recipient first.
+const COPY_ORDER = new Set(["-app", "-hand-to", ...MOVED] as const);
+
+/** A close after the arrival mark can leave part of the verified copy at the stand-in. */
+export function finishMove(from: string, to: string): void {
   try {
-    store = storage();
-    parts = PARTS.flatMap((part) => {
-      const value = store.getItem(partAt(part, from));
-      return value === null ? [] : [[part, value] as const];
-    });
+    const store = storage();
+    for (const part of MOVED) {
+      const name = partAt(part, from);
+      const value = store.getItem(name);
+      if (value !== null && value === store.getItem(partAt(part, to))) store.removeItem(name);
+    }
   } catch {
-    // Storage is unavailable: the draft is in this window's memory alone.
-    markArrived(from);
-    return true;
+    // Already safe at the destination.
   }
+}
+
+/** Resume an exact partial copy. A different draft still goes through the usual join. */
+export function moveKept(
+  from: string,
+  to: string,
+  occupied = false,
+  ...extra: (readonly [string, string])[]
+): boolean | "join" {
+  const added: string[] = [];
   try {
-    // Taken away first: a full store has room for a draft once, not twice.
-    for (const [part] of parts) store.removeItem(partAt(part, from));
-    for (const [part, value] of parts) store.setItem(partAt(part, to), value);
-    store.setItem(arrivedMark(from), "1");
-    return true;
+    const store = storage();
+    if (!store) return occupied ? "join" : true;
+    const copy = new Map<string, string | null>(extra);
+    for (const part of COPY_ORDER) copy.set(partAt(part, to), store.getItem(partAt(part, from)));
+    let matches = false;
+    for (const [name, value] of copy) {
+      const there = store.getItem(name);
+      if (there === null) continue;
+      if (there !== value) return "join";
+      if (!extra.some(([key]) => key === name)) matches = true;
+    }
+    if (occupied && !matches) return "join";
+    copy.set(arrivedMark(from), "1");
+    for (const [name, value] of copy) {
+      if (value === null || store.getItem(name) === value) continue;
+      store.setItem(name, value);
+      added.push(name);
+      if (store.getItem(name) !== value) throw new Error("Draft copy was not saved");
+    }
   } catch {
-    for (const [part] of parts) store.removeItem(partAt(part, to));
-    for (const [part, value] of parts)
-      try {
-        store.setItem(partAt(part, from), value);
-      } catch {
-        // The caller still holds it.
-      }
+    for (const name of added.reverse()) storage().removeItem(name);
     return false;
   }
+  finishMove(from, to);
+  return true;
 }
 
 /** Told which drafts were dropped, and what the browser kept of them, by its name there. */
@@ -455,7 +517,7 @@ export function onDropped(listener: Dropped): void {
 }
 /** Drops the drafts whose key `which` picks, a message's files and the like with its words. */
 export function dropDrafts(which: (key: string) => boolean): void {
-  for (const held of [drafts, ours, mine, draftApps, failedParts])
+  for (const held of [drafts, ours, mine, choices, failedParts])
     for (const key of [...held.keys()]) if (which(key)) held.delete(key);
   for (const key of [...unkept.keys()]) if (which(key)) unkept.delete(key);
   for (const tell of unkeptReaders) tell();

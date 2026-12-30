@@ -51,6 +51,27 @@ public final class ClawtrateWidgetsModule: Module {
       }
     }
 
+    Function("showWords") { (on: Bool) -> Bool in
+      guard WidgetSnapshot.saveWords(on, write: BriefKeychain.write, read: BriefKeychain.read,
+        delete: BriefKeychain.delete)
+      else { return false }
+      WidgetCenter.shared.reloadAllTimelines()
+      Task {
+        for run in Run.activities {
+          if run.activityState != .ended {
+            let content = run.content
+            var state = content.state
+            state.showWords = on
+            await run.update(ActivityContent(state: state, staleDate: content.staleDate,
+              relevanceScore: content.relevanceScore))
+          }
+          // An ended banner can still be visible, but can no longer be redrawn.
+          if !on && run.activityState == .ended { await run.end(nil, dismissalPolicy: .immediate) }
+        }
+      }
+      return true
+    }
+
     AsyncFunction("widgetToken") { () async -> String? in
       guard #available(iOS 26, *), let data = await WidgetCenter.shared.currentPushInfo?.token
         ?? BriefKeychain.read("widgetToken") else { return nil }

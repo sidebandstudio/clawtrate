@@ -33,6 +33,8 @@ import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, View } from "react-native";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
+import { mayUpdateAgent, updateForRun } from "../../../../packages/ui/src/setup/agent-update.ts";
+import { AGENT_FACTS, FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { awayWords } from "../../../../packages/ui/src/background-engine.ts";
 import {
@@ -321,9 +323,11 @@ export function TurnError({
   const { c } = useTheme();
   const { client, send, redact, engine } = useRuntime();
   const { limit } = row;
-  // Only a card a usage limit stopped follows the subscriptions, the bot's and its run's wait.
+  // Only the last failed run follows its program. Earlier failures are history.
+  const last =
+    row.help && client.store.get().transcripts[env.taskKey]?.runs.at(-1)?.id === row.runId;
   const state = useSyncExternalStore(
-    limit === null ? unchanging : watchMachine(client.store),
+    limit === null && !last ? unchanging : watchMachine(client.store),
     client.store.get,
   );
   const accounts = state.accounts.accounts;
@@ -381,6 +385,20 @@ export function TurnError({
   // the engine says what became of it.
   const transcript = state.transcripts[env.taskKey];
   const run = transcript?.runs.find((each) => each.id === row.runId);
+  const program = last && state.engineAgents?.find((each) => each.agent === binding?.provider);
+  const bot = program && state.bots.find((each) => each.id === env.botId);
+  const update =
+    program &&
+    bot &&
+    run &&
+    updateForRun(program, bot, run, transcript?.runs.at(-1)) &&
+    live &&
+    mayUpdateAgent(state.connection) &&
+    program.canUpdate &&
+    !program.updating &&
+    !program.updateWaits
+      ? AGENT_FACTS[program.agent].name
+      : null;
   const asked = transcript?.items.find((item) => item.id === run?.anchorItemId);
   const waits = run?.atReset?.state === "waiting" ? run.atReset.at : null;
   const resets = waits ?? limit?.resetsAt ?? null;
@@ -783,7 +801,9 @@ export function TurnError({
           {helps && (
             <Button
               testID="turn-error-help"
-              label={HELP_WORDS.title}
+              label={update ? FIRST_RUN_WORDS.update : HELP_WORDS.title}
+              spoken={update ? `${FIRST_RUN_WORDS.update} ${update}` : HELP_WORDS.title}
+              {...(update && { hint: "Opens Get help." })}
               onPress={() => setHelpOpen(true)}
             />
           )}

@@ -955,6 +955,11 @@ export type Task = {
   /** On the engine, the machine its next queued run is bound to (`WorkMachine.id`): it waits there. */
   waitsFor?: string;
   /**
+   * On the engine, while a run of it goes on: a message sent from here now waits for a run of its
+   * own, as what the task runs on was changed since that began, or it holds someone else's words.
+   */
+  sendsApart?: true;
+  /**
    * On the engine, when a message last came that was no routine's run's; null when none ever did.
    * Absent while it is `updatedAt`, and from a gateway or engine that doesn't tell the two apart.
    */
@@ -2622,6 +2627,8 @@ export type WorkMachine = {
    * said, also while it is away. `limited`: it doesn't let a bot have full access either.
    */
   asksNotYet?: { agents: string[]; limited?: true };
+  /** This connection and the most bots it may bring now. Older engines omit this. */
+  moveLink?: { id: string; bots?: number };
   /** It brings its own engine's bots to this one now; an older engine never says so. */
   bringing?: true;
   /**
@@ -2684,6 +2691,8 @@ export type BotHome = {
   engineId?: string;
   /** `tasksByBot` is its engine's own list, read since it connected. */
   tasksRead?: true;
+  /** False when the window alone knows which replies were read on this computer. */
+  canOperate?: boolean;
   /** Its engine's version, as that engine says it, while it is connected. */
   engineVersion?: string;
   /** Where that engine's own update stands, as `engineUpdate` says it where the bots live. */

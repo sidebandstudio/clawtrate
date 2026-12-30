@@ -197,8 +197,8 @@ export function engineClient(
     holdsQueued: true,
     // Said after each welcome: only a device on another computer may let a new one in.
     here: false,
-    // Only to say that something waits: its card is answered on the computer for now (#4898).
     showsServiceWaits: true,
+    showsWorkspaces: true,
     // Keep recently visited chats ready for instant reopening via incremental `after` follow.
     cacheClosedTasks: 16,
     // A connection that dies but looks open, after a network change, is let go and dialled again

@@ -1,7 +1,10 @@
 // The apps open in a window (packages/ui/src/apps/open-apps.ts): which places share a session, when
 // one is made anew, and what lasts when the last place goes.
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   mergePageValues,
+  type AppSummary,
   type AppSource,
   type BridgeCommand,
   type ClawtrateBridge,
@@ -16,6 +19,11 @@ import {
   sendKeptEntries,
 } from "../src/apps/open-apps.ts";
 import { forgetAppWrites } from "../src/kept-drafts.ts";
+
+import { AppSurface } from "../src/apps/AppSurface.tsx";
+import { BridgeProvider } from "../src/bridge.tsx";
+
+vi.mock("../src/work/InteractivePage.tsx", () => ({ PageSurface: () => null }));
 
 const kept = new Map<string, string>();
 Object.assign(globalThis, {
@@ -1057,4 +1065,29 @@ describe("the entries an earlier start left waiting", () => {
       if (windows === 1) expect(writes).toHaveLength(2);
     },
   );
+});
+
+it("#7132: only a saved app with changes allowed points to What changed for a deleted entry", async () => {
+  const app = await open();
+  await settled();
+  app.session
+    .open(() => {})
+    .receive({
+      appWrite: { n: 1, ops: [{ op: "update", id: "gone", set: { reps: 2 }, seen: { reps: 1 } }] },
+    });
+  const bar = (saved: boolean, canOperate: boolean) => {
+    now = { ...now, connection: { ...now.connection, canOperate } };
+    const summary = { id, version: 1, name: "Sets", saved } as AppSummary;
+    return renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(AppSurface, { app: summary }),
+      }),
+    );
+  };
+  expect(bar(true, true)).toContain("What changed");
+  expect(bar(true, true)).not.toContain("Try again");
+  expect(bar(true, true)).toContain("Discard");
+  expect(bar(false, true)).not.toContain("What changed");
+  expect(bar(true, false)).not.toContain("What changed");
 });

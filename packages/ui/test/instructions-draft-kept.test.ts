@@ -205,6 +205,74 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     expect(field().props.value).toBe("Waters the beds.");
   });
 
+  it.each(["Save", "Cancel"])(
+    "#7971: %s in one window leaves the other window's newer How it works draft after reload",
+    async (action) => {
+      await open(10);
+      await type("Plans my week.");
+      const first = tree!;
+      tree = null;
+      try {
+        await open(10);
+        expect(field().props.value).toBe("Plans my week.");
+        await type("Plans my month.");
+      } finally {
+        if (tree) await act(async () => tree!.unmount());
+        tree = first;
+      }
+      await press(action);
+      expect(writes).toEqual(action === "Save" ? ["Plans my week."] : []);
+      await open(10);
+      expect(field().props.value).toBe("Plans my month.");
+      await press("Cancel");
+      await open(10);
+      expect(field().props.value).toBe("Waters the beds.");
+    },
+  );
+
+  it.each(["Save", "Cancel"])(
+    "#7971: %s of a draft held in memory leaves newer words on disk",
+    async (action) => {
+      const key = "clawtrate.instructions-draft.engine-a\npip";
+      const page = await open(10);
+      const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+        throw new Error("Full");
+      });
+      try {
+        await type("Plans my week.");
+      } finally {
+        full.mockRestore();
+      }
+      const newer = {
+        text: "Plans my month.",
+        base: read("AGENTS.md", "Waters the beds."),
+        createdAt: 10,
+      };
+      storage.set(key, JSON.stringify({ "AGENTS.md": newer }));
+      await press(action);
+      expect(page.hasUnsaved("engine-a", "pip", "AGENTS.md", 10)).toBe(true);
+      await open(10);
+      expect(field().props.value).toBe("Plans my month.");
+    },
+  );
+
+  it("#7971: Cancel after running out of space also drops this editor's last stored edit", async () => {
+    await open(10);
+    await type("Plans my week.");
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("Full");
+    });
+    try {
+      await type("Plans my month.");
+      await type("Plans my year.");
+    } finally {
+      full.mockRestore();
+    }
+    await press("Cancel");
+    await open(10);
+    expect(field().props.value).toBe("Waters the beds.");
+  });
+
   it("#7518: saving after storage recovers clears the quit warning and keeps the other window's Personality draft", async () => {
     const key = "clawtrate.instructions-draft.engine-a\npip";
     await open(10);

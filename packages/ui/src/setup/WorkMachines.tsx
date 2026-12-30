@@ -28,7 +28,7 @@ import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { PAGE_TITLE } from "../settings/parts.tsx";
 import { ServerIcon } from "./machine-icons.tsx";
 import { ENGINE_PROGRAM, MACHINES_WORDS as W } from "./machine-words.ts";
-import { lastSeen } from "./PairedDevices.tsx";
+import { lastSeen } from "./paired-devices.ts";
 
 /** What the row's end, and its grey line at phone width, say of it. */
 export const workState = (machine: WorkMachine): { tone?: "ok"; word: string } =>

@@ -595,6 +595,68 @@ describe("#3873: a bot removes its own skill when the person asks", () => {
     expect(lines(await e.now())).toEqual([REMOVED, REMOVED, THERE, learned]);
   });
 
+  it("#7308: a run claims neither a skill the person adds nor one they edit while it works", async () => {
+    const e = await engineWith();
+    await e.run(async () => {
+      await e.call("bot.skill.add", { ...TIDE, name: "moon" });
+      const read = await send(e.peer, "read", "bot.skill", { botId: e.botId, name: TIDE.name });
+      const { file: name, hash } = read.value as Frame;
+      await e.call("bot.file.write", { name, hash, text: "My own steps." });
+    });
+    expect(lines(await e.now())).toEqual([]);
+  });
+
+  it("#7308: a person's save leaves the bot's earlier script edits for Undo alone", async () => {
+    const e = await engineWith();
+    const skill = join(e.folder, "skills/tide-table");
+    const prior = join(skill, "script.sh");
+    const added = join(skill, "extra.sh");
+    writeFileSync(prior, "before");
+    await e.run(async () => {
+      writeFileSync(prior, "after");
+      writeFileSync(added, "new");
+      const read = await send(e.peer, "read", "bot.skill", { botId: e.botId, name: TIDE.name });
+      const { file: name, hash } = read.value as Frame;
+      await e.call("bot.file.write", { name, hash, text: "My own steps." });
+    });
+    const [message] = messages(await e.now(), "system");
+    expect(message?.line).toMatchObject({ kind: "skill-learned", change: "changed" });
+    const { changeId } = message!.line as Frame;
+    await e.run(() => e.call("bot.skill.undo", { changeId }));
+    expect(readFileSync(prior, "utf8")).toBe("before");
+    expect(existsSync(added)).toBe(false);
+    expect(readFileSync(join(skill, "SKILL.md"), "utf8")).toBe("My own steps.");
+    expect(messages(await e.now(), "system")).toHaveLength(1);
+  });
+
+  it("#7308: Undo of a bot's later change restores the person's save during that run", async () => {
+    const e = await engineWith();
+    const file = join(e.folder, "skills/tide-table/SKILL.md");
+    await e.run(async () => {
+      const read = await send(e.peer, "read", "bot.skill", { botId: e.botId, name: TIDE.name });
+      const { file: name, hash } = read.value as Frame;
+      await e.call("bot.file.write", { name, hash, text: "My own steps." });
+      writeFileSync(file, "The bot's steps.");
+    });
+    const [message] = messages(await e.now(), "system");
+    expect(message?.line).toMatchObject({ kind: "skill-learned", change: "changed" });
+    const { changeId } = message!.line as Frame;
+    await e.run(() => e.call("bot.skill.undo", { changeId }));
+    expect(readFileSync(file, "utf8")).toBe("My own steps.");
+    expect(messages(await e.now(), "system")).toHaveLength(1);
+  });
+
+  it("#7308: a skill made after the person removes one of that name is new to the run", async () => {
+    const e = await engineWith();
+    const skill = join(e.folder, "skills/tide-table");
+    await e.run(async () => {
+      await e.call("bot.skill.remove", { name: TIDE.name });
+      mkdirSync(skill);
+      writeFileSync(join(skill, "SKILL.md"), "New steps.");
+    });
+    expect(lines(await e.now())).toEqual(["Learned a skill: tide-table"]);
+  });
+
   it("#3873: only a skill removed whole is put back, never the files an Undo of a change replaced", async () => {
     const e = await engineWith();
     const file = join(e.folder, "skills/tide-table/SKILL.md");

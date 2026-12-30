@@ -83,15 +83,18 @@ private struct NowProvider: TimelineProvider {
 private struct RunList: View {
   let runs: Runs
   @Environment(\.widgetFamily) var family
+  @Environment(\.showsWidgetContainerBackground) var background
   @Environment(\.widgetRenderingMode) var mode
   @Environment(\.colorScheme) var scheme
 
   var body: some View {
     let dark = scheme == .dark
     let plain = mode != .fullColor
+    let show = WidgetSnapshot.showsWords(on: family.place, background: background,
+      accented: mode == .accented, read: BriefKeychain.read)
     Group {
-      if family == .accessoryRectangular {
-        RunLine(runs: runs.rows)
+      if family == .accessoryRectangular || !show {
+        RunLine(runs: runs.rows, showWords: show)
       } else {
         RunBoard(runs: runs.rows, idle: runs.idle, small: family == .systemSmall,
           rows: family == .systemLarge ? 6 : 3, dark: dark, plain: plain)
@@ -113,8 +116,13 @@ struct WorkingWidget: Widget {
 
 private extension ActivityViewContext where Attributes == BotActivity {
   var run: BotRun {
-    Working.read(attributes.engineId).run(attributes, state.state,
+    var run = Working.read(attributes.engineId).run(attributes, state.state,
       since: state.since, stale: isStale)
+    if !WidgetSnapshot.showsWords(read: BriefKeychain.read) {
+      run.name = "Clawtrate"
+      run.task = nil
+    }
+    return run
   }
 }
 

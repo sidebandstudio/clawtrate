@@ -129,6 +129,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bounds.ts:NO_POOLS": "static, empty and frozen by type, never grown",
   "packages/core/src/bounds.ts:EMPTY_BEFORE": "static, empty and frozen by type, never grown",
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
+  "packages/core/src/quotes.ts:sheetMarks": "static, how eight marks of a sheet's name are sent",
+  "packages/core/src/quotes.ts:originalMarks": "static, the same eight marks read back",
   "packages/core/src/bot-profile.ts:INSTRUCTION_FILES": "static, two workspace filenames",
   "packages/core/src/instructions.ts:SHORTEN_STEPS":
     "static, the five share steps for instructions over the save limit",
@@ -392,6 +394,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/remote-bridge.ts:createRemoteBridge>reopens":
     "renderer; one per listener for reopen results, removed by its unsubscribe",
   // Hosts.
+  "apps/desktop/src/main/dock-count.ts:dockCount>counts":
+    "rebuilt with at most one count per computer still listed, cleared before taking a window's count",
   "apps/desktop/src/main/index.ts:<anonymous>>agreed":
     "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
   "apps/desktop/src/main/menu-bar.ts:restartQuestion>covered":
