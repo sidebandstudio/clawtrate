@@ -294,6 +294,59 @@ describe("Updating the bot's program in Get help", () => {
     expect(native.announced).toContain("Codex no longer needs an update.");
   });
 
+  it("#8258: Get help rechecks an updated program whose sign-in is not known", async () => {
+    send.mockImplementation(async (command) =>
+      command.type === "updateAgent" ? { result: "installed" } : undefined,
+    );
+    await open(
+      engineHelpChecks(
+        answer({ agents: [{ agent: "codex", state: "unknown", signInCommand: null }] }),
+        PHONE,
+      ),
+    );
+    await show({ ...old, state: "unknown" });
+    await press("update-codex");
+    await show({ agent: "codex", state: "unknown" } as EngineAgent);
+    expect(sent("helpCheck")).toHaveLength(2);
+  });
+  it("#8258: Try again warns about lost chats after an update that another device started", async () => {
+    await open(engineHelpChecks(answer(), PHONE));
+    await show({ ...old, updateBroke: true });
+    expect(textOf(byId("update-codex"))).toContain("Try again");
+    expect(textOf(view!.root)).toContain(W.losesChats("Codex", COMPUTER));
+  });
+  it("#8258: Get help checks again when an update leaves no program", async () => {
+    send.mockImplementation(async (command) =>
+      command.type === "updateAgent" ? { result: "failed", reason: "installer-failed" } : undefined,
+    );
+    await open(engineHelpChecks(answer(), PHONE));
+    await show(old);
+    await press("update-codex");
+    await show({ agent: "codex", state: "not-found" } as EngineAgent);
+    expect(sent("helpCheck")).toHaveLength(2);
+  });
+  it("#8258: an update that waited when the connection dropped still says it is unconfirmed", async () => {
+    const end = Promise.withResolvers<unknown>();
+    send.mockImplementation(async (command) =>
+      command.type === "updateAgent" ? end.promise : undefined,
+    );
+    await open(engineHelpChecks(answer(), PHONE));
+    await show(old);
+    await press("update-codex");
+    await show({ ...old, updateWaits: true });
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, status: "reconnecting" },
+      })),
+    );
+    await act(async () => end.reject(Object.assign(new Error(), { name: "OutcomeUnknownError" })));
+    await act(async () =>
+      store.update((state) => ({ ...state, connection: BASE.connection, engineAgents: [old] })),
+    );
+    expect(textOf(byId("update-codex"))).toContain("Try again");
+  });
+
   it("#8258: Get help limits Update to this bot's program here and the person allowed to change it", async () => {
     await open(engineHelpChecks(answer(), PHONE));
     await show(old);
