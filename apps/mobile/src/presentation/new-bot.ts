@@ -115,8 +115,9 @@ export type NewBotDraft = {
   permissions?: "full" | "ask";
   /** The Create a press sent on the engine and no answer ended (`engineCreate`). */
   tried: TriedCreate | null;
-  /** The card of a bot's suggestion it was opened from, which its Create names. */
   suggested?: BotTeamPress | undefined;
+  /** A refused suggestion becomes an ordinary draft, with the earlier one still waiting. */
+  previous?: NewBotDraft | undefined;
 };
 
 export const freshNewBot = (): NewBotDraft => ({
@@ -169,8 +170,6 @@ export function newBotSetup(
 
 export function useNewBotDraft(gatewayId: string | null) {
   const [draft, setDraft] = useState(freshNewBot);
-  // The person's own draft, put by while New bot holds a bot's suggestion.
-  const own = useRef<NewBotDraft | null>(null);
   // Each suggestion as it was when New bot was left, by its card, until its bot is made (#5864).
   const suggestions = useRef(new Map<string, NewBotDraft>());
   const cardOf = ({ messageId, proposalId }: BotTeamPress) =>
@@ -187,34 +186,25 @@ export function useNewBotDraft(gatewayId: string | null) {
         suggested: undefined,
       }));
   }
-  const ownAgain = (current: NewBotDraft, otherwise: NewBotDraft) =>
-    current.suggested ? (own.current ?? freshNewBot()) : otherwise;
   return {
     draft,
     patch: (patch: Partial<NewBotDraft>) => setDraft((current) => ({ ...current, ...patch })),
-    reset: () =>
-      setDraft((current) => {
-        if (current.suggested) suggestions.current.delete(cardOf(current.suggested));
-        return ownAgain(current, freshNewBot());
-      }),
-    /** New bot filled in with a bot's suggestion, as it was left there before. */
-    suggest: ({ name, job, proposal }: Pick<SuggestedBot, "name" | "job" | "proposal">) =>
-      setDraft((current) => {
-        if (!current.suggested) own.current = current;
-        return (
-          suggestions.current.get(cardOf(proposal)) ?? {
-            ...freshNewBot(),
-            name,
-            job,
-            suggested: proposal,
-          }
-        );
-      }),
-    /** New bot was left: a suggestion's draft is put by for its card, and the person's own is back. */
+    reset: () => setDraft((current) => current.previous ?? freshNewBot()),
+    suggest: ({ name, job, proposal }: Pick<SuggestedBot, "name" | "job" | "proposal">) => {
+      const card = cardOf(proposal);
+      const left = suggestions.current.get(card);
+      suggestions.current.delete(card);
+      setDraft((current) => ({
+        ...(left ?? { ...freshNewBot(), name, job, suggested: proposal }),
+        previous: current.suggested ? current.previous : current,
+      }));
+    },
     leave: () =>
       setDraft((current) => {
-        if (current.suggested) suggestions.current.set(cardOf(current.suggested), current);
-        return ownAgain(current, current);
+        if (!current.suggested) return current;
+        const { previous, ...left } = current;
+        suggestions.current.set(cardOf(current.suggested), left);
+        return previous ?? freshNewBot();
       }),
   };
 }
@@ -243,7 +233,11 @@ export function useRefreshAccounts(
   return { readingAccounts, refresh };
 }
 
-export function botAccounts({ connection, accounts }: ClawtrateState, stamp: GatewayStamp) {
+export function botAccounts(
+  { connection, accounts, engineAgents }: ClawtrateState,
+  stamp: GatewayStamp,
+  settingUp: boolean,
+) {
   const connected = sameStamp(stamp, connection) && connection.status === "connected";
   const { connectedAt } = connection;
   const currentRead =
@@ -251,10 +245,16 @@ export function botAccounts({ connection, accounts }: ClawtrateState, stamp: Gat
   const failed = connected && accounts.status === "error";
   const ready = currentRead && accounts.status === "ready";
   const shared = ready ? sharedAccounts(accounts) : [];
-  // On the engine, its machine's name; there, one account that can answer is chosen for you.
   const on = engineMachine(connection);
-  const answering = shared.filter((a) => on !== undefined && engineState(a, on) === null);
-  return { currentRead, failed, ready, shared, on, answering };
+  // Another agent becoming ready mustn't take the place of a sign-in still on screen.
+  const answering = settingUp
+    ? []
+    : shared.filter((a) => on !== undefined && engineState(a, on) === null);
+  const setup =
+    ready && on && !answering.length && engineAgents?.length
+      ? { rows: engineAgents, computer: on }
+      : null;
+  return { currentRead, failed, ready, shared, on, answering, setup };
 }
 
 export function accountPlan(

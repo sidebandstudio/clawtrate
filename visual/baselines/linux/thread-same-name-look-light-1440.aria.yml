@@ -28,7 +28,7 @@
               - button "Weekly backup check"
               - button "Settle Weekly backup check"
             - listitem:
-              - button "Show 11 more"
+              - button "Show 11 more, unread": Show 11 more
             - listitem:
               - button "Settled"
         - listitem:

@@ -7,6 +7,9 @@
 // itself, as all added files do.
 
 import { useSyncExternalStore } from "react";
+import { RECORDING_DRAFT } from "@clawtrate/core";
+import { atRisk, onEntryCopy } from "./apps/entry-copy.ts";
+import { isPageDraft } from "./bots/page-drafts.ts";
 import { onUnkept, unkeptDrafts } from "./kept-drafts.ts";
 import { heldQuoteCount, onQuotes, quotePlaces } from "./quotes.ts";
 import { followTyped } from "./typed-words.ts";
@@ -17,12 +20,27 @@ const files = new Map<string, number>();
 const onlyHere = new Map<string, number>();
 /** The forms holding words on a step that isn't drawn, and since when. */
 const words = new Map<string, number>();
-/** The recording: under way or waiting on screen, or the key of the draft it waits for. */
-let recording: string | boolean = false;
+/** Those of them that the disk has too, as a routine's. */
+const onDisk = new Set<string>();
+const HOUR_MS = 60 * 60_000;
+const pages = new Map<symbol, number>();
+/** The draft a recording waits for. A live dictation can be in a different chat. */
+let recording: string | null = null;
+let dictating = false;
 const listeners = new Set<() => void>();
 const tellAll = () => {
   for (const listener of [...listeners]) listener();
 };
+
+// Entries refused before they could wait have no disk copy. Count them once per app,
+// however many places show its form.
+const refused = new Map<string, number>();
+export function holdRefused(app: string, count: number) {
+  if ((refused.get(app) ?? 0) === count) return;
+  if (count) refused.set(app, count);
+  else refused.delete(app);
+  tellAll();
+}
 
 /**
  * A composer's files not yet sent, and how many of them a restart loses; zero when it is cleared or
@@ -36,11 +54,16 @@ export function holdFiles(key: string, count: number, lost = count): void {
   tellAll();
 }
 
-/** A shown form's words that no field on screen has and nothing keeps; false once they are gone. */
-export function holdWords(key: string, holds: boolean): void {
-  if (words.has(key) === holds) return;
-  if (holds) words.set(key, Date.now());
-  else words.delete(key);
+/**
+ * A shown form's words that no field on screen has; false once they are gone. Nothing keeps them,
+ * unless the disk has them as they are now (`stored`).
+ */
+export function holdWords(key: string, holds: boolean, stored = false): void {
+  if (words.has(key) === holds && onDisk.has(key) === stored) return;
+  if (!holds) words.delete(key);
+  else if (!words.has(key)) words.set(key, Date.now());
+  if (stored) onDisk.add(key);
+  else onDisk.delete(key);
   tellAll();
 }
 
@@ -54,10 +77,31 @@ export function holdSend(id: string, key: string | null): void {
   tellAll();
 }
 
-/** A dictation under way, or a recording that waits: on screen, or for a draft that isn't. */
-export function holdRecording(holds: string | boolean): void {
-  if (recording === holds) return;
-  recording = holds;
+/** One frame, even when two show the same page. Main waits 24 hours from the reported hour.
+ * Bound that wait to 72 hours from the first uncleared edit, even for a noisy frame. */
+export function pageEditsHere() {
+  const key = Symbol();
+  let first: number | null = null;
+  return (edited: boolean) => {
+    if (edited) {
+      const now = Date.now();
+      first ??= now;
+      const at = Math.min(now, first + 48 * HOUR_MS);
+      if (pages.get(key) === at) return;
+      pages.set(key, at);
+    } else {
+      first = null;
+      if (!pages.delete(key)) return;
+    }
+    tellAll();
+  };
+}
+
+/** A recording that waits, on screen or elsewhere, and whether dictation is under way. */
+export function holdRecording(key: string | null, live = false): void {
+  if (recording === key && dictating === live) return;
+  recording = key;
+  dictating = live;
   tellAll();
 }
 
@@ -118,7 +162,7 @@ export function tasksListed(engineId: string, keys: readonly string[], whole: bo
   const waiting = [
     ...files.keys(),
     ...unkeptDrafts().keys(),
-    ...(typeof recording === "string" ? [recording] : []),
+    ...(recording !== null ? [recording] : []),
     ...quotePlaces().map(({ gatewayId, taskKey }) => engineKey(gatewayId, taskKey)),
   ];
   return [...before].filter(
@@ -142,66 +186,93 @@ export const reachable = (key: string): boolean => {
   return engineId === undefined || listed === null || listed.has(engineId);
 };
 
+const waitingKey = () => (recording !== null && reachable(recording) ? recording : null);
 const holdsAny = () =>
-  (typeof recording === "string" ? reachable(recording) : recording) ||
+  dictating ||
+  waitingKey() !== null ||
   [...files.keys()].some(reachable) ||
   quotePlaces().some(({ gatewayId, taskKey }) => reachable(engineKey(gatewayId, taskKey)));
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  const stops = [onQuotes(listener), onUnkept(listener)];
+  const stops = [onQuotes(listener), onUnkept(listener), onEntryCopy(listener)];
   return () => {
     listeners.delete(listener);
     for (const stop of stops) stop();
   };
 }
 
-const read = () => `${[...onlyHere.values()].reduce((a, b) => a + b, 0)}|${heldQuoteCount()}`;
+/** A missing list or a bot that can be restored doesn't establish that a task was deleted. */
+const waiting = (): "gone" | "elsewhere" | null =>
+  recording !== null ? (gone.has(recording) ? "gone" : "elsewhere") : null;
+export function useWaitingRecording() {
+  return useSyncExternalStore(subscribe, waiting, waiting);
+}
 
-/** How many files and passages a restart would discard, drawn again as they change. */
-export function useUnsentHere(): { files: number; passages: number } {
-  const [count, passages] = useSyncExternalStore(subscribe, read, read).split("|").map(Number);
-  return { files: count!, passages: passages! };
+const read = () =>
+  `${[...onlyHere.values()].reduce((a, b) => a + b, 0)}|${heldQuoteCount()}|${pages.size}`;
+
+/** What a restart would discard, drawn again as it changes. */
+export function useUnsentHere() {
+  const [count, passages, edited] = useSyncExternalStore(subscribe, read, read)
+    .split("|")
+    .map(Number);
+  const waiting = useSyncExternalStore(subscribe, waitingKey, waitingKey);
+  return { files: count!, passages: passages!, page: Boolean(edited), recording: waiting };
 }
 
 /** Of `words`: a sheet's, until they are saved or discarded, and a bot's instructions with no room. */
-const hasPlace = (key: string) => /^(?:sheet |suggested-bot$|engine:)/.test(key);
+const hasPlace = (key: string) =>
+  /^(?:sheet |suggested-bot$|engine:)/.test(key) && !onDisk.has(key);
 
 /**
- * The keys of the words and passages a restart loses: those the browser's storage didn't take, and
- * those in a sheet that only this window keeps. A secret answer, never kept on purpose, isn't
- * among them.
+ * The drafts this window alone holds, and since when: `Infinity` for one with no room to be kept, as
+ * is a text on a page of Settings that is too long (`NOT_KEPT`). No secret is ever typed there.
+ */
+const unkeptHere = () =>
+  [...unkeptDrafts()].map(([key, at]) => [key, isPageDraft(key) ? Infinity : at] as const);
+
+/**
+ * What a quit loses: words and passages that only this window keeps, and the draft key of a
+ * waiting recording. A secret answer, never kept on purpose, isn't among them.
  */
 const lostHere = (): string[] => {
-  const drafts = [...unkeptDrafts()].flatMap(([key, at]) => (at === Infinity ? [key] : []));
+  const drafts = unkeptHere().flatMap(([key, at]) => (at === Infinity ? [key] : []));
   const passages = quotePlaces().map(({ gatewayId, taskKey }) => engineKey(gatewayId, taskKey));
-  return [
+  const lost = [
     ...new Set([...drafts, ...passages, ...sends.values(), ...[...words.keys()].filter(hasPlace)]),
   ].filter(reachable);
+  const key = waitingKey();
+  if (key !== null) lost.push(RECORDING_DRAFT + key);
+  return lost;
 };
 
-const HOUR_MS = 60 * 60_000;
 /**
  * Tells what a restart would lose now, then each change: `true` while files, passages, a recording
  * or words the browser's storage didn't take wait to be sent; else the hour words were last typed
  * in a field of the page `doc` that keeps them nowhere, in epoch ms; else false. With it, the keys
- * of the words that couldn't be kept (`lostHere`): a quit asks about those (#6988).
+ * of the words that couldn't be kept (`lostHere`) and how many app entries: a quit asks about those
+ * (#6988, #7301).
  */
 export function followUnsent(
-  tell: (unsent: boolean | number, lost: readonly string[]) => void,
+  tell: (unsent: boolean | number, lost: readonly string[], entries: number) => void,
   doc: Document | undefined = globalThis.document,
 ): () => void {
   let told: boolean | number | undefined;
   let toldLost = "";
+  let toldEntries = 0;
   const typed = doc && followTyped(doc, () => look());
   const look = () => {
-    const unkept = [...unkeptDrafts()].flatMap(([key, at]) => (reachable(key) ? [at] : []));
-    const since = Math.max(typed?.since() ?? 0, ...words.values(), ...unkept);
+    const unkept = unkeptHere().flatMap(([key, at]) => (reachable(key) ? [at] : []));
+    const since = Math.max(typed?.since() ?? 0, ...words.values(), ...pages.values(), ...unkept);
     const lost = lostHere();
-    const unsent = holdsAny() || since === Infinity || (since > 0 && since - (since % HOUR_MS));
-    if (unsent === told && toldLost === lost.join("\n")) return;
+    const entries = atRisk() + [...refused.values()].reduce((sum, count) => sum + count, 0);
+    const unsent =
+      entries > 0 || holdsAny() || since === Infinity || (since > 0 && since - (since % HOUR_MS));
+    if (unsent === told && toldLost === lost.join("\n") && toldEntries === entries) return;
     toldLost = lost.join("\n");
-    tell((told = unsent), lost);
+    toldEntries = entries;
+    tell((told = unsent), lost, entries);
   };
   look();
   const stop = subscribe(look);

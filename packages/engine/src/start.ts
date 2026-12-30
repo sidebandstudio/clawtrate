@@ -326,9 +326,10 @@ export interface Engine {
    * engine, an update or the end of the Windows session. A run going on goes on, one whose agent
    * program ends first is left for the next start to say so (`TurnRunner.leaveEnded`), and what
    * would start one waits in the record, as the next start finds it. The pause itself is this
-   * engine's alone. None while it holds its record closed.
+   * engine's alone. While asking for consent, `startsOnly` keeps reporting real program exits.
+   * None while it holds its record closed.
    */
-  pauseRuns?(on: boolean): void;
+  pauseRuns?(on: boolean, startsOnly?: boolean): void;
   /** Stops everything it started, the agents' sessions included. Safe to call again. */
   close(): Promise<void>;
 }
@@ -341,6 +342,7 @@ export const RUNS_PAUSED_MS = 2 * 60_000;
 
 export const SYSTEM_CLOCK: TurnClock = {
   now: Date.now,
+  elapsed: () => performance.now(),
   after(ms, fn) {
     const timer = setTimeout(fn, ms);
     timer.unref();
@@ -596,6 +598,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   // What the control socket says of this start (`ControlEngine`).
   const start = randomUUID();
   let running = false;
+  let stopThinning = (): void => {};
   let stopLooking = (): void => {};
   /** Stops a start held for an update's decision from looking again (`activation.ts`). */
   let stopWaiting = (): void => {};
@@ -624,6 +627,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     folderChecks.abort();
     running = false;
     stopLooking();
+    stopThinning();
     stopWaiting();
     asked?.close();
     // From here no folder read waits for a helper to start.
@@ -654,8 +658,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       tunnel?.close();
       const lanClosed = lan?.close();
       const workClosed = ownWork?.close();
-      // What the runs going on have shown is written while the record still takes it (#5889), with
-      // no wait before it stops: nothing shown can come between.
+      // What the runs going on have shown (#5889), and what a run reported while the disk was full,
+      // is written while the record still takes it. No wait before it stops: nothing can come between.
       runner?.save();
       if (record !== undefined) record.closing = true;
       const stopped = worker?.stop();
@@ -885,11 +889,20 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // one store in the home. A file a sweep can't remove is told to `log`, or with none on standard
     // error, never thrown from the record's listener or an upload's end.
     const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
-    const lostFiles = (checkInId: string) =>
-      newlyLost(
-        held.view((state) => state.keptFiles(checkInId)),
-        files.path,
-      );
+    const lostFiles = (checkInId: string, stop: AbortSignal) => {
+      const kept = held.view((state) => state.keptFiles(checkInId));
+      if (!kept.length || kept.some((file) => file.lost)) return [];
+      const edit = new AbortController();
+      const unsubscribe = held.subscribe(({ kind, payload }) => {
+        if (
+          payload.checkInId === checkInId &&
+          (kind === "checkin.changed" || kind === "checkin.removed")
+        )
+          edit.abort();
+      });
+      const signal = AbortSignal.any([stop, edit.signal]);
+      return newlyLost(kept, files.path, signal).finally(unsubscribe);
+    };
     accounts = googleAccounts(record, options.google);
     const { setUp } = options;
     // Before the tools: a bot's Subscriptions tools reach the programs as the app's calls do.
@@ -1096,6 +1109,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     server = await startEngineServer({
       lostFiles,
       record,
+      stopUnsaved: (command) => runner?.stopUnsaved(command) === true,
       ownerSecret,
       key,
       ...(options.host === undefined ? {} : { host: options.host }),
@@ -1135,7 +1149,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...botCallers({
           ...{ record, botsRoot, profile, shared: library.copies },
           reopen: (botId) => runner?.reopen(botId),
-          skillMoved: (botId, name) => runner?.skillMoved(botId, name),
+          skillMoved: (botId, name, main) => runner?.skillMoved(botId, name, main),
         }),
         ...library.callers,
         // A host may come without a view, so one that has it, or a virtual screen, takes this over.
@@ -1147,7 +1161,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...heldUntilWorking(asker.callers),
         ...heldUntilWorking(programs.callers),
         // A person here lets a machine bring its own engine's bots, while it is linked.
-        "machine.move.allow": async ({ machineId, bots }: Payload) => {
+        "machine.move.allow": async ({ machineId, bots, linkId }: Payload) => {
           if (!machines) return { refused: REMOTE_TURNS_OFF };
           if (
             !Number.isSafeInteger(bots) ||
@@ -1157,6 +1171,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             return { refused: `Allow from 1 to ${MOVE_BOTS_MAX} bots.` };
           }
           if (typeof machineId === "string") {
+            if (linkId !== undefined && machines.moveLink(machineId)?.id !== linkId)
+              return { refused: "The connection changed. Press Allow again." };
             if (machines.allowMoves(machineId, bots as number)) return { value: null };
             if (joinRows.twoConnected(machineId))
               return { refused: moveFromTwoLine(names.machine(machineId)) };
@@ -1167,7 +1183,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         "machine.models": async ({ machineId, look }: Payload) => {
           if (!machines) return { refused: REMOTE_TURNS_OFF };
           const id = String(machineId);
-          if (look === true && !(await machines.look(id, true))) {
+          if (look === true && !(await machines.look(id, "first"))) {
             if (machines.linked(id)) return { refused: NO_ANSWER_THERE };
             return { refused: `${names.machine(id) ?? "That machine"} isn't connected.` };
           }
@@ -1222,6 +1238,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       computers,
       appSettings,
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
+      ...(log && { log }),
       ...(options.waitForYes && { waitForYes: options.waitForYes }),
       ...(options.administratorCommand && {
         administratorCommand: options.administratorCommand,
@@ -1283,6 +1300,17 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
       };
       lookForExpired();
+      // Yield to sockets and turns between batches, even with years of events to clear.
+      const thin = (): void => {
+        let delay = 60_000;
+        try {
+          if (record.thin(clock.now())) delay = 25;
+        } catch {
+          log?.("Could not remove old reply pieces. Will try again in a minute.");
+        }
+        stopThinning = clock.after(delay, thin);
+      };
+      stopThinning = clock.after(1000, thin);
       // This is the engine the update ended on: the bot's task says how it went.
       asked?.sayRestarted(sentBack);
       if (!checked) {
@@ -1317,6 +1345,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         signIns: {
           isSignedIn: (id) => programs?.isSignedIn(id) ?? "unchecked",
           lookAt: async (id) => programs?.lookAt(id),
+          lookAtUnpaid: async (id) => programs?.lookAtUnpaid(id),
         },
         resolveBot,
         live,
@@ -1433,10 +1462,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           }),
           uploads: uploads!,
           bytes: fileBytes,
-          // What waits for a yes, or an answer that is in Clawtrate alone.
-          notify: ({ taskId, what }, personId) => {
+          // A choice, an answer kept here or one that may not have arrived.
+          notify: ({ taskId, what, brief }, personId) => {
             if (personId !== undefined)
-              server?.notifyPerson(personId, taskId, what === "here" ? "finished" : "approval");
+              server?.notifyPerson(
+                personId,
+                taskId,
+                what === "here" ? "finished" : "approval",
+                brief,
+              );
           },
           changed: () => {
             for (const changed of chatsChanged) changed();
@@ -1449,6 +1483,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     };
     if (mayRunWork(folder, version, options.programRoot)) runWork();
     else {
+      const { holdRuns } = server;
+      holdRuns(true);
       // Running as the update watching it needs, its health said, but held until it decides.
       const look = (): void => {
         stopWaiting = () => {};
@@ -1459,7 +1495,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           // Looked at again next time.
         }
         // Once: a failure here ends the process, and its service starts it again, decided.
-        if (may) return runWork();
+        if (may) {
+          holdRuns(false);
+          return runWork();
+        }
         stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
       };
       stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
@@ -1489,10 +1528,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     port: server.port,
     engineId: record.engineId,
     ...(own && { own }),
-    pauseRuns(on) {
+    pauseRuns(on, startsOnly) {
       const pause = (now: boolean) => {
         worker?.pause(now ? ["turn.start"] : []);
-        runner?.leaveEnded(now);
+        runner?.leaveEnded(now && !startsOnly);
       };
       runsGoOn();
       pause(on);

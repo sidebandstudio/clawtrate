@@ -13,7 +13,10 @@ const READ = "Read: /srv/sam/Documents/Taxes/june.pdf";
 const reads = (folder: string): RequestAction => ({
   kind: "tool",
   tool: "Read",
-  exact: true,
+  readScope:
+    folder === "~/Desktop"
+      ? { kind: "read_file", path: "/srv/sam/Desktop/june.pdf" }
+      : { kind: "read_folder", path: "/srv/sam/Documents/Taxes" },
   place: { name: "june.pdf", folder, asGiven: true },
 });
 const SEARCHES: RequestAction = {
@@ -69,7 +72,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }) => {
         const card = await asked(page, READ, reads("~/Documents/Taxes"), theme);
         await expect(card.getByRole("heading")).toHaveText("Otto wants to read june.pdf");
-        await expect(card.locator(".request-asked")).toHaveText("~/Documents/Taxes");
+        await expect(card.locator(".request-asked")).toHaveText("/srv/sam/Documents/Taxes");
         await picture(card, `approval-place-file-${theme}-${size.name}.png`);
         await expect(card.getByText(READ, { exact: true })).toBeHidden();
         await card.getByText("Details", { exact: true }).click();

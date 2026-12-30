@@ -1,11 +1,17 @@
 // A bot's rules, its files and the bots that can't message it, changed on the Mac's own pages while
 // another device's change has reached the app and the page isn't drawn again yet: the page as drawn,
 // its press through the bridge's parser and the engine's client, to a real engine in this process.
-import { parseBridgeCommand, type BridgeCommand, type ClawtrateBridge } from "@clawtrate/core";
+import {
+  initialState,
+  parseBridgeCommand,
+  type BridgeCommand,
+  type ClawtrateBridge,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { bot, engine, peer, stamp, until, type Peer } from "../../engine-client/test/engine.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { BotRules } from "../src/bots/BotRules.tsx";
 import { BotSettings } from "../src/bots/BotSettings.tsx";
 import { act, bridgeFor, create, type Instance, type Renderer } from "./rail-harness.ts";
 
@@ -74,6 +80,78 @@ async function drawn() {
 }
 
 const openRules = () => press(tree!.root.findAllByProps({ "data-bs": "rules" })[0]);
+
+it("#7161: saving another rule keeps unsaved file choices until the saved files change", async () => {
+  const entries = ["one.md", "two.md"].map((path) => ({ name: path, path, kind: "file" }));
+  const bridge = {
+    getState: () => initialState,
+    subscribe: () => () => {},
+    invoke: async () => ({ entries }),
+  } as unknown as ClawtrateBridge;
+  const save = vi.fn(async () => {});
+  const page = (deny: string[], writeOnly: string[]) =>
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(BotRules, {
+        bot: {
+          id: "ada",
+          name: "Ada",
+          emoji: null,
+          avatarUrl: null,
+          theme: null,
+          model: null,
+          isDefault: false,
+          permissions: "ask",
+          rules: {
+            deny,
+            writeOnly,
+            status: { deny: { shell: "enforced" }, writeOnly: "enforced" },
+          },
+        },
+        name: "Ada",
+        agent: "claude",
+        decides: undefined,
+        admin: true,
+        changed: { rules: null, allowed: null },
+        save,
+        remove: async () => {},
+        onBack: () => {},
+      }),
+    });
+  await act(async () => {
+    tree = create(page(["shell"], []));
+  });
+  const boxes = () => tree!.root.findAllByProps({ type: "checkbox" });
+  const ticked = () => boxes().map((box) => box.props.checked);
+  const tick = async (at: number, checked: boolean) =>
+    act(async () => {
+      const change = boxes()[at]!.props.onChange as (event: {
+        target: { checked: boolean };
+      }) => void;
+      change({ target: { checked } });
+    });
+  await tick(0, true);
+  await tick(1, true);
+  expect(ticked()).toEqual([true, true]);
+  await press(button("Remove Can't run programs on this computer"));
+  expect(save).toHaveBeenCalledWith({ deny: [], writeOnly: [] }, "Rule removed", undefined);
+  await act(async () => tree!.update(page([], [])));
+  expect(ticked()).toEqual([true, true]);
+  const [pick] = tree!.root.findAllByProps({ testId: "bot-rule-pick" });
+  await act(async () => (pick!.props.onChoose as (value: string) => void)("web"));
+  await press(saying("Add"));
+  expect(save).toHaveBeenLastCalledWith({ deny: ["web"], writeOnly: [] }, "Rule added", undefined);
+  expect(ticked()).toEqual([true, true]);
+  save.mockRejectedValueOnce(new Error("Couldn’t save"));
+  await press(saying("Save files"));
+  expect(ticked()).toEqual([true, true]);
+  await act(async () => tree!.update(page([], ["one.md"])));
+  expect(ticked()).toEqual([true, false]);
+  await tick(1, true);
+  await tick(1, false);
+  await press(saying("Save files"));
+  expect(saying("Save files")!.props.disabled).toBe(true);
+});
 
 it("#4608: a rule added on the Mac's page keeps the rule and files another device set since it was drawn", async () => {
   const { other, ada, theirs, now } = await drawn();

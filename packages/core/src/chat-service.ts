@@ -598,9 +598,9 @@ export interface ChatSend {
      */
     | { as: "offer"; card: string; text: string }
     /**
-     * Settled, here or in Clawtrate: a card goes. An offer keeps its line, `text`, and loses its
-     * button. `posted` is false after Don't post, or once the copy its person could see ran out.
-     * The service does nothing with `posted`, except for a line with "See it".
+     * Settled, here or in Clawtrate: a card goes, or `text` replaces it privately with the result
+     * of Post. An offer keeps its line, `text`, and loses its button. `posted` is false after
+     * Don't post or once the copy ran out. True means approved, not confirmed.
      */
     | { as: "card-gone"; card: string; text?: string; posted?: boolean }
     /** The working line and its Stop. */
@@ -645,6 +645,46 @@ export type ChatSendFailure =
   /** The person isn't there now, so a card would not be seen. */
   | "away"
   | "refused";
+
+const WHY: Record<ChatSendFailure, (name: string, place: string | null) => string> = {
+  "not-linked": () => "This chat isn't linked any more.",
+  "app-removed": (name) => `Clawtrate was removed in ${name}.`,
+  "sign-in-ended": (name) => `Clawtrate's sign-in to ${name} ended.`,
+  "permission-missing": (name) => `Clawtrate is missing a permission in ${name}.`,
+  "place-gone": (name, place) =>
+    `${place === "this channel" ? "This channel" : (place ?? "The place")} is gone in ${name}.`,
+  "too-long": (name) => `It's too long for ${name}.`,
+  "too-late": (name) => `${name} stopped waiting for it.`,
+  "slow-down": (name) => `${name} asked Clawtrate to slow down.`,
+  away: (name) => `${name} couldn't deliver it.`,
+  refused: (name) => `${name} refused it.`,
+};
+
+export function chatPostWords(
+  outcome: "posted" | "uncertain" | "failed" | "ended",
+  name: string,
+  place: string | null,
+  { part, why }: { part: boolean; why: ChatSendFailure | null } = { part: false, why: null },
+  again = false,
+): { title: string; line: string | null } {
+  if (outcome === "posted") return { title: `Posted in ${place ?? name}.`, line: null };
+  if (outcome === "uncertain")
+    return {
+      title: `${name} didn't confirm it`,
+      line: `Look ${place === null ? "there" : `in ${place}`} before you post it yourself.`,
+    };
+  const title = `Only part of this was posted in ${place ?? name}`;
+  const look = "Look there before you post the rest.";
+  if (outcome === "ended")
+    return part ? { title, line: look } : { title: "Not posted.", line: null };
+  const reason =
+    why !== null && Object.hasOwn(WHY, why) ? WHY[why](name, place) : `It didn't get to ${name}.`;
+  if (!part) return { title: "Not posted", line: reason };
+  return {
+    title,
+    line: `${reason} ${again ? "Try again sends only what isn't there yet." : look}`,
+  };
+}
 
 export type ChatAnswer =
   | {

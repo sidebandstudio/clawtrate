@@ -1752,7 +1752,9 @@ describe("after a machine is removed", () => {
           createdAt: expect.any(Number),
           lastSeenAt: expect.any(Number),
           sendsFiles: true,
+          canDuplicate: true,
           connected: true,
+          moveLink: { id: expect.any(String) },
           ...(options.looks !== false && {
             agents: [
               { agent: "claude", state: "ready" },

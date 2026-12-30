@@ -48,9 +48,13 @@ export const importUnseenLine = (bot: string, code: string) =>
 
 const list = (names: readonly string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`;
+/** The original bot is gone. A new one with its name must never get these files. */
+export const removedDuringImport = (bot: string, names: readonly string[], unsure = false) =>
+  `${bot} was removed during import. Clawtrate ${unsure ? "couldn't confirm it added" : "didn't add"} ${list(names)}.`;
 /** After Add Bot, when the bot was made and doesn't have some of them. */
-export const madeWithout = (bot: string, names: readonly string[]) =>
-  `${bot} was made without ${list(names)}. Give ${names.length === 1 ? "it" : "them"} again from its Knowledge page.`;
+export const madeWithout = (bot: string, names: readonly string[], showWhere = true) =>
+  `${bot} was made without ${list(names)}.` +
+  (showWhere ? ` Give ${names.length === 1 ? "it" : "them"} again from its Knowledge page.` : "");
 /** The same, when the connection went before it was known whether the bot has them. */
 export const mayBeWithout = (bot: string, names: readonly string[]) =>
-  `${bot} was made, but ${list(names)} may not have been added. Look on its Knowledge page.`;
+  `${bot} was made, but ${list(names)} may not have been added.`;

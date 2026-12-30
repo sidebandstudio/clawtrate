@@ -1,6 +1,6 @@
 // A bot's profile on iPhone on the engine, rendered over the phone's own engine client
 // (`engineClient` in src/engine.ts, as the app makes it) on a real engine in this process whose
-// agent lists its models and reports its skills: no Usage row, what the bot is for under its
+// agent lists its models and reports its skills: the Usage row, what the bot is for under its
 // heading, the model by its name with no Effort it doesn't report, the bot's own skill with its
 // text, and the agent's with one line. The profile over a gateway is in bot-profile.test.ts.
 
@@ -39,8 +39,11 @@ import { modifierOf } from "./expo-ui-modifiers.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
+const sheet = vi.hoisted(() => vi.fn());
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  ActionSheetIOS: { showActionSheetWithOptions: sheet, dismissActionSheet: vi.fn() },
+  AppState: { addEventListener: () => ({ remove: () => {} }) },
   View: "View",
   Text: "Text",
   Switch: "Switch",
@@ -459,6 +462,22 @@ describe("a bot's profile on the engine", () => {
     }
   });
 
+  it("#8274: returning from Personality brings back the unfinished job", async () => {
+    const view = await profile(await pip());
+    await waitFor(
+      () => ids(view).includes("bot-job-change") && ids(view).includes("profile-SOUL.md"),
+    );
+    await pressButton(view, "bot-job-change");
+    const field = () => view.root.findByProps({ testID: "bot-job-field" });
+    const draft = "Tends the orchard.";
+    await act(async () => field().props.onChangeText(draft));
+    await pressButton(view, "profile-SOUL.md");
+    await waitFor(() => ids(view).includes("profile-document"));
+    const back = view.root.findAll((node) => (node.type as unknown) === "BackButton").at(-1)!;
+    await act(async () => back.props.onPress({ nativeEvent: {} }));
+    expect(field().props.value).toBe(draft);
+  });
+
   it("#1522: saving a bot's job on its profile reads its personality again", async () => {
     const chosen = await pip();
     const view = await profile(chosen);
@@ -513,7 +532,7 @@ describe("a bot's profile on the engine", () => {
         },
       }));
     });
-    expect(tree(view)).toContain("Pip asks you before it changes anything or runs a command.");
+    expect(tree(view)).toContain("Pip asks before it changes anything or runs a command.");
   });
 
   it("#6942: Ask before changes says what the bot does on, off, and off with a rule to ask", async () => {
@@ -522,7 +541,7 @@ describe("a bot's profile on the engine", () => {
     const says = (words: string) =>
       view.root.findAll((node) => node.children.some((child) => child === words)).length > 0;
     const on =
-      "Pip asks you before it changes anything or runs a command that changes something, unless that was already allowed.";
+      "Pip asks before it changes anything or runs a command that changes something, unless that was already allowed.";
     const off = "Pip can change or delete files and run commands without checking with you.";
     expect(says(on)).toBe(true);
     await act(async () =>
@@ -569,6 +588,29 @@ describe("a bot's profile on the engine", () => {
     let stack = row.parent!;
     while (stack.type !== ("VStack" as never)) stack = stack.parent!;
     expect(stack.findAll((node) => node.children.includes("Ask before changes"))).not.toEqual([]);
+  });
+
+  it("#8198: entering Memory asks before losing a changed job and Keep editing leaves it intact", async () => {
+    const view = await profile(await pip());
+    await waitFor(
+      () => ids(view).includes("bot-job-change") && ids(view).includes("profile-memories"),
+    );
+    await pressButton(view, "bot-job-change");
+    const field = () => view.root.findByProps({ testID: "bot-job-field" });
+    const draft = "Save the seeds.";
+    await act(async () => field().props.onChangeText(draft));
+    await pressButton(view, "profile-memories");
+    expect(sheet).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Discard changes?", options: ["Discard", "Keep editing"] }),
+      expect.any(Function),
+    );
+    await act(async () => sheet.mock.lastCall![1](1));
+    expect(field().props.value).toBe(draft);
+    expect(ids(view)).not.toContain("memory-list");
+    await pressButton(view, "profile-memories");
+    await act(async () => sheet.mock.lastCall![1](0));
+    expect(ids(view)).toContain("memory-list");
+    expect(ids(view)).not.toContain("bot-job-field");
   });
 
   it("#4412: Uses your profile is the system's switch, not a hosted one, and saves both choices to the bot after a visit to its memory", async () => {
@@ -820,6 +862,33 @@ describe("a bot's profile on the engine", () => {
     expect(record()).toBe("all");
   });
 
+  it("#7632: the bot’s pause uses its own id and disappears on an older engine", async () => {
+    const chosen = await pip();
+    const choices = createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT });
+    const setBot = vi.fn((id: string, on: boolean | number) =>
+      choices.set({ ...choices.get(), bots: typeof on === "number" ? [{ id, until: on }] : [] }),
+    );
+    runtime.mockReturnValue({
+      ...runtime(),
+      push: { permission: createStore("granted"), choices, setBot, device: createStore(true) },
+    });
+    const view = await profile(chosen);
+    await pressButton(view, "bot-notifications-hour");
+    expect(setBot).toHaveBeenCalledWith(chosen.botId, expect.any(Number));
+    expect(tree(view)).toContain("Off until ");
+    await pressButton(view, "bot-notifications-on");
+    expect(setBot).toHaveBeenLastCalledWith(chosen.botId, true);
+    expect(tree(view)).not.toContain("Off until ");
+    act(() =>
+      chosen.engine.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, pushOffUntil: false },
+      })),
+    );
+    expect(ids(view)).toContain("bot-notifications");
+    expect(ids(view)).not.toContain("bot-notifications-pause");
+  });
+
   it("F-795: a Notifications switch, on until switched, shows once iOS lets notifications through and sends the bot's choice", async () => {
     const chosen = await pip();
     const permission = createStore<Permission | null>("undetermined");
@@ -827,23 +896,42 @@ describe("a bot's profile on the engine", () => {
     const setBot = vi.fn((botId: string, on: boolean) =>
       choices.set({ ...choices.get(), off: on ? [] : [botId] }),
     );
-    runtime.mockReturnValue({ ...runtime(), push: { permission, choices, setBot } });
+    runtime.mockReturnValue({
+      ...runtime(),
+      push: { permission, choices, setBot, device: createStore(true) },
+    });
     const view = await profile(chosen);
     expect(ids(view)).not.toContain("bot-notifications");
     act(() => permission.set("granted"));
     const toggle = () => view.root.findByProps({ testID: "bot-notifications" });
-    expect(toggle().props.value).toBe(true);
-    expect(toggle().props.accessibilityLabel).toBe("Notifications");
+    expect(toggle().props.isOn).toBe(true);
+    expect(modifierOf(toggle().props, "accessibilityLabel")).toBe("Notifications");
     expect(tree(view)).toContain("On this iPhone.");
-    await act(async () => toggle().props.onValueChange(false));
+    await act(async () => toggle().props.onIsOnChange(false));
     expect(setBot).toHaveBeenCalledExactlyOnceWith(chosen.botId, false);
-    expect(toggle().props.value).toBe(false);
+    expect(toggle().props.isOn).toBe(false);
   });
 
-  it("has no Usage row, since one bot's usage is counts the engine doesn't keep; Routines and Files stay", async () => {
-    const view = await profile(await pip());
-    await waitFor(() => ids(view).includes("profile-routines"));
+  it("#8279: a failed history read leaves Usage off the profile", async () => {
+    const chosen = await pip();
+    const { send } = runtime();
+    const read = vi.fn(async (command: BridgeCommand) => {
+      if (command.type === "readUsageHistory") throw new Error("Read failed");
+      return send(command);
+    });
+    runtime.mockReturnValue({ ...runtime(), send: read });
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("bot-job-value"));
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ type: "readUsageHistory" }));
     expect(ids(view)).not.toContain("profile-usage");
+  });
+
+  it("#8279: an engine that grants history adds Usage to the profile beside Routines and Files", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-usage"));
+    expect(chosen.reads("usage.buckets")).toEqual([{ range: "24h", zone: expect.any(String) }]);
+    expect(ids(view)).toContain("profile-routines");
     expect(ids(view)).toContain("profile-files");
   });
 

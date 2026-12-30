@@ -153,7 +153,7 @@ it("#6296: no bridge of a test that is over tries its host's port again", async 
 });
 
 describe("browser reconnect (F-104)", () => {
-  it("restores this viewer's open tasks after the socket comes back", async () => {
+  it("#6366: reports a restored chat even when its first open lost the reply", async () => {
     const { base, interest } = await host();
     const sockets: WebSocket[] = [];
     const bridge = await connectTo(base, {
@@ -168,10 +168,11 @@ describe("browser reconnect (F-104)", () => {
         throw new Error("unused");
       },
     });
-    await bridge.send({ type: "openSession", key: "agent:otto:task" });
-    expect(interest.get("agent:otto:task")).toBe(1);
+    const reopened: Array<[string, string | null]> = [];
+    bridge.onReopen?.((key, error) => reopened.push([key, error]));
+    const first = bridge.send({ type: "openSession", key: "agent:otto:task" });
     sockets[0]!.terminate();
-    await until(() => interest.get("agent:otto:task") === 0);
+    await expect(first).rejects.toThrow("Lost the preview host");
     await until(() => sockets.length === 2 && interest.get("agent:otto:task") === 1);
     // The selected task's commands work again without the interface reopening it.
     await until(() => sockets[1]!.readyState === WebSocket.OPEN);
@@ -184,6 +185,7 @@ describe("browser reconnect (F-104)", () => {
     });
     expect(sent).toEqual({ messageId: "m-1" });
     sockets[1]!.close();
+    expect(reopened).toEqual([["agent:otto:task", null]]);
   });
 });
 
@@ -397,14 +399,16 @@ describe("a task the host refuses to open again after a reconnect", () => {
         throw new Error("unused");
       },
     });
-    const refused: Array<[string, string]> = [];
-    const stop = bridge.onReopenRefused?.((key, error) => refused.push([key, error]));
+    const refused: Array<[string, string | null]> = [];
+    const stop = bridge.onReopen?.((key, error) => refused.push([key, error]));
     const statuses: string[] = [];
     bridge.subscribe((state) => statuses.push(state.connection.status));
-    await bridge.send({ type: "openSession", key: "agent:otto:task" });
+    const preview = { type: "openSession", key: "agent:otto:task", preview: true } as const;
+    await bridge.send(preview);
     refusing.add("agent:otto:task");
     sockets[0]!.terminate();
     await until(() => refused.length > 0);
+    expect(sentBySocket[1]).toEqual([preview]);
     expect(refused).toEqual([["agent:otto:task", "At most 8 tasks can be open at once."]]);
     expect(interest.get("agent:otto:task")).toBe(0);
 
@@ -472,8 +476,8 @@ describe("a task the host refuses to open again after a reconnect", () => {
         throw new Error("unused");
       },
     });
-    const refused: Array<[string, string]> = [];
-    bridge.onReopenRefused?.((key, error) => refused.push([key, error]));
+    const refused: Array<[string, string | null]> = [];
+    bridge.onReopen?.((key, error) => refused.push([key, error]));
     const statuses: string[] = [];
     bridge.subscribe((state) => statuses.push(state.connection.status));
     await bridge.send({ type: "openSession", key: "agent:otto:task" });

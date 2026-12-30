@@ -450,6 +450,12 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
           : [];
       },
     );
+    // Google can keep the account connected for reading but take away sending.
+    // Close its waiting cards together with the grants that lose their scope.
+    if (id !== undefined && status === "connected" && !scopes.includes(required.send)) {
+      for (const request of state.waitingMail(id))
+        closed.push(mailChanged(request, request.action!.mail!, "refused", at));
+    }
     return {
       events: [
         {

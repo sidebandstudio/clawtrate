@@ -20,10 +20,12 @@ import {
   CONNECTION_CHANGED_AFTER_SEND,
   createStore,
   gatewayStamp,
+  refusedNewMessages,
   sameStamp,
   type ArchivedList,
   type ArchivedTask,
   type Bot,
+  type BridgeResultByType,
   type ClawtrateState,
   type GatewayStamp,
   type Store,
@@ -46,6 +48,7 @@ import {
   AppState,
   Modal,
   Pressable,
+  ScrollView,
   TextInput,
   useWindowDimensions,
   View,
@@ -56,7 +59,9 @@ import { ScreenFrame } from "./ScreenFrame.tsx";
 import { SheetHeader } from "./SheetHeader.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
+import { takeBackWaiting } from "../../../../packages/ui/src/take-back-waiting.ts";
 import {
+  APPS_CHANGED,
   deleteQuestion,
   isActive,
   linkOffered,
@@ -107,7 +112,8 @@ import type { MenuActions } from "../presentation/chat-menu.ts";
 import { useRuntime } from "../runtime.ts";
 import type { PhoneClient } from "../engine.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
-import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { putEditBack, takeOut } from "../take-out.ts";
+import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
 import { ChevronIcon, SettleIcon } from "./icons.tsx";
 import { TaskTitleRow } from "./PriorityRow.tsx";
@@ -149,23 +155,28 @@ type Handed = { botId: string; at: GatewayStamp; notice: Notice; until: number }
 // line goes to the bot's task list shown next on the same gateway, until the line's time is up.
 const handedByClient = new WeakMap<PhoneClient, readonly Handed[]>();
 
-type OpenRename = { task: Task; held: HeldTask; at: GatewayStamp };
+type OpenRename = { task: Task; held: HeldTask; at: GatewayStamp; nameKey: string };
 /** A bot's open rename sheet, shown by the list that has it, or by none since `left`. */
 type SharedRename = { open: OpenRename; owner: object | null; left: number };
 // A rename sheet stays with its bot, not with the list that opened it: folding the Duo moves the
 // bot's tasks to a list in the other pane, which takes the sheet if it starts or is there already.
-const renamesByClient = new WeakMap<PhoneClient, Store<ReadonlyMap<string, SharedRename>>>();
+type RenameSheets = {
+  sheets: Store<ReadonlyMap<string, SharedRename>>;
+  // A refused name stays with the chat across lists. Typing redraws only the sheet.
+  names: Map<string, { text: string }>;
+};
+const renamesByClient = new WeakMap<PhoneClient, RenameSheets>();
 const listsByClient = new WeakMap<PhoneClient, Map<string, object[]>>();
-// The words typed in an open sheet, outside the store so typing redraws no list: the sheet that
-// takes over reads them as it starts.
-const renameDrafts = new WeakMap<OpenRename, string>();
 /** How long a sheet whose list went waits for the bot's next list. */
 const RENAME_HANDOFF_MS = 2000;
 
-function renameSheets(client: PhoneClient): Store<ReadonlyMap<string, SharedRename>> {
+function renameSheets(client: PhoneClient): RenameSheets {
   const existing = renamesByClient.get(client);
   if (existing) return existing;
-  const created = createStore<ReadonlyMap<string, SharedRename>>(new Map());
+  const created: RenameSheets = {
+    sheets: createStore<ReadonlyMap<string, SharedRename>>(new Map()),
+    names: new Map(),
+  };
   renamesByClient.set(client, created);
   return created;
 }
@@ -290,7 +301,7 @@ export function useTaskActions({
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [renames, setRenames] = useState<Renaming[]>([]);
-  const sheets = useMemo(() => renameSheets(client), [client]);
+  const { sheets, names } = useMemo(() => renameSheets(client), [client]);
   const shared = useSyncExternalStore(sheets.subscribe, () => sheets.get().get(bot.id));
   const setRenaming = (open: OpenRename | null) =>
     putRename(sheets, bot.id, open && { open, owner: owner.current, left: 0 });
@@ -599,6 +610,30 @@ export function useTaskActions({
   };
 
   /**
+   * The person's own messages waiting in a task on the engine, for Stop and settle to put back
+   * (#6319). Null elsewhere. An engine from before that read refuses unless the open chat shows that
+   * none wait: settling would lose them.
+   */
+  const waitingIn = async (key: string, at: GatewayStamp) =>
+    engine ? send({ type: "waitingToSettle", key, stamp: at }) : null;
+  /** Each ahead of the task's box, as a send that came back: words, tasks, files and quotes. */
+  const putBack = async (
+    key: string,
+    at: GatewayStamp,
+    waiting: BridgeResultByType["waitingToSettle"],
+  ) => {
+    const draft = draftKey(at, key);
+    const place = { gatewayId: at.gatewayId, taskKey: key };
+    await takeBackWaiting({ invoke: send }, key, at, waiting, async (command) => {
+      const { editId } = await takeOut({ send, drafts }, draft, command);
+      // With another's answer lost, the chat asks for both once it is open, and has them back in the
+      // order they were written.
+      if (drafts.lostEdits(draft).length > 0) return drafts.editLost(editId);
+      putEditBack({ drafts, attached }, draft, place, editId);
+    });
+  };
+
+  /**
    * Settle a task. From the menu or a swipe, one with something running, queued or waiting asks
    * "Stop and settle" first; from the circle (`fromCircle`) it settles nothing, stops nothing and
    * says why.
@@ -636,16 +671,31 @@ export function useTaskActions({
       await afterRemoval(held, at, null);
     };
     // The question says the task is working: its answer acts only while the list says so too.
-    const askStop = () => {
-      const held = { ...heldListed(task), active: true };
-      ask(
-        stopAndSettleQuestion(task.title, bot.name),
-        at,
-        held,
-        null,
-        () => void run(TASK_FAILED.archive(task.title), () => act(true, held)),
-      );
-    };
+    // It says how many of the person's messages wait, and those go back in the box first; one that
+    // can't, or one come since, leaves the task as it is, and the question is asked again.
+    const askStop = () =>
+      void run(TASK_FAILED.archive(task.title), async () => {
+        const pending = (asked.current += 1);
+        const waiting = await waitingIn(task.key, at);
+        if (!mounted.current || pending !== asked.current) return;
+        const held = { ...heldListed(task), active: true };
+        ask(
+          stopAndSettleQuestion(task.title, bot.name, waiting?.count),
+          at,
+          held,
+          null,
+          () =>
+            void run(TASK_FAILED.archive(task.title), async () => {
+              try {
+                if (waiting) await putBack(task.key, at, waiting);
+                await act(true, held);
+              } catch (failure) {
+                if (waiting) askStop();
+                throw failure;
+              }
+            }),
+        );
+      });
     // Nothing failed: the ordinary line says why, and goes by itself.
     // The circle shows the working ring again, not its check.
     const busyLine = () => {
@@ -737,22 +787,78 @@ export function useTaskActions({
   };
 
   /** Delete, asked first. A listed task leaves its list; an archived one, the group. */
-  const remove = (
-    task: { key: string; title: string; archivedAt?: number | null },
-    held: HeldTask,
+  const remove = async (
+    original: HeldTask,
     at: GatewayStamp,
-    listed: boolean,
-  ) =>
+    retry?: { failure: unknown; reviewedApps: number | undefined },
+  ): Promise<void> => {
+    const pending = (asked.current += 1);
+    const { key } = original;
+    const opened = engine ? send({ type: "readTaskDelete", key, stamp: at }) : null;
+    // Report a failed read only if the person presses Delete.
+    opened?.catch(() => {});
+    // An older or slow engine may give no count. Only send one the person actually saw.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 2_000);
+    });
+    const waiting = await Promise.race([waitingIn(key, at).catch(() => null), late]);
+    clearTimeout(timer);
+    const reviewedApps = waiting?.unsavedApps;
+    if (pending !== asked.current) {
+      if (retry) throw retry.failure;
+      return;
+    }
+    const why = changed(at, original);
+    const listed = listedNow().find((each) => each.key === key);
+    const task = listed ?? archivedRead.current?.find((each) => each.key === key);
+    if (why || !task) return tell({ text: why ?? W.taskChanged, tone: "danger" });
+    const held = listed ? heldListed(listed) : original;
+    const question = deleteQuestion(
+      task.title,
+      bot.name,
+      held.active,
+      engineMachine(state.connection),
+      reviewedApps,
+      task.cantWrite === true,
+    );
+    if (state.connection.apps && (!waiting || waiting.older))
+      question.body.push(
+        "Apps made here that you haven't saved may go too. Saved apps stay in Apps.",
+      );
+    if (retry) {
+      if (refusedNewMessages(retry.failure))
+        question.body.unshift(refusalWords(retry.failure, redact));
+      else if (reviewedApps && reviewedApps !== retry.reviewedApps)
+        question.body.unshift(APPS_CHANGED);
+      else throw retry.failure;
+    }
     ask(
-      deleteQuestion(task.title, bot.name, held.active, engineMachine(state.connection)),
+      question,
       at,
       held,
       "danger",
       () =>
         void run(W.deleteFailed(task.title), async () => {
+          const ticket = asked.current;
+          const read = await opened;
+          if (ticket !== asked.current || changed(at, held, { active: true })) return;
           marked(task.key, true);
           try {
-            await send({ type: "deleteTask", key: task.key, stamp: at });
+            await send({
+              type: "deleteTask",
+              key: task.key,
+              stamp: at,
+              ...read,
+              ...(reviewedApps && { reviewedApps }),
+            });
+          } catch (failure) {
+            if (!engine || ticket !== asked.current) throw failure;
+            if (changed(at, held)) {
+              if (refusedNewMessages(failure)) return;
+              throw failure;
+            }
+            return remove(held, at, { failure, reviewedApps });
           } finally {
             marked(task.key, false);
           }
@@ -795,10 +901,12 @@ export function useTaskActions({
             cleared = await clear();
             if (!cleared) tell(keptAgain);
           }
-          if (listed) await afterRemoval(held, at, cleared ? TASK_SAID.deleted(task.title) : null);
+          if (!held.archived)
+            await afterRemoval(held, at, cleared ? TASK_SAID.deleted(task.title) : null);
           else goneFromArchive(task);
         }),
     );
+  };
 
   const copy = async (held: HeldTask, at: GatewayStamp) => {
     const { copyTaskLink } = await import("../screens/SelectText.tsx");
@@ -832,7 +940,12 @@ export function useTaskActions({
     const task = listedNow().find((each) => each.key === held.key)!;
     switch (action) {
       case "rename":
-        return setRenaming({ task, held, at });
+        return setRenaming({
+          task,
+          held,
+          at,
+          nameKey: JSON.stringify([at.target, at.gatewayId, task.key, task.sessionId]),
+        });
       case "regenerate":
         return void regenerate(held, at);
       case "pin":
@@ -842,7 +955,7 @@ export function useTaskActions({
       case "archive":
         return archive(task, at);
       case "delete":
-        return remove(task, heldListed(task), at, true);
+        return void remove(held, at);
     }
   };
 
@@ -870,7 +983,7 @@ export function useTaskActions({
           })),
         },
         choose: ({ id, offer }) => {
-          const action = actions.find((each) => id === `task:${each}`);
+          const action = actions[menu.rows.findIndex((row) => row.id === id)];
           if (offer !== at.target || !action) return;
           const why = notHere(at, action !== "copy" && action !== "beside");
           if (why) return tell({ text: why, tone: "danger" });
@@ -920,7 +1033,7 @@ export function useTaskActions({
     const why = changed(at, held);
     if (why) return tell({ text: why, tone: "danger" });
     if (action === "restore") restore(task, held, at, false, open);
-    else remove(task, held, at, false);
+    else void remove(held, at);
   };
 
   /** A listed task's circle, or none where it can't be settled from this list. */
@@ -947,7 +1060,14 @@ export function useTaskActions({
     notice: notice && (
       <TaskNotice
         notice={notice}
-        onRestore={({ task, held, at }) => restore(task, held, at, true)}
+        undo={
+          restoring && notice.left
+            ? {
+                spoken: SETTLED_WORDS.row(restoring.task.title),
+                onPress: () => restore(restoring.task, restoring.held, restoring.at, true),
+              }
+            : undefined
+        }
         onDismiss={() => {
           handing.current = null;
           setNotice(null);
@@ -958,18 +1078,23 @@ export function useTaskActions({
       <RenameSheet
         key={renaming.task.key}
         title={redact(renaming.task.title)}
-        draft={renameDrafts.get(renaming)}
-        onDraft={(text) => renameDrafts.set(renaming, text)}
+        draft={names.get(renaming.nameKey)?.text}
+        onDraft={(text) => names.set(renaming.nameKey, { text })}
         say={say}
-        onCancel={() => setRenaming(null)}
-        onSave={(label) => {
-          const { task, held, at } = renaming;
+        onCancel={() => {
+          names.delete(renaming.nameKey);
+          setRenaming(null);
+        }}
+        onSave={(label, text) => {
+          const { task, held, at, nameKey } = renaming;
           // As Send does: while the list waits for its gateway, the words stay in the field; and
           // they stay while the list is behind, reads only, or the task is another now.
           const waits = sendWait(at, latest.current.state);
           if (waits) return waitWords(waits, latest.current.state.connection);
           const why = changed(at, held);
           if (why) return why;
+          const submitted = { text };
+          names.set(nameKey, submitted);
           setRenaming(null);
           setNotice(null);
           // This attempt, by itself: a later rename of the task takes its place, and what becomes
@@ -990,6 +1115,7 @@ export function useTaskActions({
               if (mounted.current) setRenames((all) => all.filter((each) => each !== attempt));
               throw failure;
             }
+            if (names.get(nameKey) === submitted) names.delete(nameKey);
             if (mounted.current)
               setRenames((all) =>
                 all.map((each) => (each === attempt ? { ...each, status: "sent" } : each)),
@@ -1031,15 +1157,29 @@ export function useTaskActions({
 /** The line under a list after an action: its words, Undo when it has one, and Dismiss. */
 export function TaskNotice({
   notice,
-  onRestore,
+  pinned = false,
+  undo,
   onDismiss,
 }: {
-  notice: Notice;
-  onRestore: (task: NonNullable<Notice["restore"]>) => void;
+  notice: Pick<Notice, "text" | "tone" | "retry">;
+  /** It stands over a screen, not in a list: its words scroll, so its buttons stay in reach. */
+  pinned?: boolean;
+  undo?: { spoken: string; onPress: () => void } | undefined;
   onDismiss: () => void;
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
+  const { fontScale, height } = useWindowDimensions();
+  const words = (
+    <Txt
+      testID="task-notice-text"
+      size={S["text-sm"]}
+      color={notice.tone === "danger" ? "danger" : "text"}
+      style={pinned ? undefined : { flexGrow: 1, flexShrink: 1, flexBasis: 160 }}
+    >
+      {notice.text}
+    </Txt>
+  );
   return (
     <View
       testID="task-notice"
@@ -1055,14 +1195,22 @@ export function TaskNotice({
         backgroundColor: c["bg-bubble"],
       }}
     >
-      <Txt
-        testID="task-notice-text"
-        size={S["text-sm"]}
-        color={notice.tone === "danger" ? "danger" : "text"}
-        style={{ flexGrow: 1, flexShrink: 1, flexBasis: 160 }}
-      >
-        {notice.text}
-      </Txt>
+      {pinned ? (
+        <ScrollView
+          testID="task-notice-words"
+          alwaysBounceVertical={false}
+          style={{
+            ...(accessibilitySize(fontScale)
+              ? { flexGrow: 0, flexShrink: 0, width: "100%" }
+              : { flexGrow: 1, flexShrink: 1, flexBasis: 160 }),
+            maxHeight: height / 3,
+          }}
+        >
+          {words}
+        </ScrollView>
+      ) : (
+        words
+      )}
       {notice.retry && (
         <Button
           testID="task-notice-retry"
@@ -1071,13 +1219,13 @@ export function TaskNotice({
           onPress={notice.retry}
         />
       )}
-      {notice.restore && notice.left && (
+      {undo && (
         <Button
           testID="task-notice-restore"
           label={UNDO_SETTLE}
-          spoken={redact(SETTLED_WORDS.row(notice.restore.task.title))}
+          spoken={redact(undo.spoken)}
           style={{ minHeight: TOUCH.taskRow }}
-          onPress={() => onRestore(notice.restore!)}
+          onPress={undo.onPress}
         />
       )}
       <Button
@@ -1149,24 +1297,26 @@ function RenameSheet({
   say: (words: string) => void;
   onCancel: () => void;
   /** Sends it and closes, or answers why it waits, the words staying in the field. */
-  onSave: (label: string) => string | null;
+  onSave: (label: string, text: string) => string | null;
 }) {
   const { c } = useTheme();
   const sheet = useSheetAnimation();
   const [value, setValue] = useState(draft ?? title);
+  const latest = useRef(value);
   const [error, setError] = useState<string | null>(null);
   // Sent once: a second press before the sheet has gone sends nothing more.
   const sent = useRef(false);
   const save = () => {
     if (sent.current) return;
-    const label = asLabel(value);
+    const text = latest.current;
+    const label = asLabel(text);
     if (!label) {
       setError(W.empty);
       say(W.empty);
       return;
     }
     if (label === title) return onCancel();
-    const waits = onSave(label);
+    const waits = onSave(label, text);
     if (waits) {
       setError(waits);
       say(waits);
@@ -1196,6 +1346,7 @@ function RenameSheet({
             testID="rename-field"
             value={value}
             onChangeText={(text) => {
+              latest.current = text;
               setValue(text);
               onDraft(text);
               setError(null);

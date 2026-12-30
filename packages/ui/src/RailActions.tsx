@@ -19,6 +19,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { focusNextFrame, focusUnmoved } from "./chat-focus.ts";
 import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, RestoreIcon } from "./icons.tsx";
@@ -239,12 +240,15 @@ export function RenameField({
   onDone,
 }: {
   task: Task;
-  onCommit: (label: string) => Promise<void>;
-  /** `renamed` is false when the old name was kept. */
-  onDone: (renamed: boolean) => void;
+  onCommit: (label: string, seen: string) => Promise<void>;
+  /** `back`: the row takes the keyboard, which nobody moved elsewhere meanwhile. */
+  onDone: (back: boolean) => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
-  const [value, setValue] = useState(task.title);
+  // The name the field opened with: `task.title` can be another by now, given from elsewhere (#7285).
+  const [opened] = useState(task.title);
+  const [value, setValue] = useState(opened);
+  const [seen, setSeen] = useState(opened);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const settled = useRef(false);
@@ -254,24 +258,34 @@ export function RenameField({
     ref.current?.select();
   }, []);
 
-  const commit = async () => {
+  const commit = async (leaving = false) => {
     if (busy || settled.current) return;
     const label = value.trim();
-    if (!label || label === task.title) {
+    if (!label || label === opened.trim() || label === task.title) {
       settled.current = true;
-      onDone(false);
+      onDone(!leaving);
       return;
     }
+    if (seen !== task.title) {
+      setSeen(task.title);
+      setError(
+        `The name changed to “${task.title}”. Press Return to use your name or Escape to cancel.`,
+      );
+      // Only while nothing else has it: a click may be on its way to the message box (#7422).
+      focusNextFrame(() => ref.current);
+      return;
+    }
+    const unmoved = focusUnmoved();
     setBusy(true);
     setError(null);
     try {
-      await onCommit(label);
+      await onCommit(label, seen);
       settled.current = true;
-      onDone(true);
+      onDone(unmoved());
     } catch (failure) {
       setBusy(false);
       setError(failure instanceof Error ? failure.message : String(failure));
-      ref.current?.focus();
+      if (unmoved()) ref.current?.focus();
     }
   };
 
@@ -297,15 +311,15 @@ export function RenameField({
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter") {
             event.preventDefault();
-            void commit();
+            if (!event.repeat) void commit();
           } else if (event.key === "Escape") {
             event.preventDefault();
             settled.current = true;
-            onDone(false);
+            onDone(true);
           }
         }}
         onBlur={() => {
-          if (!error) void commit();
+          if (!error) void commit(true);
         }}
       />
       {error && (
