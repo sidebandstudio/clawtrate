@@ -5950,6 +5950,21 @@ button.settings-card-open:hover {
 }
 
 /* The AI prompt (GetHelp.tsx, F-677): the exact text Copy prompt copies, scrolling in place. */
+.help-report-text {
+  display: block;
+  height: clamp(9em, 37dvh, 19em);
+  padding: var(--space-3);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.help-report-notice {
+  flex-basis: 100%;
+  margin: 0 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
 .help-prompt-text {
   max-height: min(360px, calc(100dvh - 320px));
   margin: 0;

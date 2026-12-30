@@ -34,6 +34,8 @@ import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { DARK } from "../src/theme/tokens.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
+vi.mock("../src/host/index.ts", () => ({ APP_VERSION: "0.2.4" }));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",

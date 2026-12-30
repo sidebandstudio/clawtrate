@@ -23,6 +23,7 @@ import {
 } from "@expo/ui/swift-ui";
 import {
   accessibilityElement,
+  accessibilityHint,
   accessibilityLabel,
   autocorrectionDisabled,
   background,
@@ -31,6 +32,7 @@ import {
   font,
   foregroundStyle,
   frame,
+  lineLimit,
   listRowBackground,
   listStyle,
   onSubmit,
@@ -41,7 +43,7 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
-import { AccessibilityInfo, Linking, Modal } from "react-native";
+import { AccessibilityInfo, Linking, Modal, Platform, Share } from "react-native";
 import { signInOf, useAgentSignIn, type Doing } from "../agent-sign-in.ts";
 import { ENGINE_AGENT_NAMES } from "../../../../packages/ui/src/bots/words.ts";
 import { machineName } from "../../../../packages/ui/src/format.ts";
@@ -52,6 +54,14 @@ import {
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
 } from "../../../../packages/ui/src/setup/first-run-words.ts";
+import {
+  helpReport,
+  offersReport,
+  reportLink,
+  REPORT_WORDS as R,
+} from "../../../../packages/ui/src/help-report.ts";
+import { APP_VERSION } from "../host/index.ts";
+import { copyAndSay } from "../screens/SelectText.tsx";
 import { refusalWords } from "../presentation/composer.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { useTheme } from "../theme/index.ts";
@@ -97,6 +107,7 @@ export function HelpSheet({
   const help = state.help ?? null;
   const busy = !help || help.status !== "ready";
   const bot = state.bots.find((each) => each.id === subject.botId);
+  const [report, setReport] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
   const field = useNativeState("");
   const [typed, setTyped] = useState("");
@@ -282,21 +293,11 @@ export function HelpSheet({
       ? null
       : note(held.words, held.step === "said" ? "danger" : "text-muted");
   };
-  return (
-    <Modal
-      supportedOrientations={SHEET_TURNS}
-      visible
-      presentationStyle="pageSheet"
-      animationType={sheet}
-      allowSwipeDismissal
-      onRequestClose={close}
-    >
-      <ScreenFrame
-        testID="help-sheet"
-        top={false}
-        accessibilityViewIsModal
-        style={{ flex: 1, backgroundColor: c.bg }}
-      >
+  const content =
+    report !== null ? (
+      <ReportPage initial={report} back={() => setReport(null)} />
+    ) : (
+      <>
         <SheetHeader
           id="help"
           bodyID="help-body"
@@ -404,6 +405,28 @@ export function HelpSheet({
                 )}
               </Section>
             )}
+            {help && offersReport(help) ? (
+              <Section modifiers={[listRowBackground(c["bg-bubble"])]}>
+                {bordered(
+                  "help-report",
+                  R.title,
+                  () => {
+                    setReport(
+                      helpReport(
+                        help,
+                        {
+                          version: APP_VERSION,
+                          engine: true,
+                          system: { name: "iOS", version: String(Platform.Version) },
+                        },
+                        state.connection.serverVersion,
+                      ),
+                    );
+                  },
+                  busy || asking,
+                )}
+              </Section>
+            ) : null}
           </List>
         </Host>
         {choosing && bot ? (
@@ -417,7 +440,113 @@ export function HelpSheet({
             }}
           />
         ) : null}
+      </>
+    );
+  return (
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      visible
+      presentationStyle="pageSheet"
+      animationType={sheet}
+      allowSwipeDismissal
+      onRequestClose={close}
+    >
+      <ScreenFrame
+        testID="help-sheet"
+        top={false}
+        accessibilityViewIsModal
+        style={{ flex: 1, backgroundColor: c.bg }}
+      >
+        {content}
       </ScreenFrame>
     </Modal>
+  );
+}
+
+function ReportPage({ initial, back }: { initial: string; back: () => void }) {
+  const { c, scheme } = useTheme();
+  const field = useNativeState(initial);
+  const [text, setText] = useState(initial);
+  const [status, setStatus] = useState("");
+  const link = reportLink(text);
+  const notice = link.paste ? `${R.notice} ${R.paste}` : R.notice;
+  const failed = (words: string) => {
+    setStatus(words);
+    AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
+  };
+  const copy = async () => {
+    const copied = await copyAndSay(text, R.copied);
+    setStatus(copied ? R.copied : "Couldn't copy the report.");
+    return copied;
+  };
+  const github = async () => {
+    if (link.paste && !(await copy())) return;
+    await Linking.openURL(link.url).catch(() => failed("Couldn't open GitHub."));
+  };
+  const rows = [listRowBackground(c["bg-bubble"])];
+  const buttons = [buttonStyle("bordered"), tint(c.accent)];
+  const muted = [font({ textStyle: "subheadline" }), foregroundStyle(c["text-muted"])];
+  return (
+    <>
+      <SheetHeader
+        id="help-report"
+        bodyID="help-report-body"
+        title={R.title}
+        cancel={{ testID: "help-report-back", label: R.back, onPress: back }}
+        action={{ testID: "help-report-copy", label: R.copy, onPress: () => void copy() }}
+      />
+      <Host testID="help-report-body" style={{ flex: 1 }} colorScheme={scheme}>
+        <List
+          modifiers={[
+            listStyle("insetGrouped"),
+            scrollContentBackground("hidden"),
+            background(c.bg),
+            tint(c.accent),
+          ]}
+        >
+          <Section modifiers={rows}>
+            <UIText modifiers={muted}>{R.edit}</UIText>
+            <TextField
+              testID="help-report-text"
+              axis="vertical"
+              text={field}
+              onTextChange={(value) => {
+                setText(value);
+                setStatus("");
+              }}
+              modifiers={[
+                accessibilityLabel(R.field),
+                autocorrectionDisabled(),
+                lineLimit({ min: 9, max: 16 }),
+              ]}
+            />
+            {status ? <UIText modifiers={muted}>{status}</UIText> : null}
+          </Section>
+          <Section modifiers={rows}>
+            <Button
+              testID="help-report-share"
+              label="Share report…"
+              modifiers={buttons}
+              onPress={() => {
+                void Share.share({ message: text }).catch(() =>
+                  failed("Couldn't share the report."),
+                );
+              }}
+            />
+            <VStack alignment="leading" spacing={8}>
+              <UIText testID="help-report-notice" modifiers={muted}>
+                {notice}
+              </UIText>
+              <Button
+                testID="help-report-github"
+                label={R.github}
+                modifiers={[...buttons, accessibilityHint(notice)]}
+                onPress={() => void github()}
+              />
+            </VStack>
+          </Section>
+        </List>
+      </Host>
+    </>
   );
 }
