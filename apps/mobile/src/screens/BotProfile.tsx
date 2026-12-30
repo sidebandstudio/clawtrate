@@ -66,6 +66,13 @@ import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/re
 import { botListStamp, editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { nestingOf } from "../../../../packages/ui/src/work/markdown-nesting.ts";
 import { Markdown } from "../components/Markdown.tsx";
+import {
+  SharedSkills,
+  SkillActions,
+  SkillEditor,
+  useSkillChanges,
+} from "../components/ProfileSkills.tsx";
+import { SKILLS_WORDS as W } from "../../../../packages/ui/src/settings/skills-words.ts";
 import { MemoryList } from "../components/MemoryList.tsx";
 import { MEMORY_WORDS } from "../presentation/memory.ts";
 import { folderWords } from "../../../../packages/ui/src/live.ts";
@@ -112,7 +119,7 @@ import {
   profileWords,
   type createProfileReader,
 } from "../profile-read.ts";
-import { agentNameOf, agentSkillWords } from "../engine-profile.ts";
+import { agentNameOf, agentSkillWords, withOwnSkills } from "../engine-profile.ts";
 import { useRuntime } from "../runtime.ts";
 import { useMachine } from "../machine.ts";
 import { notConnected } from "../presentation/gateway-state.ts";
@@ -132,6 +139,7 @@ type Detail =
   | { kind: "memory"; path: string; inMemories?: true }
   | { kind: "memories" }
   | { kind: "skill"; key: string }
+  | { kind: "botSkill"; key: string | null; description: string }
   | { kind: "rules" }
   | { kind: "model" };
 
@@ -574,20 +582,62 @@ export function BotProfile({
       ),
     ),
   );
-  const [skills, retrySkills] = useKeyedRead(scope, () =>
-    ask("skills", () => client.readProfileSkills(bot.id, stamp)),
-  );
   const asksFirst = engine && bot.permissions === "ask";
   const running = (state.tasksByBot[bot.id] ?? [])
     .filter((task) => task.status === "running")
     .map((task) => task.key)
     .sort()
     .join();
+  const [skillSaves, setSkillSaves] = useState(0);
+  const skillsKey =
+    scope === null
+      ? null
+      : JSON.stringify([
+          scope,
+          skillSaves,
+          bot.commandsRev,
+          running,
+          state.connection.library,
+          bot.worksOn,
+        ]);
+  const [skills, retrySkills] = useKeyedRead(skillsKey, () =>
+    ask(
+      "skills",
+      async () => {
+        const [reported, listed, folder] = await Promise.all([
+          client.readProfileSkills(bot.id, stamp),
+          engine && state.connection.library
+            ? send({ type: "listSharedSkills" }).catch(() => null)
+            : null,
+          // The shared library only lists the folders of bots that run here.
+          engine && (!state.connection.library || bot.worksOn !== undefined)
+            ? send({ type: "listBotSkills", botId: bot.id }).catch(() => null)
+            : null,
+        ]);
+        const own = folder?.own ?? listed?.own.filter((each) => each.botId === bot.id);
+        return {
+          ...reported,
+          listed,
+          own: own ?? [],
+          rows: own ? withOwnSkills(reported.rows, own) : reported.rows,
+        };
+      },
+      skillsKey!,
+    ),
+  );
+  const listed = skills.status === "ready" ? skills.value.listed : null;
   // As on the Mac, looked at again as a run starts or ends, as the agent lists its skills anew, and
   // as a skill's page opens.
   const unusedKey =
     asksFirst && scope !== null
-      ? JSON.stringify([scope, own?.provider, bot.commandsRev, running, detail?.kind === "skill"])
+      ? JSON.stringify([
+          scope,
+          own?.provider,
+          bot.commandsRev,
+          running,
+          skillSaves,
+          detail?.kind === "skill" || detail?.kind === "botSkill",
+        ])
       : null;
   const [unused, retryUnused] = useKeyedRead(unusedKey, () =>
     ask("unused-skills", () => send({ type: "listUnusedSkills", botId: bot.id }), unusedKey!),
@@ -766,26 +816,58 @@ export function BotProfile({
   const retryInstruction = (file: InstructionFile) =>
     file === "AGENTS.md" ? retryAgents : retrySoul;
   const inMemories = detail?.kind === "memory" && detail.inMemories === true;
-  const close = () => (detail ? setDetail(inMemories ? { kind: "memories" } : null) : onBack());
+  const backFromSkill = useRef<() => void>(null);
+  const skillReason =
+    at === null
+      ? notConnected(machine)
+      : !connection.canManage
+        ? "This device has read-only access to this bot's skills."
+        : !connection.library
+          ? "Update Clawtrate on your bots' machine to change skills."
+          : skills.status === "error" || (skills.status === "ready" && !listed)
+            ? "Couldn't load this bot's skills."
+            : null;
+  const skillChanges = useSkillChanges(
+    bot.id,
+    detail ?? listed,
+    visible && !skillReason && listed && (detail === null || detail.kind === "botSkill")
+      ? roster
+      : null,
+    () => setSkillSaves((n) => n + 1),
+  );
+  const finishSkill = () => {
+    skillChanges.clear();
+    setDetail(null);
+  };
+  const close = () =>
+    detail?.kind === "botSkill"
+      ? backFromSkill.current?.()
+      : detail
+        ? setDetail(inMemories ? { kind: "memories" } : null)
+        : onBack();
   const detailBack = inMemories ? BACK_TO_MEMORY : "Back to profile";
   const rootName = (path: string) =>
     path === "USER.md" ? knowsHeading(name) : remembersHeading(name);
   const detailTitle =
-    detail?.kind === "skill"
-      ? skill
-        ? cleanValue(skill.name)
-        : "Skill"
-      : detail?.kind === "memories"
-        ? MEMORY_WORDS.title
-        : detail?.kind === "memory"
-          ? isRoot
-            ? rootName(detail.path)
-            : clean(inMemories ? noteTitle(detail.path) : detail.path)
-          : detail?.kind === "rules"
-            ? RULES_LABEL
-            : detail?.kind === "model"
-              ? MODEL
-              : detail && INSTRUCTION_NAMES[detail.name];
+    detail?.kind === "botSkill"
+      ? detail.key === null
+        ? W.fresh
+        : clean(detail.key)
+      : detail?.kind === "skill"
+        ? skill
+          ? cleanValue(skill.name)
+          : "Skill"
+        : detail?.kind === "memories"
+          ? MEMORY_WORDS.title
+          : detail?.kind === "memory"
+            ? isRoot
+              ? rootName(detail.path)
+              : clean(inMemories ? noteTitle(detail.path) : detail.path)
+            : detail?.kind === "rules"
+              ? RULES_LABEL
+              : detail?.kind === "model"
+                ? MODEL
+                : detail && INSTRUCTION_NAMES[detail.name];
   const usesProfile = bot.usesProfile !== false;
   const memoriesPage = detail?.kind === "memories" && at !== null && pageItems !== null;
   // Memory stays mounted under a note opened from it, as the profile stays under its pages, so Back
@@ -1290,43 +1372,81 @@ export function BotProfile({
                   {/* One bot's usage is its counts, which the engine doesn't keep: no row to an empty page. */}
                   {!engine && <OpenRow name="Usage" onPress={onUsage} id="profile-usage" />}
                 </FormSection>
-                {!offline && (
+                {(engine || !offline) && (
                   <FormSection {...titled("Skills")}>
-                    <RowResult result={skills} subject="skills" retry={retrySkills}>
-                      {({ rows, truncated }) => (
-                        <>
-                          {rows.length === 0 && <Words color="text-muted">No skills</Words>}
-                          {rows.map((row) => {
-                            const title = cleanValue(row.name);
-                            const description = cleanValue(row.description);
-                            // The engine says nothing of a skill being on or off.
-                            const status = engine
-                              ? null
-                              : row.enabled === null
-                                ? "Status unavailable"
-                                : row.enabled
-                                  ? "On"
-                                  : "Off";
-                            const unusedNote = unusedNames.includes(row.key)
-                              ? unusedLine(name)
-                              : null;
-                            return (
-                              <OpenRow
-                                key={row.key}
-                                name={title}
-                                detail={[status, description, unusedNote]
-                                  .filter(Boolean)
-                                  .join(" · ")}
-                                onPress={() => setDetail({ kind: "skill", key: row.key })}
-                              />
-                            );
-                          })}
-                          {truncated && (
-                            <Words color="text-muted">Some skills couldn't fit in this list.</Words>
-                          )}
-                        </>
-                      )}
-                    </RowResult>
+                    {engine && skillReason && skills.status !== "error" && (
+                      <Words color="text-muted">{skillReason}</Words>
+                    )}
+                    {engine && connection.library && skills.status === "ready" && !listed && (
+                      <UIButton label={W.again} onPress={retrySkills} />
+                    )}
+                    {!offline && (
+                      <RowResult result={skills} subject="skills" retry={retrySkills}>
+                        {({ rows, truncated }) => (
+                          <>
+                            {rows.length === 0 && <Words color="text-muted">No skills</Words>}
+                            {rows.map((row) => {
+                              const title = cleanValue(row.name);
+                              const description = cleanValue(row.description);
+                              const status = engine
+                                ? row.shared
+                                  ? W.shared
+                                  : null
+                                : row.enabled === null
+                                  ? "Status unavailable"
+                                  : row.enabled
+                                    ? "On"
+                                    : "Off";
+                              const unusedNote = unusedNames.includes(row.key)
+                                ? unusedLine(name)
+                                : null;
+                              return (
+                                <OpenRow
+                                  key={row.key}
+                                  name={title}
+                                  detail={[status, description, unusedNote]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                  id={`profile-skill-${row.key}`}
+                                  onPress={() => {
+                                    if (engine && row.hasCard && !row.shared) {
+                                      skillChanges.clear();
+                                      setDetail({ kind: "botSkill", key: row.key, description });
+                                    } else setDetail({ kind: "skill", key: row.key });
+                                  }}
+                                />
+                              );
+                            })}
+                            {truncated && (
+                              <Words color="text-muted">
+                                Some skills couldn't fit in this list.
+                              </Words>
+                            )}
+                          </>
+                        )}
+                      </RowResult>
+                    )}
+                    {engine && !skillReason && listed && (
+                      <SkillActions
+                        changes={skillChanges}
+                        add={() => {
+                          if (skillChanges.held) return;
+                          skillChanges.clear();
+                          setDetail({ kind: "botSkill", key: null, description: "" });
+                        }}
+                      />
+                    )}
+                  </FormSection>
+                )}
+                {listed && listed.shared.length > 0 && (
+                  <FormSection {...titled("Shared skills")}>
+                    <SharedSkills
+                      bot={bot}
+                      name={name}
+                      library={listed}
+                      changes={skillChanges}
+                      clean={clean}
+                    />
                   </FormSection>
                 )}
                 {engine && !offline && connection.canManage && (
@@ -1444,13 +1564,48 @@ export function BotProfile({
                 ) : (
                   <ScrollView
                     testID="profile-detail-body"
-                    key={detailTitle}
+                    key={
+                      detail.kind === "botSkill"
+                        ? JSON.stringify([stamp.gatewayId, stamp.target, bot.id, detail.key])
+                        : detailTitle
+                    }
+                    automaticallyAdjustKeyboardInsets={detail.kind === "botSkill"}
+                    keyboardShouldPersistTaps={detail.kind === "botSkill" ? "handled" : "never"}
                     contentContainerStyle={content}
                   >
                     {!sideIndicators && !foldedBar && !navBar && (
                       <Title text={detailTitle} active={visible} />
                     )}
-                    {at === null ? (
+                    {detail.kind === "botSkill" ? (
+                      <>
+                        {detail.key && unusedNames.includes(detail.key) && (
+                          <Txt color="text-muted" testID="profile-skill-unused">
+                            {unusedLine(name)}
+                          </Txt>
+                        )}
+                        <SkillEditor
+                          back={backFromSkill}
+                          close={finishSkill}
+                          botId={bot.id}
+                          bot={name}
+                          agent={agentNameOf(state.accounts, bot.id)}
+                          name={detail.key}
+                          description={detail.description}
+                          scope={skillsKey}
+                          load={() =>
+                            ask(
+                              "bot-skill",
+                              () =>
+                                send({ type: "readBotSkill", botId: bot.id, name: detail.key! }),
+                              JSON.stringify([skillsKey, detail.key]),
+                            )
+                          }
+                          changes={skillChanges}
+                          reason={skillReason}
+                          own={skills.status === "ready" ? skills.value.own : []}
+                        />
+                      </>
+                    ) : at === null ? (
                       <Txt color="text-muted">{notConnected(machine)}</Txt>
                     ) : (
                       <>

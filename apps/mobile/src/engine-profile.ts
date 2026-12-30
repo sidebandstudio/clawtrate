@@ -28,6 +28,7 @@ type SkillRow = {
   description: Shown;
   enabled: boolean | null;
   hasCard: boolean;
+  shared?: boolean;
   path: string | null;
 };
 
@@ -92,6 +93,33 @@ function skillsOf(answer: unknown) {
     });
   }
   return { rows: [...rows.values()], truncated: false };
+}
+
+/** The agent's last report can predate a skill added or changed in the bot's folder. */
+export function withOwnSkills(
+  rows: SkillRow[],
+  own: readonly { name: string; description?: string | null; shared?: true }[],
+) {
+  const listed = new Map(rows.map((row) => [row.key, row]));
+  const skills = new Map<string, SkillRow>();
+  for (const { name, description, shared } of own) {
+    if (skills.has(name)) continue;
+    skills.set(name, {
+      key: name,
+      name: shown(name, 256),
+      description: description
+        ? shown(description, 2048)
+        : (listed.get(name)?.description ?? shown("")),
+      enabled: null,
+      hasCard: true,
+      ...(shared && { shared }),
+      path: null,
+    });
+  }
+  for (const row of rows) {
+    if (!skills.has(row.key)) skills.set(row.key, row.hasCard ? { ...row, shared: true } : row);
+  }
+  return [...skills.values()];
 }
 
 /** What an agent's own skill's card says in place of its text, in the desk's words. */

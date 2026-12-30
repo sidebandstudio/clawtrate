@@ -1,0 +1,457 @@
+import {
+  MAX_SKILL_DESCRIPTION_CHARS,
+  MAX_SKILL_FILE_BYTES,
+  refusedOwnSkill,
+  sameStamp,
+  utf8Length,
+  type Bot,
+  type BotSkillRead,
+  type GatewayStamp,
+  type SkillLibrary,
+} from "@clawtrate/core";
+import { Button as UIButton } from "@expo/ui/swift-ui";
+import { disabled } from "@expo/ui/swift-ui/modifiers";
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { AccessibilityInfo, Alert, TextInput } from "react-native";
+import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
+import {
+  sameName,
+  SKILL_NAME_MAX,
+  skillNameError,
+  skillStanding,
+} from "../../../../packages/ui/src/settings/skills-list.ts";
+import {
+  SKILLS_WORDS as W,
+  waitingBeside,
+} from "../../../../packages/ui/src/settings/skills-words.ts";
+import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { refusalWords } from "../presentation/composer.ts";
+import { profileWords } from "../profile-read.ts";
+import { useRuntime } from "../runtime.ts";
+import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { FormSwitch, useFormAlert, Words } from "./FormWords.tsx";
+import { Button, Txt } from "./ui.tsx";
+
+type Undo = { text: string } & ({ archived: string } | { skillId: string });
+
+export function useSkillChanges(
+  botId: string,
+  page: object | null,
+  shown: ShownStamp | null,
+  refresh: () => void,
+) {
+  const { client, send, redactExcerpt } = useRuntime();
+  const [removed, setUndo] = useState<(Undo & { botId: string; stamp: GatewayStamp }) | null>(null);
+  const undo = removed?.botId === botId && sameStamp(removed.stamp, shown) ? removed : null;
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  const pending = useRef(false);
+  // A confirmation can outlive the list or editor that asked it.
+  const current = useRef(page);
+  useLayoutEffect(() => {
+    current.current = shown && page;
+    return () => {
+      current.current = null;
+    };
+  });
+  const run = async (
+    work: (stamp: GatewayStamp) => Promise<Undo | void>,
+    refused?: (error: unknown) => boolean,
+  ) => {
+    const now = client.store.get();
+    if (
+      !shown ||
+      current.current !== page ||
+      pending.current ||
+      !now.connection.canManage ||
+      !now.connection.library ||
+      !now.bots.some((each) => each.id === botId)
+    )
+      return;
+    pending.current = true;
+    setBusy(true);
+    setFailure(undefined);
+    try {
+      const stamp = editStamp(now, shown);
+      const next = await work(stamp);
+      setUndo(next ? { ...next, botId, stamp } : null);
+      if (next) AccessibilityInfo.announceForAccessibility(next.text);
+      refresh();
+    } catch (error) {
+      if (!refused?.(error)) {
+        setFailure(refusalWords(error, redactExcerpt));
+        refresh();
+      }
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+  const restore = () =>
+    run(async (stamp) => {
+      if (!undo) return;
+      if ("archived" in undo)
+        await send({ type: "restoreBotSkill", botId, archived: undo.archived, stamp });
+      else await send({ type: "undoSharedSkill", skillId: undo.skillId, what: { botId }, stamp });
+      AccessibilityInfo.announceForAccessibility(W.undone);
+    });
+  return {
+    run,
+    busy,
+    failure,
+    clear: () => setFailure(undefined),
+    undo,
+    restore,
+    held: !shown || busy,
+  };
+}
+
+type Changes = ReturnType<typeof useSkillChanges>;
+
+export function SkillActions({ changes, add }: { changes: Changes; add: () => void }) {
+  const { failure, undo, held } = changes;
+  useFormAlert(failure);
+  return (
+    <>
+      {failure && <Words color="danger">{failure}</Words>}
+      {undo && (
+        <>
+          <Words color="text-muted">{undo.text}</Words>
+          <UIButton
+            testID="skill-undo"
+            label={W.undo}
+            modifiers={[disabled(held)]}
+            onPress={changes.restore}
+          />
+        </>
+      )}
+      <UIButton
+        testID="skill-add"
+        label={W.add}
+        systemImage="plus"
+        modifiers={[disabled(held)]}
+        onPress={add}
+      />
+    </>
+  );
+}
+
+export function SharedSkills({
+  bot,
+  name,
+  library,
+  changes,
+  clean,
+}: {
+  bot: Bot;
+  name: string;
+  library: SkillLibrary;
+  changes: Changes;
+  clean: (text: string) => string;
+}) {
+  const { client, send } = useRuntime();
+  const botId = bot.id;
+  const away = bot.worksOn !== undefined;
+  return library.shared.map((skill) => {
+    const standing = skill.bots.find((each) => each.botId === botId);
+    const on = standing?.on === true;
+    const own = library.own.find((each) => each.botId === botId && sameName(each, skill));
+    const line = skillStanding(away, standing, own, skill);
+    const waits =
+      library.waiting?.filter((each) => each.botId === botId && each.skillId === skill.id) ?? [];
+    const skillId = skill.id;
+    const toggle = (next: boolean, archiveOwn = false) => {
+      if (changes.held || away || next === on) return;
+      void changes.run(
+        async (stamp) => {
+          await send({
+            type: "switchSharedSkill",
+            skillId,
+            botId,
+            on: next,
+            stamp,
+            ...(archiveOwn && { archiveOwn }),
+          });
+          if (archiveOwn) return { skillId, text: W.uses(name, W.theShared) };
+          AccessibilityInfo.announceForAccessibility(next ? W.turnedOn(name) : W.turnedOff(name));
+        },
+        (error) => {
+          if (
+            !next ||
+            archiveOwn ||
+            !refusedOwnSkill(error) ||
+            !client.store.get().connection.libraryOwn
+          )
+            return false;
+          Alert.alert(W.which(clean(skill.name), name), W.whichText(name, W.theShared), [
+            { text: W.keep(name), style: "cancel" },
+            { text: W.takeOf(W.theShared), onPress: () => toggle(true, true) },
+          ]);
+          return true;
+        },
+      );
+    };
+    return (
+      <FormSwitch
+        key={skillId}
+        id={`skill-switch-${skillId}`}
+        label={clean(skill.name)}
+        line={clean(
+          [
+            line || skill.description || W.shared,
+            ...waits.map((each) => waitingBeside(each, skill.name)),
+          ].join("\n"),
+        )}
+        on={on}
+        held={changes.held || away}
+        onSwitch={toggle}
+      />
+    );
+  });
+}
+
+type Draft = { name: string; description: string; text: string; base: BotSkillRead | null };
+const blank: Draft = { name: "", description: "", text: "", base: null };
+
+export function SkillEditor({
+  back,
+  close,
+  botId,
+  bot,
+  agent,
+  name,
+  description,
+  scope,
+  load,
+  changes,
+  reason,
+  own,
+}: {
+  back: Ref<() => void>;
+  close: () => void;
+  botId: string;
+  bot: string;
+  agent: string;
+  name: string | null;
+  description: string;
+  scope: string | null;
+  load: () => Promise<BotSkillRead>;
+  changes: Changes;
+  reason: string | null;
+  own: readonly { name: string }[];
+}) {
+  const runtime = useRuntime();
+  const { send } = runtime;
+  const { c } = useTheme();
+  const [read, retry] = useKeyedRead(name === null ? null : scope, load);
+  const skill = read.status === "ready" ? read.value : null;
+  const [draft, setDraft] = useState<Draft | null>(name === null ? blank : null);
+  const base = draft?.base ?? blank;
+  const dirty =
+    draft &&
+    (draft.name !== base.name ||
+      draft.description !== base.description ||
+      draft.text !== base.text);
+  const leave = () => {
+    if (changes.busy) return;
+    if (!dirty) return close();
+    Alert.alert("Discard changes?", "Your changes to this skill haven't been saved.", [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: close },
+    ]);
+  };
+  useImperativeHandle(back, () => leave);
+  const clean = (text: string) => profileWords({ text, cut: false }, runtime);
+  const masked =
+    skill && (clean(skill.description) !== skill.description || clean(skill.text) !== skill.text);
+  const gone = name !== null && !reason && !changes.held && !own.some((each) => each.name === name);
+  const editable = !reason && !gone && !masked && (name === null || skill?.editable);
+  const another =
+    skill?.made !== undefined && draft?.base?.made !== undefined && skill.made !== draft.base.made;
+  const changed =
+    skill && draft?.base && (skill.made !== draft.base.made || skill.hash !== draft.base.hash);
+  const when = skill?.description || (changed ? "" : description);
+  const problem = gone
+    ? W.gone(clean(name))
+    : name !== null && read.status === "error"
+      ? refusalWords(read.error, runtime.redactExcerpt)
+      : changes.failure;
+  const title = clean(name ?? "");
+  const version = skill && {
+    name: skill.name,
+    hash: skill.hash,
+    ...(skill.made !== undefined && { made: skill.made }),
+  };
+  const remove = () => {
+    if (!version || changes.held || reason || gone) return;
+    void changes.run(async (stamp) => {
+      const { archived, keptOther } = await send({
+        type: "removeBotSkill",
+        botId,
+        ...version,
+        stamp,
+      });
+      close();
+      return { archived, text: keptOther ? W.keptOther(title) : W.removed(title, bot) };
+    });
+  };
+  const fieldName = draft?.name.trim() ?? "";
+  const invalid = name === null ? skillNameError(fieldName, own) : null;
+  const tooBig = draft && utf8Length(draft.text) > MAX_SKILL_FILE_BYTES;
+  const ready =
+    editable &&
+    dirty &&
+    !changes.held &&
+    !tooBig &&
+    !invalid &&
+    (name !== null || (fieldName !== "" && draft.description.trim() !== ""));
+  const save = () => {
+    if (!ready || !draft) return;
+    const { description, text } = draft;
+    void changes.run(async (stamp) => {
+      if (version)
+        await send({ type: "saveBotSkill", botId, ...version, description, text, stamp });
+      else
+        await send({
+          type: "addBotSkill",
+          botId,
+          name: fieldName,
+          description: description.trim(),
+          text,
+          stamp,
+        });
+      AccessibilityInfo.announceForAccessibility(version ? "Skill saved" : W.added(fieldName));
+      close();
+    });
+  };
+  const field = (
+    key: "name" | "description" | "text",
+    label: string,
+    placeholder?: string,
+    maxLength?: number,
+  ) =>
+    draft && (
+      <>
+        <Txt weight="medium">{label}</Txt>
+        <TextInput
+          accessibilityLabel={label}
+          testID={`skill-${key}`}
+          value={draft[key]}
+          editable={!!editable && !changes.held}
+          autoCapitalize={key === "name" ? "none" : "sentences"}
+          autoCorrect={key !== "name"}
+          multiline={key === "text"}
+          placeholder={placeholder}
+          placeholderTextColor={c["text-faint"]}
+          maxLength={maxLength}
+          onChangeText={(value) => {
+            setDraft((was) => was && { ...was, [key]: value });
+            changes.clear();
+          }}
+          style={{
+            minHeight: key === "text" ? 132 : TOUCH.taskRow,
+            borderRadius: S["radius-md"],
+            backgroundColor: c["bg-inset"],
+            color: c.text,
+            fontFamily: FONTS.regular,
+            fontSize: S["text-base"],
+            padding: S["space-3"],
+            textAlignVertical: "top",
+          }}
+        />
+      </>
+    );
+  const target = { minHeight: TOUCH.taskRow };
+  return (
+    <>
+      {reason && <Txt color="text-muted">{reason}</Txt>}
+      {problem && (
+        <Txt accessibilityRole="alert" color="danger">
+          {problem}
+        </Txt>
+      )}
+      {name !== null && !reason && read.status === "loading" && (
+        <Txt color="text-muted">Loading skill…</Txt>
+      )}
+      {name !== null && read.status === "error" && !gone && (
+        <Button label={W.again} onPress={retry} style={target} />
+      )}
+      {skill && !skill.editable && <Txt color="text-muted">{W.botOnly(bot, agent)}</Txt>}
+      {masked && (
+        <Txt color="text-muted">
+          Part of this skill is hidden on this phone, so you can't edit it here.
+        </Txt>
+      )}
+      {changed && <Txt accessibilityRole="alert">{another ? W.anotherSince : W.changedSince}</Txt>}
+      {skill && (!draft || changed) && (
+        <>
+          {when !== "" && (
+            <>
+              <Txt weight="strong" accessibilityRole="header">
+                Use when…
+              </Txt>
+              <Txt selectable>{clean(when)}</Txt>
+            </>
+          )}
+          <Txt weight="strong" accessibilityRole="header">
+            {W.instructions}
+          </Txt>
+          <Txt selectable testID="profile-document">
+            {clean(skill.text)}
+          </Txt>
+        </>
+      )}
+      {draft ? (
+        <>
+          {changed && editable && <Txt color="text-muted">{W.overIt}</Txt>}
+          {name === null && field("name", W.name, W.nameHint, SKILL_NAME_MAX)}
+          {invalid && (
+            <Txt accessibilityRole="alert" color="danger">
+              {clean(invalid)}
+            </Txt>
+          )}
+          {field("description", W.description, W.whenHint, MAX_SKILL_DESCRIPTION_CHARS)}
+          {field("text", W.instructions)}
+          {tooBig && (
+            <Txt accessibilityRole="alert" color="danger">
+              The skill is too large to save.
+            </Txt>
+          )}
+          <Button
+            label={name === null ? W.add : W.save}
+            testID="skill-save"
+            variant="primary"
+            disabled={!ready}
+            onPress={save}
+            style={target}
+          />
+          <Button label={W.cancel} disabled={changes.busy} onPress={leave} style={target} />
+        </>
+      ) : (
+        skill &&
+        !reason &&
+        !gone && (
+          <>
+            {editable && (
+              <Button
+                label={W.edit}
+                testID="skill-edit"
+                disabled={changes.held}
+                onPress={() => setDraft({ ...skill, base: skill })}
+                style={target}
+              />
+            )}
+            <Button
+              label={W.remove}
+              labelColor="danger"
+              testID="skill-remove"
+              disabled={changes.held}
+              onPress={remove}
+              style={target}
+            />
+          </>
+        )
+      )}
+    </>
+  );
+}
