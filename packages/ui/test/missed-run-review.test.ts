@@ -43,6 +43,7 @@ const listed = {
   text: "Count blue pots only.",
   textCut: false,
   target: "isolated",
+  schedule: { kind: "every", everyMs: 3_600_000, expr: null, tz: null, at: null, name: null },
   enabled: true,
   change: "c1",
   lastStatus: "skipped",
