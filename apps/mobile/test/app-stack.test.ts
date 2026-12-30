@@ -739,6 +739,21 @@ describe("#3272: screens on the system's stack", () => {
     },
   );
 
+  it("#8228: on the open Duo, a routine picked beside an open file takes its place", async () => {
+    native.shape = openDuo;
+    const { root } = await engineHome();
+    await press(host(root, "Home")[0]!, "onSearch");
+    const search = () => host(root, "Search")[0]!;
+    await press(search(), "onFile");
+    await press(search(), "onRoutine");
+    expect(shown(root, "Routines").props).toMatchObject({ id: "tidy" });
+    expect(host(root, "TaskInfo")).toHaveLength(0);
+    await press(search(), "onFile");
+    expect(host(root, "Routines")).toHaveLength(0);
+    await press(shown(root, "TaskInfo"), "onClose");
+    expect(host(root, "TaskInfo")).toHaveLength(0);
+  });
+
   it("opens a bot result in its main chat and returns to the same Search", async () => {
     const { root } = await shell();
     await press(shown(root, "Home"), "onSearch");

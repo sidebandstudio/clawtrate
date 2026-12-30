@@ -846,8 +846,14 @@ function Screens({
   const keepsApps = connection.apps === true;
   const here = { target: connection.target, gatewayId: connection.gatewayId };
   const openResult = (target: SearchTarget) => {
+    // Search beside an open file or routine: the next one takes its place, so Back is still Search.
+    const found =
+      (shown.name === "profile" && shown.searchFile) ||
+      (shown.name === "routines" && shown.fromSearch);
+    const show = (route: ProfileRoute | RoutinesRoute) =>
+      found ? nav.dispatch(StackActions.replace(route.name, route)) : push(route);
     if (target.kind === "file")
-      return push({
+      return show({
         name: "profile",
         botId: target.botId,
         page: "files",
@@ -855,7 +861,7 @@ function Screens({
         ...here,
       });
     if (target.kind === "routine")
-      return push({
+      return show({
         name: "routines",
         botId: target.botId,
         id: target.id,
