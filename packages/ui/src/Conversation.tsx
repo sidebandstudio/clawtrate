@@ -217,6 +217,7 @@ import {
 import { LeavingStatusLine, StatusLine } from "./StatusLine.tsx";
 import { useNothingNew } from "./nothing-new.ts";
 import { FindBar } from "./Find.tsx";
+import { droppedFiles } from "./file-refusals.ts";
 import { earlierReader, findHistory } from "./find-history.ts";
 import {
   allowedOn,
@@ -2862,7 +2863,7 @@ export function Conversation({
     }
     if (!carriesFiles(event) || event.dataTransfer.files.length === 0) return;
     event.preventDefault();
-    attachFiles.current!(event.dataTransfer.files);
+    attachFiles.current!(droppedFiles(event.dataTransfer));
   };
   // A cancelled drag or a drop elsewhere may end with no leave here, from an element since redrawn.
   useEffect(() => {

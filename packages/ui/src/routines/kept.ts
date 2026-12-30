@@ -46,6 +46,8 @@ export function storeRoutine(on: string, key: string, left: Left): string | unde
   const at = home(on, key);
   const value = JSON.stringify({ ...row, v1: sha256Hex(utf8Bytes(body)) });
   if (keptDraft(at) !== value) writeDraft(at, value);
+  // Changed back to what is there: an earlier refusal no longer counts.
+  else letGoTyped(at);
   return keptDraft(at) === value ? value : undefined;
 }
 

@@ -20,7 +20,7 @@ import { ChatCovered } from "../src/settings-close.ts";
 import type { CallScope } from "../src/Call.tsx";
 import { Composer, keepTakenBack, recordingIn } from "../src/Composer.tsx";
 import { DICTATION_WORDS } from "../src/dictation.ts";
-import { writeEntry } from "../src/kept-drafts.ts";
+import { readDraftApp, writeEntry } from "../src/kept-drafts.ts";
 import { deleteQuestion } from "../src/task-menu.ts";
 import { followUnsent, tasksGone, tasksListed } from "../src/unsent-here.ts";
 import { SECRET_WORDS } from "../src/secret-draft.ts";
@@ -144,11 +144,12 @@ function world({
   let tree: Renderer;
   const focusRef = { current: null as unknown };
   const scope = `engine:${number}`;
-  const composer = (task: string) =>
+  const composer = (task: string, appId?: string) =>
     createElement(BridgeProvider, {
       bridge,
       children: createElement(Composer, {
         key: task,
+        appId,
         bot: { id: "ada", name: "Ada" },
         // Drafts outlive a composer too: each world has its own.
         gateway: `engine:${number}`,
@@ -169,8 +170,8 @@ function world({
         canAnswer: true,
       } as unknown as ComponentProps<typeof Composer>),
     });
-  const draw = (task: string, covered = false) =>
-    createElement(ChatCovered.Provider, { value: covered }, composer(task));
+  const draw = (task: string, covered = false, appId?: string) =>
+    createElement(ChatCovered.Provider, { value: covered }, composer(task, appId));
   const found = (testId: string) =>
     tree.root.findAll(
       (node) => typeof node.type === "string" && node.props["data-testid"] === testId,
@@ -211,7 +212,13 @@ function world({
       act(() => {
         tree = create(draw(task));
       }),
-    go: (task: string) => act(() => tree.update(draw(task))),
+    go: (task: string, appId?: string) => act(() => tree.update(draw(task, false, appId))),
+    removeApp: () =>
+      act(() => {
+        const [button] = tree.root.findAllByProps({ "aria-label": "Remove app" });
+        (button!.props.onClick as () => void)();
+      }),
+    app: () => readDraftApp(`engine:${number}|beds`),
     sent,
     /** What is in the chat is `now` from here on. */
     async tell(now: Chat) {
@@ -363,6 +370,35 @@ describe("a recording that waits", () => {
     await at.press("dictate-discard");
     expect(at.source.kept.drops).toBe(1);
     await at.fail();
+    await at.close();
+  });
+
+  it("#7376: taking the app off while speaking keeps Dictate going and leaves it off the message", async () => {
+    const at = world({ finish: WORDS });
+    await at.open();
+    await at.go("beds", "garden");
+    await at.press("dictate");
+    await at.run(2_000);
+    await at.removeApp();
+    expect(at.source.microphoneOn).toBe(true);
+    await at.press("dictation-done");
+    expect(at.text()).toBe("Water bed 3.");
+    expect(at.app()).toBe("");
+    expect(at.source.listens).toBe(1);
+    await at.close();
+  });
+
+  it("#7376: adding the app while the Mac listens keeps the same dictation and tags its words", async () => {
+    const at = world({ finish: WORDS });
+    await at.open();
+    await at.choose("device");
+    await at.press("dictate");
+    await at.go("beds", "garden");
+    expect(at.source.microphoneOn).toBe(true);
+    await at.press("dictation-done");
+    expect(at.text()).toBe("Water bed 3.");
+    expect(at.app()).toBe("garden");
+    expect(at.source.listens).toBe(1);
     await at.close();
   });
 

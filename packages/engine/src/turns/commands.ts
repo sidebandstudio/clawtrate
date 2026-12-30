@@ -849,6 +849,7 @@ function allowingForGood(
     request.ruleAsked === true ||
     allowed === undefined ||
     bot === undefined ||
+    ruledOut(bot.rules, allowed) ||
     !("optionId" in answer) ||
     !ALLOW_ONCE.has(answer.optionId)
   ) {

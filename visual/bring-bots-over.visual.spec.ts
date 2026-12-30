@@ -1695,9 +1695,21 @@ for (const theme of ["dark", "light"] as const) {
           const [first, ...rest] = DONE.bots;
           const opened = await landed(page, theme, {
             ...DONE,
-            bots: [{ ...first!, left: { ...first!.left, scheduleKinds: 2 } }, ...rest],
+            bots: [
+              {
+                ...first!,
+                left: {
+                  ...first!.left,
+                  filesUnwritten: 1,
+                  filesTooLarge: 1,
+                  scheduleZones: 1,
+                  scheduleKinds: 2,
+                },
+              },
+              ...rest,
+            ],
           });
-          await opened.getByRole("button", { name: "176 things stayed behind" }).click();
+          await opened.getByRole("button", { name: "179 things stayed behind" }).click();
           const group = opened.getByTestId("bring-left").last();
           await expect(group).toContainText("Routines that can't run here yet");
           await expect(group).toContainText(

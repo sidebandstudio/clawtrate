@@ -514,6 +514,8 @@ export interface EngineClient extends HostClient {
   hideOwn(text: string): string;
   /** `hideOwn` for an excerpt the engine cut, a piece of the credential at its edges too. */
   hideOwnExcerpt(text: string): string;
+  /** Last event covered by the complete list of bots on this connection. */
+  readonly shellSequence: number;
   /** A bot as the engine's latest shell has it, whatever its status. */
   bot(botId: string): ShellBot | undefined;
   /** How far in the engine's record its latest shell goes: what a person who looks now has seen. */
@@ -1277,7 +1279,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                 going(before) !== going(after)
               );
             });
-            if (changed) show(taskId);
+            // A rule changed elsewhere can put a saved answer on hold while the card is open.
+            const rules = (state: ClawtrateState) =>
+              state.bots.find((bot) => bot.id === record.task?.botId)?.rules;
+            if (
+              changed ||
+              (before.bots !== after.bots &&
+                record.requests.some(
+                  (request) => request.status === "open" && request.action?.exact,
+                ) &&
+                rules(before) !== rules(after))
+            )
+              show(taskId);
           }
         }
         pictures.follow(frame.bots);
@@ -2469,6 +2482,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return hideOwn;
     },
     hideOwnExcerpt,
+    get shellSequence() {
+      return shellSequence;
+    },
     bot: (botId) => bots.find((bot) => bot.id === botId),
     seen: () => shellSequence,
     subscriptions: () => subscriptions,

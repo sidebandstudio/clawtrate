@@ -1405,6 +1405,19 @@ describe("reads", () => {
     expect(search("ferns")).toMatchObject([{ role: "person" }]);
   });
 
+  it("#7345: checking unsent messages distinguishes deleted chats from settled and open ones", () => {
+    const record = testRecord();
+    const open = newTask(record);
+    const settled = newTask(record);
+    const gone = newTask(record);
+    run(record, "task.archive", { taskId: settled });
+    run(record, "task.delete", { taskId: gone });
+    const check = (taskIds: unknown) => record.readers()["tasks.missing"]!({ taskIds });
+    expect(check([open, settled, gone])).toEqual({ value: { missing: [gone] } });
+    expect(check([gone, null])).toEqual({ refused: "Bad read." });
+    expect(check(Array(101).fill(gone))).toEqual({ refused: "Bad read." });
+  });
+
   it("pages archived tasks by a cursor, so a restore between pages skips none", () => {
     const record = testRecord();
     const read = (payload: Record<string, unknown>) => {

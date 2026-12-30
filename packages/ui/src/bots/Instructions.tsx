@@ -189,7 +189,11 @@ export function forgetInstructionsOf(
 ): void {
   const start = draftKey(gatewayId, "");
   const goes = (key: string) => key.startsWith(start) && !there(key.slice(start.length));
-  for (const key of [...kept.keys()]) if (goes(key)) kept.delete(key);
+  for (const key of [...kept.keys()])
+    if (goes(key)) {
+      kept.delete(key);
+      store(key, null);
+    }
   try {
     const names = Array.from(
       { length: localStorage.length },
@@ -460,8 +464,15 @@ export function useInstructionsEditor({
   };
   /** Drop what was typed in one file: it shows the file as last read. */
   const discard = (file: InstructionFile) => {
-    const read = reads?.find((each) => each.name === file);
+    const outcome = outcomes[file];
+    const read =
+      outcome?.kind === "changed" ? outcome.now : reads?.find((each) => each.name === file);
     if (!read) return;
+    if (outcome?.kind === "changed") {
+      // A later Cancel must also return to the file the person chose.
+      saves.current += 1;
+      setReads((current) => current && current.map((each) => (each.name === file ? read : each)));
+    }
     setDraft(file, { text: read.text, base: read });
     setOutcomes((current) => ({ ...current, [file]: undefined }));
   };

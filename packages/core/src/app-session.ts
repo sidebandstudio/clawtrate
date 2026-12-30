@@ -644,12 +644,13 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     },
     discard(shown = state) {
       if (shown !== state) return;
-      const one = writes.find((write) => write.id === shown.review?.id);
+      const index = writes.findIndex((write) => write.id === shown.review?.id);
+      const one = writes[index];
       if (!one || !waiting(one)) return;
-      // Discarding the first edit must not silently apply (or discard) a later one.
+      // Later edits can expect the discarded value even offline, before a refusal blocks them.
       const ids = new Set("ops" in one.change ? one.change.ops.map((op) => op.id) : [""]);
-      for (const other of writes) {
-        if (other.stands !== "blocked") continue;
+      for (const other of writes.slice(index + 1)) {
+        if (other.stands !== "queued" && other.stands !== "blocked") continue;
         const overlaps =
           "ops" in other.change ? other.change.ops.some((op) => ids.has(op.id)) : ids.has("");
         if (overlaps) {

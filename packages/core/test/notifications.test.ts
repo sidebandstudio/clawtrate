@@ -89,6 +89,17 @@ const between = (before: Task, after: Task, view: NoticeView = VIEW) =>
   noticesBetween(state(one(before.key, before)), state(one(after.key, after)), view);
 
 describe("what notifies (docs/design/notifications.md, section 3)", () => {
+  it("#7244: a live event and the same question after quiet hours carry the same lifetime", () => {
+    const question = task(A, {
+      status: "waiting",
+      waitingFor: "question",
+      asking: { requestId: "q", kind: "question", prompt: "Key?", createdAt: 1, endsWithRun: true },
+    });
+    const expected = { requestId: "q", endsWithRun: true };
+    expect(between(running(), question)[0]).toMatchObject(expected);
+    expect(waitingNotices(state(one(A, question)))?.[0]?.notice).toMatchObject(expected);
+  });
+
   it("F-204 a run that ends says Finished., under the bot's name, with the task's name", () => {
     const [notice, ...rest] = between(running(), task(A, { status: "done" }));
     expect(rest).toEqual([]);
