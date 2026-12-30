@@ -689,6 +689,48 @@ describe("apps, against an engine", () => {
     await vi.waitFor(async () => expect(await saved()).toEqual(mine));
   });
 
+  it("#8163: a discarded retry waits for an engine update before later page edits go", async () => {
+    const { address, me, appId } = await savedPage([]);
+    let old = true;
+    const other = await peer(address, {
+      reshape(frame) {
+        if (old && frame.t === "welcome") delete frame.pageEdits;
+      },
+    });
+    await until(other.client, () => app(other, appId));
+    const change = { discarded: true, before: [], values: [] };
+    let kept: string | null = JSON.stringify([{ id: "one", attempt: "retry", change }]);
+    const { session, frame } = open(other, appId, [], {
+      read: () => kept,
+      write: (next) => void (kept = next),
+    });
+    const why = "Update the engine to save changes to this page.";
+    await vi.waitFor(() =>
+      expect(session.state).toMatchObject({ status: "ready", pending: 0, why }),
+    );
+    const mine: PageValues = [["note", "mine"]];
+    frame.receive({ kept: mine });
+    expect(session.state).toMatchObject({
+      pending: 1,
+      unsaved: 1,
+      why,
+      review: { canRetry: false },
+    });
+    old = false;
+    other.sockets.at(-1)!.socket.close();
+    await vi.waitFor(() => expect(session.state.connected).toBe(false));
+    other.clock.advance(RETRY_FIRST_MS);
+    await vi.waitFor(() => expect(kept).toBeNull());
+    const sent = other.sockets.flatMap(({ sent }) =>
+      sent.filter(({ kind }) => kind === "app.values.set"),
+    );
+    expect(sent).toMatchObject([
+      { id: "retry", payload: { was: [], set: [] } },
+      { payload: { was: [], set: mine } },
+    ]);
+    expect((await me.apply({ type: "readApp", ...on(me, appId) })).values).toEqual(mine);
+  });
+
   it("#7032: an open saved page keeps saving after its bot and folder go", async () => {
     const values: PageValues = [["rent", "900"]];
     const { address, me, appId } = await savedPage(values);
@@ -748,6 +790,110 @@ describe("apps, against an engine", () => {
     expect((await again.apply({ type: "readApp", ...on(again, appId) })).values).toEqual(values);
   });
 
+  function windows(appId: string) {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      get length() {
+        return kept.size;
+      },
+      key: (i: number) => [...kept.keys()][i] ?? null,
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => kept.set(key, value),
+      removeItem: (key: string) => kept.delete(key),
+    });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    async function tab({ client, apply }: Peer) {
+      vi.resetModules();
+      const { openApp } = await import("../../ui/src/apps/open-apps.ts");
+      const bridge = {
+        getState: () => client.state,
+        subscribe: client.store.subscribe,
+        invoke: apply,
+      } as ClawtrateBridge;
+      const opened = await openApp(bridge, client.state.connection.gatewayId!, appId, 1, false);
+      onTestFinished(() => opened.stop());
+      return opened.session;
+    }
+    return { kept, tab };
+  }
+
+  it.each(["first", "last", "last after restart", "gone"])(
+    "#8163: a correction survives Discard when the other window's retry is %s",
+    async (order) => {
+      const apple: PageValues = [["fruit", "Apple"]];
+      const plum: PageValues = [["fruit", "Plum"]];
+      const pear: PageValues = [["fruit", "Pear"]];
+      const { me, address, appId } = await savedPage(pear);
+      const { kept, tab } = windows(appId);
+      let delay = false;
+      let delayed: Record<string, unknown> | undefined;
+      const other = await peer(address, {
+        withhold(frame) {
+          if (!delay || delayed || frame.kind !== "app.values.set") return false;
+          delayed = frame;
+          return true;
+        },
+      });
+      await until(other.client, () => app(other, appId));
+      const first = await tab(other);
+      await vi.waitFor(() => expect(first.state.status).toBe("ready"));
+      const frame = first.open(() => {});
+      frame.receive({ edited: true });
+      await me.apply({
+        type: "setAppValues",
+        ...on(me, appId),
+        writeId: "apple",
+        was: pear,
+        set: apple,
+      });
+      frame.receive({ kept: plum });
+      await vi.waitFor(() => expect(first.state.review?.canRetry).toBe(true));
+      frame.receive({ kept: apple });
+      let second = await tab(me);
+      await vi.waitFor(() => expect(second.state.unsaved).toBe(2));
+      delay = true;
+      first.retry();
+      await vi.waitFor(() => expect(delayed).toBeDefined());
+      const deliver = () => other.sockets.at(-1)!.socket.send(JSON.stringify(delayed));
+      if (order === "gone") other.client.stop();
+      await me.apply({
+        type: "setAppValues",
+        ...on(me, appId),
+        writeId: "news",
+        was: [],
+        set: [["count", "1"]],
+      });
+      await vi.waitFor(() => expect(second.state.review?.id).toBe(delayed!.id));
+      if (order === "first") {
+        other.hold.when = ({ id }) => id === delayed!.id;
+        deliver();
+        await vi.waitFor(() => expect(other.hold.frames).toHaveLength(1));
+      }
+      second.discard();
+      expect(second.state.review?.canRetry).toBe(false);
+      if (order === "last after restart") {
+        second.close();
+        second = await tab(me);
+      }
+      await vi.waitFor(() => expect(second.state.review?.canRetry).toBe(true));
+      expect(second.state.why).toBe("An earlier change was discarded. Check this one.");
+      expect(second.state.review?.page?.before).toEqual([
+        ...(order === "first" ? plum : apple),
+        ["count", "1"],
+      ]);
+      second.retry();
+      await vi.waitFor(() => expect(second.state.pending).toBe(0));
+      if (order.startsWith("last")) deliver();
+      if (order === "first") other.hold.frames.shift()!.deliver();
+      if (order !== "gone") await vi.waitFor(() => expect(first.state.pending).toBe(0));
+      expect((await me.apply({ type: "readApp", ...on(me, appId) })).values).toEqual([
+        ...apple,
+        ["count", "1"],
+      ]);
+      expect(kept.size).toBe(0);
+    },
+  );
+
   it.each([
     ["edit", "before"],
     ["edit", "after"],
@@ -776,29 +922,7 @@ describe("apps, against an engine", () => {
       const next: PageValues = list
         ? [["ticks", "[false,true]"]]
         : name(action === "edit" ? "Apple" : "Pear", "2");
-      const kept = new Map<string, string>();
-      vi.stubGlobal("localStorage", {
-        get length() {
-          return kept.size;
-        },
-        key: (i: number) => [...kept.keys()][i] ?? null,
-        getItem: (key: string) => kept.get(key) ?? null,
-        setItem: (key: string, value: string) => kept.set(key, value),
-        removeItem: (key: string) => kept.delete(key),
-      });
-      onTestFinished(() => void vi.unstubAllGlobals());
-      async function tab({ client, apply }: Peer) {
-        vi.resetModules();
-        const { openApp } = await import("../../ui/src/apps/open-apps.ts");
-        const bridge = {
-          getState: () => client.state,
-          subscribe: client.store.subscribe,
-          invoke: apply,
-        } as ClawtrateBridge;
-        const opened = await openApp(bridge, client.state.connection.gatewayId!, appId, 1, false);
-        onTestFinished(() => opened.stop());
-        return opened.session;
-      }
+      const { kept, tab } = windows(appId);
       const first = await tab(me);
       await vi.waitFor(() => expect(first.state.status).toBe("ready"));
       const frame = first.open(() => {});

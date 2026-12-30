@@ -662,6 +662,41 @@ describe("moving this computer's bots to the engine it joined", () => {
     for (const input of at.atWork) expect(input.cwd).toBe(folder);
   });
 
+  it("#7358: the main chat moves with its name and messages", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    expect(
+      await command(at.mac.me, "task.rename", { taskId: at.mainId, title: "Garden" }),
+    ).toMatchObject({ ok: true });
+    const { botId } = await movedHome(at);
+    const main = await mainOf(at, botId);
+    expect(main.title).toBe("Garden");
+    expect(await messagesOf(at.home.me, main.id)).toContainEqual({
+      role: "person",
+      text: "Remember the plan.",
+    });
+  });
+
+  it("#7358: a name given to the empty main chat before its messages arrive stays", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const leaving = at.mac.running.own!.read(at.wren);
+    if (typeof leaving === "string") throw new Error(leaving);
+    const part = await machineParts(at);
+    const bot = { from: at.wren, born: leaving.born, part: "bot", bot: leaving.bot };
+    // An earlier sender can repeat the bot part with a chat it didn't send the first time.
+    await at.allowed();
+    const made = await part({ ...bot, tasks: [] });
+    expect(made.ok).toBe(true);
+    const { botId } = made.value as { botId: string };
+    const { id: taskId } = await mainOf(at, botId);
+    expect(await command(at.home.me, "task.rename", { taskId, title: "Here" })).toMatchObject({
+      ok: true,
+    });
+    await at.allowed();
+    const tasks = [{ from: at.mainId, title: "Garden", createdAt: 1, main: true }];
+    expect(await part({ ...bot, tasks })).toMatchObject({ ok: true, value: { botId } });
+    expect(await mainOf(at, botId)).toMatchObject({ id: taskId, title: "Here" });
+  });
+
   it("#4659: a moved bot takes its weekly limit home, and its week is counted there from nothing", async () => {
     const at = await thisComputerAndHome({ joined: true });
     const link = at.startLink();

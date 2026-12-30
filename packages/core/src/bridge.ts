@@ -882,6 +882,8 @@ export type BridgeCommand =
    */
   | {
       type: "listHandedFiles";
+      /** One page after this message ordinal, null for the newest page. */
+      after?: number | null;
       key: string;
       stamp: GatewayStamp;
       named?: { title: string; before: string; until?: string };
@@ -2391,6 +2393,7 @@ export type BridgeCommand =
    */
   | {
       type: "duplicateBot";
+      worksOn?: string;
       botId: string;
       source?: CopyOrigin;
       /** With the connection it was read on: a press after a reconnect sends nothing. */
@@ -6676,9 +6679,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
     case "listHandedFiles": {
+      const { after } = command;
+      if (after != null && (typeof after !== "number" || !Number.isSafeInteger(after) || after < 1))
+        throw new Error("invalid place");
       const named = command.named as Record<string, unknown> | null | undefined;
       return {
         type: "listHandedFiles",
+        ...(after !== undefined && { after }),
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
         ...(named != null && {
@@ -7536,6 +7543,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const copy = command.copy.map((each) => oneOf(each, COPY_ITEMS, "copy"));
       return {
         type: "duplicateBot",
+        ...(command.worksOn === undefined ? {} : { worksOn: id(command.worksOn, "machine") }),
         botId: botId(command.botId),
         ...copyOriginOf(command.source),
         stamp: readStampOf(command.stamp),

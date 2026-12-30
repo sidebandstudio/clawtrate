@@ -3270,17 +3270,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           turn.unnamed.add(itemId);
         const unnamed = turn.unnamed.has(itemId);
         // A refused call's row says its words for the person; what the bot was told is kept beside.
-        const forPerson = turn.engine.get(itemId)?.forPerson;
+        const call = turn.engine.get(itemId);
+        const forPerson = call?.forPerson;
+        // A normal reply can tell the bot to stop. It doesn't mean the Mac did what was asked.
+        const heldBack = call?.tool === "computer" && forPerson !== undefined;
         const shown: Payload = {
           itemId,
           kind,
-          status,
+          status: heldBack && status === "completed" ? "failed" : status,
           title,
           detail: forPerson ?? (unnamed ? null : (detail ?? null)),
           ...(!unnamed && forPerson !== undefined && { told: detail }),
           ...changed,
           ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
-          ...engineFields(turn.engine.get(itemId)),
+          ...engineFields(call),
           ...(filesRead.length > 0 && { filesRead }),
           ...(status === "completed" && event.onlyReads === true && { onlyReads: true }),
         };
@@ -3864,7 +3867,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const stuck = async (turn: Running, sent: SentFor): Promise<boolean> => {
     if (cantRunAsSent(turn, sent) === "unchecked") {
       if (sent.worksOn === null) await options.signIns?.lookAt(sent.subscription);
-      else await machines?.look?.(sent.worksOn, true);
+      else await machines?.look?.(sent.worksOn, "first");
       if (closing) throw new EngineClosingError();
     }
     return cantRunAsSent(turn, sent) !== false;
@@ -3976,7 +3979,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           );
         })
       ) {
-        await machines.look(machine, true);
+        await machines.look(machine, "first");
         deferIfPaused?.();
         return run(turn, deferIfPaused, true);
       }

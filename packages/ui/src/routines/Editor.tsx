@@ -61,6 +61,7 @@ import {
   nextRunLine,
   scheduleOf,
   skipGuard,
+  skipPreview,
   WEEK_DAYS,
   whenWords,
   withKind,
@@ -80,7 +81,7 @@ import { atStart, machineName } from "../format.ts";
 import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
 import { draftFiles, Files, filesProblem, useNamedFiles } from "./Files.tsx";
-import { nextRunWords, previewTime, ROUTINE_FILES } from "./words.ts";
+import { ROUTINE_FILES } from "./words.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
@@ -201,36 +202,24 @@ function Preview({
   const skipAt = routine?.skipAt;
   const current = useNowUntil([skipAt]);
   const schedule = scheduleOf(draft);
-  const pending = routine?.skipAction === "undo" && skipAt !== undefined;
+  const skip = skipPreview(edit, schedule, current, clearsSkip);
   const unchanged = routine && sameSchedule(routine.schedule, schedule);
-  // Save mine anyway writes only fields changed since opening. A name-only edit
-  // keeps the other device's schedule and its pending skip.
-  const keeping = unchanged || (edit && sameSchedule(edit.original.schedule, schedule));
   const saved =
     unchanged && routine.enabled && !routine.gated && schedule.kind === "every"
       ? routine.nextRunAt
       : undefined;
-  const next = routine?.enabled ? routine.nextRunAt : null;
-  const { text, hasNext } =
-    pending && keeping
-      ? {
-          text: `Next run · ${next === null ? nextRunWords(routine, current) : previewTime(routine, next, current)}`,
-          hasNext: true,
-        }
-      : nextRunLine(draft, interval ? minute : now, on, engine, edit, saved ?? undefined);
+  const { text, hasNext } = skip?.next
+    ? { text: skip.next, hasNext: true }
+    : nextRunLine(draft, interval ? minute : now, on, engine, edit, saved ?? undefined);
   return (
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
       <ClockIcon />
       <span>
         {text}
-        {pending && (
+        {skip && (
           <>
             <br />
-            {keeping
-              ? `Skipping · ${previewTime(routine, skipAt, current)}`
-              : clearsSkip
-                ? "Saving this schedule clears the skip."
-                : "Undo the skip before changing the schedule."}
+            {skip.line}
           </>
         )}
       </span>

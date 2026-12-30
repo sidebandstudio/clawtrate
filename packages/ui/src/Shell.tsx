@@ -3343,7 +3343,7 @@ export function Shell({
           onExportBot={(each) => setExporting(selectedForCopy(each, state.connection.gatewayId))}
           onImportBot={makesHere ? () => setImporting(true) : null}
           importReason={importUnavailable(copyOffer(state.connection), state.connection)}
-          duplicateReason={(each) => duplicateReason(each, state.connection)}
+          duplicateReason={(each) => duplicateReason(each, state.connection, state.workMachines)}
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
           routinesOpen={routinesOpen}
@@ -3791,6 +3791,7 @@ export function Shell({
               home={skipped ? { slot: signInSlot, onWaiting: setSignInWaits } : undefined}
               agents={engineAgents}
               accounts={state.accounts.accounts}
+              limits={firstRunOn ? state.usage?.limits : undefined}
               firstAccounts={
                 firstRunOn &&
                 state.accounts.status === "ready" &&

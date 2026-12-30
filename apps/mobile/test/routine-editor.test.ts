@@ -1010,3 +1010,130 @@ it("#5864: a changed routine, new or not, asks before Cancel or a swipe throws t
     send.mock.calls.filter(([c]) => c.type === "createRoutine" || c.type === "updateRoutine"),
   ).toEqual([]);
 });
+
+it("#8193: after deletion Cancel, swipe and Close ask before discarding an edit, even when it can't be recreated", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  const routine = { ...initialRoutine, canRecreate: false };
+  await render(fixture({ routines: [routine] }), routine.id);
+  await press("routine-edit");
+  await typeText("routine-name", "Garden notes");
+  const state = fixture({ routines: [] });
+  state.routines.removed = { id: routine.id, ranOnce: false, runAt: null };
+  await render(state, routine.id);
+  expect(allById("routine-editor-recreate")).toHaveLength(0);
+  expect(sheet().props.allowSwipeDismissal).toBe(false);
+  await press("routine-editor-cancel");
+  expect(sheets[0]?.options.title).toBe("Discard changes?");
+  await act(async () => sheets[0]!.choose(1));
+  await act(async () => sheet().props.onRequestClose());
+  await act(async () => sheets[1]!.choose(1));
+  expect(fieldText("routine-name")).toBe("Garden notes");
+  const close = byId("routine-editor-deleted").findByProps({ label: "Close" });
+  await act(async () => close.props.onPress({ nativeEvent: {} }));
+  expect(sheets[2]?.options.title).toBe("Discard changes?");
+  await act(async () => sheets[2]!.choose(0));
+  expect(allById("routine-editor")).toHaveLength(0);
+});
+
+it("#8193: Save as a new routine shows how many files go with the edits and sends those files", async () => {
+  const files = ["one", "two"].map((id) => ({ id, name: id, type: "text/plain", size: 10 }));
+  const routine = { ...initialRoutine, canRecreate: true, files };
+  send.mockImplementation(async (command) => {
+    if (command.type === "readRoutine") return null;
+    if (command.type === "createRoutine")
+      return { status: "saved", routine: { ...routine, id: "new" } };
+    return EMPTY_RUNS;
+  });
+  await render(fixture({ routines: [routine] }), routine.id);
+  await press("routine-edit");
+  await typeText("routine-name", "Garden notes");
+  await render(fixture({ routines: [] }), routine.id);
+  expect(textOf(byId("routine-editor-deleted"))).toContain("The new routine will include 2 files.");
+  await press("routine-editor-cancel");
+  await act(async () => sheets[0]!.choose(1));
+  await press("routine-editor-recreate");
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "createRoutine",
+      input: expect.objectContaining({ name: "Garden notes", files }),
+    }),
+  );
+  expect(onRoutine).toHaveBeenCalledWith("new");
+});
+
+it("#8191: the editor shows the recorded skip, warns before clearing it and sends the owner's schedule guard", async () => {
+  const routine: Routine = {
+    ...initialRoutine,
+    change: "version",
+    skipAt: NOW + 3_600_000,
+    nextRunAt: NOW + 90_000_000,
+    skipAction: "undo",
+  };
+  const state = fixture({ routines: [routine] });
+  Object.assign(state.connection, { routineGuards: true, routineSkip: true, ownersDevice: true });
+  send.mockImplementation(async (command) =>
+    command.type === "updateRoutine" ? { status: "saved", routine } : EMPTY_RUNS,
+  );
+  await render(state, routine.id);
+  await press("routine-edit");
+  expect(tree()).toMatch(/Next run · Tomorrow at 8:00\sAM/u);
+  expect(tree()).toMatch(/Skipping · Today at 8:00\sAM/u);
+  await pickTime(9, 30);
+  expect(tree()).toContain("Saving this schedule clears the skip.");
+  await press("routine-editor-save");
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "updateRoutine",
+      clearSkipAt: routine.skipAt,
+      expected: expect.objectContaining({ change: "version" }),
+    }),
+  );
+});
+
+it("#8193: after a remote skip and deletion, Cancel protects a rename kept under Your version", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  const routine = { ...initialRoutine, change: "first" };
+  const state = fixture({ routines: [routine] });
+  state.connection.routineGuards = true;
+  await render(state, routine.id);
+  await press("routine-edit");
+  await typeText("routine-name", "Garden notes");
+  state.routines.routines = [
+    {
+      ...routine,
+      change: "second",
+      skipAction: "undo",
+      skipAt: NOW + 3_600_000,
+      nextRunAt: NOW + 90_000_000,
+    },
+  ];
+  await render(state, routine.id);
+  await press("routine-editor-show-theirs");
+  expect(fieldText("routine-name")).toBe(routine.name);
+  state.routines.routines = [];
+  state.routines.removed = { id: routine.id, ranOnce: false, runAt: null };
+  await render(state, routine.id);
+  await press("routine-editor-cancel");
+  expect(sheets[0]?.options.title).toBe("Discard changes?");
+  await act(async () => sheets[0]!.choose(1));
+  await expand("routine-your-version");
+  await press("routine-use-mine");
+  expect(fieldText("routine-name")).toBe("Garden notes");
+});
+
+it("#8193: accepting a remote rename without edits lets a deleted routine close without asking", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  const state = fixture();
+  await render(state, initialRoutine.id);
+  await press("routine-edit");
+  state.routines.routines = [{ ...initialRoutine, name: "Evening notes" }];
+  await render(state, initialRoutine.id);
+  await press("routine-editor-show-theirs");
+  expect(fieldText("routine-name")).toBe("Evening notes");
+  state.routines.routines = [];
+  state.routines.removed = { id: initialRoutine.id, ranOnce: false, runAt: null };
+  await render(state, initialRoutine.id);
+  await press("routine-editor-cancel");
+  expect(sheets).toHaveLength(0);
+  expect(allById("routine-editor")).toHaveLength(0);
+});

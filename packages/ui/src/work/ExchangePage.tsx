@@ -17,10 +17,13 @@ import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import {
   backTo,
   exchangeSignal,
+  olderMessages,
+  replyGone,
+  withEarlier,
   withNewest,
-  type ExchangeRequest,
   type HeldExchange,
-} from "../cards/exchange.ts";
+} from "../cards/exchange-pages.ts";
+import type { ExchangeRequest } from "../cards/exchange.ts";
 import { MessageWords } from "../cards/MessagedCard.tsx";
 import { MessageFiles } from "../cards/MessageFiles.tsx";
 import { botFor } from "../cards/model.ts";
@@ -120,11 +123,7 @@ export function ExchangePage({
         const row = listRef.current?.querySelector("ol > li");
         kept.current = row ? { row, top: row.getBoundingClientRect().top } : null;
         setFailed(null);
-        setHeld((now) => {
-          const has = new Set(now?.messages.map((each) => each.id));
-          const older = page.messages.filter((each) => !has.has(each.id));
-          return { ...page, messages: [...older, ...(now?.messages ?? [])] };
-        });
+        setHeld((now) => withEarlier(now, page));
       },
       () => setFailed("earlier"),
     );
@@ -264,11 +263,7 @@ export function ExchangePage({
                     Show earlier messages
                   </button>
                 )}
-            {held.older && (
-              <p className="exchange-older">
-                {`Earlier messages aren't shown here. You can find them in ${other.name}'s tasks.`}
-              </p>
-            )}
+            {held.older && <p className="exchange-older">{olderMessages(other.name)}</p>}
             <WorkLinksContext.Provider value={links}>
               <ol aria-label={`Messages between ${title} in this task`}>
                 {held.messages.map((message) => {
@@ -302,9 +297,7 @@ export function ExchangePage({
                       {message.replyGone && (
                         <li>
                           <Avatar bot={botFor(bots, other.id, other.name)} />
-                          <p className="exchange-gone">
-                            {`${other.name} replied, but that task is no longer here, so the reply can't be shown.`}
-                          </p>
+                          <p className="exchange-gone">{replyGone(other.name)}</p>
                         </li>
                       )}
                     </Fragment>

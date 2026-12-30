@@ -43,6 +43,7 @@ import {
 } from "react";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import { haptic } from "./haptics.ts";
+import { composing } from "./held-keys.ts";
 import { newDraft, type Draft } from "./routines/draft.ts";
 import { Editor, type EditorTarget } from "./routines/Editor.tsx";
 import { NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
@@ -1750,7 +1751,8 @@ export function ThreadView({
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.stopPropagation();
-          onClose();
+          // An input method's Escape ends its suggestion, not the thread (#7272).
+          if (!composing(event)) onClose();
         }
       }}
     >
@@ -1857,8 +1859,7 @@ export function ThreadView({
               data-keeps-words=""
               onChange={(event) => setText(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
-                  return;
+                if (event.key !== "Enter" || event.shiftKey || composing(event)) return;
                 event.preventDefault();
                 // A held key sends nothing (#5578), such as words that came back refused.
                 if (!event.repeat) void send();

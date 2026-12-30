@@ -2854,6 +2854,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       }),
       bringing: FLAG,
       sendsFiles: FLAG,
+      canDuplicate: FLAG,
       twoConnected: FLAG,
       models: list(MAX_MACHINE_MODELS, catalogModel, { pool: "machineModels" }),
     }),
