@@ -42,6 +42,7 @@ import {
   LIVE_UPDATES_NOT_STARTED,
   makeBotMainChat,
   takesAnswer,
+  sameStamp,
   widgetsByRun,
   type ActionCall,
   type Bot,
@@ -154,7 +155,7 @@ import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { EngineLine } from "../components/EngineLine.tsx";
 import { BotProposal, type SetUpBot } from "../components/BotProposal.tsx";
 import { BriefProposal } from "../components/BriefProposal.tsx";
-import { BotLine } from "../components/BotLine.tsx";
+import { BotLine, SettingChangeLine } from "../components/BotLine.tsx";
 import { SystemLine } from "../components/SystemLine.tsx";
 import { DraftCard } from "../components/DraftCard.tsx";
 import {
@@ -2876,6 +2877,14 @@ export function Chat({
             enabled={decides && link.canApprove && fresh.current}
             connection={state.connection}
             onRules={onRules}
+          />
+        ) : row.kind === "event" && row.settingChange && sameStamp(files?.drawnOn, opened) ? (
+          <SettingChangeLine
+            change={row.settingChange}
+            text={row.text}
+            taskKey={task.key}
+            connection={state.connection}
+            opened={opened}
           />
         ) : row.kind === "approval" ? (
           drawn.draw(key, row, [], () => (
