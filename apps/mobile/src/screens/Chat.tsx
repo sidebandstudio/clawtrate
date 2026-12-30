@@ -76,6 +76,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -1382,10 +1383,12 @@ export function Chat({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const askingEarlier = useRef(false);
   const askedEarlierFor = useRef<string | null>(null);
+  const measuredFirst = useRef<string | null>(null);
   // An item's id ends in its place in the history, which rows added above change.
   const firstItem = transcript?.items[0]?.id.replace(/:\d+$/, "") ?? "";
   /** With no scroll, once the view, the content and where the chat opens are known, in any order. */
   const earlierByItself = () => {
+    measuredFirst.current = firstItem;
     const { view, content } = extent.current;
     if (showingInfo || !view || !content || resumeAt.current) return;
     // A prepend still reports the old offset until the list moves the reader with the page.
@@ -1487,6 +1490,12 @@ export function Chat({
   const menuGateway = gatewayStamp(state.connection);
   const canShowInfo = !covered && !elsewhere(opened, menuGateway);
   const showingInfo = info !== false && canShowInfo;
+  // A short prepend can finish laying out while its read is still pending. Never go by
+  // the previous page's height if the new rows haven't measured yet.
+  const checkHeight = useEffectEvent(earlierByItself);
+  useEffect(() => {
+    if (!loadingEarlier && measuredFirst.current === firstItem) checkHeight();
+  }, [loadingEarlier, firstItem]);
   if (info && !canShowInfo) setInfo(false);
   const [focusMore, setFocusMore] = useState(false);
   const closeInfo = () => {
@@ -1631,20 +1640,20 @@ export function Chat({
   const previewId = answering?.id ?? draft;
   // Words written before the question go as a message until the box is empty once (#5923).
   const asMessage =
-    draft === null && answerMode && !extras && !filesAttached && separateFor !== answerMode.card.id
+    draft === null && answerMode && !extras && !filesAttached && separateFor === null
       ? answerMode.card
       : null;
   const secret = useSyncExternalStore(drafts.subscribe, () => drafts.secret(draftKey));
-  // Words set aside for an answer come back once the box answers nothing and is empty: the
-  // question was answered or closed, Clear was pressed, or the box turned to a message. Not
-  // before the chat is read, as after a relaunch: its question may still be open.
-  const aside = useSyncExternalStore(drafts.subscribe, () =>
-    drafts.get(draftKey) ? "" : drafts.aside(draftKey),
+  // An empty box can return to the waiting question without a press, also on reopening.
+  // Wait for the chat before deciding which questions have ended.
+  const parked = useSyncExternalStore(
+    drafts.subscribe,
+    () => !drafts.get(draftKey) && (!!drafts.aside(draftKey) || drafts.hasOtherAnswers(draftKey)),
   );
-  const backNow = answering || !ready ? "" : aside;
-  useEffect(() => {
-    if (backNow) drafts.set(draftKey, backNow, undefined, undefined, null);
-  }, [backNow, drafts, draftKey]);
+  useLayoutEffect(() => {
+    if (parked && ready && transcript)
+      drafts.switchAnswer(draftKey, transcript.questions, answering?.id ?? null);
+  }, [parked, ready, transcript, drafts, draftKey, answering?.id]);
   const tightAnswer = previewId && keyboardHeight > 0 && accessibilitySize(fontScale);
   // The answer bar or Answer takes the reply bar's place: a reply would go unseen, or as the answer.
   const replies = !previewId && !(answerMode && !extras && !filesAttached);
@@ -1684,25 +1693,15 @@ export function Chat({
   const switchAnswer = (id: string, active: boolean) => {
     if (sendingAnswer || questions.get(questionKey(draftKey, id)).sending) return;
     // Words typed for a secret go as nothing else until the box is empty (#5923).
-    if (secret && !(active && drafts.questionId(draftKey) === id)) return;
+    const from = drafts.questionId(draftKey);
+    if (drafts.secret(draftKey) && !(active && from === id)) return;
     // Focusing the field while a turn waits must not keep an empty answer open after Stop.
     setOwn(active ? { draftKey, id, waitingId } : null);
-    const words = drafts.get(draftKey);
-    // The box's message waits aside while it answers, and comes back in front of a message.
-    const question = transcript?.questions.find((card) => card.id === id);
-    const parks =
-      active &&
-      words !== "" &&
-      (question?.questions.some((item) => item.secret)
-        ? drafts.questionId(draftKey) !== id
-        : drafts.questionId(draftKey) === null && drafts.separateFor(draftKey) !== id);
-    const aside = [drafts.aside(draftKey), parks ? words : ""].filter(Boolean).join("\n");
-    drafts.set(
+    drafts.switchAnswer(
       draftKey,
-      parks ? "" : active ? words : [aside, words].filter(Boolean).join("\n"),
-      undefined,
-      undefined,
-      active ? (aside ? { answer: id, aside } : id) : { separateFor: id },
+      transcript?.questions ?? [],
+      active ? id : null,
+      active ? undefined : id,
     );
     answerAsked.current = active ? id : null;
     if (!active) return;
@@ -1937,7 +1936,13 @@ export function Chat({
   // Each jump queued for the next frame has its ticket: a new target or the chat closing takes it.
   const jump = useRef(0);
   const reached = useRef<string | null>(null);
+  const [pendingQuote, setPendingQuote] = useState<{
+    quote: SentQuote;
+    anchor: string;
+    first: string;
+  } | null>(null);
   const cancelJump = () => {
+    setPendingQuote(null);
     rewrap.current.place = null;
     target.current = null;
     reached.current = null;
@@ -2228,8 +2233,20 @@ export function Chat({
   }, [marked]);
   const openQuote = useRef((_quote: SentQuote, _anchor: string) => {});
   openQuote.current = (quote, anchor) => {
+    setPendingQuote(null);
     const found = transcript ? quoteJump(transcript, quote) : { status: QUOTE_WORDS.notShown };
     if ("status" in found) {
+      if (
+        found.status === QUOTE_WORDS.notShown &&
+        state.connection.engine &&
+        transcript &&
+        wantsEarlier(transcript)
+      ) {
+        setQuoteStatus(null);
+        setPendingQuote({ quote, anchor, first: firstItem });
+        askEarlier(false);
+        return;
+      }
       setQuoteStatus({ anchor, words: found.status });
       return;
     }
@@ -2245,6 +2262,16 @@ export function Chat({
     target.current = { messageId: found.messageId, said: "Quoted passage" };
     bringTarget();
   };
+  useEffect(() => {
+    if (!pendingQuote || loadingEarlier) return;
+    const { quote, anchor, first } = pendingQuote;
+    if (obscured || first === firstItem) {
+      setPendingQuote(null);
+      if (!obscured) setQuoteStatus({ anchor, words: QUOTE_WORDS.notShown });
+      return;
+    }
+    openQuote.current(quote, anchor);
+  }, [pendingQuote, loadingEarlier, firstItem, obscured]);
   // Show page, under a revision drawn in its page's place, goes to that page as Search goes to a
   // message.
   const showPage = useRef((_page: string, _title: string) => {});
