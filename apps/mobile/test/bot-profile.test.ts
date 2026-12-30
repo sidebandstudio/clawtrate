@@ -315,6 +315,7 @@ async function fileRules() {
   const send = vi.fn(async (command: BridgeCommand) => {
     if (command.type === "listWorkspace")
       return { entries: paths.map((path) => ({ path, name: path, kind: "file" })) };
+    if (command.type === "removeAllowedAction") return;
     if (command.type !== "setBotRules" || !command.rules?.writeOnly) return refuse(command);
     saved(command.rules.deny, command.rules.writeOnly);
   });
@@ -328,7 +329,7 @@ async function fileRules() {
       name: "Pip",
       shown,
       offer: undefined,
-      t3Code: false,
+      state,
     });
   }
   const view = await mount(
@@ -339,8 +340,54 @@ async function fileRules() {
   const ticks = () => paths.map((path) => spoken(button(`profile-rule-file-${path}`)));
   const save = () => button("profile-rules-files-save");
   for (const path of paths) await press(`profile-rule-file-${path}`);
-  return { view, saved, send, press, ticks, save };
+  return { client, view, saved, send, press, ticks, save };
 }
+
+it("#7337: saved answers name their original computer and flag file changes while Only these files is on", async () => {
+  const { client, view, send } = await fileRules();
+  const file = { kind: "file_change", path: "/work/one.md" } as const;
+  const command = { kind: "command", command: "git status", on: "studio" } as const;
+  const answer = (index: number) => view.root.findByProps({ testID: `profile-allowed-${index}` });
+  const row = (index: number) =>
+    answer(index)
+      .findAll((node) => node.type === ("Text" as never))
+      .map((node) => node.props.children)
+      .join(" ");
+  const bot = client.state.bots[0]!;
+  await act(async () => {
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, computer: "Garden Mac" },
+      bots: [{ ...bot, worksOn: "studio", allowed: [file] }],
+    }));
+  });
+  expect(row(0)).toContain("Only on Garden Mac");
+  expect(row(0)).toContain("This answer doesn’t apply while Only these files is on.");
+  await act(async () => {
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, computer: "this computer" },
+      workMachines: [{ id: "studio", name: "Studio Mac", connected: true, lastSeenAt: 1 }],
+      bots: [{ ...state.bots[0]!, allowed: [file, command, { ...command, on: "gone" }] }],
+    }));
+  });
+  expect(row(0)).toContain("Only on another computer");
+  expect(row(1)).toContain("Only on Studio Mac");
+  expect(row(1)).not.toContain("doesn’t apply");
+  expect(row(2)).toContain("Only on another computer");
+  expect(row(2)).not.toContain("gone");
+  await act(async () =>
+    answer(1).parent!.findByProps({ label: "Remove" }).props.onPress({ nativeEvent: {} }),
+  );
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "removeAllowedAction", action: command }),
+  );
+  const { rules: _, ...plain } = bot;
+  await act(async () => {
+    client.store.update((state) => ({ ...state, bots: [{ ...plain, allowed: [file] }] }));
+  });
+  expect(row(0)).not.toMatch(/Only on|doesn’t apply/);
+});
 
 it("#7161: adding a rule keeps both ticks until the files are saved", async () => {
   const { press, ticks, save, send } = await fileRules();
@@ -406,7 +453,7 @@ it.each(["ask", "full"] as const)(
           bot: { ...client.state.bots[0]!, permissions, allowed: [action] },
           shown: { ...(await open()), connectedAt: client.state.connection.connectedAt },
           offer: undefined,
-          t3Code: false,
+          state: client.state,
         }),
       ),
     );

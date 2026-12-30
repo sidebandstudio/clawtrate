@@ -2,6 +2,7 @@
 // decides a command id once, so one whose answer a drop cut off is sent again, once, under the same
 // id; a call writes outside the record, so it is never sent twice.
 import {
+  ENGINE_AWAY,
   refusedWeekLimit,
   type ConnectionState,
   type KeyMissing,
@@ -27,7 +28,7 @@ import {
 } from "@clawtrate/engine/wire";
 import { NotAvailable, OutcomeUnknownError, ReadCutOff } from "./errors.ts";
 
-export const NOT_CONNECTED = "Not connected to the engine.";
+export const NOT_CONNECTED = ENGINE_AWAY;
 /** A command sent once under its own id while one under that id still waits: it never goes. */
 export const ALREADY_WAITING = "That is already waiting for the engine's answer.";
 
