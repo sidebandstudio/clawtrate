@@ -250,7 +250,9 @@ function Sheet({
   useEffect(() => {
     if (!returnFocus.current || saving) return;
     returnFocus.current = false;
-    if (document.activeElement !== document.body) return;
+    // A quick answer comes before the browser takes the keyboard off the disabled button.
+    const at = document.activeElement;
+    if (at !== document.body && !at?.matches(":disabled")) return;
     focusNextFrame(() =>
       overwrite.current && !overwrite.current.disabled
         ? overwrite.current
