@@ -2126,7 +2126,7 @@ function Screens({
                         deleted: (stamp) => {
                           const { bot, name, open } = route.params;
                           navigation.goBack();
-                          setDeleted({ botId: bot.id, name, open, stamp });
+                          setDeleted({ sheet: route.key, botId: bot.id, name, open, stamp });
                         },
                         short: () =>
                           navigation.setOptions({ sheetAllowedDetents: "fitToContents" }),
@@ -2141,9 +2141,10 @@ function Screens({
         </NavigationContainer>
         {deleted && workClient && (
           <BotDeleteNotice
-            key={deleted.botId}
+            key={deleted.sheet}
             deleted={deleted}
             work={workClient}
+            screen={searching || paneSearching ? "search" : routeShown}
             covered={SHEETS.includes(stackName) || settingsOpen || !!duplicating}
             onOpen={selectTask}
             onDismiss={dismissDeleted}

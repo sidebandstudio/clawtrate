@@ -1245,6 +1245,70 @@ describe("Undo after deleting a bot", () => {
     expect(undo()).toBeUndefined();
   });
 
+  it("#8229: deleting the same bot while its return is still shown offers Undo again", async () => {
+    const { root, before, stamp, undo, words, update } = await deleted();
+    await update(before);
+    await act(async () => botStatus.set("ready"));
+    expect(words()).toBe("Spruce is back");
+    await press(shown(root, "Home"), "onProfile");
+    await act(async () => shown(root, "BotProfile").props.onDelete("Spruce"));
+    await act(async () => botStatus.set("removed"));
+    await update({ ...before, bots: [], tasksByBot: {} });
+    await act(async () => shown(root, "DeleteBotSheet").props.onStack.deleted(stamp));
+    expect(words()).toBe("Spruce was deleted");
+    expect(undo()).toBeDefined();
+  });
+
+  it.each(["chat", "settings"])(
+    "#8229: a slow Undo leaves the person in the %s they opened while waiting",
+    async (where) => {
+      const { root, before, undo, words, update } = await deleted(true);
+      const answer = Promise.withResolvers<unknown>();
+      native.send.mockReturnValueOnce(answer.promise);
+      await press(undo()!);
+      await update(before);
+      await act(async () => botStatus.set("ready"));
+      const home = shown(root, "Home");
+      if (where === "chat") await act(async () => home.props.onOpenChat(first));
+      else await press(home, "onSettings");
+      await act(async () => answer.resolve({ kind: "restored" }));
+      if (where === "chat") expect(shown(root, "Chat").props.name).toBe(first.key);
+      else await press(shown(root, "Settings"), "onClose");
+      expect(words()).toBe("Spruce is back");
+    },
+  );
+
+  it("#8229: a result waits for the foreground and counts only visible time without repeating VoiceOver", async () => {
+    const { root, words } = await deleted();
+    const say = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    say.mockClear();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const pass = (ms: number) =>
+      act(async () => {
+        vi.advanceTimersByTime(ms);
+      });
+    try {
+      await act(async () => native.appChanged!("background"));
+      await act(async () => botStatus.set("ready"));
+      expect(say).not.toHaveBeenCalled();
+      await pass(9000);
+      await act(async () => native.appChanged!("active"));
+      expect(words()).toBe("Spruce is back");
+      expect(say).toHaveBeenCalledExactlyOnceWith("Spruce is back", { queue: true });
+      await pass(3000);
+      await press(shown(root, "Home"), "onSettings");
+      await pass(9000);
+      await press(shown(root, "Settings"), "onClose");
+      expect(say).toHaveBeenCalledTimes(1);
+      await pass(4999);
+      expect(words()).toBe("Spruce is back");
+      await pass(1);
+      expect(words()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("#8229: a lost answer offers Undo again on the same computer, a final refusal ends it", async () => {
     const { undo, words, update, stamp } = await deleted();
     native.send.mockResolvedValueOnce({

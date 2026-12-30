@@ -1,26 +1,36 @@
 import type { GatewayStamp } from "@clawtrate/core";
 import { RESTORE_REFUSED, type EngineClient } from "@clawtrate/engine-client";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo } from "react-native";
 import { restoreDeletedBot, UNDO_DELETE } from "../../../../packages/ui/src/bots/delete-words.ts";
 import { couldnt, NOTICE_MS } from "../../../../packages/ui/src/task-menu.ts";
+import type { Route } from "../navigation.ts";
 import { useRuntime } from "../runtime.ts";
 import { S } from "../theme/index.ts";
+import { useInFront } from "./motion.ts";
 import { ScreenFrame } from "./ScreenFrame.tsx";
 import { TaskNotice } from "./TaskActions.tsx";
 
-export type DeletedBot = { botId: string; name: string; stamp: GatewayStamp; open: string | null };
+export type DeletedBot = {
+  sheet: string;
+  botId: string;
+  name: string;
+  stamp: GatewayStamp;
+  open: string | null;
+};
 type Line = { text: string; tone: "info" | "danger"; again: boolean };
 
 export function BotDeleteNotice({
   deleted,
   work,
+  screen,
   covered,
   onOpen,
   onDismiss,
 }: {
   deleted: DeletedBot;
   work: Pick<EngineClient, "bot" | "onShell">;
+  screen: Route | "search";
   covered: boolean;
   onOpen: (task: { botId: string; key: string }) => void;
   onDismiss: () => void;
@@ -35,11 +45,12 @@ export function BotDeleteNotice({
     again: true,
   });
   const restoring = useRef(false);
-  useEffect(
+  // A late reply still gets its line, but must not take the person out of another screen.
+  useLayoutEffect(
     () => () => {
       restoring.current = false;
     },
-    [],
+    [screen, covered],
   );
 
   if (line?.again && status !== "removed")
@@ -56,13 +67,23 @@ export function BotDeleteNotice({
           },
     );
 
+  const front = useInFront(!covered);
+  const announced = useRef<Line | null>(null);
+  const remaining = useRef(NOTICE_MS);
   useEffect(() => {
-    if (covered || !line) return;
-    AccessibilityInfo.announceForAccessibilityWithOptions(redact(line.text), { queue: true });
+    if (!front || !line) return;
+    if (announced.current !== line) {
+      announced.current = line;
+      AccessibilityInfo.announceForAccessibilityWithOptions(redact(line.text), { queue: true });
+    }
     if (line.again) return;
-    const timer = setTimeout(onDismiss, NOTICE_MS);
-    return () => clearTimeout(timer);
-  }, [covered, line, onDismiss, redact]);
+    const start = Date.now();
+    const timer = setTimeout(onDismiss, remaining.current);
+    return () => {
+      clearTimeout(timer);
+      remaining.current -= Date.now() - start;
+    };
+  }, [front, line, onDismiss, redact]);
   if (covered || !line) return null;
 
   const restore = async () => {
