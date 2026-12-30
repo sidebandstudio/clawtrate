@@ -377,8 +377,13 @@ export function noticeRead(
   state: NoticeState,
 ): boolean {
   if (notice.unreadThrough === undefined || rowsReadOn(state) !== notice.gatewayId) return false;
-  const task = taskIn(notice, state);
-  return task?.unread === false && (task.readThrough ?? 0) >= notice.unreadThrough;
+  const task = state.tasksByBot[notice.botId]?.find((each) => each.key === notice.taskKey);
+  if (!task) return !state.discovery.partial;
+  return (
+    task.sessionId === notice.sessionId &&
+    !task.unread &&
+    (task.readThrough ?? 0) >= notice.unreadThrough
+  );
 }
 
 /** On the engine's record a task waits, runs or is queued while any request of it is open. */

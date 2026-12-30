@@ -3013,6 +3013,23 @@ describe("notifications across launches on macOS", () => {
       .run();
   };
 
+  it("#8399: returning to the exact chat clears only the finish that left nothing unread", async () => {
+    const center = notificationCenter();
+    const app = await launch(center);
+    finish(app, read);
+    finish(app, { ...finished, readThrough: 20 });
+    const ids = center.ids();
+    expect(ids).toHaveLength(2);
+    const next = await launch(center);
+    next.notifications.update(unread(), false);
+    next.notifications.atChat(A);
+    next.notifications.update(state([{ ...finished, readThrough: 20 }]), false);
+    next.notifications.atChat("agent:marlow:other");
+    expect(center.ids()).toEqual(ids);
+    next.notifications.atChat(A);
+    expect(center.ids()).toEqual([ids[1]]);
+  });
+
   it("#8399: a live event or refreshed list clears only the finished reply the read reached", async () => {
     for (const live of [true, false]) {
       const center = notificationCenter();
@@ -3066,6 +3083,25 @@ describe("notifications across launches on macOS", () => {
     app.notifications.update(state([read]), false);
     center.deliver();
     for (const timer of app.armed().filter((each) => each.ms === LATE_LOOK_MS)) timer.run();
+    expect(center.ids()).toEqual([]);
+  });
+
+  it("#8399: an unread finish displaced by the limit cannot return with a late delivery", async () => {
+    const center = notificationCenter();
+    const app = await launch(center);
+    const tasks = Array.from({ length: MAX_NOTICES_SHOWN + 1 }, (_, i) =>
+      task(`agent:marlow:${i}`),
+    );
+    const replies = tasks.map((row) => ({ ...row, status: "done" as const, unread: true }));
+    center.hold();
+    app.notifications.update(state(tasks), false);
+    app.notifications.update(state(replies), true);
+    for (const timer of app.armed()) if (timer.ms === NOTICE_SETTLE_MS) timer.run();
+    center.take();
+    app.notifications.update(state(replies.map((row) => ({ ...row, unread: false }))), false);
+    center.deliver();
+    expect(center.ids()).toHaveLength(tasks.length);
+    for (const timer of app.armed()) if (timer.ms === LATE_LOOK_MS) timer.run();
     expect(center.ids()).toEqual([]);
   });
 

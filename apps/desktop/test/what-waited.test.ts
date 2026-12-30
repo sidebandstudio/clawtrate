@@ -362,6 +362,14 @@ describe("what still waits when notifications come on again by the clock", () =>
       expect(run.shown[0]!.up).toBe(false);
     });
 
+    it("#8399: a routine gone from a fresh list no longer holds its summary open", async () => {
+      const run = await morning([finished, failed]);
+      run.has([failed]);
+      expect(run.shown[0]!.up).toBe(true);
+      run.has([{ ...failed, unread: false }]);
+      expect(run.shown[0]!.up).toBe(false);
+    });
+
     it("#8399: a mixed summary stays until its request is answered and its routine is read, in either order", async () => {
       for (const readFirst of [true, false]) {
         const run = await morning([asks(OTTO), failed]);

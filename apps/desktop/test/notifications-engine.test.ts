@@ -160,6 +160,31 @@ async function notificationsOn(
 }
 
 describe("system notifications on the engine", () => {
+  it("#8399: Finished still shows for the open chat when the window is not focused", async () => {
+    const turn = gate();
+    const engine = await engineAt(
+      join(tempDir("notify-engine-"), "home"),
+      [
+        [
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["Tidied."] },
+        ],
+      ],
+      turn.clock,
+    );
+    const runtime = await runtimeOn(engine);
+    const app = await notificationsOn(runtime);
+    const { botId, key } = await startTask(runtime);
+    await until(runtime, (state) => rowOf(state, key)?.status === "running");
+    app.notifications.showing(botId);
+    turn.open();
+    await until(runtime, (state) => rowOf(state, key)?.status === "done");
+    app.settle();
+    expect(rowOf(runtime.client.state, key)?.unread).toBe(false);
+    expect(app.shown.map((each) => each.body)).toEqual(["Notes\nFinished."]);
+    expect(app.shown[0]!.closed).toBe(false);
+  });
+
   it.each(["here", "elsewhere"])("#8399: Finished goes when read %s", async (where) => {
     const turn = gate();
     const engine = await engineAt(

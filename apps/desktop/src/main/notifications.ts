@@ -87,7 +87,10 @@ type RequestOf = Pick<
 >;
 
 /** A request, with the card choosing its notification opens. */
-type RequestNotice = RequestOf & Pick<HomeNotice, "card" | "endsWithRun">;
+type RequestNotice = RequestOf &
+  Pick<HomeNotice, "card" | "endsWithRun"> & {
+    event?: TaskNotice["event"];
+  };
 
 const REQUEST_ID = "clawtrate-request:";
 /** What the id of one about the app itself starts with in Notification Center (`showOwn`). */
@@ -99,7 +102,7 @@ const partsOf = (notice: RequestOf) => [
   notice.botId,
   notice.taskKey,
   notice.sessionId,
-  notice.requestId ?? String(notice.unreadThrough),
+  notice.requestId ?? String(notice.unreadThrough ?? "finished"),
 ];
 
 /** What names `notice`'s request, here; none for a notice with no request. */
@@ -108,7 +111,9 @@ const requestIdOf = (notice: RequestOf): string | undefined =>
 
 /** Each delivery has a part of its own so a late close can't take a newer notification with it. */
 const notificationIdOf = (notice: RequestNotice, own: string): string | undefined =>
-  notice.requestId === undefined && notice.unreadThrough === undefined
+  notice.requestId === undefined &&
+  notice.unreadThrough === undefined &&
+  notice.event !== "finished"
     ? undefined
     : REQUEST_ID + JSON.stringify([...partsOf(notice), notice.card ?? "reply", own]);
 
@@ -136,6 +141,8 @@ function noticeIn(id: string): RequestNotice | null {
   if (!parts.every((part) => typeof part === "string")) return null;
   const [homeId, gatewayId, botId, taskKey, sessionId, requestOrSequence, card] = parts as IdParts;
   const task = { homeId, gatewayId, botId, taskKey, sessionId };
+  if (card === "reply" && requestOrSequence === "finished")
+    return { ...task, event: "finished", card: null };
   if (card === "reply" && /^\d+$/.test(requestOrSequence))
     return { ...task, unreadThrough: Number(requestOrSequence), card: null };
   if (card !== "question" && card !== "approval") return null;
@@ -835,7 +842,8 @@ export function startNotifications(options: {
       if (oldest === undefined) break;
       forget(oldest);
       oldest.choice.spent = true;
-      oldest.handle!.close();
+      if (oldest.id !== undefined && !oldest.made) endWhenMade(oldest);
+      else close(oldest);
     }
     keepRequests();
   };
@@ -1849,6 +1857,20 @@ export function startNotifications(options: {
     /** The bot whose conversation is on screen, from the window; anything else is none. */
     showing(raw: unknown): void {
       showing = raw === null ? null : parseBotId(raw);
+    },
+    atChat(key: string): void {
+      if (!mac) return;
+      const state = options.current();
+      takeAway(
+        shown.filter(
+          ({ notice }) =>
+            notice.event === "finished" &&
+            notice.unreadThrough === undefined &&
+            notice.taskKey === key &&
+            (!notice.homeId || notice.homeId === state.botHomeId) &&
+            noticeStillOpens(notice, state),
+        ),
+      );
     },
     showOwn,
     /** The person did something in the window, or a link took them somewhere: a choice stays theirs. */
