@@ -65,7 +65,7 @@ private struct Provider: AppIntentTimelineProvider {
   func placeholder(in context: Context) -> Entry { Entry(date: .now, choice: nil) }
 
   func snapshot(for configuration: PickWidget, in context: Context) async -> Entry {
-    let all = Kept.all()
+    let all = Kept.all(for: configuration.choice.map { [$0.id] })
     let choice = configuration.choice.map { selected in all.first { $0.id == selected.id } }
       ?? all.first { $0.widget.moments.first?.sizes[context.family.place.rawValue] != nil }
     return Entry(date: .now, choice: choice)

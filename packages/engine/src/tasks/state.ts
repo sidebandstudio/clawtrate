@@ -378,6 +378,7 @@ function askingOf(row: Row, running: boolean): ShellAsking {
     ...(kept?.ownerOnly === true && { ownerOnly: true }),
     ...(kept?.byOwner === true && { byOwner: true }),
     ...(running && { live: true }),
+    ...(running && row.hidden === 1 && { endsWithRun: true }),
     ...(kept?.stopAsking !== undefined && { stopAsking: true }),
     ...(title !== undefined && { title }),
   };
@@ -391,7 +392,7 @@ export function askingFrom(
 ): ShellAsking | undefined {
   const rows = db
     .prepare(
-      `SELECT requests.*, turns.status = 'running' AS running
+      `SELECT requests.*, turns.status = 'running' AS running, ${HIDDEN_QUESTION} AS hidden
        FROM requests JOIN turns ON turns.id = requests.turn_id
        WHERE requests.task_id = ? AND requests.status = 'open' AND ${STILL_ASKS}
        ORDER BY running DESC, requests.rowid`,
@@ -939,6 +940,19 @@ function itemForWire(item: WorkItem): { item: WorkItem; cut: boolean } {
 
 /** Each read kind, by name. Each is in the scope table. */
 export const TASK_READERS: Record<string, Reader> = {
+  // An unlisted task can still be settled, on a removed bot, or simply beyond the list's end.
+  "tasks.missing"(db, { taskIds }) {
+    if (
+      !Array.isArray(taskIds) ||
+      !taskIds.length ||
+      taskIds.length > 100 ||
+      taskIds.some((id) => typeof id !== "string" || !id || id.length > 128)
+    ) {
+      return { refused: "Bad read." };
+    }
+    const task = stmt(db, "SELECT 1 FROM tasks WHERE id = ?");
+    return { value: { missing: taskIds.filter((id) => !task.get(id)) } };
+  },
   /** One bot's archived tasks, the last archived first, or with `text` those named so of any bot. */
   "tasks.archived"(db, payload) {
     const botId = optionalText(payload, "botId");

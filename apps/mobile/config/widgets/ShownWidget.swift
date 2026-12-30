@@ -33,14 +33,15 @@ struct ShownWidget: Codable {
     if let stale = staleAt { times.insert(stale) }
     let layouts = moments.compactMap { $0.sizes[size] }
     let now = date.timeIntervalSince1970 * 1000
-    var steps = Set<Double>()
-    for span in Set(layouts.flatMap(\.spans)) where span.to > now {
-      for index in 1...48 {
-        let time = span.from + (span.to - span.from) * Double(index) / 48
-        if time > now { steps.insert(time) }
+    let spans = Set(layouts.flatMap(\.spans)).filter { $0.to > now }
+    let steps = min(48, max(1, 100 / max(1, spans.count)))
+    for span in spans {
+      times.insert(span.to)
+      for index in 1..<steps {
+        let time = span.from + (span.to - span.from) * Double(index) / Double(steps)
+        if time > now { times.insert(time) }
       }
     }
-    times.formUnion(steps.sorted().prefix(100))
     if layouts.contains(where: \.changesAtMidnight) {
       let calendar = Calendar.current
       let today = calendar.startOfDay(for: date)
@@ -52,6 +53,7 @@ struct ShownWidget: Codable {
       }
     }
     let dates = times.sorted().filter { $0 > now }.map { Date(timeIntervalSince1970: $0 / 1000) }
+    if steps < 48, let first = dates.first { reload = first }
     return (dates, reload)
   }
 }
@@ -174,7 +176,8 @@ struct Kept: Decodable {
 
   struct List: Decodable {
     let engineId: String?
-    let startedAt: Double?
+    let startedAt: Int?
+    let revision: Int?
     let sequence: Int?
     let widgets: [Kept]
     let working: [Working.Item]?
@@ -183,9 +186,10 @@ struct Kept: Decodable {
       guard let working, let sequence, let data,
         var board = try? JSONDecoder().decode(Working.self, from: data)
       else { return nil }
-      // A restored engine can start with a shorter record than the phone has seen.
-      if let old = board.startedAt, (startedAt ?? 0) < old { return nil }
-      if sequence < (board.sequence ?? 0), (startedAt ?? 0) <= (board.startedAt ?? board.asOf ?? 0) { return nil }
+      let next = (startedAt ?? 0, revision ?? sequence)
+      let previous = (board.startedAt ?? 0, board.revision ?? board.sequence ?? 0)
+      if next < previous || (next == previous && board.revision != nil) { return nil }
+      board.revision = revision
       board.startedAt = startedAt
       board.sequence = sequence
       board.items = working
@@ -206,7 +210,8 @@ struct Working: Codable {
     let since: Double
   }
 
-  var startedAt: Double?
+  var startedAt: Int?
+  var revision: Int?
   var sequence: Int?
   var asOf: Double?
   var names: [String: String] = [:]
@@ -220,4 +225,61 @@ struct Working: Codable {
   var confirmed: Date? {
     asOf.map { Date(timeIntervalSince1970: $0 / 1000) }
   }
+}
+
+#if canImport(ClawtrateBriefs)
+import ClawtrateBriefs
+#endif
+
+// App and extension run in separate processes. A writer publishes one complete item at its
+// own revision and can only remove older revisions, even if it resumes after another writer.
+struct WidgetSnapshot: Codable {
+  let board, list: Data
+  private let version: String
+
+  init(board: Data, list: Data) throws {
+    let working = try JSONDecoder().decode(Working.self, from: board)
+    self.board = board
+    self.list = list
+    version = String(format: "%016lld.%016lld", working.startedAt ?? 0, working.revision ?? working.sequence ?? 0)
+  }
+
+  func account(_ engine: String) -> String { "snapshot.\(version).\(engine)" }
+
+  static func engine(_ account: String) -> String? {
+    guard account.hasPrefix("snapshot.") else { return nil }
+    let parts = account.split(separator: ".", maxSplits: 3)
+    return parts.count == 4 ? String(parts[3]) : nil
+  }
+
+  static func latest(_ accounts: [String]) -> [String: String] {
+    var result = [String: String]()
+    for account in accounts {
+      if let id = engine(account) { result[id] = max(account, result[id] ?? "") }
+    }
+    return result
+  }
+
+  #if os(iOS)
+  static func read(_ engine: String) -> WidgetSnapshot? {
+    // A newer snapshot can retire the selected one during the read.
+    for _ in 0..<2 {
+      guard let key = latest(BriefKeychain.accounts())[engine] else { return nil }
+      if let data = BriefKeychain.read(key) {
+        return try? PropertyListDecoder().decode(Self.self, from: data)
+      }
+    }
+    return nil
+  }
+
+  func publish(_ id: String) throws {
+    let key = account(id)
+    if let old = Self.latest(BriefKeychain.accounts())[id], old >= key { return }
+    try BriefKeychain.write(key, PropertyListEncoder().encode(self))
+    let accounts = BriefKeychain.accounts()
+    if let newest = Self.latest(accounts)[id] {
+      for old in accounts where old < newest && Self.engine(old) == id { BriefKeychain.delete(old) }
+    }
+  }
+  #endif
 }

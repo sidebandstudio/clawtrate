@@ -8,7 +8,7 @@ import {
   type WidgetDesign,
   type WidgetValues,
 } from "../src/widgets.ts";
-import { NOW, SAMPLES } from "./widget-samples.ts";
+import { BUTTON_CONTROLS, NOW, SAMPLES } from "./widget-samples.ts";
 
 const small = (block: WidgetBlock, values: WidgetValues = {}) =>
   showWidget({ name: "Test", sizes: { small: block } }, { values }, NOW).moments[0]!.sizes.small;
@@ -172,7 +172,14 @@ describe("#7457: a widget a bot designed", () => {
       symbol: "arrow.trianglehead.2.clockwise",
     });
     expect(() => shown("small")).toThrow("is for medium and large");
-    for (const control of ["\u202e", "\u2066"]) {
+    for (const control of BUTTON_CONTROLS) {
+      expect(() =>
+        showWidget(
+          { name: "Dinner", sizes: { medium: button } },
+          { values: { dish: "soup" + control } },
+          NOW,
+        ),
+      ).toThrow("control");
       expect(() => shown("medium", { ...button, say: "Swap" + control })).toThrow("control");
       expect(() => shown("medium", { ...button, text: "Swap" + control })).toThrow("control");
     }
@@ -237,4 +244,19 @@ it("#7457: widgets refuse invalid dates and numbers too large to draw", () => {
       NOW,
     ),
   ).toThrow("freshMinutes");
+});
+
+it("#7457: a full line stops reading substitutions beyond the visible text", () => {
+  let reads = 0;
+  const values = {
+    get word() {
+      reads++;
+      return "水".repeat(800);
+    },
+  };
+  expect(small({ type: "text", text: "{word}".repeat(100) }, values)).toMatchObject({
+    text: "水".repeat(199) + "…",
+  });
+  // The size check reads the data once, then the first word fills the line.
+  expect(reads).toBeLessThan(4);
 });

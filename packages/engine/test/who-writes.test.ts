@@ -1226,7 +1226,10 @@ describe("#3617: a routine is the person's its words are from", () => {
       return request(peer, "checkin.create", { ...words, schedule, files });
     };
     const NOTHING = { ok: true, value: { uses: [], choose: [] } };
-    const NOT_HERE = { ok: false, reason: "That file is not in this task." };
+    const NOT_HERE = {
+      ok: false,
+      reason: "A file chosen for this routine isn't here any more. Remove it and add it again.",
+    };
 
     // With no team, every device that may change routines is the one person's.
     const alone = chatWith(FROM.me);

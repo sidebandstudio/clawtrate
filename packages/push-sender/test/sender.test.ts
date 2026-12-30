@@ -148,6 +148,24 @@ describe("the push sender", () => {
     expect((await post("/widgets", { address })).status).toBe(204);
   });
 
+  it("#7457: a later engine start wins even after restore and delayed snapshots cannot replace it", () => {
+    const store = openStore(":memory:");
+    const address = store.register({
+      token: TOKEN,
+      environment: "production",
+      purpose: "widgets",
+    })!;
+    store.keep(address, "engine", "old");
+    store.keep(address, "engine", "before", { startedAt: 1, revision: 500 });
+    store.keep(address, "engine", "after", { startedAt: 2, revision: 10 });
+    store.keep(address, "engine", "late", { startedAt: 1, revision: 501 });
+    store.keep(address, "engine", "older", { startedAt: 2, revision: 9 });
+    store.keep(address, "engine", "same", { startedAt: 2, revision: 10 });
+    store.keep(address, "engine", "legacy");
+    expect(store.widgets(address)).toEqual(["after"]);
+    store.close();
+  });
+
   it("#7457: keeps only the latest sealed widgets, for a week, and sends just a reload", async () => {
     const { post, register, pass, apnsStandIn, lines, moment } = await setUp();
     const phone = { apnsToken: TOKEN, environment: "development" };
@@ -214,10 +232,7 @@ describe("the push sender", () => {
     });
     const body = {
       address,
-      engineId: "engine",
-      botId: "bot",
-      taskId: "task",
-      turnId: "turn",
+      route: "sealed",
       state: "working",
       event: "start",
       since: 0,
@@ -237,7 +252,7 @@ describe("the push sender", () => {
     const phone = { apnsToken: TOKEN, environment: "development" };
     const start = await register({ ...phone, for: "activity-start" });
     const address = await register({ ...phone, for: "activity" });
-    const attributes = { engineId: "engine", botId: "bot", taskId: "task", turnId: "turn" };
+    const attributes = { route: "sealed" };
     const update = { address, event: "update", state: "working", since: 900.5, ...attributes };
     for (const bad of [
       { address: start },
@@ -247,9 +262,9 @@ describe("the push sender", () => {
       { state: "words" },
       { since: -1 },
       { since: "soon" },
-      { taskId: "" },
-      { turnId: undefined },
-      { turnId: "x".repeat(257) },
+      { route: "" },
+      { route: undefined },
+      { route: "x".repeat(2305) },
       { alert: "words" },
     ])
       expect((await post("/", { ...update, ...bad })).status).toBe(400);
@@ -271,6 +286,7 @@ describe("the push sender", () => {
         aps: {
           event,
           timestamp: 999 + apnsStandIn.pushed.length,
+          ...(event !== "end" && { "stale-date": 4599 + apnsStandIn.pushed.length }),
           "content-state": { state, since: 900.5 },
           ...(event === "start" && {
             "attributes-type": "BotActivity",

@@ -559,10 +559,12 @@ describe("#7296: a bot looks again before it goes on", () => {
       expect(await does(key)).toEqual({ status: "own-window" });
       expect(landed).toEqual([]);
     }
-    // Nobody writes: the click brings TextEdit forward, one look, and the text goes in there.
-    expect(await does(click)).toEqual(sent);
-    expect(await does(type("hello"))).toEqual(stale);
+    // Nobody writes: the bot brings TextEdit forward, one look, and the text goes in there.
+    expect(await does(click)).toEqual({ status: "behind" });
+    mac.focus = "TextEdit";
+    expect(await does(click)).toEqual(stale);
     await looks();
+    expect(await does(click)).toEqual(sent);
     expect(await does(type("hello"))).toEqual(sent);
     expect(landed).toEqual([
       ["TextEdit", "click"],
@@ -582,7 +584,8 @@ describe("#7296: a bot looks again before it goes on", () => {
     for (const action of actions) {
       now += 4000;
       let result = await does(action);
-      if (result.status === "stale") {
+      if (result.status === "behind") mac.focus = "TextEdit";
+      if (result.status === "stale" || result.status === "behind") {
         await looks();
         count += 1;
         // Never twice for one action.
@@ -598,8 +601,8 @@ describe("#7296: a bot looks again before it goes on", () => {
     expect(await looksFor(fields)).toBe(1);
   });
 
-  it("#7296: and one more when the bot's own click brings the form forward, not one for each field", async () => {
-    // The click lands in TextEdit's window, which lies behind Notes.
+  it("#7296: and one more when the bot has to bring the form's app forward, not one for each field", async () => {
+    // The form is in TextEdit's window, which lies behind Notes.
     expect(await looksFor(fields, (mac) => (mac.focus = "Notes"))).toBe(2);
   });
 });

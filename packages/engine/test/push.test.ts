@@ -992,8 +992,13 @@ async function message(me: Peer, taskId: string, kind = "turn.ended") {
   return eventOf(me, taskId, kind);
 }
 
+const activityKey = phoneKey();
 const parsed = (sender: StandInSender) =>
-  sender.bodies.map((body) => JSON.parse(body) as Record<string, string>);
+  sender.bodies.map((body) => {
+    const request = JSON.parse(body) as Record<string, string>;
+    if (request.route) Object.assign(request, JSON.parse(activityKey.open(request.route)));
+    return request;
+  });
 
 describe("notifications to a closed device", () => {
   it("#7457: a bot's update_widget reaches only the original owner's phone as a sealed layout", async () => {
@@ -1033,7 +1038,9 @@ describe("notifications to a closed device", () => {
       const body = parsed(sender)[index]!;
       expect(body).toEqual({
         address: "mine-widgets",
-        engineId: expect.any(String),
+        engineId: expect.not.stringMatching(engine.engineId),
+        startedAt: expect.any(Number),
+        revision: expect.any(Number),
         sealed: expect.any(String),
       });
       return JSON.parse(own.open(body.sealed!, true)).widgets;
@@ -1062,6 +1069,77 @@ describe("notifications to a closed device", () => {
     expect(sender.bodies.join("")).not.toContain("Water");
   });
 
+  it("#108: a phone's coded activity survives switching off and restarting without exposing ids", async () => {
+    const { begin, attach, sender, server, record, options, commit } = await activityPhone({
+      botCode: true,
+    });
+    const { taskId, turnId } = begin();
+    await sender.received(1);
+    const peer = await attach(turnId, "live", true);
+    await ask(peer, "call", "device.push.clear");
+    await server.close();
+    await serve(record, options);
+    commit("turn.end", { turnId, status: "finished" });
+    await vi.waitFor(() => expect(sender.bodies).toHaveLength(2));
+    for (const id of ["bot-1", taskId, turnId, record.engineId])
+      expect(sender.bodies.join("")).not.toContain(id);
+    const [start, end] = parsed(sender);
+    expect(start?.route).toBeTruthy();
+    expect(end).toMatchObject({ event: "end", route: start!.route });
+    expect(JSON.parse(activityKey.open(start!.route!))).toEqual({
+      engineId: record.engineId,
+      botId: "bot-1",
+      taskId,
+      turnId,
+    });
+  });
+
+  it("#108: without a key no activity identifiers go to the sender", async () => {
+    const { begin, sender } = await activityPhone({ key: undefined });
+    begin();
+    await settle();
+    expect(sender.bodies).toEqual([]);
+  });
+
+  it("#7457: re-registering while a widget post is outstanding waits for it and the whole minute", async () => {
+    const sender = await standInSender();
+    const clock = manualClock();
+    const record = testRecord(undefined, {
+      deciders: {
+        change: () => ({ events: [{ kind: "widget.changed", payload: {} }], effects: [] }),
+      },
+      projectors: { "widget.changed": () => {} },
+    });
+    const { port } = await serve(record, { clock, push: { url: sender.url, widgets: () => [] } });
+    const me = await owner(port);
+    const phone = await pairDevice(port, me);
+    await markOwn(me, phone.peer, phone.id);
+    const after = clock.after;
+    clock.after = (ms, fn) => after(ms === 10_000 ? 90_000 : ms, fn);
+    const pending = Promise.withResolvers<void>();
+    sender.answerNext(pending.promise);
+    const post = async () => {
+      await ask(phone.peer, "call", "device.push.set", { widgets: "widget", key: activityKey.key });
+      record.commit({ id: String(++ids), kind: "change", payload: {}, at: clock.now() });
+    };
+    await post();
+    await sender.received(1);
+    await ask(phone.peer, "call", "device.push.clear");
+    await post();
+    clock.advance(60_000);
+    await settle();
+    pending.resolve();
+    expect(sender.bodies).toHaveLength(1);
+    await vi.waitFor(() => expect(sender.bodies).toHaveLength(2));
+    await ask(phone.peer, "call", "device.push.clear");
+    await post();
+    clock.advance(59_999);
+    await settle();
+    expect(sender.bodies).toHaveLength(2);
+    clock.advance(1);
+    await vi.waitFor(() => expect(sender.bodies).toHaveLength(3));
+  });
+
   async function activityPhone(choices: Frame = {}) {
     const sender = await standInSender();
     const clock = manualClock();
@@ -1076,6 +1154,7 @@ describe("notifications to a closed device", () => {
     const me = await owner(server.port);
     const phone = await closedDevice(server.port, me, ADDRESS, {
       activityStart: "start",
+      key: activityKey.key,
       offKinds: ["finished", "failed"],
       ...choices,
     });
@@ -1231,7 +1310,7 @@ describe("notifications to a closed device", () => {
   });
 
   it("#7457: losing the alert address leaves widgets and running activities working across restart", async () => {
-    const key = phoneKey();
+    const key = activityKey;
     const { begin, attach, sender, record, commit, server, options } = await activityPhone({
       widgets: "widget",
       key: key.key,
@@ -1295,6 +1374,7 @@ describe("notifications to a closed device", () => {
     await vi.waitFor(() =>
       expect(record.deviceRows().all()[0]!.pushChoices?.activities?.[0]).toEqual({
         turnId,
+        route: expect.any(String),
         since: 0,
         sent: "working",
       }),
@@ -1521,6 +1601,7 @@ describe("notifications to a closed device", () => {
         engineId: record.engineId,
         sequence: record.sequence(),
         startedAt: 0,
+        revision: expect.any(Number),
         widgets: widgets(),
         working: [],
       });
@@ -1639,7 +1720,7 @@ describe("notifications to a closed device", () => {
         expect(record.deviceRows().all()[0]).toMatchObject({
           pushAddress: ADDRESS,
           pushKey: registration.key,
-          pushChoices: null,
+          pushChoices: { widgetSentAt: clock.now() },
         }),
       );
       change();
@@ -1722,6 +1803,7 @@ describe("notifications to a closed device", () => {
       await ask(phone.peer, "call", "device.push.set", {
         address: ADDRESS,
         activityStart: "start",
+        key: activityKey.key,
         offKinds: ["finished"],
         botCode: true,
       }),
@@ -1736,7 +1818,7 @@ describe("notifications to a closed device", () => {
       address: "start",
       event: "start",
       state: "working",
-      botId: taskId,
+      taskId,
     });
     await command(me, "turn.stop", { turnId: payload.turnId });
     await eventOf(me, taskId, "turn.ended");

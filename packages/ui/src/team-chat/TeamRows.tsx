@@ -28,6 +28,7 @@ import { RunEnding } from "../LiveTurn.tsx";
 import { runDuration } from "../live.ts";
 import { Markdown } from "../Markdown.tsx";
 import { Pictures } from "../Pictures.tsx";
+import { fileSender } from "../work/file-sender.ts";
 import { useBotOf, useTeamChat } from "./context.ts";
 import { actionsWord, OPEN_CHAT_WORDS as W, TEAM_FACES } from "./words.ts";
 import "./open-chat.css";
@@ -331,7 +332,13 @@ function AnswerRow({
         </p>
       )}
       <Pictures taskKey={ask.taskKey} openTask={taskKey} pictures={pictures} />
-      <BotFiles taskKey={ask.taskKey} files={files} sentAt={item.timestamp} />
+      <BotFiles
+        taskKey={ask.taskKey}
+        openTask={taskKey}
+        files={files}
+        sender={fileSender(ask.botId, bot.name)}
+        sentAt={item.timestamp}
+      />
     </Said>
   );
 }

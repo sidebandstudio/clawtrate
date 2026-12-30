@@ -1,7 +1,7 @@
 import { createStore, showWidget, type ClawtrateState } from "@clawtrate/core";
 import { afterEach, expect, it, vi } from "vitest";
-import { SAMPLES, NOW } from "../../../packages/core/test/widget-samples.ts";
 import { back, tappedRoute } from "../src/navigation.ts";
+import { BUTTON_CONTROLS, SAMPLES, NOW } from "../../../packages/core/test/widget-samples.ts";
 import { followWidgets, widgetTap, type Widgets } from "../src/widgets.ts";
 
 afterEach(() => {
@@ -87,7 +87,7 @@ it("#7457: a widget button carries up to 200 characters of draft text in its tas
 
 it("#7457: a widget link with control characters or bidirectional overrides or isolates is refused", () => {
   const link = "dev.clawtrate.mobile://task?engineId=one&botId=fern&taskId=dinner&say=";
-  for (const control of "\0\n\u001f\u007f\u0085\u009f\u202a\u202e\u2066\u2069") {
+  for (const control of BUTTON_CONTROLS) {
     expect(widgetTap(link + encodeURIComponent("Swap" + control + "dinner"))).toBeNull();
   }
 });
@@ -103,8 +103,7 @@ function setup(notifications = () => true) {
     transcripts: {},
   } as unknown as ClawtrateState);
   const phone = {
-    keep: vi.fn<Widgets["keep"]>().mockResolvedValue(undefined),
-    working: vi.fn<Widgets["working"]>().mockResolvedValue(undefined),
+    publish: vi.fn<Widgets["publish"]>().mockResolvedValue(undefined),
     activity: vi.fn<Widgets["activity"]>().mockResolvedValue(true),
     activities: vi.fn<Widgets["activities"]>().mockReturnValue([]),
     faces: vi.fn(),
@@ -117,7 +116,18 @@ function setup(notifications = () => true) {
   };
   const ended = vi.fn(() => false);
   const shellSequence = vi.fn(() => 42);
-  followWidgets({ store, shellSequence }, phone, ended, notifications);
+  followWidgets(
+    {
+      store,
+      get shellSequence() {
+        return shellSequence();
+      },
+      widgetVersion: () => ({ startedAt: 2000, revision: 10 }),
+    },
+    phone,
+    ended,
+    notifications,
+  );
   const update = async (status: string, widgets: unknown[] = []) => {
     task.status = status;
     store.set({ ...store.get(), widgets } as ClawtrateState);
@@ -137,14 +147,18 @@ it("#7457: keeps shown values alone, skips unchanged writes and leaves a forgott
     widget: showWidget(design, data, NOW),
   };
   await update("idle", [{ ...widget, design }]);
-  expect(phone.keep).toHaveBeenCalledWith("one", JSON.stringify({ widgets: [widget] }));
+  expect(phone.publish).toHaveBeenCalledWith(
+    "one",
+    expect.any(String),
+    JSON.stringify({ widgets: [widget] }),
+  );
   await update("idle", [widget]);
   expect(phone.reload).toHaveBeenCalledTimes(1);
   await update("idle");
-  expect(phone.keep).toHaveBeenLastCalledWith("one", '{"widgets":[]}');
+  expect(phone.publish).toHaveBeenLastCalledWith("one", expect.any(String), '{"widgets":[]}');
   ended.mockReturnValue(true);
   await update("running", [widget]);
-  expect(phone.keep).toHaveBeenCalledTimes(2);
+  expect(phone.publish).toHaveBeenCalledTimes(2);
   expect(phone.activity).not.toHaveBeenCalled();
 });
 
@@ -162,10 +176,11 @@ it("#108: a run keeps its start time in seconds as it needs you and ends", async
       "",
       state,
       NOW / 1000,
+      state !== "done",
     ]),
   );
-  expect(JSON.parse(phone.working.mock.calls[1]![1]).items[0].state).toBe("needsYou");
-  expect(JSON.parse(phone.working.mock.calls[2]![1]).items).toEqual([]);
+  expect(JSON.parse(phone.publish.mock.calls[1]![1]).items[0].state).toBe("needsYou");
+  expect(JSON.parse(phone.publish.mock.calls[2]![1]).items).toEqual([]);
 });
 
 it("#7457: stores only the six poses of each creature, and drops its face for a photo or a removed bot", async () => {
@@ -205,11 +220,11 @@ it("#108: a second turn in the same task gets its own Live Activity", async () =
   Object.assign(task, { running: { turnId: "second", startedAt: NOW + 3000 } });
   await update("running");
   expect(phone.activity.mock.calls).toEqual([
-    ["one", "fern", "garden", "first", "working", NOW / 1000],
-    ["one", "fern", "garden", "first", "stopped", NOW / 1000],
-    ["one", "fern", "garden", "second", "working", NOW / 1000 + 3],
+    ["one", "fern", "garden", "first", "working", NOW / 1000, true],
+    ["one", "fern", "garden", "first", "stopped", NOW / 1000, false],
+    ["one", "fern", "garden", "second", "working", NOW / 1000 + 3, true],
   ]);
-  expect(JSON.parse(phone.working.mock.calls[0]![1]).tasks).toEqual({ garden: "Garden" });
+  expect(JSON.parse(phone.publish.mock.calls[0]![1]).tasks).toEqual({ garden: "Garden" });
 });
 
 it("#7457: the phone dates a changed board without redating it on unrelated events", async () => {
@@ -217,23 +232,23 @@ it("#7457: the phone dates a changed board without redating it on unrelated even
   vi.setSystemTime(NOW);
   await update("running");
   await update("running");
-  expect(phone.working).toHaveBeenCalledTimes(1);
-  expect(JSON.parse(phone.working.mock.calls[0]![1]).asOf).toBe(NOW + 250);
+  expect(phone.publish).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(phone.publish.mock.calls[0]![1]).asOf).toBe(NOW + 250);
   await update("waiting");
-  expect(JSON.parse(phone.working.mock.calls[1]![1]).asOf).toBe(NOW + 850);
+  expect(JSON.parse(phone.publish.mock.calls[1]![1]).asOf).toBe(NOW + 850);
 });
 
 it("#108: a run ending during a slow widget write stays ended", async () => {
   const { phone, update } = setup();
   const first = Promise.withResolvers<void>();
-  phone.working.mockReturnValueOnce(first.promise);
+  phone.publish.mockReturnValueOnce(first.promise);
   await update("running");
   await update("done");
-  expect(phone.working).toHaveBeenCalledTimes(1);
+  expect(phone.publish).toHaveBeenCalledTimes(1);
   first.resolve();
   await vi.advanceTimersByTimeAsync(0);
   expect(phone.activity.mock.calls.map((call) => call[4])).toEqual(["working", "done"]);
-  expect(JSON.parse(phone.working.mock.calls[1]![1]).items).toEqual([]);
+  expect(JSON.parse(phone.publish.mock.calls[1]![1]).items).toEqual([]);
 });
 
 it("#108: a refused Live Activity waits until the next write to try again", async () => {
@@ -245,23 +260,22 @@ it("#108: a refused Live Activity waits until the next write to try again", asyn
   await update("running");
   await update("running");
   expect(phone.activity).toHaveBeenCalledTimes(2);
-  expect(phone.working).toHaveBeenCalledTimes(1);
+  expect(phone.publish).toHaveBeenCalledTimes(1);
 });
 
-it("#7457: a new connection restores both records once, even if they match the last local write", async () => {
+it("#7457: a new connection restores the snapshot once, even if they match the last local write", async () => {
   const { phone, update, store, shellSequence } = setup();
   await update("running");
   shellSequence.mockReturnValue(57);
   await update("running");
-  expect(phone.working).toHaveBeenCalledTimes(1);
-  expect(JSON.parse(phone.working.mock.calls[0]![1]).sequence).toBe(42);
+  expect(phone.publish).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(phone.publish.mock.calls[0]![1]).sequence).toBe(42);
   store.get().connection.connectedAt = 2;
   store.get().discovery.tasksRead!.connectedAt = 2;
   await update("running");
   await update("running");
-  expect(phone.keep).toHaveBeenCalledTimes(2);
-  expect(phone.working).toHaveBeenCalledTimes(2);
-  expect(JSON.parse(phone.working.mock.calls[1]![1]).sequence).toBe(57);
+  expect(phone.publish).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(phone.publish.mock.calls[1]![1]).sequence).toBe(57);
 });
 
 it("#108: switching notifications off lets a Live Activity finish but starts no more", async () => {
@@ -272,5 +286,25 @@ it("#108: switching notifications off lets a Live Activity finish but starts no 
   await update("done");
   await update("running");
   expect(phone.activity.mock.calls.map((call) => call[4])).toEqual(["working", "done"]);
-  expect(JSON.parse(phone.working.mock.calls.at(-1)![1]).items).toHaveLength(1);
+  expect(JSON.parse(phone.publish.mock.calls.at(-1)![1]).items).toHaveLength(1);
+});
+
+it("#108: a dismissed activity cannot restart on a request when notifications are off", async () => {
+  let on = true;
+  const { phone, update } = setup(() => on);
+  await update("running");
+  on = false;
+  await update("waiting");
+  expect(phone.activity.mock.calls.map((call) => call[6])).toEqual([true, false]);
+});
+
+it("#7457: the foreground publishes one whole snapshot with the engine's version", async () => {
+  const { phone, update } = setup();
+  await update("running");
+  expect(JSON.parse(phone.publish.mock.calls[0]![1])).toMatchObject({
+    startedAt: 2000,
+    revision: 10,
+    sequence: 42,
+  });
+  expect(JSON.parse(phone.publish.mock.calls[0]![2])).toEqual({ widgets: [] });
 });

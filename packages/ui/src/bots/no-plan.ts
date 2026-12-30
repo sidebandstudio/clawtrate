@@ -18,24 +18,37 @@ export const didAnything = (run: Run, replied: boolean): boolean =>
   replied || run.steps.length > 0 || run.omittedSteps > 0 || run.text !== "";
 
 /**
- * The subscription `run` ran on, where it ended before anything was said or done, for its sign-in or
- * for no reason Clawtrate knows, and the engine says since that its account named no paid plan
- * (`GatewayAccount.namesNoPaidPlan`; Claude Code doesn't always name one that is paid for). Still
- * found once the bot has moved.
+ * A first message Claude Code couldn't answer. Before a move, only a later check can say
+ * it named no paid plan. A sign-in failure still needs a way to retry after the bot
+ * changes program. Other failures already have one on the card that says what happened.
  */
-export function ranWithoutPlan(
+export function firstFailurePlan(
   run: Run,
   replied: boolean,
+  current: string,
   { connection, accounts, engineAgents }: Source,
 ): GatewayAccount | undefined {
   const { error, endedAt } = run;
   if (connection.engine !== true || endedAt === null || error === null) return undefined;
-  // One on another computer, and one that Clawtrate ended itself with its own way on, say their own.
-  if (error.worksOn !== undefined || error.rules || error.detail !== undefined) return undefined;
+  // Clawtrate already gave a way on for a run it ended itself.
+  if (error.rules || error.detail !== undefined) return undefined;
   if (error.kind !== "not-signed-in" && error.kind !== "other") return undefined;
   if (didAnything(run, replied)) return undefined;
   const account = ranOn(run, accounts.accounts);
-  if (account?.namesNoPaidPlan !== true) return undefined;
+  if (!account) return undefined;
+  if (account.id !== current) {
+    const to = accounts.accounts.find((each) => each.id === current);
+    if (!to) return undefined;
+    if (
+      error.kind === "not-signed-in" &&
+      account.provider === "claude" &&
+      to.provider !== account.provider
+    ) {
+      if (run.handoffs?.length || run.closedCards.length) return undefined;
+      return account;
+    }
+  }
+  if (account.namesNoPaidPlan !== true) return undefined;
   const row = engineAgents?.find((each) => each.agent === account.provider);
   const lookedAt =
     account.subscription === account.provider

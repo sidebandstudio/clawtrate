@@ -3,6 +3,8 @@ import type { WidgetData, WidgetDesign } from "../src/widgets.ts";
 
 /** 2027-01-05, 9:12 in New York. */
 export const NOW = Date.parse("2027-01-05T09:12:00-05:00");
+export const BUTTON_CONTROLS =
+  "\0\t\n\r\u001f\u007f\u0085\u009f\u061c\u200e\u200f\u202a\u202e\u2066\u2069";
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
