@@ -25,7 +25,8 @@ export function AppCard({
   onScreen: boolean;
 }) {
   const { c } = useTheme();
-  const large = accessibilitySize(useWindowDimensions().fontScale);
+  const { fontScale } = useWindowDimensions();
+  const large = accessibilitySize(fontScale);
   const { client, send, redact } = useRuntime();
   const state = useClawtrateState();
   const open = useContext(OpenAppContext);
@@ -79,6 +80,8 @@ export function AppCard({
       }}
     >
       <View
+        // Drawn anew at each text size: iOS keeps the widths of the last one.
+        key={fontScale}
         testID="app-card-head"
         style={{
           flexDirection: "row",

@@ -829,6 +829,13 @@ it("#8431: at the largest text sizes an app's name has the line and its button g
   expect(head.findAll(ofType("Text"))[0]!.props.style).toContainEqual(
     expect.objectContaining({ flexBasis: "70%" }),
   );
+  // Drawn anew at another size, or iOS keeps the widths of this one.
+  text.scale = 1.35;
+  await act(async () =>
+    view.update(createElement(ThemeContext.Provider, { value: themeFor("dark") }, card())),
+  );
+  expect(() => head.props).toThrow();
+  expect(byId("app-card-head")[0]!.props.style).not.toHaveProperty("flexWrap");
 });
 
 it("#6999: a later card opens the same app and says Removed after deletion", async () => {
