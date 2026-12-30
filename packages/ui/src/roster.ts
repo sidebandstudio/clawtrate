@@ -194,7 +194,9 @@ export function useRoster(
   const gateway = sync?.sidebar?.status === "ok" ? sync.sidebar : null;
   /** Where the arrangement lives: the gateway once it holds one, or once a writing connection would start it. */
   const synced = gateway !== null && (gateway.prefs !== null || sync!.interactive);
-  const prefs = gateway?.prefs ? fromSidebar(gateway.prefs, current.prefs.sort) : current.prefs;
+  const prefs = gateway?.prefs
+    ? fromSidebar(gateway.prefs, current.prefs.sort, current.prefs.manual)
+    : current.prefs;
   const latest = useRef({ sync, synced, local: current.prefs });
   useLayoutEffect(() => {
     latest.current = { sync, synced, local: current.prefs };

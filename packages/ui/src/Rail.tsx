@@ -1529,7 +1529,7 @@ export const Rail = memo(function Rail({
       return arrange(
         other,
         home.tasksByBot,
-        shared ? fromSidebar(shared, sort) : { ...local, sort },
+        shared ? fromSidebar(shared, sort, local.manual) : { ...local, sort },
       );
     });
     return {
@@ -2520,7 +2520,7 @@ export const Rail = memo(function Rail({
         if (
           home.current ||
           !home.gatewayId ||
-          (home.sidebar?.status === "ok" && home.sidebar.prefs)
+          (home.sidebar?.status === "ok" && home.sidebar.prefs?.order.length)
         )
           continue;
         const ids = there.filter((bot) => homes.get(bot) === home).map((bot) => bot.id);
