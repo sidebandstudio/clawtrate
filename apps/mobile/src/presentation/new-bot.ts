@@ -243,7 +243,10 @@ export function useRefreshAccounts(
   return { readingAccounts, refresh };
 }
 
-export function botAccounts({ connection, accounts }: ClawtrateState, stamp: GatewayStamp) {
+export function botAccounts(
+  { connection, accounts, engineAgents }: ClawtrateState,
+  stamp: GatewayStamp,
+) {
   const connected = sameStamp(stamp, connection) && connection.status === "connected";
   const { connectedAt } = connection;
   const currentRead =
@@ -254,7 +257,11 @@ export function botAccounts({ connection, accounts }: ClawtrateState, stamp: Gat
   // On the engine, its machine's name; there, one account that can answer is chosen for you.
   const on = engineMachine(connection);
   const answering = shared.filter((a) => on !== undefined && engineState(a, on) === null);
-  return { currentRead, failed, ready, shared, on, answering };
+  const setup =
+    ready && on && !answering.length && engineAgents?.length
+      ? { rows: engineAgents, computer: on }
+      : null;
+  return { currentRead, failed, ready, shared, on, answering, setup };
 }
 
 export function accountPlan(

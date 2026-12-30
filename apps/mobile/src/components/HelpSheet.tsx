@@ -47,13 +47,11 @@ import { AccessibilityInfo, Linking, Modal, Platform, Share } from "react-native
 import { signInOf, useAgentSignIn, type Doing } from "../agent-sign-in.ts";
 import { ENGINE_AGENT_NAMES } from "../../../../packages/ui/src/bots/words.ts";
 import { mayUpdateAgent } from "../../../../packages/ui/src/setup/agent-update.ts";
-import { machineName } from "../../../../packages/ui/src/format.ts";
 import { helpAsk, HELP_ASK_WORDS } from "../../../../packages/ui/src/help-ask.ts";
 import { fixLabel, HELP_WORDS, OUTCOME_WORDS } from "../../../../packages/ui/src/help-prompt.ts";
 import {
   DEVICE_LINE,
   FIRST_RUN_WORDS as W,
-  INSTALL_ENDS,
 } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import {
   helpReport,
@@ -127,7 +125,7 @@ export function HelpSheet({
   const [refused, setRefused] = useState<string | null>(null);
   const checkAgain = () => void send({ type: "helpCheck" }).catch(() => {});
   const signIn = useAgentSignIn(state, checkAgain);
-  const { doing, setDoing, said } = signIn;
+  const { doing } = signIn;
   // Checks as the sheet opens, and again once the connection comes or goes, or its checks are gone,
   // so what it says stays true of the connection there is (the Mac's GetHelp).
   const connected = state.connection.status === "connected";
@@ -160,22 +158,7 @@ export function HelpSheet({
       return onModel?.();
     }
     if (key === undefined) return;
-    const { agent } = signInOf(key);
-    const name = ENGINE_AGENT_NAMES[agent] ?? agent;
-    const refused = (failure: unknown) => said(key, refusalWords(failure, redactExcerpt));
-    if (fix === "install") {
-      setDoing({ key, step: "busy", words: W.installing(name) });
-      void send({ type: "installAgent", agent }).then((end) => {
-        if (end.result !== "failed") {
-          setDoing(null);
-          return checkAgain();
-        }
-        const title = end.reason === "busy" ? W.beingInstalled(name) : W.didntInstall(name);
-        const why = INSTALL_ENDS[end.reason]?.(name, machineName(state.connection));
-        said(key, why ? `${title} ${why}` : title);
-      }, refused);
-      return;
-    }
+    if (fix === "install") return signIn.install(key);
     signIn.start(key);
   };
   const sendCode = (held: Extract<Doing, { step: "paste" }>) => {

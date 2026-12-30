@@ -43,6 +43,8 @@ import {
   levelWord,
   providerName,
 } from "../../../../packages/ui/src/bots/words.ts";
+import { useAgentSignIn } from "../agent-sign-in.ts";
+import { AgentSetup } from "../components/AgentSetup.tsx";
 import { Access } from "../components/Access.tsx";
 import { BotJobInput } from "../components/BotJobInput.tsx";
 import { useKeyboardHeight } from "../components/ComposerMenu.tsx";
@@ -215,7 +217,7 @@ function NewBot({
   const pending = useRef(false);
   const handledCreation = useRef(false);
   const active = useRef(false);
-  const autoChosen = useRef(false);
+  const autoChosen = useRef<boolean | "setting-up">(false);
   const [working, setWorking] = useState(false);
   const [jobMissing, setJobMissing] = useState(false);
   /** What the last press's failure says, its picture's or its Create's. */
@@ -227,7 +229,8 @@ function NewBot({
       active.current = false;
     };
   }, []);
-  const { currentRead, failed, ready, shared, on, answering } = botAccounts(state, stamp);
+  const { currentRead, failed, ready, shared, on, answering, setup } = botAccounts(state, stamp);
+  const signIn = useAgentSignIn(state);
   const named =
     on === undefined
       ? firstNewBotAccount(accounts, shared)
@@ -235,11 +238,16 @@ function NewBot({
         ? answering[0]!.id
         : null;
   useEffect(() => {
-    if (onAccount && !autoChosen.current && draft.account === null && named) {
+    if (!onAccount) return;
+    if (setup) autoChosen.current = "setting-up";
+    else if (
+      named &&
+      (autoChosen.current === "setting-up" || (!autoChosen.current && draft.account === null))
+    ) {
       autoChosen.current = true;
       setDraft({ account: named });
     }
-  }, [draft.account, named, onAccount, setDraft]);
+  }, [draft.account, named, onAccount, setDraft, setup]);
   const plan = currentRead ? accountPlan(accounts, draft.account) : null;
   // Only the engine keeps it; an agent it can't hold to ask first keeps working without asking.
   const canAskFirst = !decidesItself(state.engineAgents, plan?.provider);
@@ -486,7 +494,9 @@ function NewBot({
               </Pressable>
             )
           )}
-          {onAccount ? (
+          {onAccount && setup ? (
+            <AgentSetup state={state} setup={{ ...setup, ...signIn }} />
+          ) : onAccount ? (
             <>
               <Txt style={{ textAlign: "center" }}>
                 Choose the account {redact(name)} runs on.
@@ -747,7 +757,8 @@ function NewBot({
                   onPress={() => void create()}
                 />
               )}
-              {draft.account === null &&
+              {!setup &&
+                draft.account === null &&
                 !foot.busy &&
                 (on === undefined || shared.length > 0) &&
                 // At the accessibility sizes the page's own sentence says to choose: only a

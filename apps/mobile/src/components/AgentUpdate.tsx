@@ -73,7 +73,6 @@ export function AgentUpdate({
   busy?: boolean;
 }) {
   const { client, send, redact } = useRuntime();
-  const { c } = useTheme();
   const stack = stacked(useWindowDimensions().fontScale);
   const { agent } = row;
   const { name } = AGENT_FACTS[agent];
@@ -194,33 +193,7 @@ export function AgentUpdate({
             {byHand.line}
           </Txt>
           {command !== undefined && (
-            <View
-              style={{
-                flexDirection: stack ? "column" : "row",
-                alignItems: stack ? "stretch" : "center",
-                gap: S["space-2"],
-                padding: S["space-3"],
-                borderRadius: S["radius-sm"],
-                backgroundColor: c["bg-inset"],
-              }}
-            >
-              <Txt
-                size={S["text-sm"]}
-                accessibilityLabel={command}
-                selectable
-                style={[{ fontFamily: FONTS.mono }, !stack && { flex: 1 }]}
-              >
-                {shownCommand(command)}
-              </Txt>
-              <Button
-                label={W.copy}
-                spoken={`${W.copy} ${command}`}
-                small
-                large={stack}
-                testID={`update-copy-${agent}`}
-                onPress={() => void copyAndSay(command, copiedWords("command"))}
-              />
-            </View>
+            <AgentCommand command={command} testID={`update-copy-${agent}`} />
           )}
           {!subject && byHand.check && (
             <Button
@@ -243,5 +216,39 @@ export function AgentUpdate({
       <SettingsDivider />
       {body}
     </>
+  );
+}
+
+export function AgentCommand({ command, testID }: { command: string; testID: string }) {
+  const { c } = useTheme();
+  const stack = stacked(useWindowDimensions().fontScale);
+  return (
+    <View
+      style={{
+        flexDirection: stack ? "column" : "row",
+        alignItems: stack ? "stretch" : "center",
+        gap: S["space-2"],
+        padding: S["space-3"],
+        borderRadius: S["radius-sm"],
+        backgroundColor: c["bg-inset"],
+      }}
+    >
+      <Txt
+        size={S["text-sm"]}
+        accessibilityLabel={command}
+        selectable
+        style={[{ fontFamily: FONTS.mono }, !stack && { flex: 1 }]}
+      >
+        {shownCommand(command)}
+      </Txt>
+      <Button
+        label={W.copy}
+        spoken={`${W.copy} ${command}`}
+        small
+        large={stack}
+        testID={testID}
+        onPress={() => void copyAndSay(command, copiedWords("command"))}
+      />
+    </View>
   );
 }

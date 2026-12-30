@@ -216,6 +216,7 @@ function settings(
     ? (more as Runtime)
     : ({
         ...(engine && { engine: true }),
+        client: { store: { get: () => ({ connection }) } },
         ...more,
         send,
         redact,
@@ -2648,6 +2649,7 @@ describe("iPhone Settings on the engine", () => {
 describe("Providers in iPhone Settings on the engine", () => {
   const connected = {
     ...initialState.connection,
+    gatewayId: "garden",
     status: "connected" as const,
     computer: "Garden Mac",
     canManage: true,
