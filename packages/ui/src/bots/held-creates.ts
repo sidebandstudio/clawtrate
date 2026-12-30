@@ -24,9 +24,10 @@ import {
   attemptAfter,
   canFinish,
   choiceGoneAway,
+  closeCreate,
   comesDue,
   connectionKey,
-  createBecame,
+  endLost,
   createGoing,
   createHeld,
   createsAway,
@@ -40,9 +41,6 @@ import {
 import { requestFound, requestIdOf } from "./request-kept.ts";
 import { askedAlone, endForm, freeForm, pressedForms } from "./bot-forms.ts";
 import { awaitsLook } from "./words.ts";
-
-/** The engine refuses a name with nothing in it. */
-const NO_NAME = " ";
 
 type PressedForm = ReturnType<typeof pressedForms>[number];
 type Bridge = Pick<ClawtrateBridge, "getState" | "invoke" | "send">;
@@ -80,7 +78,7 @@ async function finish(bridge: Bridge): Promise<void> {
   const { attempt, first } = due;
   const { choices } = attempt;
   const computer = state.connection.computer ?? "this computer";
-  if (attempt.made === undefined && costChanged(choices, state.accounts))
+  if (attempt.made === undefined && (attempt.ending || costChanged(choices, state.accounts)))
     return askWhatBecame(bridge, state, attempt, first);
   // Never a bot that can't answer: that is said, and what was typed is kept.
   if (!canFinish(attempt, state.accounts, computer)) return void choiceGoneAway(attempt, first);
@@ -101,7 +99,7 @@ async function finish(bridge: Bridge): Promise<void> {
   answeredAway(tried, first, answer, now.connection, true, costChanged(choices, now.accounts));
 }
 
-/** One whose model costs other than its press showed never goes again: the engine only says if it made the bot. */
+/** One whose model costs other than its press showed never goes again: its engine closes its id (`endLost`). */
 async function askWhatBecame(
   bridge: Bridge,
   state: ClawtrateState,
@@ -110,33 +108,29 @@ async function askWhatBecame(
 ): Promise<void> {
   const bots = state.bots.map((bot) => bot.id);
   const asked = goAgain(attempt, bots, connectionKey(state.connection), first);
-  const became = await createBecame(bridge, asked);
+  const changed = () => costChanged(asked.choices, bridge.getState().accounts);
+  const became = await endLost(bridge, asked, first, () => (changed() ? COST_CHANGED : null));
+  const now = keptAttempt(asked.on, first);
+  if (now?.id !== asked.id) return;
   // Asked again once a bot is listed, or on the next connection.
-  if (became === "later" || became === "never") {
-    const waits = attemptAfter(asked, new HostReplyLost(), first);
-    if (became === "never" && waits) choiceGoneAway(waits, first);
-    return;
-  }
-  const answer = became === "not-made" ? { error: new Error(COST_CHANGED) } : became;
-  answeredAway(asked, first, answer, bridge.getState().connection, true, true);
+  if (became === null) return void attemptAfter(now, new HostReplyLost(), first);
+  const answer = "made" in became ? became : { error: new Error(became.refused) };
+  answeredAway(asked, first, answer, bridge.getState().connection, true, changed());
 }
 
 /** The forms an earlier start left whose Create is asked about now, by their ids. */
 const asking = new Set<string>();
 /**
- * Asks the engine which bot the Create of `form` made (#6638), by its id: with a name no bot can have,
- * so an engine that never had it makes none, now or when it still comes.
+ * Asks the engine which bot the Create of `form` made (#6638), by its id (`closeCreate`).
  */
 async function findMade(bridge: Bridge, on: string, form: PressedForm): Promise<void> {
   const { id, create } = form;
   if (asking.has(id)) return;
   asking.add(id);
   try {
-    const { botId, createdAt: made } = await bridge.invoke({
-      ...{ type: "createBot", name: NO_NAME, avatar: null, account: null },
-      ...{ provider: create.provider, model: "default", effort: null, permissions: "ask" },
-      ...{ stamp: gatewayStamp(bridge.getState().connection), commandId: create.id },
-    });
+    const { botId, createdAt: made } = await bridge.invoke(
+      closeCreate(create.id, create.provider, gatewayStamp(bridge.getState().connection)),
+    );
     // As it was last written, also since its press.
     const words = [form.request, create.request].map(requestText).find(requestGiven);
     // With no room to keep it for its bot, the form stands, and is asked about at the next start.

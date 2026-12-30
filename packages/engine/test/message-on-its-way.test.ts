@@ -565,11 +565,12 @@ describe("#6093: a message on its way to the bot's program", () => {
       "Codex hasn't said whether Ada got this. Check what Ada does before you send it again.",
     );
     expect(last()).toMatchObject({ failureMessage: line, failureDetail: line, handed: true });
-    /** The run ends, and those behind it go. */
-    const goesOn = async () => {
+    /** The run ends, and those behind it go, each below what went into the run. */
+    const goesOn = async (...taken: string[]) => {
+      const all = ["First: finished", ...taken, ...WENT];
       e.bot.at.program = "works";
       e.bot.at.finishes();
-      await vi.waitFor(() => expect(e.fates().slice(0, 4)).toEqual(["First: finished", ...WENT]));
+      await vi.waitFor(() => expect(e.fates().slice(0, all.length)).toEqual(all));
       await settled();
     };
     return { ...e, stands, line, last, extra, answers, goesOn };
@@ -595,8 +596,8 @@ describe("#6093: a message on its way to the bot's program", () => {
     await e.answers({ took: true });
     expect(e.fates()).toEqual(["First: running", ...WAIT, "Extra"]);
     expect(e.extra()).toMatchObject({ status: "steered", turnId: run, handed: true });
-    await e.goesOn();
-    expect(e.fates().at(-1)).toBe("Extra");
+    await e.goesOn("Extra");
+    expect(e.fates()).toEqual(["First: finished", "Extra", ...WENT]);
     expect(e.bot.at.given).toEqual(["First", ...WAITING]);
     expect(e.bot.at.steered).toEqual(["Extra"]);
   });
@@ -630,13 +631,9 @@ describe("#6093: a message on its way to the bot's program", () => {
     expect(e.fates().slice(4)).toEqual(["Extra", "Extra again", "Extra again: queued"]);
     expect(stands()).toEqual(before);
     e.bot.at.fails(new Error("no active turn to steer"));
-    await e.goesOn();
+    await e.goesOn("Extra");
     await vi.waitFor(() =>
-      expect(e.fates().slice(4)).toEqual([
-        "Extra",
-        "Extra again: finished",
-        "Extra again: finished",
-      ]),
+      expect(e.fates().slice(5)).toEqual(["Extra again: finished", "Extra again: finished"]),
     );
     expect(e.bot.at.given).toEqual(["First", ...WAITING, "Extra again", "Extra again"]);
   });

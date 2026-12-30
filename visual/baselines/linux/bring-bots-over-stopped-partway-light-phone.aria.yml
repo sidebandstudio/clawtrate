@@ -6,7 +6,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer.
+  - paragraph: Your first bot runs on Claude Code. Clawtrate keeps its chats on this Mac.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -32,14 +32,14 @@
       - button "Open"
     - listitem:
       - paragraph: Juniper
-      - paragraph: 31 chats · 1 routine, paused · may be incomplete
+      - paragraph: 31 chats · 1 routine, paused · not complete yet
       - button "Open"
     - listitem:
       - paragraph: Marlow
-      - paragraph: Not brought over yet
+      - paragraph: Couldn't confirm it came over
     - listitem:
       - paragraph: Pip
-      - paragraph: Not brought over yet
+      - paragraph: Couldn't confirm it came over
     - listitem:
       - button "38 things stayed behind"
   - paragraph: Routines are paused so nothing runs twice. Turn them on here once they're off in OpenClaw.

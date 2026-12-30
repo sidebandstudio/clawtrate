@@ -315,9 +315,12 @@ test("#3880: Next file doesn't carry the cited row over to the next file", async
   await expect(selected(page)).toHaveCount(0);
 });
 
-for (const shown of ["Show thinking", "Show commands"] as const)
+for (const [shown, bot] of [
+  ["Show thinking", "Cited Sloe thinking"],
+  ["Show commands", "Cited Sloe commands"],
+] as const)
   test(`#3880: ${shown} doesn't hide citations`, async ({ page }) => {
-    await arrange(page, `Cited Sloe ${shown.split(" ")[1]}`, { "stall.csv": STALL });
+    await arrange(page, bot, { "stall.csv": STALL });
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
     await settings.getByRole("button", { name: "Advanced", exact: true }).click();

@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { MIGRATIONS, ROUTINE_FILES_MIGRATION } from "../src/schema.ts";
+import { MIGRATIONS, ROUTINE_FILES_MIGRATION, SCHEMA_VERSION } from "../src/schema.ts";
 import { recordAt, recordPath, testRecord } from "./helpers.ts";
 import type { Frame } from "./socket.ts";
 
@@ -41,7 +41,7 @@ const versionOf = (db: DatabaseSync) =>
 
 it("#6571: migration 131 follows 130 and changes no row of a record from before it", () => {
   expect(ROUTINE_FILES_MIGRATION).toBe(131);
-  expect(MIGRATIONS.slice(-2).map(({ version }) => version)).toEqual([130, 131]);
+  expect(MIGRATIONS.slice(129, 131).map(({ version }) => version)).toEqual([130, 131]);
 
   const path = recordPath();
   const made = testRecord(path, { newId: randomUUID });
@@ -110,7 +110,7 @@ it("#6571: migration 131 follows 130 and changes no row of a record from before 
   for (const start of ["the upgrade", "the start after it"]) {
     testRecord(path).close();
     const after = new DatabaseSync(path);
-    expect(versionOf(after), start).toBe("131");
+    expect(versionOf(after), start).toBe(String(SCHEMA_VERSION));
     expect(rowsOf(after, tables), start).toEqual(rows);
     expect(tablesOf(after).filter((table) => !(table in tables))).toEqual(["check_in_files"]);
     expect(columnsOf(after, "files")).toEqual([...tables.files!, "for_routine"]);

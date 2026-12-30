@@ -22,7 +22,7 @@ import type { QueryLike, RunQuery } from "../../src/claude/launch.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
 import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
-import { claude, saysVersion, writeInto } from "./harness.ts";
+import { claude, OWN, saysVersion, writeInto } from "./harness.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   query: () => {
@@ -109,9 +109,8 @@ async function open(
 ) {
   const { resumeSessionId, ...rest } = { resumeSessionId: SESSION, ...more };
   const session = await p.adapter.openSession({
-    cwd: "/tmp",
+    ...OWN,
     instructions: "",
-    env: { PATH: claude.dir },
     ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
     ...rest,
   });

@@ -916,6 +916,9 @@ test("F-022 #6366: a read-only viewer keeps the dot of a chat another device mar
   await open("Disk almost full on the media box");
   await expect(row.locator(".unread-dot")).toHaveCount(1);
   await open("Weekly backup check");
+  await expect(
+    page.getByText("Yes. Last night's backup finished at 3:25 AM.", { exact: true }),
+  ).toBeVisible();
   await open("Disk almost full on the media box");
   await expect(row.locator(".unread-dot")).toHaveCount(0);
 });
@@ -1278,7 +1281,7 @@ test("F-278: Delete asks first, with Cancel focused; Delete removes the task and
   await page.getByRole("menuitem", { name: "Delete…" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete “Certificate renewal warning”?" });
   await expect(dialog).toContainText(
-    "It can't be undone. What Otto saved to memory during it stays.",
+    "with Clawtrate's copies of the files sent in it. It can't be undone. Anything else Otto saved to its memory or folder stays.",
   );
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   // Tab stays inside the dialog.
@@ -1300,7 +1303,7 @@ test("F-278: Delete asks first, with Cancel focused; Delete removes the task and
   await expect(taskRow(page, "Certificate renewal")).toHaveCount(0);
   await expect(taskRow(page, "Router firmware")).toBeFocused();
   expect(await sent(page, "deleteTask")).toEqual([
-    { type: "deleteTask", key: "agent:otto:cert-renewal", stamp: expect.any(Object) },
+    { type: "deleteTask", key: "agent:otto:cert-renewal", stamp: expect.any(Object), seen: 0 },
   ]);
   // A running task says its run is stopped first.
   await taskMenu(page, "Rotate the logs");

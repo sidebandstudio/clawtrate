@@ -102,7 +102,7 @@
       - heading "Where it works" [level=3]
       - 'button "Works on: MacBook Air"': Works on MacBook Air
       - button "Runs on, Claude Code, Signed in on MacBook Air. Open.": Runs on Claude Code Signed in on MacBook Air
-      - paragraph: Otto works on MacBook Air from its next task
+      - paragraph: Otto works on MacBook Air from your next message
     - region "Model":
       - heading "Model" [level=3]
       - 'button "Model: Claude Code picks"': Claude Code picks
@@ -116,9 +116,8 @@
     - paragraph: No skills yet.
     - button "Add skill"
     - heading "Manage" [level=3]
-    - button "Duplicate…" [disabled]
-    - button "About Duplicate"
+    - button "Duplicate…"
     - button "Export…"
     - button "Delete bot…"
-  - status: Otto works on MacBook Air from its next task
+  - status: Otto works on MacBook Air from your next message
 - status

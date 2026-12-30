@@ -32,6 +32,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { composing } from "../held-keys.ts";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
@@ -1189,6 +1190,7 @@ export function useConnect({
                 setLabelError(null);
               }}
               onKeyDown={(event) => {
+                if (composing(event)) return;
                 if (event.key === "Enter" && !(needed && !typed) && !problem) void done();
               }}
             />
@@ -1715,6 +1717,7 @@ export function useConnect({
               data-b-focus=""
               data-testid="paste"
               onKeyDown={(event) => {
+                if (composing(event)) return;
                 if (event.key === "Enter") void submit();
               }}
             />

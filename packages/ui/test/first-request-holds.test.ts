@@ -122,7 +122,9 @@ describe("what waits of a first request", () => {
   });
 
   it("#4124: a Create that waits to go again waits with its request, and one without, or on its way, doesn't", () => {
-    const lost = new Error("The engine didn't confirm it.");
+    const lost = new Error(
+      "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+    );
     const sent = attemptFor(null, REQUEST, [], ON, CHOSE);
     expect(requestWaits([], [], here)).toBe(false);
     const waits = attemptAfter(sent, lost)!;

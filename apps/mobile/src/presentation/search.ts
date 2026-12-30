@@ -9,6 +9,7 @@
 // gateway answered on another is never in it, and another gateway's view is empty until Search
 // has started again for it.
 
+import { teamTitle } from "./bot-teams.ts";
 import type { DraftPreview } from "../drafts.ts";
 import {
   botMainConversationKey,
@@ -77,7 +78,7 @@ export const SCOPES: ReadonlyArray<{ id: Scope; label: string }> = [
 
 /** The groups each scope shows, in section 5's order. Tasks and Links sit in Messages. */
 export const SCOPE_GROUPS: Readonly<Record<Scope, readonly GroupId[]>> = {
-  all: ["bots", "tasks", "messages", "links"],
+  all: ["bots", "apps", "tasks", "messages", "links"],
   messages: ["tasks", "messages", "links"],
   bots: ["bots"],
 };
@@ -95,6 +96,7 @@ export const ALL_ROWS = 3;
 
 const GROUP_NAME: Partial<Record<GroupId, string>> = {
   bots: "Bots",
+  apps: "Apps",
   tasks: "Tasks",
   messages: "Messages",
   links: "Links",
@@ -117,6 +119,7 @@ export type Opening = {
 
 /** What touching a row does. */
 export type SearchOpen =
+  | { kind: "app"; id: string }
   | { kind: "bot"; botId: string }
   | { kind: "task"; botId: string; key: string }
   | { kind: "message"; hit: OpeningHit; said: string }
@@ -128,7 +131,7 @@ export type SearchOpen =
 
 export type SearchRow = {
   key: string;
-  kind: "bot" | "task" | "message" | "link" | "action";
+  kind: "bot" | "app" | "task" | "message" | "link" | "action";
   /** The avatar's bot, for a bot, task or message row. */
   botId: string | null;
   first: string;
@@ -275,12 +278,38 @@ export function searchView(input: SearchInput): SearchView {
     });
   }
 
+  if (shows.includes("apps")) {
+    const rows = (state.apps ?? []).flatMap((app): SearchRow[] => {
+      if (!app.saved) return [];
+      const name = redact(app.name);
+      const mark = findIn(name, query);
+      if (!mark) return [];
+      const bot = botsById.get(app.botId);
+      const second = bot ? redact(bot.name) : null;
+      return [
+        {
+          key: `app:${app.id}`,
+          kind: "app",
+          botId: null,
+          first: name,
+          mark,
+          address: null,
+          second,
+          spoken: second ? `App ${name}, ${second}` : `App ${name}`,
+          note: null,
+          open: { kind: "app", id: app.id },
+        },
+      ];
+    });
+    facts("apps", { count: rows.length, lines: [], sections: [{ line: null, rows }], actions: [] });
+  }
+
   if (shows.includes("tasks")) {
     const rows = Object.values(listedTasks(state, kept))
       .flatMap(tasksUnderBot)
       .flatMap((task): SearchRow[] => {
         // Core cuts a title, perhaps through a credential, so its edges are scrubbed too.
-        const title = redactExcerpt(task.title);
+        const title = redactExcerpt(teamTitle(state.botTeams, task));
         const mark = findIn(title, query);
         if (!mark) return [];
         const when = rowTime(task.updatedAt, now);
@@ -330,12 +359,25 @@ export function searchView(input: SearchInput): SearchView {
           ...(section.tone ? { tone: section.tone } : {}),
           rows: newestFirst(section.hits).map((hit): SearchRow => {
             const bot = botName(hit.botId);
-            const title =
-              hit.sessionKey === mainKey(hit.botId)
+            const task = taskByKey.get(hit.sessionKey);
+            const source = hit.teamAnswerIn ? taskByKey.get(hit.teamAnswerIn) : undefined;
+            const team = source?.teamChat ? source : undefined;
+            const started = task?.askedFromChat ?? task?.startedBy?.fromKey;
+            const fallback =
+              !team &&
+              (hit.teamAnswerIn ||
+                (hit.role === "assistant" &&
+                  hit.teamAnswerIn === undefined &&
+                  started &&
+                  taskByKey.get(started)?.teamChat))
+                ? `Opens in ${bot}’s task. The team message couldn't be located.`
+                : null;
+            const destination = team ?? task;
+            const title = destination?.teamChat
+              ? redactExcerpt(teamTitle(state.botTeams, destination))
+              : hit.sessionKey === mainKey(hit.botId)
                 ? bot
-                : redactExcerpt(
-                    hitTitle(taskByKey.get(hit.sessionKey), section.reply, hit.sessionKey),
-                  );
+                : redactExcerpt(hitTitle(task, section.reply, hit.sessionKey));
             const when = rowTime(hit.timestamp, now);
             // Scrubbed as the gateway sent it, before its white space is made one.
             const scrubbed = redactExcerpt(hit.snippet);
@@ -356,20 +398,24 @@ export function searchView(input: SearchInput): SearchView {
               time: when,
               address: null,
               second: snippet,
-              spoken: messageRowName(title, sender, bot, hit.timestamp, snippet),
-              note: null,
-              open: {
-                kind: "message",
-                hit: {
-                  key: hit.sessionKey,
-                  botId: hit.botId,
-                  messageId: hit.messageId,
-                  timestamp: hit.timestamp,
-                  sessionId: hit.sessionId,
-                  wasListed: listedKeys.has(hit.sessionKey),
-                },
-                said: openedSaid(title, sender, bot, hit.timestamp),
-              },
+              spoken: [messageRowName(title, sender, bot, hit.timestamp, snippet), fallback]
+                .filter(Boolean)
+                .join(". "),
+              note: fallback ? { text: fallback } : null,
+              open: team
+                ? { kind: "task", key: team.key, botId: team.botId }
+                : {
+                    kind: "message",
+                    hit: {
+                      key: hit.sessionKey,
+                      botId: hit.botId,
+                      messageId: hit.messageId,
+                      timestamp: hit.timestamp,
+                      sessionId: hit.sessionId,
+                      wasListed: listedKeys.has(hit.sessionKey),
+                    },
+                    said: openedSaid(title, sender, bot, hit.timestamp),
+                  },
             };
           }),
         })),
@@ -479,7 +525,8 @@ export function placeLine(
 function cut(group: SearchGroup, { scope, shown }: SearchInput): SearchGroup {
   const total = group.sections.reduce((sum, section) => sum + section.rows.length, 0);
   const first = scope === "all" ? ALL_ROWS : FIRST_ROWS;
-  if (total <= first || (scope !== "all" && shown.has(group.id))) return group;
+  const seeAll = scope === "all" && SCOPE_OF[group.id];
+  if (total <= first || (!seeAll && shown.has(group.id))) return group;
   let left = first;
   const sections = group.sections.map((section) => {
     const rows = section.rows.slice(0, Math.max(0, left));
@@ -488,16 +535,15 @@ function cut(group: SearchGroup, { scope, shown }: SearchInput): SearchGroup {
   });
   const [one, many] = GROUP_WORD[group.id];
   const word = total === 1 ? one : many;
-  const more =
-    scope === "all"
-      ? action(`${group.id}:see-all`, `See all ${total} ${word}`, {
-          kind: "see-all",
-          scope: SCOPE_OF[group.id] ?? "all",
-        })
-      : action(`${group.id}:all`, `Show all ${total} ${word}`, {
-          kind: "show-all",
-          group: group.id,
-        });
+  const more = seeAll
+    ? action(`${group.id}:see-all`, `See all ${total} ${word}`, {
+        kind: "see-all",
+        scope: seeAll,
+      })
+    : action(`${group.id}:all`, `Show all ${total} ${word}`, {
+        kind: "show-all",
+        group: group.id,
+      });
   return { ...group, sections, actions: [more, ...group.actions] };
 }
 

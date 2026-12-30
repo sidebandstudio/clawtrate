@@ -679,10 +679,12 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
 
 describe("#4704: the engine's update while it waits for the bots before its restart", () => {
   const waiting: EngineUpdateState = { phase: "updating", waitsForBots: true };
-  it("says it waits for the bots, with Update now while connected", () => {
+  const warning =
+    "Waiting up to 10 minutes for runs to finish. The restart stops any runs still in progress.";
+  it("#7076: the restart waits up to 10 minutes and stops unfinished runs sooner with Update now", () => {
     expect(engineCard(behind, at(waiting))).toEqual({
       title: "Updating Clawtrate on Devbox…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: warning + " Update now stops them immediately.",
       actions: [{ label: "Update now", send: "now" }],
       busy: true,
     });
@@ -692,7 +694,7 @@ describe("#4704: the engine's update while it waits for the bots before its rest
     const lost = at(waiting, 0, "done", { status: "reconnecting" });
     expect(engineCard(null, lost)).toEqual({
       title: "Updating Clawtrate on Devbox…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: warning,
       actions: [],
       busy: true,
     });

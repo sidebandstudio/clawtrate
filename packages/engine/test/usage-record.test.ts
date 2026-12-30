@@ -694,6 +694,79 @@ describe("what a run used", () => {
     expect(e.record().snapshot(e.taskId).turns).toMatchObject([report, report, { model: "next" }]);
   });
 
+  it("#6629: each Claude Code run keeps the model that answered it, live and reopened", async () => {
+    const standIn = program(["c-1"]);
+    const e = engine({ ...standIn, adapter: { ...standIn.adapter, kind: "claude" } });
+    const settings = (turnId: string, model?: string): AgentEvent => ({
+      type: "turn_settings",
+      turnId,
+      ...(model !== undefined && { model }),
+    });
+    const first = await e.run((turn, turnId) => {
+      turn.say({ type: "session", status: "ready", agentSessionId: "c-1", model: "model-x" });
+      turn.say(settings(turnId, "model-x"));
+      turn.end("finished");
+    });
+    const second = await e.run((turn, turnId) => {
+      turn.say(settings(turnId, "model-y"));
+      turn.end("finished");
+    });
+    const failed = await e.run((turn, turnId) => {
+      turn.say(settings(turnId, "model-y"));
+      turn.fail({ kind: "other" });
+    });
+    const unanswered = await e.run((turn) => turn.fail({ kind: "other" }));
+    const unknown = await e.run((turn, turnId) => {
+      turn.say(settings(turnId, "model-x"));
+      turn.say(settings(turnId));
+      turn.end("finished");
+    });
+    const kept = ["model-x", "model-y", "model-y", undefined, undefined];
+    const live = [first, second, failed, unanswered, unknown];
+    expect(live.map(({ payload }) => payload.ranModel)).toEqual(kept);
+    e.restart();
+    const { turns } = e.record().snapshot(e.taskId);
+    expect(turns.map(({ ranModel }) => ranModel)).toEqual(kept);
+  });
+
+  it("#6629: a model only a Claude Code session names, as an older engine sends it, is that run's alone", async () => {
+    const standIn = program(["c-1"]);
+    const e = engine({ ...standIn, adapter: { ...standIn.adapter, kind: "claude" } });
+    const first = await e.run((turn) => {
+      turn.say({ type: "session", status: "ready", agentSessionId: "c-1", model: "model-x" });
+      turn.end("finished");
+    });
+    const second = await e.run((turn) => turn.end("finished"));
+    expect(first.payload).toMatchObject({ ranModel: "model-x" });
+    expect(second.payload).not.toHaveProperty("ranModel");
+  });
+
+  it("#6629: a rerouted run keeps its own model or none, and the next is back on the session's", async () => {
+    const e = engine(program(["c-1"], "model-x", "high"));
+    const rerouted = await e.run((turn, turnId) => {
+      turn.say({ type: "turn_settings", turnId, model: "model-y" });
+      turn.fail({ kind: "other" });
+    });
+    const unknown = await e.run((turn, turnId) => {
+      turn.say({ type: "turn_settings", turnId });
+      turn.end("finished");
+    });
+    const next = await e.run((turn) => turn.end("finished"));
+    const reports = [rerouted, unknown, next].map(({ payload }) => [
+      payload.ranModel,
+      payload.ranEffort,
+    ]);
+    const kept = [
+      ["model-y", undefined],
+      [undefined, undefined],
+      ["model-x", "high"],
+    ];
+    expect(reports).toEqual(kept);
+    e.restart();
+    const { turns } = e.record().snapshot(e.taskId);
+    expect(turns.map(({ ranModel, ranEffort }) => [ranModel, ranEffort])).toEqual(kept);
+  });
+
   function upgrade(e: ReturnType<typeof engine>) {
     e.write(`${BEFORE_RUN_REPORT}
       UPDATE events SET payload_json = json_remove(payload_json, '$.ranModel', '$.ranEffort')

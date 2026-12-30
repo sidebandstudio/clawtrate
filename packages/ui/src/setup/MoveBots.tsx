@@ -9,6 +9,7 @@ import { runsComputer } from "../access.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { WarningIcon } from "../cards/parts.tsx";
+import { movesHere } from "../gone-chat.ts";
 import { ChevronIcon, CloseIcon } from "../icons.tsx";
 import { MACHINES_WORDS } from "./machine-words.ts";
 import { joinedTo, MOVE_WORDS as W } from "./move-words.ts";
@@ -155,7 +156,7 @@ export const tickedAtFirst = (
 
 export function MoveSheet({ here, onClose }: { here: string; onClose: () => void }) {
   const bridge = useBridge();
-  const { bots, engineWork } = useClawtrateState();
+  const { bots, engineWork, connection, routines } = useClawtrateState();
   const move = engineWork?.move;
   const to = joinedTo(here, engineWork?.computer);
   // The move the sheet shows: one running or stopped as it opens, or the one it started.
@@ -169,6 +170,7 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
     if (busy) return;
     setBusy(true);
     setError(null);
+    movesHere(connection.gatewayId, botIds);
     bridge
       .invoke({ type: "moveBots", botIds })
       .catch(() => ({ kind: "failed" }) as const)
@@ -243,6 +245,9 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
     );
   }
   const picked = bots.filter((bot) => chosen.has(bot.id));
+  const filed = routines.routines.some(
+    ({ botId, files }) => files?.length && picked.some((bot) => bot.id === botId),
+  );
   return (
     <Sheet title={W.title} testId="move-bots" onClose={onClose}>
       <p className="bring-lede">{W.lede(to, here)}</p>
@@ -275,7 +280,8 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
         </ul>
       )}
       <p className="other-fine bring-fine">
-        {W.keepWorking(here, to)} {W.allowThere(to)}
+        {W.keepWorking(here, to)} {filed && `${W.filesStay(to)} `}
+        {W.allowThere(to)}
       </p>
       {errorLine}
       <div className="bring-foot">

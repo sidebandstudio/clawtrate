@@ -7,6 +7,8 @@ import {
   memoryGroups,
   memorySourceLine,
   noteName,
+  noteOrigin,
+  notesLine,
   noteTime,
   ownNotes,
   readingStops,
@@ -81,6 +83,18 @@ describe("a bot's memory groups", () => {
     );
   });
 
+  it("#6692: says which app an item came from, and that the time is when it was brought over", () => {
+    const line = (broughtFrom: MemoryEntry["broughtFrom"], updatedAt = NOW - 60_000) =>
+      memorySourceLine(
+        entry("x", { source: { by: "earlier" }, updatedAt, ...(broughtFrom && { broughtFrom }) }),
+        NAMES,
+        NOW,
+      );
+    expect(line("openclaw")).toMatch(/^From OpenClaw · Brought over 5:39/);
+    expect(line("hermes", NOW - 86_400_000)).toBe("From Hermes · Brought over Yesterday");
+    expect(line(undefined)).toMatch(/^Earlier · 5:39/);
+  });
+
   it("#3546: finds a Remembered row's item by its title, only in its own conversation, and only when one matches", () => {
     expect(rememberedItem(ITEMS, "internship", "week")?.id).toBe("internship");
     expect(rememberedItem(ITEMS, "short", "week")?.id).toBe("short");
@@ -109,6 +123,20 @@ describe("the notes a bot wrote for itself", () => {
       "memory/old.md",
       "memory/no-date.md",
     ]);
+  });
+
+  it("#6692: one brought over says from where, and when it came or changed; then the group names no writer", () => {
+    const own = note("memory/own.md", NOW);
+    const came = { ...note("memory/came.md", NOW), broughtFrom: "openclaw" as const };
+    const day = (at: number) => noteTime(at, NOW);
+    expect(noteOrigin(own, day)).toBeNull();
+    expect(noteOrigin({ ...came, broughtAt: NOW - 86_400_000 }, day)).toBe(
+      "From OpenClaw · Brought over Yesterday",
+    );
+    expect(noteOrigin(came, day)).toMatch(/^From OpenClaw · Changed 5:40/);
+    expect(noteOrigin({ ...came, modifiedAt: null }, day)).toBe("From OpenClaw");
+    expect(notesLine("Pip", [own])).toBe("Files Pip wrote for itself.");
+    expect(notesLine("Pip", [own, came])).toBe("Files in Pip's memory.");
   });
 
   it("#5249: each is called by its file's name, in any language, with its day", () => {

@@ -30,6 +30,24 @@ const asFile = ({ id, name, type, size }: RoutineChatFile): RoutineFile => ({
   size,
 });
 
+/** The engine lists the newest first. Keep that order even when times and sizes round alike. */
+export function fileChoices(files: readonly RoutineChatFile[], now: number, more = 0) {
+  const zone = viewerZone();
+  const labels = files.map((file) =>
+    ROUTINE_FILES.one(file, when(file.at, now, zone), sizeWords(file.size)),
+  );
+  return files.map((file, index) => {
+    const label = labels[index]!;
+    return {
+      file,
+      label:
+        labels.indexOf(label) === labels.lastIndexOf(label)
+          ? label
+          : `${label} · ${index + 1} of ${files.length + more}, newest first`,
+    };
+  });
+}
+
 /**
  * What an instruction names in the chat `chat`, read once the person stops typing; the last answer
  * stays until the next. `settled`: the answer is for these words. Nothing is read with no `chat`.
@@ -297,7 +315,7 @@ export function Files({
               aria-label={ROUTINE_FILES.which(name)}
             >
               <p>{ROUTINE_FILES.which(name)}</p>
-              {same.map((file) => (
+              {fileChoices(same, now, more).map(({ file, label }) => (
                 <button
                   key={file.id}
                   type="button"
@@ -307,7 +325,7 @@ export function Files({
                     onDraft((each) => ({ ...each, files: [...(each.files ?? []), asFile(file)] }))
                   }
                 >
-                  {ROUTINE_FILES.one(file, when(file.at, now, viewerZone()), sizeWords(file.size))}
+                  {label}
                 </button>
               ))}
               {more !== undefined && <p className="r-hint">{ROUTINE_FILES.older(more)}</p>}

@@ -16,6 +16,7 @@ import {
   allowedDecides,
   allowedPageLead,
   allowedRemoved,
+  mayNotAskAgain,
   hasAskRule,
   keptAlwaysLine,
   keptRuleRemoved,
@@ -180,7 +181,11 @@ export function AllowedSection({
           {allowedPageLead(home && homeInside(home), {
             kept: listed.some((bot) => keptBy(bot).found !== undefined),
             removes: removable,
-            ruled: listed.some((bot) => hasRows(bot) && isRuled(bot)),
+            ruled: listed.some(
+              (bot) =>
+                (hasRows(bot) && isRuled(bot)) ||
+                bot.allowed?.some((action) => mayNotAskAgain(action, bot.rules)),
+            ),
           })}
         </p>
       )}
@@ -196,6 +201,7 @@ export function AllowedSection({
             </h4>
             {hasRows(bot) && (
               <AllowedList
+                asks={bot.permissions !== "full" && decides === undefined}
                 bot={bot}
                 label={bot.name}
                 from={bot.name}
@@ -206,7 +212,14 @@ export function AllowedSection({
                   remove(
                     bot,
                     { type: "removeAllowedAction", action },
-                    allowedRemoved(bot.name, bot.permissions !== "full", decides, hasAskRule(bot)),
+                    allowedRemoved(
+                      bot.name,
+                      bot.permissions !== "full",
+                      decides,
+                      hasAskRule(bot),
+                      action,
+                      bot.rules,
+                    ),
                   )
                 }
                 mac={

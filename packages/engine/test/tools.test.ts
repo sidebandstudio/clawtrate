@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import {
   chmodSync,
   existsSync,
@@ -11,7 +12,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { duplexPair, type Duplex } from "node:stream";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import {
   ASK_FIRST_TOOLS,
@@ -99,6 +100,7 @@ import { asksFirst, DECLINED } from "../src/tools/asking.ts";
 import { RULED_OUT as COMPUTER_RULED_OUT } from "../src/tools/computer.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 import type { DirectCall } from "../src/server.ts";
+import { startToolProxy, type ToolRequest } from "../src/tool-proxy.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
@@ -402,6 +404,122 @@ const raw = (port: number, headers: string) =>
   );
 
 describe("tools for agents", () => {
+  // Use the engine's own tools on both paths, with a local stand-in for the machine link.
+  async function toolPath(path: "engine" | "proxy") {
+    const e = await engine();
+    const { taskId, input } = await e.working();
+    const turnId = e.record.snapshot(taskId).turns[0]!.id;
+    const grant = e.tools.grant("ada", taskId, { elsewhere: path === "proxy", receipts: true })!;
+    const forwarded: Promise<unknown>[] = [];
+    const here = { e, taskId, turnId, input, grant, forwarded };
+    if (path === "engine") return { ...here, server: grant.toolServer };
+    const send = async ({ headers, body }: ToolRequest) => {
+      const reply = await fetch(grant.toolServer.url, {
+        method: "POST",
+        headers: {
+          ...headers,
+          authorization: `Bearer ${grant.toolServer.bearerToken}`,
+          [CALL_TURN_HEADER]: turnId,
+        },
+        body,
+      });
+      const contentType = reply.headers.get("content-type");
+      return {
+        status: reply.status,
+        body: await reply.text(),
+        ...(contentType && { contentType }),
+      };
+    };
+    const proxy = await startToolProxy(
+      (request) => {
+        const result = send(request);
+        forwarded.push(result);
+        return result;
+      },
+      () => turnId,
+    );
+    onTestFinished(() => proxy.close());
+    return { ...here, server: proxy.server };
+  }
+
+  it.each(["engine", "proxy"] as const)(
+    "#7051: the %s closes each tool reply so the next call cannot reuse an idle connection",
+    async (path) => {
+      const { server, taskId } = await toolPath(path);
+      for (const progress of [false, true]) {
+        const params = {
+          name: "read_task",
+          arguments: {},
+          ...(progress && { _meta: { progressToken: 1 } }),
+        };
+        const reply = await fetch(server.url, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${server.bearerToken}`,
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
+        });
+        expect(await reply.text()).toContain(taskId);
+        if (path === "engine" && progress)
+          expect(reply.headers.get("content-type")).toContain("text/event-stream");
+        expect(reply.headers.get("connection")).toBe("close");
+      }
+    },
+  );
+
+  it.each(["engine", "proxy"] as const)(
+    "#7051: losing the %s reply after a task starts leaves exactly one new task",
+    async (path) => {
+      const { e, server, taskId, turnId, input, grant, forwarded } = await toolPath(path);
+      // Break the program's connection as soon as the new task is committed, before the reply.
+      const host = new URL(server.url).host;
+      const started = channel("http.server.request.start");
+      let current: IncomingMessage | undefined;
+      const watch = (message: unknown) => {
+        const { request } = message as { request: IncomingMessage };
+        if (request.headers.host === host) current = request;
+      };
+      started.subscribe(watch);
+      const stop = e.record.subscribe((event) => {
+        if (event.kind === "task.created") current?.socket.destroy();
+      });
+      onTestFinished(() => {
+        stop();
+        started.unsubscribe(watch);
+      });
+
+      const start = { handoff: "background", message: "Write the notes" };
+      const agent = new ScriptedAgent({
+        turns: [[{ type: "tool", id: "start", tool: "start_task", input: start }]],
+      });
+      const session = await agent.openSession({ ...input, toolServer: server });
+      onTestFinished(() => session.close());
+      const events: AgentEvent[] = [];
+      const done = Promise.withResolvers<void>();
+      session.subscribe((event) => {
+        events.push(event);
+        if (event.type === "turn_ended") done.resolve();
+      });
+      await session.startTurn({ turnId, text: "Start a task", files: [] });
+      await done.promise;
+      // Let the proxy finish forwarding both the original call and its cancellation.
+      await Promise.all(forwarded);
+      e.release();
+      await e.worker.drain();
+      expect(grant.ran?.()).toBe(1);
+      expect(
+        e.record.shell().tasks.filter((task) => task.startedBy?.taskId === taskId),
+      ).toHaveLength(1);
+      expect(events.findLast((event) => event.type === "work_item")).toMatchObject({
+        status: "failed",
+        detail: expect.stringMatching(/^fetch failed: .+/),
+      });
+      expect(JSON.stringify(events)).not.toContain(server.bearerToken);
+    },
+  );
+
   it("F-141 keeps computer use out of an ordinary launch", async () => {
     const e = await engine();
     const { token } = await e.working();
@@ -1027,6 +1145,10 @@ process.stdin.on("data", command => {
   if (String(command) === "i" && fs.existsSync(file + ".dialog")) return console.log("dialog");
   if (/^[kp]/.test(String(command))) return console.log("clear");
   if (String(command) === "u") return console.log("0 0 0 0 0 0 60.000");
+  if (String(command)[0] === "w") {
+    const hits = ["", "1", "1 1"][String(command)[1]];
+    return console.log("501 1 1 0;1 0 0 9999 9999 1|" + hits + "|0 0 0 0 0 0 60.000");
+  }
   if (String(command) === "a") fs.writeFileSync(file, "ready");
   if (String(command) === "s") fs.appendFileSync(file + ".setup", "s");
   console.log(role === "check" || role === "session" ? fs.readFileSync(file, "utf8") : "/9j/" + role);
@@ -2103,11 +2225,23 @@ if (process.argv[2] === "serve") {
     const { call } = await e.client((await e.working()).token);
     expect((await call("computer", { action: "screenshot" })).error).toBe(false);
     const ok = { error: false, text: "Input sent. Check the result with a screenshot." };
-    // Each call follows the last at once, before the keyboard has moved.
+    // Each window that comes to the front is looked at once before anything goes into it (#7296).
+    // The calls follow each other at once, before the keyboard has moved.
+    const again = {
+      error: true,
+      text:
+        "The screen may have changed since your last screenshot, so this wasn't sent. " +
+        "Take a fresh screenshot before continuing.",
+    };
+    const looks = async (args: Frame) => {
+      expect(await call("computer", args)).toEqual(again);
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      expect(await call("computer", args)).toEqual(ok);
+    };
     expect(await call("computer", { action: "key", keys: "cmd+space" })).toEqual(ok);
-    expect(await call("computer", { action: "type", text: "TextEdit" })).toEqual(ok);
+    await looks({ action: "type", text: "TextEdit" });
     expect(await call("computer", { action: "key", keys: "enter" })).toEqual(ok);
-    expect(await call("computer", { action: "type", text: "The garden opens" })).toEqual(ok);
+    await looks({ action: "type", text: "The garden opens" });
     expect(landed).toEqual([
       ["Spotlight", "TextEdit"],
       ["Spotlight", "enter"],
@@ -2119,6 +2253,9 @@ if (process.argv[2] === "serve") {
   const LINE = "The garden opens at nine, and the gate stays open until six.";
   const PART = 'Typed the first 32 of 60 characters, ending in "ne, and th", then stopped. ';
   const REST = "Don't type that part again. ";
+  const NOT_SURE =
+    "The next few characters may have been typed too: " +
+    "look at the field with a screenshot before you go on. ";
 
   /** A bot that has looked, with the keyboard in TextEdit. `typed` is what reached it. */
   async function typing(path = "direct") {
@@ -2138,9 +2275,12 @@ if (process.argv[2] === "serve") {
     "#4192: typing that stops part-way says how much went in, and the rest completes it once (%s)",
     async (path) => {
       const { mac, type, typed } = await typing(path);
-      mac.typing = (count) => {
-        // The keyboard moves once the second piece is in.
-        if (count === 2) queueMicrotask(() => (mac.focus = "Clawtrate"));
+      let pieces = 0;
+      mac.typing = (count) => (pieces = count);
+      // The keyboard moves once the second piece is in.
+      mac.checking = () => {
+        if (pieces === 2) mac.focus = "Clawtrate";
+        pieces = 0;
       };
       expect(await type(LINE)).toEqual({ error: true, text: PART + REST + BOT_OWN_WINDOW });
       expect(typed()).toEqual(["The garden opens", " at nine, and th"]);
@@ -2179,6 +2319,22 @@ if (process.argv[2] === "serve") {
     },
   );
 
+  it("#7296: of a piece that isn't sure the bot hears what surely went in and to look at the field, never that nothing more did", async () => {
+    const { mac, type } = await typing();
+    mac.typing = (count) => {
+      if (count === 2) mac.window = 2;
+    };
+    const { error, text } = await type(LINE);
+    expect({ error, text }).toEqual({
+      error: true,
+      text:
+        'Typed the first 16 of 60 characters, ending in "rden opens", then stopped. ' +
+        REST +
+        NOT_SURE +
+        "The screen may have changed while it was typed.",
+    });
+  });
+
   it("#4192: a driver that fails part-way is counted only up to the piece before", async () => {
     const { mac, type, typed } = await typing();
     mac.typing = (count) => {
@@ -2189,7 +2345,8 @@ if (process.argv[2] === "serve") {
       text:
         'Typed the first 16 of 60 characters, ending in "rden opens", then stopped. ' +
         REST +
-        "The next few characters may have been typed too. The bot's computer couldn't carry out that action.",
+        NOT_SURE +
+        "The bot's computer couldn't carry out that action.",
     });
     expect(typed()).toEqual(["The garden opens"]);
   });
@@ -2307,7 +2464,22 @@ if (process.argv[2] === "serve") {
       activity.mock.calls.map(([actor]) => actor && { ...actor, stop: undefined });
     const quiets = () => perform.mock.calls.filter(([{ action }]) => action === "quiet").length;
     const lose = () => socket!.destroy();
-    return { ...stand, clockMac: mac, e, taskId, mcp, call, told, kinds, activity, quiets, lose };
+    /** The Mac's clock goes on, with nobody waiting. */
+    const later = (ms: number) => void (now += ms);
+    return {
+      ...stand,
+      later,
+      clockMac: mac,
+      e,
+      taskId,
+      mcp,
+      call,
+      told,
+      kinds,
+      activity,
+      quiets,
+      lose,
+    };
   }
   const MEANWHILE = {
     error: true,
@@ -2352,8 +2524,9 @@ if (process.argv[2] === "serve") {
   );
 
   it("#4626: what a bot planned from a picture newer than the person's last key goes in after the wait", async () => {
-    const { use, landed, call, quiets } = await atTheMac();
+    const { later, use, landed, call, quiets } = await atTheMac();
     use("key");
+    later(1);
     expect((await call("computer", { action: "screenshot" })).error).toBe(false);
     expect((await call("computer", KEY)).error).toBe(false);
     expect(quiets()).toBe(3);
@@ -2409,10 +2582,9 @@ if (process.argv[2] === "serve") {
         /^Typed the first 16 of \d+ characters, ending in "[^"]+", then stopped\. /,
       );
       expect(text).toContain(
-        "Don't type that part again. The next few characters may have been typed too. " +
-          "The person used the bot's computer meanwhile, so the rest wasn't sent. " +
-          "Take a fresh screenshot before continuing.",
+        REST + NOT_SURE + "The person used the bot's computer while it was typed.",
       );
+      expect(text).not.toContain("wasn't sent");
       expect(landed).toHaveLength(2);
       expect(quiets()).toBe(10);
       expect(await told()).toBeUndefined();
@@ -2505,7 +2677,7 @@ if (process.argv[2] === "serve") {
   });
 
   it("#4626: a routine that left the Mac after 2 minutes runs again at its next time and uses it", async () => {
-    const { clockMac, use, landed, e, taskId } = await atTheMac();
+    const { later, clockMac, use, landed, e, taskId } = await atTheMac();
     const status = (task: string) => e.record.snapshot(task).turns.at(-1)?.status;
     const end = async (task: string) => {
       for (const resolve of e.held.splice(0)) resolve();
@@ -2539,6 +2711,7 @@ if (process.argv[2] === "serve") {
     await end(first.task);
     expect(landed).toEqual([]);
     delete clockMac.second;
+    later(1);
     const second = await next();
     expect((await second.call("computer", KEY)).error).toBe(false);
     expect(landed).toEqual([["TextEdit", "enter"]]);
@@ -2549,8 +2722,10 @@ if (process.argv[2] === "serve") {
     const { mac, type, typed } = await typing();
     const family = "👨‍👩‍👧‍👦";
     const text = "Planting day " + family.repeat(3) + " é\u0301\nBring gloves";
-    mac.typing = (count) => {
-      if (count === 3) queueMicrotask(() => (mac.focus = "Clawtrate"));
+    let pieces = 0;
+    mac.typing = (count) => (pieces = count);
+    mac.checking = () => {
+      if (pieces === 3) mac.focus = "Clawtrate";
     };
     expect(await type(text)).toEqual({
       error: true,
@@ -2584,6 +2759,11 @@ if (process.argv[2] === "serve") {
     { then: "own window", path: "direct", reason: BOT_OWN_WINDOW },
     { then: "own window", path: "linked", reason: BOT_OWN_WINDOW },
     {
+      then: "own window within the piece",
+      path: "direct",
+      reason: "The screen may have changed while it was typed.",
+    },
+    {
       then: "accessibility",
       path: "direct",
       reason: "Clawtrate needs Accessibility access on the bot's computer.",
@@ -2592,9 +2772,14 @@ if (process.argv[2] === "serve") {
     "#4197: when a long character is cut off after its first part, the bot is told to look first ($then, $path)",
     async ({ then, path, reason }) => {
       const { e, mac, taskId, type, typed } = await typing(path);
-      mac.typing = () => {
+      let pieces = 0;
+      mac.typing = (count) => {
+        pieces = count;
         if (then === "accessibility") mac.check = then;
-        else queueMicrotask(() => (mac.focus = "Clawtrate"));
+        if (then === "own window within the piece") queueMicrotask(() => (mac.focus = "Clawtrate"));
+      };
+      mac.checking = () => {
+        if (then === "own window" && pieces === 1) mac.focus = "Clawtrate";
       };
       // One character of 41 code points. The driver gets 16 at a time.
       const long = "x" + "\u0301".repeat(40);
@@ -2658,8 +2843,13 @@ if (process.argv[2] === "serve") {
       unanswered();
       expect(landed).toEqual([]);
       // The turn goes on with the same picture.
+      expect((await call("computer", { action: "click", x: 120, y: 20 })).text).toContain(
+        "The app there isn't the one in front",
+      );
+      // Once TextEdit is in front, the bot looks before it clicks and types there (#7296).
+      mac.focus = "TextEdit";
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
       expect((await call("computer", { action: "click", x: 120, y: 20 })).error).toBe(false);
-      expect(mac.focus).toBe("TextEdit");
       expect((await call("computer", { action: "type", text: "yes" })).error).toBe(false);
       expect(landed).toEqual([
         ["TextEdit", "click"],
@@ -2706,8 +2896,9 @@ if (process.argv[2] === "serve") {
       unanswered();
       expect(landed).toEqual([]);
       const sent = { t: "answer", ok: true, value: true };
+      // The driver sends nothing to an app that isn't in front.
+      mac.focus = "TextEdit";
       expect(await input({ action: "click", x: 0.8, y })).toEqual(sent);
-      expect(mac.focus).toBe("TextEdit");
       expect(await input({ action: "type", text: "y" })).toEqual(sent);
     },
     15000,
@@ -3811,7 +4002,7 @@ if (process.argv[2] === "serve") {
       taskId,
       nextRunAt: 3_610_000,
     });
-    expect(once.first).toBe("1970-01-01T01:00:10.000Z");
+    expect(once.first).toBe("1970-01-01 01:00:10 (UTC)");
     const every = await scheduled({
       text: "Check the inbox.",
       name: "Inbox",
@@ -3826,6 +4017,7 @@ if (process.argv[2] === "serve") {
       taskId: null,
       nextRunAt: 1_810_000,
     });
+    expect(every.first).toBe("1970-01-01 00:30 (UTC)");
     // 1 January 1970 was a Thursday: 08:00 in Berlin is 07:00 UTC.
     const cron = await scheduled({
       text: "Morning brief.",
@@ -3839,6 +4031,8 @@ if (process.argv[2] === "serve") {
       taskId,
       nextRunAt: 25_200_000,
     });
+    // #7339: in the zone it keeps, as the chat's line says it.
+    expect(cron.first).toBe("1970-01-01 08:00 (Europe/Berlin)");
     expect(
       e.record
         .snapshot(taskId)
@@ -4358,6 +4552,40 @@ if (process.argv[2] === "serve") {
     expect(input.instructions).toContain(rule);
     expect(tools.find((tool) => tool.name === "set_bot_picture")?.description).toContain(rule);
   });
+
+  it.each([false, true])(
+    "#7999: a waiting bot can find the end of a long reply when reading is available (blocked: %s)",
+    async (blocked) => {
+      const long = "Details ".repeat(1100) + "Use the blue door.";
+      const e = await engine({ says: long });
+      if (blocked)
+        e.commit("bot.update", { botId: "ada", rules: { deny: ["mcp__clawtrate__read_task"] } });
+      const { token } = await e.working();
+      const { call } = await e.client(token);
+      await vi.waitFor(() => expect(e.held).toHaveLength(1));
+      const answer = call("message_bot", { bot: "Bo", message: "Which door?", wait: true });
+      await vi.waitFor(() => expect(e.held).toHaveLength(2));
+      e.held.pop()!();
+      const { text, error } = await answer;
+      expect(error).toBe(false);
+      expect(text).toContain("Only the beginning of the reply is shown.");
+      expect(text).toContain("Details");
+      expect(text).not.toContain("Use the blue door.");
+      if (blocked) {
+        expect(text).not.toContain("read_task");
+      } else {
+        const task_id = /read_task with task_id "([^"]+)"/.exec(text)?.[1];
+        expect(task_id).toBeTruthy();
+        const read = await call("read_task", { task_id });
+        expect(read.error).toBe(false);
+        expect(JSON.parse(read.text).messages.at(-1).text).toBe(long);
+      }
+      expect(
+        e.record.shell().tasks.filter((task) => task.botId === "bo" && !task.isMain),
+      ).toHaveLength(1);
+      e.release();
+    },
+  );
 
   it("messages another bot, waits for its reply when asked, and stops a loop of bots", async () => {
     const e = await engine();
@@ -5154,6 +5382,10 @@ if (process.argv[2] === "serve") {
     expect(read.messages.at(-1)?.text.startsWith(String(READ_TASK_MESSAGES - 1))).toBe(true);
   });
 
+  // The notice and the reply share the tool's limit. This record gives every task a UUID.
+  const notice = (taskId: string) =>
+    `Only the beginning of the reply is shown. For the full reply, call read_task with task_id "${taskId}".\n`;
+  const room = MAX_TOOL_RESULT_CHARS - notice(randomUUID()).length;
   /** Bo's reply `says`, as `message_bot` hands it to Ada. */
   const replyOf = async (says: string) => {
     const e = await engine({ says });
@@ -5162,7 +5394,8 @@ if (process.argv[2] === "serve") {
     await vi.waitFor(() => expect(e.held).toHaveLength(2));
     // Bo's turn ends; Ada's, which waits for it, runs on.
     e.held.splice(1)[0]!();
-    return reply;
+    const task = e.record.shell().tasks.find((each) => each.botId === "bo" && !each.isMain)!;
+    return { result: await reply, prefix: notice(task.id) };
   };
   const LEFT_OUT = "\n[The rest is left out.]";
 
@@ -5174,19 +5407,23 @@ if (process.argv[2] === "serve") {
     ["a letter with its accents", "xx", "e\u0301\u0323", 4],
     ["emoji that end at the limit", "", "\u{1fab4}", 8],
   ])("#3977: a long tool result ends in whole characters: %s", async (_, before, char, kept) => {
-    // A reply holds at most 8,000 characters, so these are 16 units each: they leave the last 16.
-    const filled = `e${"\u0301".repeat(15)}`.repeat(MAX_TOOL_RESULT_CHARS / 16 - 1) + before;
-    expect(await replyOf(filled + char.repeat(20))).toEqual({
-      text: `${filled}${char.repeat(kept)}${LEFT_OUT}`,
+    // Leave 16 units before adding `before`, with fewer than 8,000 visible characters.
+    const filled =
+      `e${"\u0301".repeat(15)}`.repeat(Math.floor(room / 16) - 1) + "x".repeat(room % 16) + before;
+    // The reply alone must exceed the limit for the notice to be added.
+    const { result, prefix } = await replyOf(filled + char.repeat(100));
+    expect(result).toEqual({
+      text: `${prefix}${filled}${char.repeat(kept)}${LEFT_OUT}`,
       error: false,
     });
   });
 
   it("#3977: a tool result that is one endless character is still cut near the limit, between code points", async () => {
-    const endless = "\u{1f469}\u200d".repeat(30_000);
-    // The limit falls between the two halves of an emoji.
-    expect(await replyOf(endless)).toEqual({
-      text: `${endless.slice(0, MAX_TOOL_RESULT_CHARS - 1)}${LEFT_OUT}`,
+    // Each joined emoji uses three units. Leave one unit for the final emoji at the limit.
+    const endless = "x".repeat((room - 1) % 3) + "\u{1f469}\u200d".repeat(30_000);
+    const { result, prefix } = await replyOf(endless);
+    expect(result).toEqual({
+      text: `${prefix}${endless.slice(0, room - 1)}${LEFT_OUT}`,
       error: false,
     });
   });
