@@ -60,6 +60,8 @@ export const SEARCH_WORDS = {
   /** On the engine: a bot's files not searched, as the connection's folder read didn't finish. */
   filesUnsent: (bot: string) =>
     `${bot}'s files weren't searched. Clawtrate was waiting for another folder.`,
+  /** A bot's files searched in part: the walk stopped, or found more than are listed (#7327). */
+  filesCut: (bot: string) => `Not all of ${bot}'s files were searched.`,
   /** On the engine, offline: the machine by its name, never its address. */
   notConnectedOn: (on: string) =>
     `Messages and files weren't searched. Clawtrate isn't connected to ${on}.`,
@@ -684,13 +686,13 @@ export type GroupFacts = {
  * Only a group that found something is drawn, or one that failed or has more to search on
  * request. Without a result it shows no lines: it is there for its error or its action. A group
  * drawn without results carries only failures and what a reply left out: a bot's file search
- * that failed, with its retry; a bot whose own message search is still indexing.
+ * that failed, with its retry, or stopped early; a bot whose own message search is still indexing.
  */
 export const isDrawn = (group: GroupFacts) =>
   group.count > 0 ||
   group.tone === "danger" ||
   group.actions.length > 0 ||
-  (group.lines.length > 0 && group.id === "older") ||
+  (group.lines.length > 0 && (group.id === "older" || group.id === "files")) ||
   group.sections.some((section) => section.line !== null);
 
 /**

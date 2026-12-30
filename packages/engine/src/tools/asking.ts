@@ -20,11 +20,23 @@ import { AGENT_NAMES, type ChatGoing, isOffered, type RequestAction } from "../w
 import type { ComputerRequests } from "../computer-requests.ts";
 import { COMPUTERS_WORDS } from "./computers.ts";
 import { accountOf, calendarAsked, draftAsked, refusedAccess, usedFor } from "./google.ts";
+import { hidesPaths } from "./key-review.ts";
 import { botNamed } from "./message-bot.ts";
 import { scheduleFiles } from "./record.ts";
 import { routineTarget } from "./schedule-check-in.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
-import { goesOn, refuse, runningTurn, type Tool, ToolRefusal, type ToolContext } from "./tool.ts";
+import {
+  DECLINED,
+  NOTHING_DONE,
+  NOT_ANSWERED,
+  STOPPED,
+  goesOn,
+  refuse,
+  runningTurn,
+  type Tool,
+  ToolRefusal,
+  type ToolContext,
+} from "./tool.ts";
 import { WRITE_TOOL } from "./written.ts";
 
 const ALLOW = "allow_once";
@@ -35,11 +47,7 @@ const OPTIONS: readonly RequestOption[] = [
   { id: DECLINE, label: "Decline" },
 ];
 
-/** What a call that ran nothing is told, after the reason. */
-const NOTHING_DONE = "Nothing was done.";
-export const DECLINED = `The person declined this. ${NOTHING_DONE}`;
-export const NOT_ANSWERED = `This call ended before the person answered. ${NOTHING_DONE}`;
-export const STOPPED = `This run was stopped or ended first. ${NOTHING_DONE}`;
+export { DECLINED, NOT_ANSWERED, STOPPED };
 /**
  * What a call to save a draft is told once the bot's access ended while its card waited. The first
  * line is the reason its row shows.
@@ -193,6 +201,17 @@ export async function askPerson(
     });
   const approved = await tool.outgoing?.(input, context);
   const asked = approved === undefined ? context : { ...context, approved };
+  // Named as a key, a file is named to the owner alone, who is asked about it once more after this.
+  const { path, files: paths } = input;
+  const hidden =
+    approved !== undefined &&
+    record.view((state) =>
+      hidesPaths(state, [
+        path,
+        ...(Array.isArray(paths) ? paths : []),
+        ...approved.map((f) => f.name),
+      ]),
+    );
   // What was said by now: what comes while the card waits doesn't go with a yes to it.
   const chat = tool.sends?.(input, context);
   /** Checks all that must hold for the call to run, and gives its card's words and their meaning. */
@@ -244,7 +263,7 @@ export async function askPerson(
     ...details,
     ...(draft !== undefined && { action: { kind: "access", draft } }),
     ...(ruleAsked && { ruleAsked }),
-    ...(tool.name === ADD_SUBSCRIPTION && record.view((state) => state.team())
+    ...(hidden || (tool.name === ADD_SUBSCRIPTION && record.view((state) => state.team()))
       ? { ownerOnly: true }
       : {}),
     ...(approved !== undefined && { files: approved.map(({ name, size }) => ({ name, size })) }),

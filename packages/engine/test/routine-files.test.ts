@@ -33,6 +33,7 @@ const SECOND = "second sheet, 250 in all";
 const HOURLY = { kind: "every", ms: HOUR, anchor: 0 };
 const TEXT = `Ask Fern to count ${NAME} and report the total.`;
 const MISSING = `${NAME} is missing. Choose it again.`;
+const GONE = "A file chosen for this routine isn't here any more. Remove it and add it again.";
 
 let ids = 0;
 async function ask(peer: Peer, t: "command" | "call" | "read", kind: string, payload: Frame) {
@@ -679,6 +680,33 @@ describe("a routine's own files", () => {
     expect(before).not.toHaveProperty("files");
   });
 
+  it("#7062: a file added for a routine and saved over an hour later is refused with what to do, and added again it is kept", async () => {
+    const e = await twoChats();
+    const { peer } = e.first;
+    const id = await create(peer, { botId: e.novaId, files: [e.a.fileId] });
+    const [kept] = (await routine(peer, id)).files!;
+    const add = () => e.put(e.b.taskId, "third sheet", peer, NAME, true);
+    const added = await add();
+    e.clock.advance(HOUR + 60_000);
+    for (const [kind, payload] of [
+      ["checkin.create", { botId: e.novaId, name: "Stock", text: TEXT, schedule: HOURLY }],
+      ["checkin.update", { checkInId: id }],
+    ] as const)
+      expect(await ask(peer, "command", kind, { ...payload, files: [added] })).toMatchObject({
+        ...{ ok: false, reason: GONE },
+      });
+    expect((await routine(peer, id)).files).toEqual([kept]);
+    // A chat's message says what it did.
+    expect(
+      await ask(peer, "command", "message.send", {
+        ...{ taskId: e.b.taskId, text: "Here.", files: [added] },
+      }),
+    ).toMatchObject({ ok: false, reason: "That file is not in this task." });
+
+    await done(peer, "command", "checkin.update", { checkInId: id, files: [await add()] });
+    expect((await routine(peer, id)).files).toMatchObject([{ size: "third sheet".length }]);
+  });
+
   it("#6571: a routine takes only files of its bot's own chats, and none without them runs as before", async () => {
     const e = await twoChats();
     const { peer, nova } = e.first;
@@ -687,7 +715,7 @@ describe("a routine's own files", () => {
       ...{ botId: e.novaId, name: "Stock", text: TEXT, schedule: HOURLY },
       files: [join(e.home, "..", "elsewhere", NAME)],
     });
-    expect(refused).toMatchObject({ ok: false, reason: "That file is not in this task." });
+    expect(refused).toMatchObject({ ok: false, reason: GONE });
     const id = await create(peer, { botId: e.novaId, target: "one-task" });
     expect(await routine(peer, id)).not.toHaveProperty("files");
     e.clock.advance(HOUR);

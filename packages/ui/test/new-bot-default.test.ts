@@ -107,21 +107,23 @@ async function world(agent: Agent, signedOut?: string) {
     me.client.state.accounts.bindings.find((each) => each.botId === botId);
   const plain = bridgeFor(me);
   // One used up until then, in what the app is told: no scripted agent runs into its plan's limit.
-  let used: { name: string; until: number } | undefined;
+  let used: { name: string; until: number; full: boolean } | undefined;
   const told = new WeakMap<ClawtrateState, ClawtrateState>();
   const bridge: typeof plain = {
     ...plain,
     getState: () => {
       const state = plain.getState();
       if (used === undefined) return state;
-      const { name, until } = used;
+      const { name, until, full } = used;
       if (!told.has(state))
         told.set(state, {
           ...state,
           accounts: {
             ...state.accounts,
             accounts: state.accounts.accounts.map((each) =>
-              each.id === id(name) ? { ...each, out: { until } } : each,
+              each.id === id(name)
+                ? { ...each, ...(full ? { fullUntil: until } : { out: { until } }) }
+                : each,
             ),
           },
         });
@@ -211,9 +213,9 @@ async function world(agent: Agent, signedOut?: string) {
   return {
     ...{ me, open, id, bindingOf },
     /** `name` is used up for a minute from now, on a clock that `pass` moves. */
-    useUp: (name: string) => {
+    useUp: (name: string, full = false) => {
       vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.now() });
-      used = { name, until: Date.now() + 60_000 };
+      used = { name, until: Date.now() + 60_000, full };
     },
     pass: (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms))),
     startOn: async (name: string) => {
@@ -495,6 +497,16 @@ for (const first of [false, true]) {
   });
 }
 
+it("#7386: first setup left blank returns to the preferred plan when its last full limit resets", async () => {
+  const at = await world("codex");
+  await at.startOn(WORK);
+  at.useUp(WORK, true);
+  const form = await at.open(true);
+  expect(form.shown()).toBe(OWN);
+  await at.pass(61_000);
+  expect(form.shown()).toBe(WORK);
+});
+
 it("#6729: first setup starts on it too", async () => {
   const at = await world("codex");
   await at.startOn(WORK);
@@ -542,6 +554,31 @@ it("#6729: with its agent's own signed out, only a subscription whose own look f
     ["not-found", "Codex isn't on this Mac, so it can't run this bot."],
   ] as const)
     expect(said(own), own).toEqual(["Not signed in", line]);
+});
+
+it("#7386: New bot passes over a full plan until its reset, even when marked or last used", () => {
+  const pick = (fullUntil: number, workFull?: number) =>
+    startingPlan(
+      {
+        accounts: [
+          { id: "codex:codex", provider: "codex", status: "ok", startsHere: true, fullUntil },
+          {
+            id: "codex:work",
+            provider: "codex",
+            status: "ok",
+            ownSignIn: "ready",
+            fullUntil: workFull,
+          },
+          { id: "claude:claude", provider: "claude", status: "ok" },
+        ],
+        bindings: [{ botId: "fern", account: "codex:codex" }],
+      } as unknown as AccountsState,
+      "this Mac",
+      1000,
+    );
+  expect(pick(1001)).toBe("codex:work");
+  expect(pick(1001, 1001)).toBe("claude:claude");
+  expect(pick(1000)).toBe("codex:codex");
 });
 
 it("#6729: one that is used up, moved or never signed in is passed over, and one used up before is not", () => {

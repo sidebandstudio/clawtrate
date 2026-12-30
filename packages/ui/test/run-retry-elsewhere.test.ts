@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
+import { ScriptedAgent, type AgentLook, type ScriptStep } from "@clawtrate/agents";
 import { AttachmentStore, validateAttachmentMeta } from "@clawtrate/core";
 import { createElement } from "react";
 import { expect, it } from "vitest";
@@ -66,6 +66,7 @@ async function appOf(
   targets = true,
 ) {
   const me = await peer(address, {
+    showsNeedsPlan: true,
     ...(credential !== undefined && { credential }),
     reshape(frame) {
       if (older && frame.t === "welcome") delete frame.sendsAsRun;
@@ -242,6 +243,99 @@ const THERE: Move[] = [...HERE, "the engine's computer, on its default"];
 
 const NOTHING = { mill: [], here: [], barn: [] };
 const NOTES = [["beds.txt", NOTE]];
+
+it("#7962: after Claude recovers, both windows and a reopened chat still offer the message and file on Codex", async () => {
+  let paid = false;
+  const claude = Object.assign(
+    scripted([[{ type: "end", outcome: "failed", failure: { kind: "not_signed_in" } }]]),
+    {
+      async look(): Promise<AgentLook> {
+        return paid
+          ? { found: true, signedIn: true, plan: "pro" }
+          : { found: true, signedIn: true, noPlanNamed: true };
+      },
+    },
+  );
+  const codex = scripted([ANSWER]);
+  const agents = new Map([
+    ["codex", codex],
+    ["claude", claude],
+  ]);
+  const e = await engine([], { agents });
+  const owner = await peer(e.address);
+  await connected(owner.client);
+  const made = await owner.client.command("bot.create", {
+    name: "Ada",
+    job: "",
+    picture: null,
+    agent: "claude",
+    subscription: "claude",
+    permissions: "full",
+  });
+  const botId = made.made[0]!;
+  const first = await appOf(e.address, botId);
+  const { key } = await first.session.apply({ type: "newTask", botId, label: "Beds" });
+  await first.session.apply({ type: "openSession", key });
+  const bytes = Buffer.from(NOTE);
+  const meta = { fileName: "beds.txt", mimeType: "text/plain" };
+  const file = first.store.add(meta, bytes.byteLength, () => bytes.toString("base64")).id;
+  await first.session.apply({
+    type: "sendMessage",
+    key,
+    text: QUESTION,
+    mode: "auto",
+    attachmentIds: [file],
+  } as never);
+  await first.open(key);
+  await until(first.me.client, (state) => state.transcripts[key]?.runs[0]?.state === "failed");
+  e.clock.advance(60_000);
+  await first.me.client.call("agents.look", { fresh: true });
+  await until(first.me.client, (state) =>
+    state.engineAgents?.some(
+      (row) => row.agent === "claude" && row.lookedAt! > first.turns()[0]!.endedAt!,
+    ),
+  );
+  await first.card(0);
+  expect(first.text()).toContain("Use Codex instead");
+  const second = await appOf(e.address, botId);
+  await second.open(key);
+  await second.card(0);
+  await act(async () => {
+    await first.me.client.command("bot.update", { botId, agent: "codex", subscription: "codex" });
+    for (const app of [first, second])
+      await until(app.me.client, ({ accounts }) =>
+        accounts.bindings.some((row) => row.botId === botId && row.account === "codex:codex"),
+      );
+  });
+  expect(first.text()).toContain("Ada now runs on Codex.");
+  paid = true;
+  e.clock.advance(60_000);
+  await act(async () => {
+    await second.me.client.call("agents.look", { fresh: true });
+    for (const app of [first, second])
+      await until(app.me.client, ({ accounts }) =>
+        accounts.accounts.some((row) => row.provider === "claude" && row.plan === "pro"),
+      );
+  });
+  const reopened = await appOf(e.address, botId);
+  await reopened.open(key);
+  await reopened.card(0);
+  for (const app of [first, second, reopened]) {
+    expect(app.text()).toContain("Ada now runs on Codex.");
+    expect(app.text()).not.toContain("paid Claude plan");
+    expect(app.offered()).toBe(true);
+  }
+  expect(codex.started).toHaveLength(0);
+  await reopened.press();
+  expect(reopened.sends()[0]!.payload).toMatchObject({
+    retryOn: { subscription: "codex", worksOn: null },
+  });
+  expect(codex.started).toHaveLength(1);
+  const sent = codex.started[0]!;
+  expect(sent.text).toContain(QUESTION);
+  expect(sent.files.map(({ name, path }) => [name, readFileSync(path, "utf8")])).toEqual(NOTES);
+});
+
 it.each(["here", "there"] as const)(
   "#7860: an older engine retries a failed message and file only as the run ran %s",
   async (place) => {

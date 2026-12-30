@@ -5,6 +5,7 @@
 // No build registers itself for Clawtrate links, and a link the app is given
 // reaches only its window, as validated values or as invalid. Once the app
 // begins to quit, nothing the system asks opens or raises a window.
+import { execFileSync } from "node:child_process";
 import type { Bot, ClawtrateState, Store, Task } from "@clawtrate/core";
 import type { ComputerHost } from "@clawtrate/engine";
 import type { MenuItemConstructorOptions, MessageBoxOptions, Rectangle } from "electron";
@@ -50,6 +51,8 @@ type FakeWindow = {
 const recorded = vi.hoisted(() => ({
   calls: [] as string[],
   packaged: true,
+  /** Whether macOS lets the app control the Mac. */
+  trusted: false,
   lock: vi.fn<(...args: unknown[]) => boolean>(),
   computer: undefined as ComputerHost | undefined,
   /** The data folders a refused start under the test runner chose. */
@@ -127,6 +130,9 @@ vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
 vi.mock("electron", () => {
   const { calls } = recorded;
   class BrowserWindow {
+    static getFocusedWindow() {
+      return null;
+    }
     static getAllWindows = () => recorded.windows.filter((each) => !each.closed);
     static fromWebContents = () => null;
     minimized = false;
@@ -341,7 +347,7 @@ vi.mock("electron", () => {
     // Subscriptions to macOS notifications, as the Low Power Mode and screensaver watches make
     // them: none is posted here.
     systemPreferences: {
-      isTrustedAccessibilityClient: () => false,
+      isTrustedAccessibilityClient: () => recorded.trusted,
       getUserDefault: () => false,
       getColor: (name: string) => (name === "window" ? "#000000ff" : "#FFFF00ff"),
       subscribeLocalNotification: () => 0,
@@ -682,6 +688,17 @@ describe("this Mac's background engine as the app starts", () => {
     expect(computers.mock.calls[0]![0].store).toBe(store);
     expect(computers.mock.calls[0]![0].left).toBe(left);
   });
+
+  it.each([true, false])(
+    "#7244: notifications know if the app joined an engine that stays running at Quit (joined: %s)",
+    async (joined) => {
+      const start = vi.spyOn(await import("../src/main/notifications.ts"), "startNotifications");
+      onTestFinished(() => start.mockRestore());
+      await switchedOn(true, true, joined);
+      await vi.waitFor(() => expect(start).toHaveBeenCalled());
+      expect(start.mock.calls[0]![0].joined).toBe(joined);
+    },
+  );
 
   it("#4124: with one joined the app's own engine isn't started, the menu bar has Clawtrate, and a quit asks nothing", async () => {
     recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
@@ -1801,7 +1818,8 @@ describe("Mac computer use at launch", () => {
   async function launch(
     options: {
       hidden?: boolean;
-      enabled?: boolean;
+      /** `local`: the app's own way to the Mac, with nothing of it replaced. */
+      enabled?: boolean | "local";
       missing?: boolean;
       invite?: boolean;
     } = {},
@@ -1810,7 +1828,10 @@ describe("Mac computer use at launch", () => {
     Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
     recorded.packaged = true;
     const resources = Object.getOwnPropertyDescriptor(process, "resourcesPath");
-    Object.defineProperty(process, "resourcesPath", { configurable: true, value: dataDir });
+    Object.defineProperty(process, "resourcesPath", {
+      configurable: true,
+      value: enabled === "local" ? join(dataDir, "Resources") : dataDir,
+    });
     const [peer, socket] = duplexPair();
     const sent: string[] = [];
     peer.on("data", (bytes: Buffer) => sent.push(bytes.toString()));
@@ -1827,8 +1848,10 @@ describe("Mac computer use at launch", () => {
     const mac = await import("@clawtrate/engine/mac");
     const launch = await import("../src/main/computer-launch.ts");
     // Keep the test sandbox and its scripted engine. Only the host and the offer are stand-ins.
-    if (enabled) vi.spyOn(mode, "computerMode").mockReturnValue("installed");
-    const local = vi.spyOn(mac, "appComputer").mockReturnValue({ perform, close: vi.fn() });
+    if (enabled)
+      vi.spyOn(mode, "computerMode").mockReturnValue(enabled === "local" ? enabled : "installed");
+    const local = vi.spyOn(mac, "appComputer");
+    if (enabled !== "local") local.mockReturnValue({ perform, close: vi.fn() });
     const remote = vi.spyOn(mac, "installedComputer").mockReturnValue({ perform, close });
     const offers = vi.spyOn(launch, "installedOffers").mockReturnValue(
       missing
@@ -1906,6 +1929,117 @@ describe("Mac computer use at launch", () => {
     expect(host.offers).not.toHaveBeenCalled();
     expect(recorded.windows).toHaveLength(0);
   });
+
+  it("#3348: the app's own bots leave a password prompt to the person, on the way the app builds it", async () => {
+    // Beside the app's resources, as in a packaged app. Both programs are stand-ins.
+    const helpers = join(dataDir, "Helpers");
+    const at = (name: string) => JSON.stringify(join(helpers, name));
+    mkdirSync(helpers);
+    const program = (name: string, source: string) =>
+      writeFileSync(
+        join(helpers, name),
+        `#!${process.execPath}\nconst fs = require("node:fs");\n${source}`,
+        { mode: 0o700 },
+      );
+    program(
+      "ClawtrateConsole",
+      `if (process.argv.length === 2) console.log("ready");
+      else process.stdin.on("data", (data) => {
+        const asked = String(data);
+        const use = "0 0 0 0 0 0 60.000 0";
+        if (asked === "i" && fs.existsSync(${at("screen")}))
+          return process.stdout.write(require("node:child_process").execFileSync(${at("asks")}, [fs.readFileSync(${at("screen")}, "utf8")]));
+        if (asked === "i") return console.log(fs.existsSync(${at("prompt")}) ? "dialog" : "clear");
+        if (asked === "u") return console.log(use);
+        console.log(asked[0] === "w" ? "501 1 1 0;1 0 0 9999 9999 1||" + use : "clear");
+      });`,
+    );
+    program(
+      "cua-driver",
+      `if (process.argv[2] === "serve") {
+        process.umask(0o177);
+        const server = require("node:net").createServer((peer) => peer.end());
+        server.listen(process.argv[process.argv.indexOf("--socket") + 1]);
+        process.stdin.resume().once("end", () => server.close());
+      } else require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+        const { id, method, params } = JSON.parse(line);
+        if (id === undefined) return;
+        let result = { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "test", version: "1" } };
+        if (method === "tools/call") {
+          if (params.name === "type_text") fs.appendFileSync(${at("typed")}, params.arguments.text);
+          result = {
+            content: [{ type: "image", mimeType: "image/png", data: "cG5n" }],
+            structuredContent: { screenshot_width: 16, screenshot_height: 9, screen_width: 16, screen_height: 9, scale_factor: 1, effect: "unverifiable" },
+          };
+        }
+        console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      });`,
+    );
+    // The helper's own check, on made-up screens: it needs macOS to build.
+    const checks = process.platform === "darwin";
+    if (checks)
+      execFileSync("/usr/bin/xcrun", [
+        "clang",
+        "-fobjc-arc",
+        "-Wno-unused-function",
+        "-mmacosx-version-min=12.0",
+        ...["AppKit", "ApplicationServices", "ScreenCaptureKit"].flatMap((each) => [
+          "-framework",
+          each,
+        ]),
+        join(import.meta.dirname, "mac/person-dialog.m"),
+        "-o",
+        join(helpers, "asks"),
+      ]);
+    recorded.trusted = true;
+    onTestFinished(() => void (recorded.trusted = false));
+    const app = await launch({ hidden: false, enabled: "local" });
+    app.ready();
+    await vi.waitFor(() => expect(app.local).toHaveBeenCalled());
+    const bots = app.local.mock.results[0]!.value as ComputerHost;
+    const signal = new AbortController().signal;
+    const looks = async () =>
+      expect(await bots.perform({ action: "screenshot" }, signal)).toMatchObject({
+        status: "picture",
+      });
+    const types = () => bots.perform({ action: "type", text: "hello" }, signal);
+    await looks();
+    expect(await types()).toEqual({ status: "sent" });
+    writeFileSync(join(helpers, "prompt"), "");
+    expect(await types()).toEqual({ status: "dialog" });
+    await looks();
+    expect(await types()).toEqual({ status: "dialog" });
+    rmSync(join(helpers, "prompt"));
+    await looks();
+    expect(await types()).toEqual({ status: "sent" });
+    if (checks) {
+      // System Settings asks for the password in a window of its own (Users & Groups > Add User), and
+      // another program of macOS whether an app may control the Mac.
+      for (const screen of ["add-user", "accessibility"]) {
+        writeFileSync(join(helpers, "screen"), screen);
+        expect(await types()).toEqual({ status: "dialog" });
+        await looks();
+        expect(await types()).toEqual({ status: "dialog" });
+      }
+      // Nor does the list under its search field.
+      writeFileSync(join(helpers, "screen"), "suggestions");
+      await looks();
+      expect(await types()).toEqual({ status: "sent" });
+      // It says nothing in time while it loads a page.
+      writeFileSync(join(helpers, "screen"), "loading");
+      expect(await types()).toEqual({ status: "slow" });
+      // An ordinary page of it stops nothing.
+      writeFileSync(join(helpers, "screen"), "page");
+      await looks();
+      expect(await types()).toEqual({ status: "sent" });
+    }
+    expect(readFileSync(join(helpers, "typed"), "utf8")).toBe(
+      checks ? "hellohellohellohello" : "hellohello",
+    );
+    bots.close();
+    quit();
+    // It builds the helper's check, and System Settings stays silent for two seconds.
+  }, 60_000);
 
   it("#3348: an ordinary app opens without loading the private Mac module", async () => {
     const host = await launch({ hidden: false, enabled: false });

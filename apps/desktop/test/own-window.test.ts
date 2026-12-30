@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComputerAction, ComputerResult, ComputerSession } from "@clawtrate/engine";
 import { appComputer, installedComputer, macComputer, type Driver } from "@clawtrate/engine/mac";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -127,6 +127,8 @@ if (args[0] === "serve") {
       fs.renameSync(at("after-return"), at("screen"));
     if (target && fs.existsSync(at("closing")) && name !== "get_desktop_state")
       fs.renameSync(at("closing"), at("closed"));
+    if (name === "type_text" && fs.existsSync(at("prompting")))
+      fs.renameSync(at("prompting"), at("prompt"));
     result = {
       content: name === "get_desktop_state" ? [{ type: "image", mimeType: "image/png", data: "cG5n" }] : [],
       structuredContent: name === "get_desktop_state"
@@ -165,7 +167,7 @@ if (args[0] === "serve") {
     beforeEach(() => {
       writeFileSync(join(folder, "inputs"), "");
       rmSync(join(folder, "after-return"), { force: true });
-      for (const name of ["behind", "closing", "closed"])
+      for (const name of ["behind", "closing", "closed", "prompting", "prompt"])
         rmSync(join(folder, name), { force: true });
     });
 
@@ -195,6 +197,152 @@ if (args[0] === "serve") {
         writeFileSync(join(folder, "inputs"), "");
         await picture();
       }
+    });
+
+    describe("#3348: a prompt for the person", () => {
+      const long = "A text that is longer than one piece of the driver's.";
+      const every: ComputerAction[] = [
+        ...presses(IN_EDITOR),
+        drag,
+        { action: "move", ...IN_EDITOR },
+        enter,
+        { action: "key", key: "tab", modifiers: ["cmd"] },
+        text("one"),
+        text(long),
+      ];
+      const prompt = (says: string, file = "prompt") => writeFileSync(join(folder, file), says);
+      // Each of these ends the driver, as a prompt always did in the installed app.
+      afterEach(() => writeFileSync(join(folder, "started"), "driver\n"));
+
+      it("#3348: every input of a bot stops while a prompt waits, whether or not it was in the picture", async () => {
+        show(USUAL);
+        for (const before of [true, false])
+          for (const action of every) {
+            if (before) prompt("dialog");
+            // The bot may look at it.
+            await picture();
+            prompt("dialog");
+            const result = await does(action);
+            if (route === "a device") expect(result, action.action).toEqual(sent);
+            else expect(result, action.action).toEqual({ status: "dialog" });
+            rmSync(join(folder, "prompt"));
+          }
+        if (route !== "a device") expect(inputs()).toEqual([]);
+        // It is gone. The bot looks and goes on.
+        await picture();
+        for (const action of every) expect(await does(action), action.action).toEqual(sent);
+      }, 60_000);
+
+      it("#3348: a prompt that comes up during a text stops the rest of it", async () => {
+        show(USUAL);
+        await picture();
+        prompt("dialog", "prompting");
+        expect(await does(text(long))).toEqual(
+          route === "a device" ? sent : { status: "dialog", typed: { count: 16 } },
+        );
+        if (route !== "a device") expect(inputs()).toHaveLength(1);
+        rmSync(join(folder, "prompt"));
+        await picture();
+        expect(await does(text(long))).toEqual(sent);
+      });
+
+      it.skipIf(route === "a device")(
+        "#3348: without a clear answer about a prompt nothing goes in",
+        async () => {
+          show(USUAL);
+          for (const says of ["unknown", "recordin", " ", "silent"]) {
+            for (const action of says === "silent" ? [enter] : every) {
+              await picture();
+              prompt(says);
+              expect(await does(action), says).toEqual({ status: "failed" });
+              rmSync(join(folder, "prompt"));
+            }
+          }
+          expect(inputs()).toEqual([]);
+          await picture();
+        },
+        60_000,
+      );
+
+      // Only the app's own helper says this, and the engine asks it again.
+      describe.skipIf(route !== "the app")("System Settings is too slow to answer", () => {
+        const click = { action: "click", ...IN_EDITOR } as const;
+        const left = () => readFileSync(join(folder, "prompt"), "utf8");
+
+        it("#3348: an input goes in once System Settings answers after all", async () => {
+          show(USUAL);
+          for (const says of ["settings clear", "settings nobody settings clear", "nobody clear"])
+            for (const action of [click, enter, text("one")]) {
+              await picture();
+              prompt(says);
+              expect(await does(action), says).toEqual(sent);
+              expect(left()).toBe("clear");
+              rmSync(join(folder, "prompt"));
+            }
+          expect(inputs()).toHaveLength(9);
+        }, 60_000);
+
+        it("#3348: nothing goes in while System Settings stays silent, and the bot hears that it was slow", async () => {
+          show(USUAL);
+          for (const [says, status] of [
+            ["settings", "slow"],
+            ["nobody", "failed"],
+          ] as const)
+            for (const action of [click, enter]) {
+              await picture();
+              prompt(says);
+              const asked = performance.now();
+              expect(await does(action), says).toEqual({ status });
+              expect(performance.now() - asked).toBeGreaterThan(1900);
+              rmSync(join(folder, "prompt"));
+            }
+          expect(inputs()).toEqual([]);
+          // The bot looks, and the next one goes in.
+          await picture();
+          expect(await does(click)).toEqual(sent);
+        }, 60_000);
+
+        it("#3348: a prompt that comes up while System Settings is silent stops the input at once", async () => {
+          show(USUAL);
+          for (const action of [click, enter]) {
+            await picture();
+            // It is gone again right after, but it was seen.
+            prompt("settings settings dialog clear");
+            expect(await does(action)).toEqual({ status: "dialog" });
+            expect(left()).toBe("clear");
+            rmSync(join(folder, "prompt"));
+          }
+          expect(inputs()).toEqual([]);
+          await picture();
+        });
+
+        it("#3348: a text says how far it got when System Settings goes silent during it", async () => {
+          show(USUAL);
+          await picture();
+          prompt("settings", "prompting");
+          expect(await does(text(long))).toEqual({ status: "slow", typed: { count: 16 } });
+          expect(inputs()).toHaveLength(1);
+          rmSync(join(folder, "prompt"));
+          await picture();
+        });
+
+        it("#3348: a stop doesn't wait for System Settings", async () => {
+          show(USUAL);
+          await picture();
+          prompt("settings settings settings");
+          const stop = new AbortController();
+          const pressed = host.perform(click, stop.signal);
+          // It has asked twice.
+          await vi.waitFor(() => expect(left()).toBe("settings"), 5000);
+          stop.abort();
+          const stopped = performance.now();
+          expect(await pressed).toEqual({ status: "failed" });
+          expect(performance.now() - stopped).toBeLessThan(1000);
+          expect(inputs()).toEqual([]);
+          rmSync(join(folder, "prompt"));
+          await picture();
+        });
+      });
     });
 
     it("#4192: a click, a double click, a right click and a scroll are refused, and the next one works", async () => {

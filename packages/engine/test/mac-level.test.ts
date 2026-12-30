@@ -419,6 +419,33 @@ describe("#4657: the engine's rules for View only", () => {
     expect(stand.landed).toHaveLength(1);
   });
 
+  it("#3348: the bot hears that System Settings was slow, not that access is missing, and goes on", async () => {
+    const stand = standInMac("iVBORw0KGgoB");
+    stand.mac.focus = "TextEdit";
+    const e = await engineOn(stand.host);
+    await e.set(true);
+    const { use } = await e.working();
+    expect(await use(LOOK)).toMatchObject({ error: false });
+    const perform = vi.spyOn(stand.host, "perform");
+    const again = "Wait a moment, take a fresh screenshot and try again.";
+    perform.mockResolvedValueOnce({ status: "slow" });
+    expect(await use(CLICK)).toEqual({
+      said: `System Settings didn't answer in time, so nothing was sent. ${again}`,
+      error: true,
+    });
+    perform.mockResolvedValueOnce({ status: "slow", typed: { count: 16 } });
+    const typing = await use({ action: "type", text: LONG });
+    expect(typing.error).toBe(true);
+    expect(typing.said).toMatch(/^Typed the first 16 of /);
+    expect(typing.said).toContain(
+      `System Settings didn't answer in time, so the rest wasn't sent. ${again}`,
+    );
+    expect(typing.said).not.toMatch(/nothing was sent|Accessibility/);
+    // The turn keeps the Mac.
+    expect(await use(LOOK)).toMatchObject({ error: false });
+    expect(await use(CLICK)).toMatchObject({ error: false });
+  });
+
   it("#4657: to View and control clears the standing yes and every Allow for this task, so the next use asks once", async () => {
     const e = await engineOn(mac());
     const one = await e.working();
