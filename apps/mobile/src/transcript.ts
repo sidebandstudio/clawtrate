@@ -783,6 +783,7 @@ export type Ends = {
   /** The bots' Mac as this device names it in the engine's words about it (`macAsk`). */
   mac?: string | undefined;
   modelChanges?: readonly ModelChange[];
+  serviceCards?: boolean;
 };
 
 /**
@@ -1084,7 +1085,7 @@ export function chatRows(
   if (running) own.push({ kind: "running", id: "running", ...running });
   if (liveAt === null) rows.push(...own);
   else rows.splice(liveAt, 0, ...own);
-  if (openServiceWaits(task).length > 0)
+  if (!ends.serviceCards && openServiceWaits(task).length > 0)
     rows.push({ kind: "event", id: "service-waits", text: CONVERSATION_WORDS.serviceWaits });
   return rows;
 }

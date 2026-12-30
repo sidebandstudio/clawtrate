@@ -3,20 +3,15 @@
 // would be posted, where, and Post and Don't post. Post names the reply it showed (its digest), so
 // the engine posts that one or none. Only the person whose link it is is ever told of one.
 
-import { waitsForAnswer, type ServiceWaitCard, type ServiceWaitDecision } from "@clawtrate/core";
+import type { ServiceWaitCard, ServiceWaitDecision } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { useCardEnv } from "./context.tsx";
 import { FileIcon } from "./parts.tsx";
 import {
-  lateLine,
-  outcomeWords,
   pressWords,
+  serviceCard,
   readFirstLine,
   SERVICE_CARD_WORDS as WORDS,
-  startOf,
-  staysLine,
-  waitTitle,
-  whoSees,
   writtenLine,
 } from "./service-card-words.ts";
 import type { ServiceWaits, ShownWait } from "./service-waits.ts";
@@ -100,10 +95,7 @@ export function ServiceCardView({
   /** The digest of the long reply that was opened whole: another one starts folded. */
   const [opened, setOpened] = useState<string | null>(null);
   const { gone, reply, stands } = wait;
-  const open = !gone && waitsForAnswer(stands);
-  const again = !gone && stands === "failed" && reply?.again === true;
-  // What it shows isn't all that would be posted: nobody can say yes to that here.
-  const hidden = open && reply?.hidden === true;
+  const { open, again, hidden, title, line, shown, cut, stays } = serviceCard(wait, opened);
 
   // A press, here or on another device, takes the buttons away: focus that was in the card goes to
   // what became of it, or to Try again.
@@ -186,10 +178,10 @@ export function ServiceCardView({
 
   if (open && stands === "start")
     return card(
-      waitTitle(wait),
+      title,
       "pending",
       <>
-        <p className="request-summary mail-line">{lateLine(wait)}</p>
+        <p className="request-summary mail-line">{line}</p>
         <div className="request-actions">
           {button(WORDS.answer, "answer", true)}
           {button(WORDS.dontAnswer, "dismiss")}
@@ -198,9 +190,8 @@ export function ServiceCardView({
       </>,
     );
 
-  const words = outcomeWords(wait, wait);
   // Nothing more to say or press: one line, under the answer that stands there.
-  if (!open && words.line === null)
+  if (!open && line === null)
     return (
       <p
         className="request-always"
@@ -214,31 +205,26 @@ export function ServiceCardView({
         }}
         {...track}
       >
-        {words.title}
+        {title}
       </p>
     );
 
-  // The words are whole before anyone says yes to them. Going out, they stay where they were, and
-  // sent again they are the ones that had their yes.
-  const shows = reply !== undefined && (open || again || (stands === "posting" && !gone));
-  const cut = shows && opened !== reply.digest ? startOf(reply.text) : null;
-  const stays = shows ? staysLine(reply.files) : null;
   return card(
-    open ? waitTitle(wait) : words.title,
+    title,
     open ? "pending" : gone ? "ended" : stands,
     <>
       <p className="request-summary mail-line" role={open ? undefined : "status"}>
-        {open ? whoSees(wait) : words.line}
+        {line}
       </p>
-      {shows && (
+      {shown && (
         <ReplyPosted
-          reply={reply}
+          reply={shown}
           cut={cut}
           open={open && !hidden}
-          onAll={() => setOpened(reply.digest)}
+          onAll={() => setOpened(shown.digest)}
         />
       )}
-      {shows && wait.read && (
+      {shown && wait.read && (
         <p className="request-foot">{writtenLine({ place: wait.place, read: wait.read })}</p>
       )}
       {stays !== null && <p className="request-foot">{stays}</p>}

@@ -6,13 +6,14 @@
 // and the new-bot sheets open over the stack. The shell stays up through every reconnect once it
 // has something to show.
 
-import type {
-  AppSummary,
-  Bot,
-  ClawtrateState,
-  ConnectionError,
-  Task,
-  ThreadLink,
+import {
+  serviceWaitId,
+  type AppSummary,
+  type Bot,
+  type ClawtrateState,
+  type ConnectionError,
+  type Task,
+  type ThreadLink,
 } from "@clawtrate/core";
 import * as Haptics from "expo-haptics";
 import { DEVICE_SESSION_ENDED } from "@clawtrate/engine-client";
@@ -308,6 +309,7 @@ function workRoute(state: ClawtrateState, row: WorkRow, from: WorkList): Route {
   return row.task
     ? {
         ...conversationRoute(state, row.chat ?? row.task, from),
+        ...(row.card?.startsWith(serviceWaitId("")) && { service: row.card }),
         ...(row.chat ? { question: null } : "question" in row ? { question: row.question } : {}),
       }
     : { name: "new", botId: row.bot.id, key: null, from };
@@ -1219,7 +1221,8 @@ function Screens({
           onBack={goBack}
           backMenu={backMenu}
           places={workFirst ? places : undefined}
-          resume={route.from === "home" && !("question" in route)}
+          resume={route.from === "home" && !("question" in route) && !("service" in route)}
+          service={"service" in route ? route.service : undefined}
           question={"question" in route ? route.question : undefined}
           onRead={onRead}
           covered={!focused}
