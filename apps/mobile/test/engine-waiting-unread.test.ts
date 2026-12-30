@@ -12,6 +12,7 @@ import {
   until,
   type Peer,
 } from "../../../packages/engine-client/test/engine.ts";
+import { answerApproval, NOT_ANSWERED } from "../src/approval-answers.ts";
 import { countedHolds } from "../src/holds.ts";
 import { useWaitingTasks } from "../src/waiting-tasks.ts";
 import { mount } from "./fixtures/render.ts";
@@ -121,4 +122,38 @@ describe("#8255: a reply in a chat whose preview is held too", () => {
     });
     expect((await reply()).unread).toBe(true);
   });
+});
+
+it("#8282: a reply is left unread while an old approval's notification is answered there", async () => {
+  const { me, key, reply } = await working();
+  await leave(me, key);
+  const { apply } = countedHolds((command) => me.apply(command));
+  const opened = Promise.withResolvers<void>();
+  const looked = Promise.withResolvers<void>();
+  const said = answerApproval(
+    {
+      client: me.client,
+      // The task's record is still on its way until the reply is in.
+      work: { record: () => undefined },
+      send: async (command) => {
+        await apply(command);
+        if (command.type === "openSession") opened.resolve();
+        else looked.resolve();
+      },
+    },
+    {
+      engineId: me.client.state.connection.gatewayId!,
+      botId: "",
+      taskId: key,
+      turnId: "old",
+      requestId: "old",
+      decision: "deny",
+    },
+    50,
+  );
+  await opened.promise;
+  const row = await reply();
+  await looked.promise;
+  expect(await said).toBe(NOT_ANSWERED.unreachable);
+  expect(row.unread).toBe(true);
 });
