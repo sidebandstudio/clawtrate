@@ -141,3 +141,14 @@ it("#5792: a long report opens a blank form without putting even part of the tex
     expect(reportLink(text)).toEqual({ url: form, paste: true });
   }
 });
+
+it("#5792: half an emoji and quotes stay in the report, and its link stays valid and short", () => {
+  for (const half of ["\ud83d", "\udc00"]) {
+    const { url, paste } = reportLink(`a${half}b \u{1F600}`);
+    expect(paste).toBe(false);
+    expect(new URL(url).searchParams.get("what")).toBe("a\ufffdb \u{1F600}");
+  }
+  const { url, paste } = reportLink("'".repeat(800));
+  expect(paste).toBe(true);
+  expect(new URL(url).href.length).toBeLessThanOrEqual(2000);
+});

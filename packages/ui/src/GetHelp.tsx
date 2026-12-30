@@ -208,6 +208,8 @@ export function HelpSheet({
   const help = state.help ?? null;
   // A fresh check must not change what the person is reading or editing.
   const [page, setPage] = useState<{ kind: "prompt" | "report"; text: string } | null>(null);
+  // Back keeps what the person wrote until Get help closes.
+  const edited = useRef<string | null>(null);
   const promptButton = useRef<HTMLButtonElement>(null);
   const reportButton = useRef<HTMLButtonElement>(null);
   const back = useRef<"prompt" | "report" | null>(null);
@@ -330,7 +332,8 @@ export function HelpSheet({
       <TextSheet
         kind={page.kind}
         initial={page.text}
-        onBack={() => {
+        onBack={(text) => {
+          if (text !== page.text) edited.current = text;
           back.current = page.kind;
           setPage(null);
         }}
@@ -484,11 +487,13 @@ export function HelpSheet({
               if (!busy)
                 setPage({
                   kind: "report",
-                  text: helpReport(
-                    help,
-                    { ...info, ...(onEngine && { engine: true }) },
-                    state.connection.serverVersion,
-                  ),
+                  text:
+                    edited.current ??
+                    helpReport(
+                      help,
+                      { ...info, ...(onEngine && { engine: true }) },
+                      state.connection.serverVersion,
+                    ),
                 });
             }}
           >
@@ -521,7 +526,7 @@ function TextSheet({
 }: {
   kind: "prompt" | "report";
   initial: string;
-  onBack: () => void;
+  onBack: (text: string) => void;
   onClose: () => void;
 }) {
   const [said, setSaid] = useState("");
@@ -644,7 +649,12 @@ function TextSheet({
             {REPORT_WORDS.github}
           </button>
         )}
-        <button type="button" className="button" data-testid={`help-${kind}-back`} onClick={onBack}>
+        <button
+          type="button"
+          className="button"
+          data-testid={`help-${kind}-back`}
+          onClick={() => onBack(text)}
+        >
           Back
         </button>
       </footer>

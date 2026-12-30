@@ -46,12 +46,13 @@ const FAILURES = {
   "home-changed": "The subscription folder changed.",
   "auth-required": "The model needs a sign-in.",
   "choice-needed": "No model was chosen.",
-  "machine-away": "The computer disconnected.",
+  "machine-away": "The computer wasn't connected.",
   other: "The cause is unknown.",
   "needs-plan": "The agent needs a paid plan.",
   "older-engine": "This engine is too old to run the checks.",
   "not-connected": "Clawtrate isn't connected to the engine.",
-  "no-answer": "The engine didn't answer.",
+  // Also said when the engine refused to check.
+  "no-answer": "The checks didn't finish.",
   "two-computers": "Two computers connected as the same one.",
   gone: "The subscription is missing.",
   folder: "The folder is missing.",
@@ -135,14 +136,17 @@ const FORM = `${SOURCE_URL}/issues/new?template=bug.yml`;
 // GitHub's bug.yml takes text fields by id. Derive every field from the edit so deleting a
 // line also removes it from the link. Budget for escaping and the browser's handoff to GitHub.
 export function reportLink(text: string) {
+  // Half an emoji, as an editor can leave one, has no place in a link. A browser escapes the ' too.
+  const inLink = (part: string) =>
+    encodeURIComponent(part.replace(/[\uD800-\uDFFF]/gu, "\uFFFD")).replaceAll("'", "%27");
   if (text.length > MAX_LINK) return { url: FORM, paste: true };
   const app = /^Clawtrate: (.+)$/m.exec(text)?.[1];
   const agent = /^Agent: (.+)$/m.exec(text)?.[1];
   const url =
     FORM +
     "&what=" +
-    encodeURIComponent(text) +
-    (app ? "&version=" + encodeURIComponent(app) : "") +
-    (agent ? "&agent=" + encodeURIComponent(agent) : "");
+    inLink(text) +
+    (app ? "&version=" + inLink(app) : "") +
+    (agent ? "&agent=" + inLink(agent) : "");
   return url.length > MAX_LINK ? { url: FORM, paste: true } : { url, paste: false };
 }

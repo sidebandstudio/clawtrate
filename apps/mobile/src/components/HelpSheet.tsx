@@ -108,6 +108,8 @@ export function HelpSheet({
   const busy = !help || help.status !== "ready";
   const bot = state.bots.find((each) => each.id === subject.botId);
   const [report, setReport] = useState<string | null>(null);
+  // Back keeps what the person wrote until Get help closes.
+  const edited = useRef<string | null>(null);
   const [choosing, setChoosing] = useState(false);
   const field = useNativeState("");
   const [typed, setTyped] = useState("");
@@ -295,7 +297,13 @@ export function HelpSheet({
   };
   const content =
     report !== null ? (
-      <ReportPage initial={report} back={() => setReport(null)} />
+      <ReportPage
+        initial={report}
+        back={(text) => {
+          if (text !== report) edited.current = text;
+          setReport(null);
+        }}
+      />
     ) : (
       <>
         <SheetHeader
@@ -412,15 +420,16 @@ export function HelpSheet({
                   R.title,
                   () => {
                     setReport(
-                      helpReport(
-                        help,
-                        {
-                          version: APP_VERSION,
-                          engine: true,
-                          system: { name: "iOS", version: String(Platform.Version) },
-                        },
-                        state.connection.serverVersion,
-                      ),
+                      edited.current ??
+                        helpReport(
+                          help,
+                          {
+                            version: APP_VERSION,
+                            engine: true,
+                            system: { name: "iOS", version: String(Platform.Version) },
+                          },
+                          state.connection.serverVersion,
+                        ),
                     );
                   },
                   busy || asking,
@@ -463,7 +472,7 @@ export function HelpSheet({
   );
 }
 
-function ReportPage({ initial, back }: { initial: string; back: () => void }) {
+function ReportPage({ initial, back }: { initial: string; back: (text: string) => void }) {
   const { c, scheme } = useTheme();
   const field = useNativeState(initial);
   const [text, setText] = useState(initial);
@@ -492,7 +501,7 @@ function ReportPage({ initial, back }: { initial: string; back: () => void }) {
         id="help-report"
         bodyID="help-report-body"
         title={R.title}
-        cancel={{ testID: "help-report-back", label: R.back, onPress: back }}
+        cancel={{ testID: "help-report-back", label: R.back, onPress: () => back(text) }}
         action={{ testID: "help-report-copy", label: R.copy, onPress: () => void copy() }}
       />
       <Host testID="help-report-body" style={{ flex: 1 }} colorScheme={scheme}>

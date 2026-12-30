@@ -903,6 +903,9 @@ it("#5792: on iPhone only a press copies, shares or opens the edited report, eve
   );
   const edit = "My edit & nothing else";
   await act(async () => field.props.onTextChange(edit));
+  await press("help-report-back");
+  await press("help-report");
+  expect(byId("help-report-text").props.text.value).toBe(edit);
   await act(async () =>
     store.update((state) => ({ ...state, help: ready([engineCheck("answered")]) })),
   );

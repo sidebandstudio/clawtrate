@@ -11,10 +11,12 @@ import type { GetAccountRateLimitsResponse } from "./protocol/v2/GetAccountRateL
 import type { GetAccountResponse } from "./protocol/v2/GetAccountResponse.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import { readCodexModels } from "./models.ts";
-import { handshake, Rpc, RpcError, SYSTEM_CLOCK } from "./rpc.ts";
+import { handshake, versionOf, Rpc, RpcError, SYSTEM_CLOCK } from "./rpc.ts";
 import type { CodexProcess } from "./transport.ts";
 
 export interface CodexAccount {
+  /** As Codex names it in its answer to `initialize`; absent where that has none. */
+  readonly version: string | undefined;
   readonly signedIn: boolean;
   readonly account: Account | null;
   /** Null when Codex has none to give, as with an API key or no sign-in, or wasn't asked. */
@@ -47,7 +49,7 @@ export async function readCodexAccount(
 ): Promise<CodexAccount> {
   const rpc = new Rpc(transport, { notification() {}, request() {}, exit() {} }, clock);
   try {
-    await handshake(rpc, version);
+    const { userAgent } = (await handshake(rpc, version)) ?? {};
     const { account, requiresOpenaiAuth } = documented(
       await rpc.request<GetAccountResponse>("account/read", {}),
     );
@@ -73,7 +75,7 @@ export async function readCodexAccount(
           clock.sleep(MODELS_READ_MS).then(() => null),
         ])
       : null;
-    return { signedIn, account, limits, models };
+    return { version: versionOf(userAgent), signedIn, account, limits, models };
   } finally {
     rpc.detach();
   }
