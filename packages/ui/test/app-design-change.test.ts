@@ -2,6 +2,7 @@
 import {
   initialState,
   type AppFrame,
+  type AppRecord,
   type AppSession,
   type AppSummary,
   type BridgeCommand,
@@ -12,9 +13,10 @@ import {
 import { createElement, useEffect, useRef, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppSurface } from "../src/apps/AppSurface.tsx";
+import { openAlready } from "../src/apps/open-apps.ts";
 import { AppsView } from "../src/apps/AppsView.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { act, create } from "./rail-harness.ts";
+import { act, create, setUpRailWorld } from "./rail-harness.ts";
 
 vi.mock("../src/work/InteractivePage.tsx", () => ({
   PageSurface({
@@ -53,15 +55,17 @@ vi.mock("../src/bots/Dialog.tsx", () => ({
   Confirm: (props: object) => createElement("section", props),
 }));
 
+setUpRailWorld();
 let serial = 0;
 let tree: ReturnType<typeof create> | null = null;
 afterEach(async () => {
   if (tree) await act(async () => tree!.unmount());
   tree = null;
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-async function open() {
+async function open(write?: Promise<void>) {
   const id = `garden-${++serial}`;
   let state = {
     connection: {
@@ -72,6 +76,7 @@ async function open() {
     },
     apps: [{ id, changed: 0 }],
   };
+  const saved: AppRecord[] = [];
   const listeners = new Set<(next: typeof state) => void>();
   let read = async () => {};
   const bridge = {
@@ -86,6 +91,27 @@ async function open() {
         return { source: `v${command.n}`, collections: [] };
       }
       if (command.type === "readApp") return {};
+      if (command.type === "writeApp") {
+        await write;
+        const person = { kind: "person", you: true } as const;
+        for (const op of command.ops) {
+          if (op.op !== "add") throw new Error("Expected an addition");
+          const at = saved.length + 1;
+          saved.push({
+            id: op.id,
+            collection: op.collection,
+            values: op.values,
+            revision: 1,
+            createdAt: at,
+            updatedAt: at,
+            createdBy: person,
+            updatedBy: person,
+          });
+        }
+        return { outcome: "taken" };
+      }
+      if (command.type === "readAppChanges")
+        return { records: saved.slice(command.after), removed: [], changed: saved.length };
       return { records: [], removed: [], next: null, changed: 0 };
     },
   } as unknown as ClawtrateBridge;
@@ -106,6 +132,7 @@ async function open() {
   const confirm = () => tree!.root.findAll(({ type }) => type === "section")[0];
   return {
     show,
+    id,
     connect: (status: string, gatewayId: string | null, pairingId?: string) =>
       act(async () => {
         state = { ...state, connection: { status, gatewayId, pairingId, target: 1 } };
@@ -202,6 +229,39 @@ it("#7032: a page error leaves the Refresh offer visible", async () => {
   await act(async () => (onRefresh as (offer: () => void) => void)(() => {}));
   expect(tree!.root.findAllByProps({ children: why })).toHaveLength(1);
   expect(app.button("Refresh")).toBeDefined();
+});
+
+it("#7594: a connected app shows entries waiting for confirmation until the computer accepts them", async () => {
+  let accept = () => {};
+  const reply = new Promise<void>((done) => {
+    accept = done;
+  });
+  const app = await open(reply);
+  const session = openAlready("home", app.id, 1, "first")!.session;
+  const page = session.open(() => {});
+  const add = (n: number) =>
+    act(() => {
+      page.receive({
+        appWrite: { n, ops: [{ op: "add", collection: "plants", values: { count: n } }] },
+      });
+    });
+  const line = () => tree!.root.findAllByProps({ role: "status" })[0]?.props.children;
+  vi.useFakeTimers();
+  await add(1);
+  expect(session.state).toMatchObject({ connected: true, pending: 1, unsaved: 0 });
+  expect(line()).toBeUndefined();
+  await act(async () => {
+    await vi.runOnlyPendingTimersAsync();
+  });
+  expect(line()).toBe("1 entry waiting for confirmation");
+  await add(2);
+  expect(line()).toBe("2 entries waiting for confirmation");
+  expect(app.button("Discard")).toBeUndefined();
+  expect(app.button("Try again")).toBeUndefined();
+  await act(async () => accept());
+  expect(session.state.pending).toBe(0);
+  expect(line()).toBeUndefined();
+  page.close();
 });
 
 // The words live only in the frame above. A new frame with the same source starts empty.

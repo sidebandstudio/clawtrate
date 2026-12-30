@@ -142,7 +142,7 @@ import {
 } from "./navigation.ts";
 import { chatPane, panes, setupWindowInsets } from "./presentation/panes.ts";
 import { connectingMachine, phoneMachine } from "./presentation/gateway-state.ts";
-import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
+import { SEARCH_SCREEN_WORDS, type SearchPlace } from "./presentation/search.ts";
 import type { ReadingPlace } from "./presentation/reading-place.ts";
 import type { MenuActions } from "./presentation/chat-menu.ts";
 import {
@@ -591,7 +591,10 @@ function Screens({
     setMismatch(null);
     setCodeSource(null);
   }, []);
-  const selectTask = (target: SearchTarget | { botId: string; key?: string }, from?: WorkList) => {
+  const selectTask = (
+    target: Exclude<SearchTarget, SearchPlace> | { botId: string; key?: string },
+    from?: WorkList,
+  ) => {
     const latest = client.store.get();
     setPaneSearching(false);
     if ("kind" in target && target.kind === "app") return openApp(target.id);
@@ -687,10 +690,17 @@ function Screens({
     setSettingsOpen(false);
     setPaneSearching(false);
     // Each tap draws its chat afresh, even when that task was open already.
-    if (tappedTo.name === "task")
+    if (tappedTo.name === "task") {
       setKeptBot((before) => keptAfterOpening(client.store.get(), before, tappedTo.botId));
+      const say = tap && "say" in tap ? tap.say : undefined;
+      if (say) {
+        // Any app can open this link. Only put the words in the field for review.
+        const { key } = drafts.place(state.connection, tappedTo.key);
+        void drafts.appendMessage(key, say);
+      }
+    }
     if (nav.isReady()) jump(nav, tappedTo, split, client.store.get());
-  }, [tappedTo, shortcut, nav, client, split]);
+  }, [tappedTo, tap, shortcut, drafts, state.connection, nav, client, split]);
   const threadLinks = useMemo(
     () => ({
       ...homeThreadList(state, keptBot),
@@ -952,6 +962,39 @@ function Screens({
 
   const keepsApps = connection.apps === true;
   const here = { target: connection.target, gatewayId: connection.gatewayId };
+  const openResult = (target: SearchTarget) => {
+    // Search beside an open file or routine: the next one takes its place, so Back is still Search.
+    const found =
+      (shown.name === "profile" && shown.searchFile) ||
+      (shown.name === "routines" && shown.fromSearch);
+    const show = (route: ProfileRoute | RoutinesRoute) =>
+      found ? nav.dispatch(StackActions.replace(route.name, route)) : push(route);
+    if (target.kind === "file")
+      return show({
+        name: "profile",
+        botId: target.botId,
+        page: "files",
+        searchFile: target.path,
+        ...here,
+      });
+    if (target.kind === "routine")
+      return show({
+        name: "routines",
+        botId: target.botId,
+        id: target.id,
+        fromSearch: true,
+        ...here,
+      });
+    if (duo || target.kind === "app") return selectTask(target);
+    if (target.kind === "bot") {
+      setKeptBot(keptAfterOpening(state, keptBot, target.botId));
+      return push(mainRoute(state, target.botId, "search"));
+    }
+    push({
+      ...conversationRoute(state, target, "search"),
+      at: target.kind === "message" ? target : null,
+    });
+  };
   const allApps: AppsRoute = { name: "apps", id: null, ...here };
   const openApp = (id: string) => open({ ...allApps, id });
   /** Over the chat, or back to the app when the chat is over it. */
@@ -1572,7 +1615,7 @@ function Screens({
           now={now}
           covered={false}
           onCancel={() => setPaneSearching(false)}
-          onOpen={(target: SearchTarget) => selectTask(target)}
+          onOpen={openResult}
         />
       )}
     </VerticalBarScope>
@@ -1771,17 +1814,7 @@ function Screens({
                       besideChat={split}
                       covered={!focused}
                       onCancel={() => navigation.goBack()}
-                      onOpen={(target: SearchTarget) => {
-                        if (duo || target.kind === "app") return selectTask(target);
-                        if (target.kind === "bot") {
-                          setKeptBot(keptAfterOpening(state, keptBot, target.botId));
-                          return push(mainRoute(state, target.botId, "search"));
-                        }
-                        push({
-                          ...conversationRoute(state, target, "search"),
-                          at: target.kind === "message" ? target : null,
-                        });
-                      }}
+                      onOpen={openResult}
                     />
                   ),
                   navigation,
@@ -1940,6 +1973,7 @@ function Screens({
                         bot={profileBot}
                         state={state}
                         opened={profile}
+                        searchFile={profile.searchFile}
                         transcript={undefined}
                         left={chatLeft}
                         ownScreen
@@ -2019,11 +2053,16 @@ function Screens({
                         <Routines
                           pane={sections && place.botId === null ? "detail" : undefined}
                           state={state}
-                          bot={routineBot}
+                          // Search uses the all-bots list, even when a bot's own list would read more.
+                          bot={place.fromSearch ? null : routineBot}
                           id={place.id}
                           now={now}
                           onBack={() => navigation.goBack()}
-                          {...(place.profile ? { listBackLabel: "Back to profile" } : {})}
+                          {...(place.fromSearch
+                            ? { listBackLabel: SEARCH_SCREEN_WORDS.back }
+                            : place.profile && place.id === null
+                              ? { listBackLabel: "Back to profile" }
+                              : {})}
                           covered={!focused}
                           {...(inRoutines && place.botId === null
                             ? { barActions: [barListToggle({ hidden, toggle: toggleList })] }

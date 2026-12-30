@@ -33,6 +33,7 @@ import {
 } from "../src/work/ArtifactReader.tsx";
 import { ARTIFACT_WORDS, bodyOf, languageOf, metaLine, typeWords } from "../src/work/artifact.ts";
 import { linesOf, MAX_HIGHLIGHT_CHARS } from "../src/work/code-lines.ts";
+import { CodeBlock } from "../src/work/CodeBlock.tsx";
 import { colourLines, highlightLines, type Node } from "../src/work/highlight.ts";
 import { WorkLinksContext, type WorkLinks } from "../src/work/links.tsx";
 import { shownLevels, type Level } from "../src/work/FilesTab.tsx";
@@ -221,6 +222,26 @@ describe("F-307: the pane's words for each state", () => {
     const wide = view({ status: "loading" }, note, { wide: true });
     expect(wide).toContain('aria-label="Show beside the conversation"');
     expect(wide).toContain('title="Show beside the conversation (Esc)"');
+  });
+
+  it.each<[string, string, boolean]>([
+    ["an empty file", "", false],
+    ["a byte order mark alone", "\uFEFF", false],
+    ["one character", "a", true],
+  ])("#7138: a file a bot sent has Save, and Copy only with text: %s", (_, text, copy) => {
+    const shown = view(contentPhase(note, "text/plain", bytes(text)));
+    expect(shown).toContain('aria-label="Save reviews.txt"');
+    expect(shown.includes('aria-label="Copy the text of reviews.txt"')).toBe(copy);
+  });
+
+  it("#7138: a code file in the chat has Copy only with text", () => {
+    const card = (text: string) =>
+      renderToStaticMarkup(
+        createElement(CodeBlock, { text, language: null, name: "a.py" }, "Open"),
+      );
+    expect(card("")).toContain("Open");
+    expect(card("")).not.toContain("Copy");
+    expect(card("a")).toContain('aria-label="Copy the text of a.py"');
   });
 
   it("F-307: text shows in the code view with line numbers, Copy and Save; Markdown shows rendered with Source beside it", () => {

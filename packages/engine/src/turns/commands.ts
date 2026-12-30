@@ -1052,6 +1052,10 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
   };
 }
 
+/** The handoffs a person's Stop of a turn reaches: its `message_bot` calls no Stop reached before. */
+export const stopReaches = (state: StateView, turnId: string): Handoff[] =>
+  state.handoffsOf(turnId).filter(({ tool, stop }) => tool === "message_bot" && stop === null);
+
 /**
  * What a person's Stop of a running turn does to the runs its `message_bot` calls started: each
  * one's first turn, exactly as bound when its task was made, and nothing else. Queued, it is
@@ -1062,8 +1066,7 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
 function stopHandoffs(state: StateView, source: Turn): Decided {
   const events: NewEvent[] = [];
   const effects: NewEffect[] = [];
-  for (const handoff of state.handoffsOf(source.id)) {
-    if (handoff.tool !== "message_bot" || handoff.stop !== null) continue;
+  for (const handoff of stopReaches(state, source.id)) {
     const turn = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
     let stop: HandoffStop;
     if (turn === undefined || turn.taskId !== handoff.taskId) stop = "uncertain";

@@ -16,7 +16,7 @@ import { isDeviceName as engineTakes } from "../../engine/src/wire/frames.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { MachinePage, machinesOf } from "../src/setup/MachinesSection.tsx";
 import { fullDate } from "../src/format.ts";
-import { outcomeNote, pairedDetails } from "../src/setup/PairedDevices.tsx";
+import { outcomeNote, pairedDetails } from "../src/setup/paired-devices.ts";
 
 vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<typeof React>();

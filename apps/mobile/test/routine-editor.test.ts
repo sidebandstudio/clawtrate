@@ -1,4 +1,5 @@
 import {
+  createStore,
   initialRoutinesState,
   initialState,
   parseRoutine,
@@ -11,8 +12,9 @@ import { selectionAsync } from "expo-haptics";
 import { createElement } from "react";
 import { AccessibilityInfo } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, expect, it, vi } from "vitest";
-import { deferred } from "./fixtures/waits.ts";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createDrafts, MAX_DRAFTS, type Drafts } from "../src/drafts.ts";
+import { deferred, memoryStorage } from "./fixtures/waits.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { Routines } from "../src/screens/Routines.tsx";
@@ -21,7 +23,11 @@ import { NATIVE_ACCENT } from "../src/components/ui.tsx";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
 
-const keyboard = vi.hoisted(() => ({ hidden: new Set<() => void>() }));
+const keyboard = vi.hoisted(() => ({
+  hidden: new Set<() => void>(),
+  changed: new Set<() => void>(),
+  frame: undefined as { screenY: number } | undefined,
+}));
 const screen = vi.hoisted(() => ({ fontScale: 1 }));
 /** The system's action sheets shown, each with what it offers and how to choose. */
 const sheets = vi.hoisted(
@@ -52,10 +58,16 @@ vi.mock("react-native", async () => ({
   Keyboard: {
     addListener: (event: string, listener: () => void) => {
       if (event === "keyboardDidHide") keyboard.hidden.add(listener);
-      return { remove: () => keyboard.hidden.delete(listener) };
+      if (event === "keyboardWillChangeFrame") keyboard.changed.add(listener);
+      return {
+        remove: () => {
+          keyboard.hidden.delete(listener);
+          keyboard.changed.delete(listener);
+        },
+      };
     },
     dismiss: vi.fn(),
-    metrics: () => undefined,
+    metrics: () => keyboard.frame,
   },
   Easing: {
     linear: (value: number) => value,
@@ -102,6 +114,7 @@ vi.mock("../src/components/Top.tsx", () => ({
 vi.mock("../src/runtime.ts", () => ({
   useRuntime: () => ({
     send,
+    drafts,
     client: { store: { get: () => latest } },
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
@@ -158,6 +171,21 @@ function fixture(options: { admin?: boolean; routines?: Routine[] } = {}): Clawt
   };
 }
 
+let storage: ReturnType<typeof memoryStorage>;
+let drafts: Drafts;
+beforeEach(() => {
+  storage = memoryStorage();
+  drafts = createDrafts(storage);
+});
+
+async function restart() {
+  await act(async () => view?.unmount());
+  view = undefined;
+  await drafts.saveBeforePairing();
+  drafts = createDrafts(storage);
+  await drafts.ready;
+}
+
 let latest: ClawtrateState;
 let view: ReactTestRenderer | undefined;
 const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>();
@@ -176,7 +204,12 @@ afterEach(async () => {
   onTask.mockReset();
 });
 
-async function render(state: ClawtrateState, id: string | null = null, shape?: WindowShape) {
+async function render(
+  state: ClawtrateState,
+  id: string | null = null,
+  shape?: WindowShape,
+  bot = alder,
+) {
   latest = state;
   const content = createElement(
     VerticalBarHost.Provider,
@@ -186,7 +219,7 @@ async function render(state: ClawtrateState, id: string | null = null, shape?: W
       { value: themeFor("dark") },
       createElement(Routines, {
         state,
-        bot: alder,
+        bot,
         id,
         now: NOW,
         onBack,
@@ -247,6 +280,289 @@ const sheet = () => view!.root.findByType(nativeType("Modal"));
 const stack = () => view!.root.findByType(nativeType("NavigationStack"));
 
 const EMPTY_RUNS = { runs: [], nextOffset: null };
+
+it("#8230: New routine brings back the chosen bot’s draft after restart only on its pairing, until Discard", async () => {
+  const state = fixture();
+  state.connection.pairingId = "first";
+  await render(state);
+  await press("new-routine");
+  await typeText("routine-name", "Evening check");
+  await pick("routine-bot-picker", pip.id);
+  await typeText("routine-instruction", "Check the garden notes.");
+  await pick("routine-when", "weekly");
+  await pick("routine-day", 4);
+  await pickTime(18, 25);
+  await act(async () => stack().props.onPathChange(["zones"]));
+  await pick("routine-tz", "Europe/Paris");
+  await expand("routine-more");
+  await pick("routine-target", "other");
+
+  for (const [bot, connection] of [
+    [alder, state.connection],
+    [pip, { ...state.connection, gatewayId: "other" }],
+    [pip, { ...state.connection, pairingId: "second" }],
+  ] as const) {
+    await restart();
+    await render({ ...state, connection }, null, undefined, bot);
+    await press("new-routine");
+    expect(fieldText("routine-name")).toBe("");
+  }
+
+  await restart();
+  await render(state, null, undefined, pip);
+  await press("new-routine");
+  expect(fieldText("routine-name")).toBe("Evening check");
+  expect(fieldText("routine-instruction")).toBe("Check the garden notes.");
+  expect(byId("routine-when").props.selection).toBe("weekly");
+  expect(byId("routine-day").props.selection).toBe(4);
+  expect(pickerTime()).toBe("18:25");
+  expect(textOf(byId("routine-tz-picker"))).toContain("Europe/Paris");
+  await expand("routine-more");
+  expect(byId("routine-target").props.selection).toBe("other");
+  expect(textOf(byId("routine-editor-draft"))).toContain("draft");
+  await press("routine-editor-cancel");
+  await act(async () => sheets[0]!.choose(0));
+  await restart();
+  await render(state, null, undefined, pip);
+  await press("new-routine");
+  expect(fieldText("routine-name")).toBe("");
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("#8230: opening New routine while the Keychain is locked restores the draft once the read succeeds", async () => {
+  await render(fixture());
+  await press("new-routine");
+  await typeText("routine-name", "Evening check");
+  await typeText("routine-instruction", "Check the garden notes.");
+  let locked = true;
+  const get = storage.get;
+  storage.get = (key) => (locked ? Promise.reject(new Error("locked")) : get(key));
+  await restart();
+  await render(fixture());
+  await press("new-routine");
+  locked = false;
+  await act(async () => drafts.reload());
+  expect(fieldText("routine-name")).toBe("Evening check");
+  expect(fieldText("routine-instruction")).toBe("Check the garden notes.");
+  await restart();
+  await render(fixture());
+  await press("new-routine");
+  expect(fieldText("routine-name")).toBe("Evening check");
+});
+
+it("#8230: repeated draft read failures keep the form closed to edits and saves until Try again succeeds", async () => {
+  await render(fixture());
+  await press("new-routine");
+  await typeText("routine-name", "Evening check");
+  await typeText("routine-instruction", "Check the garden notes.");
+  await pickTime(19, 45);
+  const get = storage.get;
+  let locked = true;
+  storage.get = (key) => (locked ? Promise.reject(new Error("locked")) : get(key));
+  await restart();
+  const write = vi.spyOn(drafts, "setRoutine");
+  await render(fixture());
+  await press("new-routine");
+  for (let i = 0; i < 2; i++) {
+    expect(textOf(byId("routine-editor"))).toContain("Couldn't read saved drafts");
+    expect(allById("routine-name")).toHaveLength(0);
+    expect(allById("routine-editor-save")).toHaveLength(0);
+    expect(byId("routine-editor-retry").props.label).toBe("Try again");
+    await press("routine-editor-retry");
+  }
+  expect(write).not.toHaveBeenCalled();
+  locked = false;
+  await press("routine-editor-retry");
+  expect(fieldText("routine-name")).toBe("Evening check");
+  expect(pickerTime()).toBe("19:45");
+  await typeText("routine-name", "Garden");
+  expect(off("routine-editor-save")).toBe(false);
+  await restart();
+  await render(fixture());
+  await press("new-routine");
+  expect(fieldText("routine-name")).toBe("Garden");
+  expect(fieldText("routine-instruction")).toBe("Check the garden notes.");
+});
+
+it("#8230: an interrupted edit that still reads unchanged can be saved again with the original guard", async () => {
+  const routine = { ...initialRoutine, change: "first" };
+  const state = fixture({ routines: [routine] });
+  state.connection.routineGuards = true;
+  const pending = deferred<unknown>();
+  send.mockImplementation(async (command) => {
+    if (command.type === "updateRoutine") return pending.promise;
+    if (command.type === "checkRoutineUpdate") return { status: "unchanged" };
+    return EMPTY_RUNS;
+  });
+  await render(state, routine.id);
+  await press("routine-edit");
+  await typeText("routine-name", "Garden notes");
+  await press("routine-editor-save");
+  await restart();
+  await render(state, routine.id);
+  await press("routine-edit");
+  await press("routine-editor-check");
+  await press("routine-editor-save-again");
+  const updates = send.mock.calls.filter(([command]) => command.type === "updateRoutine");
+  expect(updates).toHaveLength(2);
+  expect(updates[1]).toEqual(updates[0]);
+  expect(updates[1]![0]).toMatchObject({
+    expected: { change: "first" },
+    edit: { name: "Garden notes" },
+  });
+  await act(async () => pending.resolve({ status: "saved", routine }));
+  await restart();
+  await render(state, routine.id);
+  await press("routine-edit");
+  expect(fieldText("routine-name")).toBe(routine.name);
+});
+
+it("#8230: a delayed success after Save as a new routine clears the pending creation", async () => {
+  const routine = { ...initialRoutine, canRecreate: true };
+  const pending = deferred<unknown>();
+  send.mockImplementation(async (command) => {
+    if (command.type === "createRoutine") return pending.promise;
+    if (command.type === "readRoutine") return null;
+    return EMPTY_RUNS;
+  });
+  await render(fixture({ routines: [routine] }), routine.id);
+  await press("routine-edit");
+  await typeText("routine-name", "Garden notes");
+  await render(fixture({ routines: [] }), routine.id);
+  await press("routine-editor-recreate");
+  expect(title()).toBe("New routine");
+  await act(async () => pending.resolve({ status: "saved", routine: { ...routine, id: "new" } }));
+  await restart();
+  await render(fixture());
+  await press("new-routine");
+  expect(fieldText("routine-name")).toBe("");
+  expect(allById("routine-editor-unknown")).toHaveLength(0);
+});
+
+it("#8230: a restored edit keeps its version guard, files and Your version until saved", async () => {
+  const files = [{ id: "notes", name: "notes.txt", type: "text/plain", size: 10 }];
+  const first = { ...initialRoutine, files, change: "c1" };
+  const second = { ...first, change: "c2" };
+  const state = fixture({ routines: [second] });
+  state.connection.routineGuards = true;
+  send.mockImplementation(async (command) =>
+    command.type === "updateRoutine" ? { status: "saved", routine: second } : EMPTY_RUNS,
+  );
+  await render(fixture({ routines: [first] }), first.id);
+  await press("routine-edit");
+  await typeText("routine-instruction", "Check the notes.");
+  await restart();
+  await render(state, first.id);
+  await press("routine-edit");
+  expect(fieldText("routine-instruction")).toBe("Check the notes.");
+  expect(allById("routine-editor-save")).toHaveLength(0);
+  await press("routine-editor-show-theirs");
+  await restart();
+  await render(state, first.id);
+  await press("routine-edit");
+  await expand("routine-your-version");
+  await press("routine-use-mine");
+  await press("routine-editor-save");
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "updateRoutine",
+      expected: expect.objectContaining({ change: "c2" }),
+      edit: expect.objectContaining({ text: "Check the notes.", files }),
+    }),
+  );
+  await restart();
+  await render(state, first.id);
+  await press("routine-edit");
+  expect(allById("routine-editor-draft")).toHaveLength(0);
+  expect(fieldText("routine-instruction")).toBe(first.text);
+});
+
+it("#8230: a create without an answer comes back for Check now with the same key and clears on confirmation", async () => {
+  send.mockImplementation(async (command) => {
+    if (command.type === "createRoutine") return { status: "unknown", error: "No answer." };
+    if (command.type === "checkRoutineCreate")
+      return { status: "matches", routine: initialRoutine };
+    return EMPTY_RUNS;
+  });
+  await render(fixture());
+  await press("new-routine");
+  await typeText("routine-name", initialRoutine.name);
+  await typeText("routine-instruction", initialRoutine.text);
+  await press("routine-editor-save");
+  const create = send.mock.calls[0]![0];
+  if (create.type !== "createRoutine") throw new Error("Expected a create");
+  await restart();
+  await render(fixture());
+  await press("new-routine");
+  expect(fieldText("routine-name")).toBe(initialRoutine.name);
+  expect(allById("routine-editor-save")).toHaveLength(0);
+  expect(send).toHaveBeenCalledTimes(1);
+  await press("routine-editor-check");
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "checkRoutineCreate", key: create.key }),
+  );
+  await restart();
+  await render(fixture());
+  await press("new-routine");
+  expect(fieldText("routine-name")).toBe("");
+});
+
+it("#8230: deleting a routine forgets only its edit and removing the computer forgets the rest", async () => {
+  const other = { ...initialRoutine, id: "other" };
+  const state = fixture({ routines: [initialRoutine, other] });
+  send.mockImplementation(async (command) =>
+    command.type === "removeRoutine" ? { status: "removed" } : EMPTY_RUNS,
+  );
+  for (const item of state.routines.routines) {
+    await render(state, item.id);
+    await press("routine-edit");
+    await typeText("routine-name", item.id);
+    await restart();
+  }
+  await render(state, other.id);
+  await press("routine-delete");
+  await press("routine-delete-confirm");
+  await restart();
+  await render(state, other.id);
+  await press("routine-edit");
+  expect(fieldText("routine-name")).toBe(other.name);
+  await restart();
+  await render(state, initialRoutine.id);
+  await press("routine-edit");
+  expect(fieldText("routine-name")).toBe(initialRoutine.id);
+  await drafts.forgetGateway(state.connection.gatewayId!);
+  await restart();
+  await render(state, initialRoutine.id);
+  await press("routine-edit");
+  expect(fieldText("routine-name")).toBe(initialRoutine.name);
+});
+
+it("#8230: only the newest routine drafts survive restart and a partial list cannot delete them", async () => {
+  const state = fixture();
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(state, initialRoutine.id);
+  await press("routine-edit");
+  await typeText("routine-name", "Garden notes");
+  const place = {
+    gatewayId: state.connection.gatewayId,
+    pairingId: state.connection.pairingId,
+    botId: alder.id,
+    id: initialRoutine.id,
+  };
+  const form = drafts.routine(place)!;
+  for (let i = 0; i < MAX_DRAFTS; i++) drafts.setRoutine({ ...place, id: String(i) }, form);
+  await restart();
+  expect(drafts.routine(place)).toBeUndefined();
+  const newest = { ...place, id: String(MAX_DRAFTS - 1) };
+  const list = { ...state.routines, listedOn: state.connection.hello, omitted: 1 };
+  const client = createStore({ ...state, routines: list });
+  drafts = createDrafts(storage, client);
+  await drafts.ready;
+  expect(drafts.routine(newest)?.draft.name).toBe("Garden notes");
+  client.set({ ...state, routines: { ...list, omitted: 0 } });
+  await restart();
+  expect(drafts.routine(newest)).toBeUndefined();
+});
 
 it("F-189 F-195: creates a routine on iPhone with plain-language schedule and enforces the 5-minute floor", async () => {
   const created = makeRoutine({
@@ -672,6 +988,49 @@ it("#6033: the form tints its pickers with an accent iOS draws in light or dark 
   expect(modifierOf(byId("routine-editor").props, "tint")).toEqual({
     dynamic: { light: themeFor("light").c.accent, dark: themeFor("dark").c.accent },
   });
+});
+
+it("#8285: the instruction fits whole lines above the keyboard and expands on blur without losing the draft", async () => {
+  await render(fixture({ routines: [] }));
+  await press("new-routine");
+  const field = () => byId("routine-instruction").props;
+  const text = "Water the garden.\n".repeat(12);
+  const measure = (y: number, height: number) => {
+    const sample = view!.root
+      .findByType(nativeType("Background.Content"))
+      .findByType(nativeType("Text"));
+    const layout = modifierOf(sample.props, "onGeometryChange") as (frame: {
+      y: number;
+      height: number;
+    }) => void;
+    layout({ y, height });
+  };
+  await act(async () => {
+    keyboard.frame = { screenY: 498 };
+    const form = modifierOf(byId("routine-editor").props, "onGeometryChange") as (frame: {
+      y: number;
+      height: number;
+    }) => void;
+    form({ y: 132, height: 400 });
+    measure(402, 262);
+    field().onFocusChange(true);
+  });
+  await typeText("routine-instruction", text);
+  expect(modifierOf(byId("routine-editor").props, "padding")).toEqual({ bottom: 34 });
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 4, max: 4 });
+  await act(async () => {
+    keyboard.frame = { screenY: 812 };
+    keyboard.changed.forEach((update) => update());
+  });
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 12, max: 12 });
+  await act(async () => measure(615, 745));
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 3, max: 3 });
+  await act(async () => measure(790, 745));
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 1, max: 1 });
+  await act(async () => field().onFocusChange(false));
+  keyboard.frame = undefined;
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 3, max: 12 });
+  expect(fieldText("routine-instruction")).toBe(text);
 });
 
 it("#3473: New and Edit open as a system sheet with its own bar, titled for what they do, with their fields", async () => {
