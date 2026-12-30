@@ -555,7 +555,7 @@ export function Editor({
     }),
     [mode, original, accepted, opening, draft, mine, createdBy],
   );
-  const needsFiles = missingFiles || adding || !named.settled || named.found.uses.length > 0;
+  const needsFiles = missingFiles || adding || files.files.length > (draft.files?.length ?? 0);
   const submit = (against = accepted, asNew = mode.mode === "new") => {
     if (asNew && mode.mode === "edit" && !accepted?.canRecreate) return;
     const submittedAt = Date.now();
