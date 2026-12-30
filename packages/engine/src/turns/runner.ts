@@ -3268,7 +3268,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           kind,
           status,
           title,
-          detail: unnamed ? null : (forPerson ?? detail ?? null),
+          detail: forPerson ?? (unnamed ? null : (detail ?? null)),
           ...(!unnamed && forPerson !== undefined && { told: detail }),
           ...changed,
           ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),

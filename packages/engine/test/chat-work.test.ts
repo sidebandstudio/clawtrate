@@ -818,6 +818,16 @@ describe("a file that looks like a key and someone else", () => {
     expect(f.told(task)).toBe(1);
   });
 
+  it("#5965: a team still reads why an app wasn't made, without its code", async () => {
+    const f = await withKeys({ team: true });
+    const taskId = f.task();
+    const app = { name: "Plan", icon: "dumbbell", tint: "green", jsx: "const secretPlan = <" };
+    await f.over(f.mine(taskId, [tool("make_app", app)], SAM));
+    const seen = JSON.stringify(f.record.snapshot(taskId));
+    expect(seen).toContain("The app's code has a mistake for the bot to put right.");
+    expect(seen).not.toContain("secretPlan");
+  });
+
   it("#5965: a yes covers the bytes the owner was asked about, not what the file became", async () => {
     const f = await withKeys({ team: true });
     const taskId = f.task();
