@@ -68,6 +68,8 @@ export interface Viewer {
     leave(): void;
     end(id: string, incomplete?: boolean): Promise<void> | undefined;
   };
+  /** Only this viewer knows which outstanding call its Cancel belongs to. */
+  question?: { sampleId: string | undefined; stop(): Promise<void> };
   /** Only subscriptions that offered image input on this connection. */
   imageOffers: Map<string, { agent: string; illustration?: true; connectedAt: number | null }>;
   policy: BridgePolicy;
@@ -275,6 +277,7 @@ export function createEngineSession(
       disposed = true;
       if (present) client.present(null);
       viewer.call?.leave();
+      void viewer.question?.stop().catch(() => {});
       viewer.mac?.leave();
       for (const key of opened) client.unfollow(key, previews.has(key) || away);
       opened.clear();

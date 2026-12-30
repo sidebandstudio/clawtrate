@@ -88,23 +88,29 @@ describe("a run's results on the page", () => {
     expect(shown).not.toContain("Terminal");
   });
 
-  it("#5657: says a key needs its passphrase, and how to put it in Windows' SSH agent", () => {
-    const shown = page(
-      stopped({ reach: { state: "sign-in-failed", why: "passphrase", at: FREE } as never }),
-      "this PC",
-    );
-    expect(shown).toContain("Your SSH key for homelab needs its passphrase.");
-    expect(shown).toContain(
-      "Run the command below in PowerShell as an administrator. Then run ssh-add in a normal PowerShell window, type the passphrase and press Try again.",
-    );
-    expect(shown).toContain(
-      "Clawtrate can't ask for a passphrase, so Windows' SSH agent has to hold the key. It is off until an administrator turns it on. ssh-add finds a key with a usual name, like id_ed25519.",
-    );
-    expect(shown).toContain(
-      "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
-    );
-    expect(shown).not.toContain("ssh homelab works");
-    expect(shown).not.toContain(FREE);
+  it("#7501 #7863: a locked key offers a code first, with commands only for Windows and only behind Other ways", () => {
+    for (const here of ["this Mac", "this PC", "this computer"]) {
+      const shown = page(
+        stopped({ reach: { state: "sign-in-failed", why: "passphrase", at: FREE } as never }),
+        here,
+      );
+      const [main, ways] = shown.split(W.otherWays);
+      expect(main).toContain("Your SSH key for homelab is locked");
+      expect(main).toContain("Clawtrate has to be running on that computer already.");
+      expect(main).toContain(
+        "It needs its passphrase. Connect with a code instead, or unlock the key and press Check again.",
+      );
+      expect(main!.lastIndexOf(W.connectByCode)).toBeLessThan(main!.lastIndexOf(W.checkAgain));
+      expect(main).not.toMatch(/PowerShell|Terminal|ssh-add|ssh-agent/);
+      expect(shown).not.toContain(FREE);
+      if (here !== "this PC") expect(ways).toBeUndefined();
+      else {
+        expect(ways).toContain("run this in PowerShell as an administrator. Then run ssh-add");
+        expect(ways).toContain(
+          "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
+        );
+      }
+    }
   });
 
   it("#5657: claims neither where the reason isn't known, on any computer", () => {

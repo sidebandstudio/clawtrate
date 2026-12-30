@@ -1,7 +1,6 @@
 // A bot's Notifications switch (docs/design/notifications.md, sections 5 and 6): on for every bot,
 // kept on this device. Shown only where the host shows system notifications (the desktop app).
-// The system's answer, when it has them off for Clawtrate, is a mark beside the name and words
-// behind the "i", here and in Settings › Notifications (`settings/NotificationsPage.tsx`). A task's
+// The system's warning and Turn on appear here and in Settings › Notifications (`settings/NotificationsPage.tsx`). A task's
 // own setting (section 8), in the Work pane's Details, is shown only there too.
 
 import {
@@ -48,12 +47,14 @@ import {
   useUntilField,
   type UntilField,
 } from "./OffForAWhile.tsx";
+import { SystemNotifications } from "../SystemNotifications.tsx";
 import { Select } from "./parts.tsx";
 
 export function NotificationsSwitch({
   botId,
   snapshot,
   error,
+  openSystem,
   onToggle,
   field = null,
   onPause,
@@ -63,6 +64,7 @@ export function NotificationsSwitch({
   botId: string;
   snapshot: NotificationsSnapshot;
   error: string | null;
+  openSystem?: (() => Promise<boolean>) | undefined;
   onToggle: (on: boolean) => void;
   /** The time field, while "Until…" has it open. */
   field?: UntilField | null;
@@ -76,12 +78,17 @@ export function NotificationsSwitch({
   const on = !botNotifyOff(snapshot, botId);
   const until = deviceOff ? null : botOffUntil(snapshot, botId);
   // Under the name: why the switch can't be used, or until when it is off.
-  const line = deviceOff
-    ? notificationsOffLine(snapshot.platform)
-    : until === null
-      ? null
-      : OFF_FOR_A_WHILE.off(until, now, snapshot.clock);
   const systemWarning = !deviceOff && (snapshot.system === "off" || snapshot.system === "failed");
+  const line = deviceOff ? (
+    notificationsOffLine(snapshot.platform)
+  ) : systemWarning ? (
+    <>
+      {until !== null && `${OFF_FOR_A_WHILE.off(until, now, snapshot.clock)} `}
+      <SystemNotifications snapshot={snapshot} open={openSystem} />
+    </>
+  ) : until === null ? null : (
+    OFF_FOR_A_WHILE.off(until, now, snapshot.clock)
+  );
   return (
     <>
       {/* One row that carries the card's name: no label above it (rule 14). */}
@@ -127,7 +134,9 @@ export function NotificationsSwitch({
             role="switch"
             aria-checked={on}
             aria-labelledby="bot-notify-label"
-            aria-describedby={line !== null ? "bot-notify-off bot-notify-note" : "bot-notify-note"}
+            aria-describedby={
+              line !== null && !systemWarning ? "bot-notify-off bot-notify-note" : "bot-notify-note"
+            }
             disabled={deviceOff}
             onClick={() => onToggle(!on)}
           />
@@ -178,6 +187,7 @@ export function NotificationsRow({
     <NotificationsSwitch
       botId={botId}
       snapshot={snapshot}
+      openSystem={host.openSystem}
       error={errors.get(key) ?? null}
       field={field.isOf(key) ? field : null}
       onPause={(offFor, timed) => {

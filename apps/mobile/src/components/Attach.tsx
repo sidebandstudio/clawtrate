@@ -85,7 +85,7 @@ export function useAttach(
   // The line a pick left, for the draft it was made for.
   const [said, setSaid] = useState<{ draft: string; line: string } | null>(null);
   const view = attachedView(chips, { ...message, taskKey: message.taskKey ?? "" }, limits);
-  const gone = chips.filter((chip) => chip.gone);
+  const gone = chips.filter((chip) => chip.gone === true);
   // The file limit as it is now, for a pick that comes back to this draft.
   const latest = useRef({ draft, most: view.most });
   useLayoutEffect(() => {

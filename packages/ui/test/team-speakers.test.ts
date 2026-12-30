@@ -74,6 +74,8 @@ type Given = {
   /** A direct message after the lead's run. */
   direct?: "no-reply" | "stopped";
   request?: "waiting" | "stopped" | "missing";
+  /** This helper finished with a file but no words to return. */
+  fileOnly?: string;
 };
 
 let shown: Renderer | null = null;
@@ -154,7 +156,9 @@ function chatOf(
 /** The chat as someone sees it, and each task a press in it opened. */
 async function draw({ route = "open", actions = 0, cut, ...given }: Given = {}) {
   const { bots = BOTS, ended = {}, members } = given;
-  const answers = given.reversed ? ASKS.toReversed() : ASKS;
+  const answers = (given.reversed ? ASKS.toReversed() : ASKS).filter(
+    ({ taskId }) => taskId !== given.fileOnly,
+  );
   const { listed = ASKS.map(({ taskId }) => taskId).filter((id) => !(id in ended)) } = given;
   const { transcript, tasks } = chatOf(listed, bots, ended, answers, given.wordless, given.direct);
   const by = { at: T0 + 180_000, runId: "r1", messageId: null };
@@ -162,7 +166,8 @@ async function draw({ route = "open", actions = 0, cut, ...given }: Given = {}) 
     ({ taskId, botId }) =>
       ({
         ...{ taskKey: taskId, botId, asked: by, actions, run: null },
-        state: taskId === given.waits ? "waiting" : "answered",
+        state:
+          taskId === given.fileOnly ? "no-reply" : taskId === given.waits ? "waiting" : "answered",
       }) as TeamAsked,
   );
   const helper = asked[0]!;
@@ -372,6 +377,26 @@ it("#6683: in Team chat each short answer opens the task it was written in, thou
   ]);
   for (const row of rows) await press(waysIn(row)[0]!);
   expect(opened).toEqual(["moss/moss-1", "moss/moss-2", "reed/reed-1"]);
+});
+
+it("#8069: when only a file stays with a helper, its finished row opens that exact task", async () => {
+  const { root, opened } = await draw({ fileOnly: "moss-2" });
+  const rows = host(root, (props) => props.className === "team-said");
+  const finished = rows.filter((row) => plain(row).includes("Moss finished"));
+  expect(finished).toHaveLength(1);
+  const links = waysIn(finished[0]!);
+  expect(links.map(nameOf)).toEqual(["Open in Moss"]);
+  await press(links[0]!);
+  expect(opened).toEqual(["moss/moss-2"]);
+  expect(rows.filter((row) => plain(row).includes("42 blue."))).toHaveLength(1);
+
+  // The other request is still listed. It cannot stand in for the missing task.
+  await act(() => shown?.unmount());
+  const other = await draw({ fileOnly: "moss-2", listed: ["moss-1"] });
+  const missing = host(other.root, (props) => props.className === "team-said").find((row) =>
+    plain(row).includes("Moss finished"),
+  );
+  expect(waysIn(missing!)).toEqual([]);
 });
 
 it("#6683: Through the lead each short answer opens the task it was written in", async () => {

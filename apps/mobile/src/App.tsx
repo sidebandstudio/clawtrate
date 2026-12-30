@@ -6,14 +6,16 @@
 // and the new-bot sheets open over the stack. The shell stays up through every reconnect once it
 // has something to show.
 
-import { BOT_FILE_FORMAT, MAX_FILE_BYTES } from "@clawtrate/core";
-import type {
-  AppSummary,
-  Bot,
-  ClawtrateState,
-  ConnectionError,
-  Task,
-  ThreadLink,
+import {
+  BOT_FILE_FORMAT,
+  MAX_FILE_BYTES,
+  serviceWaitId,
+  type AppSummary,
+  type Bot,
+  type ClawtrateState,
+  type ConnectionError,
+  type Task,
+  type ThreadLink,
 } from "@clawtrate/core";
 import * as Haptics from "expo-haptics";
 import { DEVICE_SESSION_ENDED } from "@clawtrate/engine-client";
@@ -89,7 +91,7 @@ import {
 import { Home } from "./screens/Home.tsx";
 import { NewBotSheet } from "./screens/NewBot.tsx";
 import { DuplicateSheet, ImportSheet } from "./components/BotCopy.tsx";
-import { BotDeleteNotice, type DeletedBot } from "./components/BotDeleteNotice.tsx";
+import { DeleteNotice, useDeleteNotices } from "./components/DeleteNotice.tsx";
 import { FileBotSheet } from "./components/Attach.tsx";
 import { DeleteBotSheet } from "./components/DeleteBotSheet.tsx";
 import { useFirstBot } from "./presentation/first-bot.ts";
@@ -321,6 +323,7 @@ function workRoute(state: ClawtrateState, row: WorkRow, from: WorkList): Route {
   return row.task
     ? {
         ...conversationRoute(state, row.chat ?? row.task, from),
+        ...(row.card?.startsWith(serviceWaitId("")) && { service: row.card }),
         ...(row.chat ? { question: null } : "question" in row ? { question: row.question } : {}),
       }
     : { name: "new", botId: row.bot.id, key: null, from };
@@ -375,9 +378,7 @@ function Screens({
   const shown =
     routeShown.name === "task" && !routeTask(state, routeShown) ? back(routeShown) : routeShown;
   const [overApps, setOverApps] = useState(false);
-  const [deleted, setDeleted] = useState<DeletedBot | null>(null);
-  const dismissDeleted = useCallback(() => setDeleted(null), []);
-  if (deleted && deleted.stamp.gatewayId !== state.connection.gatewayId) setDeleted(null);
+  const deletions = useDeleteNotices(state.connection.gatewayId);
   const [stackName, setStackName] = useState<string>("home");
   const [ready, becameReady] = useReducer((count: number) => count + 1, 0);
   const workFirst = !!engine;
@@ -414,7 +415,7 @@ function Screens({
     setupAsks.reconcile();
     return client.store.subscribe(setupAsks.reconcile);
   }, [client, setupAsks]);
-  const botDraft = useNewBotDraft(state.connection.gatewayId);
+  const botDraft = useNewBotDraft(state.connection, runtime);
   const verticalBar = useVerticalBar();
   // On iPhone Duo, Settings covers the whole window and keeps the Duo's own layout.
   const settingsOnStack = shape?.hasHinge !== true;
@@ -1376,7 +1377,8 @@ function Screens({
           onBack={goBack}
           backMenu={backMenu}
           places={workFirst ? places : undefined}
-          resume={route.from === "home" && !("question" in route)}
+          resume={route.from === "home" && !("question" in route) && !("service" in route)}
+          service={"service" in route ? route.service : undefined}
           question={"question" in route ? route.question : undefined}
           onRead={onRead}
           covered={!focused}
@@ -1570,6 +1572,8 @@ function Screens({
     />
   ) : inRoutines ? (
     <Routines
+      onDeleted={deletions.show}
+      onDeleteFailed={deletions.failed}
       state={state}
       bot={null}
       id={null}
@@ -1965,6 +1969,7 @@ function Screens({
                     profileBot &&
                     (profile.page === "usage" ? (
                       <ProfileUsage
+                        stamp={profile}
                         bot={profileBot}
                         state={state}
                         now={now}
@@ -2061,6 +2066,8 @@ function Screens({
                     ) : (
                       routineBot !== undefined && (
                         <Routines
+                          onDeleted={deletions.show}
+                          onDeleteFailed={deletions.failed}
                           pane={sections && place.botId === null ? "detail" : undefined}
                           state={state}
                           // Search uses the all-bots list, even when a bot's own list would read more.
@@ -2277,7 +2284,7 @@ function Screens({
                         deleted: (stamp) => {
                           const { bot, name, open } = route.params;
                           navigation.goBack();
-                          setDeleted({ sheet: route.key, botId: bot.id, name, open, stamp });
+                          deletions.show({ sheet: route.key, botId: bot.id, name, open, stamp });
                         },
                         short: () =>
                           navigation.setOptions({ sheetAllowedDetents: "fitToContents" }),
@@ -2290,17 +2297,25 @@ function Screens({
             </Stack.Screen>
           </Stack.Navigator>
         </NavigationContainer>
-        {deleted && workClient && (
-          <BotDeleteNotice
-            key={deleted.sheet}
-            deleted={deleted}
-            work={workClient}
-            screen={searching || paneSearching ? "search" : routeShown}
-            covered={SHEETS.includes(stackName) || settingsOpen || !!duplicating}
-            onOpen={selectTask}
-            onDismiss={dismissDeleted}
-          />
-        )}
+        {workClient &&
+          deletions.notices.map((notice, index) => (
+            <DeleteNotice
+              key={
+                "change" in notice.deleted
+                  ? notice.deleted.change
+                  : "sheet" in notice.deleted
+                    ? notice.deleted.sheet
+                    : notice.deleted.failureId
+              }
+              {...notice}
+              onResult={deletions.result}
+              work={workClient}
+              screen={searching || paneSearching ? "search" : routeShown}
+              covered={index > 0 || SHEETS.includes(stackName) || settingsOpen || !!duplicating}
+              onOpen={selectTask}
+              onDismiss={() => deletions.dismiss(notice.deleted)}
+            />
+          ))}
       </View>
       {/* Home's gear opens it, and a chat's Mark as yours wherever the chat is. */}
       {!settingsOnStack && (show.list === "home" || settingsOpen) && (
@@ -2524,7 +2539,47 @@ export function App() {
   }, [base]);
   // Kept over every computer's screens: one paired after the file was opened still takes it.
   const [files, setFiles] = useState<PickedFile[]>([]);
-  const openedFile = files[0] ?? null;
+  const paired = machines.length > 0;
+  const wasPaired = useRef(paired);
+  useEffect(() => {
+    if (wasPaired.current && !paired) setFiles([]);
+    wasPaired.current = paired;
+  }, [paired]);
+  // A different computer may have saved a delivery just before iOS ended the app.
+  const restored = useSyncExternalStore(
+    (listener) => {
+      const stops = files.length
+        ? machines
+            .filter(({ drafts }) => !drafts.loaded())
+            .map(({ drafts }) => drafts.subscribe(listener))
+        : [];
+      return () => stops.forEach((stop) => stop());
+    },
+    () => !files.length || machines.every(({ drafts }) => drafts.loaded()),
+  );
+  // Drafts that can't be read must not hold the file back for good.
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (restored) return;
+    const timer = setTimeout(() => setWaited(true), 3_000);
+    return () => clearTimeout(timer);
+  }, [restored]);
+  const settled = restored || waited;
+  const held = useMemo(
+    () =>
+      settled
+        ? files.filter(
+            ({ opened }) => opened && machines.some(({ drafts }) => drafts.storedFile(opened)),
+          )
+        : [],
+    [settled, files, machines],
+  );
+  const openedFile = settled && !held.length ? (files[0] ?? null) : null;
+  useEffect(() => {
+    if (!held.length) return;
+    for (const file of held) base.pickers.remove(file.uri);
+    setFiles((before) => before.filter((each) => !held.includes(each)));
+  }, [held, base]);
   useEffect(
     () =>
       base.opened?.((file) =>

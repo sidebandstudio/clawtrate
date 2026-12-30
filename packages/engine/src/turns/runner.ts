@@ -117,7 +117,7 @@ import {
   type SeenSkill,
   type SkillMarks,
 } from "../bots/learned.ts";
-import { givenFilesRead } from "../bots/references.ts";
+import { givenFilesRead, type GivenReference } from "../bots/references.ts";
 import {
   AGENT_NAMES,
   CHOICE_NEEDED_LINE,
@@ -155,6 +155,7 @@ import {
   saysNo,
   stoppedUnsaidLine,
   stopReaches,
+  limitReaches,
   movedSince,
   subscriptionLeft,
   whyNotRunnable,
@@ -198,7 +199,6 @@ import {
   REMOTE_TURNS_OFF,
   RulesNotHeldThereError,
   SENT_TOO_MUCH,
-  NO_FILES_THERE,
   type MachineHub,
 } from "../remote.ts";
 
@@ -465,6 +465,8 @@ export interface BotSetup {
   readonly instructions: string;
   /** That text in its labelled parts, when the resolver gives them. */
   readonly parts?: readonly ContextPart[];
+  /** Checked where the session opens. A change here opens a new session there (`keyOf`). */
+  readonly remoteReferences?: readonly GivenReference[];
   /**
    * On Codex, the bot's `AGENTS.md` where its program loads it itself, not in that text: it does
    * so only as a conversation begins, so the engine reads it too, to tell one of a change.
@@ -489,20 +491,12 @@ export interface TurnClock {
   readonly timeZone?: string;
 }
 
-/** Count sleep by the wall clock, but never lose working time to a clock set back.
- * Read at each limit check and at both ends of a wait for a person. */
+/** Count sleep by the wall clock, but never lose working time to a clock set back. Both run from
+ * the start, never from the last look: a clock put right again would count as sleep. */
 function turnAge(clock: TurnClock, startedAt: number) {
-  let wall = clock.now();
-  let awake = clock.elapsed?.() ?? 0;
-  let age = Math.max(0, wall - startedAt);
-  return () => {
-    const now = clock.now();
-    const tick = clock.elapsed?.() ?? 0;
-    age += Math.max(now - wall, tick - awake);
-    wall = now;
-    awake = tick;
-    return age;
-  };
+  const elapsed = () => clock.elapsed?.() ?? 0;
+  const before = Math.max(0, clock.now() - startedAt) - elapsed();
+  return () => Math.max(clock.now() - startedAt, before + elapsed());
 }
 
 export interface TurnRunnerOptions {
@@ -1581,6 +1575,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     hasOnlyFree = () => false,
     loading,
   } = options;
+  const elapsed = () => clock.elapsed?.() ?? clock.now();
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
   /** The zone a handoff's times are told in, the situation's: checked once. */
@@ -1712,7 +1707,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const bytes = Buffer.byteLength(JSON.stringify(next));
     const total = unsavedBytes - (before?.bytes ?? 0) + bytes;
     // How a run ended, and a Stop of it, are always kept: each is small, and one a run.
-    const always = command.kind === "turn.end" || command.kind === "turn.stop";
+    const always =
+      command.kind === "turn.end" || command.kind === "turn.stop" || command.kind === "turn.limit";
     if (total > UNSAVED_MAX_BYTES && !always) return false;
     unsavedBytes = total;
     if (before === undefined) list.push({ command: next, key, bytes, from });
@@ -1746,7 +1742,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // The record is closed: this process is ending.
       if (!isRefusedWrite(error)) return undefined;
     }
-    if (now !== true && !keepUnsaved(taskId, command, key)) lost?.();
+    if (kind === "turn.limit") stopUnsaved(command);
+    else if (now !== true && !keepUnsaved(taskId, command, key)) lost?.();
     return undefined;
   };
   /**
@@ -2045,7 +2042,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       known.write = write;
       return;
     }
-    const due = turn.written.get(id)! + STREAM_WRITE_MS - clock.now();
+    const due = turn.written.get(id)! + STREAM_WRITE_MS - elapsed();
     const later = {
       write,
       cancel: clock.after(due, () => {
@@ -2631,13 +2628,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    */
   const carry = async (turn: Running, held: Held, message: Message) => {
     if (files === undefined || message.files.length === 0) return [];
-    // Files between bots on two computers go nowhere yet (`tools/message-bot.ts`).
-    if (message.fromBot !== null && message.checkInId === null) throw new LineError(NO_FILES_THERE);
+    const fromBot = message.fromBot !== null && message.fromBot !== held.botId;
     const moved = (turn.carrying = new AbortController());
     try {
       const ids = message.files.map((file) => file.id);
       const ends = AbortSignal.any([turn.opening.signal, moved.signal]);
-      return await machines!.carry(held.session, files.stored(turn.taskId, ids), ends);
+      return await machines!.carry(held.session, files.stored(turn.taskId, ids), ends, fromBot);
     } catch (error) {
       if (turn.ended || turn.stopRequested) return undefined;
       if (closing) throw new EngineClosingError();
@@ -2832,7 +2828,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       live.publish({ taskId: turn.taskId, turnId: turn.id, messageId, text: event.text });
       // Stored now and then, so the log grows with a reply's duration, not its pieces.
       const last = turn.written.get(messageId);
-      if (last !== undefined && clock.now() - last < STREAM_WRITE_MS)
+      if (last !== undefined && elapsed() - last < STREAM_WRITE_MS)
         return writeLater(turn, messageId, () => store(turn, event, messageId));
     }
     store(turn, event, messageId);
@@ -2870,7 +2866,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             () => noteBlockedFile(record, turn.taskId, turn.id, clock.now()),
           );
     dropUnwritten(turn, messageId);
-    turn.written.set(messageId, clock.now());
+    turn.written.set(messageId, elapsed());
     if (!event.streaming) {
       turn.whole.add(messageId);
     }
@@ -3248,7 +3244,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         // a reply is: now and then while it goes on, and whole once it ends.
         const thought = kind === "thinking" && status === "running";
         const last = turn.written.get(itemId);
-        const later = thought && last !== undefined && clock.now() - last < STREAM_WRITE_MS;
+        const later = thought && last !== undefined && elapsed() - last < STREAM_WRITE_MS;
         if (kind !== "thinking") markProgress(turn, turn.answer.act(itemId), true);
         // Named in the bot's folder, so no full path is written. A file-change item is titled by
         // those names only, never by what the agent called it. A path the item reported through a
@@ -3334,7 +3330,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         };
         if (kind === "tool_call") turn.reported.set(itemId, shown);
         const write = () => {
-          if (thought) turn.written.set(itemId, clock.now());
+          if (thought) turn.written.set(itemId, elapsed());
           report(
             turn,
             "turn.item",
@@ -4131,6 +4127,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         botId: task.botId,
         agent: bot.agent,
         subscription: bound,
+        ...(bot.remoteReferences !== undefined && { references: bot.remoteReferences }),
       });
       if (adapter === undefined) return;
       // Its subscription's sign-in is that machine's: nothing of one here goes with it.
@@ -4774,6 +4771,33 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (turn.sending) interrupt(turn);
   };
 
+  const stopUnsaved = (command: Command): boolean => {
+    const turn = record.view((state) => state.turn(String(command.payload.turnId)));
+    if (closing || (turn?.status !== "queued" && turn?.status !== "running")) return false;
+    const { id: turnId, taskId } = turn;
+    const key = `${command.kind}:${turnId}`;
+    keepUnsaved(taskId, command, key);
+    const running = runningFor({ taskId, turnId });
+    if (running === undefined || running.stopRequested) return true;
+    // Queue the same stop ahead of each helper's reports, including its end.
+    const reached = record.view((state) => {
+      if (turn.stopRequested) return [];
+      if (command.kind === "turn.limit")
+        return limitReaches(state, turn, command).map(({ handoff }) => handoff);
+      return stopReaches(state, turnId).filter((asked) => {
+        const status = asked.turnId === null ? undefined : state.turn(asked.turnId)?.status;
+        return status === "queued" || status === "running";
+      });
+    });
+    for (const asked of reached) keepUnsaved(asked.taskId, command, key, taskId);
+    stopNow(running);
+    for (const asked of reached) {
+      const other = runningFor({ taskId: asked.taskId, turnId: asked.turnId });
+      if (other !== undefined && !other.stopRequested) stopNow(other);
+    }
+    return true;
+  };
+
   const handlers: Record<string, EffectHandler> = {
     "turn.start": startTurn,
 
@@ -5064,6 +5088,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   });
 
   for (const { id, kind } of atStart()) record.commit({ id, kind, payload: {}, at: clock.now() });
+  record.closeEarlierAnswers(clock.now());
 
   return {
     handlers,
@@ -5132,29 +5157,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
       saveAll();
     },
-    stopUnsaved(command) {
-      const turn = record.view((state) => state.turn(String(command.payload.turnId)));
-      if (closing || (turn?.status !== "queued" && turn?.status !== "running")) return false;
-      const { id: turnId, taskId } = turn;
-      const key = `stop:${turnId}`;
-      keepUnsaved(taskId, command, key);
-      const running = runningFor({ taskId, turnId });
-      if (running === undefined || running.stopRequested) return true;
-      // As the Stop does once it is written (`stopHandoffs`), and written ahead of what they report.
-      const reached = record.view((state) =>
-        (turn.stopRequested ? [] : stopReaches(state, turnId)).filter((asked) => {
-          const status = asked.turnId === null ? undefined : state.turn(asked.turnId)?.status;
-          return status === "queued" || status === "running";
-        }),
-      );
-      for (const asked of reached) keepUnsaved(asked.taskId, command, key, taskId);
-      stopNow(running);
-      for (const asked of reached) {
-        const other = runningFor({ taskId: asked.taskId, turnId: asked.turnId });
-        if (other !== undefined && !other.stopRequested) stopNow(other);
-      }
-      return true;
-    },
+    stopUnsaved,
     async close() {
       closing = true;
       closed.resolve();

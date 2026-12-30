@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { stmt } from "./statements.ts";
 
 /** The migration that made the shared skills' tables (`library/rows.ts`). */
 export const LIBRARY_MIGRATION = 93;
@@ -77,6 +78,8 @@ export const APPS_MIGRATION = 129;
 /** The files a routine keeps (`checkins/files.ts`). Its number is given here alone. */
 export const ROUTINE_FILES_MIGRATION = 131;
 export const ROUTINE_SKIP_MIGRATION = 132;
+/** The migration that goes with `earlier-answers.ts`. Its number is given here alone. */
+export const EARLIER_ANSWERS_MIGRATION = 135;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2749,6 +2752,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX app_records_by_collection ON app_records (app_id, collection, created_at, id);
     `,
   },
+  {
+    version: EARLIER_ANSWERS_MIGRATION,
+    // Changes nothing by itself. `earlier-answers.ts` runs before a record is copied and migrated, so
+    // this gives every record one migration to do.
+    sql: "-- earlier-answers",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
@@ -2816,7 +2825,7 @@ export function transaction<T>(
 }
 
 export function readMeta(db: DatabaseSync, key: string): string | undefined {
-  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
+  const row = stmt(db, "SELECT value FROM meta WHERE key = ?").get(key);
   return row === undefined ? undefined : String(row.value);
 }
 

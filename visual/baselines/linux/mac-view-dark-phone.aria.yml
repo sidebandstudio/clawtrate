@@ -90,12 +90,12 @@
     - button "Open this Mac, Working":
       - img "Mac desktop"
       - status: Working
-    - dialog "This Mac":
-      - banner:
-        - button "Back"
-        - group "Control":
-          - button "Watching" [pressed]
-          - button "Take control"
-      - img "Mac desktop"
   - status
+- dialog "This Mac":
+  - button "Back"
+  - group "Control":
+    - button "Watching" [pressed]
+    - button "Take control"
+  - button "About this picture"
+  - img "Mac desktop"
 - status

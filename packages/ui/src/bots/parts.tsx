@@ -13,6 +13,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
+import { focusNextFrame } from "../chat-focus.ts";
 import { spokenAfter } from "../announcer.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
@@ -39,6 +40,35 @@ export function StateDot({
       <span className="settings-card-dot" data-tone={tone ?? undefined} aria-hidden="true" />
       {word}
     </span>
+  );
+}
+
+export function NextDraft({
+  show,
+  busy,
+  announce,
+  field,
+}: {
+  show: (() => boolean) | null;
+  busy: boolean;
+  announce: (text: string) => void;
+  field: () => HTMLElement | null | undefined;
+}) {
+  if (!show) return null;
+  return (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      disabled={busy}
+      onClick={() => {
+        if (!show()) return;
+        announce("Switched to the next draft.");
+        focusNextFrame(field);
+      }}
+    >
+      Next draft
+    </button>
   );
 }
 

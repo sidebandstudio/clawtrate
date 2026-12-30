@@ -60,7 +60,8 @@ import {
   UNTITLED,
 } from "../tasks/commands.ts";
 import { emojiOf, giverOf, type KeptReaction, marksOf } from "../tasks/marks.ts";
-import { stillHere } from "../devices/writes.ts";
+import { stillHere, writesIn } from "../devices/writes.ts";
+import type { Said } from "../earlier-answers.ts";
 import { senderOf } from "./sender.ts";
 import { wasInstruction } from "./repeats-answer.ts";
 import { t3ClosedItem, t3LeftCalls } from "../t3code/record.ts";
@@ -119,7 +120,7 @@ import {
   whyNotResumed,
   waitsUntil,
 } from "./recovery.ts";
-import { runsOnOf } from "./runs-on.ts";
+import { onAnother, runsOnOf } from "./runs-on.ts";
 import type {
   AgentRequest,
   Command,
@@ -1090,21 +1091,32 @@ function stopHandoffs(state: StateView, source: Turn): Decided {
  * one asked with no wait goes on. So does one with only a question open, which can be answered after
  * its run. Only a routine's timeout can stop a helper.
  */
-function stopBlocked(state: StateView, source: Turn, blocked: ReadonlySet<unknown>): Decided {
-  const events: NewEvent[] = [];
-  const effects: NewEffect[] = [];
-  if ((state.message(source.messageId)?.checkInId ?? null) === null) return { events, effects };
+export function limitReaches(state: StateView, source: Turn, command: Command) {
+  const reached: { handoff: Handoff; turn: Turn; approvals: AgentRequest[] }[] = [];
+  const { blocked } = command.payload;
+  if (!Array.isArray(blocked) || (state.message(source.messageId)?.checkInId ?? null) === null)
+    return reached;
+  const waiting = new Set(blocked);
   for (const handoff of state.handoffsOf(source.id)) {
     const { tool, taskId, turnId, stop, replyBack, replyLate } = handoff;
     if (tool !== "message_bot" || stop !== null || replyBack || replyLate) continue;
-    if (handoff.sourceTaskId !== source.taskId || turnId === null || !blocked.has(turnId)) continue;
+    if (handoff.sourceTaskId !== source.taskId || turnId === null || !waiting.has(turnId)) continue;
     if (state.personSpokeIn(turnId)) continue;
     const turn = state.turn(turnId);
     if (turn?.taskId !== taskId || turn.status !== "running" || turn.stopRequested) continue;
     const approvals = state
       .openRequests(taskId)
       .filter((request) => request.turnId === turnId && request.kind === "approval");
-    if (approvals.length === 0) continue;
+    if (approvals.length > 0) reached.push({ handoff, turn, approvals });
+  }
+  return reached;
+}
+
+function stopBlocked(state: StateView, source: Turn, command: Command): Decided {
+  const events: NewEvent[] = [];
+  const effects: NewEffect[] = [];
+  for (const { handoff, turn, approvals } of limitReaches(state, source, command)) {
+    const { taskId, turnId } = handoff;
     const asked = stopTurn(turn);
     events.push(...asked.events.map((event) => fromStopOf(source, event)));
     events.push(
@@ -1696,7 +1708,7 @@ const removed = (turn: Turn): NewEvent => ({
 function mayJoin(
   state: StateView,
   turn: Turn,
-  { isTheirs }: Command,
+  { isTheirs }: Pick<Command, "isTheirs">,
   { spoken = false, queued }: { spoken?: boolean; queued?: string },
 ): boolean {
   if (isTheirs === undefined) return true;
@@ -1708,6 +1720,37 @@ function mayJoin(
 }
 
 /**
+ * Whether what whoever sends `command` types may join the running turn, by whose words that holds;
+ * `spoken` when it is said on a call.
+ */
+const joinsWords = (
+  state: StateView,
+  running: Turn,
+  command: Pick<Command, "from" | "isTheirs">,
+  spoken = false,
+): boolean =>
+  mayJoin(state, running, command, { spoken }) && wordsMayJoin(state, running.id, command.from);
+
+/**
+ * The chats whose running turn a message typed now by `sender` would not join, by whose words that
+ * holds (`message.send`). Only those the sender may write in: of any other it would tell whose
+ * words are there. Looked at only where a turn runs and two people can have spoken in it.
+ */
+export const waitsForWords = (
+  state: StateView,
+  sender: Pick<Command, "isTheirs"> & { from: From },
+): string[] =>
+  state.tasksAtWork().filter((taskId) => {
+    if (!state.team() && !state.hadCall(taskId)) return false;
+    const running = state.runningTurn(taskId);
+    return (
+      running !== undefined &&
+      writesIn(state, sender.from, taskId) &&
+      !joinsWords(state, running, sender)
+    );
+  });
+
+/**
  * Whether a message with `files` has to wait for a turn of its own while `running` goes: on a
  * machine, files go ahead of a turn's start, never into one (`MachineHub.carry`).
  */
@@ -1715,11 +1758,8 @@ const filesWait = (running: Turn, files: readonly unknown[] = []): boolean =>
   running.worksOn !== undefined && files.length > 0;
 
 /** Whether what a message is `sent` for isn't what `running` began on, model and effort included. */
-const forAnother = (state: StateView, running: Turn, sent: SentFor | undefined): boolean => {
-  const began = state.beganOn(running.id);
-  if (sent === undefined || began === undefined) return false;
-  return runsOnOf(running.taskId, sent) !== runsOnOf(running.taskId, began);
-};
+const forAnother = (state: StateView, running: Turn, sent: SentFor | undefined): boolean =>
+  onAnother(running.taskId, sent, state.beganOn(running.id));
 
 /** What a person sends while a turn runs. Each is in the scope table. */
 const PERSON: Record<string, Decider> = {
@@ -1808,8 +1848,7 @@ const PERSON: Record<string, Decider> = {
       !running.canSteer ||
       running.stopRequested ||
       filesWait(running, carries.files) ||
-      !mayJoin(state, running, command, { spoken: call !== undefined }) ||
-      !wordsMayJoin(state, running.id, command.from)
+      !joinsWords(state, running, command, call !== undefined)
     ) {
       // New work: refused at the bot's weekly limit, last, before anything is kept.
       const bot = state.bot(task.botId);
@@ -2602,9 +2641,8 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const stopped = stopTurn(turn, "limit");
-    const { blocked } = command.payload;
-    if (stopped.events.length === 0 || !Array.isArray(blocked)) return stopped;
-    const reached = stopBlocked(state, turn, new Set(blocked));
+    if (stopped.events.length === 0) return stopped;
+    const reached = stopBlocked(state, turn, command);
     return {
       events: [...stopped.events, ...reached.events],
       effects: [...stopped.effects, ...reached.effects],
@@ -2898,11 +2936,11 @@ const RUNNER: Record<string, Decider> = {
     const { address, toBot, routineTarget } = command.payload;
     if (stopAsking === "asked" && status === "open") {
       const why = stopAskingRefusal(state, turn);
-      if (why !== undefined) return { refused: why };
+      if (why !== undefined) return why;
     }
     if ((action as AgentRequest["action"])?.macControl === "asked" && status === "open") {
       const why = macControlRefusal(state, turn);
-      if (why !== undefined) return { refused: why };
+      if (why !== undefined) return why;
     }
     // Asked to stop, it asks nothing new: its task may have been archived and restored since. What
     // comes of one it asked before is still kept.
@@ -3312,6 +3350,66 @@ const RUNNER: Record<string, Decider> = {
   "turns.orphaned": (state, command, newId) =>
     endWaiting(state, command, (turn) => orphaned(state, turn), newId),
 
+  /** At the start of a copied record (`copied.ts`): all that waits in it ends, and says `why`. */
+  "turns.copied": (state, command, newId) =>
+    endWaiting(state, command, () => text(command, "why"), newId),
+
+  /**
+   * The engine's own, once its runs are recovered and before any goes: each of `messages` is a
+   * private answer that now says "Answered". What of them still waits has nothing to give a bot, so it
+   * is taken back as a cancel takes it. A question none of whose messages a bot ever got
+   * says that it has to be answered again.
+   */
+  "answers.close"(state, command, newId) {
+    const decided: Decided = { events: [], effects: [] };
+    const { events } = decided;
+    /** Of each question, whether a bot was given an answer to it that isn't taken back now. */
+    const given = new Map<AgentRequest, boolean>();
+    const asked = new Map<string, AgentRequest>();
+    for (const [id, question] of command.payload.messages as Said[]) {
+      const message = state.message(id);
+      if (message === undefined) continue;
+      const key = JSON.stringify(question);
+      const request =
+        asked.get(key) ?? (question === null ? undefined : state.request(...question));
+      if (request !== undefined) asked.set(key, request);
+      // Tried again on its own, it would say no more than that there was an answer.
+      const retries = state.pendingRetries({ messageId: id });
+      events.push(...retries.map((retry) => cancelled(retry, "gone")));
+      const turns = state.turnsOfMessage(id);
+      const waits = turns.find(
+        (turn) =>
+          inputWaits(state, turn) && retries.every(({ retryTurnId }) => retryTurnId !== turn.id),
+      );
+      // Begun as the engine ended, it was put back: what it is a retry of stays, or it left a trace.
+      const ends = waits?.status === "running" && (waits.retryOf !== undefined || waits.handed);
+      // Set aside by an archive for the chat's next run, or open again as its program never got it.
+      const never =
+        message.answers !== undefined &&
+        turns.length === 0 &&
+        ((message.turnId === null && !state.given(id)) || request?.delivery === "not-given");
+      if (ends) {
+        const stopped = RUNNER["turn.end"]!(
+          state,
+          { ...command, payload: { turnId: waits.id, status: "stopped" } },
+          newId,
+        );
+        if (!("refused" in stopped)) {
+          events.push(...stopped.events);
+          decided.effects.push(...stopped.effects);
+        }
+      } else if (waits !== undefined) events.push(removed(waits));
+      else if (never)
+        events.push({ kind: "turn.cancelled", taskId: message.taskId, payload: { messageId: id } });
+      const gone = !ends && (waits !== undefined || never);
+      if (request !== undefined)
+        given.set(request, given.get(request) === true || (!gone && state.given(id)));
+    }
+    for (const [request, had] of given)
+      if (!had && request.delivery === undefined)
+        events.push(deliveryOf(request, "not-given", true));
+    return decided;
+  },
   /**
    * At start: a turn the last process left with its input never given to its agent goes again,
    * its start back where it was in its lane (`turns/recovery.ts`). A committed handoff already
@@ -3336,10 +3434,13 @@ const RUNNER: Record<string, Decider> = {
       if (finished) {
         events.push(...finished);
         // Its program handed the job on, but the end of what it said was never written.
-        const last = state
+        const cut = state
           .messages(taskId)
-          .findLast((message) => message.turnId === turnId && message.role === "bot");
-        if (last?.status === "streaming") events.push(placed(cutReply(state, taskId, newId())));
+          .some(
+            (message) =>
+              message.turnId === turnId && message.role === "bot" && message.status === "streaming",
+          );
+        if (cut) events.push(placed(cutReply(state, taskId, newId())));
         restoreSteers(state, turn, newId, recovered);
         continue;
       }
@@ -3563,6 +3664,8 @@ function maybeGiven(state: StateView, newId: () => string): NewEvent[] {
     const turn = state.turn(turnId);
     if (turn === undefined) return [];
     const request = requestId === undefined ? undefined : state.request(turnId, requestId);
+    // `privateLeft` handles private answers using their delivery status.
+    if (request?.delivery !== undefined) return [];
     const answer = request?.answer as Answer | null | undefined;
     // Only a question's answer is a message (`answerInTurn`): an approval's stays with its card.
     const message = request ? answerOfTurn(state, request) : state.message(messageId ?? "");

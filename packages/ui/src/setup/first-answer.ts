@@ -7,7 +7,7 @@ import { onCreates } from "../bots/first-request-window.ts";
 import { recall } from "../bots/memory.ts";
 import { providerName, providerPlan } from "../bots/runs-on-words.ts";
 import { firstBotStart, modelsOf } from "../bots/words.ts";
-import { AGENT_FACTS } from "./first-run-words.ts";
+import { AGENT_FACTS, modelPrice } from "./first-run-words.ts";
 
 /** A refused Create can return the form here. Edits in another window arrive through storage. */
 export function onFirstPlan(listener: () => void) {
@@ -71,14 +71,15 @@ export function firstAnswer(
       modelsOf(withModelsOf(accounts, choice.account.id), row.agent).find(
         (each) => each.available && each.id === choice.model,
       );
-    // The consent also covers models with an unknown price. Only the model's own
-    // line can say it is free. OpenCode often lists its name as provider/model.
+    // The consent also covers models with an unknown price. Check the price of
+    // this model alone. OpenCode often lists its name as provider/model.
     const short = model?.name?.replace(/^opencode\//u, "").trim();
     if (
       choice?.account.freeModels === "chosen" &&
       short &&
       !short.includes("/") &&
-      /^Free(?:\.|$)/u.test(model?.note ?? "")
+      model &&
+      modelPrice(model) === "free"
     )
       return lead(` (${short}, free)`);
     return lead();

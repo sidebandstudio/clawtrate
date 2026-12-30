@@ -14,6 +14,7 @@ import {
   type QuietHours,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { SystemNotifications } from "../SystemNotifications.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
@@ -277,7 +278,9 @@ export function NotificationsPage({
                 </>
               }
               line={
-                deviceUntil === null ? (
+                systemWarning ? (
+                  <SystemNotifications snapshot={snapshot} open={host.openSystem} />
+                ) : deviceUntil === null ? (
                   DEVICE_NOTIFY_LINE
                 ) : (
                   <span id="device-notify-until">

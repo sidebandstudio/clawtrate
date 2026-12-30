@@ -23,6 +23,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalSt
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts";
 import { atStart, engineMachine } from "../format.ts";
+import { storedNames } from "../kept-drafts.ts";
 import { folderWords } from "../live.ts";
 import { holdWords } from "../unsent-here.ts";
 import { HOW_IT_WORKS, PERSONALITY } from "./settings-sections.ts";
@@ -54,14 +55,16 @@ type Draft = {
   edit?: string;
 };
 type Drafts = Partial<Record<InstructionFile, Draft>>;
+// The first draft uses the file name as before. Only conflicting edits need another slot.
+type Copies = Record<string, Draft>;
 /**
  * What the person typed, by gateway and bot, in memory and, where the browser allows it, in its
- * storage beside the message drafts: two files a bot at most, until each is saved or dropped or its
- * bot or computer goes. Nothing writes it to the gateway but Save.
+ * storage beside the message drafts, until each is saved or dropped or its bot or computer goes.
+ * Nothing writes it to the gateway but Save.
  */
-// A failed edit is ours until saved. A failed adoption belongs only to the draft we found.
-type Pending = { draft: Draft | null; adoptedFrom?: string; replaces?: Draft };
-const kept = new Map<string, Partial<Record<InstructionFile, Pending>>>();
+// A failed edit is ours until saved. A failed adoption or removal belongs only to the copy we found.
+type Pending = { draft: Draft | null; onlyFor?: string; replaces?: Draft };
+const kept = new Map<string, Record<string, Pending>>();
 const STORED = "clawtrate.instructions-draft.";
 // Older apps treat everything after the newline as the id and delete drafts for unlisted ids.
 // Keep the creation time in each file's draft so those apps still find the same two files.
@@ -75,8 +78,8 @@ const storedDraft = (name: InstructionFile, value: unknown): value is Draft => {
     typeof draft.base.text === "string"
   );
 };
-function keptOf(key: string): Drafts | undefined {
-  const drafts: Drafts = {};
+function keptOf(key: string): Copies | undefined {
+  const drafts: Copies = {};
   const pending = kept.get(key);
   let stored: Record<string, unknown> | undefined;
   try {
@@ -84,17 +87,36 @@ function keptOf(key: string): Drafts | undefined {
   } catch {
     // Storage may be unavailable. This page still has its own changes.
   }
-  for (const name of ["AGENTS.md", "SOUL.md"] as const) {
-    const from = pending?.[name]?.adoptedFrom;
-    if (stored && pending && from !== undefined && from !== JSON.stringify(stored[name]))
-      delete pending[name];
-    const local = pending?.[name];
-    const value = local ? local.draft : stored?.[name];
-    if (storedDraft(name, value)) drafts[name] = value;
+  for (const slot of new Set([...Object.keys(pending ?? {}), ...Object.keys(stored ?? {})])) {
+    const [name] = slot.split("/");
+    if (name !== "AGENTS.md" && name !== "SOUL.md") continue;
+    const disk = stored?.[slot];
+    const from = pending?.[slot]?.onlyFor;
+    if (stored && pending && from !== undefined && from !== JSON.stringify(disk))
+      delete pending[slot];
+    const local = pending?.[slot];
+    // Leave another window's copy in its real slot. Only our unwritten edit can move.
+    if (
+      pending &&
+      local?.draft &&
+      from === undefined &&
+      storedDraft(name, disk) &&
+      (!local.replaces ||
+        JSON.stringify(local.replaces) !== JSON.stringify(bound(disk, local.replaces.createdAt)))
+    ) {
+      const own = `${name}/${randomId()}`;
+      pending[own] = { draft: local.draft };
+      delete pending[slot];
+      drafts[own] = local.draft;
+      drafts[slot] = disk;
+    } else {
+      const value = local ? local.draft : disk;
+      if (storedDraft(name, value)) drafts[slot] = value;
+    }
   }
   return Object.keys(drafts).length ? drafts : undefined;
 }
-function store(key: string, drafts: Drafts | null): boolean {
+function store(key: string, drafts: Copies | null): boolean {
   /** A quit would lose it, and asks (#6988). */
   let stored = true;
   try {
@@ -118,34 +140,49 @@ const CLOCK_ALLOWANCE = 24 * 60 * 60_000;
 
 /** Keep a draft with the bot that was there when it was typed. Older versions kept no
  * time of their own. The file's modification time says nothing about when we typed. */
-function draftsFor(key: string, createdAt?: number, saved = keptOf(key)): Drafts | undefined {
+function bound(draft: Draft, createdAt?: number): Draft | undefined {
+  if (draft.createdAt === createdAt) return draft;
+  if (
+    draft.createdAt === undefined &&
+    createdAt !== undefined &&
+    (typeof draft.keptAt !== "number" || draft.keptAt + CLOCK_ALLOWANCE >= createdAt)
+  )
+    return { ...draft, createdAt };
+}
+
+function draftsFor(key: string, createdAt?: number, saved = keptOf(key)): Copies | undefined {
   if (!saved) return undefined;
-  const drafts: Drafts = {};
-  for (const name of ["AGENTS.md", "SOUL.md"] as const) {
-    const draft = saved[name];
-    if (!draft) continue;
-    if (draft.createdAt === createdAt) drafts[name] = draft;
-    else if (
-      draft.createdAt === undefined &&
-      createdAt !== undefined &&
-      (typeof draft.keptAt !== "number" || draft.keptAt + CLOCK_ALLOWANCE >= createdAt)
-    )
-      drafts[name] = { ...draft, createdAt };
+  const drafts: Copies = {};
+  for (const [name, draft] of Object.entries(saved)) {
+    const copy = bound(draft, createdAt);
+    if (copy) drafts[name] = copy;
   }
   return Object.keys(drafts).length ? drafts : undefined;
 }
 
-function replaceDrafts(key: string, drafts: Drafts | undefined, changed: InstructionFile | Drafts) {
+function opening(key: string, createdAt?: number): Drafts {
+  const shown: Drafts = {};
+  for (const draft of Object.values(draftsFor(key, createdAt) ?? {}))
+    shown[draft.base.name] ??= draft;
+  return shown;
+}
+
+function slotOf(drafts: Copies, shown: Draft | undefined) {
+  if (!shown) return;
+  const expected = JSON.stringify(shown);
+  return Object.keys(drafts).find((slot) => JSON.stringify(drafts[slot]) === expected);
+}
+
+function replaceDrafts(key: string, drafts: Copies | undefined, changed: string | Copies) {
   if (store(key, drafts ?? null)) kept.delete(key);
   else {
     const pending = kept.get(key) ?? {};
     if (typeof changed === "string") pending[changed] = { draft: drafts?.[changed] ?? null };
     else {
-      for (const name of ["AGENTS.md", "SOUL.md"] as const) {
-        const before = changed[name];
-        if (!before || before === drafts?.[name]) continue;
+      for (const [name, before] of Object.entries(changed)) {
+        if (before === drafts?.[name]) continue;
         pending[name] = {
-          ...(pending[name] ?? { adoptedFrom: JSON.stringify(before) }),
+          ...(pending[name] ?? { onlyFor: JSON.stringify(before) }),
           draft: drafts?.[name] ?? null,
         };
       }
@@ -156,19 +193,19 @@ function replaceDrafts(key: string, drafts: Drafts | undefined, changed: Instruc
 
 /** A save, cancellation or return to the original text retires only this editor's edit.
  * A write that failed here may be hiding another window's successful one. */
-function release(
-  key: string,
-  name: InstructionFile,
-  previous: Draft | undefined,
-  createdAt?: number,
-) {
+function release(key: string, previous: Draft | undefined, createdAt?: number) {
   if (!previous || previous.text === previous.base.text) return;
-  let expected = JSON.stringify(previous);
+  let expected = previous;
   const pending = kept.get(key);
-  if (pending && JSON.stringify(pending[name]?.draft) === expected) {
-    const replaces = pending[name]?.replaces;
-    if (replaces) expected = JSON.stringify(replaces);
-    delete pending[name];
+  const own =
+    pending &&
+    Object.keys(pending).find(
+      (slot) => JSON.stringify(pending[slot]?.draft) === JSON.stringify(previous),
+    );
+  if (pending && own) {
+    const replaces = pending[own]?.replaces;
+    if (replaces) expected = replaces;
+    delete pending[own];
     if (!Object.keys(pending).length) {
       kept.delete(key);
       const [engineId, botId] = key.split("\n");
@@ -176,11 +213,22 @@ function release(
     }
   }
   try {
-    const stored = JSON.parse(localStorage.getItem(STORED + key) ?? "{}") as Drafts;
-    if (JSON.stringify(draftsFor(key, createdAt, stored)?.[name]) === expected) {
-      delete stored[name];
-      if (Object.keys(stored).length) localStorage.setItem(STORED + key, JSON.stringify(stored));
-      else localStorage.removeItem(STORED + key);
+    const stored = JSON.parse(localStorage.getItem(STORED + key) ?? "{}") as Copies;
+    const drafts = draftsFor(key, createdAt, stored) ?? {};
+    const slot = slotOf(drafts, expected);
+    if (slot) {
+      const before = JSON.stringify(stored[slot]);
+      delete stored[slot];
+      try {
+        if (Object.keys(stored).length) localStorage.setItem(STORED + key, JSON.stringify(stored));
+        else localStorage.removeItem(STORED + key);
+      } catch {
+        // Retry the removal on the next write only if this exact copy is still there.
+        kept.set(key, {
+          ...kept.get(key),
+          [slot]: { draft: null, onlyFor: before, replaces: expected },
+        });
+      }
     }
   } catch {
     // Leave an unreadable copy alone.
@@ -196,25 +244,25 @@ function keep(
   createdAt?: number,
 ): Draft {
   if (draft.text === draft.base.text) {
-    release(key, name, previous, createdAt);
+    release(key, previous, createdAt);
     return draft;
   }
-  const drafts = draftsFor(key, createdAt) ?? {};
-  const before = drafts[name];
-  const local = kept.get(key)?.[name];
+  // Only the bot list can retire a draft bound to a different creation of this bot.
+  const saved = keptOf(key) ?? {};
+  const drafts = { ...saved, ...draftsFor(key, createdAt, saved) };
+  const slot = slotOf(drafts, previous) ?? (drafts[name] ? `${name}/${randomId()}` : name);
+  const before = drafts[slot];
+  const replaces = kept.get(key)?.[slot]?.replaces ?? before;
   const edit = {
     ...draft,
     edit: randomId(),
     ...(createdAt === undefined ? { keptAt: Date.now() } : { createdAt }),
   };
-  drafts[name] = edit;
-  replaceDrafts(key, drafts, name);
-  const failed = kept.get(key)?.[name];
+  drafts[slot] = edit;
+  replaceDrafts(key, drafts, slot);
+  const failed = kept.get(key)?.[slot];
   // A run of failed writes may leave our last successful edit on disk.
-  if (failed && before && JSON.stringify(before) === JSON.stringify(previous)) {
-    const replaces = local?.replaces ?? before;
-    failed.replaces = replaces;
-  }
+  if (failed && replaces) failed.replaces = replaces;
   if (!before) told();
   return edit;
 }
@@ -275,11 +323,24 @@ export const hasUnsaved = (
   createdAt?: number,
 ) => {
   const drafts = draftsFor(draftKey(gatewayId, botId), createdAt);
-  return file ? drafts?.[file] !== undefined : drafts !== undefined;
+  return file
+    ? Object.values(drafts ?? {}).some((draft) => draft.base.name === file)
+    : drafts !== undefined;
+};
+/** `hasUnsaved`, of any bot of an engine. */
+export const anyUnsaved = (gatewayId: string): boolean => {
+  const stored = storedNames(STORED).map((name) => name.slice(STORED.length));
+  return [...kept.keys(), ...stored].some(
+    (key) => key.startsWith(draftKey(gatewayId, "")) && keptOf(key) !== undefined,
+  );
 };
 const watch = (change: () => void) => {
   watchers.add(change);
-  return () => void watchers.delete(change);
+  globalThis.addEventListener?.("storage", change);
+  return () => {
+    watchers.delete(change);
+    globalThis.removeEventListener?.("storage", change);
+  };
 };
 /** `hasUnsaved`, drawn again as soon as a draft starts or ends. */
 export function useHasUnsaved(
@@ -316,11 +377,13 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
  */
 export function useInstructionsEditor({
   botId,
+  file: shownFile,
   connection,
   visible,
   announce,
 }: {
   botId: string;
+  file: InstructionFile;
   connection: ConnectionState;
   visible: boolean;
   announce: (text: string) => void;
@@ -354,7 +417,7 @@ export function useInstructionsEditor({
   const [reads, setReads] = useState<InstructionRead[] | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
-  const [drafts, setDrafts] = useState<Drafts>(() => draftsFor(key, createdAt) ?? {});
+  const [drafts, setDrafts] = useState<Drafts>(() => opening(key, createdAt));
   const [outcomes, setOutcomes] = useState<Partial<Record<InstructionFile, Outcome>>>({});
   const [saving, setSaving] = useState(false);
   // Read again when the bot changes its job or instructions from a chat, or that is undone.
@@ -376,6 +439,26 @@ export function useInstructionsEditor({
     revisions.current[name] = (revisions.current[name] ?? 0) + 1;
     const copy = keep(key, name, draft, drafts[name], createdAt);
     setDrafts((current) => ({ ...current, [name]: copy }));
+  };
+  const nextCopy = () => {
+    const copies = draftsFor(key, createdAt) ?? {};
+    const slots = Object.keys(copies).filter((slot) => copies[slot]!.base.name === shownFile);
+    if (slots.length < 2) return;
+    const shown = slotOf(copies, drafts[shownFile]);
+    if (shown) return copies[slots[(slots.indexOf(shown) + 1) % slots.length]!];
+  };
+  const more = useSyncExternalStore(
+    watch,
+    () => !!nextCopy(),
+    () => false,
+  );
+  const nextDraft = () => {
+    const next = nextCopy();
+    if (!next) return false;
+    revisions.current[shownFile] = (revisions.current[shownFile] ?? 0) + 1;
+    setDrafts((current) => ({ ...current, [shownFile]: next }));
+    setOutcomes((current) => ({ ...current, [shownFile]: undefined }));
+    return true;
   };
   const settleSaved = (now: InstructionRead) => {
     const file = now.name;
@@ -452,7 +535,7 @@ export function useInstructionsEditor({
     if (opened !== null && (sameShown(opened, listed) || unsaved)) return;
     setOpened(listed);
     if (opened?.gatewayId !== listed.gatewayId)
-      setDrafts(draftsFor(draftKey(listed.gatewayId, botId), createdAt) ?? {});
+      setDrafts(opening(draftKey(listed.gatewayId, botId), createdAt));
   }, [opened, listed, botId, createdAt, saving, unsaved]);
 
   /** Save one file over `base`, and say what its read-back showed. */
@@ -577,6 +660,7 @@ export function useInstructionsEditor({
     readError,
     retry: () => setRevision((n) => n + 1),
     draftOf,
+    nextDraft: more ? nextDraft : null,
     setDraft,
     outcomes,
     setOutcomes,

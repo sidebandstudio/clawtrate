@@ -1,5 +1,5 @@
 // The words of bringing bots over, for any screen: plain text, no React and no DOM.
-import type { ImportProduct } from "@clawtrate/core";
+import type { ImportProduct, ImportRoutineWarning } from "@clawtrate/core";
 import { PRODUCT_NAMES } from "../engine-lines.ts";
 
 export { PRODUCT_NAMES };
@@ -119,12 +119,21 @@ export const BRING_WORDS = {
     `${name} isn't signed in on ${where}. Sign in, then bring your bots over.`,
   noAgent: (where: string) =>
     `No agent is ready on ${where} yet. Set one up, then bring your bots over.`,
-  footnote: (product: ImportProduct) =>
+  routineWarning: (warning: ImportRoutineWarning, stage: "choose" | "result") => {
+    if (warning === "unchecked")
+      return stage === "choose"
+        ? "Clawtrate couldn't check for routines, so none will come over."
+        : "Clawtrate couldn't check for routines, so none came over. Bring your bots over again later to get them.";
+    return warning.withoutBot === 1
+      ? "1 routine stays in OpenClaw because its bot isn't there any more."
+      : `${warning.withoutBot} routines stay in OpenClaw because their bots aren't there any more.`;
+  },
+  footnote: (product: ImportProduct, unchecked = false) =>
     `${
       product === "hermes"
         ? "Chats arrive as finished tasks."
         : "Each bot's main chat arrives in its conversation; its other chats as finished tasks."
-    } Routines arrive paused. ${keysStay(PRODUCT_NAMES[product])}`,
+    }${unchecked ? "" : " Routines arrive paused."} ${keysStay(PRODUCT_NAMES[product])}`,
   /** Behind the "i" after the footnote. */
   footnoteMore: (where: string) =>
     `A bot's instructions, picture, memory and skills with their files come with it. Its other files, such as a CSV or PDF, stay where they are. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agents on ${where}.`,
@@ -553,7 +562,11 @@ export const notReadOf = (left: Readonly<Record<string, number>>): number =>
   );
 
 /** The groups with a count, in order, zeros left out, each with the codes it holds; then the total. */
-export function leftGroups(left: Readonly<Record<string, number>>, product: ImportProduct) {
+export function leftGroups(
+  left: Readonly<Record<string, number>>,
+  product: ImportProduct,
+  warning?: ImportRoutineWarning,
+) {
   const newer = newerGroup(product);
   // As drawn, the newer version's group goes after pictures and files inside messages.
   const drawn = [...LEFT_GROUPS.slice(0, 2), newer, ...LEFT_GROUPS.slice(2)];
@@ -591,6 +604,13 @@ export function leftGroups(left: Readonly<Record<string, number>>, product: Impo
       ...("update" in group ? { update: true as const } : {}),
     })),
     { ...unsupportedGroup(notOffered.count), ...notOffered },
+    {
+      title: "Routines without a bot",
+      line: `They stay as they are in ${PRODUCT_NAMES[product]}.`,
+      count: warning && warning !== "unchecked" ? warning.withoutBot : 0,
+      // This count belongs to the home. No bot lists these routines among its items.
+      has: () => false,
+    },
     { ...routinesGroup(product, kinds.count), ...kinds },
     { ...unreadGroup(product), ...holds((code) => !named.has(code) && !KEPT.has(code)) },
   ].filter((group) => group.count > 0);

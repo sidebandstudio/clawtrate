@@ -21,6 +21,7 @@ import {
   lineOf,
   readingContextOf,
   selectLateQuestions,
+  serviceWaitId,
   type ActionCall,
   type ApprovalCard,
   type ConnectionState,
@@ -43,6 +44,7 @@ import {
   oldestPending,
   placeCards,
 } from "../../../../packages/ui/src/cards/placement.ts";
+import type { ShownWait } from "../../../../packages/ui/src/cards/service-waits.ts";
 import { itemTitle, privateAnswerWords } from "../../../../packages/ui/src/cards/question-draft.ts";
 import { clockTime } from "../../../../packages/ui/src/format.ts";
 import { shelfMessages, withOpenQuestions } from "../../../../packages/ui/src/live.ts";
@@ -65,7 +67,8 @@ export type AskedRow = {
 };
 
 type ApprovalRow = { kind: "approval-card"; id: string; card: ApprovalCard };
-type RequestRow = ApprovalRow | QuestionRow | LateQuestionRow | AskedRow;
+type ServiceRow = { kind: "service"; id: string; wait: ShownWait };
+type RequestRow = ApprovalRow | QuestionRow | LateQuestionRow | AskedRow | ServiceRow;
 export type ChatShownRow = ShownRow | RequestRow;
 
 export const ASKED_WORDS = {
@@ -148,6 +151,7 @@ export function withQuestions(
   rows: readonly ShownRow[],
   given: Transcript,
   connection: Pick<ConnectionState, "canAnswer" | "engine">,
+  services: readonly ShownWait[] = [],
 ): ChatShownRow[] {
   const transcript = withOpenQuestions(given, connection.engine === true, true);
   const approvals = connection.engine ? transcript.approvals : [];
@@ -167,7 +171,13 @@ export function withQuestions(
         (late) => late.toolCallId === ask.id && sameRun(transcript, late.runId, live),
       ),
   );
-  if (approvals.length === 0 && cards.length === 0 && asks.length === 0 && lateCards.length === 0)
+  if (
+    services.length === 0 &&
+    approvals.length === 0 &&
+    cards.length === 0 &&
+    asks.length === 0 &&
+    lateCards.length === 0
+  )
     return [...rows];
   const row = (card: QuestionCard): QuestionRow => ({ kind: "question", id: card.id, card });
   const lateRow = (card: LateQuestion): LateQuestionRow => ({
@@ -210,9 +220,13 @@ export function withQuestions(
     NO_CALLS,
     [],
     lateRest,
-    { inTime: connection.engine === true },
+    { inTime: connection.engine === true, services },
   );
   const byId = new Map<string, RequestRow>([
+    ...services.map((wait) => {
+      const id = serviceWaitId(wait.seq);
+      return [id, { kind: "service", id, wait }] as const;
+    }),
     ...approvals.map((card) => [card.id, { kind: "approval-card", id: card.id, card }] as const),
     ...rest.map((card) => [card.id, row(card)] as const),
     ...lateRest.map((card) => [card.id, lateRow(card)] as const),
@@ -264,7 +278,7 @@ export function withQuestions(
   // messages that wait, or before its own run's ending: never above an earlier run's (#6442).
   const before = new Map<number, RequestRow[]>();
   for (const request of trailing) {
-    let at = end;
+    let at = request.kind === "service" ? wait : end;
     if (
       connection.engine &&
       (request.kind === "question" || request.kind === "approval-card") &&

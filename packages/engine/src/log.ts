@@ -1,7 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
+import { REMOVED_THROUGH } from "./earlier-answers.ts";
 import { pageCalls } from "./calls/record.ts";
 import { readMeta, writeMeta } from "./schema.ts";
 import { stmt } from "./statements.ts";
+import { fittingMessages, SIZED } from "./tasks/page-size.ts";
 import { ownWords, stateView, toMessages } from "./state.ts";
 import {
   ITEMS,
@@ -18,7 +20,7 @@ import type { FollowCursor, FollowResult, Message, Snapshot, StoredEvent } from 
 /** A follower this far behind gets a snapshot instead of the events. */
 export const FOLLOW_MAX_EVENTS = 128;
 export const FOLLOW_MAX_BYTES = 1024 * 1024;
-/** A task is followed with at most this many of its messages, and this many when none is asked. */
+/** A task is followed with at most this many of its messages. */
 export const FOLLOW_PAGE = 100;
 /** Events are kept at least this long. */
 export const EVENT_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -283,6 +285,13 @@ const waitsAbove = (db: DatabaseSync, taskId: string, before: number): Message[]
  */
 export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snapshot {
   const view = stateView(db);
+  if (limit !== undefined && limit > 1) {
+    const rows = stmt(
+      db,
+      `SELECT ${SIZED} FROM messages WHERE task_id = ? ORDER BY ordinal DESC LIMIT ?`,
+    ).all(taskId, limit);
+    if (rows.length) limit = fittingMessages(db, taskId, rows);
+  }
   const rest: Page =
     limit === undefined
       ? {
@@ -314,7 +323,13 @@ export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snap
  */
 export function follow(db: DatabaseSync, cursor: FollowCursor): FollowResult {
   const gone = db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(cursor.taskId) === undefined;
-  if (gone || cursor.after < prunedThrough(db) || cursor.after > headSequence(db)) {
+  const removed = Number(readMeta(db, REMOVED_THROUGH) ?? -1);
+  if (
+    gone ||
+    cursor.after < prunedThrough(db) ||
+    cursor.after <= removed ||
+    cursor.after > headSequence(db)
+  ) {
     return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId, cursor.limit) };
   }
   const gap = db
