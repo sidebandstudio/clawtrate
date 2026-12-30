@@ -21,6 +21,7 @@
   - status
   - contentinfo:
     - button "Check again"
+    - button "Report a problem"
 - navigation "Bots":
   - button "Search"
   - button "Collapse sidebar"

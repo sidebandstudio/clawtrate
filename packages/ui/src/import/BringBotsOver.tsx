@@ -43,6 +43,7 @@ import {
   startRows,
   startsOn,
   tickedAtFirst,
+  unfinishedOf,
   unsureLine,
   type BringOver,
   type BringRun,
@@ -91,7 +92,7 @@ export function chooseLine(bot: ImportBotPreview, anyBefore: boolean, as?: strin
           : bot.chats > 0
             ? W.checkMessages
             : unread === 0 && W.nothingNew,
-        bot.unfinished && W.mayBeIncomplete,
+        bot.unfinished && W.notComplete,
       ]
     : [
         anyBefore && W.isNew,
@@ -770,22 +771,20 @@ function cameLine(run: BringRun, source: string, bot: ImportBotPreview): string 
   if (result === undefined)
     return countsWords({ chats: bot.chats, routines: bot.schedules, skills: bot.skills });
   const { came, paused } = result;
-  const counts = countsWords(
-    { chats: came.chats ?? 0, routines: came.schedules ?? 0, skills: came.skills ?? 0 },
+  const line = countsWords(
+    {
+      chats: came.chats ?? 0,
+      ...(bot.before && { newMessages: came.messages ?? 0 }),
+      routines: came.schedules ?? 0,
+      skills: came.skills ?? 0,
+    },
     paused,
   );
-  // The preview counts chats without reading them. Only the result knows how many
-  // messages an existing chat gained, including a check that brought none.
-  if (
-    bot.before &&
-    bot.chats > 0 &&
-    !came.chats &&
-    !result.unfinished &&
-    (came.messages || !tickedAtFirst(bot))
-  ) {
-    return [counts, W.newMessages(came.messages ?? 0)].filter(Boolean).join(" · ");
-  }
-  return counts;
+  if (line !== "" || !bot.before || result.unfinished) return line;
+  if (Object.values(came).some((n) => n > 0)) return W.updated;
+  // What stayed behind may be new: only the engine having read it all says that nothing is.
+  if (leftGroups(result.left, run.product).total !== 0) return W.noneNewCame;
+  return bot.chats > 0 && !tickedAtFirst(bot) ? W.newMessages(0) : W.noneNew;
 }
 
 /** Panel 4: each bot as it lands; Close leaves it running, Stop keeps what landed. */
@@ -952,7 +951,7 @@ function Landed({
   onTryAgain: (source: string) => void;
   onLeft: () => void;
   onUndo: () => void;
-  /** Looks at the same source again, for what a run that ended partway didn't bring. */
+  /** Brings what a run that ended partway didn't, or looks at its source again. */
   onFinish: () => void;
   onDone: () => void;
 }) {
@@ -967,9 +966,12 @@ function Landed({
   const canUndo = run.bots.some((bot) => !bot.before && ids.has(bot.source)) || addedChats(run) > 0;
   // Ended partway, with no Undo pressed: every chosen bot is said, one that isn't here too.
   const partway = endedPartway(run) && !run.undoing && !owesUndo(run);
+  const finishes = partway && unfinishedOf(run) !== null;
+  // So is one a finished run says nothing of: its source no longer had it.
   const missing = (bot: ImportBotPreview) => {
+    if (run.result === undefined || run.undoing || owesUndo(run)) return null;
     const end = endingOf(run, bot.source);
-    if (!partway || (end !== "not-brought" && end !== "unknown")) return null;
+    if (end !== "not-brought" && end !== "unknown") return null;
     if (end === "unknown") return W.notConfirmed(bot.before);
     return bot.before ? W.notUpdated : W.notBrought;
   };
@@ -1086,7 +1088,7 @@ function Landed({
       {paused && <p className="other-fine bring-fine">{W.pausedNote(run.product)}</p>}
       {partway && (
         <p className="other-fine bring-fine" data-testid="bring-finish">
-          {W.finishFrom(run.product)}
+          {finishes ? W.finishRest : W.finishFrom(run.product)}
         </p>
       )}
       {unsure.length > 0 && !run.undoing ? (
@@ -1118,7 +1120,7 @@ function Landed({
         </button>
         {partway && (
           <button type="button" className="button" data-variant="primary" onClick={onFinish}>
-            {W.checkAgain}
+            {finishes ? W.finish : W.checkAgain}
           </button>
         )}
       </div>
@@ -1395,7 +1397,9 @@ export function BringBotsOver({
       const home = found.homes.find((each) => each.id === run.home);
       const originals = new Set(home?.bots?.map((bot) => bot.source));
       const again = !found.failed && pending.every((bot) => originals.has(bot.source));
-      const warning = W.undoWarning(names.length, run.product, again, alsoChats === true);
+      const going = new Set(pending.map((bot) => ids.get(bot.source)));
+      const stay = bots.filter(({ id }) => run.earlier?.includes(id) && !going.has(id)).length;
+      const warning = W.undoWarning(names.length, run.product, again, alsoChats === true, stay);
       confirmation = (
         <Confirm
           title={W.undoTitle(names)}
@@ -1435,6 +1439,7 @@ export function BringBotsOver({
         onLeft={() => setView({ at: "left" })}
         onUndo={() => (pending.length > 0 ? setAsking(run) : undo())}
         onFinish={() => {
+          if (over.finish()) return;
           const { home } = run;
           over.clear();
           setView({

@@ -27,6 +27,8 @@ const screen = vi.hoisted(() => ({ fontScale: 1 }));
 const sheets = vi.hoisted(
   () => [] as Array<{ options: Record<string, unknown>; choose: (index: number) => void }>,
 );
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
+vi.mock("../src/host/index.ts", () => ({ APP_VERSION: "0.2.4" }));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
