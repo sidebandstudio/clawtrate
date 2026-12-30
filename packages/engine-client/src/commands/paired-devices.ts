@@ -19,7 +19,7 @@ import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import { MARK_WORDS } from "@clawtrate/engine/mark-words";
-import { NO_SUCH_DEVICE } from "@clawtrate/engine/wire";
+import { FAULT_UNKNOWN, NO_SUCH_DEVICE } from "@clawtrate/engine/wire";
 
 /** The engine's refusals of a device command, by their exact words: only their kind crosses. */
 const NOT_ALLOWED = "not allowed";
@@ -33,10 +33,10 @@ const REFUSALS: Record<string, DeviceRefusal> = {
 /**
  * What became of a write whose call failed: a refusal the engine gave, by its kind; one that never
  * went (not connected, or a command it doesn't have), as refused; anything else, whether it went or
- * not, unknown.
+ * not, unknown, as is a fault after which the engine itself doesn't know.
  */
 export const failedWith = (error: unknown): PairedDeviceChange =>
-  error instanceof EngineRefusal
+  error instanceof EngineRefusal && !error.reason.endsWith(FAULT_UNKNOWN)
     ? { kind: "failed", reason: REFUSALS[error.reason] ?? "other" }
     : error instanceof NotAvailable ||
         (error instanceof Error &&

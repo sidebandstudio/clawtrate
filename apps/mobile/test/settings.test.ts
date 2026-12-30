@@ -850,6 +850,15 @@ describe("Paired devices", () => {
     expect(textOf(renderer.root.findByProps({ testID: "gateway-device" }))).toBe("New phone");
   });
 
+  it("#8238: this iPhone keeps its confirmed new name when the list can't be read after it", async () => {
+    const { renderer, tap, save, read, text } = await openDevices();
+    read.mockRejectedValueOnce(new Error("lost"));
+    tap("Rename Phone");
+    await act(() => save("New phone"));
+    expect(text()).toContain("couldn't read the paired devices");
+    expect(textOf(renderer.root.findByProps({ testID: "gateway-device" }))).toBe("New phone");
+  });
+
   it("#8238: Remove asks first, waits for confirmation from the engine, then refreshes and announces", async () => {
     const { renderer, tap, confirm, call, read, text } = await openDevices();
     const answer = Promise.withResolvers<void>();

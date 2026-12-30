@@ -881,11 +881,6 @@ function GatewayDetails({
   const machine = engine
     ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
     : undefined;
-  const list = paired?.read;
-  const ownName =
-    list?.kind === "listed"
-      ? list.devices.find((device) => device.id === list.self)?.name
-      : undefined;
   const mark = useOwnMark(runtime.ownMark);
   const marking = mark && machine !== undefined ? ownMarkView(mark.state, machine) : null;
   const press = (which: MarkButton["press"]) => void mark?.model[which]();
@@ -979,7 +974,7 @@ function GatewayDetails({
       <Group title={W.device}>
         <LabeledContent label={<Words color="text-muted">Name</Words>}>
           <Words testID="gateway-device">
-            {engineSession ? (ownName ?? engineSession.name) : DEVICE_NAME}
+            {engineSession ? (paired?.ownName ?? engineSession.name) : DEVICE_NAME}
           </Words>
         </LabeledContent>
         {deviceId ? (

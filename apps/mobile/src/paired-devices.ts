@@ -22,6 +22,8 @@ export function usePairedDevices(
   const [read, setRead] = useState<PairedDevicesRead | null>(null);
   const [note, setNote] = useState<Note | null>(null);
   const [busy, setBusy] = useState(false);
+  /** This iPhone as the engine last named it there, kept while the list is read again. */
+  const [ownName, setOwnName] = useState<string>();
   const held = useRef({ host, page: 0, request: 0, writing: false }).current;
   const connected = status === "connected";
 
@@ -30,6 +32,7 @@ export function usePairedDevices(
     held.host = host;
     setNote(null);
     setBusy(false);
+    setOwnName(undefined);
     held.writing = false;
     return () => {
       held.page++;
@@ -48,6 +51,7 @@ export function usePairedDevices(
         name: redact(device.name),
         ...(device.person && { person: redact(device.person) }),
       }));
+      setOwnName(answer.devices.find((device) => device.id === answer.self)?.name);
     }
     setRead(answer);
   }, [held, host, redact]);
@@ -99,6 +103,8 @@ export function usePairedDevices(
               alert: false,
             }),
       );
+      if (answer.kind === "done" && action === "rename" && device.id === read.self)
+        setOwnName(redact(name));
       if (list === held.request && refresh) {
         setRead(null);
         void load();
@@ -135,5 +141,5 @@ export function usePairedDevices(
   const retry = () => {
     if (here() && list === held.request) return load();
   };
-  return { read, note, busy, ask, retry, failed };
+  return { read, note, busy, ownName, ask, retry, failed };
 }
