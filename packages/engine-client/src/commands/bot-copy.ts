@@ -494,7 +494,12 @@ export const BOT_COPY_COMMANDS = {
     };
   },
   async duplicateBot(command, { client }) {
-    if (!sameRead(client, command.stamp))
+    const { worksOn } = command;
+    if (
+      !sameRead(client, command.stamp) ||
+      !client.canDuplicateOn(worksOn) ||
+      (worksOn === undefined ? client.bot(command.botId)?.worksOn != null : !command.source)
+    )
       return { kind: "not-sent", message: CHANGED_WHILE_CHOOSING, why: "unsent" };
     const name = copyName(command.name);
     if (name === null)
@@ -523,9 +528,9 @@ export const BOT_COPY_COMMANDS = {
       return await sent(
         client,
         "bot.duplicate",
-        { botId, name, copySource },
+        { botId, name, copySource, ...(worksOn && { worksOn }) },
         plan,
-        command.commandId,
+        command.commandId ?? (worksOn ? randomId() : undefined),
         (copyId) => {
           const why = failed.get(copyId);
           return why && copyFailed(why, source);

@@ -614,6 +614,103 @@ test.describe("one pane at a time", () => {
   });
 });
 
+test.describe("a chat read again while it is open", () => {
+  test.use(contextFor(WIDE));
+  const said = (page: Page, text: string) => transcript(page).getByText(text);
+  const lets = (page: Page) => page.evaluate(() => (window as unknown as Fixture).readEarlier!());
+
+  for (const [where, pages] of [
+    ["in the page before", ["held"]],
+    ["two pages before", ["other", "held"]],
+    ["in a page that comes after its read has ended", ["late"]],
+  ] as const)
+    test(`#7275: after a long gap the line being read is back, its message ${where}`, async ({
+      page,
+    }) => {
+      await open(page, 40);
+      await readTo(page, 9);
+      const before = await reading(page);
+      await afterGap(page, pages);
+      await expect(said(page, ENDING)).toHaveCount(0);
+      await lets(page);
+      await expect(said(page, ENDING)).toHaveCount(1);
+      await settle(page);
+      await isReading(page, before);
+      expect(await asked(page)).toBe(pages.length);
+    });
+
+  test("#7275: a second gap that leaves the same newest messages brings the line back too", async ({
+    page,
+  }) => {
+    await open(page, 40);
+    await readTo(page, 9);
+    const before = await reading(page);
+    for (const times of [1, 2]) {
+      await afterGap(page, ["held"]);
+      await expect(said(page, ENDING)).toHaveCount(0);
+      await lets(page);
+      await expect(said(page, ENDING)).toHaveCount(1);
+      await settle(page);
+      await isReading(page, before);
+      expect(await asked(page)).toBe(times);
+    }
+  });
+
+  for (const how of ["scrolls", "presses a message"])
+    test(`#7275: a reader who ${how} meanwhile stays where they are`, async ({ page }) => {
+      await open(page, 40);
+      await readTo(page, 9);
+      await afterGap(page, ["held"]);
+      await expect.poll(() => asked(page)).toBe(1);
+      await settle(page);
+      await transcript(page).hover();
+      if (how === "scrolls") {
+        const top = await laterTop(page);
+        await page.mouse.wheel(0, -200);
+        await expect.poll(async () => (await laterTop(page)) - top).toBeGreaterThan(100);
+      } else await page.mouse.click(...(await inSight(page)));
+      await settle(page);
+      const top = await laterTop(page);
+      await lets(page);
+      await expect(said(page, ENDING)).toHaveCount(1);
+      await settle(page);
+      expect(Math.abs((await laterTop(page)) - top)).toBeLessThanOrEqual(1);
+    });
+
+  test("#7275: a reader at the end stays there, and nothing earlier is read", async ({ page }) => {
+    await open(page, 40);
+    await afterGap(page, ["held"]);
+    await expect(said(page, "Later 60 is filed.")).toBeInViewport();
+    await settle(page);
+    expect(await short(page)).toBeLessThanOrEqual(1);
+    expect(await asked(page)).toBe(0);
+  });
+
+  for (const [why, pages] of [
+    ["the chat holds no more messages", ["other", "other"]],
+    ["the page before can't be read", ["fails"]],
+  ] as const)
+    test(`#7275: where ${why}, the search for the line ends and nothing moves`, async ({
+      page,
+    }) => {
+      await open(page, 40);
+      await readTo(page, 9);
+      await afterGap(page, pages);
+      await expect.poll(() => asked(page)).toBe(1);
+      await settle(page);
+      const top = await laterTop(page);
+      await lets(page);
+      await expect.poll(() => asked(page)).toBe(pages.length);
+      await settle(page);
+      expect(Math.abs((await laterTop(page)) - top)).toBeLessThanOrEqual(1);
+      // Nor later, as the next message comes.
+      await replies(page, "The cart fits too.");
+      await settle(page);
+      expect(Math.abs((await laterTop(page)) - top)).toBeLessThanOrEqual(1);
+      expect(await asked(page)).toBe(pages.length);
+    });
+});
+
 type Chat = ClawtrateState["transcripts"][string];
 
 /** Otto's disk task with a change made to it while it isn't open. */
@@ -679,6 +776,69 @@ const readAgain = (page: Page) =>
       put((chat) => ({ items: [...held, ...chat.items], hasMore: false }));
     };
   }, DISK);
+
+/**
+ * Otto's disk task, open, as the engine sends it after more came than it sends one by one: 60 newer
+ * messages and none of those before. Once let through (`readEarlier`), each page asked for brings
+ * what it held (`held`, and `late` a moment after its answer), 60 other messages (`other`, the last
+ * of them all that the chat can hold), or nothing (`fails`).
+ */
+const afterGap = (page: Page, pages: readonly ("held" | "late" | "other" | "fails")[]) =>
+  page.evaluate(
+    ({ key, pages }) => {
+      const w = window as unknown as Fixture;
+      const fixture = w.clawtrateFixture;
+      const { send } = fixture;
+      const put = (change: (chat: Chat) => Partial<Chat>) =>
+        fixture.setState((state) => {
+          const chat = state.transcripts[key]!;
+          const next = { ...chat, ...change(chat) };
+          return { ...state, transcripts: { ...state.transcripts, [key]: next } };
+        });
+      const held = fixture
+        .getState()
+        .transcripts[key]!.items.filter(({ id }) => !id.startsWith("later-"));
+      const filed = (id: string, words: string) =>
+        Array.from({ length: 60 }, (_, n) => ({
+          ...{ ...held.at(-1)!, id: `${id}-${n}`, messageId: `${id}-${n}` },
+          role: n % 2 ? ("assistant" as const) : ("user" as const),
+          blocks: [{ kind: "text" as const, text: `${words} ${n + 1} is filed.` }],
+        }));
+      put(() => ({ items: filed("later", "Later"), hasMore: true }));
+      const read = new Promise<void>((done) => (w.readEarlier = done));
+      let at = 0;
+      fixture.send = async (command) => {
+        if (command.type !== "loadEarlier") return send(command);
+        fixture.sent.push(command);
+        const brings = pages[at++];
+        await read;
+        if (brings === "fails" || brings === undefined) throw new Error("Not read.");
+        const back = () => put((chat) => ({ items: [...held, ...chat.items], hasMore: false }));
+        if (brings === "held") return back();
+        if (brings === "late") return void setTimeout(back, 100);
+        const last = at === pages.length;
+        put((chat) => ({
+          items: [...filed(`other-${at}`, `Page ${at}, other`), ...chat.items],
+          ...(last && { earlierLimit: true as const }),
+        }));
+        // Let the scroll that keeps the same words in view arrive before the read completes.
+        await new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        );
+      };
+    },
+    { key: DISK, pages },
+  );
+/** A point on a message in the middle of the view. */
+const inSight = (page: Page) =>
+  transcript(page).evaluate((scroller): [number, number] => {
+    const view = scroller.getBoundingClientRect();
+    const middle = view.top + view.height / 2;
+    const box = [...scroller.querySelectorAll(".bubble p")]
+      .map((each) => each.getBoundingClientRect())
+      .find((each) => each.top > middle)!;
+    return [box.left + 4, box.top + box.height / 2];
+  });
 
 /** The person chooses the notification of a reply in Otto's disk task. */
 const chooseNotice = (page: Page) =>

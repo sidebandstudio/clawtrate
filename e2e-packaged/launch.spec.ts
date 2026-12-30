@@ -281,12 +281,14 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // holds anything unsent, and `macPermissions` reads whether macOS lets the app see and use the
   // screen, and opens the page of each in System Settings. `draftCopy`, `draftsAre` and
   // `draftsChanged` read and write the second copy of unsent messages, and `onDraftCopyState` hears
-  // whether it could be written (#6853). Anything else here is a regression.
+  // whether it could be written (#6853). `copiedTheme` reads the theme in it for the first picture
+  // (#6863). Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "chatOnScreen",
     "chooseFolder",
     "computerKeys",
+    "copiedTheme",
     "desktopUpdates",
     "draftCopy",
     "draftsAre",
@@ -1553,6 +1555,39 @@ test("#6853: a message's words and file outlive the browser's storage, and a sen
     await expect(transcript.getByText(words, { exact: true })).toHaveCount(1);
     await expect(shown.getByTestId("composer-input")).toHaveValue("");
     await expect(chips(shown)).toHaveCount(0);
+  });
+});
+
+test("#6863: the theme in use outlives the browser's storage", async () => {
+  test.skip(!WINDOWS, "a copy on macOS seals its data under a Keychain that is gone as it ends");
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "theme-kept-")),
+  );
+  const storage = join(dir, "data", "Local Storage");
+  const connected = (shown: Page) =>
+    expect
+      .poll(async () => (await hello(shown)).state.connection.gatewayId, { timeout: 30_000 })
+      .not.toBeNull();
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown) => {
+      await connected(shown);
+      await shown.evaluate(() => localStorage.setItem("clawtrate.theme", "light"));
+    },
+  );
+  const thrownAway = () => {
+    expect(existsSync(storage), "the browser's storage").toBe(true);
+    rmSync(storage, { recursive: true });
+  };
+  await withCopy(dir, [], thrownAway, async (shown) => {
+    await connected(shown);
+    const theme = await shown.evaluate(() => ({
+      stored: localStorage.getItem("clawtrate.theme"),
+      attribute: document.documentElement.dataset.theme,
+    }));
+    expect(theme).toEqual({ stored: "light", attribute: "light" });
   });
 });
 

@@ -37,7 +37,6 @@ import {
   type AttachmentInfo,
   type BridgeResultByType,
   type LinkedThread,
-  type ThreadLink,
   type Bot,
   type MenuRow,
   type MeantFor,
@@ -109,7 +108,7 @@ import {
   type Written,
 } from "./secret-draft.ts";
 import { toldApartFiles } from "./same-name-files.ts";
-import { shownStamp } from "./stamp.ts";
+import { sameShown, shownStamp } from "./stamp.ts";
 import {
   draftAnew,
   draftArrived,
@@ -134,16 +133,7 @@ import {
 } from "./kept-drafts.ts";
 import { asPressed, cameBack, inOrder } from "./came-back.ts";
 import { pastedFrom } from "./pasted.ts";
-import {
-  awayLine,
-  dismissedLinks,
-  dismissLinks,
-  keepDismissed,
-  LINK_OFFER,
-  linksAway,
-  linksIn,
-  onlyLink,
-} from "./pasted-links.ts";
+import { LINK_OFFER, onlyLink, usePastedLinks } from "./pasted-links.ts";
 import {
   attachedAs,
   heldOf,
@@ -217,6 +207,8 @@ import {
 import { DictationBar, DictationNote, setDictatingNow, useSpeechOn } from "./Dictation.tsx";
 import { useSpeechServices } from "./speech-services.ts";
 import {
+  answerPress,
+  beginAnswer,
   boxBegun,
   boxEmptied,
   boxLeft,
@@ -227,6 +219,7 @@ import {
   storeDraftAnswers,
   together,
   useDraftAnswers,
+  wroteAnswers,
 } from "./draft-answers.ts";
 import {
   boxQuestion,
@@ -244,13 +237,13 @@ import {
   type SendMode,
 } from "./live.ts";
 import {
-  AnswersNext,
   TEAM_BOX_WORDS,
   teamAtRows,
   teamSendName,
   whoMaySee,
   type OpenChatBox,
-} from "./team-chat/at-team.tsx";
+} from "./team-chat/at-team.ts";
+import "./team-chat/open-chat.css";
 import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
 import { menuHasKeyboard } from "./window-keys.ts";
 import { Menu, menuInSight } from "./Menu.tsx";
@@ -1149,6 +1142,7 @@ export function Composer({
   quoteTags = false,
   taskKey,
   transcript,
+  recordedQuestions,
   connected,
   notesHost,
   notices,
@@ -1181,6 +1175,7 @@ export function Composer({
   quoteTags?: boolean;
   taskKey: string;
   transcript: Transcript | undefined;
+  recordedQuestions?: Transcript["questions"] | undefined;
   connected: boolean;
   notesHost: HTMLElement;
   notices: Notice[];
@@ -1227,6 +1222,7 @@ export function Composer({
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const workMachines = useClawtrateSelector((state) => state.workMachines);
+  const runsHeld = useClawtrateSelector((state) => state.runsHeld === true);
   const bridge = useBridge();
   const holdingId = useId();
   const missingId = useId();
@@ -2186,7 +2182,10 @@ export function Composer({
     !holdsContent({ text: "", files, tokens, quotes, linked: taskKeys }) &&
     !quotesKeptAt(gatewayId, taskKey) &&
     !listening;
+  const { question: meantFor, press } = useDraftAnswers(draftKey);
   useEffect(() => {
+    // An answer on its way is still in the box: what is put in now would go with it.
+    if (press) return;
     const words = takeLinkWords(gatewayId, taskKey);
     if (!words) return;
     if (words.once && (text === words.text || text.endsWith(`\n\n${words.text}`))) return;
@@ -2197,7 +2196,7 @@ export function Composer({
     else return setLeftOut({ words: words.text, draft: draftKey });
     setLeftOut(null);
     linkWordsIn.current += 1;
-  }, [linkArrivals, gatewayId, taskKey, draftKey, text, putDraft, appendDraft, textAlone]);
+  }, [linkArrivals, gatewayId, taskKey, draftKey, text, putDraft, appendDraft, textAlone, press]);
   if (leftOut && ((text === "" && textAlone) || draftHome(leftOut.draft) !== draftKey))
     setLeftOut(null);
   /** The example in a task of its own, unsent: this draft stays where it is. */
@@ -2331,7 +2330,6 @@ export function Composer({
   const secretSincePick = useRef(false);
   // Nor do words answer any other question they weren't begun for.
   const boxAsks = boxQuestion(transcript, viewOf);
-  const meantFor = useDraftAnswers(draftKey);
   const boxEmpty = !holdsContent({ text, files, tokens, quotes, linked: taskKeys });
   const asMessage =
     boxAsks !== null &&
@@ -2369,6 +2367,48 @@ export function Composer({
     } else boxBegun(draftKey, text);
   }, [boxEmpty, boxAsks, meantFor, draftKey, text]);
   useLayoutEffect(() => () => boxLeft(draftKey), [draftKey]);
+  const clearAnswer = useCallback(
+    (home: string, words: string, question: string) => {
+      const kept = keptEntry(home);
+      const same = kept.words === words && kept.answers === question;
+      // Words with no room in the storage left an earlier draft of theirs there.
+      if (!kept.words || same || unkeptDrafts().has(home)) {
+        endWhy(home);
+        setText("", { answers: null });
+        return;
+      }
+      // Another window has put a draft of its own there since.
+      letGoTyped(home);
+      wroteAnswers(home, kept.answers, kept.sent ? null : undefined);
+      draftWritten(home);
+    },
+    [setText],
+  );
+  useLayoutEffect(() => {
+    if (!engine || !meantFor || !text || isSecretDraft(draftKey)) return;
+    const sent = answerPress(draftKey);
+    if (sent && (!connected || !sameShown(sent, bridge.getState().connection))) {
+      setDraftAnswers(draftKey, meantFor, null);
+      return;
+    }
+    const card = recordedQuestions?.find((each) => each.id === meantFor);
+    const secret = card?.delivery !== undefined || card?.questions.some((item) => item.secret);
+    if (!secret && (!card || card.status === "pending")) {
+      if (sent === null && !whyBack(draftKey).some((line) => line.title === UNCONFIRMED))
+        sayWhy(draftKey, CAME_BACK.unsure);
+      return;
+    }
+    // Older records say only that the question was answered.
+    const given = (card?.raw as { answer?: { text?: unknown; optionId?: unknown } } | null)?.answer;
+    const confirmed =
+      sent !== undefined &&
+      card?.status === "answered" &&
+      typeof given?.optionId !== "string" &&
+      (typeof given?.text !== "string" || given.text === text.trim());
+    if (secret || confirmed) return clearAnswer(draftKey, text, meantFor);
+    if (sent === null) endWhy(draftKey);
+    setDraftAnswers(draftKey, null);
+  }, [engine, meantFor, text, recordedQuestions, draftKey, press, connected, bridge, clearAnswer]);
   // What the words the box was emptied of were for: Undo brings that back with them.
   const stood = useRef<{ text: string; meant: string | null } | null>(null);
   const emptied = useRef(new Map<string, string | null>());
@@ -2565,7 +2605,7 @@ export function Composer({
     !waitsForStop &&
     holding === null &&
     !engineAway;
-  const canSend = hasContent && ready;
+  const canSend = hasContent && ready && !press;
   const unreadAt = files.findIndex((file) => file.unreadable);
   const unread = files[unreadAt];
   const unreadPlace = twins[unreadAt]?.place;
@@ -2722,6 +2762,7 @@ export function Composer({
       if (chooseBot) return;
       const question = (asAnswer ? behind : view)?.answers ?? null;
       const home = draftHome(draftNow.current);
+      if (answerPress(home)) return;
       if (!mayGo(home, quoteOnly ? "send" : how, handTo === null ? question : null)) {
         // Said above the box already, unless another key or the menu asked for this.
         if (!secretStays && !waitsForStop && !view.offline && holding === null)
@@ -2812,12 +2853,19 @@ export function Composer({
         takeDraft();
         const words = text;
         hideAnswer();
-        setAnswering(true);
-        setText("", { answers: null });
+        const sending = engine && !secretly ? shownStamp(bridge.getState().connection) : null;
+        const stillOurs = sending && beginAnswer(home, question.id, sending);
+        if (sending) {
+          endWhy(home);
+          handedOff();
+        } else {
+          setAnswering(true);
+          setText("", { answers: null });
+        }
         const failed = await pressQuestion(
           bridge,
           bridge.invoke,
-          shownStamp(bridge.getState().connection),
+          sending ?? shownStamp(bridge.getState().connection),
           {
             type: "answerQuestion",
             key: taskKey,
@@ -2827,10 +2875,19 @@ export function Composer({
             }),
           },
         );
-        handedOff();
-        setAnswering(false);
+        if (stillOurs) {
+          if (!stillOurs()) return;
+          if (failed === null) clearAnswer(home, words, question.id);
+          else {
+            endWhy(home);
+            setDraftAnswers(home, question.id);
+          }
+        } else {
+          handedOff();
+          setAnswering(false);
+        }
         if (failed === null) onAnnounce("Answer sent");
-        else {
+        else if (!sending) {
           // Back in the box a secret is still one, also with its question gone by now.
           const answers = question.questions.some((each) => each.secret) ? question.id : null;
           const now = draftHome(draftNow.current);
@@ -2838,8 +2895,9 @@ export function Composer({
           // Any other is its answer still, unless words for something else are in the box by now.
           const meant = alone ? question.id : null;
           restoreMeant({ text: words, handTo: null }, "failed send", answers, meant);
-          onNotice({ title: "Couldn't send this answer.", reason: failed, back: true });
         }
+        if (failed !== null)
+          onNotice({ title: "Couldn't send this answer.", reason: failed, back: true });
         return;
       }
       if (how === "new-task" && (files.length > 0 || reading !== null)) {
@@ -3220,7 +3278,7 @@ export function Composer({
           open.onSent();
         }
         if (view.mode === "hold") onAnnounce(engine ? "Message accepted" : "Held until you answer");
-        else if (how === "queue" || view.stopping) onAnnounce("Sends when it's done");
+        else if (how === "queue" || view.stopping) onAnnounce(queuedWords(runsHeld));
       } catch (error) {
         // The engine took it, and its message is in the conversation or on its way there: it isn't
         // given back to be sent twice. A new task's says so here, since none of it shows in this one.
@@ -3314,6 +3372,7 @@ export function Composer({
       taskKey,
       draftKey,
       setText,
+      clearAnswer,
       setTokens,
       setHandTo,
       restoreMeant,
@@ -3333,6 +3392,7 @@ export function Composer({
       teamName,
       stop,
       runId,
+      runsHeld,
     ],
   );
 
@@ -3390,7 +3450,7 @@ export function Composer({
         focusRef.current?.focus();
       } else if (event.key.toLowerCase() === "l" && !event.shiftKey) {
         const selected = globalThis.getSelection?.()?.toString() ?? "";
-        if (!selected.trim() || target === focusRef.current) return;
+        if (!selected.trim() || target === focusRef.current || press) return;
         event.preventDefault();
         setText(text ? `${text}\n${selected}` : selected);
         focusRef.current?.focus();
@@ -3398,7 +3458,7 @@ export function Composer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, mayStop, stop, sendAs, focusRef, setText, text, listening, dictation]);
+  }, [view, mayStop, stop, sendAs, focusRef, setText, text, press, listening, dictation]);
 
   // The "/" and "@" menus (F-071, F-070): read when a menu opens, and again with the typed query
   // when an answer hit MAX_MENU_ROWS or was read for a narrower query. Only the latest read's
@@ -3794,6 +3854,7 @@ export function Composer({
   // An "@" query that went on past a space (`menuAt`): a single word or a "/" never holds one.
   const continuedPhrase = picker?.trigger === "@" && /\s/.test(picker.query);
   const onFieldKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (press) return;
     if (event.key === "Escape" && themeCommand.asking && !event.nativeEvent.isComposing) {
       event.preventDefault();
       event.stopPropagation();
@@ -3950,6 +4011,7 @@ export function Composer({
   const pickerOpens = () => void (secretSincePick.current = secretNow.current !== null);
   const addFiles = useCallback(
     (list: FileList | File[], asked = false, insteadOf?: string) => {
+      if (press) return;
       // Added while a secret is asked for (`asked`: since the picker opened), or typed: it may be part of that.
       const beside =
         asked || secretNow.current !== null || isSecretDraft(draftHome(draftNow.current));
@@ -3966,7 +4028,7 @@ export function Composer({
         return { files: limitPreviews(gateway, draftTask, next), batchRefusal: null };
       });
     },
-    [fileLimit, gateway, draftTask],
+    [press, fileLimit, gateway, draftTask],
   );
   useImperativeHandle(attachFiles, () => (list) => addFiles(list), [addFiles]);
   // A picker still open as this box goes answers the input it was opened from, which React no longer
@@ -4085,9 +4147,18 @@ export function Composer({
     secret === null &&
     !isSecretDraft(draftKey) &&
     !(view.mode === "hold" && view.answers !== null);
-  /** Whether a link in the words is of a chat listed here, other than this one. */
-  const linkable = ({ gateway: on, key }: ThreadLink) =>
-    on === gatewayNow && key !== taskKey && listedTask(key) !== undefined;
+  const botsById = new Map(bots.map((each) => [each.id, each]));
+  const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
+  const { linkable, offered, dismissOffer, offer, elsewhere } = usePastedLinks({
+    text: offersLinks ? text : "",
+    draftKey,
+    gateway: gatewayNow,
+    taskKey,
+    taskKeys,
+    listedTask,
+    turning,
+    bot: (toBot ?? bot).name,
+  });
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const { files, text } = pastedFrom(event.clipboardData);
     if (!text) event.preventDefault();
@@ -4130,7 +4201,7 @@ export function Composer({
       turned.current.push({ words, without, key, undone: false });
       setTaskKeys((current) => [...current, key]);
     }
-    onAnnounce(`${listed[0]!.title || UNTITLED_THREAD} added`);
+    onAnnounce(LINK_OFFER.added(listed));
   };
   /** After any other edit, Redo brings back none that was undone. */
   const endRedo = () => void (turned.current = turned.current.filter(({ undone }) => !undone));
@@ -4154,14 +4225,13 @@ export function Composer({
       return undone ? others : [...others, paste.key];
     });
   };
-  const botsById = new Map(bots.map((each) => [each.id, each]));
-  const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
   // A chat dropped anywhere on the conversation, or linked from its menu or from Search.
   useLayoutEffect(() =>
     showLinkBox({
       bot: (handTo ?? bot).name,
       // Without a connection the client links none.
       takes: (key) =>
+        !press &&
         connected &&
         (key === null ||
           (key !== taskKey && !taskKeys.includes(key) && listedTask(key) !== undefined)),
@@ -4180,23 +4250,12 @@ export function Composer({
     }),
   );
 
-  const allInWords = offersLinks ? linksIn(text, linkable) : [];
-  const inWords = allInWords.filter(linkable);
-  const linkedAway = linksAway(allInWords, gatewayNow);
-  const offered = inWords
-    .map(({ key }) => key)
-    .filter(
-      (key) => key !== turning && !taskKeys.includes(key) && !dismissedLinks(draftKey).has(key),
-    );
-  const wordsLink = inWords.map(({ key }) => key).join("\n");
-  useEffect(() => keepDismissed(draftKey, wordsLink.split("\n")), [draftKey, wordsLink]);
-  const [, setDismissals] = useState(0);
   const linkOffered = async () => {
     const listed = await lookUp(offered);
     const keys = listed.map(({ link }) => link.key);
     if (keys.length === 0) return;
     setTaskKeys((current) => [...current, ...keys.filter((key) => !current.includes(key))]);
-    onAnnounce(`${listed.map(({ title }) => title || UNTITLED_THREAD).join(", ")} added`);
+    onAnnounce(LINK_OFFER.added(listed));
   };
 
   /**
@@ -4235,6 +4294,7 @@ export function Composer({
         message={message}
         by={namedAfter(message, shelf[index - 1])}
         machines={workMachines}
+        runsHeld={runsHeld}
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
@@ -4383,17 +4443,16 @@ export function Composer({
     rows.push(
       <div className="shelf-row" data-wrap="" key="choose-bot">
         <span className="shelf-text" role="status">
-          These words come from two drafts. Choose who gets them.
+          {HAND_TO_WORDS.choose}
         </span>
       </div>,
     );
   }
-  if (offered.length > 0) {
-    const titles = offered.map((key) => listedTask(key)?.title || UNTITLED_THREAD);
+  if (offer) {
     rows.push(
       <div className="shelf-row" data-wrap="" key="link-offer" data-testid="link-offer">
         <span className="shelf-text" role="status">
-          {LINK_OFFER.line((toBot ?? bot).name, titles)}
+          {offer}
         </span>
         <button type="button" className="button" data-size="sm" onClick={() => act(linkOffered)}>
           {LINK_OFFER.link(offered.length)}
@@ -4404,23 +4463,18 @@ export function Composer({
           data-variant="quiet"
           aria-label="Dismiss"
           title="Dismiss"
-          onClick={() =>
-            act(() => {
-              dismissLinks(draftKey, offered);
-              setDismissals((count) => count + 1);
-            })
-          }
+          onClick={() => act(dismissOffer)}
         >
           <CloseIcon />
         </button>
       </div>,
     );
   }
-  if (linkedAway.length > 0) {
+  if (elsewhere) {
     rows.push(
       <div className="shelf-row" data-wrap="" key="link-away" data-testid="link-away">
         <span className="shelf-text" role="status">
-          {awayLine((toBot ?? bot).name, linkedAway)}
+          {elsewhere}
         </span>
       </div>,
     );
@@ -5182,6 +5236,7 @@ export function Composer({
               type="button"
               className="icon-button"
               aria-label="Attach files"
+              disabled={!!press}
               title="Attach files"
               onClick={() => {
                 pickerOpens();
@@ -5209,7 +5264,8 @@ export function Composer({
               aria-label={fieldName}
               {...answerMask.field}
               data-testid="composer-input"
-              readOnly={themeCommand.asking || undefined}
+              readOnly={!!press || themeCommand.asking || undefined}
+              aria-busy={!!press || undefined}
               onChange={(event) => {
                 const { value } = event.target;
                 if (placing.current) {
@@ -5248,7 +5304,7 @@ export function Composer({
                   : undefined
               }
               onKeyDown={onFieldKey}
-              onPaste={onPaste}
+              onPaste={press ? undefined : onPaste}
             />
             {answerMask.control}
             {holding !== null && (
@@ -5285,6 +5341,7 @@ export function Composer({
                 ref={modeRef}
                 type="button"
                 className="send-mode"
+                disabled={!!press}
                 aria-haspopup="menu"
                 aria-expanded={menu === "mode"}
                 aria-label={`How to send: ${view.modeWord}`}
@@ -5293,6 +5350,11 @@ export function Composer({
                 {view.modeWord}
                 <ChevronIcon />
               </button>
+            )}
+            {press && (
+              <span className="composer-status" role="status">
+                Sending…
+              </span>
             )}
             {view.stopping && (
               <span className="composer-status">
@@ -5330,6 +5392,7 @@ export function Composer({
                 type="button"
                 className="icon-button"
                 data-variant="quiet"
+                disabled={!!press}
                 aria-label={DICTATION_WORDS.dictate}
                 title={DICTATION_WORDS.dictate}
                 data-testid="dictate"
@@ -5369,7 +5432,14 @@ export function Composer({
             )}
             {/* A bot that is gone has no face: Send names it, and nobody else answers. */}
             {openChat && !stopsAll && (handTo === null || toBot) && (
-              <AnswersNext bot={toBot ?? bot} named={handTo !== null} />
+              <span
+                className="composer-answers"
+                data-named={handTo ? "" : undefined}
+                data-testid="composer-answers"
+                aria-hidden="true"
+              >
+                <Avatar key={(toBot ?? bot).id} bot={toBot ?? bot} />
+              </span>
             )}
             <button
               ref={sendRef}
@@ -5537,6 +5607,10 @@ function isLive(run: Run): boolean {
   return run.state === "running" || run.state === "waiting" || run.state === "stopping";
 }
 
+/** What a queued message waits for: the run before it, or the update the engine just started on. */
+const queuedWords = (runsHeld: boolean) =>
+  runsHeld ? "Sends after the update" : "Sends when it's done";
+
 /** What a waiting message asks of the bot of `taskKey` as it is now (`askedWhere`). */
 function useAskedWhere(meantFor: MeantFor, taskKey: string) {
   const { bots, accounts, workMachines, connection } = useClawtrateState();
@@ -5610,6 +5684,7 @@ export function ShelfRow({
   message,
   by = null,
   machines,
+  runsHeld = false,
   taskKey,
   stopping,
   asking,
@@ -5627,6 +5702,8 @@ export function ShelfRow({
   /** With a team, someone else's name, over the first of their messages in a row. */
   by?: string | null;
   machines?: readonly WorkMachine[] | undefined;
+  /** The engine runs nothing until its update is over (`ClawtrateState.runsHeld`). */
+  runsHeld?: boolean;
   taskKey: string;
   stopping: boolean;
   asking: boolean;
@@ -5794,7 +5871,7 @@ export function ShelfRow({
       ? "Held until you answer"
       : meantFor
         ? null
-        : (wait?.label ?? "Sends when it's done");
+        : (wait?.label ?? queuedWords(runsHeld));
   const explained = meantFor !== undefined || wait?.removed === true;
   const edit = (
     <button
@@ -5849,6 +5926,7 @@ export function ShelfRow({
         !stopping &&
         !asking &&
         steers &&
+        message.via === undefined &&
         !message.apart &&
         !closed &&
         !waits && (

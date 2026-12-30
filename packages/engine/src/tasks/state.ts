@@ -870,10 +870,13 @@ const fold = (text: string): string => {
  */
 function unmark(text: string): string {
   if (text.includes("](")) text = text.replace(/\[([^[\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1");
-  if (text.includes("*")) text = text.replace(/(?<!\w)\*{1,3}(?!\s)([^*]+)(?<!\s)\*{1,3}/g, "$1");
+  if (text.includes("*")) {
+    // Bold can start partway through a word. Require a matching pair and leave 2*3*4 and globs alone.
+    text = text.replace(/(?<![*/\\])(\*{2,3}|(?<!\w)\*)(?![\s*])([^*]+)(?<!\s)\1(?!\*)/g, "$2");
+  }
   // Keep long runs whole, as drawnWords does for a device token.
   if (text.includes("_") && !/[\w-]{43}/.test(text)) {
-    text = text.replace(/(?<!\w)_{1,2}(?!\s)([^_]+)(?<!\s)_{1,2}(?!\w)/g, "$1");
+    text = text.replace(/(?<![\w/\\])_{1,2}(?!\s)([^_]+)(?<!\s)_{1,2}(?!\w)/g, "$1");
   }
   if (text.includes("~~")) text = text.replace(/~~([^~]+)~~/g, "$1");
   return text.replace(/\s{2,}|[^\S ]/g, " ");
@@ -882,10 +885,16 @@ function unmark(text: string): string {
 /** Keep the contents of inline code literal. A blank line ends a phrase. */
 function paragraphWords(text: string): string {
   if (!text.includes("`")) return unmark(text).trim();
-  return text
-    .split(/(?<!`)`+([^`]+)`+/)
-    .map((part, i) => (i % 2 ? part : unmark(part)))
-    .join("")
+  // Keep both ends of emphasis around code in the same pass. Number even unmatched backticks
+  // so none can be mistaken for a placeholder. A link address can take a placeholder with it.
+  const spans: string[] = [];
+  const prose = text.replace(/(?<!`)`+([^`]+)`+|`+/g, (ticks, code?: string) => {
+    const index = spans.length;
+    spans.push(code ?? ticks);
+    return `\`${index}\``;
+  });
+  return unmark(prose)
+    .replace(/`(\d+)`/g, (_, index: string) => spans[Number(index)]!)
     .trim();
 }
 
