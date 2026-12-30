@@ -1943,6 +1943,16 @@ A chat of a [bot team](#bot-teams) is an ordinary task of the team's lead ([`bot
 
 **Stop.** `botTeam.stop` `{ taskId }` (`operate`) stops everyone at work in the chat: the lead, and each run in the tasks under it, also one from an earlier message and one that waits for an approval, whose card closes as with any stopped run. It takes back what is queued and each retry. An answer or a reply that waits is kept for the next run. A message the person has waiting in the chat still runs, as after `turn.stop`, and so does what they or a routine started by themselves in a helper's task, with every run that led to: a bot asked there, one they handed it on to, a reply, an answer. What they add to a helper's run is part of that run. Work whose first message went with a deleted task is left too: the record can't tell then whether the person wrote it there or sent it with "@" from the chat. `turn.stop` reaches only the lead's run and what that run asked for. A task that is no team's chat is refused with "That isn't a bot team's chat."
 
+#### Show me the plan first
+
+Turn this on for a bot team in Settings on a computer. The lead can read in its usual session. For a new request in the chat it asks before changes, even with full access. A reply to a helper uses the lead's usual setting. The lead can answer a question on its own. For help it calls `show_team_plan` with up to five independent steps. Each step names a helper in this chat and gives the whole message it will receive. In an open chat the helpers also get recent messages. Files cannot go with a plan.
+
+The engine refuses a bot's `task.start` and `task.write` throughout that chat, including helpers, retries and routines. A person can still write directly to a bot with @. The switch stays on after Start. Further work for helpers needs a new plan.
+
+The latest plan waits as a line in the chat across restarts. It holds no run open, even for a routine. A new plan replaces it. An Owner or Manager with `operate` can take out steps, choose other helpers and press Start. Changes to the card stay on that screen until the press. The first accepted press wins. The engine takes the words from its own record, checks every helper and starts one task per chosen bot together with the receipt in one write. If any check fails nothing starts. Each bot receives its steps together in order. The lead learns which steps went to whom and which to leave out when the answers arrive. Stop reaches all the runs the plan started.
+
+An engine with this choice says `welcome.botTeams.plans`. It keeps `planFirst` in `meta` for that team. A save from an older app leaves the choice alone. Older apps and the iPhone show the lead's words without the card. **Putting the engine back to a version without this choice lets helpers start without a plan.**
+
 #### An open chat
 
 A chat keeps the route it began with, so one that is open was open from its first word. Changing the team's route changes only chats opened afterwards. In an open chat the lead still answers, or the bot a person writes to with "@" ([`task.handTo`](#a-persons-message-to-another-bot)). What is said there starts no run, and every limit is the same.

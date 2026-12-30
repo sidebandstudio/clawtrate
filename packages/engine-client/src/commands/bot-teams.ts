@@ -88,17 +88,30 @@ const askedOf = ({ taskId, botId, asked, state, actions, run }: BotTeamAsked): T
 
 const given = (
   client: EngineClient,
-  { name, goal, example, leadBotId, route, members }: BotTeamSettings,
-) => ({
-  name,
-  goal,
-  example,
-  leadBotId,
-  ...routeOf(client, route),
-  members: members.map(({ botId, role }) => ({ botId, role })),
-});
+  { name, goal, example, leadBotId, route, members, planFirst }: BotTeamSettings,
+) => {
+  if (planFirst !== undefined && !client.state.connection.botTeamPlans) throw new NotAvailable();
+  return {
+    ...(planFirst !== undefined && { planFirst }),
+    name,
+    goal,
+    example,
+    leadBotId,
+    ...routeOf(client, route),
+    members: members.map(({ botId, role }) => ({ botId, role })),
+  };
+};
 
 export const BOT_TEAM_COMMANDS = {
+  async startBotTeamPlan({ messageId, planId, steps, stamp }, { client }) {
+    keepsTeams(client, stamp);
+    if (!client.state.connection.botTeamPlans) throw new NotAvailable();
+    await client.command("botTeam.plan.start", {
+      messageId,
+      planId,
+      steps: steps.map(({ id, botId }) => ({ id, botId })),
+    });
+  },
   async createBotTeam({ team, proposal, stamp }, { client }) {
     keepsTeams(client, stamp);
     hasRoom(client);

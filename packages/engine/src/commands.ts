@@ -17,6 +17,7 @@ import { COMPUTER_NAME_DECIDERS } from "./computer-renames.ts";
 import { DEVICE_CHANGE_DECIDERS } from "./device-changes.ts";
 import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_DECIDERS } from "./bots/team-chat.ts";
+import { TEAM_PLAN_DECIDERS } from "./bots/team-plan.ts";
 import { BOT_TEAM_DECIDERS } from "./bots/teams.ts";
 import { BRIEF_DECIDERS } from "./briefs/commands.ts";
 import { PROPOSE_DECIDERS } from "./briefs/propose.ts";
@@ -184,6 +185,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...ASKED_UPDATE_DECIDERS,
   ...BOT_COMMANDS_DECIDERS,
   ...BOT_TEAM_DECIDERS,
+  ...TEAM_PLAN_DECIDERS,
   ...BOT_TEAM_CHAT_DECIDERS,
   ...APP_DECIDERS,
   ...IMPORT_DECIDERS,

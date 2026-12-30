@@ -2228,6 +2228,13 @@ export type BridgeCommand =
   | { type: "openBotTeamChat"; teamId: string; stamp: GatewayStamp }
   /** Stops every bot at work in the team's chat `key` (`Task.teamChat`), its lead's run too. */
   | { type: "stopBotTeam"; key: string }
+  | {
+      type: "startBotTeamPlan";
+      messageId: string;
+      planId: string;
+      steps: { id: string; botId: string }[];
+      stamp: GatewayStamp;
+    }
   // The apps of an engine that keeps them (`ConnectionState.apps`), listed in the state (`apps.ts`).
   /** Keeps an app a bot made, past the task it was made in. */
   | { type: "saveApp"; appId: string; stamp: GatewayStamp }
@@ -2851,6 +2858,7 @@ export type BridgeResultByType = {
   /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
   openBotTeamChat: { key: string; botId: string };
   stopBotTeam: void;
+  startBotTeamPlan: void;
   saveApp: void;
   savePageAsApp: { appId: string };
   renameApp: void;
@@ -3909,7 +3917,7 @@ function botId(value: unknown): string {
 
 /** A bot team as New team and Edit team send it. What each part may be is the engine's to refuse. */
 function botTeamSettings(value: unknown): BotTeamSettings {
-  const { name, goal, example, leadBotId, route, members } = record(value, "team");
+  const { name, goal, example, leadBotId, route, members, planFirst } = record(value, "team");
   if (!Array.isArray(members) || members.length > BOT_TEAM_MAX_BOTS)
     throw new Error("invalid team");
   return {
@@ -3918,6 +3926,7 @@ function botTeamSettings(value: unknown): BotTeamSettings {
     example: shortText(example, BOT_TEAM_GOAL_MAX_CHARS * 2, "example task"),
     leadBotId: botId(leadBotId),
     route: oneOf(route, ["lead", "open"] as const, "route"),
+    ...(planFirst !== undefined && { planFirst: flag(planFirst) }),
     members: members.map((each) => {
       const member = record(each, "team");
       return {
@@ -7108,6 +7117,21 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...botTeamPress(command.proposal),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "startBotTeamPlan": {
+      if (!Array.isArray(command.steps) || command.steps.length === 0 || command.steps.length > 5)
+        throw new Error("invalid plan");
+      return {
+        type: command.type,
+        stamp: gatewayStampOf(command.stamp),
+        messageId: id(command.messageId, "message"),
+        planId: id(command.planId, "plan"),
+        steps: command.steps.map((each) => {
+          const { id: stepId, botId: helper, ...other } = record(each, "step");
+          if (Object.keys(other).length) throw new Error("invalid step");
+          return { id: id(stepId, "step"), botId: botId(helper) };
+        }),
+      };
+    }
     case "stopBotTeam":
       return { type: command.type, key: sessionKey(command.key) };
     case "removeBotTeam":

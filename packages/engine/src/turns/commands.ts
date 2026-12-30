@@ -1,3 +1,4 @@
+import { planChat } from "../bots/plan-gate.ts";
 import {
   ALLOW_ALWAYS,
   ALLOW_LASTING,
@@ -1694,6 +1695,11 @@ function mayJoin(
   { isTheirs }: Command,
   { spoken = false, queued }: { spoken?: boolean; queued?: string },
 ): boolean {
+  if (
+    state.message(turn.messageId)?.fromTask !== undefined &&
+    planChat(state, turn.taskId)?.taskId === turn.taskId
+  )
+    return false;
   if (isTheirs === undefined) return true;
   const messageIds = [turn.messageId, ...(queued === undefined ? [] : [queued])];
   const turnIds = [...retriedTurns(state, turn), turn.id];

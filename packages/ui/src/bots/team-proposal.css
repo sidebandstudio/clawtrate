@@ -98,3 +98,24 @@
   -webkit-line-clamp: 4;
   overflow: hidden;
 }
+
+.team-step-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+.team-step-actions .b-select {
+  min-width: 0;
+  flex: 1;
+}
+.team-step-actions .button {
+  flex: none;
+}
+.team-step-brief {
+  display: block;
+  margin-top: var(--space-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}

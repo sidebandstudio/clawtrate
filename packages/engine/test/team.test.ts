@@ -2603,6 +2603,15 @@ describe("#3617: what each role may ask for", () => {
     expect(every.filter((kind, n) => every.indexOf(kind) !== n)).toEqual(["bot.picture"]);
   });
 
+  it("#8116: Start needs operate and only an Owner or Manager can approve the plan on a shared engine", () => {
+    const kind = "botTeam.plan.start";
+    expect(COMMAND_SCOPES[kind]).toBe("operate");
+    for (const role of ["owner", "original", "manager", undefined] as const)
+      expect(roleRefusal(role, kind)).toBeUndefined();
+    for (const role of ["member", "unassigned"] as const)
+      expect(roleRefusal(role, kind)).toBeDefined();
+  });
+
   it("#3617: every tool a bot can call is named by whose words in the turn may lead to it", () => {
     // A new tool fails here until it is named. Each check of the words has tests of its own.
     const whose = {
@@ -2703,6 +2712,7 @@ describe("#3617: what each role may ask for", () => {
         "refresh_models",
         "list_bot_teams",
         "propose_bot_team",
+        "show_team_plan",
         "computer",
       ],
     };

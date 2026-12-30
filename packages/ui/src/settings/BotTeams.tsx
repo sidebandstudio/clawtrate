@@ -34,6 +34,8 @@ import { composing } from "../held-keys.ts";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
+import { decidesThere } from "../bots/decides-itself.ts";
+import { botNotYet } from "../bots/asks-not-yet.ts";
 import { Select } from "../bots/parts.tsx";
 import {
   BackIcon,
@@ -68,6 +70,7 @@ import {
   SettingsOpenRow,
   SettingsPage,
   SettingsRow,
+  SettingsSwitchRow,
 } from "./parts.tsx";
 import "./bot-teams.css";
 
@@ -156,6 +159,7 @@ type LeftTeam = {
   picked: string[];
   leadId: string | null;
   route: TeamChat["route"];
+  planFirst: boolean;
 };
 /** The team a sheet is about as it opens: the one its kept changes were made to, else `team`. */
 export const teamToOpen = (keptAs: string, team: BotTeam | null): BotTeam | null =>
@@ -627,6 +631,7 @@ export function BotTeamsSection({
               {lead?.bot && (
                 <LeadPermission
                   lead={lead.bot}
+                  planFirst={!!team.planFirst}
                   mates={rows.flatMap((row) => (row.lead ? [] : (row.bot ?? [])))}
                 />
               )}
@@ -858,13 +863,14 @@ const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, " ");
 /** Whether the engine keeps the team as `settings` give it, as New team and Edit team send them. */
 const keptAs = (
   team: BotTeam,
-  { name, goal, example, leadBotId, route, members }: BotTeamSettings,
+  { name, goal, example, leadBotId, route, members, planFirst }: BotTeamSettings,
 ) =>
   team.name === name &&
   (team.goal ?? "") === goal &&
   (team.example ?? "") === example &&
   team.leadBotId === leadBotId &&
   team.route === route &&
+  (planFirst === undefined || !!team.planFirst === planFirst) &&
   team.members.length === members.length &&
   team.members.every(
     ({ botId, role }, at) => botId === members[at]!.botId && role === members[at]!.role,
@@ -885,6 +891,8 @@ function changesOf(was: BotTeam, now: BotTeam, bots: readonly Bot[]): string[] {
     ids(now) !== ids(was) && `Bots: ${rows.map((row) => row.name).join(", ")}`,
     now.example !== was.example && `Example task: ${now.example ?? "none"}`,
     now.leadBotId !== was.leadBotId && `Lead bot: ${lead?.name ?? BOT_TEAM_WORDS.leadGone}`,
+    !!now.planFirst !== !!was.planFirst &&
+      `Show me the plan first: ${now.planFirst ? "on" : "off"}`,
     now.route !== was.route && `${TEAM_ROUTE_NAME}: ${TEAM_PAGE_WORDS.routes[now.route]}`,
     ...rows.map((row) => {
       const before = was.members.find(({ botId }) => botId === row.botId);
@@ -969,6 +977,13 @@ export function BotTeamSheet({
   const lead =
     mayLead.find((each) => each.id === leadId) ?? (leadGone ? null : (mayLead[0] ?? null));
 
+  const plans = useClawtrateSelector((state) => state.connection.botTeamPlans === true);
+  const [planFirst, setPlanFirst] = useState(left?.planFirst ?? team?.planFirst ?? false);
+  const unavailable = useClawtrateSelector(
+    (state) =>
+      lead?.bot &&
+      (decidesThere(state, lead.bot) !== undefined || botNotYet(state, lead.bot) !== null),
+  );
   const mayBeOpen = useClawtrateSelector((state) => state.connection.botTeamOpen === true);
   const [route, setRoute] = useState<TeamChat["route"]>(left?.route ?? team?.route ?? "lead");
   const [error, setError] = useState<{ at: "name" | "bots" | "save"; text: string } | null>(null);
@@ -988,6 +1003,7 @@ export function BotTeamSheet({
     setGoal((mine) => (mine === (was.goal ?? "") ? (team.goal ?? "") : mine));
     setExample((mine) => (mine === (was.example ?? "") ? (team.example ?? "") : mine));
     setLeadId((mine) => (mine === was.leadBotId ? team.leadBotId : mine));
+    setPlanFirst((mine) => (mine === !!was.planFirst ? !!team.planFirst : mine));
     setRoute((mine) => (mine === was.route ? team.route : mine));
     setPicked((mine) => (mine.join() === ids(was).join() ? ids(team) : mine));
     setRoles((mine) => ({
@@ -1014,13 +1030,25 @@ export function BotTeamSheet({
     ) ||
     those(picked) !== those((start?.members ?? []).map(({ botId }) => botId)) ||
     leadId !== (start?.leadBotId ?? null) ||
+    planFirst !== !!team?.planFirst ||
     route !== (team?.route ?? "lead");
   const gone = suggested?.gone ?? null;
   // Nothing of a team that was removed can be saved.
   const unsaved = changed && gone === null;
   // Something else may close it at any time.
   useEffect(() => {
-    const now: LeftTeam = { team, step, name, goal, example, roles, picked, leadId, route };
+    const now: LeftTeam = {
+      team,
+      step,
+      name,
+      goal,
+      example,
+      roles,
+      picked,
+      leadId,
+      route,
+      planFirst,
+    };
     keepSheet(keptAs, unsaved ? now : null);
   });
   const [asking, setAsking] = useState(false);
@@ -1072,6 +1100,11 @@ export function BotTeamSheet({
       if (review) sheet.current?.querySelector<HTMLElement>(".b-select")?.focus();
       return refuse("save", leadGone ? BOT_TEAM_WORDS.leadGone : BOT_TEAM_WORDS.chooseLead);
     }
+    if (plans && planFirst && unavailable)
+      return refuse(
+        "save",
+        "Choose a lead that can ask before changes or turn off Show me the plan first.",
+      );
     setBusy(true);
     setError(null);
     try {
@@ -1080,6 +1113,7 @@ export function BotTeamSheet({
         goal: goal.trim(),
         example: example.trim(),
         leadBotId: lead.id,
+        ...(plans && { planFirst }),
         route,
         members: members.map((each) => ({
           botId: each.id,
@@ -1279,9 +1313,26 @@ export function BotTeamSheet({
                 {lead?.bot && (
                   <LeadPermission
                     lead={lead.bot}
+                    planFirst={planFirst}
                     mates={mayLead.flatMap(({ bot }) => (bot && bot.id !== lead.id ? [bot] : []))}
                     paused={busy || gone !== null}
                   />
+                )}
+                {plans && (
+                  <SettingsCard>
+                    <SettingsSwitchRow
+                      icon={<ChatsIcon />}
+                      title="Show me the plan first"
+                      line={
+                        unavailable
+                          ? "Choose a lead that can ask before changes."
+                          : "The lead asks before changes. Helpers wait for you to press Start."
+                      }
+                      on={planFirst}
+                      disabled={busy || (!planFirst && !!unavailable)}
+                      onToggle={() => setPlanFirst(!planFirst)}
+                    />
+                  </SettingsCard>
                 )}
               </div>
               {mayBeOpen && (

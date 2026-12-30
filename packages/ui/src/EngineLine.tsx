@@ -24,6 +24,7 @@ import {
 import { type BotSettingsPart, requestBotSettings } from "./bots/settings-request.ts";
 import { SkillLine } from "./bots/SkillLine.tsx";
 import { BotProposal } from "./bots/BotProposal.tsx";
+import { TeamPlan } from "./bots/TeamPlan.tsx";
 import { TeamProposal } from "./bots/TeamProposal.tsx";
 import { useNowUntil } from "./bots/UsedUp.tsx";
 import { BriefProposal } from "./brief/Proposal.tsx";
@@ -182,6 +183,8 @@ export function EngineLine({
   if (line.kind === "skill-learned") return <SkillLine line={line} />;
   if (line.kind === "brief-proposed")
     return <BriefProposal line={line} bot={bot} messageId={messageId} />;
+  if (line.kind === "team-plan")
+    return <TeamPlan key={line.planId} line={line} messageId={messageId} />;
   if (line.kind === "bot-team-proposed")
     return <TeamProposal line={line} bot={bot} messageId={messageId} />;
   if (line.kind === "bot-proposed")

@@ -79,6 +79,7 @@ type Props = {
   mates: readonly Bot[];
   /** The team is being saved. */
   paused?: boolean;
+  planFirst?: boolean;
 };
 
 /** Nothing where the engine doesn't say how the bot works. */
@@ -102,6 +103,7 @@ type Asked = {
 function LeadRow({
   lead,
   mates,
+  planFirst,
   paused = false,
   permissions,
 }: Props & { permissions: Permissions }) {
@@ -167,6 +169,7 @@ function LeadRow({
     if (rule === "off") return W.ruleOff(name);
     if (mates.length > 0 && missed.length === mates.length) return W.reachesNone(name);
     if (decides !== undefined) return DECIDES_WORDS.text(agentWord(decides));
+    if (planFirst) return cant ?? `In this team, ${name} shows you a plan before asking helpers.`;
     if (permissions === "ask") return cant ?? W.asks(name);
     if (isMembers(connection)) return cant ?? W.worksForMember(name);
     const works =

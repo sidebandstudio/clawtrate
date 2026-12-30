@@ -24,6 +24,7 @@ const ENGINE = `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on`;
 
 /** What another window, or the engine, changed while the page is open. */
 type Changed =
+  | "plans"
   | "pip-removed"
   | "teams-unknown"
   | "keeps-none"
@@ -37,6 +38,8 @@ const changes = (page: Page, what: Changed) =>
     const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
     clawtrateFixture.setState((state) => {
       const { botTeams = [], ...rest } = state;
+      if (what === "plans")
+        return { ...state, connection: { ...state.connection, botTeamPlans: true } };
       if (what === "teams-unknown") return rest;
       if (what === "keeps-none")
         return { ...rest, connection: { ...state.connection, botTeams: false } };
@@ -149,6 +152,24 @@ for (const [size, theme] of [
         await settings.getByTestId("remove-team").scrollIntoViewIfNeeded();
         await shot(page, "one-end");
       }
+    });
+
+    test("#8116: the team’s switch appears only where helpers can wait for Start", async ({
+      page,
+    }) => {
+      const settings = await open(page, theme, "one");
+      await settings.getByTestId("edit-team").click();
+      const sheet = page.getByTestId("bot-team-sheet");
+      const toggle = sheet.getByRole("switch", { name: "Show me the plan first" });
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      await expect(sheet.getByTestId("team-lead")).toBeVisible();
+      await expect(toggle).toHaveCount(0);
+      await changes(page, "plans");
+      await expect(toggle).not.toBeChecked();
+      await toggle.press("Space");
+      await expect(toggle).toBeChecked();
+      await toggle.scrollIntoViewIfNeeded();
+      await shot(page, "plan");
     });
 
     test("#4322: New team asks for a name and two bots, then who leads and each one's role, and shows the team", async ({

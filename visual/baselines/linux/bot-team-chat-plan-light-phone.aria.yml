@@ -1,0 +1,39 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Real estate, Otto leads. Who can see this?": Real estate ·Otto leads
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Real estate" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:10 PM
+    - group "You":
+      - paragraph: Is 14 Willow Lane worth a tour?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - region "Team plan":
+      - heading "Team plan" [level=3]
+      - list:
+        - listitem:
+          - 'button "Step 1: Marlow"': Step 1 Marlow
+          - button "Take out step 1": Take out
+          - text: Is $620,000 a fair price for 14 Willow Lane? Compare it with nearby sales.
+        - listitem:
+          - 'button "Step 2: Pip"': Step 2 Pip
+          - button "Take out step 2": Take out
+          - text: When can 14 Willow Lane be toured this week?
+      - button "Start"
+    - group "Otto":
+      - paragraph: Review the plan and press Start when you’re ready.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send to Otto" [disabled]
+  - status: "Otto: Review the plan and press Start when you’re ready."
+- status

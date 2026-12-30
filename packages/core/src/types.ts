@@ -225,6 +225,7 @@ export type ConnectionState = {
    * and leave the card without one: the card offers no Review there.
    */
   botTeamProposals?: boolean;
+  botTeamPlans?: boolean;
   /**
    * A bot team's bots can all read its chat, and the app can read what each said and asked there
    * (its welcome's `botTeams.open`). False on an engine from before: the choice isn't offered.
@@ -2220,6 +2221,20 @@ export type EngineLine =
       timeZone: string;
       phone: boolean | null;
       receipt: ProposalReceipt | null;
+    }
+  /** A helper's instructions stay on this card until a person starts the chosen steps. */
+  | {
+      kind: "team-plan";
+      botId: string;
+      teamId: string;
+      planId: string;
+      turnId: string;
+      open: boolean;
+      steps: { id: string; botId: string; name: string; brief: string }[];
+      receipt: {
+        steps: { id: string; botId: string; name: string; taskId: string }[];
+        leftOut: string[];
+      } | null;
     }
   /**
    * `bot-team-proposed`: the task's bot proposed the bot team `team`, or with `teamId` that change

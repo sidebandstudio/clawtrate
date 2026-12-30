@@ -1,3 +1,4 @@
+import { planningTurn, planReplyNote } from "../bots/plan-gate.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -4075,6 +4076,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
       bot = { ...bot, permissions: "ask", forWords: true };
     }
+    if (record.view((state) => planningTurn(state, turn.id))) {
+      const capabilities = adapter.capabilities();
+      if (
+        !canAskFirst(agents, bot.agent) ||
+        capabilities.ownPermissions === true ||
+        asksNotYet(capabilities)
+      )
+        return finish(
+          turn,
+          "failed",
+          { kind: "other" },
+          "The lead can't ask before changes. Choose another lead to see a plan first.",
+        );
+      bot = { ...bot, permissions: "ask" };
+    }
     const canSteer = adapter.capabilities().canSteer && message.via === undefined;
     const subscription = bot.subscription ?? bot.agent;
     const models =
@@ -4447,6 +4463,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const context = [
         owing ? history : undefined,
         assignment,
+        planReplyNote(messages, message.fromTask),
         chatText,
         brief?.handoff,
         asksAnew ? requestFilesText(message) : undefined,

@@ -66,6 +66,7 @@ export const ENGINE_INSIDE = [
   "pause_routine",
   "preview_page",
   "propose_bot_team",
+  "show_team_plan",
   "propose_brief",
   "read_app_settings",
   "read_calendar",

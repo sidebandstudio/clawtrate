@@ -260,6 +260,22 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
           : { did: kept.did, days: kept.days, time: kept.time, timeZone: kept.timeZone };
       return { kind, botId, proposalId, routineId, change, days, time, timeZone, phone, receipt };
     }
+    case "team-plan": {
+      const { kind, botId, teamId, planId, turnId, open, steps, receipt } = line;
+      return {
+        kind,
+        botId,
+        teamId,
+        planId,
+        turnId,
+        open,
+        steps: steps.map(({ id, botId, name, brief }) => ({ id, botId, name, brief })),
+        receipt: receipt && {
+          steps: receipt.steps.map(({ id, botId, name, taskId }) => ({ id, botId, name, taskId })),
+          leftOut: receipt.leftOut,
+        },
+      };
+    }
     case "bot-team-proposed": {
       const { kind, botId, proposalId, teamId, revision, team, receipt } = line;
       const { name, goal, example, leadBotId } = team;

@@ -68,6 +68,7 @@ export type ToldTeam = {
       }[];
       /** A bot it messages may also get an excerpt from the chat. */
       readonly open?: true;
+      readonly planFirst?: boolean;
     }
   | { readonly lead: string }
 );
@@ -301,8 +302,10 @@ function teamText(team: ToldTeam | undefined): string {
   if (team.role !== "") lines.push(`Your part in it: ${words(team.role)}`);
   if ("lead" in team) return lines.join("\n");
   lines.push(
-    "The other bots on it, each with its part. Ask each for its part with message_bot, then " +
-      "answer the person yourself:",
+    team.planFirst
+      ? "When you need helpers, use show_team_plan with independent steps for them to start together after the person presses Start, then put their answers together yourself:"
+      : "The other bots on it, each with its part. Ask each for its part with message_bot, then " +
+          "answer the person yourself:",
   );
   const others = team.others.map(({ name, role, away }) => {
     const who = `${value(name)}${away ? " (you can't message it from here)" : ""}`;
@@ -702,7 +705,15 @@ export function createSituation(options: {
     });
     // Only from the chat itself: a task under it hands on nothing but its words.
     const open = chat.open === true && chat.taskId === task.id;
-    return { name, goal, role: own.role, others, ...(open && { open }) };
+    const planFirst = chat.taskId === task.id && chat.planFirst;
+    return {
+      name,
+      goal,
+      role: own.role,
+      others,
+      ...(open && { open }),
+      ...(planFirst && { planFirst }),
+    };
   };
   const told = (task: Task, machine: string | undefined, forWork = false): Told => {
     const bots = record.view((state) => state.bots());

@@ -37,7 +37,7 @@ import {
 } from "../wire/frames.ts";
 import { whyNotReady } from "./record.ts";
 import { endedIn, stoppedIn } from "./team-stop.ts";
-import { BOT_TEAM_GONE, BOT_TEAM_LEAD_GONE } from "./teams.ts";
+import { BOT_TEAM_GONE, BOT_TEAM_LEAD_GONE, plansFirst } from "./teams.ts";
 
 export const BOT_TEAM_CHAT_GONE = "That isn't a bot team's chat.";
 
@@ -55,6 +55,7 @@ export interface BotTeamChat {
   members: Pick<BotTeamMember, "botId" | "role">[];
   /** A bot asked from it is given what was said there (`turns/chat-note.ts`), since it began. */
   open?: true;
+  planFirst?: true;
 }
 
 export interface BotTeamChatView {
@@ -259,6 +260,7 @@ export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
       goal: row.goal === null ? null : String(row.goal),
       members: began.map(({ botId, role }) => ({ botId, role: now.get(botId) ?? role })),
       ...(row.route === "open" && { open: true }),
+      ...(plansFirst(db, String(row.team_id)) && { planFirst: true }),
     };
   },
   saidInChat: ({ taskId, leadBotId }, without, limit, among) =>

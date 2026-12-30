@@ -143,6 +143,7 @@ type Support = Pick<
   | "routineSkip"
   | "proposalReceipts"
   | "botTeamProposals"
+  | "botTeamPlans"
   | "botEdits"
   | "queueSends"
   | "sendsAsRun"
@@ -176,6 +177,13 @@ export function canRepeat(
     (kind === "checkin.update" || kind === "checkin.remove") &&
     payload.ifChange !== undefined &&
     now.routineGuards !== true
+  )
+    return false;
+  if (kind === "botTeam.plan.start") return now.botTeamPlans === true;
+  if (
+    (kind === "botTeam.create" || kind === "botTeam.update") &&
+    payload.planFirst !== undefined &&
+    now.botTeamPlans !== true
   )
     return false;
   // A bot team saved from its card goes only where the card's receipt is written with it.

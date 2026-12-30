@@ -103,3 +103,20 @@ describe("a bot team in the app", () => {
     expect(enforceState({ ...initialState, botTeams: [team] }).botTeams).toEqual([team]);
   });
 });
+
+it("#8116: Start carries only the chosen step and helper ids, never replacement text", () => {
+  const press = {
+    type: "startBotTeamPlan",
+    messageId: "message",
+    planId: "plan",
+    stamp: { gatewayId: "g", target: 1 },
+    steps: [{ id: "first", botId: "june" }],
+  };
+  expect(parseBridgeCommand(press)).toEqual(press);
+  for (const steps of [
+    [],
+    [{ ...press.steps[0], brief: "New words" }],
+    Array(6).fill(press.steps[0]),
+  ])
+    expect(() => parseBridgeCommand({ ...press, steps })).toThrow();
+});

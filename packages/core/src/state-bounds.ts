@@ -1157,6 +1157,8 @@ const changesSaid = {
   at: NUMBER,
 };
 // The engine cuts a line's name to 100 characters and its path to 200.
+type PlanLine = Extract<EngineLine, { kind: "team-plan" }>;
+type StartedPlan = NonNullable<PlanLine["receipt"]>;
 const engineLine = union<EngineLine, "kind">("kind")({
   "fresh-start": object<Extract<EngineLine, { kind: "fresh-start" }>>()({
     kind: ENUM,
@@ -1256,6 +1258,37 @@ const engineLine = union<EngineLine, "kind">("kind")({
       days: PROPOSED_DAYS,
       time: PROPOSED_TIME,
       timeZone: PROPOSED_ZONE,
+    }),
+  }),
+  "team-plan": object<PlanLine>()({
+    kind: ENUM,
+    botId: BRIEF_ID,
+    teamId: BRIEF_ID,
+    planId: BRIEF_ID,
+    turnId: BRIEF_ID,
+    open: FLAG,
+    steps: list(
+      5,
+      object<PlanLine["steps"][number]>()({
+        id: BRIEF_ID,
+        botId: BRIEF_ID,
+        name: LINE_NAME,
+        // The engine refuses lone surrogates and all controls except tab and line breaks.
+        // A quote, backslash, tab or line break takes at most two JSON characters.
+        brief: text(MAX_PLUGIN_DETAIL_CHARS * 2 + 2),
+      }),
+    ),
+    receipt: object<StartedPlan>()({
+      steps: list(
+        5,
+        object<StartedPlan["steps"][number]>()({
+          id: BRIEF_ID,
+          botId: BRIEF_ID,
+          name: LINE_NAME,
+          taskId: BRIEF_ID,
+        }),
+      ),
+      leftOut: list(5, BRIEF_ID),
     }),
   }),
   "bot-team-proposed": object<Extract<EngineLine, { kind: "bot-team-proposed" }>>()({
@@ -1749,6 +1782,7 @@ const connection = object<ConnectionState>()({
   engineStartId: ID,
   botTeams: FLAG,
   botTeamProposals: FLAG,
+  botTeamPlans: FLAG,
   botTeamOpen: FLAG,
   routineRestore: FLAG,
   sendsAtReset: FLAG,
@@ -2930,6 +2964,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   botTeams: list(
     MAX_BOT_TEAMS,
     object<BotTeam>()({
+      planFirst: FLAG,
       id: ID,
       // As JSON, where each character may take six, with its quotes: what the engine takes stays whole.
       name: text(BOT_TEAM_NAME_MAX_CHARS * 6 + 2),

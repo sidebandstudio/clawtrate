@@ -63,6 +63,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   // Its chat is a task of its lead's, opened and stopped as any task is.
   "botTeam.chat": "operate",
   "botTeam.stop": "operate",
+  "botTeam.plan.start": "operate",
   // An app's records are anyone's who may use its bot; what the app is, and who uses it, a setting.
   "app.write": "operate",
   "app.undo": "operate",

@@ -433,7 +433,7 @@ function lineUndone(
 function answered(
   record: TaskRecord,
   { payload }: StoredEvent,
-  kind: "bot-team-proposed" | "bot-proposed",
+  kind: "bot-team-proposed" | "bot-proposed" | "team-plan",
 ): TaskRecord {
   const messageId = text(payload, "messageId");
   return {
@@ -735,6 +735,7 @@ export const PROJECT: Record<string, Projector> = {
   },
   // The same for a proposed bot team's card, once the team was saved from it, and for a suggested
   // bot's, once it was made from it.
+  "botTeam.plan.receipt": (record, event) => answered(record, event, "team-plan"),
   "botTeam.proposal.receipt": (record, event) => answered(record, event, "bot-team-proposed"),
   "bot.proposal.receipt": (record, event) => answered(record, event, "bot-proposed"),
   // A newer write of the setting a bot's line changed: the line's Undo is gone.

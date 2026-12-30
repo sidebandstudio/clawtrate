@@ -192,3 +192,56 @@ export const proposeBotTeam = defineTool({
     return receipt.status === "refused" ? refuse(receipt.error ?? "Refused.") : SHOWN;
   },
 });
+
+export const showTeamPlan = defineTool({
+  name: "show_team_plan",
+  description:
+    "Show the person a plan for the helpers in this team chat. Give one to five independent steps. They start together only when the person presses Start. Write the exact message for each helper. Files can't go with a plan yet.",
+  input: {
+    steps: z
+      .array(
+        z.strictObject({
+          bot: BOT.describe("A helper's name or id."),
+          brief: z.string().min(1),
+          files: z.unknown().optional(),
+        }),
+      )
+      .min(1)
+      .max(5),
+    files: z.unknown().optional(),
+  },
+  run({ steps, files }, context) {
+    if (files !== undefined || steps.some((step) => step.files !== undefined))
+      refuse("Files can't go with a plan yet.");
+    const { record, botId, taskId, turnId } = context;
+    const all = record.view((state) => state.bots());
+    const proposed = steps.map(({ bot, brief }) => ({
+      botId: botNamed(all, bot)?.id ?? refuse("Choose a helper in this chat by name or id."),
+      brief,
+    }));
+    const tool = "show-team-plan";
+    // Replaying a call after a usage limit must not replace the person's card.
+    const before = madeBefore(context, (state, earlier) =>
+      askedIn(state, tool, earlier, proposed).made.flatMap((ids) => {
+        const id = ids.at(-1);
+        if (!id) return [];
+        const line = state.message(id)?.line;
+        return line?.kind === "team-plan" ? [{ id, started: line.receipt !== null }] : [];
+      }),
+    );
+    if (before)
+      return {
+        text: before.started
+          ? "The person already started this plan."
+          : "This plan is already in the chat. Tell the person to press Start in Clawtrate on a computer.",
+        existed: true,
+      };
+    const { receipt } = context.commit(
+      "botTeam.plan",
+      { botId, taskId, turnId, steps: proposed },
+      nextAskId(context, tool, proposed),
+    );
+    if (receipt.status === "refused") refuse(receipt.error ?? "Couldn't show the plan.");
+    return "Tell the person to review the plan and press Start in Clawtrate on a computer. No helper has started yet. End your turn.";
+  },
+});
