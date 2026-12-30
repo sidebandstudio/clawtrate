@@ -9,7 +9,7 @@ import { openRecord } from "../src/record.ts";
 import { RETRY_WEEK_MIGRATION } from "../src/schema.ts";
 import { askId } from "../src/tools/tool.ts";
 import { atStart } from "../src/turns/recovery.ts";
-import type { Scope } from "../src/wire/frames.ts";
+import { NOT_OFFERED_LINE, type Scope } from "../src/wire/frames.ts";
 import { addDevice, addPerson, BEFORE_RETRY_WEEK, recordPath, testRecord } from "./helpers.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
 
@@ -104,12 +104,13 @@ function team(
     },
     /** What the engine answers of it, on the original owner's app or the device `who` has. */
     check: async (
-      who: { person: string | null; scopes?: Scope[] } | "me" = "me",
+      who: { person: string | null; scopes?: Scope[]; owners?: boolean } | "me" = "me",
       kind = "checkin.teamRecovery",
       id = checkInId,
       proof?: string,
     ) => {
-      const token = who !== "me" && addDevice(record, db, who.person, who.scopes ?? DEVICES);
+      const token =
+        who !== "me" && addDevice(record, db, who.person, who.scopes ?? DEVICES, who.owners);
       const server = await serve(record, { readers: record.readers(), clock });
       let peer: Peer;
       if (token === false) peer = await owner(server.port);
@@ -317,6 +318,62 @@ it("#6496: a routine for one time that has passed can only be run by hand once i
   const { value } = await p.check();
   expect(value).toMatchObject({ hold: null, resume: { refused: expect.any(String) } });
   expect((value as Frame).run).toEqual({});
+});
+
+it("#6658: at its bot's weekly limit Run now is previewed for whoever asks, and only who may go past it is told it would start", async () => {
+  const start = NOON - 4 * 24 * HOUR;
+  const p = team({ kind: "every", ms: HOUR, anchor: start }, start);
+  p.db.exec("UPDATE bots SET subscription = 'codex'");
+  p.ok("task.archive", { taskId: p.taskId });
+  p.due();
+  p.ok("task.restore", { taskId: p.taskId });
+  const mine = (scopes: Scope[]) => p.check({ person: null, scopes, owners: true });
+  const runs = async (scopes: Scope[]) => ((await mine(scopes)).value as Frame).run;
+  // Below its limit a run is theirs to start, with no right to change anything.
+  expect(await runs(["read", "operate"])).toEqual({});
+
+  const tokens = { read: 1000, reread: 0, written: 0 };
+  p.ok("bot.update", {
+    botId: lead.botId,
+    weekLimit: { tokens: 1000, pause: true, once: false },
+  });
+  p.ok("message.send", { taskId: p.second, text: "Look into it." });
+  const turnId = p.db.prepare("SELECT id FROM turns WHERE task_id = ?").get(p.second)!.id;
+  p.ok("turn.begin", { turnId, subscriptionId: "codex", folder: "folder" });
+  p.ok("turn.hand", { turnId });
+  p.ok("turn.end", {
+    ...{ turnId, status: "finished" },
+    usage: [{ of: "turn", count: { tokens }, conversation: null }],
+  });
+
+  const before = p.events();
+  expect((await mine(["read", "operate"])).value).toMatchObject({
+    ...{ hold: null, resume: { refused: "not allowed" } },
+    run: {
+      refused:
+        "Bot has used its 1,000 tokens this week. New work can start on Monday. Only an Owner or a Manager can change its limit.",
+    },
+  });
+  expect(await runs(DEVICES)).toEqual({});
+  expect(((await p.check()).value as Frame).run).toEqual({});
+  expect(p.events()).toBe(before);
+});
+
+it("#6658: Resume of a one-time routine still to come is refused for its bot's unsupported agent, in those words", async () => {
+  const p = team();
+  p.ok("task.archive", { taskId: p.taskId });
+  p.due();
+  p.ok("task.restore", { taskId: p.taskId });
+  const at = p.pass(0) + 5 * HOUR;
+  p.ok("checkin.update", { checkInId: p.checkInId, schedule: { kind: "once", at } });
+  expect((await p.check()).value).toMatchObject({ hold: null, resume: { at } });
+  // As a newer build left its bot.
+  p.db.prepare("UPDATE bots SET agent = 'copilot' WHERE id = ?").run(lead.botId);
+  expect((await p.check()).value).toMatchObject({
+    ...{ hold: null, resume: { refused: NOT_OFFERED_LINE }, run: { refused: NOT_OFFERED_LINE } },
+  });
+  expect(p.send("checkin.enable", { checkInId: p.checkInId }).error).toBe(NOT_OFFERED_LINE);
+  expect(p.routine()).toMatchObject({ enabled: false, pausedReason: "team", nextRunAt: null });
 });
 
 it("#6496: each person is told only of the presses they may make, and a lost right takes them back", async () => {

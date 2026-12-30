@@ -14,14 +14,20 @@ export const macControlWords = (bot: string, mac = "this Mac") => ({
   settled: `Let ${bot} control ${mac}`,
 });
 
-/** A settled card: its tag, and what the record holds. An answer the level didn't follow gave nothing. */
+/**
+ * A settled card: its tag, and what the record holds. An answer the level didn't follow gave nothing.
+ * An allowed one says what was agreed then: the bot may be back on View only since.
+ */
 export function macControlOutcome(
   card: Pick<ApprovalCard, "status" | "action">,
   bot: string,
   mac = "this Mac",
 ): { tag: string; sentence: string } {
   if (card.status === "allowed" && card.action?.macControl === "given")
-    return { tag: "Allowed", sentence: `${bot} may control ${mac}, once you allow its next use.` };
+    return {
+      tag: "Allowed",
+      sentence: `${bot} was allowed to control ${mac}. It still had to ask before its next use.`,
+    };
   if (card.status === "denied") return { tag: "Denied", sentence: `${bot} stayed on View only.` };
   return { tag: "Closed", sentence: "This card changed nothing." };
 }

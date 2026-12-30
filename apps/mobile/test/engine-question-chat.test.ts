@@ -5,18 +5,22 @@
 // and files sent while the question is open go with their message, which the engine keeps queued
 // behind the turn until the card is answered. Every name and text is invented.
 
-import { toBase64, type ConnectionState, type Task } from "@clawtrate/core";
+import { waitForScreen } from "./fixtures/render.ts";
+import { bot, stamp } from "../../../packages/engine-client/test/engine.ts";
+import * as core from "@clawtrate/core";
+import { toBase64, UNSURE_MS, type ConnectionState, type Task } from "@clawtrate/core";
 import { notificationAsync } from "expo-haptics";
 import { cloneElement, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { heldMenu } from "./fixtures/held-menu.ts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createAttached } from "../src/attached.ts";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import { SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
 import { createDrafts, DRAFTS_KEY } from "../src/drafts.ts";
+import { linkedOn } from "../src/engine.ts";
 import { homeWork } from "../src/lists.ts";
 import type { Pasted, Picked, Pickers } from "../src/host/pickers.ts";
 import type { Runtime } from "../src/runtime.ts";
@@ -28,6 +32,8 @@ type Sheet = {
   choose: (index: number) => void;
 };
 const native = vi.hoisted(() => ({
+  alert: vi.fn(),
+  announced: [] as string[],
   sheets: [] as Sheet[],
   keyboard: new Set<{ event: string; run: (event: unknown) => void }>(),
   opened: [] as string[],
@@ -38,6 +44,7 @@ vi.mock("react-native", async () => {
   const motion = (await import("./swipe-back-native.ts")).swipeBackNative();
   return {
     ...motion,
+    Alert: { alert: native.alert },
     View: "View",
     Text: "Text",
     Image: "Image",
@@ -67,7 +74,7 @@ vi.mock("react-native", async () => {
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
-      announceForAccessibilityWithOptions: (words: string) => void words,
+      announceForAccessibilityWithOptions: (words: string) => void native.announced.push(words),
       sendAccessibilityEvent: () => {},
       addEventListener: () => ({ remove: () => {} }),
       isReduceMotionEnabled: async () => false,
@@ -616,6 +623,230 @@ describe("a bot's question card in a chat on the engine", () => {
     },
   ];
 
+  async function teamChat(steps: ScriptStep[]) {
+    const chat = await engineChat([steps]);
+    const { me, botId } = chat;
+    const helper = await bot(me, "June");
+    const at = stamp(me.client);
+    const { teamId } = await me.apply({
+      type: "createBotTeam",
+      stamp: at,
+      team: {
+        name: "Studio",
+        leadBotId: botId,
+        route: "open",
+        members: [botId, helper].map((botId) => ({ botId, role: "" })),
+        goal: "",
+        example: "",
+      },
+    });
+    const { key } = await me.apply({ type: "openBotTeamChat", teamId, stamp: at });
+    await until(() => !!me.client.state.tasksByBot[botId]?.some((t) => t.key === key));
+    const runtime = chat.runtime();
+    const { renderer } = await drawAppearing(chat, chatScreen({ ...chat, key }), {
+      runtime,
+      createNodeMock: (element) =>
+        element.type === "TextInput" ? { focus, setSelection: vi.fn() } : createNodeMock(element),
+    });
+    await waitForScreen(() => me.client.state.transcripts[key]?.status === "ready");
+    return { chat, renderer, key, helper, runtime };
+  }
+
+  it("#8155: a refused draft and newer words for another bot wait for a recipient", async () => {
+    const { chat, renderer, key, helper, runtime } = await teamChat(ASKING);
+    const drafts = runtime.drafts;
+    const place = drafts.place(chat.me.client.state.connection, key).key;
+    await act(async () => {
+      const held = drafts.hold(place, "Blue", undefined, 0, {
+        kind: "bot",
+        botId: helper,
+        name: "June",
+        insert: "@June",
+        description: null,
+      });
+      drafts.set(place, "For Otto");
+      held.back();
+    });
+    expect(one(renderer, "composer-field").props.value).toBe("@June Blue\nFor Otto");
+    expect(one(renderer, "send").props.disabled).toBe(true);
+    await press(one(renderer, "send"));
+    expect(chat.sent("message.send")).toHaveLength(0);
+    await press(one(renderer, "draft-recipient:" + helper));
+    expect(one(renderer, "send").props.disabled).toBe(false);
+    await press(one(renderer, "send"));
+    expect(chat.commands).toContainEqual(
+      expect.objectContaining({
+        type: "sendMessage",
+        handTo: helper,
+        text: "@June Blue\nFor Otto",
+      }),
+    );
+  });
+
+  it("#8155: streaming the lead’s words keeps the team history until the run changes", async () => {
+    const { chat, key } = await teamChat(ASKING);
+    const store = chat.me.client.store;
+    await act(async () => {
+      await chat.session.apply({
+        type: "sendMessage",
+        key,
+        text: "Plan",
+        mode: "auto",
+        attachmentIds: [],
+      });
+    });
+    await waitForScreen(() => store.get().transcripts[key]?.questions.length === 1);
+    const measure = vi.spyOn(core, "openChat");
+    try {
+      const change = async (text: string, complete = false) =>
+        act(async () => {
+          store.update((state) => {
+            const t = state.transcripts[key]!;
+            return {
+              ...state,
+              transcripts: {
+                ...state.transcripts,
+                [key]: {
+                  ...t,
+                  runs: t.runs.map((run) => ({
+                    ...run,
+                    text,
+                    ...(complete && { textComplete: true }),
+                  })),
+                },
+              },
+            };
+          });
+        });
+      for (let i = 0; i < 12; i++) await change("Plan " + i);
+      expect(measure).toHaveBeenCalledTimes(0);
+      await change("Done", true);
+      expect(measure).toHaveBeenCalledTimes(1);
+    } finally {
+      measure.mockRestore();
+    }
+  });
+
+  it("#8155: choosing @June sends only to June and her question can be answered inside Studio", async () => {
+    const { chat, renderer, key, helper } = await teamChat(ASKING);
+    await focusField(renderer);
+    const field = () => one(renderer, "composer-field").props;
+    await act(async () => {
+      field().onChangeText("Check @Ju");
+      field().onSelectionChange({ nativeEvent: { selection: { start: 9, end: 9 } } });
+    });
+    await waitForScreen(() => all(renderer, "composer-menu-row").length === 1);
+    await press(one(renderer, "composer-menu-row"));
+    expect(field().value).toBe("Check ");
+    await press(one(renderer, "send"));
+    await waitForScreen(() => all(renderer, "question-option-A").length === 1);
+    expect(chat.commands).toContainEqual(
+      expect.objectContaining({ type: "sendMessage", key, handTo: helper, text: "Check" }),
+    );
+    expect(textOf(one(renderer, "team-request"))).toContain("June");
+    await press(one(renderer, "question-option-A"));
+    await waitForScreen(
+      () => chat.me.client.state.tasksByBot[helper]?.some((t) => t.status === "done") === true,
+    );
+  });
+
+  it("#8182: a helper's own field returns after a restart until answered or skipped, and a secret never reaches storage", async () => {
+    for (const end of ["answer", "skip", "secret"]) {
+      const steps = end === "secret" ? [{ ...ASKING[0]!, secret: true } as ScriptStep] : ASKING;
+      const { chat, renderer, key, helper } = await teamChat(steps);
+      await act(async () => {
+        await chat.session.apply({
+          type: "sendMessage",
+          key,
+          handTo: helper,
+          text: "Plan",
+          mode: "auto",
+          attachmentIds: [],
+        });
+      });
+      await waitForScreen(() => all(renderer, "question-own").length === 1);
+      await act(async () => renderer.unmount());
+      const storage = memoryStorage();
+      const writes = vi.spyOn(storage, "set");
+      const open = async () => {
+        const drafts = createDrafts(storage, chat.me.client.store);
+        const { renderer } = await drawAppearing(chat, chatScreen({ ...chat, key }), {
+          runtime: chat.runtime({ drafts }),
+          createNodeMock,
+        });
+        await waitForScreen(() => all(renderer, "question-own").length === 1);
+        return { renderer, drafts };
+      };
+      const first = await open();
+      await act(async () => one(first.renderer, "question-own").props.onChangeText("By the coast"));
+      await first.drafts.saveBeforePairing();
+      await act(async () => first.renderer.unmount());
+      await first.drafts.handOver();
+      const again = await open();
+      if (end === "secret") {
+        expect(writes.mock.calls.flat().join("")).not.toContain("By the coast");
+        expect(one(again.renderer, "question-own").props.value).toBe("");
+      } else {
+        expect(one(again.renderer, "question-own").props.value).toBe("By the coast");
+        expect(one(again.renderer, "composer-field").props.value).toBe("");
+        await press(
+          one(again.renderer, end === "answer" ? "question-send-own" : "question-dismiss"),
+        );
+        await waitForScreen(() => all(again.renderer, "question-own").length === 0);
+        await again.drafts.saveBeforePairing();
+        expect(storage.data.get(DRAFTS_KEY) ?? "").not.toContain("By the coast");
+      }
+      await act(async () => again.renderer.unmount());
+    }
+  });
+
+  it("#8155: a waiting helper has a named approval in the team and Stop reaches it without a lead run", async () => {
+    const { chat, renderer, key, helper } = await teamChat(approval("accept"));
+    await act(async () => {
+      await chat.session.apply({
+        type: "sendMessage",
+        key,
+        handTo: helper,
+        text: "Clear it",
+        mode: "auto",
+        attachmentIds: [],
+      });
+    });
+    await waitForScreen(() => all(renderer, "approval-deny").length === 1);
+    expect(textOf(one(renderer, "team-request"))).toContain("June");
+    expect(homeWork(chat.me.client.state, {}, new Map()).needs).toMatchObject([
+      { bot: { id: helper }, chat: { key }, badge: "Approval" },
+    ]);
+    await press(one(renderer, "stop"));
+    expect(chat.commands).toContainEqual({ type: "stopBotTeam", key });
+    await waitForScreen(
+      () => all(renderer, "stop").length === 0 && all(renderer, "approval-deny").length === 0,
+    );
+  });
+
+  it("#8155: a decision in Studio goes to the helper’s request once and stays under her name", async () => {
+    const { chat, renderer, key, helper } = await teamChat(approval("accept"));
+    await act(async () => {
+      await chat.session.apply({
+        type: "sendMessage",
+        key,
+        handTo: helper,
+        text: "Clear it",
+        mode: "auto",
+        attachmentIds: [],
+      });
+    });
+    await waitForScreen(() => all(renderer, "approval-deny").length === 1);
+    const request = homeWork(chat.me.client.state, {}, new Map()).needs[0]!;
+    await press(one(renderer, "approval-deny"));
+    await waitForScreen(() => all(renderer, "approval-folded").length === 1);
+    expect(textOf(one(renderer, "team-request"))).toContain("June");
+    expect(chat.commands.filter((command) => command.type === "resolveApproval")).toMatchObject([
+      { key: request.key, decision: "deny" },
+    ]);
+    expect(chat.sent("request.answer")).toHaveLength(1);
+  });
+
   it("F-292: a pending approval says Waiting for you on the iPhone", async () => {
     const { renderer } = await asked(approval("accept"));
     expect(one(renderer, "running-text").children).toEqual(["Waiting for you"]);
@@ -647,7 +878,7 @@ describe("a bot's question card in a chat on the engine", () => {
     await settle(() => transcript().approvals[0]?.status === "denied");
     expect(chat.sent("request.answer")).toHaveLength(1);
     expect(textOf(one(renderer, "approval-folded"))).toContain(
-      `${name} still asks you before changes.`,
+      `Ask before changes stayed on for ${name}.`,
     );
   });
 
@@ -1118,6 +1349,84 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
   const sentText = (chat: Awaited<ReturnType<typeof asked>>) =>
     JSON.stringify([chat.chat.sent("message.send"), chat.chat.sent("request.answer")]);
 
+  it("#8183: a saved or held app change keeps its task while an early answer sends on its own", async () => {
+    for (const via of ["load", "held", "refused"]) {
+      const drawn = await asked();
+      const { chat, renderer, transcript } = drawn;
+      const key = draftOf(drawn);
+      const id = transcript().questions[0]!.id;
+      await act(async () => renderer.unmount());
+      const other = await chat.session.apply({
+        type: "newTask",
+        botId: chat.botId,
+        label: "Trail map",
+      });
+      const { client } = chat.me;
+      Object.assign(client, { linkTasks: (keys: readonly string[]) => linkedOn(client, keys) });
+      const storage = memoryStorage();
+      let drafts = createDrafts(storage);
+      await drafts.ready;
+      drafts.set(key, EARLIER, null, [other.key], null, "trips");
+      const held = via === "load" ? null : drafts.hold(key, EARLIER);
+      held?.linked([other.key], EARLIER);
+      await drafts.saveBeforePairing();
+      if (via !== "refused") drafts = createDrafts(storage);
+      drafts.set(key, "By the coast", undefined, undefined, id);
+      if (via === "refused") held!.back();
+      await drafts.ready;
+      expect(drafts.taskKeys(key), via).toEqual([]);
+      expect(drafts.app(key), via).toBeNull();
+      await drafts.saveBeforePairing();
+      drafts = createDrafts(storage);
+      await drafts.ready;
+      const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+        runtime: chat.runtime({ drafts }),
+        createNodeMock,
+      });
+      expect(drafts.questionId(key)).toBe(id);
+      expect(drafts.taskKeys(key)).toEqual([]);
+      await waitForScreen(() => all(again, "question-card").length === 1);
+      expect(one(again, "composer-field").props.value).toBe("By the coast");
+      expect(one(again, "composer-field").props.placeholder).toBe("Your answer");
+      await press(one(again, "send"));
+      await settle(() => transcript().questions[0]?.status === "answered");
+      expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: "By the coast" } }]);
+      await waitForScreen(() => one(again, "composer-field").props.value === EARLIER);
+      expect(drafts.app(key), via).toBe("trips");
+      expect(drafts.taskKeys(key), via).toEqual([other.key]);
+      await act(async () => again.unmount());
+    }
+  });
+
+  it("#8155: closing a newer answer preview brings back the parked message and the older answer", async () => {
+    const drawn = await asked();
+    const { chat, renderer, transcript } = drawn;
+    const key = draftOf(drawn);
+    const id = transcript().questions[0]!.id;
+    await act(async () => renderer.unmount());
+    const storage = memoryStorage();
+    const saved = createDrafts(storage);
+    await saved.ready;
+    saved.set(key, "Old answer", undefined, undefined, { answer: "older", aside: EARLIER });
+    await saved.saveBeforePairing();
+    const drafts = createDrafts(storage);
+    drafts.set(key, "New answer", undefined, undefined, id);
+    await drafts.ready;
+    const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+      runtime: chat.runtime({ drafts }),
+      createNodeMock,
+    });
+    await focusField(again);
+    expect(one(again, "composer-field").props.value).toBe("New answer");
+    await press(one(again, "answer-clear"));
+    expect(one(again, "composer-field").props.value).toBe(
+      [EARLIER, "Old answer", "New answer"].join("\n"),
+    );
+    expect(drafts.separateFor(key)).toBe(id);
+    expect(chat.sent("request.answer")).toEqual([]);
+    expect(chat.sent("message.send")).toHaveLength(2);
+  });
+
   it("#6952: Stop leaves a private question dismissible with no answer controls or way to send the words in the box", async () => {
     const drawn = await asked(SECRET);
     const { renderer, transcript } = drawn;
@@ -1178,6 +1487,171 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     await settle(() => transcript().questions[0]?.status === "answered");
     await settle(() => one(renderer, "composer-field").props.value === EARLIER);
     expect(sentText(drawn)).not.toContain(TYPED);
+  });
+
+  it("#6526: a message taken back over an emptied answer is never its answer, and comes back in front of the words from before once the question closes", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, runtime } = drawn;
+    await written(drawn, EARLIER);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(""));
+    const edit = {
+      ...{ id: "e1", message: "m1", text: "Bring the map", chip: null, taskKeys: [] },
+      ...{ files: [], quotes: [] },
+    };
+    await act(async () => {
+      await runtime.drafts.keepEdit(draftOf(drawn), edit);
+      runtime.drafts.editEnded("e1", true);
+    });
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    // Nothing in the box to send as the answer.
+    expect(all(renderer, "send")).toHaveLength(0);
+    await press(one(renderer, "question-dismiss"));
+    await settle(() => transcript().questions[0]?.status !== "pending");
+    await settle(() => one(renderer, "composer-field").props.value !== "");
+    expect(one(renderer, "composer-field").props.value).toBe(`Bring the map\n${EARLIER}`);
+    expect(runtime.drafts.questionId(draftOf(drawn))).toBeNull();
+    expect(sentText(drawn)).not.toContain("Bring the map");
+  });
+
+  /** The composer's notice, its title and what is under it. */
+  const noticed = (renderer: ReactTestRenderer) =>
+    one(renderer, "composer-notice")
+      .findAll((node) => node.type === ("Text" as never))
+      .map(textOf);
+  const AFTER_ANSWER = "It comes back to the box after your answer.";
+  /** `EARLIER` set aside for the open question, its answer typed and emptied. */
+  async function emptied(drawn: Awaited<ReturnType<typeof asked>>) {
+    await written(drawn, EARLIER);
+    await press(one(drawn.renderer, "question-own"));
+    await act(async () => one(drawn.renderer, "composer-field").props.onChangeText(TYPED));
+    await act(async () => one(drawn.renderer, "composer-field").props.onChangeText(""));
+  }
+  /** A message waiting behind the question, sent from another device, and its id. */
+  async function waiting({ chat, transcript }: Awaited<ReturnType<typeof asked>>, more = {}) {
+    const { messageId } = await chat.session.apply({
+      ...{ type: "sendMessage", key: chat.key, text: "Bring the map", mode: "queue" },
+      attachmentIds: [],
+      ...more,
+    } as const);
+    await settle(() => transcript().outbox.some((each) => each.id === messageId));
+    return messageId;
+  }
+
+  it("#6526: Edit over an emptied answer says the message comes back after it, to VoiceOver too", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, runtime } = drawn;
+    await waiting(drawn);
+    await emptied(drawn);
+    native.announced = [];
+    await press(one(renderer, "outgoing-takeBackMessage"));
+    await settle(() => transcript().outbox.length === 0);
+    await settle(() => all(renderer, "composer-notice").length === 1);
+    expect(noticed(renderer)).toEqual(["Message taken back.", AFTER_ANSWER]);
+    expect(native.announced).toContain(`Message taken back. ${AFTER_ANSWER}`);
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(`Bring the map\n${EARLIER}`);
+  });
+
+  it("#6526: Edit that puts the message in the box says nothing, also when the task it links turns an emptied answer to a message", async () => {
+    const plain = await asked(SECRET);
+    await waiting(plain);
+    await press(one(plain.renderer, "outgoing-takeBackMessage"));
+    await settle(() => one(plain.renderer, "composer-field").props.value === "Bring the map");
+    expect(all(plain.renderer, "composer-notice")).toHaveLength(0);
+
+    const drawn = await asked(SECRET);
+    const { session, botId } = drawn.chat;
+    const other = await session.apply({ type: "newTask", botId, label: "Trail map" });
+    // As the app wraps the engine's client: chips' links from its own list.
+    const { client } = drawn.chat.me;
+    Object.assign(drawn.runtime.client, {
+      linkTasks: (keys: readonly string[]) => linkedOn(client, keys),
+    });
+    await waiting(drawn, { linkKeys: [other.key] });
+    await emptied(drawn);
+    await press(one(drawn.renderer, "outgoing-takeBackMessage"));
+    await settle(() => one(drawn.renderer, "composer-field").props.value !== "");
+    expect(one(drawn.renderer, "composer-field").props.value).toBe(`Bring the map\n${EARLIER}`);
+    expect(all(drawn.renderer, "composer-notice")).toHaveLength(0);
+  });
+
+  it("#6526: an Edit whose answer was lost says so too, once it is found taken back", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, runtime } = drawn;
+    const message = await waiting(drawn);
+    await emptied(drawn);
+    const edit = {
+      id: "e1",
+      message,
+      text: "Bring the map",
+      chip: null,
+      taskKeys: [],
+      files: [],
+      quotes: [],
+    };
+    await act(async () => {
+      await runtime.drafts.keepEdit(draftOf(drawn), edit);
+      runtime.drafts.editLost("e1");
+    });
+    await settle(() => all(renderer, "composer-notice").length === 1);
+    expect(noticed(renderer)).toEqual(["Message taken back.", AFTER_ANSWER]);
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(`Bring the map\n${EARLIER}`);
+  });
+
+  it("#6526: and one that stays unanswered says it may have arrived as well", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, runtime, chat } = drawn;
+    const message = await waiting(drawn);
+    await emptied(drawn);
+    chat.held.hold((frame) => frame.t === "result");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldClearNativeTimers: true });
+    onTestFinished(() => void vi.useRealTimers());
+    const edit = {
+      id: "e2",
+      message,
+      text: "Bring the map",
+      chip: null,
+      taskKeys: [],
+      files: [],
+      quotes: [],
+    };
+    await act(async () => {
+      await runtime.drafts.keepEdit(draftOf(drawn), edit);
+      runtime.drafts.editLost("e2");
+    });
+    await act(async () => void vi.advanceTimersByTime(UNSURE_MS));
+    expect(noticed(renderer)).toEqual([
+      "Couldn't confirm this message.",
+      `It may have arrived. ${AFTER_ANSWER}`,
+    ]);
+  });
+
+  it("#6526: a send taken back over an emptied answer says so as over a typed one", async () => {
+    // Not a private one: Stop closes those to an answer (#6952).
+    const drawn = await asked();
+    const { renderer, transcript, chat, runtime } = drawn;
+    // Only a question its run left open, after Stop, leaves a send to wait for the connection.
+    await press(one(renderer, "stop"));
+    await settle(() => transcript().runs[1]?.state === "stopped");
+    // The connection dies but still looks open: what the phone writes reaches nothing.
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    socket.send = ((data: string) => void sent.push(JSON.parse(data))) as typeof socket.send;
+    chat.held.hold(() => true);
+    await written(drawn, "Bring the map");
+    await press(one(renderer, "send"));
+    await settle(() => transcript().outbox.length === 1);
+    chat.held.drop();
+    socket.terminate();
+    await settle(() => all(renderer, "outgoing-cancelQueued").length === 1);
+    await emptied(drawn);
+    await press(one(renderer, "outgoing-cancelQueued"));
+    await settle(() => transcript().outbox.length === 0);
+    await settle(() => all(renderer, "composer-notice").length === 1);
+    expect(noticed(renderer).at(-1)).toContain(AFTER_ANSWER);
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(`Bring the map\n${EARLIER}`);
   });
 
   it("#5923: words typed for a secret never reach the Keychain, and a relaunch drops them while the words set aside come back", async () => {
@@ -1721,6 +2195,29 @@ describe("#3617: whose chat it is, on the engine", () => {
         },
       })),
     );
+
+  it("#8155: a refused Stop in someone else's team chat names the team and the reason", async () => {
+    const { chat, renderer } = await asked(ASKING);
+    await listed(chat, {
+      cantWrite: true,
+      whose: { name: "Sam" },
+      teamChat: { teamId: "studio", route: "open", botIds: [chat.botId], atWork: true },
+    });
+    await settle(() => all(renderer, "others-chat").length === 1);
+    const refused = vi
+      .spyOn(chat.session, "apply")
+      .mockRejectedValueOnce(new Error("The machine is offline."));
+    try {
+      await press(one(renderer, "stop"));
+      expect(refused).toHaveBeenCalledWith({ type: "stopBotTeam", key: chat.key });
+      expect(native.alert).toHaveBeenCalledWith(
+        "Couldn't stop everyone in Disk space.",
+        "The machine is offline.",
+      );
+    } finally {
+      refused.mockRestore();
+    }
+  });
 
   it("#3617: someone else's chat says whose it is with New chat and Stop where the message box was, offers no Cancel, and its question is only read", async () => {
     const onNewChat = vi.fn();

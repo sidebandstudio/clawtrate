@@ -37,7 +37,7 @@ export function AppCard({
   const first = pageFiles(state.transcripts[taskKey]?.items ?? []).find(
     (each) => each.app === file.app,
   )?.artifactId;
-  if (first && first !== file.artifactId)
+  if (file.updates && first && first !== file.artifactId)
     return (
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 6 }}>
         <Txt size={S["text-sm"]} color="text-muted">

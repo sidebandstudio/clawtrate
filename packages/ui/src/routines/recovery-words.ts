@@ -31,6 +31,8 @@ export const RECOVERY = {
   once: "Run once now leaves it paused.",
   /** A one-time routine whose time went by as it was held. */
   passed: "Its one time has passed, so it can't be resumed.",
+  /** No answer came; the reason follows it. */
+  unread: "Couldn't check the original team chat.",
   someone: "Someone who can change this routine can resume it.",
   still: "Nothing changed. It's still paused.",
   resume: "Resume schedule",

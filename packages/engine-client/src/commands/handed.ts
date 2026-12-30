@@ -87,7 +87,8 @@ const shownIn = (viewer: Viewer, key: string, id: string) =>
   exchangedFile(viewer.client, key, id)?.taskId === key ? key : viewer.mine(key);
 
 /**
- * Only incoming files this client opened successfully. Keep their metadata, never their bytes.
+ * Only incoming files this client opened successfully, or found too large to show (#6565). Keep
+ * their metadata, never their bytes.
  * The oldest read goes first. The engine decides every read again, including Save.
  */
 const readHere = new WeakMap<EngineClient, Map<string, ShownFile>>();
@@ -151,15 +152,14 @@ async function shownOnceHeld(viewer: Viewer, stamp: GatewayStamp, key: string, i
   return shownOrRead(client, stamp, key, id);
 }
 
-/**
- * Each task's whole list as last read, and what was found by name since, so a Save finds a file
- * older than those held.
- */
-const listed = new WeakMap<EngineClient, Map<string, readonly HandedFile[]>>();
-const keep = (client: EngineClient, key: string, files: readonly HandedFile[]) => {
-  const byTask = listed.get(client) ?? new Map<string, readonly HandedFile[]>();
-  listed.set(client, byTask.set(key, files));
-};
+// A file listed before its message was loaded can be opened or saved without walking the
+// whole history again. Only the metadata is kept. The engine decides each read of its bytes.
+const listed = new WeakMap<EngineClient, Map<string, HandedFile>>();
+function keep(client: EngineClient, stamp: GatewayStamp, key: string, files: HandedFile[]) {
+  const held = listed.get(client) ?? new Map<string, HandedFile>();
+  for (const file of files) held.set(readKey(stamp, key, file.id), file);
+  listed.set(client, held);
+}
 
 /** At most this many pages of `task.handed` are read for one list: 10,000 files. */
 const MAX_HANDED_PAGES = 50;
@@ -189,15 +189,28 @@ async function handedPages(
 }
 
 /** Every one of them, kept as last read. */
-async function allHanded(client: EngineClient, key: string): Promise<HandedFile[]> {
+async function allHanded(
+  client: EngineClient,
+  stamp: GatewayStamp,
+  key: string,
+): Promise<HandedFile[]> {
   const { files: all } = await handedPages(client, key);
-  keep(client, key, all);
+  keep(client, stamp, key, all);
   return all;
 }
 
+/** A file a person gave with a message of the task: only a save asks for one, never a read here. */
+const givenFile = (client: EngineClient, taskId: string, id: string) =>
+  client
+    .record(taskId)
+    ?.messages.filter((message) => message.role === "person" && !message.fromBot)
+    .flatMap((message) => message.files)
+    .find((file) => file.id === id);
+
 /**
- * A file the task's conversation shows from a bot, for the host to save: its name as the conversation
- * shows it, its size as the engine gave it, and its bytes from the first, a `task.file` read at a time.
+ * A file the task's conversation shows, a bot's or one a person gave, for the host to save: its name
+ * as the conversation shows it, its size as the engine gave it, and its bytes from the first, a
+ * `task.file` read at a time.
  * The task must be one this client follows, or one an exchange read here gave the file of, and every
  * read is held to the engine `stamp` names: once another engine or none is connected, the next read
  * throws, as do a refused read, a piece that isn't where the last one ended and one that isn't
@@ -214,10 +227,8 @@ export function handedForSave(
   const shown = shownOrRead(client, stamp, taskId, fileId);
   const file =
     shown ??
-    listed
-      .get(client)
-      ?.get(taskId)
-      ?.find((each) => each.id === fileId);
+    listed.get(client)?.get(readKey(stamp, taskId, fileId)) ??
+    givenFile(client, taskId, fileId);
   if (file === undefined) throw new Error(FILE_FAILED);
   if (shown?.gone) throw new Error(FILE_GONE);
   const from = shown?.taskId ?? taskId;
@@ -297,12 +308,19 @@ export const HANDED_COMMANDS = {
     // The task's whole list can recover older files handed over by its own bot.
     const shown = await shownOnceHeld(viewer, command.stamp, key, command.artifactId);
     const file =
-      shown ?? (await allHanded(viewer.client, key)).find((each) => each.id === command.artifactId);
+      shown ??
+      listed.get(viewer.client)?.get(readKey(command.stamp, key, command.artifactId)) ??
+      (await allHanded(viewer.client, command.stamp, key)).find(
+        (each) => each.id === command.artifactId,
+      );
     if (file === undefined) return { status: "failed", message: FILE_FAILED };
     // An email's file the engine no longer keeps, as its card ended without the email going.
     const gone = { status: "failed", message: FILE_GONE, gone: true } as const;
     if (shown?.gone) return gone;
-    if (file.size > MAX_CHAT_FILE_BYTES) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
+    if (file.size > MAX_CHAT_FILE_BYTES) {
+      if (shown?.incoming) keepRead(viewer.client, command.stamp, key, shown);
+      return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
+    }
     let bytes: Uint8Array | null;
     try {
       bytes = await readWhole(viewer.client, shown?.taskId ?? key, file.id, file.size);
@@ -340,14 +358,21 @@ export const HANDED_COMMANDS = {
       const found = read.files.filter((file) => quoteTitle(entryOf(file).name) === title);
       // One sent since `before` counts only beside one sent before it: that one was asked about.
       const files = found.some((file) => file.ordinal < asked) ? found : [];
-      const kept = listed.get(viewer.client)?.get(key) ?? [];
-      const ids = new Set(kept.map((file) => file.id));
-      keep(viewer.client, key, [...kept, ...files.filter((file) => !ids.has(file.id))]);
+      keep(viewer.client, command.stamp, key, files);
       return { files: files.slice(0, MAX_HANDED_FILES).map(entryOf), total: files.length };
+    }
+    if (command.after !== undefined) {
+      const page = (await viewer.client.read("task.handed", {
+        taskId: key,
+        after: command.after,
+        limit: 25,
+      })) as { files: HandedFile[]; total: number; next: number | null };
+      keep(viewer.client, command.stamp, key, page.files);
+      return { files: page.files.map(entryOf), total: page.total, next: page.next };
     }
     const known = messages === undefined ? undefined : lists.get(messages);
     if (known !== undefined) return known;
-    const files = (await allHanded(viewer.client, key)).map(entryOf);
+    const files = (await allHanded(viewer.client, command.stamp, key)).map(entryOf);
     const list = { files: files.slice(0, MAX_HANDED_FILES), total: files.length };
     if (messages !== undefined) lists.set(messages, list);
     return list;

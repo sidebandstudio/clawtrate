@@ -165,14 +165,21 @@ export function useRowMoves(root: RefObject<HTMLElement | null>): void {
 const CHAT_MOTION = { duration: 180, easing: "ease-out" };
 
 /** Keep a closing list inert until it has faded. Use the height on screen if a press reverses it. */
-export function useChatMotion(open: boolean, expanded: boolean, all: boolean) {
+export function useChatMotion(open: boolean, expanded: boolean, all: boolean, held: boolean) {
   const ref = useRef<HTMLDivElement>(null);
   const [present, setPresent] = useState(open);
-  if (open !== present && (open || stillMotion())) setPresent(open);
+  if (open !== present && (open || (!held && stillMotion()))) setPresent(open);
   const previous = useRef<number | null>(null);
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
+    // The old height includes a fold already in progress. A closed list stays inert.
+    if (held && previous.current !== null) {
+      box.style.height = `${previous.current}px`;
+      return () => {
+        box.style.height = "";
+      };
+    }
     const list = box.firstElementChild;
     const height = open && list ? list.getBoundingClientRect().height : 0;
     const from = previous.current;
@@ -198,7 +205,7 @@ export function useChatMotion(open: boolean, expanded: boolean, all: boolean) {
       motion.onfinish = null;
       motion.cancel();
     };
-  }, [open, expanded, all]);
+  }, [open, expanded, all, held]);
   return { ref, present };
 }
 
