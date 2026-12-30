@@ -19,6 +19,7 @@ import {
   MAX_NOTIFY_GATEWAY_ID_CHARS,
   MAX_NOTIFY_TASK_ID_CHARS,
   MAX_TASK_NOTIFY_CHOICES,
+  noticeRead,
   noticeStillOpens,
   noticeTaskOver,
   notifyTaskListed,
@@ -79,10 +80,10 @@ export type DeliveredNotification = {
 /** A notice, with the home it came from when the host follows several. */
 type HomeNotice = TaskNotice & { homeId?: string };
 
-/** What names the request a question's or an approval's notification is about. */
+/** Which request or unread reply a notification is about. */
 type RequestOf = Pick<
   HomeNotice,
-  "homeId" | "gatewayId" | "botId" | "taskKey" | "sessionId" | "requestId"
+  "homeId" | "gatewayId" | "botId" | "taskKey" | "sessionId" | "requestId" | "unreadThrough"
 >;
 
 /** A request, with the card choosing its notification opens. */
@@ -98,21 +99,18 @@ const partsOf = (notice: RequestOf) => [
   notice.botId,
   notice.taskKey,
   notice.sessionId,
-  notice.requestId,
+  notice.requestId ?? String(notice.unreadThrough),
 ];
 
 /** What names `notice`'s request, here; none for a notice with no request. */
 const requestIdOf = (notice: RequestOf): string | undefined =>
   notice.requestId === undefined ? undefined : REQUEST_ID + JSON.stringify(partsOf(notice));
 
-/**
- * The id a question's or an approval's notification has in Notification Center: its request, by ids
- * alone, and a part of its own, so closing one never takes another for the same request.
- */
+/** Each delivery has a part of its own so a late close can't take a newer notification with it. */
 const notificationIdOf = (notice: RequestNotice, own: string): string | undefined =>
-  notice.requestId === undefined
+  notice.requestId === undefined && notice.unreadThrough === undefined
     ? undefined
-    : REQUEST_ID + JSON.stringify([...partsOf(notice), notice.card, own]);
+    : REQUEST_ID + JSON.stringify([...partsOf(notice), notice.card ?? "reply", own]);
 
 /** What a notification's id is made of, in the order `notificationIdOf` puts it. */
 type IdParts = [
@@ -121,13 +119,12 @@ type IdParts = [
   botId: string,
   taskKey: string,
   sessionId: string,
-  requestId: string,
+  requestOrSequence: string,
   card: string,
   own: string,
 ];
 
-/** The request a notification's id names (`notificationIdOf`); null for any other notification. */
-function requestIn(id: string): RequestNotice | null {
+function noticeIn(id: string): RequestNotice | null {
   if (!id.startsWith(REQUEST_ID)) return null;
   let parts: unknown;
   try {
@@ -137,9 +134,12 @@ function requestIn(id: string): RequestNotice | null {
   }
   if (!Array.isArray(parts) || parts.length !== 8) return null;
   if (!parts.every((part) => typeof part === "string")) return null;
-  const [homeId, gatewayId, botId, taskKey, sessionId, requestId, card] = parts as IdParts;
+  const [homeId, gatewayId, botId, taskKey, sessionId, requestOrSequence, card] = parts as IdParts;
+  const task = { homeId, gatewayId, botId, taskKey, sessionId };
+  if (card === "reply" && /^\d+$/.test(requestOrSequence))
+    return { ...task, unreadThrough: Number(requestOrSequence), card: null };
   if (card !== "question" && card !== "approval") return null;
-  return { homeId, gatewayId, botId, taskKey, sessionId, requestId, card };
+  return { ...task, requestId: requestOrSequence, card };
 }
 
 /**
@@ -165,7 +165,7 @@ type Kept = {
    * close before the toast is made.
    */
   closing: boolean;
-  /** Its id in Notification Center, for a question's or an approval's on macOS. */
+  /** Its id in Notification Center on macOS. */
   id: string | undefined;
   /** Shown by an earlier launch, and still in Notification Center when this one looked. */
   earlier: boolean;
@@ -552,8 +552,7 @@ type WaitingRead = {
   missed: Set<string>;
 };
 
-/** A notification for several things, with the requests it counts, and whether it tells of routines. */
-type Several = { requests: RequestOf[]; routines: boolean; end: () => void };
+type Several = { requests: RequestOf[]; routines: RequestOf[]; end: () => void };
 
 export function startNotifications(options: {
   system: SystemNotifier;
@@ -908,7 +907,7 @@ export function startNotifications(options: {
     card: notice.card,
     ...(notice.requestId === undefined ? {} : { requestId: notice.requestId }),
   });
-  const stateOf = (notice: RequestNotice): NoticeState | undefined =>
+  const stateOf = (notice: RequestOf): NoticeState | undefined =>
     options.homes ? options.homes.homeClients().get(notice.homeId ?? "")?.state : options.current();
   const canOpen = (notice: RequestNotice) => {
     const state = stateOf(notice);
@@ -972,7 +971,9 @@ export function startNotifications(options: {
 
   const show = (notice: HomeNotice) => {
     if (stopped || deviceOff()) return;
-    if (notice.homeId && !options.homes?.homeClients().has(notice.homeId)) return;
+    // The chat may have been read during the wait to see whether the run failed.
+    const state = stateOf(notice);
+    if (!state || (mac && noticeRead(notice, state))) return;
     const request = requestIdOf(notice);
     if (request !== undefined) {
       toldAt.delete(request);
@@ -985,7 +986,9 @@ export function startNotifications(options: {
       return;
     }
     // One request, one notification: an earlier launch's gives way to this one.
-    for (const each of shown.filter((one) => one.earlier && requestIdOf(one.notice) === request)) {
+    for (const each of shown.filter(
+      (one) => request !== undefined && one.earlier && requestIdOf(one.notice) === request,
+    )) {
       forget(each);
       each.choice.spent = true;
       each.handle!.close();
@@ -1102,7 +1105,8 @@ export function startNotifications(options: {
   // is `Hide`, and the toast stays there. Elsewhere nothing is closed on answer.
   const withdraw = (id: string, state: NoticeState) => {
     if (!mac && !windows) return;
-    const settled = (notice: RequestOf) => notice.homeId === id && requestSettled(notice, state);
+    const settled = (notice: RequestOf) =>
+      notice.homeId === id && (requestSettled(notice, state) || (mac && noticeRead(notice, state)));
     if (mac)
       for (let at = waiting.length - 1; at >= 0; at -= 1)
         if (settled(waiting[at]!)) waiting.splice(at, 1);
@@ -1114,9 +1118,7 @@ export function startNotifications(options: {
     }
   };
 
-  // What is still in Notification Center from an earlier launch, on macOS: a question's or an
-  // approval's is kept as one this launch shows, so it goes once its request no longer waits,
-  // however late its computer's tasks are read. Any other notification is left as it is.
+  // After a forced quit a reply can still be there too. Wait for its computer's own task list.
   // A removal can finish before the launch's one history read. Keep it only until that read ends.
   let removedWhileReading = mac && options.system.delivered ? new Set<string>() : null;
   const keepDelivered = (delivered: DeliveredNotification[]) => {
@@ -1124,7 +1126,7 @@ export function startNotifications(options: {
     removedWhileReading = null;
     const earlier: Kept[] = [];
     for (const handle of delivered) {
-      const notice = requestIn(handle.id);
+      const notice = noticeIn(handle.id);
       if (notice === null) continue;
       // Shown by this launch while it looked: macOS may give its click to either.
       const own = shown.find((each) => each.id === handle.id);
@@ -1156,7 +1158,7 @@ export function startNotifications(options: {
     if (stopped) return;
     shown.unshift(...earlier);
     for (const [id, { state }] of notifiers) withdraw(id, state);
-    keepRequests();
+    trim();
   };
 
   // Whether a notification stays in Notification Center when the app quits, on macOS: one whose
@@ -1331,13 +1333,22 @@ export function startNotifications(options: {
     );
     const failed = ran.filter(({ notice }) => notice.event === "failed");
     const routines = { failed: failed.length, finished: ran.length - failed.length };
+    const summary = (requests: RequestOf[], open: () => void) => {
+      const end = showOwn(waitingWords(requests.length, news.length, routines), () => {
+        several = several.filter((each) => each.requests !== requests);
+        open();
+      });
+      if (end === null || (!mac && !requests.length)) return;
+      several.push({ requests, routines: ran.map((each) => each.notice), end });
+      if (several.length > MAX_NOTICES_SHOWN) several.shift()!.end();
+    };
     if (only === undefined) {
       const newest = failed.at(-1) ?? ran.at(-1);
       if (newest === undefined) return;
       // A brief alone says so itself, by its name.
       if (ran.length === 1 && newest.brief && newest.notice.event === "finished")
         show(newest.notice);
-      else showOwn(waitingWords(0, 1, routines), () => openNotice(newest.notice));
+      else summary([], () => openNotice(newest.notice));
       return;
     }
     // Count requests on the computers that answered.
@@ -1354,29 +1365,24 @@ export function startNotifications(options: {
       show(only);
       return;
     }
-    const end = showOwn(waitingWords(said.length, news.length, routines), () => {
-      several = several.filter((each) => each.requests !== said);
+    summary(said, () => {
       dropChoice();
       options.showWaiting?.();
     });
-    if (end === null) return;
-    several.push({ requests: said, routines: ran.length > 0, end });
-    if (several.length > MAX_NOTICES_SHOWN) several.shift()!.end();
   };
-  /**
-   * One for several goes once none of them waits any more, but for those `covered` by the next. One
-   * that tells of routines too stays until then.
-   */
   const endSeveral = (covered?: (each: RequestOf) => boolean) => {
-    const states = options.homes?.homeClients();
     const settled = (each: RequestOf) => {
-      const state = states ? states.get(each.homeId ?? "")?.state : options.current();
-      return state === undefined || requestSettled(each, state);
+      const state = stateOf(each);
+      if (!state) return !listed?.includes(each.homeId ?? "");
+      return requestSettled(each, state) || (mac && noticeRead(each, state));
     };
-    several = several.filter(({ requests, routines, end }) => {
+    several = several.filter((group) => {
+      // Once read, a later reply in the same chat doesn't belong to this summary.
+      if (mac) group.routines = group.routines.filter((each) => !settled(each));
       const stays =
-        (routines && !covered) || requests.some((each) => !covered?.(each) && !settled(each));
-      if (!stays) end();
+        (group.routines.length > 0 && (mac || !covered)) ||
+        group.requests.some((each) => !covered?.(each) && !settled(each));
+      if (!stays) group.end();
       return stays;
     });
   };
@@ -1595,7 +1601,7 @@ export function startNotifications(options: {
     options.system.delivered?.().then(keepDelivered, () => {
       removedWhileReading = null;
     });
-    const opened = options.openedWith ? requestIn(options.openedWith) : null;
+    const opened = options.openedWith ? noticeIn(options.openedWith) : null;
     if (opened) chooseOnceRead(opened);
   }
 

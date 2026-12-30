@@ -94,6 +94,8 @@ export type NoticeTarget = {
 
 export type TaskNotice = NoticeTarget & {
   endsWithRun?: true;
+  /** A failure can leave nothing unread. Only a read reaching this event clears the notice. */
+  unreadThrough?: number;
   event: NoticeEvent;
   title: string;
   body: string;
@@ -370,6 +372,15 @@ const taskIn = (
     (each) => each.key === notice.taskKey && each.sessionId === notice.sessionId,
   );
 
+export function noticeRead(
+  notice: Pick<TaskNotice, "gatewayId" | "botId" | "taskKey" | "sessionId" | "unreadThrough">,
+  state: NoticeState,
+): boolean {
+  if (notice.unreadThrough === undefined || rowsReadOn(state) !== notice.gatewayId) return false;
+  const task = taskIn(notice, state);
+  return task?.unread === false && (task.readThrough ?? 0) >= notice.unreadThrough;
+}
+
 /** On the engine's record a task waits, runs or is queued while any request of it is open. */
 const mayAsk = (task: Task | undefined): task is Task =>
   task !== undefined && ["waiting", "running", "queued"].includes(task.status);
@@ -446,6 +457,10 @@ function taskNotice(
         "Clawtrate")
       : "Clawtrate",
     body: name ? `${name}\n${sentence}` : sentence,
+    ...(task.unread &&
+      (event === "finished" || event === "failed") && {
+        unreadThrough: task.readThrough ?? 0,
+      }),
     ...(requestId === undefined ? {} : { requestId }),
     ...(event === "question" &&
       requestId !== undefined &&
