@@ -219,6 +219,8 @@ export const PAIR_SCRIPT = program("pair --here --json");
  * writes no `serve.json`, and asks nothing. No arguments.
  */
 export const PHONE_PAIR_SCRIPT = program("pair --tailscale --json");
+/** Renew only on the installation named by $1. An older program refuses the option. */
+export const ENGINE_KEY_SCRIPT = program('pair --renew-for "$1" >/dev/null');
 /** An update's first line: this connection got there, and the update begins. */
 export const UPDATE_BEGUN = "clawtrate-update-begun";
 /** `update --now --json`: the engine's own update, which stops the turns at work. No arguments. */
@@ -283,6 +285,7 @@ export const SCRIPTS = [
   STATUS_SCRIPT,
   PAIR_SCRIPT,
   PHONE_PAIR_SCRIPT,
+  ENGINE_KEY_SCRIPT,
   UPDATE_NOW_SCRIPT,
   UPDATE_SCRIPT,
   CHECKED_UNINSTALL,

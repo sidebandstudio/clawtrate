@@ -244,6 +244,24 @@ describe("files on a message, on the engine", () => {
     expect(store.get([second])).toHaveLength(1);
   });
 
+  it.each(["expired", "disconnected"])(
+    "#7590: a routine asks for its file again after an interrupted upload (%s)",
+    async (why) => {
+      const { me, session, store, key } = await task((frame) => {
+        if (why === "expired" && frame.kind === "file.put.piece") {
+          (frame.payload as Payload).uploadId = "gone";
+        }
+      });
+      if (why === "disconnected") me.cut.after = (frame) => frame.kind === "file.put.piece";
+      const attachmentId = hold(store, "notes.txt", "text/plain", Buffer.from("notes"));
+      await expect(
+        session.apply({ type: "addRoutineFile", key, attachmentId, stamp: stamp(me.client) }),
+      ).rejects.toThrow("Couldn't finish adding notes.txt. Choose the file again.");
+      expect(store.missing([attachmentId])).toEqual([attachmentId]);
+      expect(sentFrames(me, "message.send")).toEqual([]);
+    },
+  );
+
   it("says a file's upload stopped when the engine no longer has it", async () => {
     const { session, store, key } = await task((frame) => {
       if (frame.kind === "file.put.piece") (frame.payload as Payload).uploadId = "gone";

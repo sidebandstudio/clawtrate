@@ -244,7 +244,9 @@ export function RenameField({
   onDone: (renamed: boolean) => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
-  const [value, setValue] = useState(task.title);
+  // The name the field opened with: `task.title` can be another by now, given from elsewhere (#7285).
+  const [opened] = useState(task.title);
+  const [value, setValue] = useState(opened);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const settled = useRef(false);
@@ -257,7 +259,7 @@ export function RenameField({
   const commit = async () => {
     if (busy || settled.current) return;
     const label = value.trim();
-    if (!label || label === task.title) {
+    if (!label || label === opened.trim() || label === task.title) {
       settled.current = true;
       onDone(false);
       return;

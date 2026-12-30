@@ -717,6 +717,7 @@ export type ConnectRoute =
  * - `not-installed`: the box has no engine's program at all (`sh` found none: exit 127).
  * - `not-running`: the engine is installed and does not answer. On removal, includes its checked id.
  * - `installation-unverified`: the installation could not be matched to the saved one for removal.
+ * - `other-installation`: the expected engine id differs. No forward or code was requested.
  * - `connect-failed`: with `at`.
  * - `bad-name`: the name is not one; nothing ran.
  */
@@ -733,6 +734,7 @@ export type ConnectResult =
       /** The engine's version, or null when it is not a release's. */
       readonly version: string | null;
     } & ConnectRoute)
+  | { readonly state: "other-installation" }
   | { readonly state: "not-installed" }
   | { readonly state: "installation-unverified"; readonly at?: "unsettled" }
   | { readonly state: "not-running"; readonly engineId?: string }

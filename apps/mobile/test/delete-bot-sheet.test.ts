@@ -136,7 +136,7 @@ it("F-050 F-276: the sheet lists what goes and what stays in the desktop's words
   expect(textOf(byId("bot-delete-stays"))).toBe(
     [
       "Clawtrate asks this Mac to keep",
-      "• Its tasks and routines stay on this computer's disk; the app can't bring them back",
+      "• Its tasks, with the files sent in them, and its routines; the app can't bring them back",
       "• Its folder, with its job, instructions, memory, skills and files",
       "• What Pip said in other bots' tasks",
     ].join(""),
@@ -164,7 +164,7 @@ it("F-050 F-276: the sheet lists what goes and what stays in the desktop's words
     [
       "This Mac removes",
       "• Pip, with its settings and its place in your sidebar",
-      "• Its tasks",
+      "• Its tasks, with the files sent in them",
       "• Its routines",
       "• Its folder, with its job, instructions, memory, skills and files",
     ].join(""),
@@ -214,6 +214,50 @@ it("#4746: the sheet names each team the bot leads and the chats that go with it
       "Pip leads the team Flats. The team stays and needs a new lead.",
     ].join(""),
   );
+});
+
+it("#7853: a bot with only saved apps keeps them in Apps without reviewing any loss", async () => {
+  await open(engineRead({ apps: { count: 1, names: ["Workouts"], stay: true } }));
+  await act(async () => folder().props.onValueChange(true));
+  expect(textOf(byId("bot-delete-stays"))).toContain("Your saved app stays in Apps (Workouts).");
+  expect(textOf(byId("bot-delete-goes"))).not.toContain("app");
+  await type("Pip");
+  await act(async () => button("bot-delete-confirm").props.onPress({ nativeEvent: {} }));
+  expect(deletes()).toMatchObject([
+    [{ reviewed: expect.not.objectContaining({ reviewedApps: expect.anything() }) }],
+  ]);
+});
+
+it("#7853: the folder switch changes hidden apps to deleted ones and a new count needs fresh consent", async () => {
+  const apps = { count: 1, names: ["Workouts"], stay: true };
+  await open(engineRead({ apps, unsavedApps: 2 }));
+  expect(textOf(byId("bot-delete-goes"))).toContain(
+    "2 unsaved apps and their entries will be hidden.",
+  );
+  await act(async () => folder().props.onValueChange(true));
+  expect(textOf(byId("bot-delete-goes"))).toContain(
+    "2 unsaved apps and all entries in them will be deleted.",
+  );
+  expect(textOf(byId("bot-delete-stays"))).toContain("Your saved app stays in Apps (Workouts).");
+  send.mockResolvedValueOnce({
+    kind: "changed",
+    reason: "apps",
+    read: engineRead({ apps, unsavedApps: 1 }),
+  });
+  await type("Pip");
+  await act(async () => button("bot-delete-confirm").props.onPress({ nativeEvent: {} }));
+  expect(deletes()).toMatchObject([[{ deleteFiles: true, reviewed: { reviewedApps: 2 } }]]);
+  expect(textOf(byId("bot-delete-note"))).toBe(
+    "Pip's apps have changed since you looked. Nothing was deleted. Check what goes, then delete again.",
+  );
+  expect(byId("bot-delete-type").props.value).toBe("");
+  expect(folder().props.value).toBe(false);
+  expect(textOf(byId("bot-delete-goes"))).toContain(
+    "1 unsaved app and its entries will be hidden.",
+  );
+  await type("Pip");
+  await act(async () => button("bot-delete-confirm").props.onPress({ nativeEvent: {} }));
+  expect(deletes()[1]).toMatchObject([{ deleteFiles: false, reviewed: { reviewedApps: 1 } }]);
 });
 
 it("#7842: new messages clear the name and a second confirmation uses the new bot read", async () => {

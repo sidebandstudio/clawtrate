@@ -75,9 +75,9 @@ export const FILE_KIND = "File";
 export const MEMORY_KIND = "Remembered";
 export const STEPS_KIND = "Steps";
 
-/** Where a reference came from, in a row: "From trip.txt", "From text you pasted". */
+/** The origin says how the text was given, not who gave it. */
 export const originWords = (from: ReferenceOrigin) =>
-  from.kind === "file" ? `From ${from.name}` : "From text you pasted";
+  from.kind === "file" ? `From ${from.name}` : "From pasted text";
 /** On a file that came with an imported bot: it may not be the person's own. */
 export const CAME_WITH_IMPORT = "Came with an imported bot";
 /** Who has it: the bot, or every bot that uses the profile. */

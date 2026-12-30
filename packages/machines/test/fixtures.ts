@@ -1,5 +1,6 @@
 // What the step tests share: a package, a look, the commands each step runs, and an engine's answers.
 import {
+  ENGINE_KEY_SCRIPT,
   INSTALL_SCRIPT,
   PAIR_SCRIPT,
   PHONE_PAIR_SCRIPT,
@@ -61,6 +62,7 @@ export const UPDATE_NOW = scriptCommand(UPDATE_NOW_SCRIPT, []);
 export const UPDATE = scriptCommand(UPDATE_SCRIPT, []);
 export const REMOVE = scriptCommand(CHECKED_REMOVE, [ENGINE_ID, "stopped"]);
 
+export const ENGINE_KEY = scriptCommand(ENGINE_KEY_SCRIPT, [ENGINE_ID]);
 export const CODE = "ABCDEFGHJKMNPQRSTUV2";
 export const EXPIRES = "2026-12-09T18:30:00.000Z";
 export const RUNNING = JSON.stringify({

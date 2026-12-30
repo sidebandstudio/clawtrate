@@ -18,11 +18,12 @@ import {
 } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { readLines } from "../src/look.ts";
+import { ENGINE_PROGRAM, readLines } from "../src/look.ts";
 import {
+  ENGINE_KEY_SCRIPT,
   CHECKED_PAIR,
   CHECKED_TUNNEL_OFF,
   CHECKED_UNINSTALL,
@@ -39,6 +40,7 @@ import {
   TUNNEL_RECORD_LIMIT,
   VERSION_ANSWER_LIMIT,
 } from "../src/scripts.ts";
+import { ENGINE_ID } from "./fixtures.ts";
 
 const TOOLS = [
   "sh",
@@ -582,6 +584,29 @@ describe("the scripts", () => {
     for (const script of SCRIPTS) {
       expect(script).not.toMatch(/['\n\r!]/);
       expect(script).not.toContain("\\\\");
+    }
+  });
+
+  it("#7445: renewal names the kept engine and passes no output back over SSH", () => {
+    const s = scratch();
+    const at = dirname(join(s.home, ENGINE_PROGRAM));
+    mkdirSync(at, { recursive: true });
+    const asked = join(s.root, "asked");
+    const program = (code: number) =>
+      standIn(
+        at,
+        "clawtrate-engine",
+        `echo "$@" >"${asked}"; echo "Code: MADEUPCODEABCDEFGHIJ"; echo "why" >&2; exit ${code}`,
+      );
+    for (const code of [0, 1]) {
+      program(code);
+      const { status, stdout, stderr } = spawnSync(
+        "/bin/sh",
+        ["-c", scriptCommand(ENGINE_KEY_SCRIPT, [ENGINE_ID])],
+        { env: { HOME: s.home, PATH: s.bin }, encoding: "utf8", timeout: 30_000 },
+      );
+      expect({ status, stdout, stderr }).toEqual({ status: code, stdout: "", stderr: "why\n" });
+      expect(readFileSync(asked, "utf8")).toBe(`pair --renew-for ${ENGINE_ID}\n`);
     }
   });
 
