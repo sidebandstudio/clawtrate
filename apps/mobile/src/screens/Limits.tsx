@@ -380,7 +380,7 @@ export function WeeklyLimit({
     if (!sameKeptLimit(current.weekLimit, seen ?? null)) {
       if (draft) setDraft({ ...draft, seen: current.weekLimit });
       if (restore) action.clear();
-      return action.setError(W.changed);
+      return action.setError(draft ? `${W.changed} Save again to replace it.` : W.changed);
     }
     if (sameLimit(to, askedOf(was))) return cancel();
     const until = to?.once ? (restore ? action.notice?.before?.until : draft?.end) : undefined;
