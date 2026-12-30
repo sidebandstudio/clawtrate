@@ -193,6 +193,9 @@ vi.mock("expo-file-system", () => {
     get name() {
       return this.uri.slice(this.uri.lastIndexOf("/") + 1);
     }
+    get type() {
+      return this.uri.endsWith(".jpg") ? "image/jpeg" : "";
+    }
     get size() {
       return native.sizes.get(this.uri) ?? 0;
     }
@@ -891,6 +894,20 @@ describe("the system's pickers (host/pickers.ts)", () => {
     native.hasCamera = false;
     expect(await createPickers(device, paste).camera()).toEqual({ status: "no-camera" });
     expect(native.asked).toEqual([["available", null]]);
+  });
+
+  it("#8187: an opened picture keeps its image type and removing it deletes the Inbox copy", () => {
+    const uri = "file:///app/Documents/Inbox/blue%20sky.jpg";
+    native.exists.add(uri);
+    native.sizes.set(uri, 120);
+    expect(openedFile(uri)).toEqual({
+      uri,
+      name: "blue sky.jpg",
+      mimeType: "image/jpeg",
+      bytes: 120,
+    });
+    createPickers(device, paste).remove(uri);
+    expect(native.exists.has(uri)).toBe(false);
   });
 
   it("Files copies what is chosen into the app's cache; only the app's own copies are ever deleted, and an earlier launch's are swept", async () => {

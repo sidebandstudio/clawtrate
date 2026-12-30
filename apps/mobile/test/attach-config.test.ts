@@ -39,6 +39,16 @@ describe("the app's configuration for files", () => {
     expect(app.expo.ios.infoPlist.LSSupportsOpeningDocumentsInPlace).toBe(false);
   });
 
+  it("#8187: iPhone offers Clawtrate as an alternate viewer for pictures, PDFs, text and other files", () => {
+    const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"));
+    expect(app.expo.ios.infoPlist.CFBundleDocumentTypes).toContainEqual({
+      CFBundleTypeName: "File",
+      CFBundleTypeRole: "Viewer",
+      LSHandlerRank: "Alternate",
+      LSItemContentTypes: ["public.image", "com.adobe.pdf", "public.text", "public.data"],
+    });
+  });
+
   it('#6036: a .clawtratebot file is a "Clawtrate bot" that Clawtrate opens as its own', () => {
     const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"));
     const { UTExportedTypeDeclarations, CFBundleDocumentTypes } = app.expo.ios.infoPlist;

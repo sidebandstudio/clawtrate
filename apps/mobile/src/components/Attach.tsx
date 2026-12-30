@@ -11,7 +11,12 @@
 // to the draft shown (`Pickers.pasted`), with a line for any that couldn't be read. Beside words
 // typed for a secret, none is added, and the line says why (#5923).
 
-import type { SendLimits } from "@clawtrate/core";
+import {
+  botMainConversation,
+  type Bot,
+  type ClawtrateState,
+  type SendLimits,
+} from "@clawtrate/core";
 import {
   useEffect,
   useLayoutEffect,
@@ -20,14 +25,29 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { Image, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import {
+  Alert,
+  Image,
+  Modal,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
+import { botListStamp, sameShown } from "../../../../packages/ui/src/stamp.ts";
+import { draftKey } from "../drafts.ts";
+import { machineLabel } from "../machine.ts";
+import { shortcutId, tappedRoute, type Route } from "../navigation.ts";
+import { chatHere } from "../presentation/composer.ts";
 import type { MenuActions } from "../presentation/chat-menu.ts";
-import type { Picked } from "../host/pickers.ts";
+import type { Picked, PickedFile } from "../host/pickers.ts";
 import {
   ATTACH_WORDS as W,
   attachedView,
   chipsMaxHeight,
   couldNotOpen,
+  fileCountLimit,
   notAdded,
   notKeptNote,
   pastedLine,
@@ -36,11 +56,13 @@ import {
   type ChipRow,
 } from "../presentation/attachments.ts";
 import { SECRET_IN_BOX } from "../question-drafts.ts";
-import { useRuntime } from "../runtime.ts";
+import { useRuntime, type Runtime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { ChatMenuButton } from "./ChatMenuButton.tsx";
 import { CloseIcon, FileIcon } from "./icons.tsx";
-import { Txt } from "./ui.tsx";
+import { useSheetAnimation } from "./motion.ts";
+import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
+import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
 
 const MENU = [
   { what: "photos", title: W.photos, symbol: "photo.on.rectangle" },
@@ -277,5 +299,146 @@ export function AttachedFiles({
         </View>
       )}
     </View>
+  );
+}
+
+function writable(state: ClawtrateState, bot: Bot) {
+  if (bot.cantChat || !canOperate(state.connection)) return false;
+  const task = botMainConversation(bot.id, state.tasksByBot[bot.id]);
+  return chatHere(task, state.connection, false).writes;
+}
+
+type ChooseChat = (machine: Runtime, route: Extract<Route, { name: "task" }>) => void;
+
+function FileBots({ machine, choose }: { machine: Runtime; choose: ChooseChat }) {
+  const { client, drafts, engineSession, redact } = machine;
+  const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+  const restored = useSyncExternalStore(drafts.subscribe, () => drafts.files() !== null);
+  const { connection, bots, discovery } = state;
+  const listed = botListStamp(connection, discovery);
+  const engineId = engineSession?.engineId ?? connection.gatewayId;
+  const computer = engineSession ? machineLabel(machine) : connection.computer;
+  // A cached list can belong to an earlier connection, with different permissions or chat keys.
+  if (
+    !restored ||
+    !engineId ||
+    listed?.gatewayId !== engineId ||
+    !discovery.tasksRead ||
+    !sameShown(listed, discovery.tasksRead)
+  )
+    return <Txt color="text-muted">Waiting for {computer ?? "your computer"}…</Txt>;
+  const choices = bots.filter((bot) => writable(state, bot));
+  if (!choices.length)
+    return <Txt color="text-muted">No bots you can message on {computer ?? "this computer"}.</Txt>;
+  return choices.map((bot) => {
+    const id = shortcutId(bot);
+    const name = redact(bot.name);
+    const label =
+      computer &&
+      ((machine.machines?.get().length ?? 0) > 1 ||
+        bots.some((other) => other !== bot && other.name.toLowerCase() === bot.name.toLowerCase()))
+        ? `${name} · ${computer}`
+        : name;
+    return (
+      <Button
+        key={id}
+        testID="file-bot"
+        label={label}
+        spoken={`Open chat with ${label}`}
+        large
+        onPress={() => {
+          const now = client.store.get();
+          if (machine.machines && !machine.machines.get().includes(machine)) return;
+          const current = now.bots.find((each) => each.id === bot.id);
+          if (!current || !writable(now, current) || !botListStamp(now.connection, now.discovery))
+            return;
+          const route = tappedRoute({ engineId, botId: id, write: true }, now);
+          if (route?.name === "task") choose(machine, route);
+        }}
+      />
+    );
+  });
+}
+
+export function FileBotSheet({
+  file,
+  machines,
+  onClose,
+  onOpen,
+}: {
+  file: PickedFile;
+  machines: readonly Runtime[];
+  onClose: () => void;
+  onOpen: ChooseChat;
+}) {
+  const { pickers, redact } = useRuntime();
+  const { c } = useTheme();
+  const sheet = useSheetAnimation();
+  const taken = useRef(false);
+  const cancel = () => {
+    if (taken.current) return;
+    taken.current = true;
+    pickers.remove(file.uri);
+    onClose();
+  };
+  const choose: ChooseChat = (machine, route) => {
+    if (taken.current) return;
+    const { attached, drafts, client } = machine;
+    const { connection } = client.store.get();
+    const key = draftKey(connection, route.key);
+    if (drafts.secret(key)) return Alert.alert(SECRET_IN_BOX);
+    taken.current = true;
+    const most = fileCountLimit(connection.sendLimits);
+    const cut = attached.add(key, [file], { generation: attached.generation(), most });
+    if (cut) Alert.alert(notAdded(cut, most));
+    onClose();
+    onOpen(machine, route);
+  };
+  return (
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      visible
+      animationType={sheet}
+      presentationStyle="pageSheet"
+      onRequestClose={cancel}
+    >
+      <ScreenFrame top={false} accessibilityViewIsModal style={{ flex: 1, backgroundColor: c.bg }}>
+        <ScreenScrollHeader bodyID="file-bots">
+          <ClockRow
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              flexWrap: "wrap",
+              justifyContent: "space-between",
+              padding: S["space-4"],
+            }}
+          >
+            <Txt
+              accessibilityRole="header"
+              weight="strong"
+              size={TOUCH.bodyText}
+              style={{ flexShrink: 1 }}
+            >
+              Which bot is this for?
+            </Txt>
+            <Button label="Cancel" testID="file-cancel" variant="quiet" onPress={cancel} />
+          </ClockRow>
+        </ScreenScrollHeader>
+        <ScrollView
+          testID="file-bots"
+          onAccessibilityEscape={cancel}
+          contentContainerStyle={{
+            paddingHorizontal: S["space-4"],
+            paddingBottom: S["space-6"],
+            gap: S["space-3"],
+          }}
+        >
+          <Txt color="text-muted">{redact(file.name)}</Txt>
+          {machines.map((machine) => (
+            <FileBots key={machine.generation} machine={machine} choose={choose} />
+          ))}
+        </ScrollView>
+      </ScreenFrame>
+    </Modal>
   );
 }

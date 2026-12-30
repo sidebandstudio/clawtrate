@@ -6,6 +6,7 @@
 // and the new-bot sheets open over the stack. The shell stays up through every reconnect once it
 // has something to show.
 
+import { fromBase64, MAX_BOT_FILE_BYTES, readBotFile } from "@clawtrate/core";
 import type {
   AppSummary,
   Bot,
@@ -88,6 +89,7 @@ import {
 import { Home } from "./screens/Home.tsx";
 import { NewBotSheet } from "./screens/NewBot.tsx";
 import { DuplicateSheet, ImportSheet } from "./components/BotCopy.tsx";
+import { FileBotSheet } from "./components/Attach.tsx";
 import { DeleteBotSheet } from "./components/DeleteBotSheet.tsx";
 import { useFirstBot } from "./presentation/first-bot.ts";
 import { useNewBotDraft } from "./presentation/new-bot.ts";
@@ -436,7 +438,7 @@ function Screens({
     const { target, gatewayId } = client.store.get().connection;
     goTo({ name: "apps", id: null, target, gatewayId });
   });
-  const openFromSettings = (computer: Runtime, route: Route) => {
+  const openOnMachine = (computer: Runtime, route: Route) => {
     if (computer === runtime) goTo(route);
     else visitMachine(computer, route);
   };
@@ -735,7 +737,11 @@ function Screens({
     );
   };
   /** Where a new bot goes: this computer alone, else the one the person picks of those that can. */
-  const chooseMachine = (can: (each: Runtime) => boolean, go: (chosen: Runtime) => void) => {
+  const chooseMachine = (
+    can: (each: Runtime) => boolean,
+    go: (chosen: Runtime) => void,
+    cancel?: () => void,
+  ) => {
     if (!multiple) return go(runtime);
     const choices = machines.filter(can);
     if (!choices.length) return;
@@ -749,27 +755,62 @@ function Screens({
       },
       (index) => {
         const chosen = choices[index];
-        if (chosen && can(chosen)) go(chosen);
+        if (!chosen) cancel?.();
+        else if (runtime.machines?.get().includes(chosen) && can(chosen)) go(chosen);
       },
     );
   };
-  // A file opened in Clawtrate goes to Import on a computer that can add its bot. Coming back from
-  // another app reconnects, and Import keeps the connection it opened on: it waits for that too.
-  const takesFile = (each: Runtime) => !!each.engine && available(each);
-  const fileGoes =
-    !!openedFile && !sample && (multiple ? machines.some(takesFile) : takesFile(runtime));
+  const { pickers } = runtime;
+  // Only JSON needs a look inside. Leave the copy for Import or the draft.
+  const [checked, setChecked] = useState<{ file: PickedFile; bot: boolean } | null>(null);
+  const json =
+    openedFile && /\.json$/i.test(openedFile.name) && openedFile.bytes <= MAX_BOT_FILE_BYTES;
   useEffect(() => {
-    if (!fileGoes || !openedFile || !nav.isReady()) return;
-    takeFile();
-    chooseMachine(takesFile, (chosen) =>
-      chosen === runtime
-        ? nav.navigate("import", { file: openedFile })
-        : visitMachine(chosen, { name: "import", file: openedFile }),
+    if (!openedFile || !json || sample) return;
+    let live = true;
+    void pickers.read(openedFile.uri).then(
+      (content) => {
+        if (!live) return;
+        const bytes = fromBase64(content);
+        setChecked({ file: openedFile, bot: !!bytes && readBotFile(bytes).ok });
+      },
+      () => {
+        if (!live) return;
+        pickers.remove(openedFile.uri);
+        takeFile();
+        Alert.alert("The file couldn't be read.");
+      },
     );
-    // The machine choice reads the machines and the navigator when it runs; the navigator is ready
-    // again on coming back from connecting another computer.
+    return () => {
+      live = false;
+    };
+  }, [openedFile, json, sample, pickers, takeFile]);
+  const file =
+    !sample && stackName !== "import" && (!json || checked?.file === openedFile)
+      ? openedFile
+      : null;
+  const botFile = file && (json ? checked?.bot : /\.clawtratebot$/i.test(file.name));
+  const takesFile = (each: Runtime) => !!each.engine && available(each);
+  const fileGoes = botFile && (multiple ? machines.some(takesFile) : takesFile(runtime));
+  useEffect(() => {
+    if (!fileGoes || !file || !nav.isReady()) return;
+    chooseMachine(
+      takesFile,
+      (chosen) => {
+        takeFile();
+        if (chosen === runtime) nav.navigate("import", { file });
+        else visitMachine(chosen, { name: "import", file });
+      },
+      () => {
+        pickers.remove(file.uri);
+        takeFile();
+      },
+    );
+    const owner = sheet.current;
+    return () => dismissSheet(owner);
+    // The navigator is ready again on coming back from connecting another computer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileGoes, openedFile, ready]);
+  }, [fileGoes, file, ready, machines]);
   // An ended engine session leaves the shell: nothing it holds can be reached again.
   const ended = !!engineSession && connection.error?.code === DEVICE_SESSION_ENDED;
   if (adding || ended || (!multiple && !inShell(state, keptMismatchNow))) {
@@ -2028,7 +2069,7 @@ function Screens({
                       visible
                       layout={panes(shape)}
                       onClose={() => navigation.goBack()}
-                      onOpen={openFromSettings}
+                      onOpen={openOnMachine}
                     />
                   ),
                   navigation,
@@ -2118,7 +2159,20 @@ function Screens({
           layout={layout}
           fullScreen={shape?.hasHinge === true}
           onClose={() => setSettingsOpen(false)}
-          onOpen={openFromSettings}
+          onOpen={openOnMachine}
+        />
+      )}
+      {file && !botFile && engine && (
+        <FileBotSheet
+          key={file.uri}
+          file={file}
+          machines={multiple ? machines : [runtime]}
+          onClose={takeFile}
+          onOpen={(machine, route) => {
+            setSettingsOpen(false);
+            setPaneSearching(false);
+            openOnMachine(machine, route);
+          }}
         />
       )}
       {duplicating && (
@@ -2315,8 +2369,13 @@ export function App() {
     return answers.listen(take);
   }, [base]);
   // Kept over every computer's screens: one paired after the file was opened still takes it.
-  const [openedFile, setOpenedFile] = useState<PickedFile | null>(null);
-  useEffect(() => base.opened?.(setOpenedFile), [base]);
+  const [files, setFiles] = useState<PickedFile[]>([]);
+  const openedFile = files[0] ?? null;
+  useEffect(() => base.opened?.((file) => setFiles((before) => [...before, file])), [base]);
+  const takeFile = useCallback(
+    () => setFiles((before) => (before[0] === openedFile ? before.slice(1) : before)),
+    [openedFile],
+  );
   const [sample, setSample] = useState<Runtime | null>(null);
   const openSample = () => {
     if (runtime.engine) return;
@@ -2356,7 +2415,7 @@ export function App() {
                     visitMachine={visitMachine}
                     destination={current?.destination}
                     openedFile={openedFile}
-                    takeFile={() => setOpenedFile(null)}
+                    takeFile={takeFile}
                   />
                 </StatusAnnouncement.Provider>
               </WindowShapeProvider>

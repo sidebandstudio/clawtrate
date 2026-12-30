@@ -1,5 +1,8 @@
 import {
+  AttachmentStore,
   createStore,
+  toBase64,
+  writeBotFile,
   gatewayStamp,
   initialState,
   type AppSummary,
@@ -23,7 +26,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEVICE_SESSION_ENDED, type EngineSocket } from "@clawtrate/engine-client";
 import { welcomed } from "../../../packages/engine-client/src/fold/connection.ts";
 import { shownComputer } from "../../../packages/engine/src/computer-name.ts";
-import { createDrafts } from "../src/drafts.ts";
+import { createAttached } from "../src/attached.ts";
+import { attachedView } from "../src/presentation/attachments.ts";
+import { createDrafts, draftKey } from "../src/drafts.ts";
 import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
@@ -85,9 +90,12 @@ const native = vi.hoisted(() => ({
   launchTap: null as Tap | null,
   tapped: null as ((tap: Tap) => void) | null,
   /** The listener for files opened in Clawtrate, and every runtime's way to listen. */
+  launchFile: null as PickedFile | null,
   openedFile: null as ((file: PickedFile) => void) | null,
   opened: (listener: (file: PickedFile) => void) => {
     native.openedFile = listener;
+    if (native.launchFile) listener(native.launchFile);
+    native.launchFile = null;
     return () => {
       native.openedFile = null;
     };
@@ -95,6 +103,24 @@ const native = vi.hoisted(() => ({
   /** How many times a Duplicate sheet was mounted. */
   duplicateSheets: 0,
 }));
+
+const pickers = {
+  read: vi.fn(async () =>
+    toBase64(
+      writeBotFile({
+        writtenBy: null,
+        name: "Wren",
+        label: null,
+        picture: null,
+        model: null,
+        effort: null,
+        job: null,
+        instructions: {},
+      }),
+    ),
+  ),
+  remove: vi.fn(),
+};
 
 vi.mock("@react-navigation/native", async () =>
   (await import("./navigation-native.ts")).navigationNative(),
@@ -105,6 +131,7 @@ vi.mock("@react-navigation/native-stack", async () =>
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
+  Modal: "Modal",
   ScrollView: "ScrollView",
   Image: "Image",
   useWindowDimensions: () => ({ width: 390, height: 600, fontScale: 1, scale: 3 }),
@@ -133,6 +160,7 @@ vi.mock("react-native", async () => ({
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaProvider: "SafeAreaProvider",
   SafeAreaView: "SafeAreaView",
+  SafeAreaListener: "SafeAreaListener",
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardProvider: "KeyboardProvider" }));
@@ -175,6 +203,7 @@ vi.mock("../src/runtime.ts", async () => ({
               arrangements: { get: () => null },
             }),
             setupCodes,
+            pickers,
             taps,
             send: native.send,
             redact: (s: string) => s,
@@ -212,6 +241,7 @@ vi.mock("../src/components/BotCopy.tsx", async (load) => ({
   },
 }));
 vi.mock("../src/components/ui.tsx", () => ({
+  SHEET_TURNS: ["portrait", "landscape"],
   Button: "Button",
   EmptyPane: "EmptyPane",
   PageTitle: "PageTitle",
@@ -611,6 +641,8 @@ const pair = (machines: Store<readonly Runtime[]>, generation: number) => {
     },
     engine: true,
     drafts: createDrafts(memoryStorage()),
+    pickers,
+    attached: createAttached(new AttachmentStore({ newId: () => "file" }), pickers),
     openApps: { waitingEntries: async () => 0 },
     work,
     send: native.send,
@@ -671,6 +703,8 @@ afterEach(async () => {
   native.cancelSetup.mockClear();
   native.send.mockClear();
   native.launchTap = null;
+  pickers.read.mockClear();
+  pickers.remove.mockClear();
 });
 
 /** Home on an engine; with `apps`, on one that keeps them. */
@@ -938,6 +972,213 @@ it("#6036: with several computers paired, a file opened in Clawtrate asks which 
   const props = shown(root, "ImportSheet").props;
   expect(props.opened).toEqual(file);
   expect(props.state.connection.gatewayId).toBe("engine-2");
+});
+
+describe("Files opened from another app", () => {
+  const file = (name: string, mimeType = "application/pdf", bytes = 120) => ({
+    uri: `file:///app/Documents/Inbox/${name}`,
+    name,
+    mimeType,
+    bytes,
+  });
+  const pdf = file("garden.pdf");
+  const picture = file("sky.jpg", "image/jpeg");
+  const rows = (root: ReactTestInstance) => root.findAllByProps({ testID: "file-bot" });
+  const tap = (row: ReactTestInstance) => act(async () => row.props.onPress({ nativeEvent: {} }));
+  const openFile = (given: PickedFile) => act(async () => native.openedFile!(given));
+  function paired() {
+    const machines = createStore<readonly Runtime[]>([]);
+    const one = pair(machines, 1);
+    native.base = one;
+    machines.set([one]);
+    return { machines, one };
+  }
+
+  it("#8187: shared bots still open Import, including a renamed JSON, while ordinary JSON goes into chat", async () => {
+    const { one } = paired();
+    const { root } = await draw();
+    for (const botFile of [file("wren.clawtratebot"), file("copy.json", "application/json")]) {
+      await openFile(botFile);
+      expect(shown(root, "ImportSheet").props.opened).toEqual(botFile);
+      await act(async () => shown(root, "ImportSheet").props.onClose(null));
+    }
+    const json = file("notes.clawtrate-bot.json", "application/json");
+    pickers.read.mockResolvedValueOnce("e30=");
+    await openFile(json);
+    expect(host(root, "ImportSheet")).toHaveLength(0);
+    expect(rows(root)).toHaveLength(1);
+    await tap(rows(root)[0]!);
+    expect(one.attached.get(draftKey(one.client.state.connection, mainKey))).toMatchObject([json]);
+    expect(pickers.remove).not.toHaveBeenCalled();
+  });
+
+  it("#8187: cancelling the computer choice for a bot file deletes its copy and offers the next file", async () => {
+    const { one, machines } = paired();
+    machines.set([one, pair(machines, 2)]);
+    const { root } = await draw();
+    const botFile = file("wren.clawtratebot");
+    await openFile(botFile);
+    await openFile(pdf);
+    expect(rows(root)).toHaveLength(0);
+    const [sheet, choose] = native.picker.mock.calls[0]!;
+    await act(async () => choose(sheet.options.indexOf("Cancel")));
+    expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(botFile.uri);
+    expect(rows(root)).toHaveLength(2);
+    expect(root.findByProps({ children: pdf.name })).toBeDefined();
+  });
+
+  it("#8187: a launch before pairing waits for the first computer, its bots and its actual main chat key", async () => {
+    native.launchFile = pdf;
+    const renderer = await draw();
+    const { root } = renderer;
+    expect(host(root, "Welcome")).toHaveLength(1);
+    const { one } = paired();
+    const { store } = one.client;
+    const online = store.get();
+    store.set({ ...online, bots: [], discovery: { ...online.discovery, botsRead: null } });
+    await act(async () => renderer.update(createElement(App, {})));
+    expect(rows(root)).toHaveLength(0);
+    await act(async () =>
+      store.set({ ...online, discovery: { ...online.discovery, tasksRead: null } }),
+    );
+    expect(rows(root)).toHaveLength(0);
+    await act(async () =>
+      store.set({ ...online, tasksByBot: { [bot.id]: [{ ...second, isMain: true }] } }),
+    );
+    await tap(rows(root)[0]!);
+    expect(shown(root, "Chat").props.name).toBe(second.key);
+    expect(one.attached.get(draftKey(online.connection, second.key))).toMatchObject([pdf]);
+    expect(one.attached.get(draftKey(online.connection, mainKey))).toEqual([]);
+  });
+
+  it("#8187: same-named bots on two computers open the chosen main chat and keep its unsent words and files", async () => {
+    const { one, machines } = paired();
+    const two = pair(machines, 2);
+    machines.set([one, two]);
+    const key = draftKey(two.client.state.connection, mainKey);
+    await two.drafts.ready;
+    two.drafts.set(key, "Look here");
+    two.attached.add(key, [pdf]);
+    native.shape = duo;
+    native.scheme = "dark";
+    const { root } = await draw();
+    await openFile(picture);
+    expect(rows(root).map((row) => row.props.spoken)).toEqual([
+      "Open chat with Spruce · Forge 1",
+      "Open chat with Spruce · Forge 2",
+    ]);
+    await tap(rows(root)[1]!);
+    expect(shown(root, "Chat").props).toMatchObject({ engineId: "engine-2", name: mainKey });
+    expect(host(root, "Home")[0]!.props).toMatchObject({
+      engineId: "engine-2",
+      besideChat: true,
+      selectedKey: mainKey,
+    });
+    expect(two.drafts.get(key)).toBe("Look here");
+    expect(two.attached.get(key)).toMatchObject([pdf, picture]);
+    expect(one.attached.get(draftKey(one.client.state.connection, mainKey))).toEqual([]);
+    expect(native.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "sendMessage" }));
+  });
+
+  it("#8187: a second file waits its turn and cancelling removes only the first copy", async () => {
+    const { one } = paired();
+    const { root } = await draw();
+    await openFile(pdf);
+    await openFile(picture);
+    expect(root.findByProps({ children: pdf.name })).toBeDefined();
+    await tap(root.findByProps({ testID: "file-cancel" }));
+    expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(pdf.uri);
+    expect(root.findByProps({ children: picture.name })).toBeDefined();
+    await tap(rows(root)[0]!);
+    expect(one.attached.get(draftKey(one.client.state.connection, mainKey))).toMatchObject([
+      picture,
+    ]);
+    expect(rows(root)).toHaveLength(0);
+  });
+
+  it("#8187: the sheet follows another computer as it reconnects and a stale press after Forget cannot choose its replacement", async () => {
+    const { machines, one } = paired();
+    const two = pair(machines, 2);
+    const { store } = two.client;
+    const online = store.get();
+    store.set({ ...online, connection: { ...online.connection, status: "disconnected" } });
+    machines.set([one, two]);
+    const { root } = await draw();
+    await openFile(pdf);
+    expect(rows(root)).toHaveLength(1);
+    await act(async () => store.set(online));
+    const old = rows(root)[1]!.props.onPress;
+    const replacement = pair(machines, 2);
+    await act(async () => {
+      two.attached.forget();
+      machines.set([one, replacement]);
+      old({ nativeEvent: {} });
+    });
+    const key = draftKey(online.connection, mainKey);
+    expect(two.attached.get(key)).toEqual([]);
+    expect(replacement.attached.get(key)).toEqual([]);
+    await tap(rows(root)[1]!);
+    expect(replacement.attached.get(key)).toMatchObject([pdf]);
+  });
+
+  it("#8187: read-only computers, restricted bots and unwritable main chats cannot be chosen, even on a late press", async () => {
+    const { one } = paired();
+    const { root } = await draw();
+    await openFile(pdf);
+    const { store } = one.client;
+    const online = store.get();
+    const old = rows(root)[0]!.props.onPress;
+    for (const change of [
+      { connection: { ...online.connection, canOperate: false } },
+      { connection: { ...online.connection, onlyReads: true } },
+      { bots: [{ ...bot, cantChat: true }] },
+      { tasksByBot: { [bot.id]: [{ ...first, isMain: true, cantWrite: true }] } },
+    ] satisfies Partial<ClawtrateState>[]) {
+      await act(async () => {
+        store.set({ ...online, ...change });
+        old({ nativeEvent: {} });
+      });
+      expect(rows(root)).toHaveLength(0);
+      expect(host(root, "Chat")).toHaveLength(0);
+    }
+    await act(async () => host(root, "Modal")[0]!.props.onRequestClose());
+    expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(pdf.uri);
+  });
+
+  it("#8187: an oversized picture gets the composer's refusal and a full draft refuses the next file in the same words as +", async () => {
+    const { one } = paired();
+    const { store } = one.client;
+    const limits = { files: 2, imageBytes: 1024, fileBytes: 4096, payloadBytes: 8192 };
+    store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, sendLimits: limits },
+    }));
+    const { root } = await draw();
+    const large = { ...picture, bytes: 2048 };
+    await openFile(large);
+    await tap(rows(root)[0]!);
+    const key = draftKey(store.get().connection, mainKey);
+    const view = attachedView(
+      one.attached.get(key),
+      { taskKey: mainKey, text: "", steer: false },
+      limits,
+    );
+    expect(view.rows[0]).toMatchObject({
+      picture: true,
+      refused: true,
+      line: "2 KB. Images can be up to 1 KB.",
+    });
+    expect(view.sendReason).toBe("Remove the files that are too large to send.");
+    const notes = file("notes.txt", "text/plain");
+    one.attached.add(key, [notes]);
+    await openFile(pdf);
+    await tap(rows(root)[0]!);
+    expect(one.attached.get(key)).toMatchObject([large, notes]);
+    expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(pdf.uri);
+    expect(Alert.alert).toHaveBeenCalledWith(
+      "1 file wasn't added. A message can carry up to 2 files.",
+    );
+  });
 });
 
 it("F-707: waiting work stays followed through opening a chat and Back, then releases on settlement", async () => {

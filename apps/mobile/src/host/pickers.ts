@@ -131,7 +131,7 @@ const handedOver = new Set<string>();
 /** A file opened in Clawtrate from another app: iOS's copy, as if chosen. */
 export function openedFile(uri: string): PickedFile {
   handedOver.add(uri);
-  return picked(uri, null, undefined);
+  return picked(uri, null, new File(uri).type);
 }
 
 export function createPickers(device: CameraCheck, paste: NativePaste): Pickers {
@@ -208,6 +208,7 @@ export function createPickers(device: CameraCheck, paste: NativePaste): Pickers 
         into.create({ intermediates: true, idempotent: true });
         const copy = new File(into, `${Date.now()}-${(written += 1)}`);
         file.moveSync(copy);
+        handedOver.delete(uri);
         return copy.uri;
       } catch (error) {
         // Expo passes on no error code, so the free space the system reports says if it was room.
