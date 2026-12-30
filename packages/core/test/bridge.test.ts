@@ -870,3 +870,9 @@ describe("parseBridgeCommand for the live conversation", () => {
     }
   });
 });
+
+it("#8156: the bridge takes just the task and reply ids to start a task from here", () => {
+  const command = { type: "branchTask", key: "task-1", messageId: "reply-2" };
+  expect(parseBridgeCommand({ ...command, text: "other words", botId: "other" })).toEqual(command);
+  expect(() => parseBridgeCommand({ ...command, messageId: "" })).toThrow();
+});

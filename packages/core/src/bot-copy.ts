@@ -105,12 +105,13 @@ export type CopySourceFile =
 export type CopyOrigin = { gatewayId: string | null; createdAt: number; botSequence: number };
 export const COPY_REPLACED = "This bot was replaced. Close this window and choose the bot again.";
 
-export type CopySelection = { id: string; name: string; source?: CopyOrigin };
+export type CopySelection = { id: string; name: string; worksOn?: string; source?: CopyOrigin };
 export function selectedForCopy(bot: Bot, gatewayId: string | null): CopySelection {
   const { id, name, createdAt, botSequence } = bot;
   return {
     id,
     name,
+    ...(bot.worksOn && { worksOn: bot.worksOn }),
     ...(createdAt !== undefined &&
       botSequence !== undefined && { source: { gatewayId, createdAt, botSequence } }),
   };

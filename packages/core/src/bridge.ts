@@ -882,6 +882,8 @@ export type BridgeCommand =
    */
   | {
       type: "listHandedFiles";
+      /** One page after this message ordinal, null for the newest page. */
+      after?: number | null;
       key: string;
       stamp: GatewayStamp;
       named?: { title: string; before: string; until?: string };
@@ -1966,6 +1968,7 @@ export type BridgeCommand =
    * lists, open in this view or not, and each stays at `operator.write`.
    * `newTask` answers the new task's key; the viewer opens it as it opens any task.
    */
+  | { type: "branchTask"; key: string; messageId: string }
   | { type: "newTask"; botId: string; label: string | null }
   /** A bot's replacement first task, "Main" (F-424). */
   | { type: "newMainTask"; botId: string }
@@ -2390,6 +2393,7 @@ export type BridgeCommand =
    */
   | {
       type: "duplicateBot";
+      worksOn?: string;
       botId: string;
       source?: CopyOrigin;
       /** With the connection it was read on: a press after a reconnect sends nothing. */
@@ -2816,6 +2820,7 @@ export type BridgeResultByType = {
   releaseOpenClawUpdateHold: void;
   setBotPicture: { confirmed: boolean };
   readBotPicture: { read: string | null };
+  branchTask: { key: string };
   newTask: { key: string };
   newMainTask: { key: string };
   listTaskModels: TaskModels;
@@ -6672,9 +6677,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
     case "listHandedFiles": {
+      const { after } = command;
+      if (after != null && (typeof after !== "number" || !Number.isSafeInteger(after) || after < 1))
+        throw new Error("invalid place");
       const named = command.named as Record<string, unknown> | null | undefined;
       return {
         type: "listHandedFiles",
+        ...(after !== undefined && { after }),
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
         ...(named != null && {
@@ -6856,6 +6865,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "releaseFile":
       return { type: "releaseFile", id: id(command.id, "transfer id") };
+    case "branchTask":
+      return {
+        type: "branchTask",
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message id"),
+      };
     case "newTask": {
       const label = command.label;
       if (
@@ -7526,6 +7541,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const copy = command.copy.map((each) => oneOf(each, COPY_ITEMS, "copy"));
       return {
         type: "duplicateBot",
+        ...(command.worksOn === undefined ? {} : { worksOn: id(command.worksOn, "machine") }),
         botId: botId(command.botId),
         ...copyOriginOf(command.source),
         stamp: readStampOf(command.stamp),
