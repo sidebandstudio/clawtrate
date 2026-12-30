@@ -739,12 +739,16 @@ function writeDraftList(key: string, values: string[]): void {
   }
 }
 
+/** A matching name alone can be a folder, or a file the app still has to read. */
+const replacesFile = (file: Attached) =>
+  !file.besideSecret && !file.missing && !file.error && file.info !== null;
+
 /** A chip counts once, even if its preview and its saved copy arrive separately. */
 function fileReminder(names: string[], files: Attached[], previous?: ReadonlySet<string>) {
   const missingFiles = [...names];
   const counted = new Set<string>();
   for (const file of files) {
-    if (file.besideSecret) continue;
+    if (!replacesFile(file)) continue;
     counted.add(file.key);
     if (previous?.has(file.key)) continue;
     const at = missingFiles.indexOf(file.name);
@@ -1627,12 +1631,18 @@ export function Composer({
   const { missingFiles, counted } = reminder;
   if (missingFiles.length) {
     if (!hasDraft) setReminder(fileReminder([], []));
-    else if (files.some((file) => !file.besideSecret && !counted.has(file.key)))
+    else if (files.some((file) => replacesFile(file) && !counted.has(file.key)))
       setReminder(fileReminder(missingFiles, files, counted));
   }
   useEffect(() => {
-    // The name of one added beside a secret may be part of that: nothing keeps it.
-    const lasting = files.filter((file) => !file.besideSecret);
+    // Keep the name even when a read fails and the chip cannot survive a restart.
+    // A refused folder has no file. Never keep a name from beside a secret.
+    const lasting = files.filter((file) => {
+      if (file.besideSecret || (file.error && !file.file)) return false;
+      if (file.info !== null) return !file.missing;
+      // A send that did not arrive can return just a name, with no chip kept on disk.
+      return isOnlyHere(file) && !missingFiles.includes(file.name);
+    });
     const names = [...lasting.map((file) => file.name), ...missingFiles];
     writeDraftList(namesKey, hasDraft ? names : []);
   }, [namesKey, hasDraft, files, missingFiles]);
