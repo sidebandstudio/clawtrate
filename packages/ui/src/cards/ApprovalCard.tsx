@@ -53,7 +53,7 @@ import { requestBotSettings } from "../bots/settings-request.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { refusalWords } from "../live.ts";
 import { DecideButton } from "./DecideButton.tsx";
-import { cardStands, formChangedByHand } from "./still.ts";
+import { cardStands, formChangedByHand, rememberBack } from "./still.ts";
 
 /**
  * A resolved card's fold, kept by the approval's id. The live drawing and the
@@ -1282,7 +1282,11 @@ function PendingApproval({
                     className="button"
                     data-variant="quiet"
                     aria-disabled={sending || undefined}
-                    onClick={() => !sending && closeForm()}
+                    onClick={(event) => {
+                      if (sending) return;
+                      if (event.detail > 0) rememberBack(event.currentTarget);
+                      closeForm();
+                    }}
                   >
                     Back
                   </button>

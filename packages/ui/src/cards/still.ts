@@ -11,7 +11,7 @@ type Watched = {
   ready: boolean;
   tell: (ready: boolean) => void;
 };
-type Vacated = { button: Element; card: Element; place: Place; until: number };
+type Vacated = { button: Element; card: Element; place: Place; until: number; byHand?: boolean };
 
 const watched = new Map<Element, Watched>();
 const cards = new WeakMap<Element, number>();
@@ -25,13 +25,23 @@ const overlaps = (a: Place, b: Place) =>
   Math.max(a.top, b.top) < Math.min(a.bottom, b.bottom) &&
   Math.max(a.left, b.left) < Math.min(a.right, b.right);
 
-function remember(button: Element, { card, place }: Watched, now: number) {
+function remember(button: Element, { card, place }: Pick<Watched, "card" | "place">, now: number) {
   if (place.right > place.left && place.bottom > place.top)
     recent.push({ button, card, place, until: now + STILL_MS });
 }
 
+/** Back always works, but a second click there must not answer the card below. */
+export function rememberBack(button: Element): void {
+  remember(
+    button,
+    { card: cardOf(button), place: button.getBoundingClientRect() },
+    performance.now(),
+  );
+}
+
 function replaces(button: Element, each: Watched, old: Vacated): boolean {
   if (old.button === button || !overlaps(old.place, each.place)) return false;
+  if (old.byHand && old.card === each.card) return false;
   const other = watched.get(old.button);
   if (!other || old.card !== each.card) return true;
   // Options still together in one question scroll and rewrap as a group. Guard a swap
@@ -44,7 +54,7 @@ function replaces(button: Element, each: Watched, old: Vacated): boolean {
 
 // Measure the whole group before deciding which places changed hands. A click can come
 // between two samples, and the button it was meant for might already have unmounted.
-function look() {
+function look(changedByHand?: Element) {
   const now = performance.now();
   recent = recent.filter((old) => old.until > now);
   for (const [button, each] of watched) {
@@ -53,6 +63,11 @@ function look() {
     if (each.ready && (place.top !== was.top || place.left !== was.left))
       remember(button, each, now);
     each.place = place;
+  }
+  // Opening, closing or editing a form frees its own choices. Other cards still
+  // have to respect the places those buttons just left, even if they unmounted.
+  if (changedByHand) {
+    for (const old of recent) if (old.card === changedByHand) old.byHand = true;
   }
   for (const [button, each] of watched) {
     const ready =
@@ -105,13 +120,7 @@ export function watchStill(button: Element, tell: (ready: boolean) => void): () 
 
 /** A form the person opened, closed or edited themselves can be used immediately. */
 export function formChangedByHand(card: Element): void {
-  queueMicrotask(() => {
-    recent = recent.filter((old) => old.card !== card);
-    for (const [button, each] of watched) {
-      if (each.card === card) each.place = button.getBoundingClientRect();
-    }
-    look();
-  });
+  queueMicrotask(() => look(card));
 }
 
 export function standsStill(button: Element): boolean {

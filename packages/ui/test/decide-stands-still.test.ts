@@ -192,6 +192,34 @@ it("#7286: a replacement on the same card waits only for the rest of the half se
   expect(deny.pressed).toHaveBeenCalledOnce();
 });
 
+it("#7286: closing a form leaves its own choices usable but guards the next card in the form's place", async () => {
+  const form = laidOut(200);
+  const save = await drawn(form);
+  const below = laidOut(420);
+  const allow = await drawn(below);
+  await wait(STILL_MS);
+  await save.remove();
+  // The restored choice and the next card cover different parts of the old button.
+  const restored = await drawn(laidOut(175, form.card));
+  below.at.top = 220;
+  formChangedByHand(form.card as Element);
+  await act(async () => {});
+  expect([restored.arriving(), restored.unavailable()]).toEqual([false, false]);
+  await restored.press();
+  expect(restored.pressed).toHaveBeenCalledOnce();
+  await wait(50);
+  await allow.press();
+  expect(allow.pressed).not.toHaveBeenCalled();
+  expect([allow.arriving(), allow.unavailable()]).toEqual([true, true]);
+  await wait(STILL_MS - 51);
+  await allow.press();
+  expect(allow.pressed).not.toHaveBeenCalled();
+  await wait(1);
+  expect([allow.arriving(), allow.unavailable()]).toEqual([false, false]);
+  await allow.press();
+  expect(allow.pressed).toHaveBeenCalledOnce();
+});
+
 it("#7286: a form opened by hand does not free a button in another card", async () => {
   const form = laidOut(200);
   const below = laidOut(420);

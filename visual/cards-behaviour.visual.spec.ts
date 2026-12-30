@@ -183,9 +183,7 @@ test.describe("approval cards", () => {
     await expect(card.locator(".request-inset")).toBeHidden();
   });
 
-  test("#7286: when the approval above is answered elsewhere, its replacement ignores the first click", async ({
-    page,
-  }) => {
+  async function twoApprovals(page: Page) {
     await page.setViewportSize({ width: 1440, height: 1500 });
     await openFixture(page, "commands=show&scene=approval-pending", "light");
     await recordCommands(page);
@@ -211,6 +209,46 @@ test.describe("approval cards", () => {
     await expect(buttons.last()).toBeEnabled();
     await holdClock(page);
     await expect(approvalCard(page).last()).toHaveAttribute("id", "card-approval-later");
+    return { above, buttons };
+  }
+
+  test("#7286: double-clicking Back cannot approve the next request when it slides into place", async ({
+    page,
+  }) => {
+    await twoApprovals(page);
+    const first = approvalCard(page).first();
+    const later = approvalCard(page).last().getByRole("button", { name: "Allow once" });
+    const spot = (await later.boundingBox())!;
+    const point = { x: spot.x + spot.width / 2, y: spot.y + spot.height / 2 };
+    await first.getByRole("button", { name: "Always allow…" }).click();
+    const back = first.getByRole("button", { name: "Back" });
+    // Align Back with the place Allow returns to when the form folds, regardless of font metrics.
+    await back.evaluate((button, { x, y }) => {
+      const box = button.getBoundingClientRect();
+      button.style.transform = `translate(${x - box.x - box.width / 2}px, ${y - box.y - box.height / 2}px)`;
+    }, point);
+    await passes(page, 501);
+    await expect(later).toBeEnabled();
+    await later.evaluate((button) => {
+      button.addEventListener("click", () => button.setAttribute("data-hit", ""), { once: true });
+    });
+    await page.mouse.dblclick(point.x, point.y);
+    await expect(back).toBeHidden();
+    expect(await sent(page)).toEqual([]);
+    await expect(later).toHaveAttribute("data-hit", "");
+    await expect(later).toBeDisabled();
+    await expect(later).toHaveAttribute("data-arriving", "");
+    await expect(first.getByRole("button", { name: "Allow once" })).toBeEnabled();
+    await passes(page, 501);
+    await expect(later).toBeEnabled();
+    await later.click();
+    expect((await sent(page)).map((command) => command.decision)).toEqual(["allow-once"]);
+  });
+
+  test("#7286: when the approval above is answered elsewhere, its replacement ignores the first click", async ({
+    page,
+  }) => {
+    const { above, buttons } = await twoApprovals(page);
     const spot = (await buttons.first().boundingBox())!;
     await above(true);
     await expect(buttons).toHaveCount(1);
