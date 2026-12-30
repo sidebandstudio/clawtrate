@@ -86,6 +86,7 @@
     - tab "Details"
     - tab "Computer" [selected]
   - tabpanel "Computer":
+    - text: This Mac Connected
     - button "Open this Mac, Working":
       - img "Mac desktop"
       - status: Working

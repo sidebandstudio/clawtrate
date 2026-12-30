@@ -62,6 +62,8 @@ import {
   REMOVE_MEMORY,
   REMOVE_STEPS,
   REMOVE_THIS_MEMORY,
+  STEPS_NOT_REMOVED,
+  STEPS_UNCHECKED,
   removedLine,
   removeFileLine,
   removeMemoryLine,
@@ -83,7 +85,13 @@ import {
   VIEW_FILE,
   type ReferenceUse,
 } from "./knowledge-words.ts";
-import { forgetSkillEdit, usePageDraft, usePageGives, type DraftKind } from "./page-drafts.ts";
+import {
+  forgetSkillEdit,
+  NOT_KEPT,
+  usePageDraft,
+  usePageGives,
+  type DraftKind,
+} from "./page-drafts.ts";
 import type { ShownChanges } from "./use-changes.ts";
 import "./knowledge.css";
 
@@ -135,6 +143,8 @@ type Draft = {
   text: string;
   /** The file picked, by its plain name; null for text pasted. */
   file: string | null;
+  /** The person changed the picked file's text: only here is it as they have it. */
+  corrected: boolean;
   /** The name the bot's file gets. */
   fileName: string;
   scope: Extract<MemoryScope, "bot" | "personal">;
@@ -150,6 +160,7 @@ const DRAFT: DraftKind<Draft> = {
     use: "file",
     text: "",
     file: null,
+    corrected: false,
     fileName: PASTED_NAME,
     scope: "bot",
     stepsName: null,
@@ -161,21 +172,27 @@ const DRAFT: DraftKind<Draft> = {
     draft.fileName !== PASTED_NAME ||
     draft.stepsName !== null ||
     draft.stepsWhen !== null,
-  // What a picked file holds stays in memory, as a message's files do: its typed names are kept.
+  // What a picked file holds stays in memory, as it can be picked again: its typed names are kept,
+  // and so is the text once the person corrected it.
   stored: (draft) =>
-    draft.file === null
+    draft.file === null || draft.corrected
       ? draft
       : draft.fileName === draft.file && draft.stepsName === null && draft.stepsWhen === null
         ? null
         : { ...draft, file: null, text: "" },
-  parse: ({ use, text, fileName, scope, stepsName, stepsWhen }) =>
+  parse: ({ use, text, file, corrected, fileName, scope, stepsName, stepsWhen }) =>
     (use === "file" || use === "memory" || use === "steps") &&
     typeof text === "string" &&
     typeof fileName === "string" &&
     (scope === "bot" || scope === "personal") &&
     textOrNull(stepsName) &&
     textOrNull(stepsWhen)
-      ? { use, text, file: null, fileName, scope, stepsName, stepsWhen }
+      ? {
+          ...{ use, text, fileName, scope, stepsName, stepsWhen },
+          ...(corrected === true && typeof file === "string"
+            ? { file, corrected }
+            : { file: null, corrected: false }),
+        }
       : null,
 };
 
@@ -202,11 +219,13 @@ const radioKeys =
     event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[to]?.focus();
   };
 
-type Open =
-  | { name: string; text: string }
-  | { name: string; failed: "gone" | "other" }
-  | { name: string; reading: true };
-/** A Remove card keeps the file or the memory as it was listed when the card opened. */
+type ListedFile = BotReferences["files"][number];
+type Open = { name: string; listed: ListedFile | undefined } & (
+  | { text: string }
+  | { failed: "gone" | "other" }
+  | { reading: true }
+);
+/** A Remove card keeps the file, memory or steps as it was listed when the card opened. */
 type Confirm =
   | { kind: "file"; name: string; addedAt: number; missing: boolean }
   | {
@@ -217,24 +236,30 @@ type Confirm =
       entryId: string | undefined;
       from: ReferenceOrigin;
     }
-  | { kind: "steps"; name: string };
+  | { kind: "steps"; name: string; hash: string; made?: string };
 
-/** Whether the file listed now is the one a Remove card was opened for. */
+/** Whether the row still holds the file opened for viewing or removal. */
 const sameFile = (
-  now: BotReferences["files"][number] | undefined,
-  then: { addedAt: number; missing: boolean },
-) => now !== undefined && now.addedAt === then.addedAt && (now.missing === true) === then.missing;
+  now: ListedFile | undefined,
+  then: { name: string; addedAt: number; missing?: boolean },
+) =>
+  now?.name === then.name &&
+  now.addedAt === then.addedAt &&
+  (now.missing === true) === (then.missing === true);
 
 /** Whether what a Remove card was opened for is listed as it was then. */
-const listedStill = (list: BotReferences, then: Exclude<Confirm, { kind: "steps" }>) =>
+const listedStill = (list: BotReferences, then: Confirm) =>
   then.kind === "file"
     ? sameFile(
         list.files.find((each) => each.name === then.name),
         then,
       )
-    : list.memory.some((each) => each.id === then.id && each.revision === then.revision);
-const rowOf = (what: Exclude<Confirm, { kind: "steps" }>) =>
-  what.kind === "file" ? `file:${what.name}` : what.row;
+    : then.kind === "steps"
+      ? list.steps.some(
+          (each) => each.name === then.name && each.hash === then.hash && each.made === then.made,
+        )
+      : list.memory.some((each) => each.id === then.id && each.revision === then.revision);
+const rowOf = (what: Confirm) => (what.kind === "memory" ? what.row : `${what.kind}:${what.name}`);
 
 export function KnowledgePage({
   botId,
@@ -276,10 +301,10 @@ export function KnowledgePage({
   const page = useRef<HTMLDivElement>(null);
   const listHead = useRef<HTMLHeadingElement>(null);
   const card = useRef<HTMLDivElement>(null);
-  const [draft, changeDraft] = usePageDraft(DRAFT, connection, botId);
+  const [draft, changeDraft, isUnkept] = usePageDraft(DRAFT, connection, botId);
   const { use, text, file, fileName, scope, stepsName, stepsWhen } = draft;
-  // A picked file's text isn't kept: while it is here, it holds what a restart would end.
-  const picked = file !== null;
+  // A picked file's text isn't kept as it is: while it is here, it holds what a restart would end.
+  const picked = file !== null && !draft.corrected;
   useEffect(() => {
     holdWords("knowledge", picked);
     return () => holdWords("knowledge", false);
@@ -300,14 +325,13 @@ export function KnowledgePage({
   const [notRemoved, setNotRemoved] = useState<string | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
   // Whether the open file was asked for from the chat: the page then has room to start at it.
+  const bringing = useRef<string | null>(null);
   const [fromChat, setFromChat] = useState(false);
   // Each pick, edit, clear and give counts: a file's read is used only if nothing came after it.
   const edits = useRef(0);
   const edited = () => {
     edits.current += 1;
   };
-  // Each View and Close file counts: an answer is shown only if neither came after its press.
-  const views = useRef(0);
 
   // Lists are asked for from several places: an answer never replaces that of a later ask.
   const asks = useRef({ last: 0, shown: 0 });
@@ -317,6 +341,15 @@ export function KnowledgePage({
     if (mine > asks.current.shown) {
       asks.current.shown = mine;
       setRead(answer);
+      setOpen((was) => {
+        if (!was) return null;
+        const now = answer.files.find((each) => each.name === was.name);
+        if (was.listed ? sameFile(now, was.listed) : !now) return was;
+        // Keep the explanation for a file that vanished as it opened, never its reply.
+        if ("reading" in was && (!now || now.missing))
+          return { name: was.name, listed: now, failed: "gone" };
+        return null;
+      });
       setReadError(null);
     }
     return answer;
@@ -348,16 +381,17 @@ export function KnowledgePage({
   /** Why the Remove card of `row` closed by itself, for a file from how it is listed now. */
   const notRemovedWords = (row: string) => {
     if (row.startsWith("memory:")) return MEMORY_NOT_REMOVED;
+    if (row.startsWith("steps:")) return STEPS_NOT_REMOVED;
     const shown = row.slice("file:".length);
     const now = read?.files.find((each) => each.name === shown);
     return now === undefined
       ? fileGoneTitle(shown, name)
       : notRemovedLine(shown, name, now.missing === true);
   };
-  // A Remove card for a file or a memory closes once the list shows it changed or gone, and the page
+  // A Remove card closes once the list shows it changed or gone, and the page
   // says why. Its own removal, while it is out, is no such change.
   useEffect(() => {
-    if (confirm === null || confirm.kind === "steps" || read === null || busy) return;
+    if (confirm === null || read === null || busy) return;
     if (listedStill(read, confirm)) return;
     const row = rowOf(confirm);
     // The keyboard was on the card, or on a row that went with it.
@@ -406,7 +440,10 @@ export function KnowledgePage({
     changeDraft((was) =>
       // The page may have closed meanwhile, and the person typed on it since it opened again.
       was.text === text
-        ? { ...was, text: words, file: plain, fileName: plain, stepsName: null, stepsWhen: null }
+        ? {
+            ...{ ...was, text: words, file: plain, corrected: false, fileName: plain },
+            ...{ stepsName: null, stepsWhen: null },
+          }
         : was,
     );
   };
@@ -470,34 +507,38 @@ export function KnowledgePage({
   };
 
   const view = async (fileShown: string, asked = false) => {
-    const mine = (views.current += 1);
-    const show = (what: Open) => mine === views.current && setOpen(what);
+    const listed = read?.files.find((each) => each.name === fileShown);
     setOptions(null);
     setNotRemoved(null);
     setFromChat(asked);
-    show({ name: fileShown, reading: true });
+    bringing.current = asked ? fileShown : null;
+    if (!listed || listed.missing) {
+      setOpen({ name: fileShown, listed, failed: "gone" });
+      return;
+    }
+    // Only this press can finish this read. Closing, replacing or opening again retires it.
+    const pending: Open = { name: fileShown, listed, reading: true };
+    setOpen(pending);
+    const finish = (answer: Open | null) => setOpen((was) => (was === pending ? answer : was));
     // The button pressed goes as the file opens: the keyboard stays on the file's row.
     focusRow(`file:${fileShown}`);
     try {
       const answer = await bridge.invoke({ type: "readBotReference", botId, name: fileShown });
-      show({ name: fileShown, text: answer.text });
+      // The read is by name. Its words may already belong to a replacement.
+      const refreshed = await list().catch(() => null);
+      if (!refreshed) return finish({ name: fileShown, listed, failed: "other" });
+      const now = refreshed.files.find((each) => each.name === fileShown);
+      finish(sameFile(now, listed) ? { name: fileShown, listed, text: answer.text } : null);
     } catch {
-      // Whether it is gone is the engine's list, read again, never the refusal's words.
-      try {
-        const now = await list();
-        const there = now.files.some((each) => each.name === fileShown && !each.missing);
-        show({ name: fileShown, failed: there ? "other" : "gone" });
-      } catch {
-        show({ name: fileShown, failed: "other" });
-      }
+      // The list replaces a vanished file with its explanation before this fallback.
+      await list().catch(() => null);
+      finish({ name: fileShown, listed, failed: "other" });
     }
   };
   // The file asked for from the chat opens as View file opens it. Once it and its row are drawn, the
   // page scrolls to start at it, and the keyboard is on its row.
-  const bringing = useRef<string | null>(null);
   useEffect(() => {
-    if (show === null) return;
-    bringing.current = show.name;
+    if (show === null || read === null) return;
     onShow();
     void view(show.name, true);
   });
@@ -513,7 +554,6 @@ export function KnowledgePage({
     });
   }, [open, read]);
   const closeFile = () => {
-    views.current += 1;
     setOpen(null);
     if (open !== null) focusRow(`file:${open.name}`);
   };
@@ -541,10 +581,7 @@ export function KnowledgePage({
           listed: { addedAt: what.addedAt, missing: what.missing },
           stamp: await stamp(),
         });
-        if (open?.name === what.name) {
-          views.current += 1;
-          setOpen(null);
-        }
+        setOpen((was) => (sameFile(was?.listed, what) ? null : was));
       } else if (what.kind === "memory") {
         const { id, revision, entryId } = what;
         await (revision === undefined
@@ -568,6 +605,8 @@ export function KnowledgePage({
           type: "removeBotSkill",
           botId,
           name: what.name,
+          hash: what.hash,
+          ...(what.made !== undefined && { made: what.made }),
           stamp: await stamp(),
         });
         forgetSkillEdit(connection.gatewayId, botId, what.name);
@@ -577,11 +616,9 @@ export function KnowledgePage({
       setOptions(null);
       listHead.current?.focus();
     } catch (failure) {
-      if (what.kind !== "steps") {
-        // Refused because it changed since: the list, read again, closes the card and says so.
-        const now = await list().catch(() => null);
-        if (now !== null && !listedStill(now, what)) return;
-      }
+      // Refused because it changed since: the list, read again, closes the card and says so.
+      const now = await list().catch(() => null);
+      if (now !== null && !listedStill(now, what)) return;
       setError(message(failure));
     } finally {
       // Refused or not, the list is what the engine has now.
@@ -774,7 +811,7 @@ export function KnowledgePage({
                     aria-label={clearFile(file)}
                     onClick={() => {
                       edited();
-                      change({ file: null, text: "", fileName: PASTED_NAME });
+                      change({ file: null, corrected: false, text: "", fileName: PASTED_NAME });
                       if (picker.current) picker.current.value = "";
                     }}
                   >
@@ -792,11 +829,16 @@ export function KnowledgePage({
                 disabled={busy}
                 onChange={(event) => {
                   edited();
-                  change({ text: event.target.value });
+                  change({ text: event.target.value, corrected: file !== null });
                   setDone(null);
                 }}
               />
             </label>
+            {isUnkept && (
+              <p className="b-hint" role="status">
+                {NOT_KEPT}
+              </p>
+            )}
             {use === "file" && (
               <label className="b-field">
                 <span>{FILE_NAME}</span>
@@ -933,6 +975,7 @@ export function KnowledgePage({
         )}
         {notRemoved !== null &&
           !files.some((each) => `file:${each.name}` === notRemoved) &&
+          !steps.some((each) => `steps:${each.name}` === notRemoved) &&
           !memory.some((each) => memoryRow(each) === notRemoved) && (
             <p className="b-hint">{notRemovedWords(notRemoved)}</p>
           )}
@@ -952,7 +995,7 @@ export function KnowledgePage({
           <ul className="kn-list">
             {files.map((each) => {
               const key = `file:${each.name}`;
-              const shown = open?.name === each.name ? open : null;
+              const shown = open?.listed && sameFile(each, open.listed) ? open : null;
               return (
                 <li
                   key={key}
@@ -1019,7 +1062,7 @@ export function KnowledgePage({
                     </div>
                   )}
                   {confirm?.kind === "file" &&
-                    confirm.name === each.name &&
+                    sameFile(each, confirm) &&
                     confirmCard(
                       key,
                       confirm,
@@ -1033,6 +1076,7 @@ export function KnowledgePage({
                     <FileView
                       open={shown}
                       bot={name}
+                      admin={admin}
                       onClose={closeFile}
                       onRetry={() => void view(each.name)}
                     />
@@ -1116,6 +1160,11 @@ export function KnowledgePage({
                     <span className="kn-words">
                       <b>{each.name}</b>
                       <span className="kn-line">{rowLine(STEPS_KIND, name, each.from)}</span>
+                      {notRemoved === key && (
+                        <span className="kn-line" data-tone="warn">
+                          {notRemovedWords(key)}
+                        </span>
+                      )}
                     </span>
                     {admin && optionsButton(key, each.name)}
                   </div>
@@ -1125,7 +1174,16 @@ export function KnowledgePage({
                         type="button"
                         className="button"
                         data-size="sm"
-                        onClick={() => askRemove({ kind: "steps", name: each.name })}
+                        onClick={() => {
+                          const { name, hash, made } = each;
+                          if (hash === undefined) return setError(STEPS_UNCHECKED);
+                          askRemove({
+                            kind: "steps",
+                            name,
+                            hash,
+                            ...(made !== undefined && { made }),
+                          });
+                        }}
                       >
                         <TrashIcon aria-hidden="true" />
                         {REMOVE}
@@ -1150,6 +1208,7 @@ export function KnowledgePage({
           <FileView
             open={open}
             bot={name}
+            admin={admin}
             onClose={closeFile}
             onRetry={() => void view(open.name)}
           />
@@ -1163,11 +1222,13 @@ export function KnowledgePage({
 function FileView({
   open,
   bot,
+  admin,
   onClose,
   onRetry,
 }: {
   open: Open;
   bot: string;
+  admin: boolean;
   onClose: () => void;
   onRetry: () => void;
 }) {
@@ -1180,7 +1241,7 @@ function FileView({
           <p>
             <b>{gone ? fileGoneTitle(open.name, bot) : readFailedTitle(open.name)}</b>
           </p>
-          <p>{gone ? FILE_GONE_NEXT : READ_FAILED_NEXT}</p>
+          {admin && <p>{gone ? FILE_GONE_NEXT : READ_FAILED_NEXT}</p>}
           <div className="b-actions">
             {!gone && (
               <button type="button" className="button" data-size="sm" onClick={onRetry}>

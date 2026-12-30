@@ -122,6 +122,25 @@
   margin: 0;
 }
 
+.b-foot:has(.b-first-permission) {
+  gap: 6px;
+}
+
+.b-first-permission {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+}
+
+.b-first-permission > .b-hint {
+  margin: 0;
+}
+
+.b-first-permission > .b-hint:only-child {
+  text-align: center;
+}
+
 /* New bot's Create, and Create and ask beside it once there is a request to send (#3734). */
 .b-create-pair {
   display: flex;
@@ -2363,6 +2382,7 @@ button.b-open > .icon {
   color: var(--text-muted);
 }
 
+.b-delete-lead + .b-delete-lead,
 [data-testid="delete-teams"] > .b-delete-lead {
   margin-top: 8px;
   overflow-wrap: anywhere;
@@ -3261,9 +3281,22 @@ button.b-open > .icon {
   color: var(--text-muted);
 }
 
+/* The chat it was saved in, in the middle of its line and no taller than it. */
+.memory-item .memory-chat {
+  display: inline;
+  min-height: 0;
+  font-size: inherit;
+  text-align: start;
+}
+
 .memory-item label {
   display: grid;
   gap: var(--space-2);
+}
+
+/* Scrolled into view with why it wasn't saved, they stay whole and clear of the pane's edge. */
+.memory-item > .b-actions {
+  scroll-margin-block: 12px;
 }
 
 /* As tall as its text, from two lines to ten; a longer one scrolls. */

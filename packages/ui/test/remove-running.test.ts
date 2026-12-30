@@ -46,9 +46,21 @@ type Facts = {
   other?: RunsOn | undefined;
   /** Whether the engine keeps a waiting message as it was sent; left out by one from before. */
   waitsAsSent?: boolean | undefined;
+  /** Whether a message in the other task waits for its plan's reset. */
+  tries?: boolean;
+  /** Codex's own is signed out. */
+  signedOut?: boolean | undefined;
 };
 
-function stateOf({ moss, listed, main, other, waitsAsSent }: Facts): ClawtrateState {
+function stateOf({
+  moss,
+  listed,
+  main,
+  other,
+  waitsAsSent,
+  tries,
+  signedOut,
+}: Facts): ClawtrateState {
   const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
   const connection = {
     ...initialState.connection,
@@ -72,7 +84,13 @@ function stateOf({ moss, listed, main, other, waitsAsSent }: Facts): ClawtrateSt
   });
   const shell = {
     ...{ t: "shell", sequence: 1 },
-    tasks: [task("t1", "Moss", true, main), task("t2", "Count the jars", false, other)],
+    tasks: [
+      task("t1", "Moss", true, main),
+      {
+        ...task("t2", "Count the jars", false, other),
+        ...(tries && { status: "failed", waitsForReset: true }),
+      },
+    ],
     bots: [bot("moss", "Moss", moss), bot("lark", "Lark", "codex")],
     subscriptions: listed.map((id) => ({
       ...{ id, agent: "codex", name: NAMES[id] ?? "Desk", limits: null, out: null },
@@ -82,7 +100,8 @@ function stateOf({ moss, listed, main, other, waitsAsSent }: Facts): ClawtrateSt
     })),
     agents: [
       {
-        ...{ agent: "codex", state: "ready", canInstall: true, canSignIn: true, lookedAt: 9 },
+        ...{ agent: "codex", state: signedOut ? "not-signed-in" : "ready" },
+        ...{ canInstall: true, canSignIn: true, lookedAt: 9 },
         ...{ installCommand: null, installing: false, installUnfinished: false, signingIn: false },
         ...{ lastSignIn: null, modelsListed: true, models: [] },
       },
@@ -99,7 +118,7 @@ afterEach(async () => {
   shown = null;
 });
 
-async function mount(first: Facts) {
+async function mount(first: Facts, reply?: () => Promise<void>) {
   let facts = first;
   let now = stateOf(facts);
   const listeners = new Set<() => void>();
@@ -114,6 +133,8 @@ async function mount(first: Facts) {
     send: () => new Promise(() => {}),
     invoke: (command: BridgeCommand) => {
       asked.push(command);
+      if (reply && (command.type === "setAccountLabel" || command.type === "disconnectAccount"))
+        return reply();
       return Promise.resolve({ folder: { outcome: "deleted" } });
     },
   } as unknown as ClawtrateBridge;
@@ -165,10 +186,93 @@ const press = (name: string) =>
     (button!.props.onClick as (event: object) => void)({});
   });
 
+const renameButton = () => all((node) => node.props["data-bs"] === "rename")[0]!.props;
+const openRename = () => act(() => (renameButton().onClick as () => void)());
+const nameField = () =>
+  all((node) => node.type === "input" && node.props["aria-label"] === "Name")[0]!.props;
+const typeName = (value: string) =>
+  act(() => (nameField().onChange as (event: unknown) => void)({ target: { value } }));
+const enterName = () =>
+  act(async () => {
+    (nameField().onKeyDown as (event: unknown) => void)({ key: "Enter" });
+  });
+const done = () =>
+  all((node) => node.type === "button" && node.props.children === "Done")[0]!.props;
+
 const DESK = { id: "desk" };
 const GONE = { id: "desk", removed: { agent: "codex", name: "Desk" } };
 const FOLDERS =
   "Clawtrate keeps folders that may contain your files. Sign-in data may stay on studio.";
+
+it("#8029: Enter saves a subscription name once and a refusal leaves it ready to correct", async () => {
+  const first = Promise.withResolvers<void>();
+  const save = vi
+    .fn<() => Promise<void>>()
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValue(undefined);
+  const at = await mount({ moss: "desk", listed: ["codex", "desk"] }, save);
+  await openRename();
+  await typeName("Studio");
+  await enterName();
+  await enterName();
+  expect(at.asked).toHaveLength(1);
+  expect(nameField().readOnly).toBe(true);
+  await act(async () => first.reject(new Error("That name is taken.")));
+  expect(nameField()).toMatchObject({ value: "Studio", readOnly: false });
+  await typeName("Garden");
+  await enterName();
+  expect(at.asked).toMatchObject([
+    { type: "setAccountLabel", profileId: "codex:desk", label: "Studio", was: "Desk" },
+    { type: "setAccountLabel", profileId: "codex:desk", label: "Garden", was: "Desk" },
+  ]);
+  expect(all((node) => node.props["data-bs"] === "rename")).toHaveLength(1);
+});
+
+it("#8029: you can type the next subscription name while a removal or rename finishes, then save it once", async () => {
+  for (const previous of ["remove", "rename"] as const) {
+    const first = Promise.withResolvers<void>();
+    const reply = vi
+      .fn<() => Promise<void>>()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(undefined);
+    const at = await mount({ moss: "codex", listed: ["codex", "desk", "spare"] }, reply);
+    if (previous === "remove") {
+      await press("Remove…");
+      await press("Remove");
+    } else {
+      await openRename();
+      await typeName("Garden");
+      await press("Done");
+    }
+    // The list loses Desk before its folder check finishes, or while another device removes it.
+    await at.becomes({ listed: ["codex", "spare"] });
+    const spare = all(
+      (node) => node.type === "button" && node.props["data-account"] === "codex:spare",
+    )[0]!;
+    await act(() => (spare.props.onClick as () => void)());
+    expect(renameButton().disabled).toBe(false);
+    await openRename();
+    expect(nameField().readOnly).toBe(false);
+    await typeName("Studio");
+    expect(done().disabled).toBe(true);
+    await enterName();
+    expect(at.asked).toHaveLength(1);
+
+    await act(async () => {
+      if (previous === "remove") first.resolve();
+      else first.reject(new Error("Subscription removed."));
+    });
+    expect(nameField()).toMatchObject({ value: "Studio", readOnly: false });
+    expect(done().disabled).toBe(false);
+    await press("Done");
+    expect(at.asked).toMatchObject([
+      { profileId: "codex:desk" },
+      { type: "setAccountLabel", profileId: "codex:spare", label: "Studio", was: "Spare" },
+    ]);
+    expect(renameButton().disabled).toBe(false);
+    await act(() => shown!.unmount());
+  }
+});
 
 it("#6725: before a removal, the job still running, its subscription and where new work goes; Cancel changes nothing", async () => {
   const at = await mount({ moss: "desk", listed: ["codex", "desk"], main: DESK });
@@ -188,6 +292,35 @@ it("#6725: before a removal, the job still running, its subscription and where n
   expect(asks()).toEqual([]);
   expect(at.asked).toEqual([]);
   expect(textOf(runsOnRow())).toBe("Runs onCodex · Desk");
+});
+
+it("#7448: before a removal that moves its bots, says that a message waiting for the reset won't be tried", async () => {
+  const listed = ["codex", "desk"];
+  const ends =
+    "One chat has a message waiting to be tried again. It won't be tried after this change.";
+  await mount({ moss: "desk", listed, tries: true });
+  expect(page()).toContain(`Moss moves to Codex. ${ends}`);
+  await press("Remove…");
+  expect(asks()).toEqual([`Remove Codex · Desk? Moss moves to Codex. ${ends} ${FOLDERS}`]);
+  await act(() => shown!.unmount());
+  // One whose bot isn't on it goes on waiting.
+  await mount({ moss: "codex", listed, tries: true });
+  await press("Remove…");
+  expect(asks()).toEqual([`Remove Codex · Desk? ${FOLDERS}`]);
+});
+
+it("#7368: before a removal, that the subscription its bots move to is signed out", async () => {
+  const at = await mount({ moss: "desk", listed: ["codex", "desk"], signedOut: true });
+  const moves = "Moss moves to Codex. Codex is signed out, so it waits until you sign in.";
+  expect(page()).toContain(moves);
+  await press("Remove…");
+  expect(asks()).toEqual([`Remove Codex · Desk? ${moves} ${FOLDERS}`]);
+  await at.becomes({ main: DESK });
+  expect(asks()[0]).toContain(
+    "New work for Moss goes to Codex. Codex is signed out, so it waits until you sign in.",
+  );
+  await at.becomes({ main: undefined, signedOut: false });
+  expect(asks()).toEqual([`Remove Codex · Desk? Moss moves to Codex. ${FOLDERS}`]);
 });
 
 it("#6725: once removed, Providers and Runs on keep the running job apart from the bot's new subscription until it ends", async () => {

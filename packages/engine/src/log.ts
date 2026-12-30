@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { pageCalls } from "./calls/record.ts";
 import { readMeta, writeMeta } from "./schema.ts";
 import { stmt } from "./statements.ts";
-import { stateView, toMessages } from "./state.ts";
+import { ownWords, stateView, toMessages } from "./state.ts";
 import {
   ITEMS,
   itemsOf,
@@ -210,9 +210,21 @@ function callsAmong(
   return pageCalls(db, taskId, { said, from, to, live: page.atWork });
 }
 
+/** The person's own messages before the place `before` that still wait for their turn. */
+const waitsAbove = (db: DatabaseSync, taskId: string, before: number): Message[] =>
+  toMessages(
+    db,
+    stmt(
+      db,
+      `SELECT * FROM messages WHERE task_id = ?1 AND ordinal < ?2 AND ${ownWords("messages")}
+         AND id IN (SELECT message_id FROM turns WHERE task_id = ?1 AND status = 'queued')
+       ORDER BY ordinal`,
+    ).all(taskId, before),
+  );
+
 /**
  * The task whole, or with only its newest `limit` messages and what belongs to them, and always
- * what is at work or waiting on the person.
+ * what is at work or waiting on the person, and the messages of the person's that wait.
  */
 export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snapshot {
   const view = stateView(db);
@@ -232,7 +244,13 @@ export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snap
           }),
         }
       : page(db, taskId, { limit, atWork: true });
-  return { sequence: headSequence(db), task: view.task(taskId), ...rest };
+  const waits = rest.earlier ? waitsAbove(db, taskId, rest.messages[0]?.ordinal ?? 0) : [];
+  return {
+    sequence: headSequence(db),
+    task: view.task(taskId),
+    ...rest,
+    ...(waits.length > 0 && { waits }),
+  };
 }
 
 /**
@@ -246,12 +264,18 @@ export function follow(db: DatabaseSync, cursor: FollowCursor): FollowResult {
   }
   const gap = db
     .prepare(
-      `SELECT COUNT(*) AS count, COALESCE(SUM(length(CAST(payload_json AS BLOB))), 0) AS bytes
+      `SELECT COUNT(*) AS count, COALESCE(SUM(octet_length(payload_json)), 0) AS bytes,
+              MIN(kind IN ('item.changed', 'task.pinned')) AS keeps_earlier
        FROM events WHERE sequence > ? AND task_id = ?`,
     )
     .get(cursor.after, cursor.taskId);
   if (Number(gap?.count) > FOLLOW_MAX_EVENTS || Number(gap?.bytes) > FOLLOW_MAX_BYTES) {
-    return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId, cursor.limit) };
+    // A pin changes only the task. With just steps and pins, every changed run is still live.
+    return {
+      mode: "snapshot",
+      snapshot: snapshot(db, cursor.taskId, cursor.limit),
+      ...(gap?.keeps_earlier === 1 && { keepsEarlier: true }),
+    };
   }
   return { mode: "events", events: eventsAfter(db, cursor.after, { taskId: cursor.taskId }) };
 }

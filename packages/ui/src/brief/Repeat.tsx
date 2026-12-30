@@ -39,7 +39,13 @@ import { CloseIcon, RepeatIcon } from "../icons.tsx";
 import { RailNoticeLine, useActionRunner, type RailNotice } from "../RailActions.tsx";
 import { nextRuns, usualZone, zoneOf } from "../routines/draft.ts";
 import { useKeyedRead } from "../routines/read.ts";
-import { scheduleWords, viewerZone, zoneCity } from "../routines/schedule.ts";
+import {
+  awayZone,
+  daysFromToday,
+  scheduleWords,
+  viewerZone,
+  zoneCity,
+} from "../routines/schedule.ts";
 import { notSentNote } from "../routines/refusals.ts";
 import { RECOVERY } from "../routines/recovery-words.ts";
 import { ROUTINE_SAID, teamHold, UNDO } from "../routines/words.ts";
@@ -65,7 +71,6 @@ import { dayWords } from "./words.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
 
 export const FollowingContext = createContext<(() => boolean) | null>(null);
-const DAY = 86_400_000;
 /** The days as the card shows them, Monday first; 0 is Sunday. */
 const WEEK: Array<[number, string, string]> = [
   [1, "M", "Monday"],
@@ -134,11 +139,10 @@ function wallTime(ms: number, tz: string): string {
 }
 
 /** "today", "yesterday", else the weekday's name ("Saturday"), of a past `ms` in `tz`. */
-function pastDayWords(ms: number, now: number, tz: string): string {
-  const key = (at: number) =>
-    new Intl.DateTimeFormat("en-CA", { timeZone: tz, dateStyle: "short" }).format(at);
-  if (key(ms) === key(now)) return "today";
-  if (key(ms) === key(now - DAY)) return "yesterday";
+export function pastDayWords(ms: number, now: number, tz: string): string {
+  const days = daysFromToday(ms, now, tz);
+  if (days === 0) return "today";
+  if (days === -1) return "yesterday";
   return new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "long" }).format(ms);
 }
 
@@ -151,6 +155,10 @@ const LINED_FAILURES: ReadonlySet<RoutineFailure> = new Set(["not-started"]);
 
 export const clockIn = (ms: number, tz: string) =>
   new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(ms);
+
+/** "7:30 AM", and "7:30 AM London time" where the brief's zone isn't the viewer's. */
+export const dueClock = (ms: number, tz: string) =>
+  [clockIn(ms, tz), awayZone(tz)].filter(Boolean).join(" ");
 
 /** "weekdays at 7:30 AM", from the schedule as written. */
 export function cadenceWords(routine: Routine): string {
@@ -1524,7 +1532,7 @@ function RepeatHere({
           <p>
             {owner.name} couldn&apos;t write {pastDayWords(due, now, tz)}&apos;s brief
             {missed
-              ? `: ${machineName(env.connection)} ${awayWords(env.connection)} at ${clockIn(due, tz)}.`
+              ? `: ${machineName(env.connection)} ${awayWords(env.connection)} at ${dueClock(due, tz)}.`
               : reason
                 ? `: ${reason}`
                 : "."}

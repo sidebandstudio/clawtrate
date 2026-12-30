@@ -303,7 +303,7 @@ export const WorkPanel = memo(function WorkPanel({
   // On the engine, the Computer tab is there only while it tells something: a screen, or the other
   // computer the bot works on.
   const computerTab = !engine || !!screen || (bot?.worksOn !== undefined && !!place);
-  const unsavedInstructions = useHasUnsaved(connection.gatewayId, bot?.id);
+  const unsavedInstructions = useHasUnsaved(connection.gatewayId, bot);
   // The instructions' editor, widened: only while Settings shows it.
   const [editorWide, setEditorWide] = useState(false);
   const widened = editorWide && tab === "settings";

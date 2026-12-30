@@ -124,6 +124,17 @@ export const FILES_FROM_BOT =
 export const quotedName = (name: string): string => JSON.stringify(guardMarks(name));
 const nameOf = (file: TurnFile): string => quotedName(file.name ?? basename(file.path));
 
+/** Image blocks hold only the bytes. Name them in the same order, without giving out paths. */
+export function withPictureNames(
+  text: string,
+  pictures: readonly TurnFile[],
+  after = false,
+): string {
+  if (pictures.length === 0) return text;
+  const line = `${ATTACHED.open}Pictures in order: ${pictures.map(nameOf).join(", ")}${ATTACHED.close}`;
+  return text === "" ? line : after ? `${text}\n\n${line}` : `${line}\n\n${text}`;
+}
+
 /**
  * The person's words after the files that came with them and can't be shown to a session that opens
  * nothing (`answersOnly`): each file's name and kind, and never where it is on this computer.

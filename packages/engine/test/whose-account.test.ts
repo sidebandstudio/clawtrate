@@ -2,8 +2,10 @@
 // what each person's device is sent of it. Every person, address and file here is a stand-in, each
 // card is opened as its tool opens it, and no agent runs.
 import { randomUUID } from "node:crypto";
+import type { Socket } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
+import type { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { BriefMaterial } from "../src/briefs/state.ts";
 import { ACCOUNT_CARD, ALLOW_REQUEST, ANSWER_FIRST } from "../src/chat/work.ts";
@@ -52,8 +54,15 @@ const MAY_DECLINE = { answer: false, decline: true };
 const OTHERS = ["noor", "kit", "sam", "phone"] as const;
 type Who = (typeof OTHERS)[number] | "me" | "marked";
 
-/** A chat whose run works, the engine's socket, and each person's device. `team`: they are here. */
-async function setup({ team = true, named = true } = {}) {
+/**
+ * A chat whose run works, the engine's socket, and each person's device. `team`: they are here.
+ * `waiting`: how much each socket still has to send.
+ */
+async function setup({
+  team = true,
+  named = true,
+  waiting = (_socket: WebSocket): number => 0,
+} = {}) {
   const path = recordPath();
   const record = testRecord(path, { newId: randomUUID });
   onTestFinished(() => record.close());
@@ -96,6 +105,7 @@ async function setup({ team = true, named = true } = {}) {
     readers: endpoint.readers(),
     computer: { host: HOST, os: "darwin", arch: "arm64" },
     push: { url: sender.url },
+    bufferedAmount: waiting,
   });
 
   const taskId = String(ok("task.create", { botId: "bot-1", title: "Supper" }).events[0]!.taskId);
@@ -437,6 +447,7 @@ it.each([
         options: [no],
         status: "open",
         byOwner: true,
+        settledPrompt: `${by} was asked about ${what}.`,
         answer: null,
         createdAt: expect.any(Number),
         itemId: "card",
@@ -462,10 +473,101 @@ it.each([
         answer: { optionId: "allow_once" },
         options: [no],
       });
-      for (const key of ["action", "byOwner"]) expect(card).not.toHaveProperty(key);
+      for (const key of ["action", "byOwner", "settledPrompt"])
+        expect(card).not.toHaveProperty(key);
     }
   },
 );
+
+it.each(["drops right after the answer", "stays while the run goes on"])(
+  "#5913: an app from before settledPrompt, on a slow connection that %s, reads that the person was asked",
+  async (what) => {
+    let blocked = false;
+    let line: WebSocket | undefined;
+    const waiting = (socket: WebSocket) => {
+      line = socket;
+      return blocked ? 1024 * 1024 : 0;
+    };
+    const s = await setup({ waiting });
+    const { taskId, turnId } = s;
+    s.asksEmail("mail");
+    let kit = await s.enter("kit");
+    const { sequence, requests } = await chatOf(kit, taskId);
+    expect(requests).toMatchObject([{ prompt: "Robin is asked about an email." }]);
+    const seen = kit.texts.length;
+    blocked = true;
+    s.answers("mail", "send", { digest: DIGEST });
+    const settled = {
+      t: "task.snapshot",
+      requests: [{ status: "answered", prompt: "Robin was asked about an email." }],
+    };
+    if (what.startsWith("drops")) {
+      kit.socket.close();
+      await kit.closed;
+      const sent = kit.texts.slice(seen).map((text) => JSON.parse(text) as Frame);
+      const events = sent.flatMap((frame) => (frame.events ?? []) as { sequence: number }[]);
+      blocked = false;
+      kit = await s.enter("kit");
+      const after = events.at(-1)?.sequence ?? sequence;
+      kit.send({ t: "follow", stream: "task", taskId, after });
+      expect(await until(kit, (frame) => frame.taskId === taskId)).toMatchObject({
+        ...settled,
+        // The older pages the app has loaded stay.
+        upToDate: true,
+      });
+      return;
+    }
+    s.ok("turn.message", { turnId, messageId: "reply", text: "Sent.", status: "whole" });
+    s.ok("turn.end", { turnId, status: "finished" });
+    blocked = false;
+    (line as unknown as { _socket: Socket })._socket.emit("drain");
+    await caughtUp(kit);
+    const sent = kit.texts.slice(seen).map((text) => JSON.parse(text) as Frame);
+    const [chat, ...more] = sent.filter((frame) => frame.taskId === taskId);
+    expect(chat).toMatchObject({ ...settled, turns: [{ status: "finished" }] });
+    expect((chat!.messages as Frame[]).at(-1)).toMatchObject({ text: "Sent." });
+    expect(more).toEqual([]);
+  },
+);
+
+it("#5913: a reaction to an older message reaches an app from before settledPrompt whose chat waits when an account card is answered", async () => {
+  let blocked = false;
+  let line: WebSocket | undefined;
+  const waiting = (socket: WebSocket) => {
+    line = socket;
+    return blocked ? 1024 * 1024 : 0;
+  };
+  const s = await setup({ waiting });
+  const { taskId, turnId } = s;
+  for (let i = 0; i < 101; i++)
+    s.ok("turn.message", { turnId, messageId: `reply-${i}`, text: "Hi", status: "whole" });
+  s.asksEmail("mail");
+  const other = String(s.ok("task.create", { botId: "bot-1" }).events[0]!.taskId);
+  const kit = await s.enter("kit");
+  await chatOf(kit, taskId);
+  const seen = kit.texts.length;
+  blocked = true;
+  kit.send({ t: "follow", stream: "task", taskId: other });
+  await new Promise((resolve) => line!.once("message", resolve));
+  s.ok(
+    "message.react",
+    { messageId: "reply-0", emoji: "\u{1f44d}" },
+    { allowed: "owner", owner: true },
+  );
+  s.answers("mail", "send", { digest: DIGEST });
+  blocked = false;
+  (line as unknown as { _socket: Socket })._socket.emit("drain");
+  await caughtUp(kit);
+  const sent = kit.texts.slice(seen).map((text) => JSON.parse(text) as Frame);
+  const frames = sent.filter((frame) => frame.taskId === taskId);
+  const told = frames.some(({ events }) =>
+    ((events ?? []) as Frame[]).some(({ kind }) => kind === "message.reacted"),
+  );
+  const chat = frames.findLast(({ t }) => t === "task.snapshot")!;
+  expect(chat.requests).toMatchObject([{ prompt: "Robin was asked about an email." }]);
+  // Told of it, or told to load the older pages again, which have it.
+  expect(told || chat.upToDate !== true).toBe(true);
+});
 
 it.each(["sent", "not-sent", "unconfirmed"] as const)(
   "#3617: with a team, everyone else who has the chat open is told that an email is being sent and then that it ended %s, and is sent the chat anew only for the answer",
@@ -1175,4 +1277,31 @@ it("#3617: with a team, a brief's list says a draft, a reading and the account w
     s.asksAccount();
     expect(listed(s)?.prompt).toBe(account);
   }
+});
+
+it("#5980: with a team, a page of history is measured by what each person is sent of it", async () => {
+  const s = await setup();
+  s.step("read-1", "read_gmail", { account: DESK })("completed");
+  const command = { turnId: s.turnId, itemId: "ls", kind: "command", title: "ls" };
+  s.ok("turn.item", { ...command, status: "completed", detail: "Six files" });
+  s.ok("turn.end", { turnId: s.turnId, status: "finished" });
+  s.run();
+  const before = s.record.snapshot(s.taskId).messages.at(-1)!.id;
+  const large = (itemId: string) =>
+    s.db
+      .prepare("UPDATE items SET detail_json = ? WHERE id = ?")
+      .run(JSON.stringify("y".repeat(4 * 1024 * 1024)), itemId);
+  const [marked, sam] = [await s.enter("marked"), await s.enter("sam")];
+  // What an app says of who asks counts for nothing.
+  const read = (peer: Peer) =>
+    ask(peer, "read", "task.history", { taskId: s.taskId, before, accountsClosed: true });
+
+  large("read-1");
+  expect(await read(marked)).toEqual({ ok: false, reason: "too large" });
+  const { ok, value } = await read(sam);
+  expect(ok).toBe(true);
+  expect(value!.items).toMatchObject([{ id: "read-1", detail: null }, { detail: "Six files" }]);
+
+  large("ls");
+  expect(await read(sam)).toEqual({ ok: false, reason: "too large" });
 });

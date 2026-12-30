@@ -24,6 +24,7 @@ import {
   type RefObject,
 } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { modalOver } from "./bots/on-top.ts";
 import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { connectionsAsked } from "./chat-links.ts";
@@ -59,6 +60,7 @@ import { UnclaimedCover, useMarkCode, useUnclaimed } from "./setup/Unclaimed.tsx
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
 import { watchTypedWords } from "./typed-words.ts";
+import { listenForShortcuts } from "./window-keys.ts";
 import { useUndoShortcut } from "./undo-shortcut.ts";
 
 /**
@@ -267,12 +269,14 @@ export function App({
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key === ",") {
+        // A dialog can step aside only if it knows how to return after Settings closes.
+        const modal = modalOver();
+        if (modal && !modal.hasAttribute("data-waits-for-settings")) return;
         event.preventDefault();
         openSettings();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
   }, [openSettings]);
   // A protocol mismatch stays on screen while Retry repeats the handshake, until
   // a handshake succeeds or the user chooses another gateway.

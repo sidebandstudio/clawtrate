@@ -41,6 +41,37 @@ describe("the bots others deleted", () => {
 });
 
 describe("a bot's files on the engine", () => {
+  it("#7549: a later change read back after saving instructions is a conflict", async () => {
+    const stamp = { gatewayId: "engine", target: 1 };
+    const content = "Use the new calendar.";
+    const sent = { hash: "1".repeat(64), text: content };
+    let next: { hash: string | null; text: string } = sent;
+    const viewer = {
+      client: {
+        state: { connection: stamp },
+        call: async () => ({ hash: sent.hash }),
+        read: async () => next,
+      },
+    } as unknown as Parameters<typeof BOT_COMMANDS.writeBotInstruction>[1];
+    const save = (content: string) =>
+      BOT_COMMANDS.writeBotInstruction(
+        {
+          type: "writeBotInstruction",
+          botId: "wren",
+          name: "SOUL.md",
+          content,
+          expectedHash: null,
+          stamp,
+        },
+        viewer,
+      );
+    await expect(save(content)).resolves.toMatchObject({ outcome: "written", file: sent });
+    next = { hash: "2".repeat(64), text: "Check the weather first." };
+    await expect(save(content)).resolves.toMatchObject({ outcome: "changed", file: next });
+    next = { hash: null, text: "" };
+    await expect(save("")).resolves.toMatchObject({ outcome: "changed", file: { missing: true } });
+  });
+
   it("F-714: a failed folder creation keeps the reserved ID for a confirmed retry", async () => {
     const { address, home } = await engine([]);
     const me = await peer(address);
@@ -156,6 +187,44 @@ describe("a bot's files on the engine", () => {
 
     const third = await peer((await engine([], { home: first.home })).address);
     expect((await third.apply(read)).content).toBe("- Plant beans.");
+  });
+
+  it("#7071: saving a bot's skill returns the hash of the file that save wrote", async () => {
+    const me = await peer((await engine([])).address);
+    const botId = await bot(me);
+    const read = { type: "readBotSkill", botId, name: "notes" } as const;
+    const skill = { botId, name: read.name, description: "Notes", stamp: stamp(me.client) };
+    await me.apply({ type: "addBotSkill", ...skill, text: "Before." });
+    const { hash, made } = await me.apply(read);
+    const saved = await me.apply({
+      type: "saveBotSkill",
+      ...skill,
+      hash,
+      ...(made !== undefined && { made }),
+      text: "After.",
+    });
+    const after = await me.apply(read);
+    expect(after.hash).not.toBe(hash);
+    expect(saved).toEqual({ hash: after.hash });
+  });
+
+  it("#7071: a matching skill hash cannot replace a different folder's copy", async () => {
+    const me = await peer((await engine([])).address);
+    const botId = await bot(me);
+    const skill = { botId, name: "notes", description: "Notes", stamp: stamp(me.client) };
+    await me.apply({ type: "addBotSkill", ...skill, text: "Before." });
+    const read = { type: "readBotSkill", botId, name: skill.name } as const;
+    const { hash } = await me.apply(read);
+    await expect(
+      me.apply({
+        type: "saveBotSkill",
+        ...skill,
+        hash,
+        made: "1",
+        text: "After.",
+      }),
+    ).rejects.toThrow(CHANGED_SINCE_READ);
+    expect((await me.apply(read)).hash).toBe(hash);
   });
 
   it("#5249: lists and opens notes and skills under names in any language, and saves, removes and puts back such a skill", async () => {
@@ -732,7 +801,7 @@ describe("Undo of a delete that kept the bot's folder", () => {
     });
     expect(await undo()).toEqual({
       kind: "refused",
-      message: "Not connected to the engine.",
+      message: "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
       again: true,
     });
     me.clock.advance(RETRY_FIRST_MS);
@@ -829,7 +898,9 @@ describe("deleting a bot whose task is running", () => {
         deleteFiles,
         purgeFailed: false,
       });
-      expect(sent(me)).toEqual([["bot.remove", { botId, stopWork: true }]]);
+      // How many apps the dialog named, where they go for good.
+      const said = { botId, stopWork: true, ...(deleteFiles && { reviewedApps: 0 }) };
+      expect(sent(me)).toEqual([["bot.remove", said]]);
       expect((await me.apply({ type: "readBotDelete", botId })).listed).toBe(false);
       // A bot whose folder is kept keeps its tasks on the engine: the turn's end is read back.
       if (!deleteFiles) expect(me.client.record(key)?.turns[0]?.status).toBe("stopped");

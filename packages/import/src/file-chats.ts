@@ -5,9 +5,18 @@
 // envelope the database keeps. Paths and names follow OpenClaw's src/config/sessions/paths.ts,
 // legacy-store-inspection.ts and transcript-file-names.ts (MIT, commit 82cdef4); unlike
 // OpenClaw, only plain files directly in the bot's own folder are read, by a name OpenClaw allows.
+import { hash } from "node:crypto";
 import { closeSync, createReadStream } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { Newest, newBudget, parseEvent, reportOver, shownPath, type DatabaseIds } from "./chats.ts";
+import {
+  Newest,
+  messages,
+  newBudget,
+  parseEvent,
+  reportOver,
+  shownPath,
+  type DatabaseIds,
+} from "./chats.ts";
 import { WHY, entries, findInside, isDir } from "./files.ts";
 import { record, text, time, toMessage, type SaidMessage } from "./message.ts";
 import { isSafeSessionId, storeKey } from "./session-key.ts";
@@ -201,16 +210,13 @@ type Reading = {
   skipped: Skipped[];
 };
 
-/** The transcript's events by line number, as the file is read; a line that is not an object is a reason. */
-async function* events(
-  root: string,
-  rel: string,
-): AsyncGenerator<[number, ReturnType<typeof parseEvent>]> {
+/** The transcript's nonblank lines with their original line numbers. */
+async function* events(root: string, rel: string): AsyncGenerator<[number, string]> {
   const opened = openInside(root, rel);
   if ("why" in opened) throw new Refused(opened.why);
   const source = createReadStream("", { fd: opened.fd, start: 0 });
   try {
-    for await (const [line, each] of lines(source)) yield [line, parseEvent(each)];
+    yield* lines(source);
   } finally {
     source.destroy();
   }
@@ -226,16 +232,17 @@ async function* readFileMessages(reading: Reading): AsyncGenerator<SaidMessage> 
   const { root, rel, where, skipped } = reading;
   const fail = (error: unknown) => failedRead(skipped, where, whyOf(error));
   const budget = newBudget();
-  const kept = new Newest<{ line: number; record: TreeRecord; isMessage: boolean }>(budget);
+  const kept = new Newest<{ line: number; record: TreeRecord; digest: string | undefined }>(budget);
   try {
-    for await (const [line, decoded] of events(root, rel)) {
+    for await (const [line, json] of events(root, rel)) {
+      const decoded = parseEvent(json);
       if ("why" in decoded)
         skipped.push({ what: "message", where: `${where} #${line}`, why: decoded.why });
       const event = "event" in decoded ? decoded.event : undefined;
       kept.push({
         line,
         record: event ? treeRecordOf(event) : {},
-        isMessage: event?.type === "message",
+        digest: event?.type === "message" ? hash("sha256", json) : undefined,
       });
     }
   } catch (error) {
@@ -243,23 +250,35 @@ async function* readFileMessages(reading: Reading): AsyncGenerator<SaidMessage> 
     return;
   }
   const steps = kept.close();
-  const lineOf = steps.map((step) => step.line);
-  const isMessage = steps.map((step) => step.isMessage);
+  const isMessage = steps.map((step) => step.digest !== undefined);
   const selected = shownPath(
     steps.map((step) => step.record),
     isMessage,
     skipped,
     where,
-  );
+  ).filter((index) => isMessage[index]);
   const reader = new Forward(() => events(root, rel));
   try {
-    for (let start = 0; start < selected.length; start += PAGE) {
-      const wanted = selected.slice(start, start + PAGE).map((index) => lineOf[index] as number);
-      const found = await reader.take(wanted);
-      for (const line of wanted) {
-        const decoded = found.get(line);
+    pages: for (let start = 0; start < selected.length; start += PAGE) {
+      const page = selected.slice(start, start + PAGE).map((index) => steps[index]!);
+      const found = await reader.take(page.map((step) => step.line));
+      for (const [offset, { line, digest }] of page.entries()) {
+        const json = found.get(line);
+        // A rewrite can put a discarded reply on a line the first pass chose. Leave the
+        // rest for the next import too, so later messages never land ahead of this one.
+        if (json === undefined || hash("sha256", json) !== digest) {
+          const count = selected.length - start - offset;
+          skipped.push({
+            what: messages(count),
+            where,
+            why: WHY.changed,
+            left: "messagesNotReadYet",
+            count,
+          });
+          break pages;
+        }
+        const decoded = parseEvent(json);
         const message =
-          decoded &&
           "event" in decoded &&
           toMessage(
             decoded.event,

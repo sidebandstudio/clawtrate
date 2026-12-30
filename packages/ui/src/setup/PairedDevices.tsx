@@ -28,6 +28,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { composing } from "../held-keys.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge } from "../bridge.tsx";
 import { fullDate, stampTime } from "../format.ts";
@@ -523,6 +524,7 @@ export function PairedDevices({
                           if (!busy) setEditing({ ...editing, draft: event.target.value });
                         }}
                         onKeyDown={(event) => {
+                          if (composing(event)) return;
                           if (event.key !== "Escape") return;
                           // Escape closes the field, not Settings; not while its name is being saved.
                           event.preventDefault();

@@ -14,7 +14,13 @@ import { afterAll, expect, it, vi } from "vitest";
 import type { ArtifactRequest } from "../src/work/ArtifactReader.tsx";
 import { FilesTab } from "../src/work/FilesTab.tsx";
 
-type Renderer = { toJSON(): unknown; update(element: unknown): void; unmount(): void };
+type Element = { type: unknown; props: Record<string, unknown> & { onClick(): void } };
+type Renderer = {
+  root: { findAll(is: (each: Element) => boolean): Element[] };
+  toJSON(): unknown;
+  update(element: unknown): void;
+  unmount(): void;
+};
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
@@ -108,5 +114,81 @@ it("#6465: an answer for the task or the machine left never paints the file open
   await settle();
   expect(words()).toContain("Birch");
   expect(asked.map(({ from }) => from).slice(3)).toEqual(["engine-b mixed"]);
+  await act(() => tree!.unmount());
+});
+
+it("#6565: a file too large to show offers Save once the host found it, and a late answer for the task left offers nothing", async () => {
+  const asked: { key: string; answer(read: ChatFileRead): void }[] = [];
+  const saved: unknown[] = [];
+  const live = { status: "connected" as const, gatewayId: "engine-a", target: 1, connectedAt: 1 };
+  const state: ClawtrateState = {
+    ...initialState,
+    connection: { ...initialState.connection, ...live },
+  };
+  const bridge = {
+    getState: () => state,
+    subscribe: () => () => {},
+    send: async () => {},
+    invoke: (command: Command) =>
+      new Promise((answer) => {
+        if (command.type === "readChatFile") asked.push({ key: command.key, answer });
+      }),
+    saveHanded: async (file: { name: string }) => {
+      saved.push(file);
+      return { status: "saved", name: file.name };
+    },
+  } as unknown as ClawtrateBridge;
+  const shown = { gatewayId: "engine-a", target: 1, connectedAt: 1 };
+  /** slip.zip of 6 MB, received in both tasks: one name, and a file of its own in each. */
+  const pane = (taskKey: string, nonce: number) =>
+    createElement(FilesTab, {
+      ...{ key: taskKey, bridge, taskKey, connectedAt: 1 },
+      artifactRequest: {
+        ...{ taskKey, sentAt: null, shown, openedOn: shown, rowId: "row-1", nonce },
+        file: {
+          artifactId: `f-${taskKey}`,
+          name: "slip.zip",
+          mimeType: "application/zip",
+          sizeBytes: 6_291_456,
+        },
+      },
+      ...{ botId: "parcel", bot: "Parcel", bots: [], transcript: undefined, request: null },
+      ...{ visible: true, online: true, drawer: false, now: 0 },
+      announce() {},
+      onShowInChat: null,
+      onPathChange() {},
+    });
+  let tree: Renderer | undefined;
+  const show = async (element: unknown) => {
+    await act(() => void (tree ? tree.update(element) : (tree = create(element))));
+    await settle();
+  };
+  const words = () => JSON.stringify(tree!.toJSON());
+  const saves = () =>
+    tree!.root.findAll(
+      ({ type, props }) => type === "button" && props["aria-label"] === "Save slip.zip",
+    );
+
+  await show(pane("cedar", 1));
+  await show(pane("amber", 2));
+  expect(asked.map(({ key }) => key)).toEqual(["cedar", "amber"]);
+  asked[0]!.answer({ status: "too-large", limit: 5_242_880 });
+  await settle();
+  expect(saves()).toHaveLength(0);
+  asked[1]!.answer({ status: "too-large", limit: 5_242_880 });
+  await settle();
+  expect(words()).toContain("too big to show here. Save it to open it in another app.");
+  await act(() => saves()[0]!.props.onClick());
+  await settle();
+  const stamp = { gatewayId: "engine-a", target: 1 };
+  expect(saved).toEqual([{ taskId: "amber", fileId: "f-amber", name: "slip.zip", stamp }]);
+
+  // Back in the first task, where the engine no longer gives the file: it says so, with no Save.
+  await show(pane("cedar", 3));
+  expect(asked).toHaveLength(3);
+  asked[2]!.answer({ status: "failed", message: "The file didn't load." });
+  await settle();
+  expect(words()).toContain("The file didn't load.");
+  expect(saves()).toHaveLength(0);
   await act(() => tree!.unmount());
 });

@@ -68,7 +68,10 @@ function typedSoFar(action: ComputerAction, { typed }: ComputerResult) {
   return (
     `Typed the first ${typed.count} of ${all.length} characters, ending in ` +
     `${JSON.stringify(ending)}, then stopped. Don't type that part again. ` +
-    (typed.unsure ? "The next few characters may have been typed too. " : "")
+    (typed.unsure
+      ? "The next few characters may have been typed too: " +
+        "look at the field with a screenshot before you go on. "
+      : "")
   );
 }
 
@@ -85,7 +88,13 @@ function resultOf(result: ComputerResult, words: ComputerWords, typed = "") {
     case "confirmed":
       return "Done.";
     case "stale":
-      return refuse("Take a fresh screenshot before using those coordinates.");
+      // What to do is said already, and that nothing more was sent isn't known.
+      if (typed && result.typed?.unsure)
+        return refuse("The screen may have changed while it was typed.");
+      return refuse(
+        `The screen may have changed since your last screenshot, so ` +
+          `${typed ? "nothing more was" : "this wasn't"} sent. ${LOOK_FIRST}`,
+      );
     case "locked":
     case "display":
     case "copies":
@@ -94,7 +103,11 @@ function resultOf(result: ComputerResult, words: ComputerWords, typed = "") {
     case "old":
     case "accessibility":
     case "recording":
+    case "behind":
+    case "elsewhere":
       return refuse(words[result.status]);
+    case "slow":
+      return refuse(typed ? words.slowRest : words.slow);
     case "own-window":
       return refuse(
         "Clawtrate's own window is only for the person. Press cmd+space to open another app.",
@@ -621,7 +634,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     description:
       COMPUTER_RULES +
       " Clawtrate asks for access. Take a screenshot first. Use pixels from the latest screenshot " +
-      "for x,y and drag to to_x,to_y. Scroll by lines. Give keys like cmd+space or enter, or text to type.",
+      "for x,y and drag to to_x,to_y. Scroll by lines. Give keys like cmd+space or enter, or text to type. " +
+      "After anything that opens or brings forward another window, take a screenshot before you type or click again.",
     input,
     async run(args, context) {
       const words = computerWords(name?.());
@@ -901,6 +915,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
               }
               if (waited.status === "stale" || (waited.status === "ready" && result.typed)) {
                 run.needsPicture ??= "person";
+                if (typed && result.typed?.unsure) return refuse(typed + words.meanwhileTyped);
                 return refuse(
                   `${typed}${typed ? words.meanwhileRest : words.meanwhile} ${LOOK_FIRST}`,
                 );
@@ -951,6 +966,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           return next.stopReason;
         }
         const typed = typedSoFar(action, result);
+        if (result.status === "stale" && action.action === "screenshot" && !signal.aborted)
+          return refuse("Windows moved while the picture was taken. Take another screenshot.");
         if (signal.aborted) return refuse(tooMuch() ? typed + cutOff() : stopped);
         if (
           result.status === "capture-failed" ||

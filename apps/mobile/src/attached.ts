@@ -7,7 +7,9 @@
 // copies no draft names any more are deleted then (`Pickers.kept`). A file kept 30 days goes at
 // the next launch, as does one whose copy is gone: its chip stays, saying to add it again, until
 // it is removed, and the message is sent without it. A copy that can't be moved, as on a full
-// phone, serves this launch only, and its chip says so at once. A draft's
+// phone, serves this launch only, and its chip says so at once. The files of a waiting message
+// taken back stay on the engine, which keeps them for the draft: the draft names each by the
+// engine's id, and the next message sends it under that id (`putBack`). A draft's
 // words typed for a secret, and so its files, are kept only while the app runs (`drafts.ts`).
 // Elsewhere, files live while the app runs, their copies in the cache, which the next launch
 // sweeps (`Pickers.sweep`).
@@ -52,6 +54,8 @@ export type Chip = {
    * is full.
    */
   unkept?: Device | true;
+  /** On the engine already, under this id: a waiting message's file taken back. No copy is here. */
+  engine?: AttachmentInfo;
 };
 
 export type Attached = {
@@ -76,12 +80,18 @@ export type Attached = {
   remove(draft: string, key: string): void;
   /**
    * Send a draft's files with its message. They leave the draft at once; each is read into
-   * core's store, and `deliver` sends the message with their ids. Sent, the copies are deleted;
+   * core's store, and `deliver` sends the message with their ids, and the engine's own files among
+   * them (`Chip.engine`). Sent, the copies are deleted;
    * refused, the store lets them go and they come back to the draft, ahead of any chosen since,
    * one that couldn't be read marked so, and the refusal is thrown on. Forgotten meanwhile,
    * nothing comes back, the copies are deleted, and `Forgotten` is thrown.
    */
-  send<T>(draft: string, deliver: (ids: string[]) => Promise<T>): Promise<T>;
+  send<T>(
+    draft: string,
+    deliver: (ids: string[], engineFiles: AttachmentInfo[]) => Promise<T>,
+  ): Promise<T>;
+  /** A waiting message's files the engine keeps, taken back: ahead of any the draft has. */
+  putBack(draft: string, files: readonly AttachmentInfo[]): void;
   /**
    * The files a held message holds, each written to a new copy of the app's own before the message
    * is taken back to be edited: all of them, or, one failing, none, the copies deleted and the
@@ -170,6 +180,8 @@ export function createAttached(
   let restored = false;
   const listeners = new Set<() => void>();
   let next = 0;
+  // Chips put back go ahead of every other (`order`), an older message's ahead of a newer one's.
+  let ahead = 0;
   let generation = 0;
   /** The generation of the last Forget, and of each draft's last drop, the oldest giving way. */
   let forgotAt = 0;
@@ -197,11 +209,12 @@ export function createAttached(
             ? []
             : [
                 {
-                  copy: copyOf(chip),
+                  copy: chip.engine?.id ?? copyOf(chip),
                   name: chip.name,
                   mimeType: chip.mimeType,
                   bytes: chip.bytes,
                   at: keptAt,
+                  ...(chip.engine && { engine: true as const }),
                 },
               ],
         ),
@@ -240,14 +253,16 @@ export function createAttached(
       if (restored || kept === null) return;
       restored = true;
       stop();
-      const chosen = [...drafts.values(), ...[...going].map((each) => each.chips)].flat();
+      const chosen = [...drafts.values(), ...[...going].map((each) => each.chips)]
+        .flat()
+        .filter((chip) => !chip.engine);
       // shortcut: 30 days are counted at launch only; an app never closed that long keeps its
       // files longer. Count them on coming back to the front too if that matters.
       const ends = Date.now() - KEPT_MS;
       const back = [...kept].flatMap(([draft, files]) =>
         files.map((file) => ({ draft, file, ended: file.at < ends })),
       );
-      const live = back.filter((each) => !each.ended);
+      const live = back.filter((each) => !each.ended && !each.file.engine);
       const uris = keeping.pickers.kept(keeping.folder, [
         ...live.map(({ file }) => file.copy),
         ...chosen.map(copyOf),
@@ -259,10 +274,19 @@ export function createAttached(
       ]);
       // After any chosen before the kept drafts were read.
       for (const each of back) {
-        const { name, mimeType, bytes, at: keptAt } = each.file;
+        const { name, mimeType, bytes, at: keptAt, copy, engine } = each.file;
+        if (engine) {
+          const chip: Chip = {
+            ...chipOf({ uri: "", name, mimeType, bytes, keptAt }),
+            engine: { id: copy, fileName: name, mimeType, sizeBytes: bytes },
+            ...(each.ended && { gone: true as const }),
+          };
+          drafts.set(each.draft, [...get(each.draft), chip]);
+          continue;
+        }
         const uri = each.ended ? null : uris[live.indexOf(each)]!;
         // Its copy gone, its chip only says so, under the copy's name it was kept by.
-        const chip = chipOf({ uri: uri ?? each.file.copy, name, mimeType, bytes, keptAt });
+        const chip = chipOf({ uri: uri ?? copy, name, mimeType, bytes, keptAt });
         drafts.set(each.draft, [...get(each.draft), uri === null ? { ...chip, gone: true } : chip]);
       }
       for (const draft of changed) save(draft);
@@ -301,9 +325,15 @@ export function createAttached(
       going.add(sending);
       if (taken.length > 0) put(draft, NONE);
       const ids: string[] = [];
+      // In the order chosen: core's store's ids, and the engine's own.
+      const sent: string[] = [];
       try {
         for (const chip of taken) {
           if (chip.gone) continue;
+          if (chip.engine) {
+            sent.push(chip.engine.id);
+            continue;
+          }
           // Room in core's store, by core's own checks, before anything is read.
           const room = store.reserve({ fileName: chip.name, mimeType: chip.mimeType }, chip.bytes);
           let content: string | null;
@@ -318,10 +348,13 @@ export function createAttached(
             throw new Unread(chip);
           }
           const read = content;
-          ids.push(room.commit(() => read).id);
+          const id = room.commit(() => read).id;
+          ids.push(id);
+          sent.push(id);
         }
         if (ended(draft, at)) throw new Forgotten();
-        const result = await deliver(ids);
+        const onEngine = taken.flatMap((chip) => (chip.engine && !chip.gone ? [chip.engine] : []));
+        const result = await deliver(sent, onEngine);
         for (const chip of taken) pickers.remove(chip.uri);
         going.delete(sending);
         if (taken.length > 0) save(draft);
@@ -349,6 +382,21 @@ export function createAttached(
         }
         throw error;
       }
+    },
+    putBack: (draft, files) => {
+      if (files.length === 0) return;
+      ahead -= files.length;
+      const chips = files.map((info, index): Chip => ({
+        key: `file-${ahead + index}`,
+        name: info.fileName,
+        mimeType: info.mimeType,
+        bytes: info.sizeBytes,
+        uri: "",
+        error: null,
+        engine: info,
+        ...(keeping && { keptAt: Date.now() }),
+      }));
+      put(draft, [...chips, ...get(draft)]);
     },
     copy: async (files) => {
       const at = generation;
