@@ -56,6 +56,8 @@ export type DialogSpec = {
   onConfirm: (value: string) => Promise<void>;
   /** Where focus goes when the dialog closes without acting. */
   returnTo: HTMLElement | null;
+  /** The action leaves its row in place, as cancelling does. */
+  returnOnConfirm?: true;
   /** The question comes again, as its answer was refused: the keyboard starts on Cancel once more. */
   again?: boolean;
 };
@@ -106,6 +108,13 @@ export function RailDialog({
     try {
       await spec.onConfirm(value);
       onClose(true);
+      const active = document.activeElement;
+      if (
+        spec.returnOnConfirm &&
+        ref.current &&
+        (active === document.body || ref.current.contains(active))
+      )
+        spec.returnTo?.focus();
     } catch (failure) {
       setBusy(false);
       setError(failure instanceof Error ? failure.message : String(failure));

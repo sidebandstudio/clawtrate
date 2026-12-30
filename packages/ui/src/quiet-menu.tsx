@@ -293,6 +293,7 @@ function untilDialog(
     title: `Turn off notifications for ${name}`,
     body: <UntilField first={untilFirst(new Date())} quiet={quiet} clock={clock} shown={shown} />,
     confirm: { label: "Turn off" },
+    returnOnConfirm: true,
     onConfirm: async () => {
       const { until } = shown;
       if (until === null) throw new Error(QUIET_WORDS.noTime);

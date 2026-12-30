@@ -35,6 +35,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`quiet from the menu, dark ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
+    test("#7234: confirming Until with Return gives the bot its menu key back", async ({
+      page,
+    }) => {
+      await bots(page, "on");
+      const juniper = bot(page, "Juniper");
+      await menuOf(page, juniper, "Juniper");
+      await page.getByRole("menuitem", { name: "Notifications" }).press("Enter");
+      await page.getByRole("menuitem", { name: "Until…" }).press("Enter");
+      const dialog = page.getByRole("dialog", { name: "Turn off notifications for Juniper" });
+      await expect(dialog.getByLabel("Until")).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(dialog).toHaveCount(0);
+      await expect(juniper).toHaveAccessibleName(/notifications off until/);
+      await expect(juniper).toBeFocused();
+      await page.keyboard.press("Shift+F10");
+      await expect(page.getByRole("menu", { name: "Juniper" })).toBeVisible();
+    });
+
     test("#7234: a bot's menu turns its notifications off until a time, and on again", async ({
       page,
     }) => {
