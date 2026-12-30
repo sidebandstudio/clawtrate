@@ -928,6 +928,37 @@ describe("the entries an earlier start left waiting", () => {
     },
   );
 
+  it.each(["full", "read-only"])(
+    "#8163: Discard only lets go of a retry when %s storage keeps its receipt",
+    async (storage) => {
+      go(false);
+      values = [["note", "a".repeat(1000)]];
+      const key = `clawtrate.app-writes.eng.${id}:one`;
+      const change = { before: [], values: [["note", "mine"]] };
+      const entry = { id: "one", attempt: "retry", order: 1, change, refused: null, pairing };
+      const raw = JSON.stringify(entry);
+      kept.set(key, raw);
+      const app = await open();
+      const limited = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+        if (storage === "read-only" || value.length > raw.length) throw new Error("Full");
+        kept.set(key, value);
+      });
+      app.session.discard();
+      limited.mockRestore();
+      if (storage === "read-only") {
+        expect(kept.get(key)).toBe(raw);
+        expect(app.session.values()).toEqual(change.values);
+        expect(app.session.state).toMatchObject({ pending: 1, unsaved: 1 });
+        expect(app.session.state.why).toContain("discard");
+        app.session.discard();
+      }
+      expect(JSON.parse(kept.get(key)!)).toEqual({ ...entry, change: { discarded: true } });
+      expect(app.session.state).toMatchObject({ pending: 0, unsaved: 0, why: null });
+      expect(app.session.values()).toEqual(values);
+      app.stop();
+    },
+  );
+
   it.each(["restart", "other window", "already saved", "already refused", "lost reply"])(
     "#8163: Discard offline restores the saved page while the retry settles (%s)",
     async (when) => {

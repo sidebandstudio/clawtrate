@@ -689,6 +689,48 @@ describe("apps, against an engine", () => {
     await vi.waitFor(async () => expect(await saved()).toEqual(mine));
   });
 
+  it("#8163: a discarded retry waits for an engine update before later page edits go", async () => {
+    const { address, me, appId } = await savedPage([]);
+    let old = true;
+    const other = await peer(address, {
+      reshape(frame) {
+        if (old && frame.t === "welcome") delete frame.pageEdits;
+      },
+    });
+    await until(other.client, () => app(other, appId));
+    const change = { discarded: true, before: [], values: [] };
+    let kept: string | null = JSON.stringify([{ id: "one", attempt: "retry", change }]);
+    const { session, frame } = open(other, appId, [], {
+      read: () => kept,
+      write: (next) => void (kept = next),
+    });
+    const why = "Update the engine to save changes to this page.";
+    await vi.waitFor(() =>
+      expect(session.state).toMatchObject({ status: "ready", pending: 0, why }),
+    );
+    const mine: PageValues = [["note", "mine"]];
+    frame.receive({ kept: mine });
+    expect(session.state).toMatchObject({
+      pending: 1,
+      unsaved: 1,
+      why,
+      review: { canRetry: false },
+    });
+    old = false;
+    other.sockets.at(-1)!.socket.close();
+    await vi.waitFor(() => expect(session.state.connected).toBe(false));
+    other.clock.advance(RETRY_FIRST_MS);
+    await vi.waitFor(() => expect(kept).toBeNull());
+    const sent = other.sockets.flatMap(({ sent }) =>
+      sent.filter(({ kind }) => kind === "app.values.set"),
+    );
+    expect(sent).toMatchObject([
+      { id: "retry", payload: { was: [], set: [] } },
+      { payload: { was: [], set: mine } },
+    ]);
+    expect((await me.apply({ type: "readApp", ...on(me, appId) })).values).toEqual(mine);
+  });
+
   it("#7032: an open saved page keeps saving after its bot and folder go", async () => {
     const values: PageValues = [["rent", "900"]];
     const { address, me, appId } = await savedPage(values);

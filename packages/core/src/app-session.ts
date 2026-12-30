@@ -29,8 +29,8 @@ import { asRecord } from "./mapping.ts";
 import type { ClawtrateState } from "./types.ts";
 
 export type AppWriteChange = { ops: AppOp[] } | PageWrite;
-type PageChange = { values: PageValues; before?: PageValues; discarded?: true };
-type StoredChange = { ops: AppOp[] } | PageChange;
+type PageChange = { values: PageValues; before?: PageValues };
+type StoredChange = { ops: AppOp[] } | PageChange | { discarded: true };
 
 // Another tab may have sent any version of this write. Only a refusal makes a mismatch visible.
 function canCombine(change: PageChange, values: PageValues, versions: PageValues[]) {
@@ -46,6 +46,8 @@ function canCombine(change: PageChange, values: PageValues, versions: PageValues
 
 function outgoing(change: StoredChange): AppWriteChange | null {
   if ("ops" in change) return change;
+  // Claim the delayed retry’s receipt without writing its values.
+  if ("discarded" in change) return { was: [], set: [] };
   if (!change.before) return null;
   const before = new Map(change.before);
   const after = new Map(change.values);
@@ -132,6 +134,7 @@ export interface AppSessionOptions {
     write(kept: string | null): void;
     /** Shared stores only. Another window may already have sent this id. */
     current?(id: string, peek?: boolean): boolean | { refused: string } | { replaced: string };
+    discardRetry?(slot: string): boolean;
   };
 }
 
@@ -187,6 +190,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   let savedValues = options.values ?? [];
   let updatedAt: number | undefined;
   let pageError: string | null = null;
+  let failedDiscard: string | null = null;
   const latest = writes.findLast(isEntry)?.change;
   let values = options.values && latest && "values" in latest ? latest.values : savedValues;
   let connected = false;
@@ -230,7 +234,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     const stalled = entries.filter(waiting);
     const one =
       stalled.find(retryable) ?? stalled.find((write) => write.stands === "held") ?? stalled[0];
-    const update = one && "values" in one.change && needsPageUpdate;
+    const update = needsPageUpdate && options.values && writes.length > 0;
     const page =
       one &&
       "values" in one.change &&
@@ -245,6 +249,8 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     else if (connected && why === PAGE_ENGINE_UPDATE) why = null;
     if (page && !page.before) why = "This change was made in an older version of Clawtrate.";
     if (page && !next) why = APP_VALUES_BAD;
+    if (one?.id === failedDiscard)
+      why = "This change couldn’t be discarded. It’s still waiting to be saved.";
     return {
       status: closed ? "closed" : failed ? "failed" : loaded ? "ready" : "loading",
       connected,
@@ -321,7 +327,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   // Updates carry their old fields. Only a removal can mistake a restored record for
   // the one we saw when their revisions match.
   function removalSnapshot(change: StoredChange) {
-    if ("values" in change) return;
+    if (!("ops" in change)) return;
     const prior = change.ops.filter((op) => op.op === "remove").map(({ id }) => records.get(id));
     return prior.some(Boolean) ? JSON.stringify(prior) : undefined;
   }
@@ -524,6 +530,9 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       ) {
         write.again = connected;
         write.stands = "queued";
+      } else if (discarded && said.outcome === "refused") {
+        needsPageUpdate = true;
+        write.stands = "held";
       } else if (discarded) {
         // A receipt has no entry to review. Retry it with the read instead.
         write.stands = "queued";
@@ -830,6 +839,16 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       const one = writes[index];
       if (!one || !waiting(one)) return;
       if (!current(one, "discard")) return void drain();
+      if (one.slot && one.refused === null && "values" in one.change) {
+        // A private copy cannot stop another window sending the old retry.
+        if (store?.discardRetry?.(one.slot) === false) {
+          failedDiscard = one.id;
+          return tell();
+        }
+        failedDiscard = null;
+        one.change = { discarded: true };
+        one.stands = "queued";
+      }
       // Later edits can expect the discarded value even offline, before a refusal blocks them.
       const ids = new Set("ops" in one.change ? one.change.ops.map((op) => op.id) : [""]);
       for (const other of writes.slice(index + 1)) {
@@ -841,10 +860,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
           other.refused = "An earlier change was discarded. Check this one.";
         }
       }
-      if (one.slot && one.refused === null && "values" in one.change) {
-        // Claim the retry's receipt without changing the page, or read back what won the race.
-        one.change = { before: savedValues, values: savedValues, discarded: true };
-        one.stands = "queued";
+      if (!isEntry(one)) {
         keepWrites();
         void drain();
       } else settle(one, DISCARDED);
@@ -917,7 +933,8 @@ function restored(kept: string | null): Write[] {
       const base = pageValuesOf(before);
       if (before !== undefined && !base) return [];
       const [set, kept] = [appOpsOf(ops), pageValuesOf(values)];
-      if (typeof id !== "string" || (set === null && kept === null)) return [];
+      const receipt = discarded === true && typeof attempt === "string";
+      if (typeof id !== "string" || (!receipt && set === null && kept === null)) return [];
       return [
         {
           ...(typeof attempt === "string" ? { id: attempt, slot: id } : { id }),
@@ -927,10 +944,10 @@ function restored(kept: string | null): Write[] {
           order: typeof order === "number" ? order : 0,
           stands: typeof refused === "string" ? "held" : "queued",
           refused: typeof refused === "string" ? refused : null,
-          change: set
-            ? { ops: set }
-            : base && discarded === true
-              ? { before: base, values: base, discarded }
+          change: receipt
+            ? { discarded: true }
+            : set
+              ? { ops: set }
               : { values: kept!, ...(base && { before: base }) },
         },
       ];

@@ -75,6 +75,24 @@ function storeOf(id: string, pairing?: string) {
         return !(error instanceof SyntaxError);
       }
     },
+    discardRetry(slot: string) {
+      const key = prefix + slot;
+      const old = seen.get(key);
+      try {
+        if (!old || stored(key) !== old) return false;
+        const value = JSON.stringify({
+          ...JSON.parse(old),
+          change: { discarded: true },
+          refused: null,
+        });
+        storage().setItem(key, value);
+        seen.set(key, value);
+        dropEntry(key, false);
+        return true;
+      } catch {
+        return false;
+      }
+    },
     read(): string | null {
       seen = new Map();
       for (const [key, entry] of extraEntries())
