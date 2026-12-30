@@ -32,6 +32,12 @@ import type { RunChecks } from "./run-checks.ts";
 import type { TurnReads } from "./turn-reads.ts";
 import type { T3CodeReach } from "./t3code.ts";
 
+/** What a call that ran nothing is told, after the reason. */
+export const NOTHING_DONE = "Nothing was done.";
+export const DECLINED = `The person declined this. ${NOTHING_DONE}`;
+export const NOT_ANSWERED = `This call ended before the person answered. ${NOTHING_DONE}`;
+export const STOPPED = `This run was stopped or ended first. ${NOTHING_DONE}`;
+
 /** What a tool may use. The bot and task are the token's; a tool never takes them from its input. */
 export interface ToolContext {
   readonly botId: string;

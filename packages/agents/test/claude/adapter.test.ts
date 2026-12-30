@@ -1118,7 +1118,7 @@ describe("the Claude Code adapter, against recordings", () => {
   });
 
   it.each(["allowed", "allowed_warning"])(
-    "#5276: a refusal while the limit was last %s gives no time it ends",
+    "#7384: too many requests while the limit was last %s is busy, not a plan used up",
     async (status) => {
       const recording = rejectedBeforeFirstResult(1790310000, status);
       const entries = recording.entries.map((entry) => {
@@ -1132,8 +1132,7 @@ describe("the Claude Code adapter, against recordings", () => {
       const watched = await open(played);
       await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
       const ended = await watched.ended("t1");
-      expect(ended).toMatchObject({ failure: { kind: "usage_limit" } });
-      expect(ended).not.toHaveProperty("failure.resetsAt");
+      expect(ended).toMatchObject({ failure: { kind: "busy" } });
       await watched.session.startTurn({ turnId: "t2", text: second!, files: [] });
       expect(await watched.ended("t2")).toMatchObject({ outcome: "finished" });
       played.player.finish();

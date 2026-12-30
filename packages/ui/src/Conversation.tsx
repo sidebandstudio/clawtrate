@@ -110,6 +110,7 @@ import {
   useSavedJob,
   type SetupAsk,
 } from "./bots/setup-ask.ts";
+import { FirstSuggestions } from "./FirstSuggestions.tsx";
 import { FirstRequestLine } from "./bots/FirstRequestField.tsx";
 import {
   chatExample,
@@ -404,7 +405,8 @@ const Turn = memo(function Turn({
                   role: "user",
                   text: itemText(item),
                   cut: userCut(item),
-                  routine: routineWords(item) ?? undefined,
+                  routine: routineWords(item, true) ?? undefined,
+                  routineFiles: !!item.attachments?.length,
                   from: item.from,
                   via: item.via,
                   writerUnknown: item.writerUnknown,
@@ -726,6 +728,7 @@ const TranscriptView = memo(function TranscriptView({
   task,
   bot,
   transcript: given,
+  suggestions,
   note,
   liveOptions,
   onAnnounce,
@@ -738,6 +741,7 @@ const TranscriptView = memo(function TranscriptView({
   task: Task;
   bot: Bot;
   transcript: Transcript;
+  suggestions: ReactNode;
   note: ReactNode;
   liveOptions: LiveOptions;
   onAnnounce: (text: string) => void;
@@ -766,6 +770,7 @@ const TranscriptView = memo(function TranscriptView({
   );
   const starter = useMemo(() => starterOf(task, bots, tasksByBot), [task, bots, tasksByBot]);
   const routineBot = useClawtrateSelector((s) => routineBotOf(s, task));
+  const keepsFiles = connection.routineFiles === true;
   // The gateway's update notice is drawn as a line only in the main bot's main conversation (F-590).
   const noticeScope = useMemo(
     () =>
@@ -831,9 +836,11 @@ const TranscriptView = memo(function TranscriptView({
       openThread,
       announce: onAnnounce,
       routineBot,
+      keepsFiles,
+      task,
     }),
     [
-      task.key,
+      task,
       transcript,
       bot.name,
       liveOptions.interactive,
@@ -842,6 +849,7 @@ const TranscriptView = memo(function TranscriptView({
       openThread,
       onAnnounce,
       routineBot,
+      keepsFiles,
     ],
   );
   // Without commands shown, the status line says the kind of work; with thinking shown, what the
@@ -1020,6 +1028,12 @@ const TranscriptView = memo(function TranscriptView({
   // A long chat is read again from its newest messages. The place in an older one waits here for
   // the pages before them, at the end, until the reader goes anywhere themselves (#6476).
   const sought = useRef(opensAt === null ? (last?.place ?? null) : null);
+  // The same for one that went while the chat was open and read further back: after a long gap only
+  // its newest messages come again (#7275). Emptied as the reader goes anywhere (`useHoldPlace`).
+  const lost = useRef<MessagePlace | null>(null);
+  /** The one looked for now, and the oldest message drawn before. */
+  const lookedFor = useRef<MessagePlace | null>(null);
+  const oldest = useRef("");
   // What a pointer that is down here has pressed. Until it is up, the end is still followed, and
   // the view goes to it only after.
   const [press] = useState(pressPlace);
@@ -1315,6 +1329,7 @@ const TranscriptView = memo(function TranscriptView({
   const [jumps, setJumps] = useState(0);
   const jumpToLatest = useCallback(() => {
     sought.current = null;
+    lost.current = null;
     setJumps((count) => count + 1);
     holdingQuestion.current = null;
     following.current = true;
@@ -1443,7 +1458,8 @@ const TranscriptView = memo(function TranscriptView({
     keepRead.current = () => {
       const element = scroller.current;
       if (!element || element.clientHeight === 0 || sought.current) return;
-      keepLastRead(chat, followsEnd() ? null : placeIn(element), seenActivity);
+      const at = lost.current ?? (followsEnd() ? null : placeIn(element));
+      keepLastRead(chat, at, seenActivity);
     };
   });
   useLayoutEffect(() => onLeaving(() => keepRead.current()), []);
@@ -1463,7 +1479,36 @@ const TranscriptView = memo(function TranscriptView({
       }),
     [task.key, jumpToLatest, toPlace],
   );
-  useHoldPlace(scroller, following, followTop, follow, press, firstDrawn, holdPlace);
+  useHoldPlace(scroller, following, followTop, follow, press, firstDrawn, holdPlace, lost);
+  // After the hold, which says that the place went. Each page before is read until one has it or the
+  // chat holds no more, and the view then stays as it is. A page can come after its read has ended.
+  useLayoutEffect(() => {
+    const before = oldest.current;
+    oldest.current = firstShown;
+    const place = lost.current;
+    if (!place) return;
+    // The shorter page can clamp the view to its end. Holding it there as older rows appear
+    // scrolls down by their height. Only a move beyond that is the reader following the end.
+    if (scroller.current) lastTop.current = scroller.current.scrollTop;
+    if (lookedFor.current !== place) {
+      lookedFor.current = place;
+      // A message that went by itself, from a chat still held as far back, isn't there to be read.
+      if (items.some(({ id }) => itemIdentity(id) === before)) return void (lost.current = null);
+      // The page before the same message may have been read before the gap.
+      askedFor.current = null;
+    }
+    if (asking.current || firstDrawn !== null) return;
+    if (!following.current && !press.holding()) {
+      const at = placeAmong(items, place);
+      if (at && scroller.current?.querySelector(`[data-item="${CSS.escape(at.item)}"]`))
+        toPlace(at);
+      else if (!at && transcript.hasMore && transcript.earlierLimit !== true) {
+        if (askedFor.current !== firstShown) askEarlier("quote");
+        return;
+      }
+    }
+    lost.current = null;
+  });
   // Opened where the reader of the kept view was; at the window's start when the kept window no
   // longer holds it. The place is held from here, so this comes after what holds it.
   useLayoutEffect(() => {
@@ -1724,6 +1769,8 @@ const TranscriptView = memo(function TranscriptView({
             answerId={item.id}
           />,
         );
+      if (suggestions && answered && item.messageId === task.suggestionsAfter)
+        rows.push(suggestions);
     }
     const trailing = endingsBefore.get(null);
     if (trailing) rows.push(...trailing);
@@ -1747,6 +1794,8 @@ const TranscriptView = memo(function TranscriptView({
     exchanges,
     now,
     task.key,
+    task.suggestionsAfter,
+    suggestions,
     noticeScope,
     bot.name,
     bot.id,
@@ -3410,6 +3459,7 @@ export function Conversation({
     },
     [taskKey, draftScope],
   );
+  const [dismissing, setDismissing] = useState<string | null>(null);
   const stopNotices: Notice[] =
     transcript && bot
       ? transcript.runs.flatMap((run) => {
@@ -3633,8 +3683,44 @@ export function Conversation({
     transcriptState = "normal";
     // The words kept of a chat the host won't open now: why, as nothing newer comes by itself.
     const notOpened = online && connection.saved?.tasks.includes(task.key) ? openError : null;
+    const messageId = task.suggestionsAfter;
+    const suggestions =
+      messageId &&
+      messageId !== dismissing &&
+      hasComposer &&
+      interactive &&
+      online &&
+      held === null &&
+      !team &&
+      fieldEmpty &&
+      transcript.status === "ready" ? (
+        <FirstSuggestions
+          key={`suggestions-${messageId}`}
+          choose={(words) => {
+            if (words) {
+              if (!addDraft.current) return;
+              addDraft.current(words, []);
+              onAnnounce("Example added to your draft.");
+            }
+            setDismissing(messageId);
+            void send({
+              type: "dismissSuggestions",
+              key: task.key,
+              messageId,
+              stamp: gatewayStamp(connection),
+            }).catch(() => {
+              setDismissing(null);
+              addNotice({
+                title: "Couldn't dismiss suggestions.",
+                reason: "They may appear again.",
+              });
+            });
+          }}
+        />
+      ) : null;
     body = (
       <TranscriptView
+        suggestions={suggestions}
         exchanges={exchanges}
         key={task.key}
         task={task}

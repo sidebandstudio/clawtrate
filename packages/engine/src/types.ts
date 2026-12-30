@@ -221,6 +221,7 @@ export interface StateView
   readonly engineId: string;
   modelsThere: ModelsThere;
   movingBots: ReadonlySet<string>;
+  firstSuggestions(): { taskId: string; messageId: string } | undefined;
   task(id: string): Task | undefined;
   /**
    * The tasks above `taskId` in its chain of starts, each with its bot, nearest first, as its own
@@ -397,6 +398,8 @@ export interface StateView
   unreadOf(person: string): ReadonlyMap<string, number | null>;
   /** A new message or request can leave an unread chat's manual mark unchanged. */
   newsAfter(taskId: string, sequence: number): boolean;
+  /** Oldest live Slack or Discord choice by task, when the engine offers those services. */
+  serviceChoices?: () => ReadonlyMap<string, "start" | "post">;
   /** Those of these tasks that may be archived many at once at `now` (`tasks/at-rest.ts`), in order. */
   atRest(taskIds: readonly string[], now: number): string[];
   /** Whether a person or a bot said something there after `sequence` (`tasks/said-after.ts`). */
@@ -429,6 +432,8 @@ export interface StateView
   >;
   /** The message that sent `messageId` again, while it is there. */
   sentAgain(messageId: string): string | undefined;
+  /** Those of these messages that a person sent again and that repeat an answer (`turns/repeats-answer.ts`). */
+  repeatsAnswer(messageIds: readonly string[]): ReadonlySet<string>;
   /**
    * The product a chat was brought over from, and whether its bot goes on from what came over: it
    * does where the person is known to have written in it, but for a line that says otherwise.

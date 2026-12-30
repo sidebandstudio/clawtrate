@@ -37,6 +37,7 @@ import type { Role } from "./devices/roles.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
+import { countSend, firstSuggestions } from "./tasks/first-suggestions.ts";
 import { atRest } from "./tasks/at-rest.ts";
 import { saidAfter } from "./tasks/said-after.ts";
 import { chainOf } from "./tasks/chain.ts";
@@ -51,7 +52,8 @@ import {
 import { askingFrom, noBriefSql, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
-import { forgetAgain, keepAgain, sentAgain } from "./turns/again-kept.ts";
+import { forgetAgain, keepAgain, keepInstruction, sentAgain } from "./turns/again-kept.ts";
+import { repeatsAnswer } from "./turns/repeats-answer.ts";
 import { writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
@@ -714,6 +716,7 @@ export function stateView(
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
     },
+    firstSuggestions: () => firstSuggestions(db),
     task(id) {
       const row = stmt(db, SQL_TASK_BY_ID).get(id);
       return row === undefined ? undefined : toTask(row);
@@ -967,6 +970,7 @@ export function stateView(
       );
     },
     sentAgain: (messageId) => sentAgain(db, messageId),
+    repeatsAnswer: (messageIds) => repeatsAnswer(db, messageIds),
     broughtFrom: (taskId) => broughtFrom(db, taskId),
     anewFrom: (taskId) => anewFrom(db, taskId),
     membersIn: (taskId) =>
@@ -1208,6 +1212,7 @@ export const PROJECTORS: Record<string, Projector> = {
     );
   },
   "message.sent"(db, event) {
+    countSend(db, event);
     const { missedRun, routineMade, runsUsed, change } = event.payload;
     const routine =
       routineMade == null ? missedRun : { kind: ROUTINE_MADE, ...(routineMade as Payload) };
@@ -1283,6 +1288,8 @@ export const PROJECTORS: Record<string, Projector> = {
     if (typeof event.payload.via === "string") writeMeta(db, HEARD_SERVICE, 1);
     if (typeof event.payload.again === "string")
       keepAgain(db, text(event, "messageId"), event.payload.again);
+    if (typeof event.payload.instruction === "boolean")
+      keepInstruction(db, text(event, "messageId"), event.payload.instruction);
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);

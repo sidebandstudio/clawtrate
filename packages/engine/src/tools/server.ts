@@ -62,6 +62,7 @@ import { APP_SETTINGS_TOOLS } from "./app-settings.ts";
 import { listBotTeams, proposeBotTeam } from "./bot-teams.ts";
 import { cutResult } from "./limits.ts";
 import { asksFirst, askPerson, NotAllowed } from "./asking.ts";
+import { hidesPaths } from "./key-review.ts";
 import { DECLINE } from "../turns/commands.ts";
 import { makeBot } from "./make-bot.ts";
 import { forgetTool, MEMORY_TOOLS_ELSEWHERE, rememberTool, replaceMemoryTool } from "./memory.ts";
@@ -1139,7 +1140,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             // how its card ended, the card says it.
             if (tool === messageBot && !(error instanceof NotAllowed)) {
               refused = true;
-              refusedFiles = error.files;
+              const { files } = error;
+              const hidden = record.view((state) => hidesPaths(state, [files?.name]));
+              refusedFiles = files && hidden ? { why: files.why } : files;
             }
           } else if (error instanceof BotError) text = sentence(error.message);
           else {
