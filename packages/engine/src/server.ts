@@ -19,7 +19,8 @@ import {
 } from "./computer-requests.ts";
 import { computerNames } from "./computer-names.ts";
 import type { DirectRequest } from "./bots/work.ts";
-import { reviewGuard } from "./checkins/commands.ts";
+import { CHANGED, reviewGuard } from "./checkins/commands.ts";
+import type { CheckFiles } from "./checkins/scheduler.ts";
 import type { ListedCheckIn, ShownCheckIn } from "./checkins/state.ts";
 import {
   createDevices,
@@ -426,7 +427,7 @@ export interface EngineServerOptions {
   ownerSecret: string;
   host?: string;
   /** The ids of a routine's files whose bytes are gone, of those not known to be; none without it. */
-  lostFiles?: (checkInId: string) => string[];
+  lostFiles?: CheckFiles;
   /** The engine's own key: `/key` answers with it, and every `welcome` names it. */
   key?: EngineKey;
   /** 0, the default, lets the system pick. */
@@ -2791,6 +2792,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  // A checked Run now goes through receive again for fresh permissions, without a second read.
+  const checked = new WeakMap<ClientFrame, string[]>();
   type PutBack = boolean | "keptOther";
   const command = (
     scopes: readonly Scope[],
@@ -2803,7 +2806,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     /** For the Undo of an app's own setting alone: whether it is this person's (`isTheirApp`). */
     theirs?: boolean,
     looked = false,
-  ): ServerFrame => {
+  ): ServerFrame | undefined => {
     const { id, kind, payload } = frame;
     const viewer = viewerOf(connection);
     if (id.startsWith(REPORT_ID_PREFIX))
@@ -3076,9 +3079,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const from = fromOf(scopes, deviceId);
       // Run now never starts without a file of the routine: one gone is found and named first.
       const lost =
-        kind === "checkin.run" || kind === "checkin.run.reviewed"
-          ? (options.lostFiles?.(String(payload.checkInId)) ?? [])
+        (kind === "checkin.run" || kind === "checkin.run.reviewed") && !record.decided([id]).has(id)
+          ? (checked.get(frame) ??
+            options.lostFiles?.(String(payload.checkInId), connection.gone.signal) ??
+            [])
           : [];
+      if (!Array.isArray(lost))
+        return void lost.then((ids) => {
+          if (closing || connection.gone.signal.aborted) return;
+          if (!ids)
+            return send(connection, { t: "result", id, ok: false, reason: CHANGED.refused });
+          checked.set(frame, ids);
+          receive(connection, frame);
+        });
       if (lost.length > 0)
         record.commit({
           id: `${REPORT_ID_PREFIX}checkin-lost:${randomUUID()}`,
@@ -4664,6 +4677,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             theirs,
             looked,
           );
+          if (!result) return;
           // Which app a message came from, a new task's first one and an answer to a bot's question
           // too, so a bot's list of computers asks that one, and the app's own settings only that
           // one (#3873).
