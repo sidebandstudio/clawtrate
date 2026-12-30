@@ -596,7 +596,10 @@ test.describe("a bot team's chat", () => {
     page,
   }) => {
     await open(page, "approval");
-    await page.locator('[data-decision="allow-once"]').focus();
+    const allow = page.locator('[data-decision="allow-once"]');
+    // A card takes no press in its first half second.
+    await expect(allow).toBeEnabled();
+    await allow.focus();
     for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
     await settle(page);
     expect(await sent(page, "resolveApproval")).toEqual([]);
