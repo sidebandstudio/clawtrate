@@ -889,11 +889,20 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // one store in the home. A file a sweep can't remove is told to `log`, or with none on standard
     // error, never thrown from the record's listener or an upload's end.
     const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
-    const lostFiles = (checkInId: string) =>
-      newlyLost(
-        held.view((state) => state.keptFiles(checkInId)),
-        files.path,
-      );
+    const lostFiles = (checkInId: string, stop: AbortSignal) => {
+      const kept = held.view((state) => state.keptFiles(checkInId));
+      if (!kept.length || kept.some((file) => file.lost)) return [];
+      const edit = new AbortController();
+      const unsubscribe = held.subscribe(({ kind, payload }) => {
+        if (
+          payload.checkInId === checkInId &&
+          (kind === "checkin.changed" || kind === "checkin.removed")
+        )
+          edit.abort();
+      });
+      const signal = AbortSignal.any([stop, edit.signal]);
+      return newlyLost(kept, files.path, signal).finally(unsubscribe);
+    };
     accounts = googleAccounts(record, options.google);
     const { setUp } = options;
     // Before the tools: a bot's Subscriptions tools reach the programs as the app's calls do.
