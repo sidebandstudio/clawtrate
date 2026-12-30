@@ -983,7 +983,7 @@ export function useTaskActions({
           })),
         },
         choose: ({ id, offer }) => {
-          const action = actions.find((each) => id === `task:${each}`);
+          const action = actions[menu.rows.findIndex((row) => row.id === id)];
           if (offer !== at.target || !action) return;
           const why = notHere(at, action !== "copy" && action !== "beside");
           if (why) return tell({ text: why, tone: "danger" });

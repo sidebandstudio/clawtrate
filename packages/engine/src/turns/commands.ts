@@ -60,7 +60,7 @@ import {
   UNTITLED,
 } from "../tasks/commands.ts";
 import { emojiOf, giverOf, type KeptReaction, marksOf } from "../tasks/marks.ts";
-import { stillHere } from "../devices/writes.ts";
+import { stillHere, writesIn } from "../devices/writes.ts";
 import { senderOf } from "./sender.ts";
 import { wasInstruction } from "./repeats-answer.ts";
 import { t3ClosedItem, t3LeftCalls } from "../t3code/record.ts";
@@ -119,7 +119,7 @@ import {
   whyNotResumed,
   waitsUntil,
 } from "./recovery.ts";
-import { runsOnOf } from "./runs-on.ts";
+import { onAnother, runsOnOf } from "./runs-on.ts";
 import type {
   AgentRequest,
   Command,
@@ -278,16 +278,14 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
  * What a bot works without while it asks first, for its settings (`ShellBot.asksWithout`), beside
  * its switch: `parts` as `ASK_PARTS` names them, with commas between.
  */
-export function asksWithoutText(bot: string, agent: string, parts: string): string {
+export function asksWithoutText(parts: string): string {
   const named = parts.split(",");
-  const added = named.filter((part) => part !== "helpers").map((part) => `the ${part}`);
-  const [last, ...before] = added.toReversed();
-  const start = `While ${bot} asks before changes, it`;
-  const alone = `${start} can't hand parts of its work to helper agents on ${agent}.`;
-  if (last === undefined) return alone;
-  const list = before.length === 0 ? last : `${before.toReversed().join(", ")} and ${last}`;
-  const without = `works without ${list} you added to ${agent}.`;
-  return named.includes("helpers") ? `${alone} It also ${without}` : `${start} ${without}`;
+  const groups = named.includes("helpers") ? ["helper agents"] : [];
+  const added = named
+    .filter((part) => part !== "helpers")
+    .map((part) => (part === "agent" ? "agents" : part));
+  if (added.length) groups.push(`your own ${new Intl.ListFormat("en-GB").format(added)}`);
+  return `While this is on, ${groups.join(" and ")} stay off.`;
 }
 
 /** What a chat says of a file that wasn't read because `agent` didn't say which it is. */
@@ -1698,7 +1696,7 @@ const removed = (turn: Turn): NewEvent => ({
 function mayJoin(
   state: StateView,
   turn: Turn,
-  { isTheirs }: Command,
+  { isTheirs }: Pick<Command, "isTheirs">,
   { spoken = false, queued }: { spoken?: boolean; queued?: string },
 ): boolean {
   if (isTheirs === undefined) return true;
@@ -1710,6 +1708,37 @@ function mayJoin(
 }
 
 /**
+ * Whether what whoever sends `command` types may join the running turn, by whose words that holds;
+ * `spoken` when it is said on a call.
+ */
+const joinsWords = (
+  state: StateView,
+  running: Turn,
+  command: Pick<Command, "from" | "isTheirs">,
+  spoken = false,
+): boolean =>
+  mayJoin(state, running, command, { spoken }) && wordsMayJoin(state, running.id, command.from);
+
+/**
+ * The chats whose running turn a message typed now by `sender` would not join, by whose words that
+ * holds (`message.send`). Only those the sender may write in: of any other it would tell whose
+ * words are there. Looked at only where a turn runs and two people can have spoken in it.
+ */
+export const waitsForWords = (
+  state: StateView,
+  sender: Pick<Command, "isTheirs"> & { from: From },
+): string[] =>
+  state.tasksAtWork().filter((taskId) => {
+    if (!state.team() && !state.hadCall(taskId)) return false;
+    const running = state.runningTurn(taskId);
+    return (
+      running !== undefined &&
+      writesIn(state, sender.from, taskId) &&
+      !joinsWords(state, running, sender)
+    );
+  });
+
+/**
  * Whether a message with `files` has to wait for a turn of its own while `running` goes: on a
  * machine, files go ahead of a turn's start, never into one (`MachineHub.carry`).
  */
@@ -1717,11 +1746,8 @@ const filesWait = (running: Turn, files: readonly unknown[] = []): boolean =>
   running.worksOn !== undefined && files.length > 0;
 
 /** Whether what a message is `sent` for isn't what `running` began on, model and effort included. */
-const forAnother = (state: StateView, running: Turn, sent: SentFor | undefined): boolean => {
-  const began = state.beganOn(running.id);
-  if (sent === undefined || began === undefined) return false;
-  return runsOnOf(running.taskId, sent) !== runsOnOf(running.taskId, began);
-};
+const forAnother = (state: StateView, running: Turn, sent: SentFor | undefined): boolean =>
+  onAnother(running.taskId, sent, state.beganOn(running.id));
 
 /** What a person sends while a turn runs. Each is in the scope table. */
 const PERSON: Record<string, Decider> = {
@@ -1810,8 +1836,7 @@ const PERSON: Record<string, Decider> = {
       !running.canSteer ||
       running.stopRequested ||
       filesWait(running, carries.files) ||
-      !mayJoin(state, running, command, { spoken: call !== undefined }) ||
-      !wordsMayJoin(state, running.id, command.from)
+      !joinsWords(state, running, command, call !== undefined)
     ) {
       // New work: refused at the bot's weekly limit, last, before anything is kept.
       const bot = state.bot(task.botId);

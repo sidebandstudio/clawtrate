@@ -3286,6 +3286,10 @@ button.thread-link:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.rail:not([data-width="pictures"]) .hidden-toggle .unread-dot {
+  margin-left: auto;
+}
+
 .hidden-list {
   margin: 6px 0 0;
   padding: 0;

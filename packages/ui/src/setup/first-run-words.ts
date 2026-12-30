@@ -4,11 +4,29 @@ import {
   DEFAULT_MODEL,
   type CatalogModel,
   type AgentInstallEnd,
+  type EngineAgent,
   type EngineAgentKind,
   type InstallStep,
   type SignInAccount,
 } from "@clawtrate/core";
 import { atStart } from "../format.ts";
+
+/** Whether the engine can start the sign-in of `row`'s agent, in any way. */
+export const startsSignIn = (row: EngineAgent | undefined): boolean =>
+  row !== undefined && (row.canSignIn || row.signsInBy !== undefined);
+
+/**
+ * An agent whose version there runs no bot, too old or not tried yet, or that doesn't start since
+ * an update failed: nothing else of it counts.
+ */
+export const isOff = (row: EngineAgent): boolean =>
+  (row.programNeeds === "runs" || row.programUntried !== undefined || row.updateBroke === true) &&
+  row.state !== "not-found" &&
+  row.state !== "looking";
+
+/** The engine shows an install under way: its installer running, or its own step before or after. */
+export const installs = (row: EngineAgent): boolean =>
+  row.installing || row.installStep !== undefined;
 
 type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
 

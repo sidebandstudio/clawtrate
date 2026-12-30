@@ -206,6 +206,7 @@ import {
   DECLINE,
   MAIL_SEND,
   STILL_ARRIVING,
+  waitsForWords,
 } from "./turns/commands.ts";
 import { isOfImport } from "./import/record.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
@@ -1383,6 +1384,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    */
   const shellFrame = (
     connection: Connection,
+    apart: readonly string[] = [],
     { shell, teamChats } = readShell(connection.apps, needsWidgets(connection)),
   ): ShellFrame => {
     if (isUnclaimed(connection))
@@ -1488,6 +1490,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ({ waitsFor: machine, teamChat, askedFromChat, teamPreviewBy, ...task }) => ({
               ...task,
               ...(managing && machine !== undefined && { waitsFor: machine }),
+              ...(apart.includes(task.id) && { sendsApart: true as const }),
               ...(connection.botTeams && askedFromChat && { askedFromChat }),
               ...(connection.botTeams && teamChat && { teamChat }),
               ...(connection.botTeams &&
@@ -2536,8 +2539,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ? ""
       : `${from.allowed} ${from.owner} ${from.person ?? ""} ${from.device ?? ""}`;
   };
+  /** The chats whose running turn doesn't take the connection's words, by whose it holds. */
+  const apartFor = (connection: Connection): string[] => {
+    const { scopes = [], deviceId } = connection;
+    const from = fromOf(scopes, deviceId);
+    if (from === undefined) return [];
+    const isTheirs = (device: string | null) => isTheirCall(device, scopes, deviceId);
+    return record.view((state) => waitsForWords(state, { from, isTheirs }));
+  };
   /** All that decides what of the list of chats a connection is sent, a part on each line. */
-  const shellKey = (connection: Connection): string =>
+  const shellKey = (connection: Connection, apart: readonly string[]): string =>
     [
       seesAccounts(connection),
       seesFolders(connection),
@@ -2564,6 +2575,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       seesPeople(connection),
       whoseLinks(connection),
       connection.needsPlan,
+      apart,
       [...connection.kinds].sort(),
     ]
       .map(String)
@@ -2650,8 +2662,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const shellViews = new Map<string, ShellView>();
   /** The shell `connection` is sent next: whole, or what changed since the one before (`changes`). */
   const nextShell = (connection: Connection, shell?: ReturnType<typeof readShell>): string => {
-    const key = shellKey(connection);
-    const view = shellViews.get(key) ?? { frame: shellFrame(connection, shell) };
+    const apart = apartFor(connection);
+    const key = shellKey(connection, apart);
+    const view = shellViews.get(key) ?? { frame: shellFrame(connection, apart, shell) };
     shellViews.set(key, view);
     const { frame } = view;
     const held = connection.rows;
@@ -4056,6 +4069,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { sequence, task, waits, ...rest } = snapshot;
     connection.tasks.set(taskId, sequence);
     connection.refreshes.delete(taskId);
+    // A device may have changed while the app held the line that names it above this page.
+    if (
+      upToDate &&
+      rest.earlier &&
+      !rest.messages.some(({ line }) => line?.kind === "accounts-ended")
+    )
+      upToDate = record.view((state) => state.endedByDevice(taskId) === undefined);
     const held = heldFor(rest, connection);
     const waiting = waits && heldFor({ messages: waits, turns: [] }, connection).messages;
     const shown = task && chatsFor([task], viewerOf(connection))[0];
@@ -4878,10 +4898,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           );
           const deliver = readingPage ? writeText : sendText;
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return deliver(connection, text);
-          const oldest =
+          const messages =
             history && answer.t === "answer" && answer.ok
-              ? (answer.value as { messages: Message[] }).messages[0]?.id
+              ? (answer.value as { messages: Message[] }).messages
               : undefined;
+          // Escaping and the viewer's fields can put a page over the limit after its size check.
+          if (messages && messages.length > 1) {
+            const payload = { ...request.payload, limit: Math.floor(messages.length / 2) };
+            const smaller = direct(scopes, { ...request, payload }, connection, caller, role);
+            if (smaller instanceof Promise) return void smaller.then(reply);
+            return reply(smaller);
+          }
+          const oldest = messages?.[0]?.id;
           const tooLarge: ServerFrame = {
             t: "answer",
             id: frame.id,

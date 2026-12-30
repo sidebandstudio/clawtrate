@@ -225,21 +225,21 @@ describe("#4317: the decision", () => {
   });
 
   it("#4510: the quit for it keeps the app open for a run at work or waiting, and not for one that has ended", () => {
-    const quit = (...tasks: Task[]) => idleInstallQuit(engine(tasks));
+    const quit = (...tasks: Task[]) => idleInstallQuit(engine(tasks), idle());
     expect(quit(task("running"))).toBe("keep");
     expect(quit(task("waiting", { waitingFor: "approval", asking: live }))).toBe("keep");
-    expect(idleInstallQuit(idle().engine)).toBeUndefined();
+    expect(idleInstallQuit(idle().engine, idle())).toBeUndefined();
     expect(quit(task("idle"))).toBeUndefined();
-    expect(idleInstallQuit(null)).toBeUndefined();
+    expect(idleInstallQuit(null, idle())).toBeUndefined();
   });
 
   it("#4525: the final quit holds an active move for another engine, even with no local runs", () => {
     const move = (state: "moving" | "moved" | "stopped") =>
       engine([], { engineWork: { joined: true, move: { id: "m", bots: [], moved: 0, state } } });
-    expect(idleInstallQuit(move("moving"))).toBe("keep");
-    expect(idleInstallQuit(move("moved"))).toBeUndefined();
-    expect(idleInstallQuit(move("stopped"))).toBeUndefined();
-    expect(idleInstallQuit(engine([], { engineWork: { joined: true } }))).toBeUndefined();
+    expect(idleInstallQuit(move("moving"), idle())).toBe("keep");
+    expect(idleInstallQuit(move("moved"), idle())).toBeUndefined();
+    expect(idleInstallQuit(move("stopped"), idle())).toBeUndefined();
+    expect(idleInstallQuit(engine([], { engineWork: { joined: true } }), idle())).toBeUndefined();
   });
 
   /** Another computer as this Mac's engine says it, joined and connected. */
@@ -293,7 +293,7 @@ describe("#4317: the decision", () => {
     ],
   ])("#4529: %s holds the update at the early looks and at the quit", (_name, busy, hold) => {
     expect(idleInstallHold({ ...idle(), engine: busy })).toBe(hold);
-    expect(idleInstallQuit(busy)).toBe("keep");
+    expect(idleInstallQuit(busy, idle())).toBe("keep");
   });
 
   it("#4529: a finished move, a stopped move and a computer that has only joined let the update go at every look", () => {
@@ -305,7 +305,7 @@ describe("#4317: the decision", () => {
       engine([], { workMachines: [computer()] }),
     ]) {
       expect(idleInstallHold({ ...idle(), engine: quiet })).toBeNull();
-      expect(idleInstallQuit(quiet)).toBeUndefined();
+      expect(idleInstallQuit(quiet, idle())).toBeUndefined();
     }
   });
 
@@ -611,6 +611,32 @@ describe("#4317: the update service", () => {
     expect(installer.launch).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["the Mac unlocks", { away: false }],
+    ["the Mac is used and locked again", { idleMs: 0 }],
+    ["a field changes", { unsent: NOW }],
+    ["the window reports unsent work", { unsent: true }],
+    ["a send starts", { sending: true }],
+  ] as const)(
+    "#7163: an automatic update waits for the next quit when %s during staging",
+    async (_, change) => {
+      const { installer, handed } = macStandIn();
+      const service = await waiting(installer);
+      const facts = idle();
+      let looked = 0;
+      await service.installIfIdle(
+        async () => {
+          const ready = idleInstallHold(facts) === null;
+          if (++looked === 2) Object.assign(facts, change);
+          return ready;
+        },
+        () => idleInstallQuit(facts.engine, facts),
+      );
+      expect(handed).toEqual(["defer"]);
+      expect(service.get().state.kind).toBe("handed-to-system");
+    },
+  );
+
   it("#4317: a run that starts after the handoff keeps the app open, and the update goes in at the next quit", async () => {
     const { installer, handed } = macStandIn();
     const service = await waiting(installer);
@@ -634,7 +660,7 @@ describe("#4317: the update service", () => {
           facts.engine = engine([task("waiting", { waitingFor: "approval", asking: live })]);
         return holds;
       },
-      () => idleInstallQuit(facts.engine),
+      () => idleInstallQuit(facts.engine, facts),
     );
     expect(looked).toBe(2);
     expect(handed).toEqual(["defer"]);

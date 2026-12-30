@@ -567,7 +567,7 @@ describe("Archive and Restore on the engine (F-277)", () => {
     const sheet = await hold(renderer, chat.key);
     expect(sheet.titles).toContain("Stop and settle…");
     // Under it, the desktop's note: settling ends the run.
-    expect(sheet.menu.rows.find((row) => row.id === "task:archive")?.subtitle).toBe(
+    expect(sheet.menu.rows.find((row) => row.id === "task:stop-archive")?.subtitle).toBe(
       "Ends anything running in this task.",
     );
     await choose(sheet, "Stop and settle…");
