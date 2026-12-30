@@ -5,7 +5,7 @@
 // return it asks once, afresh; another engine in its place is asked nothing, and none of its text
 // reaches it. The test advances the client clock and ends the palette's typing pause. Real file
 // reads finish in order, however long the engine takes to answer.
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { createElement } from "react";
@@ -244,7 +244,88 @@ function texts(node: Instance | string | unknown): string[] {
   return out.length > 0 && typeof children !== "object" ? [out.join("")] : out;
 }
 
+describe("a file search that stopped early", () => {
+  it("#7327: says whose files weren't all searched, beside those it found and beside No results", async () => {
+    const at = await open();
+    const [clover, daisy] = at.me.client.state.bots;
+    const folder = (botId: string, ...more: string[]) =>
+      join(at.started.home, "bots", botId, ...more);
+    // Whole folders: nothing more to say.
+    await at.type("garden");
+    await at.finishSearch();
+    expect(at.lines()).toEqual([]);
+    // One more file of the name than a search gives.
+    for (let n = 0; n <= 100; n += 1) writeFileSync(folder(clover!.id, `tide-${n}.txt`), "A note.");
+    await at.type("tide-");
+    await at.finishSearch();
+    expect(at.lines()).toEqual([`Not all of ${clover!.name}'s files were searched.`]);
+    // A folder deeper than a search goes, and nothing of the name above it.
+    mkdirSync(folder(daisy!.id, ...Array.from({ length: 34 }, () => "d")), { recursive: true });
+    await at.type("harbour");
+    await at.finishSearch();
+    expect(at.lines()).toEqual([`Not all of ${daisy!.name}'s files were searched.`]);
+    expect(at.status().join(" ")).toBe("No results for “harbour”.");
+    at.viewer.dispose();
+  });
+});
+
 describe("Search with several computers", () => {
+  it.each(["bot", "chat"])(
+    "#8128: Return waits for the selected %s on another computer or a new choice",
+    async (kind) => {
+      const at = await open();
+      const bot = at.me.client.state.bots[0]!;
+      const { key } = await at.me.apply({
+        type: "newTask",
+        botId: bot.id,
+        label: bot.name + " notes",
+      });
+      await until(
+        at.me.client,
+        (state) => !!state.tasksByBot[bot.id]?.some((task) => task.key === key),
+      );
+      const { bots, tasksByBot } = at.me.client.state;
+      const here: BotHome = {
+        id: "here",
+        name: "This Mac",
+        connected: true,
+        current: true,
+        bots,
+        tasksByBot,
+      };
+      const studio: BotHome = {
+        id: "studio",
+        name: "Studio",
+        connected: true,
+        current: false,
+        bots,
+        tasksByBot,
+      };
+      await at.beside([here, studio]);
+      await at.type(bot.name);
+      const result = at
+        .results()
+        .find(
+          (name) =>
+            name.startsWith(kind === "bot" ? "Bot " : `Task ${bot.name} notes`) &&
+            name.includes("on Studio"),
+        );
+      expect(result).toBeDefined();
+      const [row] = tree!.root.findAllByProps({ role: "option", "aria-label": result });
+      await act(async () => (row!.props.onMouseMove as () => void)());
+      await at.beside([here, { ...studio, connected: false }]);
+      expect(at.results().length).toBeGreaterThan(0);
+      await at.enter(false);
+      expect(at.opened).toEqual([]);
+      await at.beside([here, studio]);
+      await at.enter(false);
+      expect(at.opened).toEqual([
+        { kind: "away", homeId: studio.id, botId: bot.id, ...(kind === "chat" && { key }) },
+      ]);
+      at.viewer.dispose();
+    },
+  );
+
   it("#7325: finds the bots and chats of a connected one by name, says where they are, and what was searched here alone", async () => {
     const at = await open();
     const { state } = at.me.client;

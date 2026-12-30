@@ -460,15 +460,73 @@ export function undoLearned(root: string, id: string, change: LearnedSkill, at: 
   for (const undo of undos) undo();
 }
 
+/** Keep the full name and time. Use one letter for the copy when the longest suffix won't fit. */
+export function archiveKey(name: string, at: number, suffix = ""): string {
+  const stem = `${name}-${Math.floor(at)}`;
+  return stem + (Buffer.byteLength(stem) + "-claude".length > 255 ? suffix.slice(1, 2) : suffix);
+}
+
+/** Two installations of the same name. Only take the second if we can compare every file. */
+export function installedCopies(
+  root: string,
+  id: string,
+  shown: LearnedSkill,
+  other: string,
+  at: number,
+) {
+  const folder = join(root, id);
+  const whole = (path: string) => readWhole(folder, partsOf(shown.name, path).slice(0, -1));
+  let matching: string | undefined;
+  try {
+    const a = whole(shown.path);
+    const b = whole(other);
+    if (
+      a.hash === b.hash &&
+      ![...a.files.values(), ...b.files.values()].some(isOther) &&
+      a.folders.size === b.folders.size &&
+      [...a.folders].every((path) => b.folders.has(path))
+    )
+      matching = a.hash;
+  } catch {
+    // An unreadable copy is never known to match.
+  }
+  const suffix = matching ? "-both" : "-claude";
+  const archived = archiveKey(shown.name, at, suffix);
+  if (!matching) return { archived, move: undoOf(root, id, shown, at, suffix) };
+  // Check both before moving either, and check the whole folder again at each move.
+  if (readBotFile(root, id, shown.path).hash !== shown.hash) throw changedSince();
+  const first = undoOf(root, id, { ...shown, hash: matching }, at, suffix);
+  const second = undoOf(root, id, { ...shown, path: other, hash: matching }, at, "-other");
+  return {
+    archived,
+    move() {
+      first();
+      try {
+        second();
+      } catch (error) {
+        const back = join(folder, ...shown.path.split("/").slice(0, -1));
+        if (!entryAt(back)) renameSync(join(folder, "archive", "skills", archived), back);
+        throw error;
+      }
+    },
+  };
+}
+
 /** What undoes one copy's change once every copy was checked; refused now when it can't be. */
-function undoOf(root: string, id: string, change: LearnedSkill, at: number): () => void {
+function undoOf(
+  root: string,
+  id: string,
+  change: LearnedSkill,
+  at: number,
+  suffix = "",
+): () => void {
   if (change.hash.startsWith(NO_UNDO)) {
     const large = change.hash === `${NO_UNDO}large`;
     throw new BotError("invalid", asMessage(large ? SKILL_TOO_LARGE_TO_UNDO : SKILL_CANT_UNDO));
   }
   const parts = partsOf(change.name, change.path);
   const folder = join(root, id);
-  const kept = `${change.name}-${Math.floor(at)}`;
+  const kept = archiveKey(change.name, at, suffix);
   const whole = change.hash.startsWith(WHOLE);
   const unchanged = () => {
     const hash = whole
