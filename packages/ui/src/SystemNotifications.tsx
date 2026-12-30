@@ -13,7 +13,7 @@ export function SystemNotifications({
   const available = open && snapshot.platform !== "other";
   return (
     <>
-      {systemNotificationWarning(snapshot)}{" "}
+      <span>{systemNotificationWarning(snapshot)}</span>{" "}
       {available && (
         <button
           type="button"
