@@ -1442,6 +1442,71 @@ describe("what a brief's run reads, on the record", () => {
     expect(wednesday.material?.overnight?.map((entry) => entry.taskId)).toContain(afternoon);
   });
 
+  it.each(["fails as it runs", "fails before it begins", "finds its bot not ready"])(
+    "#5962: the night before a first brief that %s is in the next one",
+    (problem) => {
+      const e = desk();
+      const id = e.routine();
+      const slot = e.record().view((state) => state.checkIn(id)!.nextRunAt!);
+      e.advance(slot - 60 * 60_000 - e.now());
+      const night = e.work();
+      e.advance(60 * 60_000);
+      const start = e.now();
+      const unready = problem === "finds its bot not ready";
+      const setStatus = (status: string) => {
+        const db = new DatabaseSync(e.path);
+        db.prepare("UPDATE bots SET status = ? WHERE id = 'bot-1'").run(status);
+        db.close();
+      };
+      if (unready) setStatus("creating");
+      const fired = e.ok("checkin.fire", { checkInId: id, slot });
+      const ran = fired.events.find((event) => event.kind === "checkin.ran")?.payload.run;
+      expect(ran).toMatchObject({ status: unready ? "failed" : "sent" });
+      if (unready) setStatus("ready");
+      else if (problem === "fails as it runs") {
+        const first = e.begin(fired);
+        e.hand(first);
+        e.end(first, "failed");
+      } else e.end(ran as { turnId: string }, "failed");
+      e.advance(DAY);
+      const second = e.run(id);
+      expect(second.material?.read.since).toBe(start - DAY);
+      expect(second.material?.overnight?.map((entry) => entry.taskId)).toEqual([night]);
+      e.publish(second, [night]);
+      e.end(second);
+      e.advance(DAY);
+      expect(e.run(id).material?.read.since).toBe(start + DAY);
+    },
+  );
+
+  it.each(["ran as a plain routine", "had its published brief's chat deleted"])(
+    "#5962: a brief whose routine %s reads only a day back, not from an older failed run",
+    (change) => {
+      const e = desk();
+      const plain = change === "ran as a plain routine";
+      const id = plain ? e.plain("Morning", "30 7 * * *") : e.routine();
+      const older = e.run(id);
+      e.end(older, "failed");
+      e.advance(DAY);
+      if (plain) {
+        const deliver = { chat: true, phone: false };
+        e.ok("checkin.update", {
+          checkInId: id,
+          purpose: "brief",
+          reads: [{ kind: "overnight" }],
+          deliver,
+        });
+      } else {
+        const published = e.run(id);
+        e.publish(published);
+        e.end(published);
+        e.ok("task.delete", { taskId: published.taskId });
+      }
+      e.advance(2 * DAY);
+      expect(e.run(id).material?.read.since).toBe(e.now() - DAY);
+    },
+  );
+
   it("#3365: a run that published and then failed still moves the start, to when that run began", () => {
     const e = desk();
     const id = e.routine();

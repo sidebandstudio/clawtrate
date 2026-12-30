@@ -504,12 +504,15 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
       const { change, messageId, taskId } = found;
       if (change.replacedBy !== undefined) return { refused: SETTING_CHANGE_CHANGED_SINCE };
       if (change.undone || putBack !== true) return { refused: SETTING_CHANGE_NOTHING_TO_UNDO };
-      const payload = { changeId, messageId, undoneText: putElsewhere(change, state) };
       const skill = isOwnSkillKey(change.setting) ? skillMoved(change) : undefined;
+      const keptOther = skill?.back === true && command.payload.keptOther === true;
+      const payload = { changeId, messageId, undoneText: putElsewhere(change, state, keptOther) };
       return {
         events: [
           { kind: "setting.undone", taskId, payload },
-          ...(skill?.back ? [skillGone(change.botId, skill.name)] : []),
+          ...(skill?.back && !(keptOther && state.bot(change.botId)?.agent === "codex")
+            ? [skillGone(change.botId, skill.name)]
+            : []),
         ],
         effects: [],
       };

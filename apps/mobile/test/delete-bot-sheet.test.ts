@@ -136,7 +136,7 @@ it("F-050 F-276: the sheet lists what goes and what stays in the desktop's words
   expect(textOf(byId("bot-delete-stays"))).toBe(
     [
       "Clawtrate asks this Mac to keep",
-      "• Its tasks and routines stay on this computer's disk; the app can't bring them back",
+      "• Its tasks, with the files sent in them, and its routines; the app can't bring them back",
       "• Its folder, with its job, instructions, memory, skills and files",
       "• What Pip said in other bots' tasks",
     ].join(""),
@@ -164,7 +164,7 @@ it("F-050 F-276: the sheet lists what goes and what stays in the desktop's words
     [
       "This Mac removes",
       "• Pip, with its settings and its place in your sidebar",
-      "• Its tasks",
+      "• Its tasks, with the files sent in them",
       "• Its routines",
       "• Its folder, with its job, instructions, memory, skills and files",
     ].join(""),

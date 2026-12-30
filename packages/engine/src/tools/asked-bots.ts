@@ -168,13 +168,15 @@ export const deleteBot = defineTool({
     const payload = { botId, taskId, turnId, targetId: target.id };
     heldTo(context, "bot.delete", payload);
     const words = deleteCard(context, target);
-    await ask(context, settingKey(BOT_DELETED, target.id), words);
+    const seen = await ask(context, settingKey(BOT_DELETED, target.id), words);
     // Allow does what the card showed: another name, team or count of apps since isn't covered, nor
     // is a new bot that has the name and id of one deleted for good.
     const now = context.record.view((state) => state.bot(target.id));
     if (now?.createdAt !== target.createdAt || !isDeepStrictEqual(deleteCard(context, now), words))
       refuse(CHANGED);
-    const { receipt } = context.commit("bot.delete", payload);
+    // Nor what was said to the bot since: the delete is refused in its own write.
+    const { receipt } = context.commit("bot.delete", { ...payload, seen });
+    if (receipt.refusedKind === "new-messages") return refuse(CHANGED);
     if (receipt.status === "refused") return refuse(receipt.error ?? NOT_DELETED);
     const settled = await context.nextEvent(
       (event) => event.kind === "bot.settled" && event.payload.requestId === receipt.commandId,

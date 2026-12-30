@@ -120,6 +120,7 @@ export const SKILLS_WORDS = {
   changesGo: (names: string, count: number) =>
     `${names}'s own changes go to ${their(count)} archive${count === 1 ? "" : "s"}.`,
   deletedNow: (name: string) => `Deleted ${name}.`,
+  keptOther: (name: string) => `Removed this copy of ${name}. The other copy is still in place.`,
   deleted: "Deleted",
   keptFor: "Kept for up to 30 days.",
   wasOn: (names: string) => (names === "" ? "Not on a bot here." : `Was on ${names}`),

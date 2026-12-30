@@ -154,6 +154,14 @@ describe("a run the engine stopped when it restarted", () => {
     expect(lines[0]!.findAllByType("button").map(words)).toEqual(["Try again"]);
   });
 
+  it("#7860: an older engine needs an update to retry a message stopped by a restart", async () => {
+    const { renderer, invoked } = await mount(stopped(true), null, false);
+    expect(renderer.root.findAllByType("p").map(words)).toContain(
+      "Update the engine to try this again.",
+    );
+    expect(invoked).toEqual([]);
+  });
+
   it("#7395: a stopped run has no Try again on an engine that can't check where it runs", async () => {
     const { renderer } = await mount(stopped(true), null, false);
     expect(renderer.root.findAllByType("button").map(words)).not.toContain("Try again");
