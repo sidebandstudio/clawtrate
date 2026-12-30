@@ -680,6 +680,7 @@ export function foldShell(
     sameLimit &&
     state.freeModelChoice === freeModelChoice &&
     sameAgents &&
+    shell.lastEndedImportId === state.lastEndedImportId &&
     sameImport &&
     sameLan &&
     sameTunnel &&
@@ -695,7 +696,13 @@ export function foldShell(
     return state;
   // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
-  const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
+  const {
+    engineImport: _ended,
+    lastEndedImportId: _last,
+    engineWork: _work,
+    joining: _joins,
+    ...others
+  } = base;
   const {
     botTeams: _teams,
     botsElsewhere: _elsewhere,
@@ -742,6 +749,7 @@ export function foldShell(
     ...(freeModelChoice !== undefined && { freeModelChoice }),
     ...((state.t3Code === true) === t3Code ? {} : { t3Code }),
     ...(sameAgents ? {} : { engineAgents: agents }),
+    ...(shell.lastEndedImportId && { lastEndedImportId: shell.lastEndedImportId }),
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),
     ...(work && { engineWork: sameWork ? state.engineWork! : work }),
     ...(people !== undefined && { people }),

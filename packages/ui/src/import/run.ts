@@ -835,7 +835,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   /** Reads again of the run under way that the shell didn't show, and reads that failed in a row. */
   const rechecks = useRef(0);
   const failures = useRef(0);
-  const { connection } = bridge.getState();
+  const { connection, lastEndedImportId } = bridge.getState();
+  // A shell can look idle both before and after this import, even after our retries ran out.
+  const endedHere = run?.current != null && run.current === lastEndedImportId;
   const engine = engineOf(connection);
   const connectedAt = connection.connectedAt ?? null;
 
@@ -1148,8 +1150,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   }, [engine, connectedAt, payStops]);
 
   useEffect(() => {
-    if (run?.current != null && running?.id !== run.current && live(bound.current)) void check();
-  }, [running, run, check, live, engine, connectedAt]);
+    if (run?.current != null && (endedHere || running?.id !== run.current) && live(bound.current))
+      void check();
+  }, [running, endedHere, run, check, live, engine, connectedAt]);
 
   // Gone with the shell: nothing the run left waiting acts, an Undo under way included, and no
   // press acts later.

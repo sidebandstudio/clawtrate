@@ -3,6 +3,8 @@ export type Skipped = {
   what: string;
   where: string;
   why: string;
+  /** The reader stopped here and counted the remaining messages for the next import. */
+  interrupted?: true;
   /** Set on what the summary counts: under which reason, how many, and for which bot. */
   left?: LeftReason | GoneReason;
   count?: number;
@@ -18,6 +20,8 @@ export type LeftReason =
    * way in a way reading again would not mend: such a chat comes with what was read.
    */
   | "unreadableChats"
+  /** Entries within a readable chat that could not be decoded. */
+  | "unreadableEvents"
   /** Chat stores, a bot's database or chat list, that could not be opened. */
   | "unreadableStores"
   /**

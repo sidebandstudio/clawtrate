@@ -3002,6 +3002,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       updatedAt: NUMBER,
     }),
   ),
+  lastEndedImportId: ID,
   engineImport: object<EngineImport>()({
     id: ID,
     product: ENUM,

@@ -4767,6 +4767,8 @@ export interface Shell {
   removedAppsWithoutBot?: true;
   /** The running import's counts, while one runs. */
   import?: ShellImport;
+  /** Wakes a window that missed progress. Only import.result says what arrived. */
+  lastEndedImportId?: string;
   /** Every subscription, the defaults first, with the limits each last reported. */
   subscriptions: ShellSubscription[];
   /** Account metadata and bot grants, for the owner alone. */

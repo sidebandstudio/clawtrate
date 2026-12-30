@@ -6,10 +6,11 @@
 // legacy-store-inspection.ts and transcript-file-names.ts (MIT, commit 82cdef4); unlike
 // OpenClaw, only plain files directly in the bot's own folder are read, by a name OpenClaw allows.
 import { hash } from "node:crypto";
-import { closeSync, createReadStream } from "node:fs";
+import { closeSync, createReadStream, fstatSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import {
   Newest,
+  activePath,
   messages,
   newBudget,
   parseEvent,
@@ -17,7 +18,7 @@ import {
   shownPath,
   type DatabaseIds,
 } from "./chats.ts";
-import { WHY, entries, findInside, isDir } from "./files.ts";
+import { WHY, entries, entryId, findInside, isDir } from "./files.ts";
 import { record, text, time, toMessage, type SaidMessage } from "./message.ts";
 import { isSafeSessionId, storeKey } from "./session-key.ts";
 import { Forward, Refused, failedRead, lines, openInside, readStart, whyOf } from "./streams.ts";
@@ -210,13 +211,56 @@ type Reading = {
   skipped: Skipped[];
 };
 
+type ReadEnd = { id: string; bytes: number };
+
+/** New replies can replace one another or point back to a branch in the original file. */
+async function addedSince(reading: Reading, end: ReadEnd, steps: { record: TreeRecord }[]) {
+  const { root, rel, where, skipped } = reading;
+  const found = findInside(root, rel);
+  if (!("stat" in found) || found.stat.size <= end.bytes) return;
+  const opened = openInside(root, rel);
+  if ("why" in opened) throw new Refused(opened.why);
+  let stream: ReturnType<typeof createReadStream> | undefined;
+  try {
+    if (opened.size <= end.bytes || entryId(fstatSync(opened.fd, { bigint: true })) !== end.id)
+      return;
+    stream = createReadStream("", { fd: opened.fd, start: end.bytes, end: opened.size - 1 });
+    const current = new Newest<{ record: TreeRecord; added?: boolean }>(newBudget());
+    for (const step of steps) current.push(step);
+    for await (const [, json] of lines(stream)) {
+      const decoded = parseEvent(json);
+      const event = "event" in decoded ? decoded.event : undefined;
+      current.push({
+        record: event ? treeRecordOf(event) : {},
+        added: !!event && toMessage(event, reading.owner, reading.at) !== undefined,
+      });
+    }
+    const latest = current.close();
+    const path = activePath(latest.map((step) => step.record));
+    const count = path.filter((index) => latest[index]?.added).length;
+    if (count > 0)
+      skipped.push({
+        what: messages(count),
+        where,
+        why: WHY.writtenWhileRead,
+        left: "messagesNotReadYet",
+        count,
+      });
+  } finally {
+    if (stream) stream.destroy();
+    else closeSync(opened.fd);
+  }
+}
+
 /** The transcript's nonblank lines with their original line numbers. */
-async function* events(root: string, rel: string): AsyncGenerator<[number, string]> {
+async function* events(root: string, rel: string, end?: ReadEnd): AsyncGenerator<[number, string]> {
   const opened = openInside(root, rel);
   if ("why" in opened) throw new Refused(opened.why);
   const source = createReadStream("", { fd: opened.fd, start: 0 });
   try {
+    if (end) end.id = entryId(fstatSync(opened.fd, { bigint: true }));
     yield* lines(source);
+    if (end) end.bytes = source.bytesRead;
   } finally {
     source.destroy();
   }
@@ -231,16 +275,21 @@ async function* events(root: string, rel: string): AsyncGenerator<[number, strin
 async function* readFileMessages(reading: Reading): AsyncGenerator<SaidMessage> {
   const { root, rel, where, skipped } = reading;
   const fail = (error: unknown) => failedRead(skipped, where, whyOf(error));
+  const end = { id: "", bytes: 0 };
   const budget = newBudget();
-  const kept = new Newest<{ line: number; record: TreeRecord; digest: string | undefined }>(budget);
+  const kept = new Newest<{
+    line: number;
+    record: TreeRecord;
+    digest: string | undefined;
+    unreadable?: string;
+  }>(budget);
   try {
-    for await (const [line, json] of events(root, rel)) {
+    for await (const [line, json] of events(root, rel, end)) {
       const decoded = parseEvent(json);
-      if ("why" in decoded)
-        skipped.push({ what: "message", where: `${where} #${line}`, why: decoded.why });
       const event = "event" in decoded ? decoded.event : undefined;
       kept.push({
         line,
+        ...("why" in decoded && { unreadable: decoded.why }),
         record: event ? treeRecordOf(event) : {},
         digest: event?.type === "message" ? hash("sha256", json) : undefined,
       });
@@ -250,6 +299,15 @@ async function* readFileMessages(reading: Reading): AsyncGenerator<SaidMessage> 
     return;
   }
   const steps = kept.close();
+  // Older entries outside the budget are already counted under eventsOverLimit.
+  for (const { line, unreadable } of steps)
+    if (unreadable !== undefined)
+      skipped.push({
+        what: "message",
+        where: `${where} #${line}`,
+        why: unreadable,
+        left: "unreadableEvents",
+      });
   const isMessage = steps.map((step) => step.digest !== undefined);
   const selected = shownPath(
     steps.map((step) => step.record),
@@ -259,7 +317,7 @@ async function* readFileMessages(reading: Reading): AsyncGenerator<SaidMessage> 
   ).filter((index) => isMessage[index]);
   const reader = new Forward(() => events(root, rel));
   try {
-    pages: for (let start = 0; start < selected.length; start += PAGE) {
+    for (let start = 0; start < selected.length; start += PAGE) {
       const page = selected.slice(start, start + PAGE).map((index) => steps[index]!);
       const found = await reader.take(page.map((step) => step.line));
       for (const [offset, { line, digest }] of page.entries()) {
@@ -272,10 +330,12 @@ async function* readFileMessages(reading: Reading): AsyncGenerator<SaidMessage> 
             what: messages(count),
             where,
             why: WHY.changed,
+            interrupted: true,
             left: "messagesNotReadYet",
             count,
           });
-          break pages;
+          // The old byte offset may now be inside the rewritten chat, not the start of an append.
+          return;
         }
         const decoded = parseEvent(json);
         const message =
@@ -288,10 +348,11 @@ async function* readFileMessages(reading: Reading): AsyncGenerator<SaidMessage> 
         if (message) yield message;
       }
     }
+    await addedSince(reading, end, steps);
   } catch (error) {
     fail(error);
   } finally {
     await reader.close();
+    reportOver(budget, skipped, where);
   }
-  reportOver(budget, skipped, where);
 }

@@ -468,6 +468,18 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     connectedAt: state.connection.connectedAt,
   });
 
+  it("#2594: a window connected after the import can read its result without ever seeing progress", async () => {
+    const { me, importId } = await broughtOver();
+    const other = await peer(me.sockets[0]!.requested);
+    await until(other.client, (state) => state.bots.length === 2);
+    expect(other.client.state.engineImport).toBeUndefined();
+    expect(other.client.state.lastEndedImportId).toBe(importId);
+    expect(await other.apply({ type: "importResult", importId })).toMatchObject({
+      id: importId,
+      status: "done",
+    });
+  });
+
   it("refuses a start asked on another connection, and starts nothing", async () => {
     const made = makeHome();
     const { address } = await engine([], {

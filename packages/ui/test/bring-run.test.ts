@@ -679,6 +679,42 @@ describe("a bringing over bound to its engine and its run", () => {
     }
   });
 
+  it("#2594: after progress never arrived, the matching end wakes one exact read even after retries ran out", async () => {
+    vi.useFakeTimers();
+    try {
+      let lastEndedImportId: string | undefined;
+      const reads: string[] = [];
+      const bridge = {
+        getState: () => ({ ...connectedTo(1), lastEndedImportId }),
+        invoke(step: Step) {
+          if (step.type === "importStart") return Promise.resolve({ importId: "import-1" });
+          if (step.type !== "importResult") throw new Error(step.type);
+          reads.push(step.importId!);
+          return Promise.resolve(result(step.importId!, lastEndedImportId ? "stopped" : "running"));
+        },
+      } as unknown as ClawtrateBridge;
+      let hold!: ReturnType<typeof useBringOver>;
+      harness.run(() => {
+        hold = useBringOver(bridge, undefined);
+      });
+      hold.start("home", "openclaw", [BOT]);
+      await vi.advanceTimersByTimeAsync((RECHECK_LIMIT + 1) * RECHECK_MS);
+      const before = reads.length;
+      lastEndedImportId = "another-import";
+      harness.redraw();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads).toHaveLength(before);
+      lastEndedImportId = "import-1";
+      harness.redraw();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads.slice(before)).toEqual(["import-1"]);
+      expect(hold.run?.result).toMatchObject({ id: "import-1", status: "stopped" });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reads a run the shell doesn't show again only so many times", async () => {
     vi.useFakeTimers();
     try {
