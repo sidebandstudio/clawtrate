@@ -3241,7 +3241,9 @@ export function Conversation({
     else if (runs.some(({ id }) => known.get(id) !== before.get(id))) {
       // Loading earlier messages puts history before the first run already in view.
       // With no run in view and nothing earlier left to load, all are new.
-      const first = before.size || read.earlier ? runs.findIndex(({ id }) => before.has(id)) : 0;
+      // When none of them is known, more ended than one page holds: only the newest is said.
+      const seen = runs.findIndex(({ id }) => before.has(id));
+      const first = seen >= 0 ? seen : before.size ? runs.length - 1 : read.earlier ? -1 : 0;
       if (first >= 0)
         for (const run of runs.slice(first))
           if (known.get(run.id) && before.get(run.id) !== run.state) here.alerts.add(run.id);

@@ -348,6 +348,11 @@ describe("the conversation's polite live region", () => {
     expect(region()).toBe("Otto: Seventh.");
     await read(first, second, third, later, ...quiet, seventh, run("eight", { reply: "" }));
     expect(region()).toBe("Otto finished");
+    // More ended while away than one page holds.
+    await show(view([otto], otto, "loading", false));
+    await read(run("nine", { reply: "Ninth." }), run("ten", { reply: "Tenth." }));
+    expect(region()).toBe("Otto: Tenth.");
+    await read(first, second, third, later);
     // One that left the list is no news when it is back.
     await press("Copied");
     await read(first, second, third);
