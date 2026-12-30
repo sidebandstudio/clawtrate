@@ -28,6 +28,9 @@ import {
   type FlatList,
   type FlatListProps,
 } from "react-native";
+import { macSession } from "../../../../packages/ui/src/settings/mac-session.ts";
+import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { macRun, MacSessionRow } from "../components/MacSessionRow.tsx";
 import { useHomeRefresh } from "../components/HomeRefresh.tsx";
 import { ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
 import type { FirstBotFlow } from "../presentation/first-bot.ts";
@@ -79,7 +82,7 @@ import {
 } from "../components/Top.tsx";
 import { Button, Dot, dotColor, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
-import { GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
+import { GATEWAY_APPEARANCE, gatewayState, phoneMachine } from "../presentation/gateway-state.ts";
 import { StateMark } from "../components/StateMark.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
 import { BotTaskHost, HostedList, type TaskActions } from "./ConversationList.tsx";
@@ -818,6 +821,12 @@ function useSettledNeeds(state: ClawtrateState) {
 }
 
 type Entry =
+  | {
+      kind: "mac";
+      id: string;
+      runId: string | null;
+      session: NonNullable<ReturnType<typeof macSession>>;
+    }
   | { kind: "team"; id: string; row: ReturnType<typeof homeTeams>[number] }
   | { kind: "work"; id: string; group: string; row: WorkRow; divided: boolean }
   | {
@@ -1141,6 +1150,24 @@ function HomeInner({
   const pinnedApps = apps ? keptApps(state).filter((app) => app.pinnedAt !== null) : [];
   const entries: Entry[] = [];
   const all = work?.allTasks;
+  const session = !all && macSession(state);
+  if (session) {
+    const { connection } = state;
+    const runId = macRun(state, session.task.key, session.bot.name);
+    entries.push({
+      kind: "mac",
+      runId,
+      id: JSON.stringify([
+        runtime.generation,
+        shownStamp(connection),
+        connection.hello,
+        session.bot.id,
+        session.task.key,
+        runId,
+      ]),
+      session,
+    });
+  }
   const preset =
     work && canOperate(state.connection)
       ? newTaskBots(
@@ -1618,6 +1645,17 @@ function HomeInner({
         renderRow={({ item, index }, taskActions) => {
           const animate = active && visible.has(item.id);
           switch (item.kind) {
+            case "mac":
+              return (
+                <MacSessionRow
+                  {...item.session}
+                  runId={item.runId}
+                  connection={state.connection}
+                  mac={machine ?? phoneMachine(state.connection, runtime.engineSession)}
+                  onOpen={onOpenChat}
+                  onLost={actions.tell}
+                />
+              );
             case "heading":
               return (
                 <View

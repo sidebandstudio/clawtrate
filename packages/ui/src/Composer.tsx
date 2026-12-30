@@ -112,6 +112,7 @@ import { sameShown, shownStamp } from "./stamp.ts";
 import {
   draftAnew,
   draftArrived,
+  drawnNoMore,
   isSecretDraft,
   keepHere,
   keptAfterAll,
@@ -123,6 +124,8 @@ import {
   finishMove,
   moveKept,
   needsRecipient,
+  keptNeedsRecipient,
+  typedHere,
   readDraft,
   readDraftApp,
   returnDraftApp,
@@ -500,6 +503,10 @@ export function followDraft(
   // Left at the stand-in when storage had no room: tried again.
   if (arrivedAt.get(now) === was) arrivedAt.delete(now);
   listedAs.set(was, now);
+  // Nothing typed here: what goes is what storage holds now, also where another window changed it.
+  const drawn = readDraft(was);
+  const chosen = readDraftHandTo(was) !== null || readDraftApp(was) !== null;
+  if (drawn ? keptDraft(was) !== drawn : !chosen) drawnNoMore(was);
   const [box, there] = [draftAt(was, from), draftAt(now, to)];
   /** What is kept there goes in too, unless storage didn't take this window's own. */
   const takesAll = secretAnswerTo(now) !== null || !unkeptDrafts().has(now);
@@ -527,7 +534,7 @@ export function followDraft(
     moveQuotes(gatewayId, from, to);
     // With nothing at either, the box stays too: a file picker may be open over it (#6789).
     const empty = !holds(box) && !holds(there) && there.names.length === 0;
-    return empty || (box.text !== "" && box.text === there.text);
+    return drawn === "" ? empty : drawn === there.text;
   }
   const answers = secretAnswerTo(was);
   const mixed = isMixed(was) ? ({ mixed: true } as const) : {};
@@ -557,7 +564,7 @@ export function followDraft(
     writeDraftChips(was, box.chips);
     writeDraftTasks(was, box.tasks);
     moveQuotes(gatewayId, from, to, true);
-    return mine.text === box.text;
+    return mine.text === drawn;
   }
   movePrivate(was, now);
   arrivedAt.set(was, now);
@@ -606,7 +613,7 @@ export function followDraft(
   keepFiles(scope, to, [...there.files, ...files]);
   moveWhy(was, now);
   moveQuotes(gatewayId, from, to);
-  return text === box.text;
+  return text === drawn;
 }
 
 /** What Edit gives back of a waiting message. */
@@ -682,6 +689,7 @@ export function keepTakenBack(
   const taken = recalled(back.text);
   bringBack(place, taken.quotes, message.quotes);
   draftAnew(home);
+  if (!typedHere(home) && !readDraft(home)) takeOver(home);
   const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
   returnDraftApp(home, back.app);
   const kept = givenBack({ text: taken.words, handTo: null }, typed);
@@ -1898,7 +1906,8 @@ export function Composer({
       const otherAnswer =
         kept.answers !== null &&
         (!here.current || !keepsOwn(home) || kept.answers !== draftAnswers(home));
-      if (kept.words.trim() && (otherAnswer || keptHandTo(home)?.botId !== to?.botId)) return true;
+      const otherBot = keptNeedsRecipient(home) || keptHandTo(home)?.botId !== to?.botId;
+      if (kept.words.trim() && (otherAnswer || otherBot)) return true;
       const words = readDraft(home).trim() !== "";
       const goes = readDraftHandTo(home);
       if (goes?.botId === to?.botId) return false;
