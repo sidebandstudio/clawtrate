@@ -377,7 +377,15 @@ export function RunAtLimit({ routine, actions }: { routine: Routine; actions: Ro
 }
 
 /** Under the page's header: how the last Run now went (section 10). */
-export function RunNoteLine({ note, routine }: { note: RunNote | undefined; routine: Routine }) {
+export function RunNoteLine({
+  note,
+  routine,
+  paused = !routine.enabled,
+}: {
+  note: RunNote | undefined;
+  routine: Routine;
+  paused?: boolean;
+}) {
   const machines = useClawtrateSelector((state) => state.workMachines);
   if (!note || (note.status === "failed" && note.week)) return null;
   return (
@@ -387,7 +395,7 @@ export function RunNoteLine({ note, routine }: { note: RunNote | undefined; rout
       data-testid="run-note"
       data-tone={note.status === "failed" ? "danger" : undefined}
     >
-      {runNoteWords(note, !routine.enabled, awayWait(machines, routine))}
+      {runNoteWords(note, paused, awayWait(machines, routine))}
     </p>
   );
 }

@@ -51,6 +51,7 @@ import type {
   Call,
   Brief,
   BotChangesSaid as WireChangesSaid,
+  BotRules,
   Message,
   Task,
   TaskFile,
@@ -921,7 +922,7 @@ function inTime(shown: TranscriptItem[], more: readonly TranscriptItem[]): Trans
 }
 
 /** A bot by its id and name, as the state lists it. */
-type Named = { id: string; name: string };
+type Named = { id: string; name: string; rules?: BotRules };
 
 /**
  * A message another bot sent this task's bot (`message_bot`), as the cards draw a message from
@@ -1714,13 +1715,14 @@ function staticFoldOf(
   const botId = record.task?.botId ?? null;
   const questions: Transcript["questions"] = [];
   const approvals: Transcript["approvals"] = [];
+  const rules = record.requests.length ? bots.find((bot) => bot.id === botId)?.rules : undefined;
   for (let i = 0; i < record.requests.length; i += 1) {
     const req = record.requests[i]!;
     if (answeredByStanding(req)) continue;
     const kind = drawnAs(req);
     if (kind === "question") questions.push(questionCard(req));
     else if (kind === "approval") {
-      const card = approvalCard(req, botId);
+      const card = approvalCard(req, botId, rules);
       // One the engine's restart closed says so, and only that one (`closedByRestart`).
       const reason = req.closedByRestart ? "engine-restarted" : req.unanswered ? "run-ended" : null;
       approvals.push(reason === null ? card : { ...card, reason });

@@ -121,9 +121,9 @@ async function box(
   const value = { engine: true, gatewayId: engine, tasks: [{ key: "t9", title: "Beds" }] };
   let tree!: ReturnType<typeof create>;
   const opened = vi.fn();
-  const drawn = (online: boolean) =>
-    createElement(OpenSettings.Provider, { value: opened }, chat(online));
-  const chat = (online: boolean) =>
+  const drawn = (online: boolean, notices: Notice[] = []) =>
+    createElement(OpenSettings.Provider, { value: opened }, chat(online, notices));
+  const chat = (online: boolean, notices: Notice[]) =>
     createElement(BridgeProvider, {
       bridge,
       children: createElement(ThreadLinksContext, {
@@ -132,7 +132,7 @@ async function box(
           ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}` },
           ...{ gatewayId: engine, taskKey: "t1", transcript, canAnswer: true },
           appId,
-          ...{ connected: online, newTasks: true, notesHost: {}, quoteWrap: {}, notices: [] },
+          ...{ connected: online, newTasks: true, notesHost: {}, quoteWrap: {}, notices },
           ...{ limits: null, focusRef: { current: null }, onAnnounce: none, onReview: none },
           ...{ onNotice: (notice: Omit<Notice, "id">) => said.push(notice) },
           ...{ onDismissNotice: none, onClearNotices: none },
@@ -147,11 +147,12 @@ async function box(
   const change = (value: string) =>
     field().onChange({ target: { value, selectionStart: value.length } });
   /** Enter in the box as it is drawn now, also once it is drawn anew. */
-  const enter = () => {
+  const enter = (newTask = false) => {
     const { onKeyDown } = field();
     const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange: none };
     const at = { preventDefault: none, stopPropagation: none, currentTarget };
-    return () => onKeyDown({ ...at, key: "Enter", nativeEvent: {} });
+    const shortcut = newTask ? { shiftKey: true, metaKey: true, ctrlKey: true } : {};
+    return () => onKeyDown({ ...at, ...shortcut, key: "Enter", nativeEvent: {} });
   };
   return {
     sent,
@@ -174,6 +175,29 @@ async function box(
         ({ type, props }) => type === "button" && props.children === "Edit",
       );
       await act(async () => (button!.props.onClick as () => void)());
+      await looked();
+    },
+    async weekButton() {
+      const notices = said.map((notice, index) => ({ ...notice, id: String(index) }));
+      await act(() => tree.update(drawn(connected, notices)));
+      const buttons = tree.root.findAll(
+        ({ type, props }) => type === "button" && props.children === "Send once anyway",
+      );
+      const [button] = buttons;
+      return {
+        count: buttons.length,
+        disabled: button?.props.disabled,
+        says: (text: string) =>
+          tree.root.findAll(({ props }) => props.children === text).length > 0,
+        async press() {
+          await act(async () => (button!.props.onClick as () => void)());
+          await looked();
+        },
+      };
+    },
+    async remove(name: string) {
+      const button = tree.root.findAllByProps({ "aria-label": `Remove ${name}` })[0]!;
+      await act(async () => (button.props.onClick as () => void)());
       await looked();
     },
     async online(on: boolean) {
@@ -666,6 +690,183 @@ it.each([
   await later.close();
 });
 
+it.each([
+  "closed",
+  "another file",
+  "another page",
+  "still open",
+  "no page",
+  "remove page",
+  "host",
+  "missing",
+  "removed",
+])(
+  "#7323: Send once anyway keeps the refused PDF and page exactly once, or says what is missing (%s)",
+  async (view) => {
+    const engine = engineId();
+    const first = Promise.withResolvers<never>();
+    const info = { id: "local", fileName: "plan.pdf", mimeType: "application/pdf", sizeBytes: 2 };
+    const file = { key: "plan", name: info.fileName, type: info.mimeType, bytes: 2 };
+    const ask = {
+      gatewayId: engine,
+      taskKey: "t1",
+      page: 3,
+      chip: view !== "no page",
+      file,
+      slot: null,
+      attach: vi.fn(async () => info),
+      onSent: vi.fn(),
+    };
+    const other = {
+      ...ask,
+      file: { ...file, key: "other", name: "next.pdf" },
+      attach: vi.fn(async () => ({ ...info, id: "other" })),
+      onSent: vi.fn(),
+    };
+    setReadingAsk(ask);
+    const at = await box(engine, (cmd) =>
+      cmd.type === "sendMessage" && !cmd.pastWeekLimit ? first.promise : {},
+    );
+    try {
+      await at.type("Explain this page");
+      await at.press();
+      const text = ask.chip ? "Page 3\n\nExplain this page" : "Explain this page";
+      expect(sends(at.sent)).toMatchObject([{ text, attachmentIds: ["local"] }]);
+      const saved = { ...info, id: "saved" };
+      await act(async () => {
+        if (view === "closed" || view === "missing" || view === "host") setReadingAsk(null);
+        if (view === "another file" || view === "removed") setReadingAsk(other);
+        if (view === "another page" || view === "no page")
+          setReadingAsk({ ...ask, page: 8, chip: true });
+        const weekLimit = {
+          botId: "ada",
+          botName: "Ada",
+          tokens: 1000,
+          mayChange: true,
+          resetsAt: Date.now() + 86400000,
+        };
+        const files =
+          view === "missing"
+            ? { kept: [], missing: [{ id: info.id, why: "gone" }] }
+            : { kept: view === "host" ? [] : [{ id: info.id, file: saved }], missing: [] };
+        first.reject(Object.assign(new Error("Weekly limit reached."), { weekLimit, files }));
+      });
+      await looked();
+      expect(at.words()).toBe("Explain this page");
+      expect(at.sent.some(({ type }) => type === "releaseAttachments")).toBe(false);
+      if (view === "removed") await at.remove("plan.pdf");
+      if (view === "remove page") await at.remove("Page 3");
+      const once = await at.weekButton();
+      if (view === "missing" || view === "removed") {
+        expect(once.disabled).toBe(true);
+        expect(
+          once.says(
+            view === "missing" ? "Wasn't kept. Add it again." : "plan.pdf is no longer attached.",
+          ),
+        ).toBe(true);
+        expect(sends(at.sent)).toHaveLength(1);
+        return;
+      }
+      expect(once.disabled).toBe(false);
+      await once.press();
+      expect(sends(at.sent)).toMatchObject([
+        { text, attachmentIds: ["local"] },
+        {
+          text: view === "remove page" ? "Explain this page" : text,
+          attachmentIds: [view === "host" ? info.id : saved.id],
+          engineFiles: view === "host" ? [] : [saved],
+          pastWeekLimit: true,
+        },
+      ]);
+      expect(ask.attach).toHaveBeenCalledTimes(1);
+      expect(other.attach).not.toHaveBeenCalled();
+      expect(other.onSent).not.toHaveBeenCalled();
+    } finally {
+      await at.close();
+      setReadingAsk(null);
+    }
+  },
+);
+
+it.each([
+  ["plan.pdf", "next.pdf", 8, "second"],
+  ["plan.pdf", "plan.pdf", 3, "first"],
+] as const)(
+  "#7323: Send once anyway waits for one returned PDF and sends just its page (%s, %s, keep page %i)",
+  async (one, two, page, keep) => {
+    const engine = engineId();
+    const first = Promise.withResolvers<never>();
+    const second = Promise.withResolvers<never>();
+    const read = (id: string, name: string, page: number) => {
+      const type = "application/pdf";
+      setReadingAsk({
+        gatewayId: engine,
+        taskKey: "t1",
+        page,
+        chip: true,
+        slot: null,
+        file: { key: name, name, type, bytes: 2 },
+        attach: async () => ({ id, fileName: name, mimeType: type, sizeBytes: 2 }),
+        onSent: none,
+      });
+    };
+    read("first", one, 3);
+    const at = await box(engine, (cmd) => {
+      if (cmd.type !== "sendMessage" || cmd.pastWeekLimit) return {};
+      return cmd.attachmentIds?.[0] === "first" ? first.promise : second.promise;
+    });
+    try {
+      await at.type("Explain the table");
+      await at.press();
+      await act(() => read("second", two, 8));
+      await at.type("Check the total");
+      await at.press();
+      expect(sends(at.sent)).toMatchObject([
+        { text: "Page 3\n\nExplain the table", attachmentIds: ["first"] },
+        { text: "Page 8\n\nCheck the total", attachmentIds: ["second"] },
+      ]);
+      const weekLimit = {
+        botId: "ada",
+        botName: "Ada",
+        tokens: 1000,
+        mayChange: true,
+        resetsAt: Date.now() + 86400000,
+      };
+      for (const reply of [second, first]) {
+        await act(async () =>
+          reply.reject(Object.assign(new Error("Weekly limit reached."), { weekLimit })),
+        );
+        await looked();
+      }
+      const both = await at.weekButton();
+      expect(both.count).toBe(0);
+      expect(
+        both.says(
+          "More than one message came back with a file. Keep one file and check the words before sending.",
+        ),
+      ).toBe(true);
+      await at.press();
+      expect(sends(at.sent)).toHaveLength(2);
+      await at.remove(keep === "second" ? "plan.pdf, Page 3" : "plan.pdf, 2 of 2 · Page 8");
+      const once = await at.weekButton();
+      expect([once.count, once.disabled]).toEqual([1, false]);
+      const words = at.words();
+      expect(words).toContain("Explain the table");
+      expect(words).toContain("Check the total");
+      await once.press();
+      expect(sends(at.sent)).toHaveLength(3);
+      expect(sends(at.sent)[2]).toMatchObject({
+        text: `Page ${page}\n\n${words}`,
+        attachmentIds: [keep],
+        pastWeekLimit: true,
+      });
+    } finally {
+      await at.close();
+      setReadingAsk(null);
+    }
+  },
+);
+
 it("#5864: a question about an open file is kept before the file is attached, and its file is named as it comes back", async () => {
   const engine = engineId();
   const file = { key: "f", name: "plan.pdf", type: "application/pdf", bytes: 2 };
@@ -690,6 +891,42 @@ it("#5864: a question about an open file is kept before the file is attached, an
   expect(JSON.parse(kept.get(`clawtrate.draft-files.engine:${engine}|t1`)!)).toEqual(["plan.pdf"]);
   await later.close();
 });
+
+it.each([true, false])(
+  "#7324: Start as new task leaves an open PDF and the draft ready to send here (page shown: %s)",
+  async (chip) => {
+    const engine = engineId();
+    const file = { key: "plan", name: "plan.pdf", type: "application/pdf", bytes: 2 };
+    const info = { id: "local", fileName: file.name, mimeType: file.type, sizeBytes: file.bytes };
+    const attach = vi.fn(async () => info);
+    const ask = { gatewayId: engine, taskKey: "t1", page: 3, chip, file, slot: null };
+    setReadingAsk({ ...ask, attach, onSent: none });
+    const at = await box(engine, () => ({}));
+    try {
+      const words = "Explain this page";
+      await at.type(words);
+      await act(() => at.enter(true)());
+      await looked();
+      expect(at.sent).toEqual([]);
+      expect(attach).not.toHaveBeenCalled();
+      expect(at.words()).toBe(words);
+      expect(at.said).toEqual([
+        {
+          title: "Couldn't start a new task.",
+          reason: "A new task can't take files yet. Send them in this task, or remove them first.",
+        },
+      ]);
+      await at.press();
+      expect(sends(at.sent)).toMatchObject([
+        { text: chip ? `Page 3\n\n${words}` : words, attachmentIds: [info.id] },
+      ]);
+      expect(attach).toHaveBeenCalledTimes(1);
+    } finally {
+      await at.close();
+      setReadingAsk(null);
+    }
+  },
+);
 
 it("#5864: one that made a new chat comes back unconfirmed, and nothing is sent by itself", async () => {
   const engine = engineId();

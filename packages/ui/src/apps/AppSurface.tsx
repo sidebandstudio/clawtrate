@@ -37,10 +37,28 @@ interface SurfaceProps {
  * `onHeight` tells: a card in the chat.
  */
 export function AppSurface(props: SurfaceProps) {
-  return <Surface key={`${props.app.id}:${props.trial ?? ""}`} {...props} />;
+  const { connected, engine, pairing } = useClawtrateSelector(
+    ({ connection }) => ({
+      connected: connection.status === "connected" && connection.gatewayId !== null,
+      engine: connection.gatewayId ?? connection.saved?.engineId ?? null,
+      pairing: connection.pairingId ?? "",
+    }),
+    shallowEqual,
+  );
+  // A paired engine can come back before its pairing is known. This Mac's own
+  // engine needs no pairing.
+  const [place, setPlace] = useState({ engine, pairing });
+  const confirmed = connected && (engine !== place.engine || !place.pairing || !!pairing);
+  if (confirmed && (engine !== place.engine || pairing !== place.pairing))
+    setPlace({ engine, pairing });
+  const key = JSON.stringify([place.engine, place.pairing, props.app.id, props.trial]);
+  return <Surface key={key} {...props} {...place} connected={confirmed} />;
 }
 
 function Surface({
+  connected,
+  engine,
+  pairing,
   app,
   keep,
   trial,
@@ -50,16 +68,8 @@ function Surface({
   resting,
   onEdited,
   fallbackFocus,
-}: SurfaceProps) {
+}: SurfaceProps & { connected: boolean; engine: string | null; pairing: string }) {
   const bridge = useBridge();
-  const { connected, engine, pairing } = useClawtrateSelector(
-    ({ connection }) => ({
-      pairing: connection.pairingId,
-      connected: connection.status === "connected",
-      engine: connection.gatewayId ?? connection.saved?.engineId ?? null,
-    }),
-    shallowEqual,
-  );
   const n = trial ?? app.version;
   const keptPages = useKeptPages();
   const place = usePagePlace(keep?.task, keep?.file, app.id);
@@ -67,7 +77,7 @@ function Surface({
   const [kept] = useState(() => keptPages?.waiting(place)?.about as Kept | undefined);
   const [shown, setShown] = useState<{ app: OpenApp; n: number } | null>(() => {
     const at = kept?.n ?? n;
-    const already = trial === undefined && engine ? openAlready(engine, app.id, at) : null;
+    const already = trial === undefined && engine ? openAlready(engine, app.id, at, pairing) : null;
     return already && { app: already, n: at };
   });
   const [edited, setEdited] = useState(kept !== undefined);
@@ -163,7 +173,7 @@ function Surface({
           onUnsaved={onUnsaved}
           {...(trial === undefined &&
             !running.keepsValues && {
-              result: pageResult("app", JSON.stringify([engine, pairing, app.id])),
+              result: pageResult("app", JSON.stringify([engine, pairing || null, app.id])),
             })}
           {...(height !== undefined && { height })}
           {...(onHeight && { onHeight })}

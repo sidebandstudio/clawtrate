@@ -36,6 +36,8 @@ export {
   type ServiceCall,
 } from "./service-call.ts";
 
+// The app offers a saved answer only where the engine can use it.
+export { allowedOf, ruledOut } from "@clawtrate/agents/rules";
 export type {
   AllowedAction,
   AskKind,
@@ -1210,11 +1212,13 @@ export const LINK_UNLINKED = "That thread is no longer linked.";
 /** One file, a person's put or a bot's handed over, is at most this many bytes. */
 export const MAX_SENT_FILE_BYTES = 32 * 1024 * 1024;
 /** The files of one task add up to at most this many bytes. */
-export const MAX_TASK_FILE_BYTES = 256 * 1024 * 1024;
+export const MAX_TASK_FILE_BYTES = 1024 * 1024 * 1024;
 /** One piece of a `file.put.piece` is at most this many bytes (before base64). */
 export const MAX_PUT_PIECE_BYTES = 1024 * 1024;
 /** A message carries at most this many files. */
 export const MAX_MESSAGE_FILES = 10;
+/** The files a bot sends with one message, or hands on with one task, add up to at most this many bytes. */
+export const MAX_MESSAGE_FILE_BYTES = 256 * 1024 * 1024;
 /** A file's name is at most this many bytes in UTF-8. */
 export const MAX_FILE_NAME_BYTES = 255;
 /** Why a file is refused when the files put and not sent across the engine reach their limit. */
@@ -5082,7 +5086,7 @@ export interface BotPurged {
  * or none yet. None yet is never final: the command may still arrive.
  */
 export type BotCreated =
-  | { state: "made"; botId: string }
+  | { state: "made"; botId: string; botSequence?: number }
   | { state: "making" }
   | { state: "refused"; refused: string; copy?: undefined }
   | { state: "refused"; copy: NonNullable<BotPurged["copy"]> }
@@ -5332,6 +5336,8 @@ export type ServerFrame =
        * it a changed list whole.
        */
       botEdits?: true;
+      /** bot.reference.add and bot.references check an import's creation receipt. */
+      importFileTarget?: true;
       /**
        * `bot.update` takes `askFirst`. `tools` are the engine's own a bot can ask about, by name;
        * `on` says for a bot on each agent program whether it can ask about those (`own`), the
@@ -5351,6 +5357,8 @@ export type ServerFrame =
        * wherever the bot is now, so an app that needs that held sends it nothing.
        */
       sendsAsRun?: true;
+      /** Checks the original bot on Duplicate and each Export read. */
+      copySource?: true;
       /** A message sent with retryOn runs only on the named computer and subscription. */
       retryTargets?: true;
       /**

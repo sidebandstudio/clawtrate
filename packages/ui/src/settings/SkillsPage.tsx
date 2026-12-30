@@ -1534,7 +1534,7 @@ export function useSkillsSection({
             {toldAt("text")}
             {errorAt("text")}
           </SettingsGroup>
-          {editable && !edit && (
+          {canManage && !edit && (
             <button
               type="button"
               className="button sk-delete"

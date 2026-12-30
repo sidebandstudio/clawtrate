@@ -1,7 +1,8 @@
 // The files a bot's saved reply links by their path in its own folder, handed to the person as
 // files. A file the bot made always arrives as a file: the engine reads each linked path as
 // `send_file` reads one, within the same limits, and hands it, and the reply's link points at the
-// file in the task. A path it can't hand stays as the bot wrote it.
+// file in the task. A path it can't hand stays as the bot wrote it, and where the chat is full a line
+// after the reply says so.
 import { isAbsolute, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realpathSync } from "node:fs";
@@ -11,6 +12,7 @@ import type { EngineRecord } from "../record.ts";
 import type { CommitResult, Payload } from "../types.ts";
 import { MAX_SENT_FILE_BYTES } from "../wire/frames.ts";
 import type { FileStore } from "./files.ts";
+import { NO_ROOM } from "./no-room.ts";
 import { typeOf } from "./send-file.ts";
 
 /** The most files one reply hands. */
@@ -94,6 +96,8 @@ export function createReplyFiles(options: {
         return found;
       };
       let ready = false;
+      /** The files the chat, being full, didn't take, by their names. */
+      const unhanded: string[] = [];
       const handOne = (path: string): string | null => {
         let bytes: Uint8Array;
         try {
@@ -124,6 +128,7 @@ export function createReplyFiles(options: {
             size: bytes.byteLength,
             hash,
           });
+          if (result?.receipt.error === NO_ROOM) unhanded.push(name);
           const file = result?.events.find((event) => event.kind === "file.sent")?.payload.file;
           return typeof file === "object" &&
             file !== null &&
@@ -136,7 +141,7 @@ export function createReplyFiles(options: {
           sweep();
         }
       };
-      return text.replace(LINK, (whole, destination: string, title: string) => {
+      const linked = text.replace(LINK, (whole, destination: string, title: string) => {
         const href = destination.startsWith("<") ? destination.slice(1, -1) : destination;
         const path = insideBot(href, folder, real);
         const id = path === undefined ? null : fileOf(path);
@@ -144,6 +149,8 @@ export function createReplyFiles(options: {
         const link = [record.engineId, taskId, id].map(encodeURIComponent).join("/");
         return `](clawtrate://file/${link}${title})`;
       });
+      if (unhanded.length > 0) commit("files.unhanded", { taskId, names: unhanded });
+      return linked;
     },
   };
 }
