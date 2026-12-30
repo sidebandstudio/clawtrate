@@ -226,6 +226,8 @@ export class EngineRecord {
   readonly #listeners = new Set<EventListener>();
   readonly #wakers = new Set<() => void>();
   readonly #outbox: StoredEvent[] = [];
+  /** The rows the server last read for its list. A write here without an event drops them. */
+  readonly taskList: ShellTaskList = {};
   #delivering = false;
   #worker: Worker | undefined;
 
@@ -1011,6 +1013,7 @@ export class EngineRecord {
    * their bots go on from.
    */
   keepWriters(): number {
+    delete this.taskList.previous;
     const failed = keepWriters(this.#db);
     markLines(this.#db);
     return failed;
@@ -1018,6 +1021,7 @@ export class EngineRecord {
 
   /** Has the chats of an older home that `import/anew.ts` names begin a new conversation. */
   beginAnew(): void {
+    delete this.taskList.previous;
     beginAnew(this.#db);
   }
 

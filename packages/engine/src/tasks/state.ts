@@ -567,6 +567,7 @@ export interface ShellTaskList {
   previous?: {
     sequence: number;
     version: number;
+    computer: boolean;
     rows: ListedTask[];
   };
 }
@@ -576,8 +577,9 @@ function changedTasks(
   before: ShellTaskList["previous"],
   sequence: number,
   version: number,
+  computer: boolean,
 ) {
-  if (!before || before.version !== version) return undefined;
+  if (!before || before.version !== version || before.computer !== computer) return undefined;
   const count = sequence - before.sequence;
   if (count <= 0 || count > FOLLOW_MAX_EVENTS) return undefined;
   const events = stmt(db, "SELECT kind, task_id FROM events WHERE sequence > ?").all(
@@ -598,7 +600,7 @@ function changedTasks(
 export function shellTasks(db: DatabaseSync, computer = false, list?: ShellTaskList): ShellTask[] {
   const sequence = list ? headSequence(db) : 0;
   const version = list ? Number(stmt(db, "PRAGMA data_version").get()!.data_version) : 0;
-  const changed = changedTasks(db, list?.previous, sequence, version);
+  const changed = changedTasks(db, list?.previous, sequence, version, computer);
   const suggestions = firstSuggestions(db);
   const runs = routineRuns(db);
   // A message can dismiss suggestions in another chat. A routine finishing in a new
@@ -714,7 +716,7 @@ export function shellTasks(db: DatabaseSync, computer = false, list?: ShellTaskL
         b.place - a.place,
     );
   }
-  if (list) list.previous = { sequence, version, rows: next };
+  if (list) list.previous = { sequence, version, computer, rows: next };
   return next.map((row) => row.task);
 }
 

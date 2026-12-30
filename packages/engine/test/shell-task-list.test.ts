@@ -3,7 +3,15 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { ENGINE_PROTOCOL, EngineRecord } from "../src/index.ts";
 import { shellTasks, type ShellTaskList } from "../src/tasks/state.ts";
 import type { From } from "../src/turns/speaker.ts";
-import { addDevice, addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  addDevice,
+  addPerson,
+  createTask,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const follow = { t: "follow", stream: "shell" };
@@ -189,4 +197,23 @@ it("#8300: a rename reads one task row even with 1500 chats", () => {
   } finally {
     all.mockRestore();
   }
+});
+
+it("#8300: chats that begin anew at a start, and a Mac to use, are read again in full", () => {
+  const path = recordPath();
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  const taskId = taskIdOf(createTask(record));
+  sendMessage(record, taskId, "said");
+  db.exec(`UPDATE messages SET source = 'openclaw:1';
+    UPDATE tasks SET source = 'openclaw:1', agent_session_id = 'prior', can_use_mac = 1`);
+  const listed = (computer = false) =>
+    record.shell(0, computer, false, false, undefined, record.taskList).tasks;
+  expect(listed()).toMatchObject([{ agentSessionId: "prior" }]);
+  record.beginAnew();
+  createTask(record, "create-2");
+  expect(listed()[0]).toMatchObject({ id: taskId, agentSessionId: null });
+  createTask(record, "create-3");
+  expect(listed(true)[0]).toMatchObject({ id: taskId, mayUseMac: true });
 });
