@@ -907,6 +907,16 @@ export type BridgeCommand =
   | { type: "listMemory"; botId: string }
   /** On the engine: the bot's memory items in every scope, the person's profile among them. */
   | { type: "listMemoryItems"; botId: string }
+  | {
+      type: "shareMemoryItem";
+      botId: string;
+      id: string;
+      revision: string;
+      entryId: string;
+      teamId: string;
+      stamp: GatewayStamp;
+    }
+  | { type: "unshareMemoryItem"; entryId: string; teamId: string; stamp: GatewayStamp }
   /** On the engine: what the bot gets when its next turn starts in its main task. */
   | { type: "readTurnContext"; botId: string }
   /** On the engine: one memory item changed, or removed for null, saved as the person's. */
@@ -2587,6 +2597,8 @@ export type BridgeResultByType = {
   readTaskFile: FileRead;
   listMemory: MemoryList;
   listMemoryItems: MemoryItems;
+  shareMemoryItem: void;
+  unshareMemoryItem: void;
   readTurnContext: TurnContext;
   changeMemoryItem: void;
   readMemoryItemSource: MemoryItemSource;
@@ -6712,6 +6724,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         text,
         stamp: gatewayStampOf(command.stamp),
       };
+    }
+    case "shareMemoryItem":
+    case "unshareMemoryItem": {
+      const target = {
+        teamId: id(command.teamId, "team"),
+        entryId: id(command.entryId, "memory entry"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+      return command.type === "unshareMemoryItem"
+        ? { type: command.type, ...target }
+        : {
+            type: command.type,
+            ...target,
+            botId: botId(command.botId),
+            id: id(command.id, "memory id"),
+            revision: id(command.revision, "memory revision"),
+          };
     }
     case "removeMemoryItem":
     case "readMemoryItemSource":

@@ -20,6 +20,13 @@ import {
   type BotTeamRoute,
   type ShellBotTeam,
 } from "../wire/frames.ts";
+import {
+  dropDepartedNotes,
+  sharedNotes,
+  NOTE_DECIDERS,
+  NOTE_PROJECTORS,
+  type TeamNote,
+} from "../memory/team-notes.ts";
 import { NOT_IN_TEAM } from "../connections/google-models.ts";
 import { isClosedTo } from "./bot.ts";
 import { sameName, whyNotReady } from "./record.ts";
@@ -61,6 +68,7 @@ export type BotTeamSettings = Omit<KeptBotTeam, "id" | "revision">;
 export interface BotTeamView {
   /** The teams not removed, in the order they were made. */
   botTeams(): KeptBotTeam[];
+  sharedNotes(teamId?: string): TeamNote[];
   /** A removed team that is still kept, with when it was removed. */
   removedBotTeam(id: string): { team: KeptBotTeam; removedAt: number } | undefined;
   /** The team's chats called `title`, settled ones too, in the order they were opened. */
@@ -94,6 +102,7 @@ const teamsOf = (db: DatabaseSync): KeptBotTeam[] =>
 
 export const botTeamView = (db: DatabaseSync): BotTeamView => ({
   botTeams: () => teamsOf(db),
+  sharedNotes: (teamId) => sharedNotes(db, teamId),
   removedBotTeam(id) {
     const row = db
       .prepare("SELECT * FROM bot_teams WHERE id = ? AND removed_at IS NOT NULL")
@@ -218,6 +227,7 @@ export const BOT_TEAM_PROPOSE_OLD =
 export const BOT_TEAM_PROPOSE_SAME = "The bot team is already like that.";
 
 export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
+  ...NOTE_DECIDERS,
   /** The new team's id is the receipt's `made`. */
   "botTeam.create"(state, { payload }, newId) {
     const unfit = proposalUnfit(state, payload);
@@ -332,6 +342,7 @@ function writeMembers(db: DatabaseSync, team: BotTeamSettings & { id: string }):
 const teamIn = (event: StoredEvent) => event.payload.team as BotTeamSettings & { id: string };
 
 export const BOT_TEAM_PROJECTORS: Record<string, Projector> = {
+  ...NOTE_PROJECTORS,
   "botTeam.created"(db, event) {
     const team = teamIn(event);
     db.prepare(
@@ -346,6 +357,7 @@ export const BOT_TEAM_PROJECTORS: Record<string, Projector> = {
          revision = revision + 1 WHERE id = ?`,
     ).run(team.name, team.goal, team.leadBotId, team.route, team.example, team.id);
     writeMembers(db, team);
+    dropDepartedNotes(db);
   },
   /** Those removed longer ago than Undo reaches go for good with it. */
   "botTeam.removed"(db, event) {
@@ -356,6 +368,7 @@ export const BOT_TEAM_PROJECTORS: Record<string, Projector> = {
       ).run(past);
     }
     db.prepare("DELETE FROM bot_teams WHERE removed_at <= ?").run(past);
+    dropDepartedNotes(db);
     db.prepare("UPDATE bot_teams SET removed_at = ? WHERE id = ?").run(
       event.occurredAt,
       String(event.payload.teamId),
@@ -376,6 +389,7 @@ export function leaveBotTeams(db: DatabaseSync, botId: string): void {
      WHERE id IN (SELECT team_id FROM bot_team_members WHERE bot_id = ?)`,
   ).run(botId, botId);
   db.prepare("DELETE FROM bot_team_members WHERE bot_id = ?").run(botId);
+  dropDepartedNotes(db);
 }
 
 type Standing = { status: string; worksOn: string | null; closedTo: BotClosedTo | null };

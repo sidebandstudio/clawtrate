@@ -1973,6 +1973,7 @@ export function turnParts(
   id: string,
   options: {
     agentsMd?: boolean;
+    teamNotes?: readonly string[];
     taskId?: string;
     profile?: string;
     /**
@@ -2110,6 +2111,8 @@ export function turnParts(
         { kind: "frame", text: "End of your memory." },
       );
     }
+    // Team notes have their own limit and never displace this bot's memory.
+    for (const text of options.teamNotes ?? []) parts.push({ kind: "team-notes", text });
     // The files the person gave it, as they are now (#3857): one taken out or changed is no
     // longer named, and nothing else in its references/ is named at all.
     const given =

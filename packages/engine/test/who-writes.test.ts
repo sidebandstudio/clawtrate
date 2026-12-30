@@ -449,6 +449,7 @@ const WRITES_NOT = [
   ...["checkin.keep", "checkin.claim", "checkin.confirmTeam"],
   ...["checkin.enable", "checkin.disable", "checkin.skip", "checkin.remove", "checkin.restore"],
   // A chat's notes go by whose the chat is, where they are changed.
+  ...["bot.memory.share", "bot.memory.unshare"],
   ...["bot.memory.item", "bot.memory.edit", "bot.memory.restore", "bot.memory.revert"],
   ...["bot.memory.add", "bot.memory.write", "bot.memory.remove", "bot.memory.put-back"],
   // Bots, and what they have.

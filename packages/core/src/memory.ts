@@ -38,6 +38,7 @@ export type MemorySource =
 
 /** One memory item as the engine lists it, with who saved it and when it last changed. */
 export type MemoryEntry = {
+  sharedWith?: string[];
   id: string;
   /**
    * This item in this version of its file, which reading its source and editing it name (#6382). An
@@ -135,7 +136,12 @@ export function fileReadState(
 /** On the engine: a memory file it couldn't read, and why, as a sentence. */
 export type MemoryUnread = { scope: MemoryScope; taskId?: string; file: string; reason: string };
 /** On the engine: the items of the files it read, and those it couldn't. */
-export type MemoryItems = { items: MemoryEntry[]; unread: MemoryUnread[] };
+export type MemoryItems = {
+  items: MemoryEntry[];
+  unread: MemoryUnread[];
+  shareTeams?: string[];
+  missingShares?: { teamId: string; entryId: string }[];
+};
 /** On the engine: one item as its file holds it, without its list mark, and the revision it is of. */
 export type MemoryItemSource = { text: string; revision: string };
 /**
@@ -215,7 +221,7 @@ export function replacedItem(
  * the size limit left out, `cut` a memory file it left the rest of out.
  */
 export type ContextPart = {
-  kind: "instructions" | "job" | "frame" | "memory" | "left-out" | "situation";
+  kind: "instructions" | "job" | "frame" | "memory" | "team-notes" | "left-out" | "situation";
   text: string;
   scope?: MemoryScope;
   file?: string;

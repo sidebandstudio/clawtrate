@@ -1855,7 +1855,7 @@ The desktop app lists the files under the message, on the sender's Messaged card
 
 A bot team is several of a person's bots that work together, one that leads, and what each does there ([`bots/teams.ts`](../packages/engine/src/bots/teams.ts), migration `BOT_TEAMS_MIGRATION` in `schema.ts`). It works in its [chat](#a-bot-teams-chat), through its lead. Settings › Bot teams on the Mac shows them, to a client whose `welcome` has `botTeams`. It is not a [team](#teams), which is several people sharing one engine.
 
-**Joining gives a bot nothing.** Each bot keeps its own rules, access, memory, folder, accounts and subscription. A role is words, never a permission. No event of a team touches any row but the team's own, except that a new name goes to its chats too.
+Each bot keeps its own rules, access, memory, folder, accounts and subscription. A role gives no permission. A person can share individual notes with a bot team. A run in that team receives those notes from other current members. Sharing changes nothing about which files the bots can open.
 
 A team has a name no other bot team has in any case, and two to six bots, its lead among them: one run can start five tasks. It may have a goal, and an example task a person wrote. A role may be empty. `route` is how it talks: `lead`, through its lead, or `open`, where a bot asked from the team's chat is [given what was said there](#an-open-chat). A `welcome` whose `botTeams` has `open: true` says the engine takes `open`. The limits are `BOT_TEAM_*` in `wire/frames.ts`.
 
@@ -1880,6 +1880,15 @@ What becomes of a team when one of its bots changes:
 | Copied                                                 | Doesn't have the copy.                                                                                                                       |
 
 A bot is checked only as it joins or when the lead changes, so one that was removed or closed since never stops another change.
+
+#### Notes shared with a bot team
+
+A person with `manage` can share one note from a member's `MEMORY.md` or `USER.md` with `bot.memory.share` (a call with `botId`, `id`, `revision`, `entryId` and `teamId`). The engine checks the listed item as it would for Edit. A team holds up to five shares of up to 2,000 characters each. A bot that may have read a Google account cannot share a note. The engine checks again before each run. No bot tool changes sharing.
+
+- `bot.memory` lists a note's teams in `sharedWith` and the teams available to share with in `shareTeams` for someone who can share. An app hides the action without that list. A manager can stop a share even after the note disappears, using the team and entry IDs in `missingShares`.
+- The engine keeps the bot ID under `team-note:<teamId>:<entryId>` in `meta`. It reads the current note by that lasting ID. An edit follows it. A forgotten note stays out until Undo brings it back. If the engine cannot identify exactly one note, it gives nothing for that share.
+- In a team chat and the tasks it starts, other current members get the note's plain text after their own memory, outside its size limit. The same applies on another computer. Each note has its own part in `task.context`. Codex hears changes with the next turn's memory update.
+- `bot.memory.unshare` (a call with `manage`, `teamId` and `entryId`) needs no file. The next run starts without the note. Earlier conversations and anything a bot saved stay as they were. A member leaving takes its shares away. A removed team gives nothing while it can be restored. Deleting its rows clears its shares.
 
 #### A bot proposes a bot team with `propose_bot_team`
 

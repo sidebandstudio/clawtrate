@@ -22,6 +22,7 @@ const MEMORY: Readonly<Record<string, string>> = {
   "USER.md": "USER.md",
   "MEMORY.md": "MEMORY.md",
   task: "this task's notes",
+  "team-notes": "notes shared with the team",
 };
 
 /** The parts of the bot's own text hashed apart, in the order their hashes are kept. */

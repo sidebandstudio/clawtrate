@@ -3068,6 +3068,8 @@ export interface MemoryCut {
 
 /** One memory item, as `bot.memory` lists it. */
 export interface MemoryEntry {
+  /** The bot teams this note is shared with. */
+  sharedWith?: string[];
   /** The same while it stays the same item with the same text: what `bot.memory.item` names. */
   id: string;
   /** This item in this version of its file: what `bot.memory.source` and `.edit` name with `id`. */
@@ -3116,7 +3118,7 @@ export type RememberedEntry =
  * is, with the engine's rules.
  */
 export interface ContextPart {
-  kind: "instructions" | "job" | "frame" | "memory" | "left-out" | "situation";
+  kind: "instructions" | "job" | "frame" | "memory" | "team-notes" | "left-out" | "situation";
   text: string;
   scope?: MemoryScope;
   /** A memory part's file: `USER.md` of the profile, or a path in the bot's folder. */

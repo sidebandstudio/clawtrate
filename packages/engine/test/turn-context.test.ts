@@ -831,3 +831,206 @@ describe("previewing a task's next turn", () => {
     expect(await read(peer, { botId: 7 })).toEqual({ refused: "Bad read." });
   });
 });
+
+describe("one note shared with a bot team", () => {
+  async function team(kind = "codex") {
+    const home = join(tempDir("team-notes-"), "home");
+    const start = () =>
+      engineOn(
+        home,
+        true,
+        Array.from({ length: 6 }, () => say("Noted.")),
+      );
+    let on = await start();
+    const lead = await botAndTask(on.peer, "June", kind);
+    const { botId, taskId } = await botAndTask(on.peer, "Moss");
+    const folder = join(home, "bots", botId);
+    const file = join(folder, "MEMORY.md");
+    writeFileSync(file, "- Meet at [Gate B](https://example.org/hidden).\n- Other plans.");
+    writeFileSync(join(folder, "USER.md"), "- Other file.");
+    mkdirSync(join(folder, "memory", "tasks"), { recursive: true });
+    writeFileSync(join(folder, taskNotesFile(taskId)), "- Other chat.");
+    const members = [lead.botId, botId].map((id) => ({ botId: id }));
+    const send = (kind: string, payload: Frame) => command(on.peer, kind, payload);
+    const make = async (name: string) => {
+      const made = await send("botTeam.create", { name, leadBotId: lead.botId, members });
+      const teamId = (made.made as string[])[0]!;
+      const chat = await send("botTeam.chat", { teamId });
+      return { teamId, chat: (chat.made as string[])[0]! };
+    };
+    const { teamId, chat } = await make("Trips");
+    const memory = async () => {
+      const peer = on.peer;
+      const id = `list-${++ids}`;
+      peer.send({ t: "read", id, kind: "bot.memory", payload: { botId } });
+      const result = await until(peer, (f) => f.id === id && f.t === "answer");
+      return result.value as { items: Frame[]; missingShares?: Frame[] };
+    };
+    const list = async () => (await memory()).items;
+    const note = async () => (await list()).find((item) => item.file === "MEMORY.md")!;
+    const first = await note();
+    const share = (item: Frame = first) =>
+      on.peer.call("bot.memory.share", {
+        botId,
+        teamId,
+        id: item.id,
+        entryId: item.entryId,
+        revision: item.revision,
+      });
+    const stop = () => on.peer.call("bot.memory.unshare", { teamId, entryId: first.entryId });
+    const preview = async (taskId = chat) =>
+      (await read(on.peer, { botId: lead.botId, taskId })) as TurnContext;
+    return {
+      file,
+      home,
+      chat,
+      lead,
+      botId,
+      teamId,
+      first,
+      share,
+      stop,
+      preview,
+      make,
+      send,
+      list,
+      memory,
+      note,
+      members,
+      peer: () => on.peer,
+      restart: async (whileClosed?: () => void) => {
+        await on.engine.close();
+        whileClosed?.();
+        on = await start();
+      },
+      run: async () => {
+        const seen = await preview();
+        await turn(on.peer, chat, "Next");
+        expect(on.agent.started.at(-1)?.context).toBe(seen.note);
+        const opened = on.agent.opened.at(-1)!;
+        expect(opened.instructions).toBe(textOf(seen));
+        return { opened, note: seen.note };
+      },
+    };
+  }
+
+  it.each(["claude", "codex"])(
+    "#8114: %s receives just the selected note and stops receiving it in the same chat and after restart",
+    async (kind) => {
+      const e = await team(kind);
+      await e.run();
+      expect(await e.share()).toMatchObject({ ok: true });
+      expect((await e.note()).sharedWith).toEqual([e.teamId]);
+      const seen = await e.preview();
+      expect(seen.parts.filter((p) => p.kind === "team-notes")).toHaveLength(1);
+      const shared = await e.run();
+      expect(shared.opened.instructions).toContain("Meet at Gate B.");
+      expect(shared.opened.instructions + shared.note).not.toMatch(
+        /Other (plans|file|chat)|example.org/,
+      );
+      if (kind === "codex") expect(shared.note).toContain("Meet at Gate B.");
+      expect(await e.stop()).toMatchObject({ ok: true });
+      const stopped = await e.run();
+      expect(stopped.opened.instructions + stopped.note).not.toContain("Gate B");
+      if (kind === "codex") expect(stopped.note).toContain("Your memory is now empty.");
+      expect(await e.share()).toMatchObject({ ok: true });
+      await e.run();
+      await e.restart();
+      expect(textOf(await e.preview())).toContain("Gate B");
+      expect(await e.stop()).toMatchObject({ ok: true });
+      const resumed = await e.run();
+      expect(resumed.opened.resumeSessionId).toBe("conversation-1");
+      expect(resumed.opened.instructions + resumed.note).not.toContain("Gate B");
+      await e.restart();
+      expect(textOf(await e.preview())).not.toContain("Gate B");
+    },
+  );
+
+  it("#8114: editing, forgetting and undoing follow the same note, never a replacement", async () => {
+    const e = await team();
+    expect(await e.share()).toMatchObject({ ok: true });
+    const item = async () => {
+      const { id, entryId, revision } = await e.note();
+      return { botId: e.botId, id, entryId, revision };
+    };
+    expect(
+      await e.peer().call("bot.memory.edit", { ...(await item()), text: "Meet at Gate A." }),
+    ).toMatchObject({ ok: true });
+    expect(await e.share()).toMatchObject({ ok: false });
+    expect(textOf(await e.preview())).toContain("Gate A");
+    const cut = await e.peer().call("bot.memory.remove", await item());
+    expect(cut.ok).toBe(true);
+    expect((await e.memory()).missingShares).toEqual([
+      { teamId: e.teamId, entryId: e.first.entryId },
+    ]);
+    expect(textOf(await e.preview())).not.toContain("Gate A");
+    expect(
+      await e.peer().call("bot.memory.put-back", { botId: e.botId, ...(cut.value as Frame) }),
+    ).toMatchObject({ ok: true });
+    expect(textOf(await e.preview())).toContain("Gate A");
+    writeFileSync(e.file, "- A replacement.\n- Other plans.");
+    expect(textOf(await e.preview())).not.toMatch(/replacement|Other plans|Gate A/);
+    rmSync(e.file);
+    expect(await e.stop()).toMatchObject({ ok: true });
+    expect((await e.memory()).missingShares).toBeUndefined();
+  });
+
+  it("#8114: only current team members receive a note and leaving clears what a bot shared", async () => {
+    const e = await team();
+    const other = await e.make("Elsewhere");
+    expect(await e.share()).toMatchObject({ ok: true });
+    expect(textOf(await e.preview(e.lead.taskId))).not.toContain("Gate B");
+    expect(textOf(await e.preview(other.chat))).not.toContain("Gate B");
+    await e.send("botTeam.remove", { teamId: e.teamId });
+    expect(textOf(await e.preview())).not.toContain("Gate B");
+    await e.send("botTeam.restore", { teamId: e.teamId });
+    expect(textOf(await e.preview())).toContain("Gate B");
+    const third = await botAndTask(e.peer(), "Otto");
+    await e.send("botTeam.update", {
+      teamId: e.teamId,
+      revision: 1,
+      members: [e.members[1], { botId: third.botId }],
+      leadBotId: third.botId,
+    });
+    expect(textOf(await e.preview())).not.toContain("Gate B");
+    await e.send("botTeam.update", {
+      teamId: e.teamId,
+      revision: 2,
+      members: [e.members[0], { botId: third.botId }],
+      leadBotId: e.lead.botId,
+    });
+    await e.send("botTeam.update", { teamId: e.teamId, revision: 3, members: e.members });
+    expect(textOf(await e.preview())).not.toContain("Gate B");
+  });
+
+  it("#8114: rejects task notes, ambiguous notes and a sixth share, and withholds a note once its bot has read Google", async () => {
+    const e = await team();
+    mkdirSync(join(e.home, "profile"), { recursive: true });
+    writeFileSync(join(e.home, "profile", "USER.md"), "- About the person.");
+    for (const scope of ["task", "personal"]) {
+      const excluded = (await e.list()).find((i) => i.scope === scope);
+      expect(excluded).toBeDefined();
+      expect(await e.share(excluded!)).toMatchObject({ ok: false });
+    }
+    expect(await e.share({ ...e.first, entryId: "wrong" })).toMatchObject({ ok: false });
+    writeFileSync(e.file, "- " + "x".repeat(2001));
+    expect(await e.share(await e.note())).toMatchObject({ ok: false });
+    writeFileSync(e.file, "- Same\n- Same");
+    expect(await e.share(await e.note())).toMatchObject({ ok: false });
+    writeFileSync(e.file, Array.from({ length: 6 }, (_, i) => "- Offer " + i).join("\n"));
+    const items = (await e.list()).filter((i) => i.file === "MEMORY.md");
+    for (const i of items.slice(0, 5)) expect(await e.share(i)).toMatchObject({ ok: true });
+    expect(await e.share(items[5])).toMatchObject({ ok: false });
+    expect(textOf(await e.preview())).toContain("Offer 4");
+    await e.restart(() => {
+      const db = new DatabaseSync(join(e.home, "record.sqlite"));
+      try {
+        db.prepare("INSERT INTO meta(key,value) VALUES (?, 'mail')").run("google-read:" + e.botId);
+      } finally {
+        db.close();
+      }
+    });
+    expect(textOf(await e.preview())).not.toContain("Offer");
+    expect(await e.share(items[0])).toMatchObject({ ok: false });
+  });
+});

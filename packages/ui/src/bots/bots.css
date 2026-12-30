@@ -3298,6 +3298,18 @@ button.b-open > .icon {
   scroll-margin-block: 12px;
 }
 
+.memory-sharing {
+  display: grid;
+  flex: 1 1 100%;
+  min-width: 0;
+  gap: var(--space-2);
+}
+
+.memory-sharing .input {
+  width: 100%;
+  min-width: 0;
+}
+
 /* As tall as its text, from two lines to ten; a longer one scrolls. */
 .memory-item textarea.input {
   min-width: 0;

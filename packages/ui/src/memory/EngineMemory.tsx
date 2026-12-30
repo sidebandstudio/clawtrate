@@ -23,6 +23,7 @@ import { PlusIcon } from "../icons.tsx";
 import { PageAction } from "../settings/parts.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { BotNotes, NotePage } from "./BotNotes.tsx";
+import { NoteSharing } from "./NoteSharing.tsx";
 import { ContextPreview } from "./ContextPreview.tsx";
 import { noteMemoryChanged, useMemoryChanges } from "./memory-changes.ts";
 import {
@@ -140,6 +141,8 @@ export function useMemoryItems({
   const state = useClawtrateState();
   const notices = useActionRunner(announce);
   const editor = useRef<HTMLTextAreaElement>(null);
+  const [missingShares, setMissingShares] = useState<MemoryItems["missingShares"]>();
+  const [shareTeams, setShareTeams] = useState<string[]>([]);
   const [items, setItems] = useState<MemoryEntry[] | null>(null);
   // The files the engine couldn't read: each says so in its own group, the others stay usable.
   const [unread, setUnread] = useState<MemoryUnread[]>([]);
@@ -162,6 +165,20 @@ export function useMemoryItems({
   const changes = useMemoryChanges();
   const online = connection.status === "connected";
   const canEdit = online && connection.canManage;
+  // Re-read shares after a roster change or a visit to another window.
+  const roster =
+    botId === null
+      ? ""
+      : state.botTeams
+          ?.filter((team) => team.members.some((m) => m.botId === botId))
+          .map((team) => team.id + ":" + team.revision)
+          .join(",");
+  useEffect(() => {
+    if (!visible || !online || !roster) return;
+    const refresh = () => setRevision((v) => v + 1);
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [visible, online, roster]);
   // A missing folder keeps every change shown but unusable, and the page says why.
   const locked = busy || !!missingFolder;
   const names: MemoryNames = {
@@ -255,6 +272,8 @@ export function useMemoryItems({
       (list) => {
         if (!active) return;
         setItems(list.items);
+        setShareTeams(list.shareTeams ?? []);
+        setMissingShares(list.missingShares);
         setUnread(list.unread);
         setLoadError(null);
         onList?.(list);
@@ -280,6 +299,8 @@ export function useMemoryItems({
     changes,
     visible,
     connection.connectedAt,
+    connection.canManage,
+    roster,
     missingFolder,
     onList,
   ]);
@@ -507,6 +528,12 @@ export function useMemoryItems({
       </>
     );
   };
+  const repeated = new Set<string>();
+  const seen = new Set<string>();
+  for (const item of items ?? []) {
+    if (seen.has(item.id)) repeated.add(item.id);
+    seen.add(item.id);
+  }
   const row = (item: MemoryEntry) =>
     draft && "item" in draft && sameItem(draft.item, item) ? (
       <li key={keyOf(item)}>{form(draft, item.revision !== undefined && !canSave(draft))}</li>
@@ -519,6 +546,11 @@ export function useMemoryItems({
             {trip.line}
           </p>
         )}
+        {!canEdit &&
+          item.sharedWith?.map((teamId) => {
+            const team = state.botTeams?.find((t) => t.id === teamId);
+            return team && <small key={teamId}>Shared with {team.name}</small>;
+          })}
         {canEdit && !item.cantChange && item.tooLarge && (
           <small>
             {TOO_LARGE_TO_FORGET} <code>{item.file}</code>
@@ -546,6 +578,26 @@ export function useMemoryItems({
                 Forget
               </button>
             )}
+            {botId !== null &&
+              item.scope === "bot" &&
+              item.entryId &&
+              item.revision &&
+              state.botTeams &&
+              (shareTeams.length > 0 || item.sharedWith?.length) && (
+                <NoteSharing
+                  botId={botId}
+                  id={item.id}
+                  entryId={item.entryId}
+                  revision={item.revision}
+                  bots={state.bots}
+                  teams={state.botTeams}
+                  available={item.text.length <= 2000 && !repeated.has(item.id) ? shareTeams : []}
+                  sharedWith={item.sharedWith ?? []}
+                  connection={connection}
+                  locked={locked || draft !== null}
+                  write={write}
+                />
+              )}
           </div>
         )}
         {unopened && unopenedAt === item && (
@@ -627,6 +679,43 @@ export function useMemoryItems({
         {heading !== null && <h4 className="b-group">{heading}</h4>}
         <p className="b-hint">{line}</p>
         {couldnt(failed)}
+        {key === "bot" &&
+          canEdit &&
+          missingShares?.map(({ teamId, entryId }) => {
+            const team = state.botTeams?.find((t) => t.id === teamId);
+            return (
+              team && (
+                <div className="b-note memory-item" key={teamId + ":" + entryId}>
+                  <p>
+                    A note shared with {team.name} is missing. Sharing resumes if it comes back.
+                  </p>
+                  <div className="b-actions">
+                    <button
+                      type="button"
+                      className="button"
+                      data-size="sm"
+                      disabled={locked || draft !== null}
+                      aria-label={`Stop sharing the missing note with ${team.name}`}
+                      onClick={() =>
+                        void write(
+                          () =>
+                            bridge.invoke({
+                              type: "unshareMemoryItem",
+                              teamId,
+                              entryId,
+                              stamp: gatewayStamp(connection),
+                            }),
+                          `Stopped sharing with ${team.name}.`,
+                        )
+                      }
+                    >
+                      Stop sharing
+                    </button>
+                  </div>
+                </div>
+              )
+            );
+          })}
         {kept(list, (item) => item.scope === key)}
         {list.length > 0 ? (
           <MemoryList rows={list.map(rowOf)} />
@@ -675,7 +764,7 @@ export function useMemoryItems({
   );
   const refusal = actionError ?? (unopenedAt ? null : unopened?.error);
   const foot = refusal && !draft && <p role="alert">{refusal}</p>;
-  return { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit };
+  return { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit, shareTeams };
 }
 
 export function EngineMemory({
@@ -815,7 +904,11 @@ export function EngineMemory({
           {group(
             "bot",
             remembersGroup(name),
-            botGroupLine(name),
+            groups.bot.some((item) => item.sharedWith?.length)
+              ? "Teams get the notes marked as shared."
+              : listed.shareTeams.length > 0
+                ? "You can share individual notes with a bot team."
+                : botGroupLine(name),
             groups.bot,
             { scope: "bot", label: `Add something ${name} remembers` },
             rowOf,
