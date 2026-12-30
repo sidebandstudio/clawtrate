@@ -1029,6 +1029,40 @@ const states = (e: Homes, chat: string) =>
   askedOf(e, chat).asked.map(({ botId, state }) => [botId, state]);
 
 describe("#4322: botTeam.entries", () => {
+  it("#8069: a file alone stays in the helper's task unless a reply comes back to the lead", () => {
+    for (const waits of [true, false]) {
+      const e = homes();
+      const chat = e.chat();
+      const lead = e.says(chat, "Get the tables.");
+      for (const caption of ["", "\n", " \t\r\n\u00a0\ufeff", "Blue labels"]) {
+        const june = e.asks(lead, "june", "Send a table.", waits);
+        e.begin("june", june.taskId);
+        e.commit("file.send", {
+          taskId: june.taskId,
+          name: "labels.csv",
+          type: "text/csv",
+          size: 12,
+          hash: "a".repeat(64),
+          caption,
+        });
+        e.ends(june);
+        if (caption.trim() && waits) e.commit("handoff.replied", { taskId: june.taskId });
+        expect(e.messages(june.taskId).some(({ file }) => file?.name === "labels.csv")).toBe(true);
+        const entries = entriesOf(e, { taskId: chat }).entries;
+        const request = askedOf(e, chat).asked.find((ask) => ask.taskId === june.taskId);
+        if (!caption.trim()) {
+          expect(entries).toEqual([]);
+          expect(request?.state).toBe("no-reply");
+        } else {
+          expect(entries).toMatchObject([
+            { kind: "answer", taskId: june.taskId, text: caption, files: [{ name: "labels.csv" }] },
+          ]);
+          expect(request?.state).toBe("answered");
+        }
+      }
+    }
+  });
+
   it("#4322: what the bots answered in the chat, each whole, by a call that waited, one that didn't and a person's own", () => {
     for (const route of ["open", "lead"] as const) {
       const e = homes({ route });
