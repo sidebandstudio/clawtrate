@@ -286,7 +286,9 @@ export function QuestionCardView({
       wasPending.current &&
       card.status !== "pending" &&
       focusInside.current &&
-      document.activeElement === document.body
+      // The departing answer field may have moved focus to this transcript.
+      (document.activeElement === document.body ||
+        document.activeElement === settled.current?.closest(".transcript"))
     ) {
       settled.current?.focus();
     }

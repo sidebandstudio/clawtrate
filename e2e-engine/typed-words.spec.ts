@@ -180,7 +180,13 @@ test("#7284: an answer on another device leaves my words to copy or discard and 
     }
     await expect(card(page)).toHaveCount(0);
     await answeredAs(page, QUESTION, "Lake loop");
-    await unsent.getByRole("button", { name: "Copy" }).click();
+    const copy = unsent.getByRole("button", { name: "Copy" });
+    await copy.focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(unsent.locator(".unsent-answer")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(copy).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(unsent.locator("[data-copied]")).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(words);
     await expect(unsent.locator(".unsent-answer")).toHaveText(words);
