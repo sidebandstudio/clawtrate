@@ -34,13 +34,14 @@
 // a later draft is never overwritten by an earlier one. It keeps them in the order they changed,
 // words and chips alike, and a launch reads them back in it before `MAX_DRAFTS` applies.
 
-import type {
-  ClawtrateState,
-  ConnectionState,
-  KeyValueStore,
-  MenuRow,
-  QuestionCard,
-  ReplyQuote,
+import {
+  randomId,
+  type ClawtrateState,
+  type ConnectionState,
+  type KeyValueStore,
+  type MenuRow,
+  type QuestionCard,
+  type ReplyQuote,
 } from "@clawtrate/core";
 import { createQuestionDrafts, type CardWords, type QuestionDrafts } from "./question-drafts.ts";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
@@ -240,6 +241,12 @@ function combine(parts: readonly Draft[], field = parts.at(-1)!): Draft {
 
 export type DraftPreview = { text: string; at: number };
 
+type LiveFiles = {
+  boxes: ReadonlyMap<string, unknown>;
+  readonly restored: boolean;
+  move(from: string, to: string, keep: Drafts["setFiles"]): void;
+};
+
 export type Drafts = {
   questions: QuestionDrafts;
   revision(): number;
@@ -343,6 +350,7 @@ export type Drafts = {
    * null until the kept drafts have been read.
    */
   files(): ReadonlyMap<string, readonly KeptFile[]> | null;
+  bindFiles(live: LiveFiles): void;
   /** Keep a draft's files, in the box and in its sends the engine doesn't have yet. */
   setFiles(key: string, files: readonly KeptFile[]): void;
   /** What the message `id`, still held here, was pressed with (`hold`); null when not known. */
@@ -399,6 +407,9 @@ export function gatewayOf(key: string): string {
   return separator === -1 ? "" : key.slice(0, separator);
 }
 const taskOf = (key: string) => key.slice(key.indexOf("|") + 1);
+// Earlier launches may have kept a field without an id.
+const fieldTask = (key: string) =>
+  /^field:(?:[a-f0-9-]+:)?((?:new|app):.*)$/.exec(taskOf(key))?.[1];
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const words = (value: unknown): value is string => typeof value === "string" && value !== "";
@@ -826,8 +837,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       !tasks.has(each) &&
       !separate(each)?.others &&
       !answerOf(answers.get(each))?.aside;
+    // Nor does a field that joins its bot's draft again (`mergeNew`): it would push out that draft.
     const scoped = [...order].filter(
-      (each) => gatewayOf(each) === gateway && empty(each) === empty(key),
+      (each) => gatewayOf(each) === gateway && empty(each) === empty(key) && !fieldTask(each),
     );
     for (const oldest of scoped.slice(0, Math.max(0, scoped.length - MAX_DRAFTS))) {
       order.delete(oldest);
@@ -932,30 +944,59 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     assignChip(key, draft.chip);
   };
 
+  let liveFiles: LiveFiles | undefined;
+  const putFiles = (key: string, list: readonly KeptFile[]) => {
+    if (!list.length) return files.delete(key);
+    files.set(key, list);
+    return true;
+  };
+  const hasNew = (key: string) =>
+    order.has(key) ||
+    local.has(key) ||
+    liveFiles?.boxes.has(key) ||
+    (!liveFiles?.restored && files.has(key));
+  const moveField = (from: string, to: string, merge: boolean) => {
+    if (!hasNew(from)) return false;
+    const words = merge
+      ? [get(to), get(from)]
+          .filter(
+            (text) =>
+              text && !(taskOf(to).startsWith("app:") && text === COMPOSER_WORDS.newAppStart),
+          )
+          .join("\n\n")
+      : get(from);
+    const links = merge
+      ? [...new Set([...getTaskKeys(to), ...getTaskKeys(from)])]
+      : getTaskKeys(from);
+    const at = edited.get(from);
+    const restored = returned.has(from);
+    const missing = lost.delete(from);
+    assign(from, "");
+    assignTasks(from, NO_TASKS);
+    assign(to, words);
+    assignTasks(to, links);
+    if (merge && at !== undefined) edited.set(to, at);
+    if (restored) returned.add(to);
+    if (missing) loseFiles(to);
+    // At launch the copies are still known only by name. Once restored, the box knows
+    // which of them belong to a send already in progress.
+    if (!liveFiles?.restored && files.has(from)) {
+      files.set(to, [...(files.get(to) ?? []), ...files.get(from)!]);
+      files.delete(from);
+    }
+    liveFiles?.move(from, to, putFiles);
+    return true;
+  };
   let activeField: string | null = null;
   // A switch into a bot with a draft keeps the field separately, including across an
   // interruption. Only leaving New task combines the two, never sending or switching away.
   const mergeNew = (field: string) => {
-    const task = taskOf(field);
-    if (field === activeField || !/^field:(new|app):/.test(task) || !order.has(field)) return false;
-    const saved = field.replace("|field:", "|");
-    const words = [get(saved), get(field)]
-      .filter(
-        (text) => text && !(task.startsWith("field:app:") && text === COMPOSER_WORDS.newAppStart),
-      )
-      .join("\n\n");
-    const links = [...new Set([...getTaskKeys(saved), ...getTaskKeys(field)])];
-    const at = edited.get(field);
-    const restored = returned.has(field);
-    const missing = lost.delete(field);
-    put(field, "");
-    putTasks(field, NO_TASKS);
-    put(saved, words);
-    putTasks(saved, links);
-    if (at !== undefined) edited.set(saved, at);
-    if (restored) returned.add(saved);
-    if (missing) loseFiles(saved);
-    return true;
+    const task = fieldTask(field);
+    return (
+      task !== undefined &&
+      field !== activeField &&
+      moveField(field, `${gatewayOf(field)}|${task}`, true)
+    );
   };
   const secretQuestion = (key: string, id: string) => {
     const current = state?.get();
@@ -1065,7 +1106,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         returned.add(key);
       }
       // The app may have ended with the bot strip still open.
-      for (const key of [...order]) if (mergeNew(key)) again = true;
+      for (const key of new Set([...order, ...files.keys(), ...(liveFiles?.boxes.keys() ?? [])]))
+        if (mergeNew(key)) again = true;
       early.clear();
       if (protectAnswers() || again || kept.held.length > 0) void write();
       notify();
@@ -1209,7 +1251,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     list: (engineId) => {
       const rows = new Map<string, DraftPreview>();
       for (const key of order) {
-        if (gatewayOf(key) !== engineId || /^field:(new|app):/.test(taskOf(key))) continue;
+        if (gatewayOf(key) !== engineId || fieldTask(key)) continue;
         // An older draft may be private until its question arrives.
         const to = answerOf(answers.get(key));
         const text =
@@ -1229,17 +1271,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     moveNew: (from, to) => {
       if (from === to || gatewayOf(from) !== gatewayOf(to)) return taskOf(from);
-      const field = order.has(to) || !read ? to.replace("|", "|field:") : to;
+      // Before storage answers, the same bot may still have an earlier field to restore.
+      const field = hasNew(to) || !read ? to.replace("|", `|field:${randomId()}:`) : to;
       activeField = field;
-      const words = get(from);
-      const links = getTaskKeys(from);
-      if (words || links.length) {
-        if (returned.delete(from)) returned.add(field);
-        if (lost.delete(from)) loseFiles(field);
-        assign(from, "");
-        assignTasks(from, NO_TASKS);
-        assign(field, words);
-        assignTasks(field, links);
+      if (moveField(from, field, false)) {
         void write();
         notify();
       }
@@ -1388,11 +1423,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     lostFiles: (key) => lost.has(key),
     files: () => (read ? files : null),
+    bindFiles: (live) => {
+      liveFiles = live;
+    },
     setFiles: (key, list) => {
-      if (!named(key)) return;
-      if (list.length > 0) files.set(key, list);
-      else if (!files.delete(key)) return;
-      void write();
+      if (named(key) && putFiles(key, list)) void write();
     },
     hold: (key, text, bot, count = 0, chip = null, quote = null, app = appOf(key)) => {
       const each: Holding = {

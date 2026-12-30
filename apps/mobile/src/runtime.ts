@@ -299,7 +299,7 @@ function createRuntime(
           folder: keptFolder(joined),
           device: ios.deviceModel()?.startsWith("iPad") ? "iPad" : "iPhone",
         }
-      : undefined,
+      : { drafts },
   );
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
