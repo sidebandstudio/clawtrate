@@ -478,7 +478,7 @@ describe("#3873: a bot removes its own skill when the person asks", () => {
 
   it("#3873, #7434: a skill the person shares with it is theirs to turn off, where the bot says, and stays", async () => {
     expect(W.shared("invoices")).toBe(
-      "invoices is a shared skill. The person turns it off for you in Settings › Skills. Nothing was changed.",
+      "invoices is a shared skill. Only the person can turn it off for you. Nothing was changed.",
     );
     const e = await engineWith();
     await e.call("library.share", {

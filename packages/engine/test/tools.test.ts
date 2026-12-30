@@ -1,3 +1,5 @@
+import { settingRefusal } from "../src/setting-refusal.ts";
+import { refuse, ToolRefusal } from "../src/tools/tool.ts";
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import {
@@ -3221,6 +3223,80 @@ if (process.argv[2] === "serve") {
     expect(await card("set_effort", { effort: "high" })).toBe("Change how hard Ada thinks: High");
   });
 
+  it("#8504: the control follows a refusal’s detail even when its words change", () => {
+    const target = { part: "shared-skill", skill: "Notes" } as const;
+    const detail = settingRefusal("Only the person can change this.", target);
+    const read = (reason: string | typeof detail) => {
+      try {
+        return refuse(reason);
+      } catch (error) {
+        if (!(error instanceof ToolRefusal)) throw error;
+        return error.setting;
+      }
+    };
+    expect(read(detail)).toEqual(target);
+    expect(read({ ...detail, refused: "This needs your permission." })).toEqual(target);
+    expect(read(detail.refused)).toBeUndefined();
+  });
+
+  it("#8504: a refused increase leaves the daily limit alone and gives the bot its reply link", async () => {
+    const e = await engine({ asks: true });
+    const { token } = await e.working();
+    const { mcp, call } = await e.client(token);
+    await call("set_run_limit", { runs_a_day: 10 });
+    // Raising goes through a committed decision. Removing is refused in the tool itself.
+    for (const runs_a_day of [11, 0]) {
+      const end = await mcp.callTool({ name: "set_run_limit", arguments: { runs_a_day } });
+      expect(end.isError).toBe(true);
+      expect(end.content).toEqual([
+        {
+          type: "text",
+          text: "Only the person can raise your daily run limit or turn it off. It is 10 now. Nothing was changed.",
+        },
+        {
+          type: "text",
+          text: `End your reply with [Open Runs a day](clawtrate-setting:run-limit/${e.record.engineId}/ada)`,
+        },
+      ]);
+      expect(e.record.view((state) => state.bot("ada")?.runsADay)).toBe(10);
+    }
+  });
+
+  it("#8504: a refusal before a delete card points at that bot and leaves the bot in place", async () => {
+    const e = await engine({ asks: true });
+    const { token, taskId } = await e.working();
+    const { mcp } = await e.client(token);
+    const end = await mcp.callTool({ name: "delete_bot", arguments: { bot: "Ada" } });
+    expect(end.isError).toBe(true);
+    expect(end.content).toEqual([
+      { type: "text", text: expect.any(String) },
+      {
+        type: "text",
+        text: `End your reply with [Open Delete bot](clawtrate-setting:delete/${e.record.engineId}/ada)`,
+      },
+    ]);
+    expect(e.record.view((state) => state.bot("ada")?.status)).toBe("ready");
+    expect(e.record.snapshot(taskId).requests).toEqual([]);
+  });
+
+  it("#8504: a rule refusal names the other bot’s list in the reply link", async () => {
+    const e = await engine({ asks: true });
+    const { token } = await e.working();
+    const { mcp } = await e.client(token);
+    const end = await mcp.callTool({
+      name: "ask_before_each_use",
+      arguments: { bot: "Bo", name: "shell", on: false },
+    });
+    expect(end.isError).toBe(true);
+    expect(end.content).toEqual([
+      { type: "text", text: expect.any(String) },
+      {
+        type: "text",
+        text: `End your reply with [Open Rules](clawtrate-setting:rules/${e.record.engineId}/bo)`,
+      },
+    ]);
+  });
+
   it("#4319: a bot that asks first lowers its daily run limit with no card when asked in the chat, and not in a routine's run", async () => {
     const e = await engine({ asks: true });
     const limit = () => e.record.view((state) => state.bot("ada")?.runsADay);
@@ -3233,7 +3309,7 @@ if (process.argv[2] === "serve") {
     expect(limit()).toBe(10);
     expect(e.record.snapshot(taskId).requests).toEqual([]);
     expect(await call("set_run_limit", { runs_a_day: 0 })).toEqual({
-      text: "Only the person can raise your daily run limit or turn it off, in your settings. It is 10 now. Nothing was changed.",
+      text: "Only the person can raise your daily run limit or turn it off. It is 10 now. Nothing was changed.",
       error: true,
     });
 

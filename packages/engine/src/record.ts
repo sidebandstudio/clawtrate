@@ -1033,11 +1033,16 @@ export class EngineRecord {
    * are thrown away. The commit still decides, as the state can change before it.
    */
   refusal(command: Command): string | undefined {
+    return this.refusalOf(command)?.refused;
+  }
+
+  /** The full refusal for a caller that needs the same detail before asking as after a commit. */
+  refusalOf(command: Command) {
     const decide = this.#deciders[command.kind];
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     return this.view((state) => {
       const decision = decide(state, command, randomUUID);
-      return "refused" in decision ? decision.refused : undefined;
+      return "refused" in decision ? decision : undefined;
     });
   }
 

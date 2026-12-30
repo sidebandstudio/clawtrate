@@ -76,7 +76,7 @@ const LEFT_OUT = " Say in your reply what you left out.";
 
 const unasked = (
   who: string,
-  then = "Tell the person both ways: they can ask you in that chat itself, or turn on Ask before changes in your settings.",
+  then = "The person can ask you in that chat or turn on Ask before changes.",
 ) => `This run changes things without asking, so it can't read a chat ${who} wrote in. ${then}`;
 
 /** What an engine leaves for the next one on its home. */

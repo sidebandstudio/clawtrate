@@ -27,6 +27,8 @@ import {
   plainOfSelection,
 } from "./rich-copy.ts";
 import { MERMAID_WORDS } from "./work/mermaid/words.ts";
+import { parseSettingAddress } from "@clawtrate/engine/wire";
+import { SettingLinkButton } from "./bots/SettingLink.tsx";
 import { ThreadLinkChip } from "./ThreadLink.tsx";
 import { WebLink, WithoutLinkSites } from "./LinkSites.tsx";
 import {
@@ -207,6 +209,8 @@ const componentsFor = (reply: boolean): Components => ({
     const { dataFootnoteRef, dataFootnoteBackref } = (node as Node | undefined)?.properties ?? {};
     if (dataFootnoteRef !== undefined || dataFootnoteBackref !== undefined)
       return <span data-generated="">{children}</span>;
+    const setting = href ? parseSettingAddress(href) : null;
+    if (setting) return reply ? <SettingLinkButton link={setting} /> : <>{children}</>;
     const link = href ? parseThreadLink(href) : null;
     const label = node ? textOf(node as Node) : "";
     if (link) {
@@ -430,7 +434,9 @@ function useCleanCopy() {
 
 /** Only the custom anchor sees a local path. It never becomes an href or an image source. */
 const keepLinks = (url: string, key: string) =>
-  key === "href" && (parseThreadLink(url) || isFileLink(url)) ? url : defaultUrlTransform(url);
+  key === "href" && (parseThreadLink(url) || parseSettingAddress(url) || isFileLink(url))
+    ? url
+    : defaultUrlTransform(url);
 
 /** A parser that gives back a file's worker result or a previously parsed reply. */
 function parsedAlready(this: { parser?: unknown }, tree: Root) {

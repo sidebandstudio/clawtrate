@@ -4,6 +4,7 @@
 // catches the file up, writing the bot as the row has it when it runs; a failed write never changes
 // the row. A new bot is `creating` until its folder is made, a new name or picture shows once it is
 // written, and a change to `bot.json` is counted in `pending` until it is written.
+import { settingRefusal } from "../setting-refusal.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -974,7 +975,7 @@ export const notReportedLine = (machine = "That machine", bot: string): string =
   `${machine} hasn't said what is signed in there, so ${bot} stayed where it was.`;
 /** Why a bot on another machine isn't moved onto another sign-in but by a move, which checks it. */
 export const onAMachineLine = (bot: string): string =>
-  `${bot} works on another machine, so what it runs on there changes only in its settings, under Where it works.`;
+  `${bot} works on another machine. Only the person can change what it runs on there.`;
 
 /**
  * Why Undo of a bot's own change of what a bot runs on is refused once it is gone or undone, or
@@ -1968,7 +1969,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // the one it runs on, named again, changes nothing and is no choice made here.
       const there = row.worksOn !== null && command.kind !== "bot.relocate";
       if (there && (agent !== row.agent || (named !== undefined && named !== row.subscription))) {
-        return { refused: onAMachineLine(row.name) };
+        return settingRefusal(onAMachineLine(row.name), { part: "runs-on", botId: row.id });
       }
       const subscription = there ? undefined : named;
       // Moved to a subscription of an agent that needs a model chosen, with none named: it starts
