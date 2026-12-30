@@ -1209,6 +1209,25 @@ describe("what goes with an app's chat and bot", () => {
     expect(s.shell().bots.find(({ id }) => id === "pip")?.status).toBe("removed");
   });
 
+  it("#7342: as many apps as the question showed, but another one, hold the delete of a chat and of a bot", async () => {
+    const s = await appSetUp();
+    const shown = s.make();
+    s.ok("app.save", { appId: shown });
+    const other = s.make();
+    const CHANGED =
+      "The apps that would go with it have changed. Check what goes, then delete again.";
+    const before = { reviewedApps: 1, reviewedAppIds: [shown] };
+    const now = { reviewedApps: 1, reviewedAppIds: [other] };
+    expect(s.send("task.delete", { taskId: s.taskId, ...before }).error).toBe(CHANGED);
+    const remove = { botId: "pip", stopWork: true };
+    expect(s.send("bot.remove", { ...remove, ...before }).error).toBe(CHANGED);
+    await s.settled("bot.remove", { ...remove, ...now });
+    expect(s.send("bot.purge", { botId: "pip", ...before }).error).toBe(CHANGED);
+    await s.settled("bot.restore", { botId: "pip" });
+    s.ok("task.delete", { taskId: s.taskId, ...now });
+    expect(s.db.prepare("SELECT id FROM apps").all()).toEqual([{ id: shown }]);
+  });
+
   it("#7342: the engine can still delete a chat itself", async () => {
     const s = await appSetUp();
     s.make();

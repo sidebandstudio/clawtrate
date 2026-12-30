@@ -1242,6 +1242,17 @@ describe("#4082: removing any computer", () => {
     expect(old).toContain("this old Mac is still on it.");
   });
 
+  it("#7862: only an unsettled record before removal offers a restart and local removal", () => {
+    const hint = "If it's the right computer, restart it and sign in there, then try again.";
+    const before = sheet({ state: "installation-unverified", at: "unsettled" } as MachineResult);
+    expect(before).toContain(hint);
+    expect(before).toContain("Only remove it from this Mac");
+    expect(sheet({ state: "installation-unverified" })).not.toContain(hint);
+    const after = sheet({ state: "remove-failed", at: "program" } as MachineResult);
+    expect(after).toContain("Clawtrate was stopped on homelab");
+    expect(after).not.toContain(hint);
+  });
+
   it("#7436: an installation that could not be matched offers only local removal", () => {
     const drawn = sheet({ state: "installation-unverified" });
     expect(drawn).toContain("the same installation");

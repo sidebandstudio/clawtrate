@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { commandTitle, jsonTextLength, MAX_BOT_TOOL_CHARS, pastFolder } from "@clawtrate/core";
 import { cutMiddle, shortAddress, webAddress } from "@clawtrate/core/web-address";
-import { leaveTaskApps } from "../apps/apps.ts";
+import { leaveTaskApps, unsavedOf } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import type { BotAgent } from "../bots/bot.ts";
 import { cancelTaskEffects } from "../effects.ts";
@@ -1105,13 +1105,14 @@ export const TASK_READERS: Record<string, Reader> = {
   },
 
   // The count for the question, and at most one message to put ahead of the draft. The question before
-  // a delete asks too: `unsavedApps`, absent for none, go with the task.
-  "task.waiting"(_db, { taskId, messageId }, state) {
+  // a delete asks too: `unsavedApps`, absent for none, go with the task, by their ids too for who may
+  // delete it (`mayDelete`, the engine's word for who asks, never the app's).
+  "task.waiting"(_db, { taskId, messageId, mayDelete }, state) {
     if (typeof taskId !== "string") return { refused: "Bad read." };
     const waiting = waitingToSettle(state, taskId);
     const last = waiting[0] ?? null;
-    const unsavedApps = state.unsavedApps(taskId);
-    const summary = { count: waiting.length, last, ...(unsavedApps > 0 && { unsavedApps }) };
+    const unsaved = unsavedOf(state.unsavedApps(taskId), mayDelete === true);
+    const summary = { count: waiting.length, last, ...unsaved };
     if (last === null || last !== messageId) return { value: summary };
     const { id, text, files, links, quotes, app, createdAt, commandId } = state.message(last)!;
     const said = { id, text, files, links, quotes, createdAt, commandId };

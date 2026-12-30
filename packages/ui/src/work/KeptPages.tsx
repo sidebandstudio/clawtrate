@@ -7,6 +7,7 @@
 // A frame costs memory, so few are put away. One that has to go, or that can't be shown again as
 // the bot made a new version since, leaves what was typed in it, to copy (`KeptWords`).
 import {
+  Fragment,
   createContext,
   useContext,
   useLayoutEffect,
@@ -17,10 +18,10 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import type { ClawtrateState } from "@clawtrate/core";
+import { MAX_APP_WRITES, type ClawtrateState } from "@clawtrate/core";
 import { shallowEqual, useClawtrateSelector } from "../bridge.tsx";
 import { CopyButton } from "../cards/parts.tsx";
-import { holdWords, pageEditsHere } from "../unsent-here.ts";
+import { holdRefused, holdWords, pageEditsHere } from "../unsent-here.ts";
 import { PageSurface } from "./InteractivePage.tsx";
 import { pageValues, type PageValues } from "./page-values.ts";
 import "../apps/surface.css";
@@ -70,6 +71,39 @@ export function usePagePlace(
     return JSON.stringify(where);
   });
 }
+
+// All views of an app share the entries that never reached its queue. The form itself
+// stays with its own chat and file. Neither key includes the design or the open session.
+export function useAppPlace(engine: string | null, pairing: string, app: string) {
+  return useClawtrateSelector(
+    ({ botHomeId }) => engine && JSON.stringify([botHomeId ?? null, engine, pairing, "", "", app]),
+  );
+}
+
+function appOf(place: string) {
+  const [home, engine, pairing, , , app] = JSON.parse(place) as Where;
+  return app && JSON.stringify([home, engine, pairing, "", "", app]);
+}
+
+export const MAX_REFUSED_CHARS = 1_000_000;
+
+type Refusal = {
+  fields: readonly TypedField[];
+  reason: string;
+  frame: symbol;
+  form: number;
+  size: number;
+  origin: WeakRef<TypedField> | undefined;
+};
+const sameField = (a: TypedField, b: TypedField) =>
+  a[0] === b[0] &&
+  a[2] === b[2] &&
+  (a[1].trim() === b[1].trim() || (Number.isFinite(Number(a[1])) && Number(a[1]) === Number(b[1])));
+const textOf = (fields: readonly TypedField[]) =>
+  fields
+    .filter(([, , picked]) => !picked)
+    .map(([, words]) => words.trim())
+    .sort();
 
 /** The place a page had before it was saved as the app of `place`. */
 function asPage(place: string | null): string | null {
@@ -141,10 +175,82 @@ export function createKeptPages(lot: () => HTMLElement | null) {
   let made = 0;
   let now: Now | null = null;
   const left = new Map<string, { fields: readonly TypedField[]; hold(edited: boolean): void }>();
+  const entries = new Map<string, Refusal[]>();
+  const limited = new Set<string>();
   const listeners = new Set<() => void>();
   const tell = () => {
     for (const listener of [...listeners]) listener();
   };
+
+  function unlisted(place: string, fields: readonly TypedField[]) {
+    const app = appOf(place);
+    const copies = app ? entries.get(app) : undefined;
+    return copies
+      ? fields.filter(
+          (field) =>
+            !copies.some(
+              (copy) =>
+                copy.origin?.deref() === field ||
+                copy.fields.some((each) => sameField(each, field)),
+            ),
+        )
+      : fields;
+  }
+
+  function changeEntries(app: string, next: Refusal[], full = false) {
+    if (full) limited.add(app);
+    else limited.delete(app);
+    if (next.length || full) entries.set(app, next);
+    else entries.delete(app);
+    for (const { place } of pages) if (place && appOf(place) === app) count(place);
+    holdRefused(app, next.length);
+    tell();
+  }
+
+  // A clear starts a new form even if the same words are submitted again.
+  // After a restart only the submitted text can identify an accepted copy.
+  function entry(
+    app: string,
+    fields: readonly TypedField[] | null,
+    mark = { frame: Symbol(), form: 0 },
+    input?: TypedField,
+  ) {
+    // The app may have added words to this edit. Recognize it until the next keystroke.
+    const origin = input && new WeakRef(input);
+    const same = (copy: Refusal) => copy.frame === mark.frame && copy.form === mark.form;
+    const text = textOf(fields ?? []);
+    const copies = entries.get(app);
+    const before =
+      text.length &&
+      (copies?.find(same) ??
+        copies?.find(
+          (copy) =>
+            copy.frame !== mark.frame &&
+            JSON.stringify(textOf(copy.fields)) === JSON.stringify(text),
+        ));
+    return (reason: string | undefined) => {
+      const current = entries.get(app) ?? [];
+      if (reason === undefined) {
+        if (before && current.includes(before))
+          changeEntries(
+            app,
+            current.filter((copy) => copy !== before),
+          );
+      } else if (fields?.length !== 0 && !(now && isGone(app, now))) {
+        const others = current.filter((copy) => !same(copy));
+        const size =
+          fields?.reduce((sum, [label, words]) => sum + label.length + words.length, 0) ?? 0;
+        const total = others.reduce((sum, copy) => sum + copy.size, size);
+        if (!fields || others.length >= MAX_APP_WRITES || total > MAX_REFUSED_CHARS)
+          return changeEntries(app, [...current], true);
+        changeEntries(
+          app,
+          [...others, { ...mark, fields, reason, size, origin }],
+          others.length + 1 === MAX_APP_WRITES || total === MAX_REFUSED_CHARS,
+        );
+      }
+    };
+  }
 
   /** Its words wait like others not sent: a quit asks about them. */
   function count(place: string | null) {
@@ -154,7 +260,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
       if (page.typed === null) return true;
       // The engine has what a page kept as an app stored.
       const fields = page.view.props.app?.keepsValues ? onlyTyped(page) : page.typed;
-      return fields.some(([, , picked]) => !picked);
+      return unlisted(place, fields).some(([, , picked]) => !picked);
     };
     const holds = left.has(place) || pages.some((page) => page.place === place && words(page));
     holdWords(`engine:${engine}|${task}|form:${file}`, holds);
@@ -169,7 +275,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
   /** The page goes, and what was typed in it stays. */
   function leave(page: Page) {
     const { place } = page;
-    const fields = place === null ? [] : onlyTyped(page);
+    const fields = place === null ? [] : unlisted(place, onlyTyped(page));
     if (place !== null && fields.length > 0) {
       const before = left.get(place);
       const hold = before?.hold ?? pageEditsHere();
@@ -179,6 +285,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
     remove(page);
   }
   function dismiss(place: string) {
+    if (entries.has(place)) return changeEntries(place, []);
     left.get(place)?.hold(false);
     left.delete(place);
     count(place);
@@ -200,6 +307,9 @@ export function createKeptPages(lot: () => HTMLElement | null) {
     /** A page put away for `place`, by what its place needs to show it. */
     waiting,
     left: (place: string | null) => (place === null ? undefined : left.get(place)?.fields),
+    entry,
+    full: (app: string) => limited.has(app),
+    refused: (app: string | null) => (app ? entries.get(app) : undefined),
     dismiss,
     attach(
       slot: HTMLElement,
@@ -294,6 +404,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
       now = state;
       for (const page of pages)
         if (!page.view.drawn && page.place !== null && isGone(page.place, state)) remove(page);
+      for (const app of entries.keys()) if (isGone(app, state)) dismiss(app);
       for (const place of left.keys()) if (isGone(place, state)) dismiss(place);
     },
   };
@@ -398,20 +509,37 @@ export function KeptPage({
 }
 
 /** What was typed in a page that had to start over. */
-export function KeptWords({ place }: { place: string | null }) {
+export function KeptWords({ place, app = null }: { place: string | null; app?: string | null }) {
   const store = useContext(Pages);
   const read = () => store?.left(place);
-  const fields = useSyncExternalStore(store?.subscribe ?? NEVER, read, read);
-  if (!store || !fields || place === null) return null;
-  const linesOf = (say: (field: TypedField) => string) =>
-    fields.map((field) => (field[0] ? `${field[0]}: ${say(field)}` : say(field)));
-  const lines = linesOf(([, words, , password]) => (password ? "••••••••" : words));
+  const left = useSyncExternalStore(store?.subscribe ?? NEVER, read, read);
+  const readEntries = () => store?.refused(app);
+  const copies = useSyncExternalStore(store?.subscribe ?? NEVER, readEntries, readEntries);
+  if (!store || (!left && !copies)) return null;
+  const groups = [
+    ...(left ? [{ title: STARTED_OVER, fields: left }] : []),
+    ...(copies ?? []).map(({ reason, fields }) => ({ title: reason + " You had typed:", fields })),
+  ];
+  const line = ([label, words, , password]: TypedField, hide = false) =>
+    (label ? label + ": " : "") + (hide && password ? "••••••••" : words);
+  const full = app && store.full(app);
   return (
-    <div className="app-surface-bar" data-review="" role="group" aria-label={STARTED_OVER}>
+    <div
+      className="app-surface-bar"
+      data-review=""
+      data-refused={copies ? "" : undefined}
+      role="group"
+      aria-label={groups[0]?.title ?? FULL}
+    >
       <p role="status">
-        <b>{STARTED_OVER}</b>
-        {lines.map((line, index) => (
-          <span key={index}>{line}</span>
+        {full && <b>{FULL}</b>}
+        {groups.map(({ title, fields }, i) => (
+          <Fragment key={i}>
+            <b>{title}</b>
+            {fields.map((field, index) => (
+              <span key={index}>{line(field, true)}</span>
+            ))}
+          </Fragment>
         ))}
       </p>
       <button
@@ -419,14 +547,26 @@ export function KeptWords({ place }: { place: string | null }) {
         className="button"
         data-variant="quiet"
         data-size="sm"
-        onClick={() => store.dismiss(place)}
+        onClick={() => {
+          if (place && left) store.dismiss(place);
+          if (app && copies) store.dismiss(app);
+        }}
       >
         Discard
       </button>
-      <CopyButton words what="what you typed" text={linesOf(([, words]) => words).join("\n")} />
+      {groups.length > 0 && (
+        <CopyButton
+          words
+          what="what you typed"
+          text={groups
+            .map(({ fields }) => fields.map((field) => line(field)).join("\n"))
+            .join("\n\n")}
+        />
+      )}
     </div>
   );
 }
 
+const FULL = "There's no room to keep another entry.";
 const STARTED_OVER = "This form started over. You had typed:";
 const NEVER = () => () => {};

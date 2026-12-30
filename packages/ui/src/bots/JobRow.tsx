@@ -161,7 +161,11 @@ export function JobRow({
                 noteJobSaved(scope, bot.id, job);
                 announce("Saved");
               }}
-              onDone={() => setEditing(null)}
+              onDone={(_, from) => {
+                // The earlier field's Save updated its own row. Read what landed for this one.
+                if (from === "reopened") setStale(shown);
+                setEditing(null);
+              }}
             />
           ) : canEdit ? (
             <button

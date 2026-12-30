@@ -63,6 +63,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import {
   use,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -303,6 +304,23 @@ export function RoutineEditor({
     const hidden = Keyboard.addListener("keyboardDidHide", () => setStackKey((key) => key + 1));
     return () => hidden.remove();
   }, [folded]);
+  const formBottom = useRef(0);
+  const [covered, setCovered] = useState(0);
+  const updateCovered = useCallback(() => {
+    const keyboard = keyboardNow();
+    setCovered(keyboard ? Math.max(0, formBottom.current - keyboard.screenY) : 0);
+  }, []);
+  useEffect(() => {
+    // A keyboard can resize alone. Wait for the form to finish shrinking before measuring its overlap.
+    const shown = Keyboard.addListener("keyboardDidShow", updateCovered);
+    const changed = Keyboard.addListener("keyboardDidChangeFrame", updateCovered);
+    const hidden = Keyboard.addListener("keyboardDidHide", updateCovered);
+    return () => {
+      shown.remove();
+      changed.remove();
+      hidden.remove();
+    };
+  }, [updateCovered]);
   const [path, setPath] = useState<string[]>([]);
   const [tzQuery, setTzQuery] = useState("");
   const tzSearch = useNativeState("");
@@ -311,7 +329,6 @@ export function RoutineEditor({
   const attempt = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nameRef = useRef<TextFieldRef>(null);
-  const [covered, setCovered] = useState(0);
   const textRef = useRef<TextFieldRef>(null);
   const countRef = useRef<TextFieldRef>(null);
   const cronRef = useRef<TextFieldRef>(null);
@@ -1088,8 +1105,8 @@ export function RoutineEditor({
                 // Done floats over the form. Measure outside the padding so the inset cannot feed back.
                 padding({ bottom: covered }),
                 onGeometryChange(({ y, height }) => {
-                  const keyboard = keyboardNow();
-                  setCovered(keyboard ? Math.max(0, y + height - keyboard.screenY) : 0);
+                  formBottom.current = y + height;
+                  updateCovered();
                 }),
                 ...look,
               ]}
