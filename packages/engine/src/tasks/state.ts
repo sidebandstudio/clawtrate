@@ -5,7 +5,7 @@ import { leaveTaskApps } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import type { BotAgent } from "../bots/bot.ts";
 import { cancelTaskEffects } from "../effects.ts";
-import { page } from "../log.ts";
+import { FOLLOW_MAX_EVENTS, headSequence, page } from "../log.ts";
 import { broughtMarks, keptWriter } from "../moved-writer.ts";
 import { stmt } from "../statements.ts";
 import type {
@@ -273,13 +273,18 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
 /** The task states in which a task may have open requests, as `refreshTask` sets them. */
 const AT_WORK = ["waiting", "running", "queued"];
 
+const ONLY_CHANGED = "AND tasks.id IN (SELECT value FROM json_each(?))";
+
 /**
  * Each waiting task's open request, the one it waits on: as `refreshTask` picks it, the first of
  * its running turn, else its first. And each task at work with every request of it still open. One
  * that takes no answer any more is in neither (`STILL_ASKS`), unless its task still waits on it
  * alone: an engine from before that rule marked it so, until the chat's next change.
  */
-function openRequests(db: DatabaseSync): {
+function openRequests(
+  db: DatabaseSync,
+  ids: string[],
+): {
   asks: Map<string, ShellAsking>;
   open: Map<string, ShellOpenRequest[]>;
   hidden: Set<string>;
@@ -291,18 +296,18 @@ function openRequests(db: DatabaseSync): {
   const approvals = new Set<string>();
   // Each change refreshes the shell. Start with the tasks at work so looking for open requests
   // never scans the full history of answered requests in row order.
-  const rows = db
-    .prepare(
-      `SELECT requests.id, requests.turn_id, requests.task_id, requests.kind, requests.prompt,
+  const rows = stmt(
+    db,
+    `SELECT requests.id, requests.turn_id, requests.task_id, requests.kind, requests.prompt,
          requests.action_json, requests.created_at, turns.status AS turn_status,
          tasks.status AS task_status, ${STILL_ASKS} AS asks, ${HIDDEN_QUESTION} AS hidden
        FROM tasks
          CROSS JOIN requests ON requests.task_id = tasks.id AND requests.status = 'open'
          JOIN turns ON turns.id = requests.turn_id
        WHERE tasks.status IN (${AT_WORK.map(() => "?").join(", ")}) AND tasks.archived_at IS NULL
+         ${ids.length ? ONLY_CHANGED : ""}
        ORDER BY requests.rowid`,
-    )
-    .all(...AT_WORK);
+  ).all(...AT_WORK, ...ids);
   for (const row of rows) {
     const taskId = String(row.task_id);
     const asks = row.asks === 1;
@@ -434,20 +439,20 @@ const FIRST = `CROSS JOIN messages AS first ON first.task_id = tasks.id
  * stays when the routine and its runs are deleted. A task the routine keeps its runs in is left
  * out: the one it names, and any with a second run in it.
  */
-function routineTasks(db: DatabaseSync): Map<string, ShellRoutine> {
-  const rows = db
-    .prepare(
-      `SELECT tasks.id, first.check_in_id, first.created_at, check_ins.name, tasks.title,
+function routineTasks(db: DatabaseSync, ids: string[]): Map<string, ShellRoutine> {
+  const rows = stmt(
+    db,
+    `SELECT tasks.id, first.check_in_id, first.created_at, check_ins.name, tasks.title,
          check_ins.id IS NULL OR check_ins.removed_at IS NOT NULL AS deleted
        FROM tasks ${FIRST}
          LEFT JOIN check_ins ON check_ins.id = first.check_in_id
        WHERE tasks.archived_at IS NULL AND first.check_in_id IS NOT NULL
+         ${ids.length ? ONLY_CHANGED : ""}
          AND NOT (check_ins.target IS 'one-task' AND check_ins.task_id IS tasks.id)
          AND NOT EXISTS (SELECT 1 FROM messages AS later WHERE later.task_id = tasks.id
            AND later.ordinal > first.ordinal AND later.role = 'person'
            AND later.check_in_id IS NOT NULL)`,
-    )
-    .all();
+  ).all(...ids);
   return new Map(
     rows.map((row) => [
       String(row.id),
@@ -528,18 +533,93 @@ function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
   );
 }
 
+// Only these projectors change just their own task. A new event, a gap in the log or a
+// write from another connection costs a full read. Team chats and each viewer's rights
+// and marks are applied afterwards, never kept here.
+const LOCAL_CHANGES = new Set([
+  "task.created",
+  "task.titled",
+  "task.pinned",
+  "task.marked",
+  "task.archived",
+  "task.restored",
+  "task.model.set",
+  "task.demoted",
+  "message.sent",
+  "bot.message",
+  "turn.began",
+  "turn.ended",
+  "item.changed",
+  "item.files",
+  "agent.session",
+  "request.changed",
+  "request.answered",
+  "request.closed",
+  "request.skipped",
+]);
+
+interface ListedTask {
+  task: ShellTask;
+  place: number;
+}
+
+export interface ShellTaskList {
+  previous?: {
+    sequence: number;
+    version: number;
+    rows: ListedTask[];
+  };
+}
+
+function changedTasks(
+  db: DatabaseSync,
+  before: ShellTaskList["previous"],
+  sequence: number,
+  version: number,
+) {
+  if (!before || before.version !== version) return undefined;
+  const count = sequence - before.sequence;
+  if (count <= 0 || count > FOLLOW_MAX_EVENTS) return undefined;
+  const events = stmt(db, "SELECT kind, task_id FROM events WHERE sequence > ?").all(
+    before.sequence,
+  );
+  if (
+    events.length !== count ||
+    events.some((row) => row.task_id === null || !LOCAL_CHANGES.has(String(row.kind)))
+  )
+    return undefined;
+  return { rows: before.rows, ids: new Set(events.map((row) => String(row.task_id))) };
+}
+
 /**
  * The tasks not archived, pinned first, then by their last message (or creation), newest first.
  * `computer` says that the engine has a Mac to use, which a yes given in a task is for.
  */
-export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
+export function shellTasks(db: DatabaseSync, computer = false, list?: ShellTaskList): ShellTask[] {
+  const sequence = list ? headSequence(db) : 0;
+  const version = list ? Number(stmt(db, "PRAGMA data_version").get()!.data_version) : 0;
+  const changed = changedTasks(db, list?.previous, sequence, version);
   const suggestions = firstSuggestions(db);
-  const { asks, open, hidden, approvals } = openRequests(db);
-  const routines = routineTasks(db);
   const runs = routineRuns(db);
-  return stmt(
+  // A message can dismiss suggestions in another chat. A routine finishing in a new
+  // chat takes the last run off the previous one.
+  if (changed) {
+    for (const { task } of changed.rows) {
+      const offer = suggestions?.taskId === task.id ? suggestions.messageId : undefined;
+      const run = runs.get(task.id);
+      if (
+        offer !== task.suggestionsAfter ||
+        (run !== task.routineRun && JSON.stringify(run) !== JSON.stringify(task.routineRun))
+      )
+        changed.ids.add(task.id);
+    }
+  }
+  const ids = changed ? [JSON.stringify([...changed.ids])] : [];
+  const { asks, open, hidden, approvals } = openRequests(db, ids);
+  const routines = routineTasks(db, ids);
+  const next: ListedTask[] = stmt(
     db,
-    `SELECT tasks.*, ${LAST_SHOWN_AT} AS last_message_at, last.status AS last_status,
+    `SELECT tasks.*, tasks.rowid AS place, ${LAST_SHOWN_AT} AS last_message_at, last.status AS last_status,
          ${shown("said")} AS last_said,
          CASE WHEN said.role = 'system' THEN said.check_in_id END AS missed_id,
          CASE WHEN json_extract(said.missed_run_json, '$.kind') = 'routine-missed'
@@ -580,48 +660,62 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
          AND last.ordinal = ${LAST_SHOWN}
          LEFT JOIN messages AS said ON said.task_id = tasks.id AND said.ordinal = ${LAST_SAID}
-       WHERE tasks.archived_at IS NULL
+       WHERE tasks.archived_at IS NULL ${ids.length ? ONLY_CHANGED : ""}
        ORDER BY tasks.pinned DESC, COALESCE(last_message_at, tasks.created_at) DESC,
          tasks.rowid DESC`,
   )
-    .all()
+    .all(...ids)
     .map((row) => ({
-      ...toTask(row),
-      lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
-      ...(suggestions &&
-        suggestions.taskId === row.id && { suggestionsAfter: suggestions.messageId }),
-      ...(row.last_status === "streaming" && { replyInProgress: true as const }),
-      ...(row.missed_id != null &&
-        row.missed_run_json != null && {
-          missedRun: {
-            ...JSON.parse(String(row.missed_run_json)),
-            routineId: String(row.missed_id),
-          },
-        }),
-      ...(row.missed_id != null
-        ? { preview: String(row.last_said), previewPlain: true as const }
-        : {
-            preview: row.last_said === null ? "" : cutLine(row.last_said, PREVIEW_MAX_CHARS),
+      place: Number(row.place),
+      task: {
+        ...toTask(row),
+        lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
+        ...(suggestions &&
+          suggestions.taskId === row.id && { suggestionsAfter: suggestions.messageId }),
+        ...(row.last_status === "streaming" && { replyInProgress: true as const }),
+        ...(row.missed_id != null &&
+          row.missed_run_json != null && {
+            missedRun: {
+              ...JSON.parse(String(row.missed_run_json)),
+              routineId: String(row.missed_id),
+            },
           }),
-      changedFiles: Number(row.changed_files),
-      filesRev: Number(row.files_rev),
-      ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
-      ...(hidden.has(String(row.id)) && { liveHiddenQuestion: true as const }),
-      ...(approvals.has(String(row.id)) && { liveApproval: true as const }),
-      ...(row.last_failure === "machine-away" && { cutOff: true as const }),
-      ...(row.ended_as != null && { endedAs: row.ended_as as NonNullable<ShellTask["endedAs"]> }),
-      ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
-      ...(row.not_tried_json != null && { notTriedAgain: notTriedOf(row.not_tried_json) }),
-      ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
-      ...(row.runs_on != null && { runsOn: runsOn(db, String(row.runs_on)) }),
-      ...(row.running != null && { running: JSON.parse(String(row.running)) }),
-      ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
-      ...openRequestsOf(row, open.get(String(row.id)) ?? []),
-      ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),
-      activityAt: row.activity_at === null ? null : Number(row.activity_at),
-      ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
-      ...(runs.has(String(row.id)) && { routineRun: runs.get(String(row.id))! }),
+        ...(row.missed_id != null
+          ? { preview: String(row.last_said), previewPlain: true as const }
+          : {
+              preview: row.last_said === null ? "" : cutLine(row.last_said, PREVIEW_MAX_CHARS),
+            }),
+        changedFiles: Number(row.changed_files),
+        filesRev: Number(row.files_rev),
+        ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
+        ...(hidden.has(String(row.id)) && { liveHiddenQuestion: true as const }),
+        ...(approvals.has(String(row.id)) && { liveApproval: true as const }),
+        ...(row.last_failure === "machine-away" && { cutOff: true as const }),
+        ...(row.ended_as != null && { endedAs: row.ended_as as NonNullable<ShellTask["endedAs"]> }),
+        ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
+        ...(row.not_tried_json != null && { notTriedAgain: notTriedOf(row.not_tried_json) }),
+        ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
+        ...(row.runs_on != null && { runsOn: runsOn(db, String(row.runs_on)) }),
+        ...(row.running != null && { running: JSON.parse(String(row.running)) }),
+        ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
+        ...openRequestsOf(row, open.get(String(row.id)) ?? []),
+        ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),
+        activityAt: row.activity_at === null ? null : Number(row.activity_at),
+        ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
+        ...(runs.has(String(row.id)) && { routineRun: runs.get(String(row.id))! }),
+      },
     }));
+  if (changed) {
+    for (const row of changed.rows) if (!changed.ids.has(row.task.id)) next.push(row);
+    next.sort(
+      (a, b) =>
+        Number(b.task.pinned) - Number(a.task.pinned) ||
+        (b.task.lastMessageAt ?? b.task.createdAt) - (a.task.lastMessageAt ?? a.task.createdAt) ||
+        b.place - a.place,
+    );
+  }
+  if (list) list.previous = { sequence, version, rows: next };
+  return next.map((row) => row.task);
 }
 
 /** The try the engine gave up in a chat, from its row of `retries`. */

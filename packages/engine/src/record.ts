@@ -63,6 +63,7 @@ import {
   afterValues,
   paging,
   shellTasks,
+  type ShellTaskList,
   withArchivedTasks,
   withOwnModels,
 } from "./tasks/state.ts";
@@ -390,13 +391,14 @@ export class EngineRecord {
     apps = false,
     widgets = false,
     teamChats?: Map<string, string[]>,
+    taskList?: ShellTaskList,
   ): Shell {
     const state = this.#state(this.#db);
     return transaction(
       this.#db,
       () => ({
         sequence: this.sequence,
-        tasks: withTeamChats(this.#db, state, shellTasks(this.#db, computer)),
+        tasks: withTeamChats(this.#db, state, shellTasks(this.#db, computer, taskList)),
         bots: withLastUse(
           this.#db,
           withArchivedTasks(

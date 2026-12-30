@@ -137,6 +137,7 @@ import type { HelpReach } from "./tools/check-bot.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import { MOVED_LIMITS } from "./move.ts";
 import type { EngineRecord } from "./record.ts";
+import type { ShellTaskList } from "./tasks/state.ts";
 import { NOT_IN_TASK } from "./tools/files.ts";
 import { answersReply } from "./tools/record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
@@ -1363,6 +1364,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.socket.close(1008);
     clock.after(CLOSE_GRACE_MS, () => connection.socket.terminate());
   };
+  const taskList: ShellTaskList = {};
   // Keep the list of matching chats beside the shared shell, never in a frame sent to a viewer.
   const readShell = (apps: boolean, widgets: boolean) => {
     const teamChats = new Map<string, string[]>();
@@ -1372,6 +1374,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       apps,
       widgets,
       teamChats,
+      taskList,
     );
     return { shell, teamChats };
   };
