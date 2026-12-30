@@ -1307,8 +1307,10 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
             changed?: number;
           }
         | undefined;
-      // Its chats leave by this press, and so does the bot where this brought it.
-      const chats = bridge.getState().tasksByBot[bot.botId]?.map(({ key }) => key) ?? [];
+      // The bot leaves by this press with its chats; of one already here, only the chats brought to it.
+      const chats = before
+        ? (bot.addedKeys ?? [])
+        : (bridge.getState().tasksByBot[bot.botId]?.map(({ key }) => key) ?? []);
       const stays = leavesHere(at.gatewayId, before ? chats : [bot.botId, ...chats]);
       try {
         out = await bridge.invoke({

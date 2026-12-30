@@ -914,7 +914,7 @@ export const APP_PROJECTORS: Record<string, Projector> = {
       `DELETE FROM app_versions WHERE app_id = ?1 AND n IN (
          SELECT v.n FROM app_versions v JOIN apps ON apps.id = v.app_id
          WHERE v.app_id = ?1 AND v.n NOT IN (apps.version, apps.proposed)
-         ORDER BY v.n DESC LIMIT -1 OFFSET ?2)`,
+         ORDER BY v.state = 'set-aside', v.n DESC LIMIT -1 OFFSET ?2)`,
     ).run(appId, MAX_APP_VERSIONS - 2);
   },
   "app.version.used"(db, { payload, occurredAt }, beside) {

@@ -73,7 +73,7 @@ export type Runtime = {
   generation: number;
   /** The app runs on an engine (`engine.ts`); without one, only the welcome screens show. */
   engine?: true;
-  work?: Pick<EngineClient, "follow" | "unfollow" | "record" | "bot">;
+  work?: Pick<EngineClient, "follow" | "unfollow" | "loadEarlier" | "record" | "bot">;
   /**
    * The session this phone joined the engine by, with a code (`engine-join.ts`), and what the
    * computer is called until the engine says its name: its host.
