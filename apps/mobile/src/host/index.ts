@@ -106,7 +106,8 @@ const SHARE_FOLDER = "clawtrate-share";
 
 /** What modules/clawtrate-share gives JavaScript: the sheet for one file, settled exactly once. */
 type NativeShare = {
-  takeOpenedFiles(): Promise<string[]>;
+  openedFiles(): Promise<{ id: string; uri: string }[]>;
+  finishOpenedFile(id: string): Promise<void>;
   canPresentFile(): Promise<boolean>;
   share(id: string, uri: string): Promise<{ end: SheetEnd["end"]; activityType: string }>;
   cancel(id: string): Promise<void>;
@@ -225,21 +226,33 @@ const iosTaps: Taps = {
   },
 };
 
-/** Each file opened in the app: the one that launched it, to the first listener only, then each. */
+/** Each file opened in the app, once per launch until its copy is released. */
 export type Opened = (listener: (file: PickedFile) => void) => () => void;
 
 // The scene keeps the URLs. Linking can repeat them or miss the launch, so it only signals a read.
-function iosOpened(native: NativeShare, listener: (file: PickedFile) => void) {
-  const take = async () => {
-    for (const url of await native.takeOpenedFiles()) {
-      if (!url.startsWith("file:")) continue;
-      const file = openedFile(url);
-      if (file) listener(file);
-    }
+function iosOpened(native: NativeShare): Opened {
+  const offered = new Set<string>();
+  return (listener) => {
+    let live = true;
+    const take = async () => {
+      const files = await native.openedFiles();
+      if (!live) return;
+      for (const { id, uri } of files) {
+        if (offered.has(id)) continue;
+        offered.add(id);
+        const finish = () => void native.finishOpenedFile(id).then(() => offered.delete(id));
+        const file = uri.startsWith("file:") && openedFile(uri, id, finish);
+        if (file) listener(file);
+        else finish();
+      }
+    };
+    const subscription = Linking.addEventListener("url", () => void take());
+    void take();
+    return () => {
+      live = false;
+      subscription.remove();
+    };
   };
-  const subscription = Linking.addEventListener("url", () => void take());
-  void take();
-  return () => subscription.remove();
 }
 
 export const openedJson = (file: PickedFile) => new File(file.uri).text();
@@ -338,7 +351,7 @@ export function createIosHost(): IosHost {
     }),
     taps: iosTaps,
     shortcuts: requireNativeModule<Shortcuts>("ClawtrateShortcuts"),
-    opened: (listener) => iosOpened(share, listener),
+    opened: iosOpened(share),
     answers: iosAnswers,
     createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor, {
       native: fetch,

@@ -161,7 +161,7 @@ const sizeOf = (content: string) =>
 export function createAttached(
   store: AttachmentStore,
   /** Without `write`, a file given back to be edited comes back marked unreadable. */
-  pickers: Pick<Pickers, "read" | "remove"> & Partial<Pick<Pickers, "write">>,
+  pickers: Pick<Pickers, "read" | "remove"> & Partial<Pick<Pickers, "write" | "keep">>,
   /**
    * Files kept with `drafts` across launches, their copies in the session's own `folder` on this
    * `device`.
@@ -200,7 +200,7 @@ export function createAttached(
   const save = (draft: string) => {
     if (!keeping || !restored) return;
     const sending = [...going].flatMap((each) => (each.draft === draft ? each.chips : []));
-    keeping.drafts.setFiles(
+    return keeping.drafts.setFiles(
       draft,
       [...sending, ...get(draft)]
         .sort((a, b) => order(a) - order(b))
@@ -223,8 +223,9 @@ export function createAttached(
   const put = (draft: string, chips: readonly Chip[]) => {
     if (chips.length === 0) drafts.delete(draft);
     else drafts.set(draft, chips);
-    save(draft);
+    const saved = save(draft);
     notify();
+    return saved;
   };
   const get = (draft: string) => drafts.get(draft) ?? NONE;
   const chipOf = (file: PickedFile & Pick<Chip, "keptAt" | "unkept">): Chip => {
@@ -239,11 +240,12 @@ export function createAttached(
   };
   /** A copy to keep with its draft, moved to the session's folder. */
   const own = (file: PickedFile): PickedFile & Pick<Chip, "keptAt" | "unkept"> => {
-    if (!keeping) return file;
     try {
+      if (!keeping)
+        return file.opened && pickers.keep ? { ...file, uri: pickers.keep(file.uri, null) } : file;
       return { ...file, uri: keeping.pickers.keep(file.uri, keeping.folder), keptAt: Date.now() };
     } catch (error) {
-      return { ...file, unkept: error instanceof DeviceFull ? keeping.device : true };
+      return { ...file, unkept: error instanceof DeviceFull && keeping ? keeping.device : true };
     }
   };
 
@@ -302,11 +304,24 @@ export function createAttached(
     add: (draft, files, since) => {
       const live = !since || !ended(draft, since.generation);
       const room = live ? Math.max(0, (since?.most ?? Infinity) - get(draft).length) : 0;
-      const kept = files.slice(0, room);
-      for (const file of files.slice(kept.length)) pickers.remove(file.uri);
-      if (kept.length === 0) return live ? files.length : 0;
-      put(draft, [...get(draft), ...kept.map((file) => chipOf(own(file)))]);
-      return files.length - kept.length;
+      // A restart can follow the draft write but precede removal from the scene's queue.
+      const fresh = files.filter((file) => {
+        if (!file.opened || !get(draft).some((chip) => copyOf(chip) === file.opened)) return true;
+        pickers.remove(file.uri);
+        return false;
+      });
+      const kept = fresh.slice(0, room);
+      for (const file of fresh.slice(kept.length)) pickers.remove(file.uri);
+      if (kept.length === 0) return live ? fresh.length : 0;
+      const chips = kept.map((file) => chipOf(own(file)));
+      const saved = put(draft, [...get(draft), ...chips]);
+      kept.forEach((file, index) => {
+        if (file.opened && chips[index]!.keptAt !== undefined)
+          void saved?.then((stored) => {
+            if (stored) pickers.remove(file.uri);
+          });
+      });
+      return fresh.length - kept.length;
     },
     remove: (draft, key) => {
       const chips = get(draft);

@@ -367,7 +367,7 @@ export type Drafts = {
    */
   files(): ReadonlyMap<string, readonly KeptFile[]> | null;
   /** Keep a draft's files, in the box and in its sends the engine doesn't have yet. */
-  setFiles(key: string, files: readonly KeptFile[]): void;
+  setFiles(key: string, files: readonly KeptFile[]): Promise<boolean> | undefined;
   /** What the message `id`, still held here, was pressed with (`hold`); null when not known. */
   pressed(id: string): Pressed | null;
   /**
@@ -1413,7 +1413,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       if (!named(key)) return;
       if (list.length > 0) files.set(key, list);
       else if (!files.delete(key)) return;
-      void write();
+      return write();
     },
     hold: (key, text, bot, count = 0, chip = null, quote = null, app = appOf(key)) => {
       const each: Holding = {

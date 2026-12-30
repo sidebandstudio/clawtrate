@@ -206,8 +206,13 @@ vi.mock("expo-file-system", () => {
       native.asked.push(["delete", this.uri]);
       native.exists.delete(this.uri);
     }
+    copySync(to: { uri: string }) {
+      native.exists.add(to.uri);
+      native.sizes.set(to.uri, this.size);
+    }
     moveSync(to: { uri: string }) {
       if (native.moveFails) throw native.moveFails;
+      native.sizes.set(to.uri, this.size);
       native.asked.push(["move", this.uri, to.uri]);
       native.exists.delete(this.uri);
       native.exists.add(to.uri);
@@ -330,6 +335,7 @@ function fakePickers(): FakePickers {
     moved: [],
     swept: [],
     keep: (uri, folder) => {
+      if (folder === null) return uri;
       pickers.moved.push([uri, folder]);
       const to = `file:///library/Application Support/Drafts/${folder}/${pickers.moved.length}`;
       const content = pickers.content.get(uri);
@@ -900,11 +906,11 @@ describe("the system's pickers (host/pickers.ts)", () => {
     const uri = "file:///app/tmp/dev.clawtrate.mobile-Inbox/rose.clawtratebot";
     native.exists.add(uri);
     native.sizes.set(uri, 123);
-    const file = openedFile(uri)!;
+    const file = openedFile(uri, "rose", vi.fn())!;
     native.exists.delete(uri);
     expect(file).toMatchObject({ name: "rose.clawtratebot", bytes: 123 });
     expect(native.exists.has(file.uri)).toBe(true);
-    expect(openedFile(uri)).toBeNull();
+    expect(openedFile(uri, "gone", vi.fn())).toBeNull();
     const pickers = createPickers(device, paste);
     expect(await pickers.read(file.uri)).toBe("Ynl0ZXM=");
     pickers.remove(file.uri);
@@ -915,14 +921,114 @@ describe("the system's pickers (host/pickers.ts)", () => {
     const uri = "file:///app/Documents/Inbox/blue%20sky.jpg";
     native.exists.add(uri);
     native.sizes.set(uri, 120);
-    expect(openedFile(uri)).toEqual({
-      uri,
+    const file = openedFile(uri, "sky", vi.fn())!;
+    expect(file).toMatchObject({
       name: "blue sky.jpg",
       mimeType: "image/jpeg",
       bytes: 120,
     });
-    createPickers(device, paste).remove(uri);
+    createPickers(device, paste).remove(file.uri);
     expect(native.exists.has(uri)).toBe(false);
+    expect(native.exists.has(file.uri)).toBe(false);
+  });
+
+  it("#8325: a draft kept only for this launch takes the file off the queue and keeps it readable", async () => {
+    const uri = "file:///app/Documents/Inbox/notes.txt";
+    native.exists.add(uri);
+    const finish = vi.fn();
+    const file = openedFile(uri, "notes", finish)!;
+    const pickers = createPickers(device, paste);
+    const attached = createAttached(new AttachmentStore({ newId: randomUUID }), pickers);
+    attached.add("main", [file]);
+    const chip = attached.get("main")[0]!;
+    expect(native.exists.has(file.uri)).toBe(false);
+    expect(finish).toHaveBeenCalledOnce();
+    expect(native.exists.has(chip.uri)).toBe(true);
+    expect(await pickers.read(chip.uri)).toBe("Ynl0ZXM=");
+    attached.forget();
+    expect(native.exists.has(chip.uri)).toBe(false);
+  });
+
+  it("#8325: forgetting a computer during a draft write releases both copies exactly once", async () => {
+    const uri = "file:///app/Documents/Inbox/spruce.pdf";
+    native.exists.add(uri);
+    const finish = vi.fn();
+    const file = openedFile(uri, "spruce", finish)!;
+    const pickers = createPickers(device, paste);
+    const drafts = createDrafts(memoryStorage());
+    const attached = createAttached(new AttachmentStore({ newId: randomUUID }), pickers, {
+      drafts,
+      pickers,
+      folder: "f0",
+      device: "iPhone",
+    });
+    await drafts.ready;
+    const key = "engine-test|agent:otto:main";
+    attached.add(key, [file]);
+    const kept = attached.get(key)[0]!.uri;
+    attached.forget();
+    expect(native.exists.has(kept)).toBe(false);
+    expect(native.exists.has(file.uri)).toBe(false);
+    await drafts.forget();
+    expect(finish).toHaveBeenCalledOnce();
+  });
+
+  it("#8325: an opened file survives the cache sweep and stays queued until its draft is stored", async () => {
+    const uri = "file:///app/tmp/dev.clawtrate.mobile-Inbox/garden%20plan.jpg";
+    native.exists.add(uri);
+    native.sizes.set(uri, 123);
+    const finish = vi.fn();
+    const first = openedFile(uri, "garden", finish)!;
+    const pickers = createPickers(device, paste);
+    pickers.sweep();
+    const file = openedFile(uri, "garden", finish)!;
+    expect(file).toEqual(first);
+    expect(file).toMatchObject({ name: "garden plan.jpg", mimeType: "image/jpeg", bytes: 123 });
+    const storage = memoryStorage();
+    const write = deferred<void>();
+    const drafts = createDrafts({
+      ...storage,
+      set: async (key, value) => {
+        await write.promise;
+        await storage.set(key, value);
+      },
+    });
+    const key = "engine-test|agent:otto:main";
+    const attached = createAttached(new AttachmentStore({ newId: randomUUID }), pickers, {
+      drafts,
+      pickers,
+      folder: "f0",
+      device: "iPhone",
+    });
+    await drafts.ready;
+    attached.add(key, [file]);
+    const kept = attached.get(key)[0]!.uri;
+    expect(kept).not.toBe(file.uri);
+    expect(native.exists.has(kept)).toBe(true);
+    expect(native.exists.has(file.uri)).toBe(true);
+    expect(finish).not.toHaveBeenCalled();
+    write.resolve();
+    await until(() => finish.mock.calls.length === 1);
+    expect(native.exists.has(file.uri)).toBe(false);
+    expect(native.exists.has(kept)).toBe(true);
+
+    // Recreate the instant after the Keychain write and before the incoming copy went.
+    native.exists.add(file.uri);
+    const again = createDrafts(storage);
+    const restored = createAttached(new AttachmentStore({ newId: randomUUID }), pickers, {
+      drafts: again,
+      pickers,
+      folder: "f0",
+      device: "iPhone",
+    });
+    await again.ready;
+    const replay = openedFile(uri, "garden", finish)!;
+    expect(restored.add(key, [replay], { generation: restored.generation(), most: 1 })).toBe(0);
+    expect(restored.get(key)).toMatchObject([{ name: file.name, uri: kept }]);
+    expect(native.exists.has(file.uri)).toBe(false);
+    expect(finish).toHaveBeenCalledTimes(2);
+    restored.forget();
+    expect(native.exists.has(kept)).toBe(false);
   });
 
   it("Files copies what is chosen into the app's cache; only the app's own copies are ever deleted, and an earlier launch's are swept", async () => {
@@ -956,13 +1062,19 @@ describe("the system's pickers (host/pickers.ts)", () => {
     pickers.remove("file:///app/tmp/notes.json");
     pickers.remove("file:///cache/DocumentPicker/D4.pdf");
     // iOS's copy of a file opened in Clawtrate, where iOS put it (#6036).
-    pickers.remove(openedFile("file:///app/Documents/Inbox/wren.clawtrate-bot.json")!.uri);
-    expect(native.asked).toEqual([
+    const file = openedFile(
+      "file:///app/Documents/Inbox/wren.clawtrate-bot.json",
+      "wren",
+      vi.fn(),
+    )!;
+    pickers.remove(file.uri);
+    expect(native.asked.filter(([what]) => what === "delete")).toEqual([
       ["delete", "file:///cache/DocumentPicker/D4.pdf"],
-      ["delete", "file:///app/Documents/Inbox/wren.clawtrate-bot.json"],
+      ["delete", file.uri],
     ]);
+    native.asked = [];
     pickers.sweep();
-    expect(native.asked.slice(2)).toEqual([
+    expect(native.asked).toEqual([
       ["delete", "file:///cache/ImagePicker"],
       ["delete", "file:///cache/DocumentPicker"],
     ]);
