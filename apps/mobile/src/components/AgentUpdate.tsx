@@ -109,15 +109,15 @@ export function AgentUpdate({
   }, [words]);
   useEffect(() => {
     if (row.state === "looking") return;
-    const ready =
-      wasOld.current && !old && row.state === "ready" && !row.checkFailed && !row.programUntried;
+    const changed = wasOld.current && !old;
     wasOld.current = old;
     if (!old && press) store.update((all) => ({ ...all, [agent]: undefined }));
-    if (!ready || !live || AppState.currentState !== "active") return;
+    if (!changed || !live || AppState.currentState !== "active") return;
     if (!sameStamp(opened, gatewayStamp(client.store.get().connection))) return;
-    AccessibilityInfo.announceForAccessibilityWithOptions(`${name} no longer needs an update.`, {
-      queue: true,
-    });
+    if (row.state === "ready" && !row.checkFailed && !row.programUntried)
+      AccessibilityInfo.announceForAccessibilityWithOptions(`${name} no longer needs an update.`, {
+        queue: true,
+      });
     if (subject) void send({ type: "helpCheck", subject }).catch(() => {});
   }, [agent, client, opened, live, name, old, press, row, send, store, subject]);
 
@@ -156,9 +156,9 @@ export function AgentUpdate({
     void send({ type: "updateAgent", agent }).then(
       (answer) => end(answer.result === "failed" ? "failed" : null),
       (error: unknown) => {
+        if (error instanceof Error && error.name === "OutcomeUnknownError") return end("unknown");
         const latest = client.store.get().engineAgents?.find((each) => each.agent === agent);
-        if (latest?.updateWaits) return end(null);
-        end(error instanceof Error && error.name === "OutcomeUnknownError" ? "unknown" : "failed");
+        end(latest?.updateWaits ? null : "failed");
       },
     );
   };
@@ -173,7 +173,7 @@ export function AgentUpdate({
       <Txt size={S["text-sm"]} color={allowed && failed ? "danger" : "text-muted"}>
         {words ?? first}
       </Txt>
-      {allowed && !running && !failed && row.updateLosesChats && (
+      {allowed && !running && row.updateLosesChats && (
         <Txt size={S["text-sm"]} color="text-muted">
           {W.losesChats(name, computer)}
         </Txt>
@@ -207,7 +207,6 @@ export function AgentUpdate({
               <Txt
                 size={S["text-sm"]}
                 accessibilityLabel={command}
-                selectable
                 style={[{ fontFamily: FONTS.mono }, !stack && { flex: 1 }]}
               >
                 {shownCommand(command)}
