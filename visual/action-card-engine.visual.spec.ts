@@ -16,7 +16,6 @@ import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts
 import { withoutOwn, type TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
 import {
-  clickDecision,
   contextFor,
   expect,
   NOW,
@@ -646,10 +645,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       await page.keyboard.press("Escape");
       await pairedMac(page);
-      await expect(card.locator(".request-summary").last()).toHaveText(
-        "Allow installs Clawtrate on Studio Mac.",
-      );
-      await clickDecision(card.getByRole("button", { name: "Allow for this task" }));
+      await card.getByRole("button", { name: "Allow for this task" }).click();
       await expect
         .poll(() =>
           page.evaluate(() =>
@@ -835,7 +831,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await pairedMac(page, "manager", "A".repeat(100));
       await expect(card.locator(".request-summary")).toContainText("A".repeat(100));
       expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-      await clickDecision(card.getByRole("button", { name: "Stop", exact: true }));
+      await card.getByRole("button", { name: "Stop", exact: true }).click();
       await expect
         .poll(() =>
           page.evaluate(() =>

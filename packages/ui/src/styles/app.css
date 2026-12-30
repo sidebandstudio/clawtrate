@@ -280,15 +280,16 @@ textarea {
   cursor: default;
 }
 
-/* A deciding button that has only just come to stand here (DecideButton.tsx): plain and readable, not
-   greyed out, until a press on it counts. A main one then takes its own colour. */
-.button[data-arriving]:not(:disabled),
-.button[data-arriving]:not(:disabled):hover,
+/* Keep a decision distinct from the card while its place is guarded (#7286). */
 .button[data-arriving][aria-disabled="true"],
 .button[data-arriving][aria-disabled="true"]:hover {
   background: var(--button-fill);
   box-shadow: inset 0 0 0 1px var(--button-line);
-  color: var(--text);
+}
+
+.card :is(.button, .icon-button, .option)[data-arriving][aria-disabled="true"] {
+  color: var(--button-disabled-label, var(--text-muted));
+  cursor: wait;
 }
 
 /* A field of a form has rounded corners, and a button is a pill: what is typed in never looks like

@@ -6,7 +6,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
   bareButtons,
-  clickDecision,
   contextFor,
   holdClock,
   NOW,
@@ -184,27 +183,57 @@ test.describe("approval cards", () => {
     await expect(card.locator(".request-inset")).toBeHidden();
   });
 
-  test("#7286: a moving approval keeps its buttons visible and ignores a click until it stands still", async ({
+  test("#7286: when the approval above is answered elsewhere, its replacement ignores the first click", async ({
     page,
   }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
     await openFixture(page, "commands=show&scene=approval-pending", "light");
     await recordCommands(page);
-    const card = approvalCard(page);
-    const allow = card.getByRole("button", { name: "Allow once" });
-    await expect(allow).toBeEnabled();
+    const above = (answered: boolean) =>
+      page.evaluate((answered) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => {
+          const key = "agent:otto:transcode-cache";
+          const chat = state.transcripts[key]!;
+          const first = chat.approvals[0]!;
+          const next = { ...first, id: "later", stepId: null, toolCallId: null };
+          const approvals = [
+            answered ? { ...first, status: "denied" as const, decision: "deny" as const } : first,
+            next,
+          ];
+          return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, approvals } } };
+        });
+      }, answered);
+    await above(false);
+    const buttons = approvalCard(page).getByRole("button", { name: "Allow once" });
+    await expect(buttons).toHaveCount(2);
+    await expect(buttons.first()).toBeEnabled();
+    await expect(buttons.last()).toBeEnabled();
     await holdClock(page);
-    // The request above folded away, moving this button under the pointer.
-    await card.evaluate((node) => {
-      node.style.transform = "translateY(-16px)";
-    });
-    await allow.click();
-    await expect(allow).toHaveAttribute("data-arriving", "");
-    expect(await bareButtons(card, "Moving approval")).toEqual([]);
+    await expect(approvalCard(page).last()).toHaveAttribute("id", "card-approval-later");
+    const spot = (await buttons.first().boundingBox())!;
+    await above(true);
+    await expect(buttons).toHaveCount(1);
+    // Place the surviving button exactly under the pointer, independent of the folded line's height.
+    await buttons.evaluate((button, top) => {
+      button.style.transform = `translateY(${top - button.getBoundingClientRect().top}px)`;
+    }, spot.y);
+    const point = { x: spot.x + spot.width / 2, y: spot.y + spot.height / 2 };
+    expect(
+      await buttons.evaluate(
+        (button, { x, y }) => button.contains(document.elementFromPoint(x, y)),
+        point,
+      ),
+    ).toBe(true);
+    await page.mouse.click(point.x, point.y);
+    await expect(buttons).toBeDisabled();
+    await expect(buttons).toHaveAttribute("data-arriving", "");
+    expect(await bareButtons(approvalCard(page).last(), "Moving approval")).toEqual([]);
     expect(await sent(page)).toEqual([]);
     await passes(page, 501);
-    await expect(allow).not.toHaveAttribute("data-arriving", "");
-    await allow.click();
-    await expect(card).toHaveAttribute("data-state", "allowed");
+    await expect(buttons).toBeEnabled();
+    await buttons.click();
+    await expect(approvalCard(page).last()).toHaveAttribute("data-state", "allowed");
     expect((await sent(page)).map((command) => command.decision)).toEqual(["allow-once"]);
   });
 
@@ -453,7 +482,7 @@ test.describe("approval cards", () => {
     await expect(
       card.getByRole("group", { name: "Always allow" }).locator(".request-actions button"),
     ).toHaveText(["Try again", "Allow once instead", "Back", "Deny"]);
-    await clickDecision(card.getByRole("button", { name: "Allow once instead" }));
+    await card.getByRole("button", { name: "Allow once instead" }).click();
     expect((await sent(page)).map((command) => command.decision)).toEqual([
       "allow-always",
       "allow-once",
@@ -501,7 +530,7 @@ test.describe("approval cards", () => {
     expect(
       (await card.locator(".command-line code").first().textContent())!.length,
     ).toBeGreaterThan(before);
-    await clickDecision(card.getByRole("button", { name: "Allow once" }));
+    await card.getByRole("button", { name: "Allow once" }).click();
     await expect(card.locator(".tag")).toHaveText("Allowed once");
     const digest = (await sent(page)).find(
       (command) => command.type === "resolveApproval",
@@ -915,13 +944,13 @@ test.describe("question cards", () => {
     await openFixture(page, "commands=show&scene=question-three", "light");
     const card = questionCard(page);
     const first = card.locator(".question").first();
-    await clickDecision(first.getByRole("radio", { name: /A month/ }));
+    await first.getByRole("radio", { name: /A month/ }).click();
     await first.getByPlaceholder("Type your own answer").fill("Two weeks");
     await expect(first.getByRole("radio", { name: /A month/ })).toHaveAttribute(
       "aria-checked",
       "false",
     );
-    await clickDecision(first.getByRole("radio", { name: /A month/ }));
+    await first.getByRole("radio", { name: /A month/ }).click();
     await expect(first.getByPlaceholder("Type your own answer")).toHaveValue("");
 
     await openFixture(page, "commands=show&scene=question-single", "light");
@@ -1011,10 +1040,10 @@ test.describe("question cards", () => {
 
     await openFixture(page, "gateway=on&commands=show&scene=question-three", "light");
     const card = questionCard(page);
-    await clickDecision(card.locator(".question").nth(0).getByRole("radio").first());
-    await clickDecision(card.locator(".question").nth(1).getByRole("checkbox").first());
-    await clickDecision(card.locator(".question").nth(2).getByRole("radio").first());
-    await clickDecision(card.getByRole("button", { name: "Send answers" }));
+    await card.locator(".question").nth(0).getByRole("radio").first().click();
+    await card.locator(".question").nth(1).getByRole("checkbox").first().click();
+    await card.locator(".question").nth(2).getByRole("radio").first().click();
+    await card.getByRole("button", { name: "Send answers" }).click();
     await expect(card).toHaveAttribute("data-state", "answered");
     expect(await settledFocused()).toBe(true);
   });
@@ -1030,7 +1059,7 @@ test.describe("question cards", () => {
       .nth(1)
       .getByRole("checkbox", { name: /attic-nas/ });
     await field.fill("Two weeks");
-    await clickDecision(attic);
+    await attic.click();
 
     const bots = page.getByTestId("bot-list");
     await bots.getByRole("button", { name: /^Pip(,|$)/ }).click();
@@ -1045,8 +1074,8 @@ test.describe("question cards", () => {
     await expect(field).toHaveValue("Two weeks");
     await expect(attic).toHaveAttribute("aria-checked", "true");
     await expect(card.getByText("2 of 3 answered")).toBeVisible();
-    await clickDecision(card.locator(".question").nth(2).getByRole("radio").first());
-    await clickDecision(card.getByRole("button", { name: "Send answers" }));
+    await card.locator(".question").nth(2).getByRole("radio").first().click();
+    await card.getByRole("button", { name: "Send answers" }).click();
     await expect(card).toHaveAttribute("data-state", "answered");
 
     // The bot asks the same questions again, as a new question.
@@ -1193,13 +1222,13 @@ test.describe("question cards", () => {
       "3 of 3",
     ]);
     const send = card.getByRole("button", { name: "Send answers" });
-    await clickDecision(card.locator(".question").nth(0).getByRole("radio").first());
-    await clickDecision(card.locator(".question").nth(1).getByRole("checkbox").first());
+    await card.locator(".question").nth(0).getByRole("radio").first().click();
+    await card.locator(".question").nth(1).getByRole("checkbox").first().click();
     await expect(card.getByText("2 of 3 answered")).toBeVisible();
     await expect(send).toBeDisabled();
     expect(await sent(page)).toEqual([]);
-    await clickDecision(card.locator(".question").nth(2).getByRole("radio").last());
-    await clickDecision(send);
+    await card.locator(".question").nth(2).getByRole("radio").last().click();
+    await send.click();
     await expect(card).toHaveAttribute("data-state", "answered");
     expect((await sent(page)).at(-1)).toMatchObject({
       answers: { keep_cache: [{ option: 0 }], machines: [{ option: 0 }], when: [{ option: 1 }] },

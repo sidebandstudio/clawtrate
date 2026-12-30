@@ -225,10 +225,7 @@ test("#4177: after a press on Send or Don't send, by keyboard or mouse, focus is
     // Don't send by mouse: focus goes to the result.
     await say(page, SEND);
     const last = cards.nth(2);
-    const byMouse = last.getByRole("button", { name: "Don’t send" });
-    await expect(byMouse).toBeEnabled();
-    await expect(byMouse).not.toHaveAttribute("data-arriving", "");
-    await byMouse.click();
+    await last.getByRole("button", { name: "Don’t send" }).click();
     await expect(last.getByRole("heading", { level: 2 })).toHaveText("Not sent");
     await expect(last).toContainText("It was declined.");
     await expect(last.locator(".mail-line")).toBeFocused();

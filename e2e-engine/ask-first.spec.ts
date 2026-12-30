@@ -4,22 +4,15 @@
 
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import type { BridgeClientMessage, BridgeCommand } from "../packages/core/src/index.ts";
 import { briefWords } from "./brief-words.ts";
+import { answerFileChange } from "./handed.ts";
 import { seedBot } from "./seed.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
 import { CREW, MOORINGS, SAID, startScriptEngine } from "./script-engine.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
-
-async function decide(card: Locator, name: "Allow" | "Deny") {
-  const button = card.getByRole("button", { name, exact: true });
-  await button.scrollIntoViewIfNeeded();
-  await expect(button).toBeEnabled();
-  await expect(button).not.toHaveAttribute("data-arriving", "");
-  await button.click();
-}
 
 async function askFirst(page: Page, name: string, url = URL) {
   await page.goto(url);
@@ -150,7 +143,7 @@ for (const first of [false, true])
         if (asks) {
           await expect(approval).toContainText("plan.md");
           await expect(transcript.getByText(SAID.tidied)).toHaveCount(0);
-          await decide(approval, "Allow");
+          await answerFileChange(page, "Allow");
         }
         await expect(transcript.getByText(SAID.tidied)).toBeVisible();
 
@@ -163,7 +156,7 @@ for (const first of [false, true])
           const card = page.locator('[data-testid="approval-card"][data-state="pending"]');
           await expect(card).toContainText(CREW.prompt);
           expect(got()).toBe(0);
-          await decide(card, "Allow");
+          await card.getByRole("button", { name: "Allow", exact: true }).click();
         }
         await expect.poll(got).toBe(1);
         await expect(page.getByTestId("messaged-card")).toHaveCount(1);
@@ -291,7 +284,7 @@ test("#4168: a bot's message to another waits for the person's yes on one card, 
     // Nothing is sent before the yes; after it, once, exactly as the card showed it.
     const sent = () => own.turns.filter((turn) => briefWords(turn) === CREW.message).length;
     expect(sent()).toBe(0);
-    await decide(approval, "Allow");
+    await approval.getByRole("button", { name: "Allow", exact: true }).click();
     await expect(approval).toHaveAttribute("data-state", "allowed");
     await expect.poll(sent).toBe(1);
     await expect(page.getByTestId("messaged-card")).toHaveCount(1);
@@ -313,7 +306,7 @@ test("#4168: a bot's message to another waits for the person's yes on one card, 
     expect(await second.locator(".request-inset code").textContent()).toBe(
       `${MOORINGS.title}\n\n${MOORINGS.message}`,
     );
-    await decide(second, "Deny");
+    await second.getByRole("button", { name: "Deny", exact: true }).click();
     const started = page.getByTestId("started-task-card");
     await expect(
       page

@@ -1,7 +1,5 @@
-// A button that decides something takes a press only once it has stood still where it is for half a
-// second (#7286): another device's answer can fold the request above, and the next one comes to stand
-// under a click meant for the first. The real buttons and cards; their places are given here, and the
-// clock moves only when the test says. Every name is invented.
+// Real decisions with a controlled layout and clock. A press on a new card, or where another
+// decision just stood, must not answer it by mistake (#7286).
 import {
   initialState,
   type ApprovalCard,
@@ -18,39 +16,30 @@ import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { DecideButton } from "../src/cards/DecideButton.tsx";
 import { MailCardView } from "../src/cards/MailCard.tsx";
 import { QuestionCardView } from "../src/cards/QuestionCard.tsx";
-import { cardStands, formChangedByHand, scrolledByChat, STILL_MS } from "../src/cards/still.ts";
+import { cardStands, formChangedByHand, STILL_MS } from "../src/cards/still.ts";
 import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
 
 setUpRailWorld();
-let hands: Record<string, (event: object) => void> = {};
 beforeEach(() => {
-  hands = {};
   vi.useFakeTimers({ toFake: ["performance", "setInterval", "clearInterval"] });
-  vi.stubGlobal("window", {
-    addEventListener: (kind: string, hand: (event: object) => void) => (hands[kind] = hand),
-    removeEventListener: (kind: string) => void delete hands[kind],
-  });
 });
 const trees: ReturnType<typeof create>[] = [];
 afterEach(async () => {
   await act(() => trees.splice(0).forEach((tree) => tree.unmount()));
-  // With no such button left, nothing is watched and nothing listens.
-  expect([vi.getTimerCount(), Object.keys(hands)]).toEqual([0, []]);
+  expect(vi.getTimerCount()).toBe(0);
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
-/** A card, laid out at `top` of the window in a chat scrolled to `scrolled`. */
-function laidOut(top: number) {
-  const chat = { scrollTop: 0 };
-  const card = {};
+/** A decision laid out at `top` of the window. */
+function laidOut(top: number, card = {}) {
   const at = { top, left: 40 };
   const button = {
-    getBoundingClientRect: () => ({ ...at }),
-    closest: (what: string) => (what === ".transcript" ? chat : card),
+    getBoundingClientRect: () => ({ ...at, right: at.left + 100, bottom: at.top + 40 }),
+    closest: () => card,
     focus() {},
   };
-  return { chat, card, at, button };
+  return { card, at, button };
 }
 type Laid = ReturnType<typeof laidOut>;
 /** Something in the chat that an event comes from. */
@@ -70,6 +59,7 @@ async function drawn(on: Laid) {
     tree.root.findAll(({ type }) => type === "button")[0]!.props as Record<string, unknown>;
   return {
     pressed,
+    remove: () => act(() => tree.unmount()),
     arriving: () => props()["data-arriving"] === "",
     /** What VoiceOver is told. */
     unavailable: () => props()["aria-disabled"] === true,
@@ -101,127 +91,109 @@ it("#7286: on a card that has been there for a while a press counts at once", as
   expect(at.pressed).toHaveBeenCalledOnce();
 });
 
-it("#7286: a card that comes to stand where another was takes no click until it stands still, also one that comes between two looks", async () => {
-  const on = laidOut(420);
-  const at = await drawn(on);
-  await wait(5 * STILL_MS);
-  on.at.top = 200;
-  await at.press();
-  expect(at.pressed).not.toHaveBeenCalled();
-  // A key still presses it, so it is never called unavailable for its moving.
-  expect([at.arriving(), at.unavailable()]).toEqual([true, false]);
-  // Still on its way: the half second is from where it comes to rest.
-  await wait(300);
-  on.at.top = 180;
-  await wait(400);
-  await at.press();
-  expect(at.pressed).not.toHaveBeenCalled();
-  // A key goes to the button that has the keyboard, wherever that is now.
-  await at.press(0);
-  expect(at.pressed).toHaveBeenCalledOnce();
+it("#7286: another device answers the request above and the next Allow takes its place", async () => {
+  const first = await drawn(laidOut(200));
+  const next = laidOut(420);
+  const allow = await drawn(next);
   await wait(STILL_MS);
-  expect(at.arriving()).toBe(false);
-  await at.press();
-  expect(at.pressed).toHaveBeenCalledTimes(2);
+  await first.remove();
+  // Even a click between two looks must see the replacement.
+  next.at.top = 200;
+  await allow.press();
+  expect([allow.arriving(), allow.unavailable()]).toEqual([true, true]);
+  await wait(STILL_MS - 1);
+  await allow.press(0);
+  expect(allow.pressed).not.toHaveBeenCalled();
+  await wait(1);
+  expect([allow.arriving(), allow.unavailable()]).toEqual([false, false]);
+  await allow.press();
+  expect(allow.pressed).toHaveBeenCalledOnce();
 });
 
-it("#7286: what the person scrolls themselves can be pressed at once; what the chat scrolls under them can't", async () => {
+it("#7286: Allow works immediately while a bot writes above or below it and the chat follows", async () => {
   const on = laidOut(420);
-  const at = await drawn(on);
-  await wait(5 * STILL_MS);
-  const scroll = (by: number) => {
-    on.chat.scrollTop += by;
-    on.at.top -= by;
-  };
-  hands.wheel!({ type: "wheel", target: within(on.chat) });
-  scroll(150);
-  await at.press();
-  expect(at.pressed).toHaveBeenCalledOnce();
-  await wait(5 * STILL_MS);
-  scroll(150);
-  await at.press();
-  expect(at.pressed).toHaveBeenCalledOnce();
-  expect(at.arriving()).toBe(true);
-});
-
-for (const [what, event] of [
-  ["a wheel over another area", { type: "wheel", target: { closest: () => null } }],
-  ["a wheel over another chat", { type: "wheel", target: { closest: () => ({ scrollTop: 0 }) } }],
-  ["a scroll key that a field took", { type: "keydown", key: "End", field: true }],
-] as const)
-  it(`#7286: ${what} doesn't make the chat's own scroll the person's`, async () => {
-    const on = laidOut(420);
-    const at = await drawn(on);
-    await wait(5 * STILL_MS);
-    const target = "field" in event ? { ...within(on.chat), matches: () => true } : event.target;
-    hands[event.type]!({ ...event, target });
-    on.chat.scrollTop += 150;
-    on.at.top -= 150;
-    await at.press();
-    expect(at.pressed).not.toHaveBeenCalled();
-  });
-
-it("#7286: the chat following its end is no scroll of the person's, also while they scroll it", async () => {
-  const on = laidOut(420);
-  const at = await drawn(on);
-  await wait(5 * STILL_MS);
-  hands.wheel!({ type: "wheel", target: within(on.chat) });
-  scrolledByChat(on.chat as unknown as Element);
-  on.chat.scrollTop += 150;
+  const allow = await drawn(on);
+  await wait(STILL_MS);
+  on.at.top += 100;
+  await allow.press();
   on.at.top -= 150;
-  await at.press();
-  expect(at.pressed).not.toHaveBeenCalled();
-  // Once it has stood still, their own next scroll counts as theirs again.
-  await wait(5 * STILL_MS);
-  hands.wheel!({ type: "wheel", target: within(on.chat) });
-  on.chat.scrollTop += 80;
-  on.at.top -= 80;
-  await at.press();
-  expect(at.pressed).toHaveBeenCalledOnce();
+  await allow.press();
+  expect(allow.pressed).toHaveBeenCalledTimes(2);
+  expect([allow.arriving(), allow.unavailable()]).toEqual([false, false]);
 });
 
-it("#7286: letters typed and a pointer that only moves are no scroll of the person's own", async () => {
-  const on = laidOut(420);
-  const at = await drawn(on);
-  await wait(5 * STILL_MS);
-  hands.keydown!({ type: "keydown", key: "a", target: within(on.chat) });
-  hands.pointermove!({ type: "pointermove", buttons: 0, target: within(on.chat) });
-  on.chat.scrollTop = 150;
-  on.at.top = 270;
-  await at.press();
-  expect(at.pressed).not.toHaveBeenCalled();
+it("#7286: Deny moving into Allow's place on the same card is guarded only while it overlaps", async () => {
+  const on = laidOut(200);
+  const other = laidOut(200, on.card);
+  other.at.left = 160;
+  const allow = await drawn(on);
+  const deny = await drawn(other);
+  await wait(STILL_MS);
+  on.at.left = 160;
+  other.at.left = 40;
+  await deny.press();
+  expect(deny.pressed).not.toHaveBeenCalled();
+  expect(deny.unavailable()).toBe(true);
+  await allow.press();
+  expect(allow.pressed).not.toHaveBeenCalled();
+  other.at.top += 40;
+  await deny.press();
+  expect(deny.pressed).toHaveBeenCalledOnce();
 });
 
 it("#7286: what a press opens on a card that was there, such as Allow and save, can be pressed at once", async () => {
   const on = laidOut(200);
   await drawn(on);
   await wait(5 * STILL_MS);
-  const opened = await drawn({ ...on, button: { ...on.button } });
+  const opened = await drawn(laidOut(250, on.card));
   expect(opened.arriving()).toBe(false);
   await opened.press();
   await opened.press(0);
   expect(opened.pressed).toHaveBeenCalledTimes(2);
 });
 
-it("#7286: changing a form moves its own buttons freely but still guards another card and later moves", async () => {
+it("#7286: a choice can scroll into a sibling's old place without a swap", async () => {
+  const top = laidOut(100);
+  const next = laidOut(150, top.card);
+  await drawn(top);
+  const choice = await drawn(next);
+  await wait(STILL_MS);
+  top.at.top -= 50;
+  next.at.top -= 50;
+  await choice.press();
+  expect(choice.pressed).toHaveBeenCalledOnce();
+});
+
+it("#7286: a replacement on the same card waits only for the rest of the half second", async () => {
+  const on = laidOut(200);
+  const allow = await drawn(on);
+  await wait(STILL_MS);
+  await allow.remove();
+  await wait(300);
+  const deny = await drawn(laidOut(200, on.card));
+  await deny.press();
+  expect(deny.pressed).not.toHaveBeenCalled();
+  await wait(STILL_MS - 300);
+  await deny.press();
+  expect(deny.pressed).toHaveBeenCalledOnce();
+});
+
+it("#7286: a form opened by hand does not free a button in another card", async () => {
   const form = laidOut(200);
   const below = laidOut(420);
+  const first = await drawn(laidOut(100));
   const save = await drawn(form);
   const allow = await drawn(below);
   await wait(STILL_MS);
+  await first.remove();
   form.at.top += 40;
-  below.at.top += 40;
+  below.at.top = 100;
   formChangedByHand(form.card as Element);
-  await Promise.resolve();
+  await act(async () => {});
   await save.press();
   await allow.press();
   expect(save.pressed).toHaveBeenCalledOnce();
   expect(allow.pressed).not.toHaveBeenCalled();
-
-  form.at.top -= 80;
-  await save.press();
-  expect(save.pressed).toHaveBeenCalledOnce();
-  expect(save.arriving()).toBe(true);
 });
 
 it("#7286: a shortcut in a card goes by the card, and one that has no such button is never held back", async () => {
