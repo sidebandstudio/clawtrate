@@ -160,29 +160,32 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
       page,
     }) => {
       await open(page, "working");
-      await expect(row(page, "Working")).toBeVisible();
-      // Pressed, held and read in one go, so no check depends on how fast this runs.
-      const press = (what: string, at: number | null) =>
+      // Without a picture in the row nothing would fly.
+      await expect(row(page, "Working").locator("img")).toBeVisible();
+      // Pressed, read and held at `hold` before the browser draws again, so it never moves by itself.
+      const press = (what: string, hold: number) =>
         page.evaluate(
-          async ({ what, at }) => {
+          async ({ what, hold }) => {
             document.querySelector<HTMLElement>(what)!.click();
             await Promise.resolve();
             const [way] = document.querySelector(".mac-picture")!.getAnimations();
-            // reverse() applies its pending playback rate when the animation is ready.
-            await way!.ready;
             const was = Number(way!.currentTime);
+            // A time set while a pause is pending ends the pause and applies reverse()'s direction at
+            // once. `ready` comes frames later, and can still be the one of the pause before.
             way!.pause();
-            if (at !== null) way!.currentTime = at;
+            way!.currentTime = hold;
             return { goes: way!.playbackRate > 0 ? "to the view" : "to the row", was };
           },
-          { what, at },
+          { what, hold },
         );
       expect((await press("button.live-mac-open", 140)).goes).toBe("to the view");
       // From where it was, not from an end.
-      const back = await press(".mac-view-bar .icon-button", null);
+      const back = await press(".mac-view-bar .icon-button", 90);
       expect(back.goes).toBe("to the row");
-      expect(Math.abs(back.was - 140)).toBeLessThan(60);
-      expect((await press(".mac-picture", null)).goes).toBe("to the view");
+      expect(back.was).toBeCloseTo(140);
+      const again = await press(".mac-picture", 90);
+      expect(again.goes).toBe("to the view");
+      expect(again.was).toBeCloseTo(90);
       await page.evaluate(() => {
         for (const way of document.querySelector(".mac-picture")!.getAnimations()) way.finish();
       });
