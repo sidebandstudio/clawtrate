@@ -2,7 +2,7 @@
 // a whole engine, the stand-in of the channel service, and the app's own client.
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { ServiceWaitCard, ServiceWaitDecision } from "@clawtrate/core";
+import { MAX_SERVICE_LINKS, type ServiceWaitCard, type ServiceWaitDecision } from "@clawtrate/core";
 import { expect, it } from "vitest";
 import {
   CHANNEL,
@@ -343,6 +343,83 @@ it("#6454: two channels of one name are told apart by their workspace, also when
   expect(other).not.toBe(linkId);
   expect(byWorkspace(me).get("Harbour")).toEqual(harbour);
   expect(await read(me, harbour.key)).toMatchObject([{ stands: "post", workspace: "Harbour" }]);
+});
+
+/** Puts 64 other links of the person's before those the engine has: as many as the state holds. */
+const behindOthers: NonNullable<Options["reshape"]> = ({ serviceLinks }) => {
+  const said = serviceLinks as { links: { id: string }[] } | undefined;
+  const [first] = said?.links ?? [];
+  if (!said || !first) return;
+  const other = { ...first, place: "#rota", workspace: "Elsewhere", direct: false };
+  const others = Array.from({ length: MAX_SERVICE_LINKS }, (_, at) => ({ ...other, id: `o${at}` }));
+  said.links = [...others, ...said.links];
+};
+
+it("#6583: beyond the first 64 links a reply's card names the same workspace as its row, and a yes posts only in its own", async () => {
+  const { engine, linkId, service, window } = await asked({ showsWorkspaces: true });
+  service.slack = { workspace: "Bakery", direct: OTHER_DIRECT };
+  const other = await engine.link(OTHER_CHANNEL.placeId);
+  service.deliver(other, { threadId: "200.1" });
+  await soon(() => expect(engine.links()?.waiting).toHaveLength(2));
+  const me = await window({ reshape: behindOthers });
+  await until(me.client, () => byWorkspace(me).size === 2);
+  // What the state holds, and its bound, stay as they are.
+  const held = me.client.state.serviceLinks!.links;
+  expect(held).toHaveLength(MAX_SERVICE_LINKS);
+  expect(held.some(({ id }) => id === linkId || id === other)).toBe(false);
+  const [harbour, bakery] = [byWorkspace(me).get("Harbour")!, byWorkspace(me).get("Bakery")!];
+  for (const { key, seq, workspace } of [harbour, bakery, harbour])
+    expect(await read(me, key)).toMatchObject([{ seq, place: "#rota", workspace }]);
+
+  const [card] = await read(me, bakery.key);
+  await decide(me, bakery.seq, "post", card!.reply!.digest);
+  await until(me.client, () => byWorkspace(me).size === 1);
+  const posts = service.posted.filter(({ what }) => what.as === "post");
+  expect(posts.map((sent) => sent.linkId)).toEqual([other]);
+  expect(await read(me, harbour.key)).toMatchObject([{ stands: "post", workspace: "Harbour" }]);
+});
+
+it("#6583: beyond the first 64 links a message from direct messages still says so, with no workspace", async () => {
+  const { engine, service, window } = await asked({ showsWorkspaces: true });
+  const linkId = await engine.link(DIRECT.placeId);
+  const me = await window({ reshape: behindOthers });
+  service.ahead += 20 * 60_000;
+  engine.clock.advance(20 * 60_000);
+  await soon(() => expect(service.signedIn).toHaveLength(2));
+  await soon(() => expect(engine.links()?.reachable).toBe(true));
+  const sentAt = engine.clock.now() - 15 * 60_000;
+  await service.got(service.deliver(linkId, { sentAt, threadId: "300.1" }));
+  const { key } = await until(me.client, () =>
+    tasksOf(me).find(({ serviceWaits }) => serviceWaits?.some(({ stands }) => stands === "start")),
+  );
+  const [card] = await read(me, key);
+  expect(card).toMatchObject({ stands: "start", place: null, direct: true });
+  expect(card).not.toHaveProperty("workspace");
+});
+
+it("#6583: a card whose link is gone names the channel alone, never the workspace of another, and the links go with the connection", async () => {
+  const { linkId, window } = await asked({ showsWorkspaces: true });
+  let gone = false;
+  const me = await window({
+    reshape: (frame) => {
+      behindOthers(frame);
+      const said = frame.serviceLinks as { links: { id: string }[] } | undefined;
+      if (gone && said) said.links = said.links.filter(({ id }) => id !== linkId);
+    },
+  });
+  const { card, key } = await shown(me);
+  expect(card.workspace).toBe("Harbour");
+  expect(me.client.serviceLinks()).toHaveLength(MAX_SERVICE_LINKS + 1);
+  // It comes back to a list without that link.
+  gone = true;
+  me.sockets.at(-1)!.socket.terminate();
+  await until(me.client, ({ connection }) => connection.status !== "connected");
+  expect(me.client.serviceLinks()).toEqual([]);
+  me.clock.advance(60_000);
+  await until(me.client, ({ serviceLinks }) => serviceLinks !== undefined);
+  const [now] = await read(me, key);
+  expect(now).toMatchObject({ place: "#rota", stands: "post" });
+  expect(now).not.toHaveProperty("workspace");
 });
 
 it("#6454: a computer that gives no workspace, and an app that doesn't ask for it, name the channel alone", async () => {

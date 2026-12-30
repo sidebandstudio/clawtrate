@@ -573,6 +573,8 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
            ORDER BY turns.rowid LIMIT 1) AS waits_for,
          (SELECT turns.subscription_id FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'running' AND turns.works_on IS NULL LIMIT 1) AS runs_on,
+         (SELECT json_object('turnId', turns.id, 'startedAt', turns.started_at) FROM turns
+           WHERE turns.task_id = tasks.id AND turns.status = 'running' LIMIT 1) AS running,
          (SELECT turns.id FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'running' LIMIT 1) AS running_turn,
          ${ACTIVITY_AT} AS activity_at,
@@ -615,6 +617,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(row.not_tried_json != null && { notTriedAgain: notTriedOf(row.not_tried_json) }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
       ...(row.runs_on != null && { runsOn: runsOn(db, String(row.runs_on)) }),
+      ...(row.running != null && { running: JSON.parse(String(row.running)) }),
       ...(row.running_turn != null &&
         onAnother(
           String(row.id),

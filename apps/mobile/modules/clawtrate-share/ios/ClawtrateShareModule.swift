@@ -27,9 +27,30 @@ public final class ClawtrateShareModule: Module {
   /// Sheets cancelled before they were presented, and those presented and not yet settled.
   private var cancelled = Set<String>()
   private var presented = Set<String>()
+  private static var sweptInbox = false
 
   public func definition() -> ModuleDefinition {
     Name("ClawtrateShare")
+
+    // The scene appends on the main queue. A second delivery can't land between reading and clearing.
+    AsyncFunction("takeOpenedFiles") { () -> [String] in
+      let defaults = UserDefaults.standard
+      let key = "clawtrate.openedFile"
+      let files = defaults.stringArray(forKey: key) ?? []
+      if !Self.sweptInbox {
+        Self.sweptInbox = true
+        Self.sweepInbox(keeping: files)
+      }
+      if !files.isEmpty { defaults.removeObject(forKey: key) }
+      return files
+    }.runOnQueue(.main)
+
+    // A native alert, picker or sheet can still be up after its React screen has left.
+    AsyncFunction("canPresentFile") { () -> Bool in
+      guard let top = Self.presenter() else { return false }
+      return top.presentingViewController == nil && top.transitionCoordinator == nil
+        && top.view.window?.windowLevel == .normal
+    }.runOnQueue(.main)
 
     AsyncFunction("share") { (id: String, uri: String, promise: Promise) in
       var settled = false
@@ -78,6 +99,25 @@ public final class ClawtrateShareModule: Module {
     Function("photosOff") { () -> Bool in
       let status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
       return status == .denied || status == .restricted
+    }
+  }
+
+  private static func sweepInbox(keeping files: [String]) {
+    // The scene and FileManager can spell the same container path differently.
+    let waiting = Set(files.compactMap { URL(string: $0)?.lastPathComponent })
+    let manager = FileManager.default
+    let inbox = URL.documentsDirectory.appending(path: "Inbox", directoryHint: .isDirectory)
+    let keys: Set<URLResourceKey> = [.fileResourceTypeKey, .addedToDirectoryDateKey]
+    guard (try? inbox.resourceValues(forKeys: [.fileResourceTypeKey]))?.fileResourceType == .directory,
+      let copies = try? manager.contentsOfDirectory(at: inbox, includingPropertiesForKeys: Array(keys))
+    else { return }
+    // iOS can copy a photo before it delivers the URL. Its creation date can be years old.
+    let cutoff = Date(timeIntervalSinceNow: -3600)
+    for copy in copies where !waiting.contains(copy.lastPathComponent) {
+      guard let values = try? copy.resourceValues(forKeys: keys), values.fileResourceType == .regular,
+        let added = values.addedToDirectoryDate, added < cutoff
+      else { continue }
+      try? manager.removeItem(at: copy)
     }
   }
 

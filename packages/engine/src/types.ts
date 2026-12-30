@@ -1,6 +1,7 @@
 import type { RequestAnswer, UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
 import type { KeptModel } from "./agents/models.ts";
+import type { widgetView } from "./widgets.ts";
 import type { AppView } from "./apps/apps.ts";
 import type { ChangesView } from "./bots/changes.ts";
 import type { DeletedView } from "./bots/deleted.ts";
@@ -205,6 +206,7 @@ export interface StateView
     BotTeamView,
     BotTeamChatView,
     AppView,
+    ReturnType<typeof widgetView>,
     CheckInView,
     ChangesView,
     DeletedView,

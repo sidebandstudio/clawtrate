@@ -491,7 +491,9 @@ it("#3617: a device from before the record kept who made its code stays, and its
   const record = testRecord(path);
   onTestFinished(() => record.close());
   const { port } = await serve(record, { clock: manualClock() });
-  expect(devices()).toEqual(before.map((device) => ({ ...device, made_by: null })));
+  expect(devices()).toEqual(
+    before.map((device) => ({ ...device, made_by: null, shows_widgets: 0 })),
+  );
   expect(record.deviceRows().all()).toMatchObject([
     { id: "device-0", madeBy: null },
     { id: "device-1", madeBy: null },

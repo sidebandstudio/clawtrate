@@ -9,6 +9,7 @@ import type {
   TeamChat,
   TeamStopped,
 } from "./bot-teams.ts";
+import type { ShownWidget } from "./widgets.ts";
 import type { AppSummary } from "./apps.ts";
 import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
@@ -125,6 +126,8 @@ export type ConnectionState = {
   pushOffUntil?: boolean;
   /** And `botCode`, a code for the bot in a notification (its welcome's `pushBotCode`). */
   pushBotCode?: boolean;
+  pushWidgets?: boolean;
+  pushActivities?: boolean;
   /**
    * The engine keeps a deleted routine to put back (its welcome's `routineRestore`): Delete goes at
    * once with Undo. False on a gateway and on an engine from before: Delete asks first.
@@ -216,6 +219,7 @@ export type ConnectionState = {
   apps?: boolean;
   /** Deleting a bot keeps its saved apps on this engine. */
   appsStay?: boolean;
+  widgets?: boolean;
   /** Saved pages compare edits with the values they started from. */
   pageEdits?: boolean;
   engineStartId?: string;
@@ -828,6 +832,8 @@ export type Task = {
   lastInteractionAt?: number;
   /** When the gateway says the run named by the session's status began. */
   runStartedAt?: number;
+  /** On the engine, the turn that runs, also while it waits on someone. */
+  running?: { turnId: string; startedAt: number };
   status: TaskStatus;
   unread: boolean;
   /**
@@ -1908,9 +1914,10 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
  * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
  * many of its routines are paused because they came over (`pausedReason: "imported"`), left out
  * when it wasn't read (a run still running, or one that brought no routine over), and for a bot
- * already here, `added`: how many chats the run made for it, which its Undo removes. `unfinished`:
- * the run ended before it finished the bot, which may be missing something, or, with no `botId`,
- * before it began it. An older engine may leave out a bot a restart made it lose count of.
+ * already here, `added`: how many chats the run made for it, which its Undo removes, `addedKeys`:
+ * which they are. `unfinished`: the run ended before it finished the bot, which may be missing
+ * something, or, with no `botId`, before it began it. An older engine may leave out a bot a restart
+ * made it lose count of.
  */
 export type ImportResult = {
   id: string;
@@ -1926,6 +1933,7 @@ export type ImportResult = {
     items?: ImportLeftItem[];
     paused?: number;
     added?: number;
+    addedKeys?: string[];
     /** The engine confirms this run made the bot, even if the preview said it was here. */
     made?: true;
     /** Why no bot was made for it, in the engine's words. */
@@ -2698,6 +2706,15 @@ export type BotHome = {
  */
 export type T3CodeLook = { found: boolean; why?: string } | null;
 
+export interface WidgetSummary {
+  id: string;
+  botId: string;
+  taskId: string;
+  appId?: string;
+  widget: ShownWidget;
+  madeAt: number;
+}
+
 export type ClawtrateState = {
   connection: ConnectionState;
   /** Stable across reconnects, including when this is the only home. */
@@ -2799,6 +2816,7 @@ export type ClawtrateState = {
   /** On an engine that keeps them, the apps this person may see (`apps.ts`), in the order they were made. */
   apps?: AppSummary[];
   removedAppsWithoutBot?: true;
+  widgets?: WidgetSummary[];
   /** On the engine, its own update from the app (`EngineUpdateState`). */
   engineUpdate?: EngineUpdateState;
   /**

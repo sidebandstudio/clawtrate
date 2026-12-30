@@ -3,6 +3,7 @@
 // itself. Copy takes the words and leaves them here; only Discard lets go of them.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Dialog } from "./bots/Dialog.tsx";
+import { useAnnouncer } from "./bots/parts.tsx";
 import { onDraftWritten } from "./Composer.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { GONE_WORDS as W, type GoneChat } from "./gone-chat.ts";
@@ -48,6 +49,9 @@ export function DeletedChat({
   const [shown, setShown] = useState<Unsent | null>(null);
   const section = useRef<HTMLElement>(null);
   const { copied, copy } = useCopied();
+  // The shell's live region is inert while the recovered message is open in a dialog.
+  const [announcer, sayHere] = useAnnouncer();
+  const announce = line === null ? sayHere : onAnnounce;
   const read = useCallback(() => setShown(unsentOf({ gatewayId, task })), [gatewayId, task]);
   useLayoutEffect(() => {
     if (line !== null) letGoSecret(key);
@@ -110,7 +114,7 @@ export function DeletedChat({
                 data-variant="primary"
                 onClick={() =>
                   void copy(text).then((result) =>
-                    onAnnounce(result === "copied" ? W.copied : W.notCopied),
+                    announce(result === "copied" ? W.copied : W.notCopied),
                   )
                 }
               >
@@ -146,6 +150,7 @@ export function DeletedChat({
     return (
       <Dialog kind="confirm" labelledBy="unsent-title" onClose={onBack}>
         {message}
+        {announcer}
       </Dialog>
     );
   return (

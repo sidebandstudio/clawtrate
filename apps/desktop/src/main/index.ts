@@ -148,6 +148,7 @@ import {
   startNotifications,
   systemNotifierFor,
 } from "./notifications.ts";
+import { removeWindowsToasts } from "./windows-toast-history.ts";
 import { notificationSettings } from "./notification-settings.ts";
 import { OpenedPictures } from "./open-picture.ts";
 import {
@@ -2280,7 +2281,11 @@ async function startInterface(): Promise<void> {
   // Only a person's own packaged app reaches the system: never a development build or a test.
   const notifications = startNotifications({
     system: systemNotifierFor(SETUP.kind, () =>
-      electronNotifier(Notification, addedOnceFile(join(userDir, "request-notified"))),
+      electronNotifier(
+        Notification,
+        addedOnceFile(join(userDir, "request-notified")),
+        appUserModelId ? removeWindowsToasts : undefined,
+      ),
     ),
     file: notificationFileAt(join(userDir, "notifications.json")),
     platform: process.platform,

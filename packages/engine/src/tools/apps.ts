@@ -90,7 +90,7 @@ const isKept = (state: StateView, app: KeptApp, { botId, taskId, turnId }: ToolC
  * The app as it is now and whose words ask, or a refusal: the only way a tool gets to one. What was
  * read of a Google account in the app counts as read in this chat from here on.
  */
-function reach(
+export function reach(
   context: ToolContext,
   appId: string,
   need: "read" | "change" | "own",
