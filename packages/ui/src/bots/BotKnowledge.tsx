@@ -965,6 +965,7 @@ export function KnowledgePage({
                       removeMemoryLine(
                         name,
                         fromFile !== null && present.has(fromFile) ? fromFile : null,
+                        each.scope === "personal",
                       ),
                       REMOVE_MEMORY,
                     )}

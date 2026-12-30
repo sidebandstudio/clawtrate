@@ -2176,6 +2176,7 @@ async function knowledge(manage = true) {
   }));
   const list: BotReferences = { files: [trip], memory: [], steps: [] };
   const references = vi.fn(async () => list);
+  const memoryReads = vi.fn(async () => ({ items: [] }));
   const read = vi.fn(async () => ({ name: trip.name, text: "Pack" }));
   const write = vi.fn(async (_command: BridgeCommand) => {});
   const send = async (command: BridgeCommand) => {
@@ -2192,7 +2193,7 @@ async function knowledge(manage = true) {
       case "removeMemoryItem":
         return write(command);
       case "listMemoryItems":
-        return { items: [] };
+        return memoryReads();
       default:
         return refuse(command);
     }
@@ -2253,6 +2254,8 @@ async function knowledge(manage = true) {
     stamp,
     list,
     references,
+    memoryReads,
+    view,
     read,
     write,
     picked,
@@ -2555,4 +2558,104 @@ it("#8256: a late read or pick cannot cross to another profile, even when the bo
   expect(page.find("knowledge-text")?.props.value).toBe("");
   expect(page.text()).not.toContain("Left behind");
   expect(page.write).not.toHaveBeenCalled();
+});
+
+it("#8256: a personal memory removal warns about every bot and refreshes the profile even after Back", async () => {
+  const page = await knowledge();
+  page.list.memory.push({
+    id: "m",
+    scope: "personal",
+    text: "Pack light.",
+    from: { kind: "passage" },
+    updatedAt: 1,
+    revision: "one",
+  });
+  await page.press("profile-knowledge");
+  await page.press("knowledge-remove-memory:m");
+  const line = alert.mock.calls.at(-1)![1];
+  const pending = deferred<void>();
+  page.write.mockReturnValueOnce(pending.promise);
+  await page.confirm();
+  expect(page.memoryReads).toHaveBeenCalledTimes(1);
+  const back = page.view.root.findAll((node) => String(node.type) === "BackButton").at(-1)!;
+  await act(async () => back.props.onPress({ nativeEvent: {} }));
+  expect(page.find("knowledge-give")).toBeUndefined();
+  await act(async () => pending.resolve());
+  expect(page.memoryReads).toHaveBeenCalledTimes(2);
+  expect(line).toContain("every bot that uses your profile");
+});
+
+it("#8256: Files can return while inactive without losing the sheet or sending a write", async () => {
+  const listeners = new Set<(state: "active" | "inactive") => void>();
+  const spy = vi.spyOn(AppState, "addEventListener").mockImplementation((_, fn) => {
+    listeners.add(fn);
+    return { remove: () => listeners.delete(fn) };
+  });
+  const state = (value: "active" | "inactive") =>
+    act(async () => {
+      AppState.currentState = value;
+      for (const fn of listeners) fn(value);
+    });
+  try {
+    const page = await knowledge();
+    await page.press("profile-knowledge");
+    await page.press("knowledge-give");
+    const pick = deferred<Awaited<ReturnType<typeof page.pickers.files>>>();
+    page.pickers.files.mockReturnValueOnce(pick.promise);
+    await page.press("knowledge-pick");
+    await state("inactive");
+    await act(async () => pick.resolve({ status: "picked", files: [page.picked] }));
+    expect(page.find("knowledge-text")?.props.value).toBe("Pack.\n");
+    await page.press("knowledge-save");
+    expect(page.write).not.toHaveBeenCalled();
+    await state("active");
+    expect(page.find("knowledge-fileName")?.props.value).toBe("Cafe-guide.md");
+    await page.press("knowledge-save");
+    expect(page.write).toHaveBeenCalledTimes(1);
+  } finally {
+    AppState.currentState = "active";
+    spy.mockRestore();
+  }
+});
+
+it("#8256: Knowledge asks for one file and keeps the draft if Files returns several", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  await page.press("knowledge-give");
+  await page.type("text", "Original");
+  page.pickers.files.mockResolvedValueOnce({
+    status: "picked",
+    files: [page.picked, { ...page.picked, name: "second.txt", uri: "second" }],
+  });
+  await page.press("knowledge-pick");
+  expect(page.pickers.files).toHaveBeenCalledWith(false);
+  expect(page.pickers.remove).toHaveBeenCalledTimes(2);
+  expect(page.pickers.read).not.toHaveBeenCalled();
+  expect(page.find("knowledge-text")?.props.value).toBe("Original");
+  expect(page.text()).toContain("Choose one file");
+});
+
+it("#8256: an unanswered save leaves files readable and a late answer keeps newer words", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  await page.press("knowledge-give");
+  await page.type("text", "Original");
+  const pending = deferred<void>();
+  page.write.mockReturnValueOnce(pending.promise);
+  await page.press("knowledge-save");
+  await page.press("knowledge-cancel");
+  expect(page.find("knowledge-text")).toBeUndefined();
+  await page.redraw(false);
+  await page.redraw();
+  await page.press("knowledge-view-trip.txt");
+  expect(page.find("knowledge-file")?.props.children).toBe("Pack");
+  await page.press("knowledge-give");
+  expect(page.find("knowledge-text")?.props.value).toBe("Original");
+  await page.type("text", "Newer words");
+  await page.press("knowledge-save");
+  expect(page.write).toHaveBeenCalledTimes(1);
+  page.references.mockResolvedValueOnce({ ...page.list, files: [{ ...trip, name: "notes.txt" }] });
+  await act(async () => pending.resolve());
+  expect(page.find("knowledge-text")?.props.value).toBe("Newer words");
+  expect(page.find("knowledge-view-notes.txt")).toBeDefined();
 });

@@ -1475,6 +1475,7 @@ export function BotProfile({
                             shown={visible ? roster : null}
                             canManage={connection.canManage}
                             changed={(use) => {
+                              if (!current()) return;
                               if (use === "memory") setMemorySaves((n) => n + 1);
                               if (use === "steps") retrySkills();
                             }}

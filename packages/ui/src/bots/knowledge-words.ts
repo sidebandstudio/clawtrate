@@ -119,8 +119,12 @@ export function removeFileLine(bot: string, remembered: number): string {
   return `${bot} stops getting this file. ${kept}`;
 }
 /** What removing a memory does, and that the file it came from stays. */
-export const removeMemoryLine = (bot: string, file: string | null) =>
-  `${bot} stops getting this.${file === null ? "" : ` ${file} stays in ${bot}'s files.`}`;
+export function removeMemoryLine(bot: string, file: string | null, personal: boolean) {
+  const line = personal
+    ? "This removes the memory for every bot that uses your profile."
+    : `${bot} stops getting this.`;
+  return file === null ? line : `${line} ${file} stays in ${bot}'s files.`;
+}
 /** What removing a file the bot no longer has does: it only leaves the list. */
 export const removeMissingLine = (bot: string) =>
   `This takes it off the list. Nothing in ${bot}'s files changes.`;

@@ -59,7 +59,7 @@ type Props = {
   changed: (use: W.ReferenceUse) => void;
 };
 
-type Edit = { draft: Draft; saving: boolean; error?: string };
+type Edit = { draft: Draft; saving: boolean; answered: number; error?: string };
 
 // Leaving the profile can replace the whole stack mid-save. Keep the pick in memory only.
 const edits = new WeakMap<PhoneClient, Map<string, Store<Edit>>>();
@@ -68,20 +68,24 @@ function editFor(client: PhoneClient, key: string) {
   let bots = edits.get(client);
   if (!bots) edits.set(client, (bots = new Map()));
   let edit = bots.get(key);
-  if (!edit) bots.set(key, (edit = createStore<Edit>({ draft: blank, saving: false })));
+  if (!edit)
+    bots.set(key, (edit = createStore<Edit>({ draft: blank, saving: false, answered: 0 })));
   return edit;
 }
 
 export function ProfileKnowledge({ shown, ...props }: Props & { shown: ShownStamp | null }) {
   const { client } = useRuntime();
   const active = useInFront(shown !== null);
-  if (!active || !shown) return <Txt color="text-muted">{W.LOADING}</Txt>;
+  // The system picker can leave the app inactive until after it hands over its copy.
+  if (!shown || (!active && AppState.currentState !== "inactive"))
+    return <Txt color="text-muted">{W.LOADING}</Txt>;
   const key = JSON.stringify([shown.gatewayId, shown.target, props.bot.id, props.bot.createdAt]);
   return (
     <Knowledge
       key={JSON.stringify([key, shown.connectedAt, props.canManage])}
       {...props}
       shown={shown}
+      active={active}
       edit={editFor(client, key)}
     />
   );
@@ -100,10 +104,11 @@ function Knowledge({
   bot,
   name,
   shown,
+  active,
   canManage,
   changed,
   edit,
-}: Props & { shown: ShownStamp; edit: Store<Edit> }) {
+}: Props & { shown: ShownStamp; active: boolean; edit: Store<Edit> }) {
   const runtime = useRuntime();
   const { client, send, redactExcerpt } = runtime;
   const { c } = useTheme();
@@ -111,6 +116,7 @@ function Knowledge({
   const usesProfile = bot.usesProfile !== false;
   const clean = (text: string) => profileWords({ text, cut: false }, runtime);
   const saving = useSyncExternalStore(edit.subscribe, () => edit.get().saving);
+  const answered = useSyncExternalStore(edit.subscribe, () => edit.get().answered);
   const [giving, setGiving] = useState(false);
   const [open, setOpen] = useState<{ file: ListedFile; text: string | null }>();
   const [failure, setFailure] = useState<string>();
@@ -128,22 +134,22 @@ function Knowledge({
     if (!usesProfile && edit.get().draft.scope === "personal")
       edit.update((was) => ({ ...was, draft: { ...was.draft, scope: "bot" } }));
   }, [edit, usesProfile]);
-  const current = () => {
+  const current = (picking = false) => {
     const now = client.store.get();
     const roster = botListStamp(now.connection, now.discovery);
     return (
       live.current === edit &&
-      AppState.currentState === "active" &&
+      (AppState.currentState === "active" || (picking && AppState.currentState === "inactive")) &&
       roster !== null &&
       sameShown(roster, shown) &&
       now.connection.canManage === canManage &&
       now.bots.some((each) => each.id === botId && each.createdAt === bot.createdAt)
     );
   };
-  const check = () => {
+  const check = (picking = false) => {
     const now = client.store.get();
     if (
-      !current() ||
+      !current(picking) ||
       !canManage ||
       now.bots.find((each) => each.id === botId)?.usesProfile !== bot.usesProfile
     )
@@ -158,7 +164,7 @@ function Knowledge({
       throw new Error(problem(error, redactExcerpt), { cause: error });
     }
   };
-  const [read, retry] = useKeyedRead(saving ? null : "knowledge", list, edit);
+  const [read, retry] = useKeyedRead(active ? String(answered) : null, list, edit);
   const listError = read.status === "error" ? read.error : undefined;
   const data = read.status === "ready" ? read.value : null;
   const { files, memory, steps, present, memoryRow, rememberedFrom } = knowledgeItems(
@@ -169,7 +175,7 @@ function Knowledge({
   useFormAlert(giving ? undefined : (failure ?? listError ?? done));
 
   const run = async (work: () => Promise<void>) => {
-    if (!current() || pending.current || edit.get().saving) return;
+    if (!current() || pending.current) return;
     pending.current = true;
     setBusy(true);
     setFailure(undefined);
@@ -216,16 +222,14 @@ function Knowledge({
         if (!current()) return;
         if (!listedStill(now, what)) return setFailure(changedLine(now));
         await send(removeReference(what, botId, check()));
+        changed(what.kind);
         setDone(what.kind === "memory" ? W.MEMORY_REMOVED : W.removedLine(clean(what.name)));
       } catch (error) {
         const now = await list().catch(() => null);
         if (now && !listedStill(now, what)) return setFailure(changedLine(now));
         throw error;
       } finally {
-        if (current()) {
-          retry();
-          changed(what.kind);
-        }
+        if (current()) retry();
       }
     });
 
@@ -274,7 +278,7 @@ function Knowledge({
         <Button
           variant="primary"
           label={W.giveHeading(name)}
-          disabled={held}
+          disabled={busy}
           testID="knowledge-give"
           onPress={() => {
             setFailure(undefined);
@@ -293,9 +297,8 @@ function Knowledge({
           check={check}
           close={() => setGiving(false)}
           saved={(use) => {
-            setGiving(false);
             setDone(W.givenLine(use, name));
-            if (current()) changed(use);
+            changed(use);
           }}
         />
       )}
@@ -339,7 +342,7 @@ function Knowledge({
                   label={action}
                   spoken={`${action}, ${title}`}
                   testID={`knowledge-view-${file.name}`}
-                  disabled={held}
+                  disabled={busy}
                   onPress={() =>
                     viewing && viewing.text !== null ? setOpen(undefined) : void view(file)
                   }
@@ -393,7 +396,11 @@ function Knowledge({
                   entryId: item.entryId,
                   from: item.from,
                 },
-                W.removeMemoryLine(name, file && present.has(file) ? clean(file) : null),
+                W.removeMemoryLine(
+                  name,
+                  file && present.has(file) ? clean(file) : null,
+                  item.scope === "personal",
+                ),
                 W.REMOVE_MEMORY,
                 title.slice(0, 40),
               )}
@@ -437,14 +444,14 @@ function GiveSheet({
   name: string;
   usesProfile: boolean;
   edit: Store<Edit>;
-  check: () => ReturnType<typeof editStamp>;
+  check: (picking?: boolean) => ReturnType<typeof editStamp>;
   close: () => void;
   saved: (use: W.ReferenceUse) => void;
 }) {
   const { c } = useTheme();
   const { pickers, send, redactExcerpt } = useRuntime();
   const animation = useSheetAnimation();
-  const { draft, saving, error } = useSyncExternalStore(edit.subscribe, edit.get);
+  const { draft, saving, answered, error } = useSyncExternalStore(edit.subscribe, edit.get);
   const { file, use, text, scope } = draft;
   const [picking, setPicking] = useState(false);
   const pending = useRef(false);
@@ -462,14 +469,19 @@ function GiveSheet({
   }, [error]);
   const busy = saving || picking;
   const change = (next: Partial<Draft>) => {
-    if (!live.current || edit.get().saving) return;
-    edit.update((was) => ({ draft: { ...was.draft, ...next }, saving: false }));
+    if (!live.current) return;
+    edit.update((was) => ({
+      draft: { ...was.draft, ...next },
+      saving: was.saving,
+      answered: was.answered,
+    }));
   };
   const cancel = () => {
-    if (!live.current || pending.current || edit.get().saving) return;
+    if (!live.current || pending.current) return;
+    if (edit.get().saving) return close();
     const discard = () => {
       if (!live.current || edit.get().draft !== draft || edit.get().saving) return;
-      edit.set({ draft: blank, saving: false });
+      edit.set({ draft: blank, saving: false, answered });
       close();
     };
     if (!typed(draft)) return discard();
@@ -483,19 +495,21 @@ function GiveSheet({
     pending.current = true;
     setPicking(true);
     const refuse = (error: string) => {
-      if (live.current && edit.get().draft === draft) edit.set({ draft, saving: false, error });
+      if (live.current && edit.get().draft === draft)
+        edit.set({ draft, saving: false, answered, error });
     };
     try {
       check();
-      const picked = await pickers.files();
+      const picked = await pickers.files(false);
       if (picked.status !== "picked") return;
       try {
+        if (picked.files.length > 1) return refuse("Choose one file at a time.");
         const first = picked.files[0];
         if (!first || !live.current) return;
-        check();
+        check(true);
         if (first.bytes > MAX_REFERENCE_BYTES) return refuse(W.FILE_TOO_LARGE);
         const bytes = fromBase64(await pickers.read(first.uri));
-        check();
+        check(true);
         if (!bytes) return refuse(W.FILE_UNREAD);
         if (bytes.length > MAX_REFERENCE_BYTES) return refuse(W.FILE_TOO_LARGE);
         const words = utf8Strict(bytes);
@@ -516,18 +530,31 @@ function GiveSheet({
   };
   const give = async () => {
     if (!live.current || pending.current || edit.get().saving || edit.get().draft !== draft) return;
+    if (AppState.currentState !== "active") return;
     const invalid = giveProblem(draft);
-    if (invalid) return edit.set({ draft, saving: false, error: invalid });
+    if (invalid) return edit.set({ draft, saving: false, answered, error: invalid });
     try {
       // The phone sends directly to the session. Apply the Mac bridge's byte and name limits too.
       const command = parseBridgeCommand(giveReference(draft, botId, usesProfile, check()));
-      edit.set({ draft, saving: true });
+      edit.set({ draft, saving: true, answered });
       await send(command);
-      edit.update((was) => ({ draft: { ...blank, use, scope: was.draft.scope }, saving: false }));
-      if (live.current) saved(use);
     } catch (failure) {
-      edit.update((was) => ({ ...was, saving: false, error: problem(failure, redactExcerpt) }));
+      edit.update((was) => ({
+        ...was,
+        saving: false,
+        answered: answered + 1,
+        error: problem(failure, redactExcerpt),
+      }));
+      return;
     }
+    const unchanged = edit.get().draft === draft;
+    edit.update((was) => ({
+      draft: unchanged ? { ...blank, use, scope } : was.draft,
+      saving: false,
+      answered: answered + 1,
+    }));
+    if (live.current && unchanged) close();
+    saved(use);
   };
   const field = (
     key: "text" | "fileName" | "stepsName" | "stepsWhen",
@@ -543,7 +570,7 @@ function GiveSheet({
           accessibilityLabel={label}
           testID={`knowledge-${key}`}
           value={value}
-          editable={!busy}
+          editable={!picking}
           multiline={key === "text"}
           autoCorrect={!isName}
           autoCapitalize={isName ? "none" : "sentences"}
@@ -580,7 +607,12 @@ function GiveSheet({
           id="knowledge"
           bodyID="knowledge-body"
           title={W.KNOWLEDGE}
-          cancel={{ testID: "knowledge-cancel", label: W.CANCEL, disabled: busy, onPress: cancel }}
+          cancel={{
+            testID: "knowledge-cancel",
+            label: saving ? "Close" : W.CANCEL,
+            disabled: picking,
+            onPress: cancel,
+          }}
           action={{
             testID: "knowledge-save",
             label: W.giveButton(use, name),
