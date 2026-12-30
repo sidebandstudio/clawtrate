@@ -1,9 +1,9 @@
 // Bot teams (#4322): several of a person's bots, one that leads, and what each does
 // there. Joining changes nothing of a bot: its rules, access, memory, folder and subscription stay
 // its own, and a role is words, never a permission. Nothing here starts a run.
+import { readMeta, writeMeta } from "../schema.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
-import { readMeta, writeMeta } from "../schema.ts";
 import type { Decider, Payload, Projector, Reader, StateView, StoredEvent } from "../types.ts";
 import {
   BOT_TEAM_GOAL_MAX_CHARS,
