@@ -198,23 +198,21 @@ export function MemoryList({
     let messageId = null;
     try {
       if (!current() || !work) throw new Error("The connection was lost.");
-      if (source.turnId !== null) {
-        // Keep the unseen follow until the reader takes over, so history never reloads.
-        work.follow(key, true);
-        try {
-          messageId = await findSource(
-            { getState: store.get, subscribe: store.subscribe, send: () => work.loadEarlier(key) },
-            key,
-            source.turnId,
-            mine.signal,
-          );
-          if (!mine.signal.aborted && current()) {
-            await send({ type: "openSession", key });
-            held = true;
-          }
-        } finally {
-          work.unfollow(key, true);
+      // Keep the unseen follow until the reader takes over, so history never reloads.
+      work.follow(key, true);
+      try {
+        messageId = await findSource(
+          { getState: store.get, subscribe: store.subscribe, send: () => work.loadEarlier(key) },
+          key,
+          source.turnId,
+          mine.signal,
+        );
+        if (!mine.signal.aborted && current()) {
+          await send({ type: "openSession", key });
+          held = true;
         }
+      } finally {
+        work.unfollow(key, true);
       }
       if (!current()) throw new Error("The connection was lost.");
     } catch (error) {

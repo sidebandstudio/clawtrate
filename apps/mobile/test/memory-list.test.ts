@@ -338,7 +338,7 @@ it.each(["gone", null])(
   },
 );
 
-it.each(["covered", "edit", "add", "machine", "newer"])(
+it.each(["covered", "edit", "add", "machine"])(
   "#8198: a slow read cannot take over after %s",
   async (choice) => {
     const m = await memories();
@@ -359,18 +359,37 @@ it.each(["covered", "edit", "add", "machine", "newer"])(
       await act(async () => button.props.onPress({ nativeEvent: {} }));
       expect(prompt).toHaveBeenCalled();
     }
-    if (choice === "newer") {
-      await m.update({ items: [{ ...saved, source: { ...source, turnId: null } }] });
-      await m.press();
-      expect(m.onChat).toHaveBeenCalledOnce();
-      m.onChat.mockClear();
-    }
     await act(async () => wait.resolve());
     expect(m.onChat).not.toHaveBeenCalled();
     expect(m.send).toHaveBeenCalledWith({ type: "closeSession", key: chat.key });
     expect(m.work.unfollow).toHaveBeenCalledWith(chat.key, true);
   },
 );
+
+it("#8198: a newer press takes over from a slow read and opens the chat once", async () => {
+  const m = await memories();
+  m.read();
+  const wait = deferred<void>();
+  m.send.mockReturnValueOnce(wait.promise);
+  await m.press();
+  await m.update({ items: [{ ...saved, source: { ...source, turnId: null } }] });
+  await m.press();
+  expect(m.onChat).not.toHaveBeenCalled();
+  await act(async () => wait.resolve());
+  expect(m.onChat).toHaveBeenCalledOnce();
+  expect(m.onChat).toHaveBeenCalledWith(expect.objectContaining({ messageId: null }));
+});
+
+it("#8198: a memory that names no message says why its chat can't open", async () => {
+  const m = await memories();
+  await m.update({ items: [{ ...saved, source: { ...source, turnId: null } }] });
+  m.send.mockRejectedValueOnce(new Error("Close another chat first."));
+  await m.press();
+  expect(m.text()).toContain("Couldn't open this chat. Close another chat first.");
+  expect(m.onChat).not.toHaveBeenCalled();
+  await m.press();
+  expect(m.onChat).toHaveBeenCalledOnce();
+});
 
 it("#8198: a refused reader beside Memory leaves no hold behind when the preview closes", async () => {
   const m = await memories();
