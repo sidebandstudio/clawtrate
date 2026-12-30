@@ -70,25 +70,26 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
   const [failed, setFailed] = useState(false);
   const [asks, setAsks] = useState(0);
   const [reopens, setReopens] = useState(0);
+  const parked = props.onScreen === false || props.show === null;
+  const deferSource = parked && source?.n !== version;
   // The version before it stays drawn until this one is read.
   useEffect(() => {
-    let shown = true;
+    if (deferSource) return;
+    const reading = new AbortController();
     setFailed(false);
     openApps
-      .whenConnected(() => {
+      .whenConnected(reading.signal, () => {
         const { gatewayId, target } = client.store.get().connection;
         return send({ type: "readAppSource", appId, n: version, stamp: { gatewayId, target } });
       })
       .then(
-        (read) => shown && setSource(read),
-        () => shown && setFailed(true),
+        (read) => !reading.signal.aborted && setSource(read),
+        () => !reading.signal.aborted && setFailed(true),
       );
-    return () => {
-      shown = false;
-    };
-  }, [appId, version, asks, openApps, send, client]);
+    return () => reading.abort();
+  }, [appId, version, asks, openApps, send, client, deferSource]);
   const trialOf = trial ? source?.collections : undefined;
-  const waits = trial && !trialOf;
+  const waits = (trial && !trialOf) || (parked && !opened);
   useEffect(() => {
     if (waits) return;
     let shown = true;
