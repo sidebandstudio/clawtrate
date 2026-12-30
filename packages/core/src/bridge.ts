@@ -579,7 +579,8 @@ export type BridgeCommand =
    * for another task, this one is closed first.
    */
   | { type: "openSession"; key: string; preview?: true; spare?: true }
-  | { type: "closeSession"; key: string }
+  /** `preview`: the hold a preview opened, for a host that counts both. */
+  | { type: "closeSession"; key: string; preview?: true }
   /**
    * Read a task this viewer holds again, as the retry of a failed history read.
    * With `failed`, the host reads only if the task is still in `error` with that error.
