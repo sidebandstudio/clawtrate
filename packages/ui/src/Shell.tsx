@@ -33,6 +33,7 @@ import { findHistory, searchEarlier } from "./find-history.ts";
 import { transcriptInSync } from "./live-flags.ts";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -96,6 +97,7 @@ import { useChatCovered } from "./open-over-window.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
 import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
+import { DraftReturn } from "./draft-return.ts";
 import { leaveDraft, messageBox, resumeDraft, takeCaret } from "./draft-caret.ts";
 import {
   CATCHING_UP,
@@ -2207,6 +2209,19 @@ export function Shell({
   if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
   const chatShown = !paneCovered && !settingsShown && (!onePane || view === "detail");
+  const returning = useContext(DraftReturn);
+  useLayoutEffect(() => {
+    returning?.show(
+      read,
+      task,
+      !paneCovered && !settingsShown && !covered && !opening && !inert && !dialogShown,
+      (id, key) => {
+        selection.selectTask(id, key);
+        setView("detail");
+      },
+      onePane && view === "list",
+    );
+  });
   /** Where the reader is now, for a way back; null on a screen that is no chat. */
   const readerNow = useCallback(() => {
     const scroller = mainRef.current?.querySelector<HTMLElement>(".transcript");

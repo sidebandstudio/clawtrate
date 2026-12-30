@@ -1120,6 +1120,19 @@ it("accepts Restart from the first eligible verified snapshot after inspection",
   expect(installer.launch).toHaveBeenCalledTimes(1);
 });
 
+it("#8165: the old way still updates when the new one is broken", async () => {
+  const { draftPlaceFile } = await import("../../src/main/draft-place.ts");
+  const installer = installStandIn();
+  const service = await start({ installer });
+  writeFileSync(join(dir.path, "draft-place"), "{");
+  expect(await draftPlaceFile(dir.path).take()).toBeNull();
+  const id = await offer(service);
+  await service.download(id);
+  expect((await service.restart(id)).outcome).toBe("accepted");
+  expect(installer.launch).toHaveBeenCalledTimes(1);
+  service.shutdown();
+});
+
 it("pins Restart to the displayed verified offer across a new check of the same track", async () => {
   const installer = installStandIn();
   const service = await start({ installer });

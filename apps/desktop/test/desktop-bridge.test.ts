@@ -43,6 +43,7 @@ async function windowOn(system: string) {
 const PAGE_ONLY = [
   "platform",
   "zoomFactor",
+  "draftPlace",
   "hello",
   "onState",
   "onStatePatch",
@@ -65,6 +66,11 @@ const PAGE_ONLY = [
 ] as const satisfies readonly Exclude<keyof DesktopHostApi, keyof ClawtrateBridge>[];
 
 describe("the window's bridge to the app", () => {
+  it("#8165: a release preload exposes no calls for a place in a draft", async () => {
+    const { api } = await windowOn("darwin");
+    expect(api).not.toHaveProperty("draftPlace");
+  });
+
   it("#7027: a file the app doesn't take says why in the app's words alone", async () => {
     const { api } = await windowOn("darwin");
     const full = "Too many files are waiting to be sent. Send or remove some first.";

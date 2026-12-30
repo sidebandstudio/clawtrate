@@ -65,14 +65,21 @@ async function start(items: [string, string][] = []) {
     onDraftCopyState() {},
     storageWritten() {},
     draftsAre,
+    draftPlace: {
+      take: ask("take", Promise.resolve(null)),
+      save: ask("save", Promise.resolve(true)),
+    },
     draftCopy: ask("copy", copy.promise),
     hello: ask("state", hello.promise),
   } as unknown as DesktopHostApi;
   vi.stubGlobal("window", Object.assign(new EventTarget(), { clawtrateHost: api }));
-  vi.stubGlobal("document", {
-    getElementById: () => ({}),
-    documentElement: { dataset: {}, style: { setProperty() {} }, toggleAttribute() {} },
-  });
+  vi.stubGlobal(
+    "document",
+    Object.assign(new EventTarget(), {
+      getElementById: () => ({}),
+      documentElement: { dataset: {}, style: { setProperty() {} }, toggleAttribute() {} },
+    }),
+  );
   // The renderer project checks the JSX entry point. Run it here with the page stubs above.
   await vi.importActual("../src/renderer/main.tsx");
   return { asked, copy, hello, draftsAre, kept };
@@ -121,3 +128,16 @@ for (const has of ["with", "without"])
     expect(drawn()).toEqual(["failure"]);
     expect(kept.get(WORDS)).toBe("Water the beds");
   });
+
+it("#8165: only an enabled host is asked for a place and only after the draft copy arrives", async () => {
+  const { copy, hello, asked, kept } = await start();
+  hello.resolve({ ...HELLO, info: { ...HELLO.info, draftReturn: true } });
+  await settled();
+  expect(asked).not.toContain("take");
+  copy.resolve(COPY);
+  await settled();
+  expect(asked.filter((name) => name === "take")).toHaveLength(1);
+  expect(asked).not.toContain("save");
+  expect(kept.get(WORDS)).toBe("Water the beds");
+  expect(drawn()).toEqual(["interface"]);
+});

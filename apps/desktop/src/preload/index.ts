@@ -19,6 +19,7 @@ import type {
   DesktopNotifications,
   DraftCopyHost,
   DraftCopyState,
+  DraftPlaceHost,
   HostInfo,
   NoticeTarget,
   NotificationsSnapshot,
@@ -32,12 +33,14 @@ import type {
   WorkFilePlace,
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
+import { draftPlace } from "./draft-place.ts";
 import { desktopCall } from "./call.ts";
 import { desktopSpeech, dictatePress } from "./dictate.ts";
 import { desktopServices } from "./speech-services.ts";
 import type { MenuShortcut } from "../main/application-menu.ts";
 
 export type DesktopHostApi = {
+  draftPlace?: DraftPlaceHost;
   desktopUpdates: DesktopUpdates;
   platform: string;
   speech?: SpeechSource;
@@ -313,6 +316,7 @@ const api: DesktopHostApi = {
       return () => ipcRenderer.removeListener("clawtrate:update:changed", changed);
     },
   },
+  ...(draftPlace && { draftPlace: draftPlace(() => origin) }),
   async hello() {
     const reply = await ipcRenderer.invoke("clawtrate:hello");
     origin ??= reply.origin;

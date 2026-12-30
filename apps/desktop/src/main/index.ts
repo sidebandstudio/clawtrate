@@ -197,6 +197,7 @@ import { pairedDevicesHost } from "../host/paired-devices.ts";
 import { ownMarkHost } from "../host/owner-mark.ts";
 import { phoneWifiHost, type OwnerEngine, type PhoneWifiHost } from "../host/phone-wifi.ts";
 import { ENGINE_PACKAGE } from "./engine-package.ts";
+import { installDraftReturn } from "./install-draft-return.ts";
 import { machineTransport } from "./machines/transport.ts";
 import {
   ALREADY_SAVING,
@@ -1806,6 +1807,18 @@ async function startInterface(): Promise<void> {
     if (!fromAppPage(event)) throw new Error("not the app's page");
     if (gatewayBefore !== null) markGatewayWelcomeSeen(userDir);
   });
+
+  if (
+    await installDraftReturn(userDir, (file) => {
+      ipcMain.handle("clawtrate:draft-place:take", (event) =>
+        fromAppPage(event) ? file.take() : null,
+      );
+      ipcMain.handle("clawtrate:draft-place:save", (event, place, origin: unknown) =>
+        fromAppPage(event) && origin === originOf(client.state) ? file.save(place) : false,
+      );
+    })
+  )
+    info.draftReturn = true;
 
   // One bridge session per document. A renderer can disappear without sending pagehide.
   const sessions = new Map<number, BridgeSession>();

@@ -2942,6 +2942,8 @@ export type HostInfo = {
   gatewayBefore?: GatewayBefore;
   /** The host runs on Clawtrate's engine, from its start: no gateway, address or token is asked. */
   engine?: true;
+  /** Only after the desktop host has installed the one-use draft place handlers. */
+  draftReturn?: true;
   /**
    * The update track this build runs on, as the desktop host's update service read it at start.
    * Here so a Beta numbered with three numbers says Beta before, or without, an update reading.

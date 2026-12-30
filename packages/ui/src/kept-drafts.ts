@@ -287,6 +287,13 @@ const PARTS = [
 ] as const;
 const partAt = (part: (typeof PARTS)[number], key: string) => `clawtrate.draft${part}.${key}`;
 
+/** A read-only snapshot for comparing a draft after restart. A failed read must stay a failure. */
+export function storedDraftParts(key: string) {
+  const store = storage();
+  const [legacy, entry, ...rest] = PARTS.map((part) => store.getItem(partAt(part, key)));
+  return { legacy, entry, rest: [...rest, store.getItem(`clawtrate.draft-quotes.${key}`)] };
+}
+
 /** Two versions left words for one box. Its one saved recipient can't speak for both.
  * A stored null in place of the bot means the person still has to pick one with @. */
 export function needsRecipient(key: string): boolean {

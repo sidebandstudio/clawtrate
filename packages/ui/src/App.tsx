@@ -15,6 +15,7 @@ import {
 } from "./OtherComputer.tsx";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -23,6 +24,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { DraftReturn } from "./draft-return.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { modalOver } from "./bots/on-top.ts";
 import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
@@ -216,9 +218,11 @@ export function App({
   // time it is asked for it opens afresh, on the section asked for.
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsOpened, setSettingsOpened] = useState(0);
+  const returning = useContext(DraftReturn);
   const settingsOpener = useRef<HTMLElement | null>(null);
   const openSettings = useCallback(
     (section?: SettingsSection, openClaw = false, row: string | null = null) => {
+      if (section === "updates") returning?.leaving();
       setOpenSection(section ?? null);
       setAtOpenClaw(openClaw);
       setOpenRow(row);
@@ -233,7 +237,7 @@ export function App({
       });
       setSettingsOpened((n) => n + 1);
     },
-    [],
+    [returning],
   );
   const openConnections = useCallback(
     (asked: AskedService) => {
