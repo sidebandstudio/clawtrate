@@ -1741,7 +1741,7 @@ it("#8191: the row skips only the shown run, and the page and VoiceOver give bot
   state.routines.routines = [skipped];
   await render(state, null);
   expect(spoken(row("routine-Check notes"))).toMatch(
-    /Skipping today at 8:00\sAM, Next run, Tomorrow/u,
+    /Skipping today at 8:00\sAM(?: \([^)]+ your time\))?, Next run, Tomorrow/u,
   );
   expect(said()).toContain("Skipping today at 8:00 AM");
   expect(words(menu(cellOf(active.id)))).toContain("Undo skip");
