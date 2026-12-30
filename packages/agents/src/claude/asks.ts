@@ -100,6 +100,7 @@ import {
   offerWords,
   oneLine,
   plainly,
+  questionChoice,
   questionPrompts,
   shownPath,
   startsIn,
@@ -523,7 +524,7 @@ type Told = Pick<ToolOptions, "title" | "displayName" | "description">;
 interface Question {
   readonly entry: object;
   readonly question: string;
-  readonly labels: readonly string[];
+  readonly options: readonly RequestOption[];
 }
 
 export class Asks {
@@ -1421,9 +1422,8 @@ export class Asks {
       const answers = await Promise.all(
         questions.map((question, index) => {
           const id = single ? toolUseID : `${toolUseID}/${index + 1}`;
-          const choices = question.labels.map((label, at) => ({ id: String(at + 1), label }));
           const event = request(turnId, id, "question", question.question, [
-            ...choices,
+            ...question.options,
             DECLINE_OPTION,
           ]);
           return this.#wait(event, true, options.signal);
@@ -1436,8 +1436,11 @@ export class Asks {
       const given = questions.map((question, index) => {
         const answer = answers[index]!;
         if (declined(answer)) return [question.question, "User skipped this question."];
-        const label = "text" in answer ? answer.text : question.labels[Number(answer.optionId) - 1];
-        return [question.question, label ?? ""];
+        const words =
+          "text" in answer
+            ? answer.text
+            : question.options.find(({ id }) => id === answer.optionId)?.label;
+        return [question.question, words ?? ""];
       });
       const updatedInput = {
         questions: questions.map(({ entry }) => entry),
@@ -1997,21 +2000,22 @@ function readQuestions(input: Record<string, unknown>): Question[] {
     if (!entry || typeof entry !== "object") return [];
     const { question, header, options } = entry as Record<string, unknown>;
     if (typeof question !== "string") return [];
-    const labels = (Array.isArray(options) ? options : [])
-      .map((option: unknown) =>
-        typeof option === "object" && option ? Reflect.get(option, "label") : null,
+    const choices = (Array.isArray(options) ? options : [])
+      .map((option: { label?: unknown; description?: unknown } | null) => option ?? {})
+      .flatMap(({ label, description }) =>
+        typeof label === "string" ? [{ label, description }] : [],
       )
-      .filter((label): label is string => typeof label === "string");
-    return [{ entry, question, header, labels }];
+      .map(({ label, description }, at) => questionChoice(String(at + 1), label, description));
+    return [{ entry, question, header, options: choices }];
   });
   const prompts = questionPrompts(parts);
   // Claude Code keys answers by question text, so send back the same words the cards show.
-  return parts.map(({ entry, question, labels }, index) => {
+  return parts.map(({ entry, question, options }, index) => {
     const prompt = prompts[index]!;
     return {
       entry: prompt === question ? entry : { ...entry, question: prompt },
       question: prompt,
-      labels,
+      options,
     };
   });
 }

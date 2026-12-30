@@ -13,6 +13,9 @@ import { SKILLS_WORDS, waitingLine } from "../settings/skills-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { NOT_KEPT, usePageDraft, type DraftKind } from "./page-drafts.ts";
 import { NextDraft } from "./parts.tsx";
+import { Confirm } from "./Dialog.tsx";
+import { DISCARD_WORDS } from "../kept-sheets.ts";
+import { SkillSample } from "./SkillSample.tsx";
 import { SKILLS_GROUP } from "./settings-sections.ts";
 import {
   EDIT_DRAFT,
@@ -306,8 +309,70 @@ function SubHead({ title, onBack, busy }: { title: string; onBack: () => void; b
 /** A skill as its page has read it. `folder`: which folder it is, a shared skill's copy as well. */
 type Shown = Read & { editable: boolean; folder: string | undefined };
 
+type SkillPageProps = {
+  botId: string;
+  name: string;
+  agent: string;
+  skill: string;
+  visible?: boolean;
+  /** The bot works without it while it asks first. */
+  unused: boolean;
+  admin: boolean;
+  connection: ConnectionState;
+  announce: (text: string) => void;
+  onBack: () => void;
+  onRemoved: (removed: RemovedSkill) => void;
+};
+
+// The sample belongs to this page. Each connection still gets a fresh read and question.
+export function SkillPage(props: SkillPageProps) {
+  const { connection, visible = true, admin, onBack } = props;
+  const [sample, setSample] = useState("");
+  const [discarding, setDiscarding] = useState(false);
+  const clear = useCallback(() => {
+    setSample("");
+    setDiscarding(false);
+  }, []);
+  if (
+    (sample || discarding) &&
+    (!visible ||
+      (connection.status === "connected" &&
+        (!admin || !connection.canOperate || !connection.skillSamples)))
+  )
+    clear();
+  useEffect(() => {
+    window.addEventListener("pagehide", clear);
+    return () => window.removeEventListener("pagehide", clear);
+  }, [clear]);
+  return (
+    <>
+      <SkillEditor
+        key={JSON.stringify([shownStamp(connection), connection.hello])}
+        {...props}
+        sample={sample}
+        setSample={setSample}
+        onBack={() => (sample ? setDiscarding(true) : onBack())}
+      />
+      {discarding && (
+        <Confirm
+          {...DISCARD_WORDS}
+          text="Your sample will be lost."
+          onCancel={() => setDiscarding(false)}
+          onAction={() => {
+            clear();
+            onBack();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 /** One of the bot's own skills: its description and instructions to edit and save, as Add takes them, or remove. */
-export function SkillPage({
+function SkillEditor({
+  sample,
+  setSample,
+  visible = true,
   botId,
   name,
   agent,
@@ -318,19 +383,7 @@ export function SkillPage({
   announce,
   onBack,
   onRemoved,
-}: {
-  botId: string;
-  name: string;
-  agent: string;
-  skill: string;
-  /** The bot works without it while it asks first. */
-  unused: boolean;
-  admin: boolean;
-  connection: ConnectionState;
-  announce: (text: string) => void;
-  onBack: () => void;
-  onRemoved: (removed: RemovedSkill) => void;
-}) {
+}: SkillPageProps & { sample: string; setSample: (value: string) => void }) {
   const bridge = useBridge();
   const [read, setRead] = useState<Shown | null>(null);
   // The same draft follows the person between this page and Settings › Skills.
@@ -542,6 +595,18 @@ export function SkillPage({
               Remove
             </button>
           </div>
+          {visible && admin && connection.skillSamples && (
+            <SkillSample
+              sample={sample}
+              setSample={setSample}
+              botId={botId}
+              skill={skill}
+              revision={read.revision}
+              folder={read.folder}
+              changed={changed}
+              busy={busy}
+            />
+          )}
         </>
       )}
       {error && (

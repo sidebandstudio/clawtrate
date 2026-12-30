@@ -605,7 +605,7 @@ export const WorkPanel = memo(function WorkPanel({
               tasks={tasks}
               transcripts={transcripts}
               connection={connection}
-              visible={tab === "settings"}
+              visible={tab === "settings" && !exchange}
               announce={announce}
               onDeleteBot={onDeleteBot ? () => onDeleteBot(bot) : null}
               onDuplicateBot={onDuplicateBot ? () => onDuplicateBot(bot) : null}

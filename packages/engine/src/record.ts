@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { RequestAnswer } from "@clawtrate/agents";
 import { DECIDERS } from "./commands.ts";
+import { REMOVED_THROUGH, TO_CLOSE, type Said } from "./earlier-answers.ts";
 import { enqueueEffect, RUNNING_EFFECT, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
@@ -95,9 +96,15 @@ import type {
   StateView,
   StoredEvent,
 } from "./types.ts";
-import { createWorker, reportCommandId, type Worker, type WorkerOptions } from "./worker.ts";
+import {
+  createWorker,
+  reportCommandId,
+  type Worker,
+  type WorkerOptions,
+  REPORT_ID_PREFIX,
+} from "./worker.ts";
 
-const ANSWERS = `SELECT m.id AS messageId, m.task_id AS taskId, t.bot_id AS botId, m.text,
+const ANSWERS = `SELECT m.id AS messageId, m.task_id AS taskId, t.bot_id AS botId, m.text, t.title,
   CASE WHEN t.archived_at IS NOT NULL THEN t.title END AS archivedTitle
   FROM messages m JOIN tasks t ON t.id = m.task_id
   LEFT JOIN turns r ON r.id = m.turn_id AND r.task_id = t.id
@@ -519,7 +526,7 @@ export class EngineRecord {
     const who = person ?? readMeta(this.#db, LOCAL_PERSON) ?? null;
     const rows = this.#db
       .prepare(
-        `SELECT a.messageId, a.taskId, a.botId, a.archivedTitle, s.saved_at AS savedAt, s.save_id AS saveId,
+        `SELECT a.messageId, a.taskId, a.botId, a.title, a.archivedTitle, s.saved_at AS savedAt, s.save_id AS saveId,
                 substr(CAST(a.text AS BLOB), ?, ?) AS chunk
          FROM saved_answers s JOIN (${ANSWERS}) a ON a.messageId = s.message_id
          WHERE s.person_id = ? ${detail ? "AND s.message_id = ?" : ""}
@@ -548,6 +555,7 @@ export class EngineRecord {
         botId: String(row.botId),
         savedAt: Number(row.savedAt),
         saveId: String(row.saveId),
+        title: String(row.title),
         ...(row.archivedTitle !== null && { archivedTitle: String(row.archivedTitle) }),
         text,
         ...(size < chunk.byteLength && { nextOffset: offset + size }),
@@ -1013,6 +1021,26 @@ export class EngineRecord {
   }
 
   /**
+   * Closes what still waits to go to a bot of the answers that now say "Answered". Ended before its
+   * list goes, it is done again and finds nothing more.
+   */
+  closeEarlierAnswers(at: number): void {
+    const messages = readMeta(this.#db, TO_CLOSE);
+    if (messages === undefined) return;
+    this.commit({
+      ...{ id: `${REPORT_ID_PREFIX}answers-close:${randomUUID()}`, kind: "answers.close", at },
+      payload: { messages: JSON.parse(messages) as Said[] },
+    });
+    this.#db.prepare("DELETE FROM meta WHERE key = ?").run(TO_CLOSE);
+  }
+
+  /** The last event when private answers were changed to "Answered", if any were. */
+  wordsRemoved(): number | undefined {
+    const through = readMeta(this.#db, REMOVED_THROUGH);
+    return through === undefined ? undefined : Number(through);
+  }
+
+  /**
    * Keeps who wrote what in the chats brought over before (`import/writers.ts`), and which of them
    * their bots go on from.
    */
@@ -1174,7 +1202,9 @@ export class EngineRecord {
   } {
     const db = this.#db;
     const fingerprint =
-      command.kind === "checkin.confirmTeam" || command.kind === "checkin.run.reviewed"
+      command.kind === "checkin.confirmTeam" ||
+      command.kind === "checkin.team.create" ||
+      command.kind === "checkin.run.reviewed"
         ? teamCreateHash(command)
         : connectionHash(command.kind, command.payload);
     const reserved = db

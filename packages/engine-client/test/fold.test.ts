@@ -850,6 +850,27 @@ describe("streamed text after a drop", () => {
     expect(transcriptOf("t1", ended, 1).live).toBeNull();
   });
 
+  it("#6447: a snapshot that doesn't go on top of the messages loaded here replaces them, the older ones too", () => {
+    const message = (id: string, ordinal: number, text: string) =>
+      event("message.sent", { messageId: id, role: "person", text, ordinal, startsTurn: `u${id}` });
+    const held = applyEvents(empty, [
+      message("m1", 1, "stand-in-alpha-lantern-901"),
+      message("m2", 2, "Later."),
+    ]);
+    const page = {
+      ...({ t: "task.snapshot", taskId: "t1", sequence: held.sequence, task } as const),
+      ...{ messages: held.messages.slice(1), turns: held.turns.slice(1), items: [], requests: [] },
+      earlier: true,
+    };
+    // What the engine sends then never says that it goes on top of all before it (`upToDate`).
+    const now = fromSnapshot(page, held);
+    expect(now.messages.map(({ id }) => id)).toEqual(["m2"]);
+    expect(now.earlier).toBe(true);
+    expect(JSON.stringify(now)).not.toContain("lantern");
+    const kept = fromSnapshot({ ...page, upToDate: true }, held);
+    expect(kept.messages.map(({ id }) => id)).toEqual(["m1", "m2"]);
+  });
+
   it("#157: goes with a task a snapshot says is gone, as with task.deleted, and a later piece is not kept", () => {
     const queued = event("message.sent", {
       messageId: "m4",
@@ -1740,6 +1761,74 @@ describe("the shell and the connection", () => {
     const renamed = foldShell(first, shell("Beds"), read);
     expect(renamed.bots).toBe(first.bots);
     expect(renamed.tasksByBot.ada?.[0]?.title).toBe("Beds");
+  });
+
+  it("#8323: changing one task keeps the other bot and its list without reading its previews again", () => {
+    const frame = shell("Garden");
+    let previews = 0;
+    frame.bots.push({ ...frame.bots[0]!, id: "pip", name: "Pip" });
+    frame.tasks.push({
+      ...frame.tasks[0]!,
+      id: "p1",
+      botId: "pip",
+      get preview() {
+        previews++;
+        return "Hi";
+      },
+    });
+    const first = foldShell(initialState, frame, read);
+    previews = 0;
+    const changed = { nth: 1, at: [0], gone: [], of: 2 };
+    const tasks = [{ ...frame.tasks[0]!, title: "Beds" }, frame.tasks[1]!];
+    const next = foldShell(first, { ...frame, tasks, changed }, read);
+    expect(next.tasksByBot.ada?.[0]?.title).toBe("Beds");
+    expect(next.bots[1]).toBe(first.bots[1]);
+    expect(next.tasksByBot.pip).toBe(first.tasksByBot.pip);
+    expect(previews).toBe(0);
+  });
+
+  it("#8323: incremental task lists match a full fold through random edits, moves, removals and defaults", () => {
+    let seed = 8323;
+    const pick = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    const frame = shell("Garden");
+    const base = frame.tasks[0]!;
+    const { bots, tasks } = frame;
+    bots.push({ ...bots[0]!, id: "pip", name: "Pip" });
+    let state = foldShell(initialState, frame, read);
+    for (let nth = 1; nth <= 200; nth++) {
+      const bot = bots[pick(bots.length)]!;
+      const at: number[] = [];
+      const gone: string[] = [];
+      const action = tasks.length ? pick(5) : 0;
+      if (action === 0) {
+        at.push(pick(tasks.length + 1));
+        tasks.splice(at[0]!, 0, { ...base, id: `new-${nth}`, botId: bot.id });
+      } else if (action === 1) {
+        gone.push(tasks.splice(pick(tasks.length), 1)[0]!.id);
+      } else if (action === 2) {
+        bot.model = pick(2) ? "m" : null;
+        bot.fast = !bot.fast;
+        bot.agent = pick(2) ? "codex" : "claude";
+      } else {
+        const old = tasks.splice(pick(tasks.length), 1)[0]!;
+        at.push(pick(tasks.length + 1));
+        tasks.splice(at[0]!, 0, {
+          ...old,
+          title: String(nth),
+          preview: `**${nth}**`,
+          pinned: !old.pinned,
+          fast: pick(2) ? true : null,
+          model: pick(2) ? "own" : null,
+          runsOn: { id: String(pick(3)) },
+        });
+      }
+      const changed = { nth, at, gone, of: tasks.length };
+      state = foldShell(state, { ...frame, changed }, read);
+      expect(state).toEqual(foldShell(initialState, frame, read));
+    }
   });
 
   it("#3612: the shell leaves a missed routine's literal preview out of Markdown cleanup", () => {

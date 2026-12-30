@@ -142,6 +142,8 @@ export type ConnectionState = {
    * engine from before, which would ignore them: none is offered or sent there.
    */
   routineFiles?: boolean;
+  /** The engine can schedule a message in a bot team's own chat (its welcome's `teamRoutines`). */
+  teamRoutines?: boolean;
   routineSkip?: boolean;
   /** A bot here can find out why another can't answer (its welcome's `checksBots`). */
   checksBots?: boolean;
@@ -150,6 +152,8 @@ export type ConnectionState = {
    * once it said hello without that; absent before.
    */
   googleAccounts?: boolean;
+  /** Refresh saved chats through this event after an answer changed (`wordsRemoved`). */
+  wordsRemoved?: number;
   /** This device can have codes made that a phone can use (its welcome's `phoneCodes`). */
   phoneCodes?: boolean;
   /** This engine lets paired managers use its Mac. Reset on every welcome. */
@@ -250,6 +254,8 @@ export type ConnectionState = {
   copySource?: boolean;
   /** The engine checks the destination named by a retry before accepting it and at turn start. */
   retryTargets?: boolean;
+  /** This engine accepts protected skill questions from this viewer. */
+  skillSamples?: boolean;
   /**
    * A message that waits for a run goes on what its bot ran on as it was sent, or asks (its
    * welcome's `waitsAsSent`). False on an engine from before, which runs it on whatever the bot has
@@ -954,6 +960,11 @@ export type Task = {
   lastRun?: { id: string; status: "done" | "failed"; asks?: true };
   /** On the engine, the machine its next queued run is bound to (`WorkMachine.id`): it waits there. */
   waitsFor?: string;
+  /**
+   * On the engine, while a run of it goes on: a message sent from here now waits for a run of its
+   * own, as what the task runs on was changed since that began, or it holds someone else's words.
+   */
+  sendsApart?: true;
   /**
    * On the engine, when a message last came that was no routine's run's; null when none ever did.
    * Absent while it is `updatedAt`, and from a gateway or engine that doesn't tell the two apart.
@@ -1902,8 +1913,15 @@ export type ImportBotPreview = {
   unfinished?: true;
 };
 
+/** Once per home, absent on older engines and when there is nothing to report. */
+export type ImportRoutineWarning = "unchecked" | { withoutBot: number };
+
 /** A home's bots, every page of its preview. */
-export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] };
+export type ImportPreview = {
+  product: ImportProduct;
+  bots: ImportBotPreview[];
+  routineWarning?: ImportRoutineWarning;
+};
 
 /**
  * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
@@ -1915,6 +1933,7 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
  * made it lose count of.
  */
 export type ImportResult = {
+  routineWarning?: ImportRoutineWarning;
   id: string;
   status: "running" | "done" | "failed" | "stopped";
   /** The engine never makes a bot again that `importStart` calls `existing`; an older one may. */
@@ -2673,7 +2692,7 @@ export type BotHome = {
   replaced?: true;
   /** Not `connected`: its engine didn't show its key (`WaitGaveUp`). Its bots stay listed. */
   keyFound?: KeyFound;
-  /** On Windows, SSH couldn't open this computer's key without its passphrase. */
+  /** SSH couldn't open this computer's key without its passphrase. */
   passphrase?: true;
   /**
    * Not `connected` yet, and nothing for the person to do: a setup code just made its session, and

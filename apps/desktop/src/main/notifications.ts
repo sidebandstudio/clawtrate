@@ -291,9 +291,11 @@ const sameQuiet = (a: QuietHours, b: QuietHours) =>
 const sameTask = (a: NotifyTask, b: NotifyTask) =>
   a.gatewayId === b.gatewayId && a.taskKey === b.taskKey && a.sessionId === b.sessionId;
 
-/** Untrusted, from the renderer: an hour, tomorrow morning or a time of day; null for anything else. */
+/** Untrusted, from the renderer: an hour, tomorrow morning, a time of day or a moment; null for anything else. */
 export function parseOffFor(raw: unknown): OffFor | null {
-  return raw === "hour" || raw === "morning" ? raw : parseClockTime(raw);
+  if (raw === "hour" || raw === "morning") return raw;
+  const until = parseEnd((raw as { until?: unknown } | null | undefined)?.until);
+  return until === null ? parseClockTime(raw) : { until };
 }
 
 /** Untrusted, from the renderer: this device, a bot or a task; null for anything else. */
@@ -719,6 +721,18 @@ export function startNotifications(options: {
     );
     return { ...now, bots };
   };
+  /** The bots off in every home but `homeId`; one from an older switch names none, and is off in all. */
+  const offElsewhere = (homeId: string | undefined) =>
+    [
+      ...off.map((key) => ({ key, until: null })),
+      ...standing(forAWhile, options.now()).bots.map(({ id: key, until }) => ({ key, until })),
+    ].flatMap(({ key, until }) => {
+      const colon = key.indexOf(":");
+      const home = colon < 0 ? null : key.slice(0, colon);
+      if (home === (homeId ?? null)) return [];
+      const ids = home === null ? [key] : inHome(key, home, botsOf(home));
+      return ids.map((id) => ({ homeId: home, id, until }));
+    });
   /** The bots and tasks with a setting of their own now, those of the home `homeId`. */
   const settingsNow = (homeId: string | undefined) => {
     const now = offNow(homeId);
@@ -736,6 +750,7 @@ export function startNotifications(options: {
   const snapshot = (): NotificationsSnapshot => {
     const { botHomeId } = options.current();
     const now = offNow(botHomeId);
+    const elsewhere = offElsewhere(botHomeId);
     return {
       enabled,
       off: offFor(botHomeId),
@@ -744,6 +759,7 @@ export function startNotifications(options: {
       quiet,
       tasks: [...tasks],
       ...(countOf(now) > 0 && { forAWhile: now }),
+      ...(elsewhere.length > 0 && { elsewhere }),
       ...(options.clock && { clock: options.clock() }),
     };
   };
@@ -1410,25 +1426,31 @@ export function startNotifications(options: {
     const bound = bindSwitches();
     if (bound) keep();
     const { botHomeId: focused, bots } = options.current();
-    const before = notifiers.get(focused ?? "")?.state.bots;
-    const changed = (key: string) =>
-      inHome(key, focused, before ?? []).length !== inHome(key, focused, bots).length;
+    // A replacement on a background computer changes its bell in the sidebar too.
+    const homes = options.homes?.homeClients();
+    const changed = (home: string | undefined, now: NoticeState["bots"]) => {
+      const before = notifiers.get(home ?? "")?.state.bots;
+      if (before === now) return false;
+      const differs = (key: string) =>
+        inHome(key, home, before ?? []).length !== inHome(key, home, now).length;
+      return off.some(differs) || forAWhile.bots.some(({ id }) => differs(id));
+    };
     if (
       bound ||
       focused !== showingHome ||
-      (before !== bots && (off.some(changed) || forAWhile.bots.some(({ id }) => changed(id))))
+      changed(focused, bots) ||
+      (homes && [...homes].some(([id, client]) => id !== focused && changed(id, client.state.bots)))
     ) {
       showingHome = focused;
       options.changed(snapshot());
     }
-    if (!options.homes) {
+    if (!homes) {
       update("", state, live);
       openWaitingChoice();
       sayWaiting();
       endSeveral();
       return;
     }
-    const homes = options.homes.homeClients();
     for (const [id, { notifier }] of notifiers) {
       if (homes.has(id)) continue;
       notifier.stop();
@@ -1834,11 +1856,12 @@ export function startNotifications(options: {
       if (what === null || offFor === null) throw new Error("invalid end for notifications");
       if (what !== "device" && "botId" in what && homeId !== botHomeId)
         throw new Error("invalid notification switch");
-      return change((now) =>
-        paused(now, what, offUntil(offFor, new Date(options.now()), now.quiet), {
-          ...{ homeId: botHomeId, state },
-        }),
-      );
+      return change((now) => {
+        const until = offUntil(offFor, new Date(options.now()), now.quiet);
+        // A moment the window said that has passed by now, or that no choice makes.
+        if (!stillOff(until, options.now())) throw new Error("That end has passed.");
+        return paused(now, what, until, { homeId: botHomeId, state });
+      });
     },
     /** The bot whose conversation is on screen, from the window; anything else is none. */
     showing(raw: unknown): void {

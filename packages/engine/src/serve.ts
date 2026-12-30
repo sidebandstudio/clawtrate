@@ -1164,14 +1164,14 @@ export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRA
       : "";
   const back = ` To go back to the version before, run \`${program} update --back\`.`;
   if (said.why === "no-copy") {
-    return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it (${told}), so it is staying closed and has changed nothing.${again}${back}\n`;
+    return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it (${told}), so it is staying closed and the update wasn't installed.${again}${back}\n`;
   }
   if (copyGone === true) {
     // The version before can't read the record as it is, so `update --back` is refused, and `update`
     // finishes the switch to this version before it looks for another: neither is a way out.
     return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed. It could not put its record back as it was before the update, because the copy it made first is gone or can't be used. The record is still there, changed for ${String(version)}, and the version before can't read it. The last failure: ${why}${again} If it still can't start, install a newer version once there is one.\n`;
   }
-  return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed and has left its record as it was before the update. The last failure: ${why}${again}${back}\n`;
+  return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed. Its record was put back. The last failure: ${why}${again}${back}\n`;
 }
 
 /**

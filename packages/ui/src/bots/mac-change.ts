@@ -17,7 +17,7 @@ export const MAC_CHANGE_WORDS = {
   failed: "Couldn’t change Mac access.",
   /** Until the engine's list is read again. */
   unsure: (mac: string) =>
-    `No answer came from ${mac}, so this may not have changed. Look here again once it’s connected.`,
+    `Clawtrate couldn’t confirm the change on ${mac}. Check Mac access before trying again.`,
 } as const;
 const W = MAC_CHANGE_WORDS;
 

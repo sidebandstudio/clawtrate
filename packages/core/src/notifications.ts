@@ -161,6 +161,12 @@ export type NotificationsSnapshot = {
    * Absent when nothing is.
    */
   forAWhile?: OffForAWhile;
+  /**
+   * The bots of the other computers that are off, by their `BotHome` id: until a moment, or until
+   * turned on (null). One kept before computers were told apart names none (null) and is of every
+   * computer, as its notifications are. Absent when none is.
+   */
+  elsewhere?: { homeId: string | null; id: string; until: number | null }[];
   /** How this device writes a time of day; absent, as the page's own language does. */
   clock?: ClockStyle;
 };

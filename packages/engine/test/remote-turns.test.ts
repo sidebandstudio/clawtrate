@@ -5919,6 +5919,25 @@ describe("the home's remote adapter", () => {
     ]);
   });
 
+  it("#8339: what is said of a choice is cut when it is too long, and the question still shows", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const option = { id: "east", label: "East" };
+    at.event({
+      type: "request",
+      turnId: "t1",
+      id: "q1",
+      kind: "question",
+      options: [{ ...option, description: "d".repeat(LINE_CHARS + 1) }, option],
+      status: "open",
+      prompt: "Which one?",
+    });
+    expect(at.seen.at(-1)).toMatchObject({
+      type: "request",
+      options: [{ ...option, description: `${"d".repeat(LINE_CHARS - 1)}…` }, option],
+    });
+  });
+
   it("#2531: a question that can't be shown ends its turn and closes its session, there as here", async () => {
     const many = Array.from({ length: 17 }, (_, each) => ({ id: `o${each}`, label: "Choose" }));
     for (const options of [
@@ -6813,7 +6832,13 @@ describe("a machine's own checks, whatever its home asks", () => {
         kind: "question",
         prompt: `Keep ${real}/notes.md?`,
         text: `Keep ${real}/notes.md, or ${given}/b.md?`,
-        options: [{ id: `${given}/notes.md`, label: `Only ${given}/notes.md` }],
+        options: [
+          {
+            id: `${given}/notes.md`,
+            label: `Only ${given}/notes.md`,
+            description: `Leaves the rest of ${given} alone`,
+          },
+        ],
       },
     );
     expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
@@ -6833,7 +6858,13 @@ describe("a machine's own checks, whatever its home asks", () => {
       prompt: "Keep ./notes.md?",
       text: "Keep ./notes.md, or ./b.md?",
       // The answer names the option by its id, as the program gave it.
-      options: [{ id: `${given}/notes.md`, label: "Only ./notes.md" }],
+      options: [
+        {
+          id: `${given}/notes.md`,
+          label: "Only ./notes.md",
+          description: "Leaves the rest of . alone",
+        },
+      ],
     });
     const texts = (id: string) =>
       events().flatMap((event) =>

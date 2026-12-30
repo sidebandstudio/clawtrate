@@ -579,6 +579,38 @@ it("#7391: a new bot starts with notifications on even if its old id was muted",
   expect((await reopened.notifications.setBot("marlow", true, home)).off).toEqual([]);
 });
 
+it("#7234: the sidebar keeps the other computer's quiet bells only for the same bots", async () => {
+  const home = "a".repeat(32);
+  const other = "b".repeat(32);
+  const listed = (botHomeId: string, createdAt: number) => {
+    const read = state([]);
+    return { ...read, botHomeId, bots: read.bots.map((bot) => ({ ...bot, createdAt })) };
+  };
+  const here = { state: listed(home, 1), handlingEvent: () => false };
+  const there = { state: listed(other, 2), handlingEvent: () => false };
+  const clients = new Map([
+    [home, here],
+    [other, there],
+  ]);
+  const homes = { homeClients: () => clients, useBotHome: () => true };
+  const app = await host({ homes });
+  app.notifications.update(there.state, false);
+  await app.notifications.setBot("marlow", false, other);
+  await app.notifications.setOffFor({ botId: "pip" }, "hour", other);
+  app.notifications.update(here.state, false);
+  const quiet = [
+    { homeId: other, id: "marlow", until: null },
+    { homeId: other, id: "pip", until: CLOCK + 60 * 60 * 1000 },
+  ];
+  expect(app.changes.at(-1)).toMatchObject({ off: [], elsewhere: quiet });
+  const again = await host({ homes, file: app.written.at(-1)! });
+  again.notifications.update(here.state, false);
+  expect(again.changes.at(-1)?.elsewhere).toEqual(quiet);
+  there.state = listed(other, 3);
+  again.notifications.update(here.state, false);
+  expect(again.changes.at(-1)?.elsewhere).toBeUndefined();
+});
+
 it("#7391: an older mute and pause survive a bot computer five minutes ahead", async () => {
   const home = "a".repeat(32);
   const createdAt = CLOCK + 5 * 60_000;

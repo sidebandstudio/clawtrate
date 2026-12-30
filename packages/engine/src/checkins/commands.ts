@@ -1,6 +1,7 @@
 import { hashText } from "../bots/files.ts";
 import { canPause, helperRemovalMark } from "./helper.ts";
 import { NO_TEAM_FILES, teamChatRefusal, teamHold, teamTargetRefusal } from "./team-target.ts";
+import { verifyTeamCreate } from "./team-create.ts";
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { proposalReceipt } from "../briefs/propose.ts";
 import { runsIn } from "../devices/writes.ts";
@@ -679,6 +680,11 @@ export function createCheckIn(
   if (!isOffered(state.bot(botId)?.agent)) return { refused: NOT_OFFERED_LINE };
   const fields = fieldsOf(payload, false);
   if (typeof fields === "string") return { refused: fields };
+  const team = command.kind === "checkin.team.create";
+  if (team) {
+    const refusal = verifyTeamCreate(state, command, fields);
+    if (refusal) return { refused: refusal };
+  }
   const brief = briefFields(payload);
   if (typeof brief === "string") return { refused: brief };
   const sourceId = text(payload, "source") ?? null;
@@ -712,9 +718,11 @@ export function createCheckIn(
   }
   // Never import one the person removed.
   if (sourceId !== null && state.checkInSourceRemoved(sourceId)) return NOTHING;
-  // A brief routine whose runs stay in one task may name that task: the person's own chat.
+  // The dedicated command has already verified the root. Ordinary creates keep their own rules.
   let chat: string | null = null;
-  if ("taskId" in payload) {
+  if (team) {
+    chat = payload.taskId as string;
+  } else if ("taskId" in payload) {
     const isBrief = brief.purpose === "brief";
     const named = chatOf(state, payload, botId, isBrief, fields.target!, sourceId !== null);
     if (typeof named !== "string") return named;
@@ -853,6 +861,10 @@ function runNow(
 
 /** The check-in commands. */
 export const CHECKIN_DECIDERS: Record<string, Decider> = {
+  "checkin.team.create"(state, command, newId) {
+    return createCheckIn(state, command, newId, "person");
+  },
+
   "checkin.create"(state, command, newId) {
     if ("madeBy" in command.payload) return { refused: MADE_BY_REFUSED };
     // The import commits under the engine's own ids, which no client may send.

@@ -27,7 +27,7 @@ import { keepShown, landOn } from "./reading-line.ts";
 import { canOperate, runsComputer } from "./access.ts";
 import { SetUpSuggested } from "./bots/BotProposal.tsx";
 import type { OpenTask } from "./cards/context.tsx";
-import { HANDED_WORDS } from "./cards/HandedCard.tsx";
+import { HANDED_WORDS } from "./cards/handed-words.ts";
 import { OpenTaskContext } from "./cards/index.ts";
 import { findHistory, searchEarlier } from "./find-history.ts";
 import { taskInSync, transcriptInSync } from "./live-flags.ts";
@@ -251,9 +251,9 @@ import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
 import { botRestored, holdWords, listEngines } from "./unsent-here.ts";
 import { followGoneChats } from "./gone-chats.ts";
-import { DeletedChat } from "./DeletedChat.tsx";
+import { DeletedChat, nothingUnsent, useUnsent } from "./DeletedChat.tsx";
+import { goneLine, useGoneChat } from "./gone-chat.ts";
 import { useLeftWords } from "./left-words.ts";
-import { useGoneChat } from "./gone-chat.ts";
 import { followHeldFiles } from "./kept-files.ts";
 import { endGone } from "./bots/forget-typed.ts";
 import { isSecretDraft, wordKeys } from "./kept-drafts.ts";
@@ -467,6 +467,7 @@ export function Shell({
   const gone = useGoneChat(held, state, bridge);
   /** What stands in place of a chat that is no more. */
   const deletedChat = gone?.how === "deleted" ? gone : null;
+  const unsentThere = useUnsent(deletedChat, bridge);
   const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
   // Whether the pane has the whole window (a handed-over file's view asks for it).
   const [workWide, setWorkWide] = useState(false);
@@ -1038,6 +1039,10 @@ export function Shell({
   )
     setLastSettled({ target: firstTarget, first: firstBotSetup, setsUp });
   const firstRunOn = holding ? lastSettled.first : firstBotSetup;
+  // The only bot went on another device: the first run is back once nothing unsent is left of the
+  // open chat, and gives way again to what comes back to it later (#7507).
+  const firstAgain = firstRunOn && deletedChat !== null && nothingUnsent(unsentThere.unsent);
+  const firstAgainLine = firstAgain ? goneLine(deletedChat) : null;
   // On the engine, the first run of a connection that may set agents up opens on what the bots run
   // on (FirstRun): by itself, and again from the welcome's Get started, Settings or a chat's card
   // (with its agent's row open); Start goes on to New bot. A paired app's sign-ins go by code.
@@ -1066,7 +1071,16 @@ export function Shell({
   const agentsPageOpen =
     interactive &&
     engineAgents.length > 0 &&
-    (agentsPage === null ? firstRunOn && deleting === null : !!agentsPage);
+    (agentsPage === null
+      ? firstRunOn && deleting === null && (deletedChat === null || firstAgain)
+      : !!agentsPage);
+  // The keyboard was in what this took the place of. The first run's own page lies over it.
+  const firstAgainSeen = firstAgain && !agentsPageOpen;
+  useEffect(() => {
+    if (!firstAgainSeen) return;
+    if (!document.activeElement || document.activeElement === document.body)
+      document.querySelector<HTMLElement>(".conversation h1")?.focus({ preventScroll: true });
+  }, [firstAgainSeen]);
   // Bring your bots over, opened from the first run or the machine's ready page, at its sources or
   // at a chosen folder's bots.
   const [bringOpen, setBringOpen] = useState<BringView | null>(null);
@@ -1148,6 +1162,7 @@ export function Shell({
   // Another device that joined as this person: its notice, and what Remove on it asks.
   const joined = useJoinedDevice(themeNotice.tell, setChatNote);
   const unsent = useLeftWords(read, bridge, deletedChat?.task.key);
+  const unsentAway = useUnsent(unsent.open, bridge);
   const otherDialog =
     unsent.open !== null ||
     joined.asking ||
@@ -2267,6 +2282,13 @@ export function Shell({
   if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
   const chatShown = !paneCovered && !settingsShown && (!onePane || view === "detail");
+  // Said only while the chat is on screen: in Settings or on another page it waits for the way back.
+  const firstAgainNote = chatShown ? firstAgainLine : null;
+  useEffect(() => {
+    if (firstAgainNote === null) return;
+    setChatNote(firstAgainNote);
+    return () => setChatNote((said) => (said === firstAgainNote ? "" : said));
+  }, [firstAgainNote]);
   /** Where the reader is now, for a way back; null on a screen that is no chat. */
   const readerNow = useCallback(() => {
     const scroller = mainRef.current?.querySelector<HTMLElement>(".transcript");
@@ -3465,16 +3487,17 @@ export function Shell({
                   onClose={closeAppChat}
                 />
               )}
-              {!paneCovered && deletedChat && (
+              {!paneCovered && deletedChat && !firstAgain && (
                 <DeletedChat
                   key={`deleted:${deletedChat.gatewayId}|${deletedChat.task.key}`}
                   gone={deletedChat}
+                  held={unsentThere}
                   inert={drawerOpen || inert || opening}
                   onBack={backToList}
                   onAnnounce={setChatNote}
                 />
               )}
-              {!paneCovered && !deletedChat && (
+              {!paneCovered && (!deletedChat || firstAgain) && (
                 <PanelBoundary
                   key={`conversation:${botHomeId ?? ""}`}
                   shows={panelShows}
@@ -3507,11 +3530,11 @@ export function Shell({
                                 revealing={reveal !== null && reveal.key === taskKey}
                                 newer={newer}
                                 wayBack={wayBack}
-                                task={task}
-                                bot={bot}
+                                task={firstAgain ? null : task}
+                                bot={firstAgain ? undefined : bot}
                                 taskCount={selection.tasks.length}
                                 discovery={state.discovery}
-                                transcript={transcript}
+                                transcript={firstAgain ? undefined : transcript}
                                 openError={taskKey ? (refusals.get(taskKey) ?? null) : null}
                                 panelOpen={panelOpen}
                                 onTogglePanel={togglePanel}
@@ -3891,7 +3914,12 @@ export function Shell({
           />
         )}
         {unsent.open && (
-          <DeletedChat gone={unsent.open} onBack={unsent.close} onAnnounce={setChatNote} />
+          <DeletedChat
+            gone={unsent.open}
+            held={unsentAway}
+            onBack={unsent.close}
+            onAnnounce={setChatNote}
+          />
         )}
         {importing && (
           <ImportBot

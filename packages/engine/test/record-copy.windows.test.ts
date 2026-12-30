@@ -1481,15 +1481,18 @@ describe("an engine", () => {
     expect(files(folder)).not.toContain(aside);
   });
 
-  it("removes none while a switch is unfinished in its home", async () => {
+  it("#6447: after the open mark an unfinished switch still protects the record set aside", async () => {
     const folder = home();
     const clock = manualClock();
     clock.jump(10 * DAY);
-    const { copy } = copyAndAside(folder, 3 * DAY - KEPT_MS, 3 * DAY - KEPT_MS);
+    const { copy, aside } = copyAndAside(folder, 3 * DAY - KEPT_MS, 3 * DAY - KEPT_MS);
     writeFileSync(join(folder, SWITCH_FILE), "{}");
     await engineIn(folder, clock);
+    expect(files(folder)).not.toContain(copy);
+    expect(links(folder)).toEqual([]);
+    expect(files(folder)).toContain(aside);
     clock.advance(EXPIRED_LOOK_MS);
-    expect(files(folder)).toContain(copy);
+    expect(files(folder)).toContain(aside);
   });
 });
 

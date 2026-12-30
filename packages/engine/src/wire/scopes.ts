@@ -94,6 +94,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   // It lets a program run on a folder again: the owner's own press, never a paired device's.
   "subscription.home.confirm": "owner",
   "checkin.create": "manage",
+  "checkin.team.create": "manage",
   "checkin.update": "manage",
   "checkin.enable": "manage",
   "checkin.confirmTeam": "manage",
@@ -180,6 +181,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.get": "read",
   "checkin.created": "manage",
   "checkin.files": "manage",
+  "checkin.team": "manage",
   // What became of a bot.create or a bot.duplicate, by its command's exact id.
   "bot.created": "manage",
   "checkin.removed": "read",

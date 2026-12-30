@@ -1112,6 +1112,26 @@ export type BridgeCommand =
     }
   // Changing routines (automation.md sections 9 and 10). The engine refuses each below admin.
   // `stamp` is where a draft was opened: a write waits for it to match.
+  | {
+      type: "readTeamRoutine";
+      taskId: string;
+      botId: string;
+      teamId: string;
+      teamRevision: number;
+      stamp: GatewayStamp;
+    }
+  | {
+      type: "createTeamRoutine";
+      taskId: string;
+      teamId: string;
+      teamRevision: number;
+      guard: string;
+      input: NewRoutine;
+      commandId: string;
+      stamp: GatewayStamp;
+      /** The same create once more: its first answer never came, and the engine settles its id. */
+      again?: true;
+    }
   // With reuseKey the editor gives each create its own command id and retries only that payload.
   | { type: "createRoutine"; input: NewRoutine; key: string; reuseKey?: true; stamp: GatewayStamp }
   /**
@@ -1324,6 +1344,8 @@ export type BridgeCommand =
    */
   | {
       type: "askAgent";
+      /** A skill sample, with the id its page uses to cancel just this try. */
+      sampleId?: string;
       /** A separate artwork request on a subscription offering ChatGPT plan generation. */
       illustration?: true;
       wait?: "short" | "long";
@@ -1336,7 +1358,7 @@ export type BridgeCommand =
       prompt: string;
       schema?: Record<string, unknown>;
     }
-  | { type: "stopAskingAgent" }
+  | { type: "stopAskingAgent"; sampleId?: string }
   | { type: "listAskableSubscriptions" }
   /**
    * On the engine, bringing bots over from another product's home on its computer: the homes it
@@ -1988,7 +2010,7 @@ export type BridgeCommand =
       patch: TaskModelPatch;
       connectedAt?: number | null;
     }
-  | { type: "renameTask"; key: string; label: string; stamp: GatewayStamp }
+  | { type: "renameTask"; key: string; label: string; seen?: string; stamp: GatewayStamp }
   /** "Regenerate name" (`task-names.ts`): what it did, as `TaskNameOutcome`. `stamp` as for archiving. */
   | { type: "regenerateTaskName"; key: string; sessionId: string; stamp: GatewayStamp }
   | { type: "dismissSuggestions"; key: string; messageId: string; stamp: GatewayStamp }
@@ -2648,6 +2670,8 @@ export type BridgeResultByType = {
   readRoutineHistory: RoutineHistory;
   readCalendarRuns: CalendarRuns;
   readRunConversation: RunConversation;
+  readTeamRoutine: { guard: string } | null;
+  createTeamRoutine: RoutineWrite;
   createRoutine: RoutineWrite;
   createBriefRoutine: RoutineWrite;
   readRoutineCreate: string | null;
@@ -2926,7 +2950,12 @@ export type BridgeResultByType = {
       botId: string;
       savedAt: number;
       saveId: string;
+      /** Its chat's title. An older engine sends only `archivedTitle`. */
+      title?: string;
+      /** The title again, of a settled chat alone. */
       archivedTitle?: string;
+      /** With a team, in a settled chat this person can't restore. */
+      cantChange?: true;
       text: string;
       nextOffset?: number;
     }[];
@@ -4847,6 +4876,57 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
             ? null
             : id(command.sessionKey, "session key"),
       };
+    case "readTeamRoutine":
+    case "createTeamRoutine": {
+      const { type, taskId, teamId, teamRevision, stamp, ...rest } = command;
+      const place = {
+        taskId: id(taskId, "team chat"),
+        teamId: id(teamId, "team"),
+        teamRevision: count(teamRevision, Number.MAX_SAFE_INTEGER, "team revision"),
+        stamp: gatewayStampOf(stamp),
+      };
+      if (!place.stamp.gatewayId || !place.teamRevision) throw new Error("invalid team chat");
+      if (type === "readTeamRoutine") {
+        if (Object.keys(rest).length !== 1) throw new Error("invalid team review");
+        return { type, ...place, botId: botId(rest.botId) };
+      }
+      const { input: raw, guard, commandId, again, ...extra } = rest;
+      const input = record(raw, "team routine");
+      const fields = routineFields(input);
+      const schedule = fields.schedule;
+      if (
+        Object.keys(extra).length ||
+        (again !== undefined && again !== true) ||
+        Object.keys(input).some(
+          (key) => !["botId", "name", "text", "schedule", "target", "delivery"].includes(key),
+        ) ||
+        typeof guard !== "string" ||
+        !/^[0-9a-f]{64}$/u.test(guard) ||
+        typeof commandId !== "string" ||
+        commandId.length > 256 ||
+        !commandId.isWellFormed() ||
+        fields.target !== "other" ||
+        fields.delivery !== "none" ||
+        schedule.kind === "other" ||
+        (schedule.kind === "cron" && (!schedule.tz || !schedule.expr)) ||
+        // Sent again after a lost answer, it has to be the same: its first time can't be the engine's.
+        (schedule.kind === "every" && schedule.anchorMs === undefined) ||
+        schedule.staggerMs !== undefined ||
+        !fields.text.trim() ||
+        fields.text.includes("\0") ||
+        !fields.text.isWellFormed() ||
+        utf8Length(fields.text) > MAX_ENGINE_ROUTINE_TEXT_BYTES
+      )
+        throw new Error("invalid team routine");
+      return {
+        type,
+        ...place,
+        guard,
+        commandId: id(commandId, "create command"),
+        input: { ...fields, botId: botId(input.botId) },
+        ...(again === true && { again }),
+      };
+    }
     case "createRoutine": {
       const input = record(command.input, "routine");
       return {
@@ -5204,6 +5284,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         throw new Error("invalid shape");
       return {
         type: "askAgent",
+        ...(command.sampleId === undefined ? {} : { sampleId: id(command.sampleId, "sample") }),
         ...(illustration ? { illustration: true as const } : {}),
         ...(wait === undefined ? {} : { wait }),
         subscription: id(command.subscription, "subscription"),
@@ -5217,6 +5298,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     }
     case "stopAskingAgent":
+      return {
+        type: command.type,
+        ...(command.sampleId === undefined ? {} : { sampleId: id(command.sampleId, "sample") }),
+      };
     case "listAskableSubscriptions":
       return { type: command.type };
     case "importHomes":
@@ -6981,11 +7066,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: command.type, task, stamp, patch, connectedAt };
     }
     case "renameTask":
+      if (
+        command.seen !== undefined &&
+        (typeof command.seen !== "string" || command.seen.length > MAX_TASK_LABEL_CHARS)
+      )
+        throw new Error("invalid previous label");
       if (typeof command.label !== "string" || command.label.length > MAX_TASK_LABEL_CHARS)
         throw new Error("invalid label");
       return {
         type: "renameTask",
         key: sessionKey(command.key),
+        ...(command.seen !== undefined && { seen: command.seen }),
         label: command.label,
         stamp: gatewayStampOf(command.stamp),
       };

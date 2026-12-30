@@ -46,7 +46,7 @@ import { PLAN_SKIPPED, routineRunReason, WEEK_SKIPPED } from "@clawtrate/engine/
 import { scheduleOf, type Schedule } from "../schedule.ts";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
-import { shownRecord } from "../fold/record.ts";
+import { earlierFrom, shownRecord } from "../fold/record.ts";
 import { transcriptOf } from "../fold/transcript.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
@@ -773,11 +773,21 @@ type TaskRecord = NonNullable<ReturnType<EngineClient["record"]>>;
  * A task's record, read while it is followed. The wait ends with this connection, with the viewer
  * or after `RECORD_WAIT_MS`, and the follow always goes with it.
  */
-function recordOf(client: EngineClient, taskId: string, signal: AbortSignal): Promise<TaskRecord> {
+function recordOf(
+  client: EngineClient,
+  taskId: string,
+  signal: AbortSignal,
+  matches: (message: TaskRecord["messages"][number]) => boolean,
+): Promise<TaskRecord> {
   const on = client.state.connection.hello;
   client.follow(taskId);
   return new Promise((resolve, reject) => {
+    let done = false;
+    let reading = false;
+    let before: string | undefined;
     const end = (settle: () => void) => {
+      if (done) return;
+      done = true;
       stop();
       cancel();
       signal.removeEventListener("abort", check);
@@ -785,12 +795,26 @@ function recordOf(client: EngineClient, taskId: string, signal: AbortSignal): Pr
       client.unfollow(taskId);
     };
     const check = () => {
-      const found = client.record(taskId);
+      if (done) return;
       const { connection } = client.state;
-      if (found !== undefined) end(() => resolve(found));
-      else if (signal.aborted) end(() => reject(new Error(VIEWER_GONE)));
-      else if (connection.status !== "connected" || connection.hello !== on)
-        end(() => reject(new Error(NOT_CONNECTED)));
+      if (signal.aborted) return end(() => reject(new Error(VIEWER_GONE)));
+      if (connection.status !== "connected" || connection.hello !== on)
+        return end(() => reject(new Error(NOT_CONNECTED)));
+      const found = client.record(taskId);
+      if (!found || reading) return;
+      // loadEarlier stops at the transcript limit. Never repeat a read that made no progress.
+      const cursor = earlierFrom(found);
+      if (!found.earlier || !cursor || cursor === before || found.messages.some(matches))
+        return end(() => resolve(found));
+      before = cursor;
+      reading = true;
+      void client.loadEarlier(taskId).then(
+        () => {
+          reading = false;
+          check();
+        },
+        (error: unknown) => end(() => reject(error)),
+      );
     };
     const timer = setTimeout(() => end(() => reject(new Error(NO_ANSWER))), RECORD_WAIT_MS);
     const cancel = () => clearTimeout(timer);
@@ -813,6 +837,38 @@ const historyRunOf = (client: EngineClient, run: HistoryRun): RoutineHistoryRun 
   name: run.name,
   botId: run.botId,
 });
+
+// An older engine can silently ignore extra fields on an ordinary routine, so a team message
+// never uses that command, and nothing of it goes to an engine without `teamRoutines`.
+async function teamReview(
+  client: EngineClient,
+  selection: {
+    taskId: string;
+    botId: string;
+    teamId: string;
+    teamRevision: number;
+    stamp: GatewayStamp;
+  },
+) {
+  const { taskId, botId, teamId, teamRevision, stamp } = selection;
+  const { hello, teamRoutines } = client.state.connection;
+  if (!stamp.gatewayId || !teamRoutines || notSent(client, stamp, "canManage")) return null;
+  try {
+    const reply = await client.readNow("checkin.team", { taskId, botId, teamId, teamRevision });
+    if (
+      notSent(client, stamp, "canManage", hello) ||
+      !reply ||
+      typeof reply !== "object" ||
+      !("guard" in reply) ||
+      typeof reply.guard !== "string" ||
+      !/^[0-9a-f]{64}$/u.test(reply.guard)
+    )
+      return null;
+    return { guard: reply.guard };
+  } catch {
+    return null;
+  }
+}
 
 /** Only an explicit review may carry a guard. An older engine returns ordinary detail. */
 async function reviewRoutine(client: EngineClient, id: string, stamp: GatewayStamp) {
@@ -965,13 +1021,12 @@ export const ROUTINE_COMMANDS = {
   async readRunConversation(command, { client, signal }) {
     const taskId = command.sessionKey;
     if (taskId === null) return { status: "none", reason: "no-session", error: null };
-    const record = shownRecord(await recordOf(client, taskId, signal), client.hideOwn);
     // The check-in and its message share the command's time. A later run in this task
     // must never stand in for one whose message has fallen out of the record.
-    const asked = record.messages.find(
-      (each) =>
-        each.checkInId === command.id && each.role === "person" && each.createdAt === command.runAt,
-    );
+    const matches = (each: TaskRecord["messages"][number]) =>
+      each.checkInId === command.id && each.role === "person" && each.createdAt === command.runAt;
+    const record = shownRecord(await recordOf(client, taskId, signal, matches), client.hideOwn);
+    const asked = record.messages.find(matches);
     if (asked === undefined)
       return { status: "none", reason: record.earlier ? "too-long" : "not-kept", error: null };
     const transcript = transcriptOf(taskId, record, null);
@@ -1029,6 +1084,54 @@ export const ROUTINE_COMMANDS = {
     };
   },
 
+  readTeamRoutine(command, { client }) {
+    return teamReview(client, command);
+  },
+  async createTeamRoutine(command, { client, signal }) {
+    const { taskId, teamId, teamRevision, stamp, guard, input, commandId, again } = command;
+    const { botId } = input;
+    const { hello } = client.state.connection;
+    const held = notSent(client, stamp, "canManage");
+    if (held) return held;
+    const place = { taskId, teamId, teamRevision, botId };
+    // Sent again it isn't looked at first: a team changed since would keep it from the engine, which
+    // answers its id with what it did the first time, or refuses it for good.
+    const review = again
+      ? client.state.connection.teamRoutines && { guard }
+      : await teamReview(client, { ...place, stamp });
+    if (
+      !review ||
+      review.guard !== guard ||
+      signal.aborted ||
+      notSent(client, stamp, "canManage", hello) ||
+      input.target !== "other" ||
+      input.delivery !== "none"
+    )
+      return { status: "not-sent", reason: "changed" };
+    let id: string | undefined;
+    try {
+      const payload = { ...place, guard, ...checkInFields(input, EVERY_FIELD) };
+      const result = await client.commandOnce("checkin.team.create", payload, commandId, signal);
+      id = result.made[0];
+    } catch (error) {
+      return failed(error);
+    }
+    // The destination guard doesn't cover the message. Confirm the complete saved record.
+    const unknown = { status: "unknown" as const, error: new OutcomeUnknownError().message };
+    if (!id || notSent(client, stamp, "canManage", hello)) return unknown;
+    const back = await readBack(client, id);
+    if (back.status !== "saved" || notSent(client, stamp, "canManage", hello)) return unknown;
+    const { routine } = back;
+    return routine.id === id &&
+      routine.botId === botId &&
+      routine.sharedSessionKey === taskId &&
+      !routine.textCut &&
+      routine.enabled &&
+      routine.nextRunAt !== null &&
+      sameFields(fieldsOf(routine), input)
+      ? back
+      : unknown;
+  },
   async createRoutine(command, { client }) {
     const held = notSent(client, command.stamp, "canManage");
     if (held !== null) return held;
