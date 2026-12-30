@@ -80,6 +80,7 @@ export class EngineRefusal extends Error {
 const kindOf = (kind: unknown): RefusalKind | undefined =>
   kind === "active-run" ||
   kind === "new-messages" ||
+  kind === "bot-kept" ||
   kind === "undo-blocked" ||
   kind === "undo-unfinished" ||
   kind === "undo-unknown" ||

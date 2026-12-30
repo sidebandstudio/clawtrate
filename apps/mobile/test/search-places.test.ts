@@ -112,6 +112,84 @@ describe("a task two screens hold", () => {
     expect(sent).toEqual([open("a"), close("a")]);
   });
 
+  const preview = (key: string): BridgeCommand => ({ type: "openSession", key, preview: true });
+  const unpreview = (key: string): BridgeCommand => ({ type: "closeSession", key, preview: true });
+
+  it("#8255: a chat over its preview is opened as read, and stays so when the preview goes", async () => {
+    const { sent, apply } = counted();
+    await apply(preview("a"));
+    await apply(preview("a"));
+    await apply(open("a"));
+    await apply(open("a"));
+    expect(sent).toEqual([preview("a"), open("a")]);
+    await apply(unpreview("a"));
+    await apply(unpreview("a"));
+    await apply(close("a"));
+    expect(sent).toEqual([preview("a"), open("a")]);
+    await apply(close("a"));
+    expect(sent).toEqual([preview("a"), open("a"), close("a")]);
+  });
+
+  it("#8255: a chat left while a preview still holds it is only previewed again", async () => {
+    const { sent, apply } = counted();
+    await apply(open("a"));
+    await apply(preview("a"));
+    expect(sent).toEqual([open("a")]);
+    await apply(close("a"));
+    expect(sent).toEqual([open("a"), preview("a")]);
+    await apply(open("a"));
+    expect(sent).toEqual([open("a"), preview("a"), open("a")]);
+    await apply(close("a"));
+    await apply(unpreview("a"));
+    expect(sent.slice(3)).toEqual([preview("a"), unpreview("a")]);
+  });
+
+  it("#8255: a refused open over a preview leaves the preview, and its own close takes nothing", async () => {
+    const { sent, refuse, apply } = counted();
+    await apply(preview("a"));
+    refuse.add("a");
+    await expect(apply(open("a"))).rejects.toThrow("refused");
+    await apply(close("a"));
+    expect(sent).toEqual([preview("a"), open("a")]);
+    await apply(unpreview("a"));
+    expect(sent.slice(2)).toEqual([unpreview("a")]);
+  });
+
+  it("#8255: a preview gone while the chat's open is refused leaves nothing open", async () => {
+    const { sent, refuse, apply } = counted();
+    await apply(preview("a"));
+    refuse.add("a");
+    const opening = apply(open("a"));
+    await apply(unpreview("a"));
+    await expect(opening).rejects.toThrow("refused");
+    expect(sent).toEqual([preview("a"), open("a"), close("a")]);
+  });
+
+  it("#8255: a refused preview leaves the chat opened over it", async () => {
+    const { sent, refuse, apply } = counted();
+    refuse.add("a");
+    const previewing = apply(preview("a"));
+    refuse.clear();
+    await apply(open("a"));
+    await expect(previewing).rejects.toThrow("refused");
+    await apply(unpreview("a"));
+    expect(sent).toEqual([preview("a"), open("a")]);
+    await apply(close("a"));
+    expect(sent.slice(2)).toEqual([close("a")]);
+  });
+
+  it("#8255: a hold handed over isn't taken by a preview, and taken back leaves only the preview", async () => {
+    const { sent, apply, handOver } = counted();
+    await apply(open("a"));
+    const takeBack = handOver("a");
+    await apply(preview("a"));
+    takeBack();
+    await Promise.resolve();
+    expect(sent).toEqual([open("a"), preview("a")]);
+    await apply(unpreview("a"));
+    expect(sent.slice(2)).toEqual([unpreview("a")]);
+  });
+
   it("every other command goes through as it came", async () => {
     const { sent, apply } = counted();
     const reload: BridgeCommand = { type: "reloadSession", key: "a" };

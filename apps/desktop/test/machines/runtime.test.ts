@@ -1651,6 +1651,64 @@ describe("a machine reached over SSH", () => {
     expect(await box.devices()).toHaveLength(1);
   });
 
+  it.each([
+    ["a different record", { engineId: "0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f" }],
+    ["no readable record", { missingRecord: true }],
+    ["no program", { missingProgram: true }],
+  ] as const)(
+    "#7862: Remove leaves a stopped installation with %s alone and offers Forget here",
+    async (_what, change) => {
+      const { fake, runtime, box } = await inUse();
+      Object.assign(fake.say, { stopped: true }, change);
+      const before = fake.calls.length;
+      expect(await runtime.remove()).toEqual({ state: "installation-unverified" });
+      expect(keptOf(runtime)?.current).toBe(true);
+      expect(await box.devices()).toHaveLength(1);
+      expect(await runtime.forgetHere()).toMatchObject({ state: "removed" });
+      for (const step of ["tunnel-off", "uninstall", "remove", "pair", "service"])
+        expect(fake.calls.slice(before)).not.toContain(step);
+    },
+  );
+
+  it("#7862: a crash before removal keeps the restart hint without ending the pairing", async () => {
+    const { fake, runtime, box } = await inUse();
+    Object.assign(fake.say, { stopped: true, unsettled: true });
+    const before = fake.calls.length;
+    const failed = { state: "installation-unverified", at: "unsettled" };
+    expect(await runtime.remove()).toEqual(failed);
+    expect(keptOf(runtime)?.removal).toEqual(failed);
+    expect(await box.devices()).toHaveLength(1);
+    expect(fake.calls.slice(before)).toEqual(["status"]);
+  });
+
+  it("#7862: a disconnected entry requests no pairing code from a running replacement", async () => {
+    const { fake, runtime } = await inUse({}, 60_000);
+    await runtime.useMachine("this");
+    await fake.drop();
+    await until(runtime.client.store, (state) =>
+      state.botHomes?.some((home) => home.kind === "ssh" && !home.connected),
+    );
+    fake.say.engineId = "0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f";
+    const before = fake.calls.length;
+    expect(await runtime.remove()).toEqual({ state: "installation-unverified" });
+    expect(fake.calls.slice(before)).toEqual(["status"]);
+  });
+
+  it("#7862: losing SSH after checking the stopped engine leaves the service and program alone", async () => {
+    const { fake, runtime } = await inUse();
+    fake.say.stopped = true;
+    const run = fake.transport.run.bind(fake.transport);
+    fake.transport.run = async (...args) => {
+      const answer = await run(...args);
+      if (fake.calls.at(-1) === "status") fake.say.down = true;
+      return answer;
+    };
+    expect(await runtime.remove()).toEqual({ state: "remove-failed", at: "reach" });
+    expect(fake.calls).not.toContain("uninstall");
+    expect(fake.calls).not.toContain("remove");
+    expect(keptOf(runtime)).not.toBeNull();
+  });
+
   it("#7436: Remove still uninstalls a stopped engine without starting or pairing it", async () => {
     const { fake, runtime } = await inUse({}, 60_000);
     await runtime.useMachine("this");
