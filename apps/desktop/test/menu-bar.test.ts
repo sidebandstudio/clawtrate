@@ -8,6 +8,7 @@ import {
   menuBarOf,
   quitAsk,
   quitAsker,
+  restartQuestion,
   worksWithoutWindow,
   type Background,
   type QuitDialog,
@@ -403,6 +404,63 @@ describe("quitting while bots also run in the background on this Mac", () => {
       }
   });
 
+  it("#7165: Settings words first at risk after the window answered need a fresh yes even with no bot running", () => {
+    let keys: string[] = [];
+    const say = vi.fn(() => (keys.length === 0 ? undefined : ("stop" as const)));
+    const ask = restartQuestion(
+      () => null,
+      say,
+      () => keys,
+    );
+    expect(ask()).toBeUndefined();
+    keys = ["instructions:ada"];
+    expect(ask()).toBe("again");
+    expect(ask()).toBeUndefined();
+    keys = ["instructions:pip"];
+    expect(ask()).toBe("again");
+    expect(say).toHaveBeenCalledTimes(3);
+  });
+
+  it("#7165: an app entry typed after the window answered needs a fresh yes, and a saved one doesn't", () => {
+    const now = { own: null, background: null, entries: 1 };
+    const { ask: askQuit, shown } = quits(now, [1, 1]);
+    const ask = restartQuestion(
+      () => null,
+      () => askQuit(true),
+      askQuit.losses,
+    );
+    expect(ask()).toBeUndefined();
+    expect(ask()).toBeUndefined();
+    now.entries = 2;
+    expect(ask()).toBe("again");
+    now.entries = 1;
+    expect(ask()).toBeUndefined();
+    expect(shown.map(({ message }) => message)).toEqual([
+      "Quit and lose 1 unsaved app entry?",
+      "Quit and lose 2 unsaved app entries?",
+    ]);
+  });
+
+  it("#7165: if the pause expired while Restart asked, a new bot needs its own yes", () => {
+    let own = engine({ Otto: ["running"] });
+    const shown: string[] = [];
+    const ask = restartQuestion(
+      () => own,
+      () => {
+        shown.push(quitAsk(own, null, true)!.dialog.message);
+        return shown.length === 1 ? "stop" : "cancel";
+      },
+    );
+    expect(ask()).toBeUndefined();
+    expect(ask()).toBeUndefined();
+    own = engine({ Otto: ["running"], Pip: ["running"] });
+    expect(ask()).toBe("cancel");
+    expect(shown).toEqual([
+      "Otto is still working. Quit and stop it?",
+      "2 bots are still working. Quit and stop them?",
+    ]);
+  });
+
   it("#4124: a restart for an update asks about a working own bot as ever, and nothing about the background ones", () => {
     expect(quitAsk(null, behind(), true)).toBeNull();
     expect(quitAsk(engine({ Otto: ["idle"] }), behind(), true)).toBeNull();
@@ -659,8 +717,8 @@ describe("quitting while bots also run in the background on this Mac", () => {
       ...initialState,
       connection: { ...initialState.connection, status: "reconnecting" },
     });
-    await held;
-    await caughtUp([engine("connected", () => new Promise(() => {}))], 1);
+    expect(await held).toBe(false);
+    expect(await caughtUp([engine("connected", () => new Promise(() => {}))], 1)).toBe(false);
   });
 });
 
@@ -728,7 +786,9 @@ describe("the main process's own part of a quit", () => {
     expect(part('app.on("before-quit", (event)', "\n});")).toContain(
       "const choice = confirmQuit();",
     );
-    expect(main).toContain("updates.askRestart(id, seen, () => confirmQuit(true))");
+    expect(main.replace(/\s+/g, " ")).toContain(
+      "updates.askRestart( id, seen, restartQuestion( () => thisMac?.state ?? null, () => confirmQuit(true), askQuit.losses, ), )",
+    );
     const move = part("const moveHost =", "\n};");
     // Shutting the Mac down, it asks nothing and moves nothing, and opens nothing after it.
     expect(move).toMatch(

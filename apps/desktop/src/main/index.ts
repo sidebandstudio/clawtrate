@@ -79,6 +79,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AT_CHAT_MS, followAtChat } from "./at-chat.ts";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
+import { dockCount, type DockCount } from "./dock-count.ts";
 import { lostWords } from "./lost-words.ts";
 import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
@@ -148,6 +149,7 @@ import {
   startNotifications,
   systemNotifierFor,
 } from "./notifications.ts";
+import { removeWindowsToasts } from "./windows-toast-history.ts";
 import { notificationSettings } from "./notification-settings.ts";
 import { OpenedPictures } from "./open-picture.ts";
 import {
@@ -164,6 +166,7 @@ import {
   caughtUp,
   menuBarOf,
   quitAsker,
+  restartQuestion,
   type QuitDialog,
   stoppedBotIds,
   worksWithoutWindow,
@@ -199,6 +202,7 @@ import { ENGINE_PACKAGE } from "./engine-package.ts";
 import { machineTransport } from "./machines/transport.ts";
 import {
   ALREADY_SAVING,
+  chosenFolder,
   markDownloaded,
   safeFileName,
   untilStopped,
@@ -385,6 +389,8 @@ let endingSession = false;
 /** Takes a quit's question off the window: Clawtrate goes, whatever is answered. */
 const goes = new AbortController();
 let refreshMenuBar: (() => void) | undefined;
+/** The Dock's number while no window counts it (macOS alone: elsewhere it is on a window). */
+let dock: DockCount | undefined;
 
 // A link waits here until the window takes it; the window is told one is waiting.
 const links = new LinkInbox(() => {
@@ -719,6 +725,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     serviceSettings = undefined;
     calling = undefined;
     menuItem.windowChanged();
+    dock?.windowGone();
     google.check();
   });
   // After a start at login the Dock icon comes with the first window, and stays (`menu-bar.ts`).
@@ -1104,6 +1111,7 @@ async function saveHandedFiles(
       : await dialog.showOpenDialog(options);
     const folder = chosen.filePaths[0];
     if (chosen.canceled || !folder || gone.signal.aborted) return { status: "cancelled" };
+    const checkFolder = await chosenFolder({ stat }, folder);
     const ends: Extract<HandedFilesSaveResult, { status: "done" }>["files"] = [];
     // A disk where marking one got stuck isn't waited for again: the rest are saved unmarked.
     let marks = true;
@@ -1122,6 +1130,7 @@ async function saveHandedFiles(
           file.size,
           untilStopped(file.pieces(), gone.signal),
           mark,
+          checkFolder,
         );
         ends.push({ status: "saved", name });
       } catch (error) {
@@ -1502,6 +1511,10 @@ async function startInterface(): Promise<void> {
     autoUpdater.on("before-quit-for-update", ending);
     powerMonitor.on("shutdown", ending);
   }
+  // Asked as the page's head is read, before its window is the app's: a mode and colours only.
+  ipcMain.on("clawtrate:copied-theme", (event) => {
+    event.returnValue = event.senderFrame === event.sender.mainFrame ? words.theme() : null;
+  });
   ipcMain.handle("clawtrate:draft-copy", async (event) => {
     // The page asks as it starts, before its window is the app's.
     await ready.promise;
@@ -1633,7 +1646,15 @@ async function startInterface(): Promise<void> {
   ipcMain.handle(
     "clawtrate:update:restart",
     withUpdates((updates, id: unknown, seen: unknown) =>
-      updates.askRestart(id, seen, () => confirmQuit(true)),
+      updates.askRestart(
+        id,
+        seen,
+        restartQuestion(
+          () => thisMac?.state ?? null,
+          () => confirmQuit(true),
+          askQuit.losses,
+        ),
+      ),
     ),
   );
   ipcMain.handle(
@@ -1709,7 +1730,12 @@ async function startInterface(): Promise<void> {
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
     // The Windows installer waits for the app to quit before it updates it.
     ...(process.platform === "win32" && { quitAfterLaunch: () => app.quit() }),
-    pauseRuns: async (on) => engineProcess?.pauseRuns(on),
+    pauseRuns: async (on, startsOnly) => {
+      const confirmed = await engineProcess?.pauseRuns(on, startsOnly);
+      if (confirmed === false) return false;
+      // Include runs which began just before the pause, even while the dialog blocked main.
+      if (on && thisMac && engine && startsOnly) return caughtUp([engine.local]);
+    },
     ...(process.platform === "darwin" && { asksPassword }),
     ...(place && { misplaced }),
     changed(snapshot) {
@@ -1792,6 +1818,8 @@ async function startInterface(): Promise<void> {
 
   // One bridge session per document. A renderer can disappear without sending pagehide.
   const sessions = new Map<number, BridgeSession>();
+  // The page can report a cover before its first command opens a session.
+  const coveredChats = new WeakSet<WebContents>();
   const applyCommand = <C extends BridgeCommand>(session: BridgeSession, command: C) =>
     sendsGoing.follow(command, session.apply(command));
   ipcMain.handle("clawtrate:command", async (event, raw: unknown, origin: unknown) => {
@@ -1841,7 +1869,8 @@ async function startInterface(): Promise<void> {
       });
       session = engine!.session(policy, recovery);
       sessions.set(id, session);
-      if (putAway && window?.webContents === contents) session.away?.(true);
+      if (coveredChats.has(contents) || (putAway && window?.webContents === contents))
+        session.away?.(true);
     }
     // This Mac's background engine: the same guard, and none once the app quits.
     if (isBackgroundEngineCommand(command)) {
@@ -2211,9 +2240,22 @@ async function startInterface(): Promise<void> {
     if (macMode && fromAppPage(event) && (raw === "recording" || raw === "accessibility"))
       void openPermission(helpers(), raw, accessible, (url) => shell.openExternal(url));
   });
-  ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
+  if (process.platform === "darwin") {
+    dock = dockCount(
+      () => client.state,
+      (count) => app.setBadgeCount(count),
+      firstWindow !== null,
+    );
+    batchSnapshots(client.store.subscribe, dock.look);
+  }
+  ipcMain.on("clawtrate:badge", (event, raw: unknown) => {
     const count = parseBadgeCount(raw);
     if (count === null) return;
+    if (dock) {
+      // A last count from a closed window must not take the Dock back.
+      if (event.sender === window?.webContents) dock.page(count);
+      return;
+    }
     applyTaskBadge(
       {
         platform: process.platform,
@@ -2256,7 +2298,11 @@ async function startInterface(): Promise<void> {
   // Only a person's own packaged app reaches the system: never a development build or a test.
   const notifications = startNotifications({
     system: systemNotifierFor(SETUP.kind, () =>
-      electronNotifier(Notification, addedOnceFile(join(userDir, "request-notified"))),
+      electronNotifier(
+        Notification,
+        addedOnceFile(join(userDir, "request-notified")),
+        appUserModelId ? removeWindowsToasts : undefined,
+      ),
     ),
     file: notificationFileAt(join(userDir, "notifications.json")),
     platform: process.platform,
@@ -2264,6 +2310,7 @@ async function startInterface(): Promise<void> {
     current: () => client.state,
     homes: engine!,
     ownEngine: engine!.local.state.connection.gatewayId,
+    joined: thisMac === null,
     openedWith,
     startedAway: atLogin,
     now: () => Date.now(),
@@ -2318,7 +2365,10 @@ async function startInterface(): Promise<void> {
       refreshMenuBar?.();
     }
     // Nobody reads the chat open in a window put away: a reply there is unread on every device.
-    if (window && !window.isDestroyed()) sessions.get(window.webContents.id)?.away?.(on);
+    if (window && !window.isDestroyed()) {
+      const page = window.webContents;
+      sessions.get(page.id)?.away?.(on || coveredChats.has(page));
+    }
   };
   // On macOS as the quit begins, while the computers a waiting question may be on are still known.
   if (process.platform === "darwin")
@@ -2357,10 +2407,15 @@ async function startInterface(): Promise<void> {
       },
     });
     atChat = following;
-    ipcMain.on("clawtrate:chat-on-screen", (event, chat: unknown) => {
-      if (fromAppPage(event)) following.show(chat);
-    });
   }
+  ipcMain.on("clawtrate:chat-on-screen", (event, chat: unknown) => {
+    if (!fromAppPage(event)) return;
+    const page = event.sender;
+    if (typeof chat === "string") coveredChats.delete(page);
+    else coveredChats.add(page);
+    sessions.get(page.id)?.away?.(putAway || coveredChats.has(page));
+    atChat?.show(chat);
+  });
   const sendState = (state: ClawtrateState) => {
     // A snapshot can fire after the window closed, during quit for one.
     if (!window || window.isDestroyed()) return;
@@ -2500,8 +2555,7 @@ const computer =
         (socket, ended) =>
           acceptComputer(
             socket,
-            (stop, waits) =>
-              botComputer(installedComputer(APP_ID, helpers(), stop, keyboard, waits)),
+            (stop) => botComputer(installedComputer(APP_ID, helpers(), stop, keyboard)),
             macActivity,
             ended,
           ),

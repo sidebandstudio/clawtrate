@@ -338,6 +338,8 @@ async function waitForFixture(page: Page): Promise<void> {
   await expect
     .poll(() => page.evaluate(() => document.fonts.check('15px "Figtree Variable"')))
     .toBe(true);
+  // A decision card in the initial scene takes no press while it arrives (#7286).
+  await expect(page.locator("button[data-arriving]")).toHaveCount(0);
 }
 
 /**

@@ -156,7 +156,7 @@ export const tickedAtFirst = (
 
 export function MoveSheet({ here, onClose }: { here: string; onClose: () => void }) {
   const bridge = useBridge();
-  const { bots, engineWork, connection } = useClawtrateState();
+  const { bots, engineWork, connection, routines } = useClawtrateState();
   const move = engineWork?.move;
   const to = joinedTo(here, engineWork?.computer);
   // The move the sheet shows: one running or stopped as it opens, or the one it started.
@@ -246,6 +246,9 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
     );
   }
   const picked = bots.filter((bot) => chosen.has(bot.id));
+  const filed = routines.routines.some(
+    ({ botId, files }) => files?.length && picked.some((bot) => bot.id === botId),
+  );
   return (
     <Sheet title={W.title} testId="move-bots" onClose={onClose}>
       <p className="bring-lede">{W.lede(to, here)}</p>
@@ -278,7 +281,8 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
         </ul>
       )}
       <p className="other-fine bring-fine">
-        {W.keepWorking(here, to)} {W.allowThere(to)}
+        {W.keepWorking(here, to)} {filed && `${W.filesStay(to)} `}
+        {W.allowThere(to)}
       </p>
       {errorLine}
       <div className="bring-foot">
@@ -331,23 +335,41 @@ export function AllowSheet({ here, onClose }: { here: string; onClose: () => voi
 function AllowRow({ machine }: { machine: WorkMachine }) {
   const bridge = useBridge();
   const [count, setCount] = useState("1");
-  const [busy, setBusy] = useState(false);
-  const [allowed, setAllowed] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // A replacement link can arrive without a disconnected row. Keep the typed
+  // number, but retire the previous request even if its answer is still on the way.
+  const linkId = machine.moveLink?.id;
+  const [previous, setPrevious] = useState(linkId);
+  const [attempt, setAttempt] = useState<
+    { kind: "waiting" } | { kind: "acknowledged" } | { kind: "failed"; error: string } | null
+  >(null);
+  if (previous !== linkId) {
+    setPrevious(linkId);
+    setAttempt(null);
+  } else if (attempt && (!machine.connected || machine.twoConnected)) setAttempt(null);
+  const busy = attempt?.kind === "waiting";
+  const error = attempt?.kind === "failed" ? attempt.error : null;
   const allow = () => {
     const bots = Number(count);
     if (busy) return;
     if (!Number.isSafeInteger(bots) || bots < 1 || bots > MOVE_BOTS_MAX)
-      return setError(W.allowCount);
-    setBusy(true);
-    setError(null);
+      return setAttempt({ kind: "failed", error: W.allowCount });
+    const waiting = { kind: "waiting" } as const;
+    setAttempt(waiting);
     bridge
-      .invoke({ type: "moveAllow", machineId: machine.id, bots })
+      .invoke({
+        type: "moveAllow",
+        machineId: machine.id,
+        bots,
+        ...(linkId !== undefined && { linkId }),
+      })
       .catch(() => ({ kind: "failed" }) as const)
       .then((answer) => {
-        setBusy(false);
-        if (answer.kind === "allowed") setAllowed(bots);
-        else setError(answer.kind === "refused" ? answer.reason : W.allowFailed);
+        setAttempt((current) => {
+          if (current !== waiting) return current;
+          return answer.kind === "allowed"
+            ? { kind: "acknowledged" }
+            : { kind: "failed", error: answer.kind === "refused" ? answer.reason : W.allowFailed };
+        });
       });
   };
   return (
@@ -357,7 +379,13 @@ function AllowRow({ machine }: { machine: WorkMachine }) {
         {machine.twoConnected ? (
           <p className="fr-line">{MACHINES_WORDS.twoConnected(machine.name)}</p>
         ) : (
-          allowed !== null && <p className="fr-line">{W.allowed(allowed)}</p>
+          machine.connected &&
+          !busy &&
+          (machine.moveLink?.bots !== undefined ? (
+            <p className="fr-line">{W.allowed(machine.moveLink.bots)}</p>
+          ) : !machine.moveLink && attempt?.kind === "acknowledged" ? (
+            <p className="fr-line">{W.checkMove(machine.name)}</p>
+          ) : null)
         )}
       </div>
       {machine.twoConnected ? null : machine.connected ? (

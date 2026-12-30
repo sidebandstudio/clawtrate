@@ -33,17 +33,25 @@ export const ASK_FIRST_CHOICES = [
   { id: "full", name: "Let it work without asking" },
 ] as const;
 
-/** What a new bot starts on, until the person chooses. It is always sent, never left to the engine. */
+/**
+ * What a new bot, and one brought over, starts on until the person chooses. New bot always sends it,
+ * never leaving it to the engine.
+ */
 export const NEW_BOT_ASKS = "full";
 
 /**
  * Under "Let it work without asking", while it is chosen. `computer`: the one the bot runs on, as
  * inside a sentence. Where that isn't known by name, "this computer" could be read as the one in
- * front of the person, so none is named.
+ * front of the person, so none is named. `names`: the bots it is said of, beside others.
  */
-export const worksFreeLine = (computer: string | undefined): string =>
-  `It can change or delete files and run commands on ${
-    computer && computer !== "this computer" ? computer : "the computer this bot runs on"
+export const worksFreeLine = (
+  computer: string | undefined,
+  names: readonly string[] = [],
+): string =>
+  `${names.length > 1 ? "The new bots" : (names[0] ?? "It")} can change or delete files and run commands on ${
+    computer && computer !== "this computer"
+      ? computer
+      : `the computer ${names.length > 1 ? "these bots run" : "this bot runs"} on`
   } without checking with you.`;
 
 /** First setup keeps the chosen permission in sight over Create. */
@@ -57,7 +65,7 @@ export const FIRST_PERMISSION = {
  * no agent given, only what every agent asks about.
  */
 export const askFirstLine = (name: string, agent?: string | null, isNew = false): string =>
-  `${name} asks you before it changes anything or ${asksAboutCommands(agent ?? "", isNew || !agent)}.`;
+  `${name} asks${isNew ? " you" : ""} before it changes anything or ${asksAboutCommands(agent ?? "", isNew || !agent)}.`;
 /** After it, where the bot's apps are and it changes their entries with no card. */
 export const APPS_UNASKED =
   "It can change entries in its apps without asking. You can undo that under What changed.";
@@ -334,6 +342,9 @@ export function engineCreateLine(
 export const goneLine = (name: string): string =>
   `${name} isn't available right now. Choose a subscription.`;
 
+export const updateToAsk = (name: string, computer: string) =>
+  `Update ${name} on ${computer} to use ${ASK_FIRST_LABEL}.`;
+
 /**
  * On the engine, why the bot `name` can't ask before changes on `account`: its agent doesn't do that
  * there yet, or its program on `computer` is too old for it. Null for one it can, and on an account
@@ -347,7 +358,10 @@ export const cantAskLine = (
   account?.asksNotYet
     ? asksNotYetLine(ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider), name)
     : account?.programNeeds === "asks"
-      ? `Update ${ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider)} on ${computer} to use ${ASK_FIRST_LABEL}.`
+      ? updateToAsk(
+          ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider),
+          computer,
+        )
       : null;
 
 /** How old a lock's evidence is, against the connection it is shown on. */
@@ -477,11 +491,24 @@ export const ownSignedOut = (account: GatewayAccount): boolean =>
 export const canAnswer = (account: GatewayAccount, computer: string): boolean =>
   mayAnswer(account, computer) && !account.neverSignedIn && !account.homeChanged;
 
+/** A run hit its limit, or the plan itself last reported a full limit. */
+export const planUsedUp = ({ out, fullUntil }: GatewayAccount, now: number): boolean =>
+  (out !== undefined && (out.until === null || out.until > now)) ||
+  (fullUntil !== undefined && fullUntil > now);
+
+/**
+ * The accounts with a paid plan named, then those without one (`namesNoPaidPlan`). Those can still
+ * be chosen, as Claude Code doesn't always name a plan somebody pays for, and only a run tells.
+ */
+const planNamedFirst = (list: readonly GatewayAccount[]): GatewayAccount[] => [
+  ...list.filter((each) => !each.namesNoPaidPlan),
+  ...list.filter((each) => each.namesNoPaidPlan),
+];
+
 /**
  * The plan New bot starts on. The last bot's agent says which agent, else the first Claude or
  * ChatGPT plan that can answer does. On that agent it is the one Providers says new bots start on,
- * while it can answer and isn't used up, else that bot's own or that plan. Null when none can
- * answer, and the person chooses.
+ * while it can answer and isn't used up. Keep the old suggestion if every plan is full.
  */
 export function startingPlan(
   accounts: AccountsState,
@@ -489,19 +516,24 @@ export function startingPlan(
   now: number,
 ): string | null {
   const answers = (each: GatewayAccount) => canAnswer(each, computer);
-  const usedUp = ({ out }: GatewayAccount) =>
-    out !== undefined && (out.until === null || out.until > now);
   const last = accounts.accounts.find((each) => each.id === accounts.bindings.at(-1)?.account);
-  const plan = accounts.accounts.find((each) => readyPlan(each, computer) && answers(each));
+  const plans = planNamedFirst(accounts.accounts).filter(
+    (each) => readyPlan(each, computer) && answers(each),
+  );
+  const plan = plans.find((each) => !planUsedUp(each, now)) ?? plans[0];
+  let fallback: string | null = null;
   for (const from of [last, plan]) {
     if (from === undefined) continue;
     const marked = accounts.accounts.find(
       (each) => each.provider === from.provider && each.startsHere,
     );
-    if (marked && answers(marked) && !usedUp(marked)) return marked.id;
-    if (answers(from)) return from.id;
+    if (marked && answers(marked) && !planUsedUp(marked, now)) return marked.id;
+    if (answers(from)) {
+      if (!planUsedUp(from, now)) return from.id;
+      fallback ??= from.id;
+    }
   }
-  return null;
+  return fallback;
 }
 
 /** What the person does in a sign-in, from the method's kind (section 5). */
@@ -668,9 +700,10 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
       return { account, model: openCodeStart(account, rows, pick) };
     return starts ? { account, model: starts } : null;
   };
-  const preferred = withModel(eligible.find((account) => account.id === named));
+  const start = eligible.find((account) => account.id === named);
+  const preferred = signedIn || !start?.namesNoPaidPlan ? withModel(start) : null;
   if (preferred || signedIn) return preferred;
-  for (const account of eligible) {
+  for (const account of planNamedFirst(eligible)) {
     const choice = withModel(account);
     if (choice) return choice;
   }

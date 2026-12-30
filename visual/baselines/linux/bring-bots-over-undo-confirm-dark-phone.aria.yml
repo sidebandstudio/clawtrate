@@ -1,0 +1,6 @@
+- alertdialog "Remove 4 bots again?":
+  - heading "Remove 4 bots again?" [level=2]
+  - paragraph: Otto, Juniper, Marlow, Pip
+  - paragraph: Chats, memory, skills, routines, files and unsaved apps go too, also what's new since you brought them over. The originals in OpenClaw stay as they are. You can bring them over again.
+  - button "Keep"
+  - button "Remove"

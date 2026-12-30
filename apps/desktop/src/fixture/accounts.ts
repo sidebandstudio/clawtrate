@@ -1332,16 +1332,13 @@ export function withAccess(state: ClawtrateState, params: AccountParams): Clawtr
   if (!params.access) return state;
   // On the engine, the owner may do everything a gateway's admin may; a device paired to write
   // may not manage, and one paired to read may do neither.
-  if (state.connection.engine)
-    return params.access === "admin"
-      ? state
-      : {
-          ...state,
-          connection: withEngineTier(
-            state.connection,
-            params.access === "write" ? "operate" : "read",
-          ),
-        };
+  if (state.connection.engine) {
+    if (params.access === "admin") return state;
+    // Neither is told of the engine's computers.
+    const { workMachines: _, ...rest } = state;
+    const tier = params.access === "write" ? "operate" : "read";
+    return { ...rest, connection: withEngineTier(state.connection, tier) };
+  }
   const scopes =
     params.access === "admin"
       ? [...ADMIN_SCOPES]
@@ -1407,7 +1404,7 @@ let pendingFinished = false;
 const withReceipt = (
   transcripts: ClawtrateState["transcripts"],
   press: { messageId: string } | undefined,
-  receipt: { botId: string; name: string },
+  receipt: { botId: string; name: string; createdAt: number },
 ): ClawtrateState["transcripts"] =>
   press === undefined
     ? transcripts
@@ -2043,6 +2040,7 @@ export function accountCommand(
                 ? ["account-model"]
                 : [];
           const state = get();
+          const createdAt = Date.now();
           set({
             ...state,
             bots: [
@@ -2050,6 +2048,7 @@ export function accountCommand(
               {
                 id,
                 name,
+                createdAt,
                 emoji: null,
                 avatarUrl: command.avatar,
                 theme: null,
@@ -2058,7 +2057,11 @@ export function accountCommand(
               },
             ],
             tasksByBot: { ...state.tasksByBot, [id]: [] },
-            transcripts: withReceipt(state.transcripts, command.proposal, { botId: id, name }),
+            transcripts: withReceipt(state.transcripts, command.proposal, {
+              botId: id,
+              name,
+              createdAt,
+            }),
             accounts: {
               ...state.accounts,
               creation: {

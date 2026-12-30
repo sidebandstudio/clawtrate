@@ -5,10 +5,12 @@
 // is made from the message's own (`sendAgainId`): the record says which message it is again, also
 // after a restart and on every device, and one pressed twice, wherever, goes once.
 import {
+  SENT_AGAIN,
   sendAgainId,
   sendAgainPrefix,
   unsureSend,
   type BridgeCommand,
+  type RetryTarget,
   type RunRawRead,
 } from "@clawtrate/core";
 import type { Message } from "@clawtrate/engine/wire";
@@ -23,8 +25,13 @@ import { botOf, checkedLinks } from "./links.ts";
 /** A message to send again that is no longer in the task, or whose turn did start. */
 export const NOT_TO_RETRY = "That message is no longer available to retry.";
 
-/** What a send again also says: past the bot's weekly limit, or only as the run `asRun` ran. */
-type How = { pastWeekLimit?: true | undefined; asRun?: string | undefined; withoutApp?: string };
+/** A weekly exception never lifts a hold to a previous run or the destination shown now. */
+type How = {
+  pastWeekLimit?: true | undefined;
+  asRun?: string | undefined;
+  retryOn?: RetryTarget | undefined;
+  withoutApp?: string;
+};
 
 /** A copy sent; `kept` the engine's refusal to remove the one that never ran, `failed` a removal
  * that didn't go: either way the copy has gone out, so the press is never sent again. */
@@ -98,7 +105,7 @@ function sendCopy(
   client: EngineClient,
   key: string,
   message: Message,
-  { pastWeekLimit, asRun, withoutApp }: How,
+  { pastWeekLimit, asRun, retryOn, withoutApp }: How,
   id: string,
 ): Promise<string> {
   const attachments = message.files.map((file) => ({
@@ -128,7 +135,8 @@ function sendCopy(
       const payload = {
         taskId: key,
         text: message.text,
-        // The engine takes one copy of it, whichever device sends one and under whatever id.
+        // The engine takes one copy of it, whichever device sends one and under whatever id. It also
+        // keeps whether that one was an instruction: a copy of an answer doesn't say so itself.
         again: message.id,
         ...(app && { app }),
         ...(message.quotes?.length && { quotes: message.quotes }),
@@ -137,6 +145,7 @@ function sendCopy(
         ...links,
         ...(pastWeekLimit && { pastWeekLimit }),
         ...(asRun !== undefined && { asRun }),
+        ...(retryOn !== undefined && { retryOn }),
       };
       const { made, committed } = await client.command("message.send", payload, outgoing);
       // Its event comes before its answer: a chat that lacks it by now has lost it.
@@ -186,6 +195,9 @@ const sendAgain = (viewer: Viewer, key: string, messageId: string, how: How = {}
   }));
 };
 
+/** The engine's answers of a fault of its own, after which what was asked may have been done. */
+const MAY_BE_DONE = /^failed$|It isn't known whether this was done\./;
+
 /** The command a not-run card sends: its type is one of two, so it is typed here whole. */
 type NotRun = Extract<BridgeCommand, { type: "retryNotRun" | "dismissNotRun" }>;
 
@@ -212,8 +224,12 @@ async function retryNotRun(command: NotRun, viewer: Viewer): Promise<void> {
         : { messageId, failed: error };
     }
   });
-  if (retried.kept !== undefined) throw new Error(retried.kept.reason);
-  if (retried.failed !== undefined) throw retried.failed;
+  // Either way its copy went, which comes first: why alone reads as if nothing was sent.
+  const refused = retried.kept?.reason;
+  if (refused !== undefined && !MAY_BE_DONE.test(refused))
+    throw new Error(`${SENT_AGAIN} The original couldn't be removed. ${refused}`);
+  if (refused !== undefined || retried.failed !== undefined)
+    throw new Error(`${SENT_AGAIN} Clawtrate couldn't confirm that the original was removed.`);
 }
 
 /** Its card put away on this device: the message stays, with its files and links. */

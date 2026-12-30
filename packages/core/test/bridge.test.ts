@@ -481,6 +481,34 @@ describe("parseBridgeCommand for a bot's lists", () => {
     }
   });
 
+  it("#5718: only a standing answer can name a read scope and only a read scope can be echoed", () => {
+    const answer = {
+      type: "resolveApproval",
+      key: "agent:otto:notes",
+      approvalId: "run:read",
+      decision: "allow-always",
+      expiresInDays: null,
+      shownDigest: null,
+    };
+    for (const kind of ["read_file", "read_folder"]) {
+      const readScope = { kind, path: "/work/May" };
+      expect(parseBridgeCommand({ ...answer, readScope })).toEqual({ ...answer, readScope });
+      const remove = {
+        type: "removeAllowedAction",
+        botId: "otto",
+        action: { ...readScope, on: "studio" },
+        stamp,
+      };
+      expect(parseBridgeCommand(remove)).toEqual(remove);
+      expect(() => parseBridgeCommand({ ...answer, readScope, decision: "allow-once" })).toThrow();
+    }
+    for (const readScope of [
+      { kind: "tool", tool: "Read" },
+      { kind: "read_folder", path: "/work", on: "other" },
+    ])
+      expect(() => parseBridgeCommand({ ...answer, readScope })).toThrow();
+  });
+
   it("#2531: takes an allowed action off by itself, with the computer it was allowed on when it names one", () => {
     const action = { kind: "command", command: "git status" };
     const remove = { type: "removeAllowedAction", botId: "otto", action, stamp };
@@ -524,6 +552,12 @@ describe("parseBridgeCommand for a bot's daily run limit", () => {
 describe("parseBridgeCommand for a bot's weekly limit", () => {
   const stamp = { gatewayId: "gw", target: 1 };
   const ask = (limit: unknown) => ({ type: "setBotWeekLimit", botId: "otto", limit, stamp });
+  it("#8203: weekly limit writes keep the bot's creation time and refuse a malformed one", () => {
+    const remove = { ...ask(null), createdAt: 12 };
+    expect(parseBridgeCommand(remove)).toEqual(remove);
+    for (const createdAt of ["12", null, NaN])
+      expect(() => parseBridgeCommand({ ...remove, createdAt })).toThrow("invalid creation time");
+  });
   it("#4659: takes whole tokens within the engine's bounds, or none, and nothing else with it", () => {
     for (const tokens of [WEEK_TOKENS_MIN, 2_000_000, WEEK_TOKENS_MAX]) {
       const limit = { tokens, pause: true, once: false };
@@ -841,4 +875,10 @@ describe("parseBridgeCommand for the live conversation", () => {
       ).toThrow("invalid answers");
     }
   });
+});
+
+it("#8156: the bridge takes just the task and reply ids to start a task from here", () => {
+  const command = { type: "branchTask", key: "task-1", messageId: "reply-2" };
+  expect(parseBridgeCommand({ ...command, text: "other words", botId: "other" })).toEqual(command);
+  expect(() => parseBridgeCommand({ ...command, messageId: "" })).toThrow();
 });

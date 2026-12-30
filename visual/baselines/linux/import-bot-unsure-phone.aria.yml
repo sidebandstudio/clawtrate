@@ -70,9 +70,8 @@
   - banner:
     - heading "Import a bot" [level=2]
     - button "Close"
-  - paragraph: Robin was made, but trip.txt may not have been added. Look on its Knowledge page.
+  - paragraph: Robin was made, but trip.txt may not have been added.
   - contentinfo:
     - button "Close"
-    - button "Open"
-  - status: Robin was made, but trip.txt may not have been added. Look on its Knowledge page.
+  - status: Robin was made, but trip.txt may not have been added.
 - status

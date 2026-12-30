@@ -329,6 +329,34 @@ describe("where a bot works", () => {
     expect(running).not.toHaveProperty("waitsForReset");
   });
 
+  it("#7370 #7371: a task says how its last run ended as the shell does, and nothing it doesn't know", () => {
+    const said = (endedAs: unknown) => {
+      const given = shell();
+      given.tasks = [
+        { ...given.tasks[0]!, status: "stopped", cutOff: undefined, endedAs },
+      ] as never;
+      return foldShell(initialState, given, read).tasksByBot.pip![0]!;
+    };
+    expect(said("time-limit")).toMatchObject({ status: "stopped", endedAs: "time-limit" });
+    expect(said("handed-on")).toMatchObject({ endedAs: "handed-on" });
+    for (const other of [undefined, "another way"])
+      expect(said(other)).not.toHaveProperty("endedAs");
+  });
+
+  it("#7387: a failed task keeps the try the engine gave up there, and no other task has one", () => {
+    const notTriedAgain = { turnId: "u1", at: AT };
+    const said = (more: Record<string, unknown>) => {
+      const given = shell();
+      given.tasks = [{ ...given.tasks[0]!, cutOff: undefined, ...more }] as never;
+      return foldShell(initialState, given, read).tasksByBot.pip![0]!;
+    };
+    expect(said({ notTriedAgain })).toMatchObject({ status: "failed", notTriedAgain });
+    const moved = { ...notTriedAgain, moved: true };
+    expect(said({ notTriedAgain: moved }).notTriedAgain).toEqual(moved);
+    expect(said({})).not.toHaveProperty("notTriedAgain");
+    expect(said({ status: "running", notTriedAgain })).not.toHaveProperty("notTriedAgain");
+  });
+
   it("#4626: a task whose bot waits while someone uses its Mac says so only as long as the shell does", () => {
     const waits = shell();
     const task = { ...waits.tasks[0]!, status: "running", cutOff: undefined };

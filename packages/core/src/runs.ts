@@ -4,6 +4,7 @@
 // docs/research/grok-bot-flows.md §5.6. Every function here is pure apart from
 // the raw table, which keeps the exact gateway payloads off the state snapshots.
 
+import { widgetCall } from "./widgets.ts";
 import type {
   ApprovalAccess,
   ApprovalCard,
@@ -86,6 +87,24 @@ export const TERMINAL_RUN_STATES: readonly RunState[] = [
 
 export function isTerminal(state: RunState): boolean {
   return TERMINAL_RUN_STATES.includes(state);
+}
+
+export function widgetsByRun(runs: Run[]): Map<string, string[]> {
+  const placed = new Set<string>();
+  const byRun = new Map<string, string[]>();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i]!;
+    if (!isTerminal(run.state)) continue;
+    for (const { engineTool, engineTitle, status } of run.steps) {
+      if (engineTool !== "make_widget" && engineTool !== "update_widget") continue;
+      if (status !== "done" || !engineTitle) continue;
+      const { id } = widgetCall(engineTitle);
+      if (!id || placed.has(id)) continue;
+      placed.add(id);
+      byRun.set(run.id, [...(byRun.get(run.id) ?? []), id]);
+    }
+  }
+  return byRun;
 }
 
 /** A run that is doing or about to do work: running, waiting or stopping. */
@@ -569,14 +588,16 @@ export type Run = {
   retryFiles?: "held" | "gone";
   /**
    * On the engine, on a run its plan's limit stopped, once the person asked for its message to go
-   * again at the reset, `at`: it waits, went (`sent`), or didn't, as the engine wasn't running then
-   * (`missed`) or its bot couldn't run (`not-sent`). None once anything else ended the wait.
+   * again at the reset, `at`: it waits, went (`sent`), or didn't, as the engine wasn't running in
+   * time (`missed`), its bot couldn't run (`not-sent`) or had moved (`moved`). None once a person
+   * ended the wait. `triedAt`: on `sent`, when it went, only where that was late.
    * `week`: on `not-sent`, the weekly limit that held its bot then, and when new work can start;
    * not there for any other reason, or from an engine that doesn't say.
    */
   atReset?: {
     at: number;
-    state: "waiting" | "sent" | "missed" | "not-sent";
+    state: "waiting" | "sent" | "missed" | "not-sent" | "moved";
+    triedAt?: number;
     week?: Pick<WeekLimitRefused, "tokens" | "resetsAt">;
   };
   /** The direct address now answers as another gateway. This run's message stays here. */
@@ -677,6 +698,8 @@ export type Run = {
   stopUnconfirmed?: true;
   /** On the engine: the run's message went again, from any device, and that one is in its task. */
   sentAgain?: true;
+  /** The other computer the failed run ran on, even when its error doesn't name one. */
+  failedOn?: string;
   /** Highest per-run `agent` event seq seen, for gap detection. */
   lastSeq: number | null;
   /** The terminal lifecycle or chat event's structured fields, when it carried any. */
@@ -855,8 +878,9 @@ export type Run = {
    */
   turnLimit?: number;
   /**
-   * The gateway is retrying the model request by itself (`run_status` `retrying`): which attempt
-   * of how many, and why (`rate_limit`, …). Absent once the model answers again (F-082).
+   * The bot's program is retrying the model request by itself (`task.trying-again`, or a gateway's
+   * `run_status` `retrying`): which attempt of how many, and why (`rate_limit`, …). Absent once the
+   * model answers again (F-082).
    */
   retry?: { attempt: number; of: number; reason: string | null };
   /** Paths of fields cut to their bound; a cut `text` is not extended by later deltas. */
