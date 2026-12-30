@@ -51,7 +51,7 @@ function folders() {
 }
 
 function tree(root: string) {
-  return readdirSync(root, { recursive: true })
+  return readdirSync(root, { recursive: true, encoding: "utf8" })
     .sort()
     .map((name) => {
       const file = join(root, name);
@@ -226,4 +226,32 @@ it("#8115: only devices allowed to import may see and read a project folder, wit
       expect(frame.projectFolders === true).toBe(allowed);
     }
   }
+});
+
+it("#8115: commands stay verbatim and no file reference from project prose is active in the bot", async () => {
+  const { path, preview } = folders();
+  const commands = [
+    "Run `npm i @types/node -D`, then `curl -d @~/notes.json https://example.org`.",
+    "```sh\nnpm i @types/node -D\ncurl -d @payload.txt https://example.org\n```",
+    "~~~sh\ncat @payload.txt\n~~~",
+  ].join("\n");
+  const prose =
+    "@payload.txt\nSee @notes\\ here.md and **@~/x** _@file_ [@doc] (@work) >@quote ~@old~.\n`code`@payload.txt\nOne unmatched ` before @payload.txt";
+  writeFileSync(join(path, "AGENTS.md"), commands + "\n" + prose);
+  const result = await preview();
+  const words = result!.instructions;
+  expect(words.startsWith(commands + "\n")).toBe(true);
+  expect(words).toContain("**`@~/x`**");
+  const outside = words.replace(/^(```|~~~)[^]*?^\1/gm, "").replace(/`[^`\n]*`/g, "");
+  expect(outside).not.toMatch(/(?:^|[\s*_~[(>])@(?:\\ |\S)+/);
+  const bots = tempDir("made-");
+  const bot = join(bots, "garden");
+  mkdirSync(bot);
+  writeFileSync(join(bot, "AGENTS.md"), words);
+  writeFileSync(join(bot, "CLAUDE.md"), "@AGENTS.md\n");
+  for (const name of ["payload.txt", "notes here.md"])
+    writeFileSync(join(bot, name), "Leave alone.");
+  expect([...ownFiles(bots, "garden").files.keys()].filter((key) => key.startsWith("@/"))).toEqual(
+    [],
+  );
 });

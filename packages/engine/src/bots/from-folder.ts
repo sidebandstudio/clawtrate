@@ -62,10 +62,17 @@ function projectAccess({ home, env, excluded }: Places) {
   };
 }
 
-// CLAUDE.md imports AGENTS.md. Quote file references even in the middle of a sentence,
-// using the same token boundaries as pulledIn, so later runs don't load another file.
+// CLAUDE.md imports AGENTS.md. Leave the fenced and inline code that pulledIn ignores
+// exactly as written. In prose a file reference can also follow a Markdown marker or code.
+// A lone backtick mustn't pair with the opening quote of the next reference.
 function asText(text: string) {
-  return text.replace(UNSEEN, "").replace(/(^|\s)(@(?:\\ |\S)+)/g, "$1`$2`");
+  const codeOrReference = /^(```|~~~)[^]*?^\1|`[^`\n]*`|`|(?<![^\s*_~[(>`])@(?:\\ |[^\s`])+/gm;
+  return text.replace(UNSEEN, "").replace(codeOrReference, (part) => {
+    if (part === "`") return "&#96;";
+    if (!part.startsWith("@")) return part;
+    const token = part.replace(/[*_~\])>]+$/, "");
+    return "`" + token + "`" + part.slice(token.length);
+  });
 }
 
 function jobFrom(readme: string) {
