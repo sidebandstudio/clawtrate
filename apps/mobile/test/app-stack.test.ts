@@ -2039,9 +2039,9 @@ describe("Undo after deleting a bot", () => {
 
   it("#8229: long words scroll within a third of the screen, and the buttons stay out of them", async () => {
     const { root } = await deleted();
-    const scroll = root.find(
-      (node) => node.type === "ScrollView" && node.props.testID === "task-notice-words",
-    );
+    const scroll = host(root, "ScrollView").find(
+      (each) => each.props.testID === "task-notice-words",
+    )!;
     expect(scroll.props.style).toMatchObject({ maxHeight: 200 });
     expect(scroll.findAll((node) => node.props.testID === "task-notice-text")).not.toHaveLength(0);
     expect(scroll.findAll((node) => node.props.testID === "task-notice-restore")).toHaveLength(0);
