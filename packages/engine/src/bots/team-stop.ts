@@ -50,7 +50,7 @@ export function teamHoldsTask(state: StateView, taskId: string): boolean {
   return first !== undefined && heldTurn(state, first);
 }
 
-export function heldTurn(state: StateView, turn: Turn): boolean {
+function heldTurn(state: StateView, turn: Turn): boolean {
   if (turn.stopRequested) return false;
   // An attempt put back before its input went out is queued even if the turn had begun.
   if (

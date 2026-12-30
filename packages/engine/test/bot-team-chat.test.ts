@@ -1433,15 +1433,35 @@ describe("a paused helper's waiting work", () => {
     return { e, chat, held };
   }
 
+  function remove(e: ReturnType<typeof homes>, chat: string, what: string) {
+    if (what === "chat") e.commit("task.delete", { taskId: chat });
+    else {
+      e.db.prepare("UPDATE bots SET status = 'removed' WHERE id = 'pip'").run();
+      e.commit("bot.settle", { botId: "pip", work: "purge", ok: true });
+    }
+  }
+
+  it.each(["chat", "lead"])(
+    "#8111: deleting the %s stops a running helper from starting another, leaving its own chat alone",
+    (what) => {
+      const e = homes();
+      const chat = e.chat();
+      const lead = e.says(chat);
+      const june = e.begin("june", e.asks(lead, "june").taskId);
+      const own = e.says(e.commit("task.create", { botId: "june" }).receipt.made[0]!, "june");
+      e.ends(lead, "finished");
+      remove(e, chat, what);
+      expect(e.tried("task.start", e.asking(june, "otto")).receipt.status).toBe("refused");
+      expect(e.turns(june.taskId)[0]?.stopRequested).toBe(true);
+      expect(e.turns(own.taskId)[0]?.stopRequested).toBe(false);
+    },
+  );
+
   it.each(["chat", "lead"])(
     "#8111: deleting the %s cancels a paused request before its team is forgotten",
     (what) => {
       const { e, chat, held } = waiting();
-      if (what === "chat") e.commit("task.delete", { taskId: chat });
-      else {
-        e.db.prepare("UPDATE bots SET status = 'removed' WHERE id = 'pip'").run();
-        e.commit("bot.settle", { botId: "pip", work: "purge", ok: true });
-      }
+      remove(e, chat, what);
       e.restart();
       expect(e.atWork()).toEqual([]);
       expect(e.turns(held.taskId)).toEqual([]);

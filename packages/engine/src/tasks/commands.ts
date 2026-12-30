@@ -8,7 +8,7 @@ import {
   closedUnanswered,
   goneHandoffs,
   setAside,
-  stopTeamHolds,
+  stopTeamWorkOnDelete,
   stopTurn,
 } from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
@@ -351,11 +351,9 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const refused = unsaidApps(state, command, "chat", state.unsavedApps(task.id));
     if (refused !== undefined) return { refused };
     const { events, effects } = stopTurns(state, task.id);
-    if (state.botTeamChat(task.id)?.taskId === task.id) {
-      const held = stopTeamHolds(state, { chatId: task.id });
-      events.push(...held.events);
-      effects.push(...held.effects);
-    }
+    const team = stopTeamWorkOnDelete(state, { chatId: task.id });
+    events.push(...team.events);
+    effects.push(...team.effects);
     // Its bot, for what the engine keeps of the task outside the record: its notes.
     const deleted: NewEvent = {
       kind: "task.deleted",

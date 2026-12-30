@@ -128,9 +128,9 @@ import type { FolderGone } from "./trash.ts";
 import {
   asksWithoutText,
   goneHandoffs,
-  stopTeamHolds,
   needsSubscription,
   STILL_ARRIVING,
+  stopTeamWorkOnDelete,
   stopTurn,
 } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
@@ -1044,10 +1044,10 @@ function instructionsOf(state: StateView, payload: Payload): Payload {
 /** The bot `payload` names goes from the record, with everything of its tasks. */
 function purged(state: StateView, payload: BotPurged): Decision {
   const gone = goneHandoffs(state, state.pendingHandoffsTo(payload.botId));
-  const held = stopTeamHolds(state, { leadId: payload.botId });
+  const stopped = stopTeamWorkOnDelete(state, { leadId: payload.botId });
   return {
-    events: [...held.events, ...gone, { kind: "bot.purged", payload: { ...payload } }],
-    effects: held.effects,
+    events: [...stopped.events, ...gone, { kind: "bot.purged", payload: { ...payload } }],
+    effects: stopped.effects,
   };
 }
 
