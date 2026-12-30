@@ -127,6 +127,8 @@ export interface MachineHub {
    * there is given `send_file` only then. Undefined for one that hasn't said since this engine started.
    */
   sendsFiles(machineId: string): boolean | undefined;
+  /** Whether it last said it knows files another bot sent from ones the person sent. */
+  takesBotFiles(machineId: string): boolean;
   /** The tool endpoint's: the file a call from a machine names, by the word it came with. */
   offered(word: string): OfferedFile | undefined;
   /**
@@ -209,6 +211,7 @@ export interface MachineHub {
     session: AgentSession,
     files: readonly FileToCarry[],
     signal: AbortSignal,
+    fromBot?: boolean,
   ): Promise<TurnFile[]>;
 }
 
@@ -848,6 +851,7 @@ interface Link {
   ready: boolean;
   /** It said there that it takes the files of a message; one from before doesn't. */
   takesFiles: boolean;
+  takesBotFiles: boolean;
   /** And that it closes one link before it dials the next. */
   oneLink: boolean;
   /** Settles once no files wait to go or come on it: one message's, or one file from there, at a time. */
@@ -921,6 +925,7 @@ const unanswered = (error: unknown): boolean =>
 type Carry = (
   files: Parameters<MachineHub["carry"]>[1],
   signal: AbortSignal,
+  fromBot?: boolean,
 ) => ReturnType<MachineHub["carry"]>;
 
 /** Waits for `before`, or rejects as soon as `ended` aborts. */
@@ -1037,8 +1042,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   };
   /** Counts what each machine sends here in a day, whatever its socket. */
   const mayCome = dailyCount();
-  /** What each machine last said of `MachineHub.sendsFiles`. */
-  const sending = new Map<string, boolean>();
+  /** What each machine last said of the files it sends and takes, also while it is away. */
+  const fileSupport = new Map<string, { sendsFiles: boolean; takesBotFiles: boolean }>();
   /** What each machine last said of `MachineHub.models`, by agent. */
   const listed = new Map<string, Map<string, readonly KeptModel[]>>();
   /** The same, as `MachineHub.allModels` gives it: made once for each time a machine says it. */
@@ -1429,14 +1434,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       );
     /** The files put there for the next turn, by the home's ids. */
     let carried: ReadonlySet<string> = new Set();
-    const carry: Carry = (files, signal) => {
+    const carry: Carry = (files, signal, fromBot) => {
       const ended = AbortSignal.any([signal, remote.calls.signal]);
       const tell = (name: string, more: object) =>
         call(link, { kind: "call", sid, call: name, input: more }, CALL_WAIT_MS, undefined, ended);
       const nameOf = (id: string) => (files.find((file) => file.id === id) ?? files[0]!).name;
       const before = link.carrying;
       const sending = (async () => {
-        if (!link.takesFiles) throw new FilesNotSentError("too-old");
+        if (!link.takesFiles || (fromBot && !link.takesBotFiles))
+          throw new FilesNotSentError("too-old");
         if (files.reduce((sum, { size }) => sum + size, 0) > MAX_CARRY_BYTES) {
           throw new FilesNotSentError("too-large");
         }
@@ -1445,7 +1451,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           const named = files.map(({ id, name, type, size, hash }) => ({
             ...{ id, name, type, size, hash },
           }));
-          await tell("files", { files: named });
+          await tell("files", { files: named, ...(fromBot && { fromBot }) });
           for (const file of files) {
             const part = (offset: number, bytes: string) =>
               tell("files.part", { id: file.id, offset, bytes });
@@ -1562,6 +1568,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         lookedAt: Number.NEGATIVE_INFINITY,
         ready: false,
         takesFiles: false,
+        takesBotFiles: false,
         oneLink: false,
         replaced: new AbortController(),
         carrying: Promise.resolve(),
@@ -1617,9 +1624,13 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                 return;
               }
               link.takesFiles = body.takesFiles === true;
+              link.takesBotFiles = link.takesFiles && body.takesBotFiles === true;
               link.oneLink = body.oneLink === true;
               if (links.get(machineId) === link) {
-                sending.set(machineId, body.sendsFiles === true);
+                fileSupport.set(machineId, {
+                  sendsFiles: body.sendsFiles === true,
+                  takesBotFiles: link.takesBotFiles,
+                });
               }
               const said = isObject(body.agents) ? body.agents : {};
               link.agents = Object.fromEntries(
@@ -1774,7 +1785,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     },
     linked: (machineId) => links.get(machineId)?.ready === true && !twoConnected(machineId),
     connected: (machineId) => links.has(machineId) && !twoConnected(machineId),
-    sendsFiles: (machineId) => sending.get(machineId),
+    sendsFiles: (machineId) => fileSupport.get(machineId)?.sendsFiles,
+    takesBotFiles: (machineId) => fileSupport.get(machineId)?.takesBotFiles === true,
     offered: (word) => offers.get(word),
     signIns(machineId) {
       const link = links.get(machineId);
@@ -1793,7 +1805,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       return looked(link, wait === "fresh");
     },
     forget(machineId) {
-      for (const said of [sending, listed, shownLists]) said.delete(machineId);
+      for (const said of [fileSupport, listed, shownLists]) said.delete(machineId);
     },
     canAskEveryTime,
     async canAskEveryTimeNow(machineId, agent) {
@@ -1832,8 +1844,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     },
     dropped: (session) => opened.get(session)?.link.closed === true,
     cut: (session) => opened.get(session)?.cut() === true,
-    carry: (session, files, signal) =>
-      opened.get(session)?.carry(files, signal) ?? Promise.reject(new MachineGoneError()),
+    carry: (session, files, signal, fromBot) =>
+      opened.get(session)?.carry(files, signal, fromBot) ?? Promise.reject(new MachineGoneError()),
     adapter(machineId, asked) {
       const link = links.get(machineId);
       if (link?.ready !== true || twoConnected(machineId)) return undefined;

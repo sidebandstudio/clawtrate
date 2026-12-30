@@ -364,6 +364,7 @@ export interface ToolEndpointOptions {
   home: string;
   /** The file a call from a machine names there, by the word its home put with it (`remote.ts`). */
   offered?: (word: string) => OfferedFile | undefined;
+  takesBotFiles?: ToolContext["takesBotFiles"];
   /** The store in `home`, when the engine shares it; else the endpoint opens it. */
   files?: FileStore;
   clock?: { now(): number };
@@ -739,6 +740,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.skills === undefined ? {} : { skills: options.skills() }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
+    ...(options.takesBotFiles && { takesBotFiles: options.takesBotFiles }),
     ...(grant.work && { work: true }),
     asksChanges: grant.asksChanges,
     profile: join(options.home, PROFILE_FOLDER),

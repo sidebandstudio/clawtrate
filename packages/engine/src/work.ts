@@ -1287,7 +1287,9 @@ export function startWork(options: WorkOptions): Work {
     const toolCalls = new Map<string, { sid: string; resolve: (answer: ToolAnswer) => void }>();
     const moving = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
     /** The files of a message coming in now, for the session its turn starts in: one at a time. */
-    let incoming: { held: Serving; files: readonly CarriedFile[]; parts: Receiving } | undefined;
+    let incoming:
+      | { held: Serving; files: readonly CarriedFile[]; parts: Receiving; fromBot: boolean }
+      | undefined;
     /** Removes what has come of a message's files: `held`'s, or any. */
     const dropIncoming = (held = incoming?.held): void => {
       if (incoming === undefined || incoming.held !== held) return;
@@ -1599,7 +1601,7 @@ export function startWork(options: WorkOptions): Work {
      * this computer names them. Each is read back, and its hash goes to the home.
      */
     const place = (): { id: string; hash: string }[] => {
-      const { held, files, parts } = incoming!;
+      const { held, files, parts, fromBot } = incoming!;
       /** The file being placed or read back: the one it is about when that fails. */
       let about = files[0]!.id;
       try {
@@ -1626,7 +1628,12 @@ export function startWork(options: WorkOptions): Work {
         held.files = new Map(
           files.map(({ id, name, type }, n) => [
             id,
-            { path: at[n]!, name, mimeType: type, inBotFolder: true as const },
+            {
+              path: at[n]!,
+              name,
+              mimeType: type,
+              ...(fromBot ? { fromBot: true as const } : { inBotFolder: true as const }),
+            },
           ]),
         );
         return placed;
@@ -1647,7 +1654,7 @@ export function startWork(options: WorkOptions): Work {
         try {
           const folders = walk(home, [INCOMING_FOLDER, randomUUID()], true)!;
           const parts = receiveParts(folders, files);
-          incoming = { held, files, parts };
+          incoming = { held, files, parts, fromBot: said.fromBot === true };
         } catch (error) {
           throw writeFailed(error, "not-placed", files[0]!.id);
         }
@@ -1990,7 +1997,13 @@ export function startWork(options: WorkOptions): Work {
         // This computer tells its program to ask when the home's `open` says so (`asksEveryTime`).
         // It takes the files of a message (`takeFiles`), and offers a file its bot sends (`offerIn`).
         // It closes one link before it dials the next, whichever program here does (`holdLink`).
-        const does = { asksWhenTold: true, takesFiles: true, sendsFiles: true, oneLink: true };
+        const does = {
+          asksWhenTold: true,
+          takesFiles: true,
+          takesBotFiles: true,
+          sendsFiles: true,
+          oneLink: true,
+        };
         /** Its programs, and whether its limit leaves out full access: said again once that changes. */
         const says = (more: object = {}) => {
           const fullNotAllowed = pastLimit("full-access", now()?.limit ?? null);

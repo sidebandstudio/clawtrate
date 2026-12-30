@@ -243,9 +243,12 @@ const CAN: Partial<AgentCapabilities> = {
 const scripted = (...turns: ScriptStep[][]) => new ScriptedAgent({ turns, capabilities: CAN });
 
 /** Wren, made on this computer and moved to the home, which runs it here. `had` is in its folder. */
-async function movedBot(agent = scripted(SAID, SAID), had?: (folder: string) => void) {
+async function movedBot(
+  agent = scripted(SAID, SAID),
+  had?: (folder: string) => void,
+  atHome = scripted(SAID),
+) {
   const homeFolder = join(tempDir("files-home-"), "home");
-  const atHome = scripted(SAID);
   const start = async (home: string, remoteTurns = false) => {
     const running = await startEngine({
       ...{ home, remoteTurns, ownerSecret: SECRET, env: {} },
@@ -880,16 +883,276 @@ async function asked(at: Sender, body: Payload) {
 async function calls(at: Sender) {
   await at.send("Send it.");
   await settle(() => expect(at.agent.started).toHaveLength(1));
-  const { url, bearerToken, ticket } = at.agent.opened[0]!.toolServer!;
+  const call = await toolCall(at.agent);
+  return (path: string) => call("send_file", { path });
+}
+
+async function toolCall(agent: ScriptedAgent) {
+  const { url, bearerToken, ticket } = agent.opened[0]!.toolServer!;
   const client = new Client({ name: "test", version: "1" });
   const requestInit = { headers: { Authorization: `Bearer ${bearerToken}` } };
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit }));
   onTestFinished(() => client.close());
-  return (path: string) => {
-    const _meta = { [ENGINE_TICKET]: ticket!(at.agent.started[0]!.turnId, `item-${++ids}`) };
-    return client.callTool({ name: "send_file", arguments: { path }, _meta });
+  return (name: string, args: Frame) => {
+    const _meta = { [ENGINE_TICKET]: ticket!(agent.started[0]!.turnId, `item-${++ids}`) };
+    return client.callTool({ name, arguments: args, _meta });
   };
 }
+
+/** Ada at home, with a run open to send files to Wren on Studio. */
+async function homeSender(permissions: "ask" | "full" = "full") {
+  const at = await movedBot(undefined, undefined, scripted(WAITS));
+  const made = await done(at.me, "command", "bot.create", {
+    name: "Ada",
+    job: "Helps.",
+    agent: "codex",
+    permissions,
+  });
+  const [botId] = made.made as [string];
+  const task = await done(at.me, "command", "task.create", { botId, title: "Send" });
+  const [taskId] = task.made as [string];
+  await done(at.me, "command", "message.send", { taskId, text: "Tell Wren." });
+  await settle(() => expect(at.atHome.started).toHaveLength(1));
+  const call = await toolCall(at.atHome);
+  const folder = join(at.homeFolder, "bots", botId);
+  writeFileSync(join(folder, "notes.txt"), "First.");
+  const send = async (files = ["notes.txt"]) => {
+    const result = await call("message_bot", { bot: "Wren", message: "Read these.", files });
+    const [said, started] = result.content as [{ text: string }, { uri: string }?];
+    return { text: said.text, taskId: started?.uri.split("/").at(-1) };
+  };
+  const snapshot = (id: string) => follow(at.me, { stream: "task", taskId: id }, "task.snapshot");
+  const cards = async () =>
+    ((await snapshot(taskId)).requests as Frame[]).filter((r) => r.kind === "approval");
+  return { at, botId, folder, send, snapshot, cards };
+}
+
+async function away(at: At) {
+  setWork(at.work, { on: false });
+  at.relay.cut();
+  await settle(async () => {
+    const { value } = await done(at.me, "read", "machines.list");
+    expect(value).toMatchObject([{ connected: false }]);
+  });
+}
+
+describe("a bot at home sends files to another computer", { timeout: 60_000 }, () => {
+  it("#8364: the card names the files and the approved copies wait for the computer, which gets them once as another bot's", async () => {
+    const { at, botId, folder, send, snapshot, cards } = await homeSender("ask");
+    await done(at.me, "call", "connection.understands", { files: true });
+    await away(at);
+    const bytes = large();
+    writeFileSync(join(folder, "report.pdf"), bytes);
+    const sending = send(["notes.txt", "report.pdf"]);
+    const card = await settle(async () => {
+      const shown = await cards();
+      expect(shown).toMatchObject([
+        {
+          status: "open",
+          files: [
+            { name: "notes.txt", size: 6 },
+            { name: "report.pdf", size: bytes.length },
+          ],
+        },
+      ]);
+      return shown[0]!;
+    });
+    await done(at.me, "command", "request.answer", {
+      turnId: card.turnId,
+      requestId: card.id,
+      answer: { optionId: "allow_once" },
+    });
+    const { taskId, text } = await sending;
+    expect(text).toBe(`Started task ${taskId} of Wren.`);
+    const waiting = await snapshot(taskId!);
+    expect(waiting.messages).toMatchObject([{ fromBot: botId, files: card.files }]);
+    expect(waiting.turns).toMatchObject([{ status: "queued" }]);
+    expect(at.agent.started).toEqual([]);
+    writeFileSync(join(folder, "notes.txt"), "Later.");
+    rmSync(join(folder, "report.pdf"));
+    setWork(at.work, { on: true });
+    await settle(async () =>
+      expect((await snapshot(taskId!)).turns).toMatchObject([{ status: "finished" }]),
+    );
+    expect(at.received()).toEqual(["notes.txt", "report.pdf"]);
+    expect(at.agent.started).toHaveLength(1);
+    const [turn] = at.agent.started;
+    expect(turn!.files).toMatchObject(
+      ["notes.txt", "report.pdf"].map((name) => ({
+        name,
+        path: join(at.folder, "received", name),
+        fromBot: true,
+      })),
+    );
+    expect(readFileSync(turn!.files[0]!.path, "utf8")).toBe("First.");
+    expect(readFileSync(turn!.files[1]!.path).equals(bytes)).toBe(true);
+    expect(at.agent.prompts[0]).toContain("The bot that sent this message sent these files");
+    expect(at.agent.prompts[0]).not.toContain("The person attached");
+  });
+
+  it("#8364: a file changed while the card is up gets no message or copy on the other computer", async () => {
+    const { at, folder, send, cards } = await homeSender("ask");
+    const sending = send();
+    const card = await settle(async () => {
+      const shown = await cards();
+      expect(shown).toMatchObject([{ status: "open" }]);
+      return shown[0]!;
+    });
+    writeFileSync(join(folder, "notes.txt"), "Later.");
+    await done(at.me, "command", "request.answer", {
+      turnId: card.turnId,
+      requestId: card.id,
+      answer: { optionId: "allow_once" },
+    });
+    expect(await sending).toEqual({
+      text: expect.stringContaining("notes.txt changed after the person was asked"),
+    });
+    expect(at.relay.calls).not.toContain("files");
+    expect(at.agent.started).toEqual([]);
+  });
+
+  it("#8364: a dropped link leaves no partial file and the same bot message runs once after reconnecting", async () => {
+    const { at, folder, send, snapshot } = await homeSender();
+    const bytes = large();
+    writeFileSync(join(folder, "report.pdf"), bytes);
+    let parts = 0;
+    at.relay.toMachine = (body) => (body.call === "files.part" && ++parts > 1 ? undefined : body);
+    const { taskId } = await send(["report.pdf"]);
+    await settle(() => expect(parts).toBe(2));
+    expect(at.incoming()).toHaveLength(1);
+    await away(at);
+    await nothingLeft(at);
+    expect(at.agent.started).toEqual([]);
+    await settle(async () =>
+      expect((await snapshot(taskId!)).turns).toMatchObject([{ status: "queued" }]),
+    );
+    at.relay.pass();
+    setWork(at.work, { on: true });
+    await settle(async () =>
+      expect((await snapshot(taskId!)).turns).toMatchObject([{ status: "finished" }]),
+    );
+    expect(at.agent.started).toHaveLength(1);
+    expect(at.received()).toEqual(["report.pdf"]);
+    expect(readFileSync(at.agent.started[0]!.files[0]!.path).equals(bytes)).toBe(true);
+  });
+
+  it.each(["home", "to a third computer"])(
+    "#8364: a bot moved %s while a message waits gets its files only on the original computer",
+    async (where) => {
+      const { at, send, snapshot } = await homeSender();
+      await away(at);
+      const { taskId } = await send();
+      const third = scripted(SAID);
+      let worksOn: string | null = null;
+      if (where !== "home") {
+        const home = join(tempDir("files-third-"), "work");
+        setWork(home, { on: true });
+        const { value } = await done(at.me, "call", "machine.code.create");
+        const address = `ws://127.0.0.1:${at.relay.to}`;
+        const { engineId } = readWork(at.work).home!;
+        await joinHome(home, { address, engineId }, (value as { code: string }).code, "Office");
+        worksOn = readWork(home).home!.id;
+        const stop = new AbortController();
+        const running = startWork({
+          home,
+          agents: new Map([["codex", signedIn(third)]]),
+          env: {},
+          signal: stop.signal,
+        });
+        onTestFinished(async () => (stop.abort(), await running.done));
+        await settle(async () =>
+          expect((await follow(at.me, { stream: "shell" }, "shell")).machines).toContainEqual(
+            expect.objectContaining({ id: worksOn, agents: expect.anything() }),
+          ),
+        );
+      }
+      await done(at.me, "command", "bot.relocate", {
+        botId: at.botId,
+        worksOn,
+        subscription: "codex",
+      });
+      expect((await snapshot(taskId!)).turns).toMatchObject([{ status: "queued" }]);
+      setWork(at.work, { on: true });
+      await settle(async () =>
+        expect((await snapshot(taskId!)).turns).toMatchObject([{ status: "finished" }]),
+      );
+      expect(at.received()).toEqual(["notes.txt"]);
+      expect(at.agent.started).toHaveLength(1);
+      expect(at.atHome.started).toHaveLength(1);
+      expect(third.started).toEqual([]);
+      expect(existsSync(join(at.homeFolder, "bots", at.botId, "received"))).toBe(false);
+    },
+  );
+
+  it("#8364: a bot working away still can't send its files home", async () => {
+    const at = await movedBot(scripted(WAITS));
+    await done(at.me, "command", "bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+    await at.send("Send it.");
+    await settle(() => expect(at.agent.started).toHaveLength(1));
+    const call = await toolCall(at.agent);
+    const result = await call("message_bot", {
+      bot: "Ada",
+      message: "Read.",
+      files: ["notes.txt"],
+    });
+    expect(result).toMatchObject({
+      isError: true,
+      content: [{ text: `${FILES_ELSEWHERE} Nothing was sent.` }],
+    });
+    expect(at.atHome.started).toEqual([]);
+  });
+
+  it("#8364: a computer that takes only a person's files is refused before a card or a task", async () => {
+    const { at, send, cards } = await homeSender("ask");
+    await away(at);
+    at.relay.toHome = ({ takesBotFiles: _, ...body }) => body;
+    setWork(at.work, { on: true });
+    await at.connected();
+    expect(await send()).toEqual({
+      text: "Wren works on another computer. Files can't go with a message there yet.",
+    });
+    expect(await cards()).toEqual([]);
+    expect(at.relay.calls).not.toContain("files");
+    expect(at.agent.started).toEqual([]);
+  });
+
+  it("#8364: a computer that no longer takes a bot's files gets none of a waiting message", async () => {
+    const { at, send, snapshot } = await homeSender();
+    await away(at);
+    const { taskId } = await send();
+    at.relay.toHome = ({ takesBotFiles: _, ...body }) => body;
+    setWork(at.work, { on: true });
+    await settle(async () =>
+      expect((await snapshot(taskId!)).turns).toMatchObject([
+        { status: "failed", failureMessage: NO_FILES_THERE },
+      ]),
+    );
+    expect(at.relay.calls).not.toContain("files");
+    expect(at.agent.started).toEqual([]);
+  });
+
+  it("#8364: more than ten files, 32 MB in one or 64 MB together are refused before asking", async () => {
+    const { at, send, folder, cards } = await homeSender("ask");
+    const names = Array.from({ length: MAX_MESSAGE_FILES + 1 }, (_, i) => `f${i}.bin`);
+    expect((await send(names)).text).toBe("A message carries at most 10 files. Nothing was sent.");
+    const first = join(folder, names[0]!);
+    writeFileSync(first, "");
+    truncateSync(first, MAX_SENT_FILE_BYTES + 1);
+    expect((await send([names[0]!])).text).toBe(
+      "f0.bin is larger than 32 MB, the most a file can be. Nothing was sent.",
+    );
+    for (const name of names.slice(0, 2)) {
+      writeFileSync(join(folder, name), "");
+      truncateSync(join(folder, name), MAX_SENT_FILE_BYTES);
+    }
+    expect((await send([...names.slice(0, 2), "notes.txt"])).text).toBe(
+      "With notes.txt, these files are over 64 MB, the most one message can carry. Nothing was sent.",
+    );
+    expect(await cards()).toEqual([]);
+    expect(at.relay.calls).not.toContain("files");
+  });
+});
+
 /** Wren asks before each use of `send_file`. */
 const asksFirst = (at: Sender) =>
   done(at.me, "command", "bot.update", {
