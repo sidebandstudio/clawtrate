@@ -129,6 +129,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bounds.ts:NO_POOLS": "static, empty and frozen by type, never grown",
   "packages/core/src/bounds.ts:EMPTY_BEFORE": "static, empty and frozen by type, never grown",
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
+  "packages/core/src/quotes.ts:sheetMarks": "static, how eight marks of a sheet's name are sent",
+  "packages/core/src/quotes.ts:originalMarks": "static, the same eight marks read back",
   "packages/core/src/bot-profile.ts:INSTRUCTION_FILES": "static, two workspace filenames",
   "packages/core/src/instructions.ts:SHORTEN_STEPS":
     "static, the five share steps for instructions over the save limit",
