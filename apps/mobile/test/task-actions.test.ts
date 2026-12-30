@@ -220,7 +220,7 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
       { id: "task:mark-read", title: "Mark as read", symbol: "message" },
       { id: "task:copy", title: "Copy link", symbol: "link" },
       {
-        id: "task:archive",
+        id: "task:stop-archive",
         title: "Stop and settle…",
         symbol: "checkmark.circle",
         subtitle: "Ends anything running in this task.",

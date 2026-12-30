@@ -722,6 +722,32 @@ it("#6634: a chat and its app share a draft and finish an offline entry after bo
   expect(await keychain.get("engine.apps.")).toBeNull();
 });
 
+it("#8301: an app closed while it loads isn't read again, and opening it again reads it anew", async () => {
+  const state = withApps([app("sets")]);
+  const store = createStore(state);
+  const reads: ReturnType<typeof deferred<object>>[] = [];
+  const send = async ({ type }: BridgeCommand) => {
+    if (type !== "readApp") return { outcome: "taken" };
+    reads.push(deferred<object>());
+    return reads.at(-1)!.promise;
+  };
+  const open = createOpenApps(memoryStorage(), { store }, send as Runtime["send"]);
+  const closed = open.hold("sets");
+  const failed = closed.opened.catch((error: Error) => error.message);
+  await until(() => reads.length === 1);
+  closed.release();
+  store.set(withApps(state.apps!, { status: "reconnecting" }));
+  const page = open.hold("sets");
+  reads[0]!.reject(new Error("disconnected"));
+  expect(await failed).toBe("The app was closed.");
+  store.set(state);
+  await sleep(0);
+  expect(reads).toHaveLength(2);
+  reads[1]!.resolve({ values: [["name", "Squ"]] });
+  expect((await page.opened).values()).toEqual([["name", "Squ"]]);
+  page.release();
+});
+
 it("#7032: the phone sends a page edit without waiting for the Keychain", async () => {
   const keychain = memoryStorage();
   const state = withApps([app("sets")]);

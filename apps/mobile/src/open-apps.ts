@@ -290,12 +290,15 @@ export function createOpenApps(
         };
       }
       const current = shared.get(appId);
-      const app = current ?? {
-        places: 0,
-        opening,
-        opened: start(appId, opening.signal, trial, (): boolean => shared.get(appId) === app),
-      };
-      if (!current) {
+      const left = !current || current.opening?.signal.aborted;
+      const app = left
+        ? {
+            places: 0,
+            opening,
+            opened: start(appId, opening.signal, trial, (): boolean => shared.get(appId) === app),
+          }
+        : current;
+      if (left) {
         shared.set(appId, app);
         void app.opened.then(
           () => {
@@ -313,10 +316,9 @@ export function createOpenApps(
           held = false;
           app.places -= 1;
           if (app.places) return;
-          if (app.opening && !here()) {
-            app.opening.abort();
-            if (shared.get(appId) === app) shared.delete(appId);
-          } else leave(appId);
+          // A read on its way still counts, for entries that wait to be sent; it isn't tried again.
+          app.opening?.abort();
+          leave(appId);
         },
       };
     },

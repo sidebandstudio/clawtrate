@@ -70,11 +70,8 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
   const [failed, setFailed] = useState(false);
   const [asks, setAsks] = useState(0);
   const [reopens, setReopens] = useState(0);
-  const parked = props.onScreen === false || props.show === null;
-  const deferSource = parked && source?.n !== version;
   // The version before it stays drawn until this one is read.
   useEffect(() => {
-    if (deferSource) return;
     const reading = new AbortController();
     setFailed(false);
     openApps
@@ -87,9 +84,9 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
         () => !reading.signal.aborted && setFailed(true),
       );
     return () => reading.abort();
-  }, [appId, version, asks, openApps, send, client, deferSource]);
+  }, [appId, version, asks, openApps, send, client]);
   const trialOf = trial ? source?.collections : undefined;
-  const waits = (trial && !trialOf) || (parked && !opened);
+  const waits = trial && !trialOf;
   useEffect(() => {
     if (waits) return;
     let shown = true;

@@ -144,7 +144,9 @@ export function taskMenu(
             : "task:mark-unread"
           : action === "pin" && task.pinned
             ? "task:unpin"
-            : `task:${action}`,
+            : action === "archive" && isActive(task)
+              ? "task:stop-archive"
+              : `task:${action}`,
       title: heldTaskWords(action, task, unread),
       symbol: taskSymbol(action, task, unread),
       ...(action === "archive" && { subtitle: settleNote(task) }),
