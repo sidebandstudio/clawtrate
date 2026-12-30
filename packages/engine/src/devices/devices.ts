@@ -304,9 +304,9 @@ export interface Devices {
   ): { id: string; scopes: Scope[]; seenAt: number } | undefined;
   /**
    * A frame from the session's socket: whether it may be served. One past its time is ended
-   * here, before its last use moves. `active` is false for the keep-alive `ping`.
+   * here. A ping extends the session without marking it active. A recheck only verifies access.
    */
-  use(id: string, active?: boolean): boolean;
+  use(id: string, active?: boolean | "recheck"): boolean;
   /** Writes the session's last use, when it is later than the one written: its last socket closed. */
   flush(id: string): void;
   /** Ends the session, a device's or with `machine` a machine's; false for no such session. */
@@ -762,7 +762,7 @@ export function createDevices(options: DevicesOptions): Devices {
         end([id]);
         return false;
       }
-      touch(session, active);
+      if (active !== "recheck") touch(session, active);
       return true;
     },
     flush(id) {

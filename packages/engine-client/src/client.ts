@@ -857,6 +857,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const stopped = new Promise<null>((resolve) => (ended = () => resolve(null)));
   /** Whether each snapshot so far said which command sent a message (`holds`). */
   let namesCommands = true;
+  /** The engine sends one large chat at a time, as one that echoes `settledPrompts` does. */
+  let sendsInTurn = false;
   /** Whether it has shown that it goes by a message's id (`knowsIds`). */
   let showedIds = false;
 
@@ -1080,6 +1082,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         engineId = frame.engineId;
         shellRead = true;
         unanswered.clear();
+        sendsInTurn = false;
         // The agent kinds this app reads, before the shell: an engine sends nothing of another.
         // And that it reads what a restart did to a turn (`Turn.recovery`), before any task: an
         // engine sends work a restart left unknown as an ordinary stop to an app that doesn't.
@@ -1094,7 +1097,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And that it reads that a run's model is asked again: no other app is sent it.
         // And whether it shows a code to be marked as the owner's own.
         // And that it joins the pieces of a long frame: any other app is sent it whole.
+        // And that it reads `settledPrompt`: any other app gets the chat again in place of the answer.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
+        // It comes before the first shell, which needs to know `sendsInTurn`.
         send({
           t: "call",
           id: KINDS_CALL_ID,
@@ -1116,6 +1121,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             drafts: showsDrafts,
             ...(showsNeedsPlan && { needsPlan: true }),
             parts: true,
+            settledPrompts: true,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);
@@ -1194,6 +1200,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       case "result":
       case "answer":
+        if (frame.t === "answer" && frame.id === KINDS_CALL_ID && frame.ok)
+          sendsInTurn =
+            (frame.value as { settledPrompts?: unknown } | null)?.settledPrompts === true;
         if (frame.t === "answer" && frame.id === UNSEEN_CALL_ID) {
           if (!frame.ok && frame.reason === "unknown call") connection({ needsUnreadMark: true });
           return;
@@ -1221,6 +1230,25 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           wait.done();
         }
         const before = store.get();
+        // A team can hide or reveal past steps without moving the chat's cursor. An older engine
+        // sends every chat asked for at once, and would drop a slow connection again and again.
+        if (sendsInTurn && frame.ownersAlone !== before.connection.ownersAlone) {
+          cachedRecords.clear();
+          for (const taskId of records.keys()) client.reload(taskId);
+        } else if (sendsInTurn && frame.ownersDevice !== before.connection.ownersDevice) {
+          cachedRecords.clear();
+          for (const [taskId, held] of records) {
+            // An owner-only card can include the address of a computer.
+            if (held.requests.some((request) => request.ownerOnly)) {
+              client.reload(taskId);
+              continue;
+            }
+            if (frame.ownersDevice || !held.messages.some((message) => message.directInstruction))
+              continue;
+            const messages = held.messages.map(({ directInstruction: _, ...message }) => message);
+            setRecord(taskId, { ...held, messages });
+          }
+        }
         const { gatewayId, target, connectedAt } = before.connection;
         const read = { gatewayId, target, connectedAt };
         // Before the fold, which shows no list whose machine carries no mark now.

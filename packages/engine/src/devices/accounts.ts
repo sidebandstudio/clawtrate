@@ -205,7 +205,10 @@ function closedCard<T extends Asked>(
     ...rest,
     prompt: isAsked(state, tool, status === "open", String(card.turnId)),
     options: (card.options as AgentRequest["options"]).filter(({ id }) => DECLINES.has(id)),
-    ...(status === "open" && { byOwner: true }),
+    ...(status === "open" && {
+      byOwner: true,
+      settledPrompt: isAsked(state, tool, false, String(card.turnId)),
+    }),
     ...("answer" in card && { answer: plainAnswer(card.answer) }),
     ...mailEnded(request),
   } as unknown as T;
