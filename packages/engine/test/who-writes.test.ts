@@ -440,6 +440,7 @@ const WRITES_NOT = [
   // The app's own records, settings and versions leave its chat alone.
   ...["app.save", "app.rename", "app.pin", "app.opened", "app.remove", "app.write", "app.undo"],
   ...["app.values.set", "app.version.use", "app.version.setAside", "app.access.set"],
+  "widget.remove",
   // A file on from its first piece, by the person who began it.
   ...["file.put.piece", "file.put.end", "file.keep", "file.drop"],
   // A call on from its start.
@@ -490,6 +491,7 @@ const WRITES_NOT = [
   ...["person.invite.cancel", "person.device.code", "device.code.create", "device.revoke"],
   ...["device.join.answer", "device.here", "device.rename", "device.owner.set"],
   ...["device.owner.ask", "device.owner.get", "device.owner.drop", "device.owner.unmark"],
+  "device.activity.set",
   "device.push.set",
   ...["device.push.clear", "machine.code.create", "machine.remove", "machine.move.allow"],
   "machine.models",
@@ -544,6 +546,7 @@ describe("#3617: a device nobody marked, with a team", () => {
       "call.heard",
       "call.settle",
       "connection.understands",
+      "device.activity.set",
       "device.here",
       "device.owner.ask",
       "device.owner.drop",

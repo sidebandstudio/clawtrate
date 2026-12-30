@@ -30,6 +30,8 @@ import type { Runtime } from "../src/runtime.ts";
 /** What the app did through its host, and what iOS answers about notifications. */
 const host = vi.hoisted(() => ({
   opened: [] as string[],
+  pending: [] as string[],
+  canPresentFile: vi.fn(async () => true),
   /** Each frame the app sent the engine, as it went. */
   sent: [] as string[],
   session: null as EngineSession | null,
@@ -60,7 +62,12 @@ const release = () => {
 
 vi.mock("expo", () => ({
   requireNativeView: vi.fn(),
-  requireNativeModule: () => ({ isSimulator: () => false, sweep: async () => {} }),
+  requireNativeModule: () => ({
+    isSimulator: () => false,
+    sweep: async () => {},
+    takeOpenedFiles: async () => host.pending.splice(0),
+    canPresentFile: host.canPresentFile,
+  }),
 }));
 vi.mock("expo-application", () => ({ nativeApplicationVersion: "0.2.42" }));
 vi.mock("expo-crypto", async (actual) => ({
@@ -958,20 +965,14 @@ it("#3718: the iPhone screens use the installed app’s version", async () => {
   }
 });
 
-it("#6036: a file that launched the app, kept by the scene, goes to the first listener alone; then each file opened while it runs; each is taken from the scene's keeping", async () => {
+async function openedFiles() {
   vi.resetModules();
-  const inbox = "file:///app/tmp/dev.clawtrate.mobile-Inbox";
-  const PLUGIN = "../config/with-opened-files.mjs";
-  const { OPENED_FILE } = (await import(PLUGIN)) as { OPENED_FILE: string };
-  // What the scene kept (`config/with-opened-files.mjs`): the url event that came with it was lost.
-  const kept: Record<string, unknown> = { [OPENED_FILE]: `${inbox}/wren.clawtrate-bot.json` };
-  let deliver!: (event: { url: string }) => void;
+  const inbox = "file:///app/Documents/Inbox";
+  host.pending.length = 0;
+  let deliver!: () => void;
   vi.doMock("expo-notifications", () => ({}));
   vi.doMock("react-native", () => ({
-    Settings: {
-      get: (key: string) => kept[key],
-      set: (values: Record<string, unknown>) => Object.assign(kept, values),
-    },
+    Settings: { get: () => undefined, set: vi.fn() },
     Linking: {
       addEventListener: (_: "url", listener: typeof deliver) => {
         deliver = listener;
@@ -986,32 +987,76 @@ it("#6036: a file that launched the app, kept by the scene, goes to the first li
       size = 120;
     },
   }));
-  try {
-    const { createIosHost } = await vi.importActual<{ createIosHost(): IosHost }>(
-      "../src/host/index.ts",
-    );
-    const file = (name: string) => ({
-      uri: `${inbox}/${name}`,
-      name,
-      mimeType: "application/octet-stream",
-      bytes: 120,
-    });
-    const first = vi.fn();
-    createIosHost().opened(first);
-    expect(first).toHaveBeenCalledExactlyOnceWith(file("wren.clawtrate-bot.json"));
-    expect(kept[OPENED_FILE]).toBe("");
-    // A screen drawn again listens again: the file that launched the app is already taken.
-    const again = vi.fn();
-    createIosHost().opened(again);
-    deliver({ url: "https://example.invalid/otto" });
-    kept[OPENED_FILE] = `${inbox}/otto.clawtrate-bot.json`;
-    deliver({ url: `${inbox}/otto.clawtrate-bot.json` });
-    expect(again).toHaveBeenCalledExactlyOnceWith(file("otto.clawtrate-bot.json"));
-    expect(kept[OPENED_FILE]).toBe("");
-    expect(first).toHaveBeenCalledTimes(1);
-  } finally {
+  onTestFinished(() => {
     vi.doUnmock("expo-notifications");
     vi.doUnmock("react-native");
     vi.doUnmock("expo-file-system");
+  });
+  const { createIosHost, whenFileCanOpen } = await vi.importActual<{
+    createIosHost(): IosHost;
+    whenFileCanOpen(open: () => void): () => void;
+  }>("../src/host/index.ts");
+  const file = (name: string) => ({
+    uri: `${inbox}/${name}`,
+    name,
+    mimeType: "application/octet-stream",
+    bytes: 120,
+  });
+  return { createIosHost, whenFileCanOpen, file, pending: host.pending, deliver: () => deliver() };
+}
+
+it("#6036: a file that launched the app, kept by the scene, goes to the first listener alone; then each file opened while it runs; each is taken from the scene's keeping", async () => {
+  const { createIosHost, file, pending, deliver } = await openedFiles();
+  const first = vi.fn();
+  pending.push(file("wren.clawtrate-bot.json").uri);
+  createIosHost().opened(first);
+  await Promise.resolve();
+  expect(first).toHaveBeenCalledExactlyOnceWith(file("wren.clawtrate-bot.json"));
+  expect(pending).toEqual([]);
+  const again = vi.fn();
+  createIosHost().opened(again);
+  pending.push("https://example.invalid/otto");
+  deliver();
+  pending.push(file("otto.clawtrate-bot.json").uri);
+  deliver();
+  await Promise.resolve();
+  expect(again).toHaveBeenCalledExactlyOnceWith(file("otto.clawtrate-bot.json"));
+  expect(pending).toEqual([]);
+  expect(first).toHaveBeenCalledTimes(1);
+});
+
+it("#8187: all files from successive deliveries before launch and repeated URL signals arrive once", async () => {
+  const { createIosHost, file, pending, deliver } = await openedFiles();
+  const received = vi.fn();
+  const files = ["first.pdf", "second.jpg", "third.txt", "fourth.png"].map(file);
+  pending.push(files[0]!.uri, files[1]!.uri);
+  pending.push(files[2]!.uri);
+  createIosHost().opened(received);
+  deliver();
+  pending.push(files[3]!.uri);
+  deliver();
+  deliver();
+  await Promise.resolve();
+  expect(received.mock.calls).toEqual(files.map((each) => [each]));
+  expect(pending).toEqual([]);
+});
+
+it("#8187: a native alert or action sheet delays the file and a cancelled wait stays cancelled", async () => {
+  const { whenFileCanOpen } = await openedFiles();
+  vi.useFakeTimers();
+  try {
+    host.canPresentFile.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+    const old = vi.fn();
+    const stop = whenFileCanOpen(old);
+    const open = vi.fn();
+    whenFileCanOpen(open);
+    await Promise.resolve();
+    expect(open).not.toHaveBeenCalled();
+    stop();
+    await vi.runAllTimersAsync();
+    expect(old).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
   }
 });

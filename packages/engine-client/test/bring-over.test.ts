@@ -98,6 +98,11 @@ async function addedLater() {
   expect(second.bots[0]!.came.chats).toBe(2);
   expect(second.bots[0]!.added).toBe(2);
   await until(me.client, () => titles().length === earlier.length + 2);
+  // The very chats that came, by the keys the list has them under: Undo in the app takes only these.
+  const listed = me.client.state.tasksByBot[pebble.botId!]!;
+  expect(
+    second.bots[0]!.addedKeys!.map((key) => listed.find((task) => task.key === key)?.title).sort(),
+  ).toEqual(["Eight", "Seven"]);
   return { me, pebble, titles, earlier, path, later, second };
 }
 

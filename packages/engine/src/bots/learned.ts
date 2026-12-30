@@ -1,7 +1,7 @@
 // Skills a bot learns as it works. Its own skills (`listBotFiles`: `skills/<name>/SKILL.md`, or one
 // its agent wrote as a folder of its own where its program looks) are read whole, every file
-// (`skill-files.ts`), as a turn begins and again as it ends; one made or changed between is that
-// turn's, whatever wrote it, and gets a line in the task (`skill-learned`) with Undo. What the
+// (`skill-files.ts`), as a turn begins and again as it ends. An app save updates only what it wrote
+// in the starting copy. A change gets a line in the task (`skill-learned`) with Undo. What the
 // changed files of a changed skill were before is kept in the record (`skill_changes`), never sent.
 // A skill's folder that lost its `SKILL.md` and still has files is read too, so a turn that takes the
 // file away, or puts it back, changed the skill and made none. When both places the agents' programs
@@ -256,6 +256,35 @@ function withoutMain(folder: string): [name: string, path: string][] {
 const sumsOf = (files: SkillFiles["files"]): Map<string, string> =>
   new Map([...files].map(([path, { sum }]) => [path, sum]));
 const hashOf = ({ files }: SkillFiles): string => WHOLE + skillHash(sumsOf(files));
+
+/**
+ * A person saved just SKILL.md. Keep the turn's other files and their old bytes, including
+ * the absence of any the turn added. Take the text from the save, even if the bot has already
+ * written again. The listing includes the old file's inode and can no longer be compared.
+ */
+export function withSavedMain(
+  name: string,
+  before: SeenSkill | null | undefined,
+  text: string,
+  now: SeenSkill | null | undefined,
+): SeenSkill | null {
+  if (before === null) return null;
+  const path = `skills/${name}/SKILL.md`;
+  const was = before?.path === path ? before : undefined;
+  const data = Buffer.from(text);
+  const main = sumOf(data, 0); // writeBotFile creates a file with no execute bits.
+  const base = { ...was, path, main, listed: null, listedAll: false };
+  if (typeof was?.whole === "string") return { ...base, whole: was.whole };
+  const files = new Map(was?.whole.files);
+  const folders = was?.whole.folders ?? new Set<string>();
+  const bytes = new Map(was?.whole.bytes);
+  const seen = now?.path === path && typeof now.whole !== "string" ? now.whole : undefined;
+  const saved = seen?.files.get("SKILL.md");
+  files.set("SKILL.md", { sum: main, mode: saved?.sum === main ? saved.mode : 0o600 });
+  bytes.set("SKILL.md", data);
+  const hash = hashOf({ files, folders });
+  return { ...base, whole: { files, folders, bytes, hash } };
+}
 
 /** What Undo needs to bring `was` back from `now`, or why it could not bring it all back. */
 function beforeOf(was: WholeSkill, now: WholeSkill): Before | NotWhole {

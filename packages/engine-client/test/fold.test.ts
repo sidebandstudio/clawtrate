@@ -2001,6 +2001,8 @@ describe("the shell and the connection", () => {
       pushKinds: false,
       pushOffUntil: false,
       pushBotCode: false,
+      pushWidgets: false,
+      pushActivities: false,
       routineRestore: false,
       macComputer: false,
     });
@@ -2032,6 +2034,9 @@ describe("the shell and the connection", () => {
     expect(
       welcomed(initialState.connection, { ...welcome, scopes: [], pushKinds: true }, 9).pushKinds,
     ).toBe(true);
+    expect(
+      welcomed(connection, { ...welcome, scopes: [], pushActivities: true }, 10),
+    ).toMatchObject({ pushWidgets: false, pushActivities: true });
     // An engine that keeps a deleted routine to put back says so; one from before says nothing.
     expect(
       welcomed(initialState.connection, { ...welcome, scopes: [], routineRestore: true }, 9)
@@ -4093,6 +4098,37 @@ describe("#7782: a bot's answer to a question asked in a thread", () => {
     ]);
     expect(said).toEqual({ b1: null, b2: null, b3: "b1", b4: null, b5: null });
     expect(record.messages.find(({ id }) => id === "s3")?.handed).toBe(false);
+  });
+
+  it("#7816: is in that thread at once when the bot says it while it works, and stays there as it works on", () => {
+    const thread = { messageId: "b1", text: "b1", from: "bot" };
+    const asked = [
+      ...first,
+      person("m2", 3, { startsTurn: "u2" }),
+      began("u2"),
+      person("s1", 4, { status: "steered", turnId: "u2", ...inThread }),
+      event("message.handed", { messageId: "s1" }),
+      bot("b2", "u2", 5),
+      event("bot.message", {
+        ...{ messageId: "b3", turnId: "u2", text: "b", status: "streaming", ordinal: 6, thread },
+      }),
+      bot("b3", "u2", 6),
+    ];
+    const { record, said } = threads(asked);
+    expect(said).toEqual({ b1: null, b2: null, b3: "b1" });
+    const later = threads(
+      [
+        event("message.progress", { messageIds: ["b2", "b3"], progress: true }),
+        bot("b4", "u2", 7),
+        ended("u2"),
+      ],
+      record,
+    );
+    expect(later.said).toEqual({ b1: null, b2: null, b3: "b1", b4: "b1" });
+    // The bot's words say whose thread they are in, and quote nothing in the chat.
+    const item = transcriptOf("t1", later.record, 5).items.find(({ id }) => id === "b3");
+    expect(item).toMatchObject({ progress: true });
+    expect(item).not.toHaveProperty("replyTo");
   });
 
   it("#7782: joins the thread as its run ends, since until then its words can still be progress", () => {

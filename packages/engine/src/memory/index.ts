@@ -328,6 +328,22 @@ function holdsExactly(place: MemoryPlace, botId: string, file: MemoryFile, text:
   return Buffer.from(text).equals(bytes ?? new Uint8Array());
 }
 
+/** A replacement character can be literal or stand for unreadable bytes. */
+function checkReadable(place: MemoryPlace, botId: string, file: MemoryFile, text: string): void {
+  if (
+    text.includes("\uFFFD") &&
+    !holdsExactly(place, botId, file, text) &&
+    !holdsExactly(place, botId, file, `\uFEFF${text}`)
+  ) {
+    throw new BotError(
+      "invalid",
+      file === BOT_ARCHIVE || file === PROFILE_ARCHIVE
+        ? "the memory archive can't be changed because it has characters that can't be read"
+        : "this memory file has characters that can't be read, so nothing was changed",
+    );
+  }
+}
+
 /**
  * Writes the file, held to the `hash` it was read with, as `writeBotFile` holds a bot's. `last` runs
  * right before the new file takes the old one's place, and stops the write by throwing.
@@ -337,11 +353,16 @@ function write(
   botId: string,
   file: MemoryFile,
   text: string,
-  hash: string | null,
+  before: { text: string; hash: string | null },
   last?: () => void,
 ): void {
+  const { hash } = before;
+  const check = () => {
+    checkReadable(place, botId, file, before.text);
+    last?.();
+  };
   if (file.scope !== "personal") {
-    writeBotFile(place.botsRoot, botId, file.path, text, hash, last);
+    writeBotFile(place.botsRoot, botId, file.path, text, hash, check);
     return;
   }
   if (Buffer.byteLength(text) > BOT_FILE_MAX_BYTES) {
@@ -353,7 +374,7 @@ function write(
     if (read(place, botId, file).hash !== hash) {
       throw new BotError("changed", "the file changed since it was read");
     }
-    last?.();
+    check();
   };
   unchanged();
   writeFile(walk(profile, [], false)!, file.path, text, unchanged);
@@ -405,20 +426,23 @@ function change(
   edit: (content: string, hash: string | null) => string | undefined,
   source: MemorySource,
   at: number,
-  exact: boolean | (() => boolean) = false,
+  exact: boolean | "archive" = false,
   entryId?: () => string | undefined,
 ): void {
   const before = look(place, botId, file);
   const next = edit(before.text, before.hash);
   if (next === undefined || next === before.text) return;
   heldNotes(place, file);
+  // Forget and its Undo work on decoded offsets. Keep a leading byte order mark
+  // outside the cut and include it in the final check, even when the cut starts at zero.
+  const mark =
+    exact === "archive" && holdsExactly(place, botId, file, `\uFEFF${before.text}`) ? "\uFEFF" : "";
   const same = () => {
-    if (!holdsExactly(place, botId, file, before.text)) {
+    if (!holdsExactly(place, botId, file, mark + before.text)) {
       throw new BotError("changed", "the file changed since it was read");
     }
   };
-  const checkBytes = typeof exact === "function" ? exact() : exact;
-  const save = () => write(place, botId, file, next, before.hash, checkBytes ? same : undefined);
+  const save = () => write(place, botId, file, mark + next, before, exact ? same : undefined);
   if (place.saving === undefined) save();
   else place.saving(file.path, file.scope, save);
   const identity = savedNotes(place, botId, file);
@@ -638,9 +662,9 @@ function changeArchive(
   archive: MemoryFile,
   edit: (content: string) => string,
 ): void {
-  const { text, hash } = read(place, botId, archive);
-  const next = edit(text);
-  if (next !== text) write(place, botId, archive, next, hash);
+  const before = read(place, botId, archive);
+  const next = edit(before.text);
+  if (next !== before.text) write(place, botId, archive, next, before);
 }
 
 const withoutLine = (content: string, line: string): string => {
@@ -1042,7 +1066,6 @@ export function forget(
     let gone: { text: string; id: string } | undefined;
     let line: string | undefined;
     let after: string | undefined;
-    let cut: ArchivedCut | undefined;
     try {
       change(
         place,
@@ -1054,7 +1077,8 @@ export function forget(
           const saved = keptOf(place, key, content, found, at);
           heldToGiven(place, taskId, key, saved, source);
           const rest = cutMemoryItem(content, found, "archive");
-          if (rest !== undefined && holdsExactly(place, botId, file, content)) {
+          let cut: ArchivedCut | undefined;
+          if (rest !== undefined) {
             const { start } = found;
             const tail = rest.length - start;
             const block = { start, tail, text: content.slice(start, content.length - tail) };
@@ -1088,7 +1112,7 @@ export function forget(
         },
         source,
         at,
-        () => cut !== undefined,
+        "archive",
       );
     } catch (error) {
       // A save can fail after writing the file. Don't discard the only copy of the note.
@@ -1134,9 +1158,10 @@ export function restore(
   itemId?: string,
 ): string {
   const archives = [BOT_ARCHIVE, ...(place.profile === undefined ? [] : [PROFILE_ARCHIVE])];
-  const rows = archives.flatMap((archive) =>
-    archived(read(place, botId, archive).text).map((row) => ({ ...row, archive })),
-  );
+  const rows = archives.flatMap((archive) => {
+    const { text } = read(place, botId, archive);
+    return archived(text).map((row) => ({ ...row, archive, archiveText: text }));
+  });
   const gone = () => new BotError("not-found", "that memory is no longer in the archive");
   const wanted = oneLine(title);
   const [found, other] = rows.filter(({ entry }) => {
@@ -1193,6 +1218,8 @@ export function restore(
   )
     throw gone();
 
+  // Undo must be able to retire this entry before it puts the note back.
+  checkReadable(place, botId, archive, found.archiveText);
   const back = () => new BotError("invalid", "that memory is already back");
   change(
     place,
@@ -1226,7 +1253,7 @@ export function restore(
     },
     saved.source,
     saved.updatedAt,
-    cut !== undefined,
+    cut !== undefined && "archive",
     () => saved.entryId,
   );
   dropEntry(place, botId, file, line);

@@ -18,9 +18,18 @@ import {
   tasksUnderBot,
   type ClawtrateState,
   type ConnectionState,
+  type SidebarPrefs,
   type Task,
 } from "@clawtrate/core";
-import { gatewayLabel, engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
+import { botsToldApart } from "../../../../packages/ui/src/connections/bot-words.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
+import {
+  gatewayLabel,
+  engineMachine,
+  rowTime,
+  stampTime,
+} from "../../../../packages/ui/src/format.ts";
+import { railTaskTitles } from "../../../../packages/ui/src/rail-task-title.ts";
 import { findIn, indexLinks } from "../../../../packages/ui/src/search/match.ts";
 import {
   announcement,
@@ -50,7 +59,22 @@ import {
   type OpeningHit,
 } from "../../../../packages/ui/src/search/rules.ts";
 import { withoutSaidErrors } from "../../../../packages/ui/src/live.ts";
-import { asksMessages, sameConnection, switchedGateway, type Scope } from "../search.ts";
+import { liveRead } from "../../../../packages/ui/src/task-model.ts";
+import { unreadKey, unreadReplies, type SeenMap } from "../../../../packages/ui/src/unread.ts";
+import { TASKS_FAILED, unreadSeenOnPhone } from "../lists.ts";
+import { arrangementPlace } from "./bot-actions.ts";
+import { TASK_WORDS } from "./summary.ts";
+import { filesGroup } from "../../../../packages/ui/src/search/files.ts";
+import type { Read } from "../../../../packages/ui/src/routines/read.ts";
+import { routineList } from "./routines.ts";
+import { isNotAvailable, notAvailableWords } from "../not-available.ts";
+import {
+  asksMessages,
+  sameConnection,
+  switchedGateway,
+  type Scope,
+  type SearchState,
+} from "../search.ts";
 import { scrubText } from "./action-details.ts";
 
 /**
@@ -65,8 +89,6 @@ export const SEARCH_SCREEN_WORDS = {
   search: "Search",
   cancel: "Cancel",
   back: "Back to Search",
-  /** The gateway's sources the phone asks, as the offline line names them. */
-  asked: "Messages",
 } as const;
 
 /** The scope bar, in order. */
@@ -74,13 +96,15 @@ export const SCOPES: ReadonlyArray<{ id: Scope; label: string }> = [
   { id: "all", label: "All" },
   { id: "messages", label: "Messages" },
   { id: "bots", label: "Bots" },
+  { id: "unread", label: "Unread" },
 ];
 
 /** The groups each scope shows, in section 5's order. Tasks and Links sit in Messages. */
 export const SCOPE_GROUPS: Readonly<Record<Scope, readonly GroupId[]>> = {
-  all: ["bots", "apps", "tasks", "messages", "links"],
+  all: ["bots", "apps", "tasks", "messages", "files", "links", "routines"],
   messages: ["tasks", "messages", "links"],
   bots: ["bots"],
+  unread: ["tasks"],
 };
 
 /** The scope "See all" chooses for a group in All. */
@@ -100,6 +124,8 @@ const GROUP_NAME: Partial<Record<GroupId, string>> = {
   tasks: "Tasks",
   messages: "Messages",
   links: "Links",
+  files: "Files",
+  routines: "Routines",
 };
 
 /** A message result being opened, and what reading its task's history found so far. */
@@ -117,21 +143,31 @@ export type Opening = {
   reread: boolean;
 };
 
+type ShownGroup = GroupId | "unread";
+
+export type SearchPlace =
+  | { kind: "file"; botId: string; path: string }
+  | { kind: "routine"; botId: string; id: string };
+
 /** What touching a row does. */
 export type SearchOpen =
+  | SearchPlace
+  | { kind: "files"; bots: string[] }
+  | { kind: "routines" }
   | { kind: "app"; id: string }
   | { kind: "bot"; botId: string }
   | { kind: "task"; botId: string; key: string }
   | { kind: "message"; hit: OpeningHit; said: string }
   | { kind: "messages"; action: MessagesAction }
-  | { kind: "show-all"; group: GroupId }
+  | { kind: "show-all"; group: ShownGroup }
   | { kind: "see-all"; scope: Scope }
   | { kind: "latest" }
   | { kind: "retry-open" };
 
 export type SearchRow = {
   key: string;
-  kind: "bot" | "app" | "task" | "message" | "link" | "action";
+  unreadKey?: string;
+  kind: "bot" | "app" | "task" | "message" | "link" | "file" | "routine" | "action";
   /** The avatar's bot, for a bot, task or message row. */
   botId: string | null;
   first: string;
@@ -174,6 +210,8 @@ export type SearchView = {
 };
 
 export type SearchInput = {
+  seen: SeenMap;
+  local: SidebarPrefs | null;
   drafts?: ReadonlyMap<string, DraftPreview>;
   query: string;
   scope: Scope;
@@ -181,10 +219,12 @@ export type SearchInput = {
   /** The bot kept on Home (F-562). */
   kept: string | null;
   messages: MessagesState;
+  files?: SearchState["files"];
+  routineRead?: Read<void>;
   /** The connection `messages` belongs to (`SearchState.on`). */
   on: ConnectionState;
   /** Groups whose "Show all" was chosen. */
-  shown: ReadonlySet<GroupId>;
+  shown: ReadonlySet<ShownGroup>;
   opening: Opening | null;
   now: number;
   redact: (text: string) => string;
@@ -205,25 +245,79 @@ const action = (key: string, label: string, open: SearchOpen): SearchRow => ({
   open,
 });
 
+// A tap can reach the store before the phone draws the next list.
+export function unreadTasks(
+  state: ClawtrateState,
+  kept: string | null,
+  seen: SeenMap,
+  local: SidebarPrefs | null,
+) {
+  const from = state.connection;
+  if (
+    from.status !== "connected" ||
+    state.discovery.status !== "ready" ||
+    (from.engine && !liveRead(state.discovery.tasksRead, from))
+  )
+    return null;
+  const { synced } = arrangementPlace(state.sidebar, canOperate(from), from.gatewayId, from.engine);
+  const hidden = (synced ? (state.sidebar?.prefs ?? local) : local)?.hidden;
+  const listed = listedBots(state, kept).filter((bot) => !hidden?.includes(bot.id));
+  return unreadReplies(listed, state, unreadSeenOnPhone(state, seen), null).map(({ task }) => task);
+}
+
+type Named = Pick<ClawtrateState, "tasksByBot" | "bots"> & {
+  botTeams?: ClawtrateState["botTeams"];
+};
+let titled: { from: Named; byKey: Map<string, Task> } | undefined;
+// Search draws again on every key, and telling team chats apart compares each with the others.
+function titledTasks({ tasksByBot, bots, botTeams }: Named) {
+  const last = titled?.from;
+  if (last?.tasksByBot !== tasksByBot || last.bots !== bots || last.botTeams !== botTeams)
+    titled = {
+      from: { tasksByBot, bots, botTeams },
+      byKey: new Map(
+        Object.values(tasksByBot).flatMap((list) => {
+          const titleOf = railTaskTitles(list, bots, botTeams);
+          return list.map((task) => [task.key, { ...task, title: titleOf(task) }] as const);
+        }),
+      ),
+    };
+  return titled!.byKey;
+}
+
 export function searchView(input: SearchInput): SearchView {
   // On the engine, the machine searched.
   const engine = engineMachine(input.state.connection);
   const { query, scope, state, kept, on, redact, redactExcerpt, now } = input;
   const from = state.connection;
   // Another gateway's search starts empty, from the moment core's connection names it.
-  if (!query || switchedGateway(on, from))
+  if ((!query && scope !== "unread") || switchedGateway(on, from))
     return { from, groups: [], status: [], found: 0, pending: false, said: "" };
+  const unread = scope === "unread" ? unreadTasks(state, kept, input.seen, input.local) : undefined;
+  if (unread === null) {
+    const said =
+      from.status !== "connected"
+        ? "Connect to see unread tasks."
+        : state.discovery.status === "error"
+          ? TASKS_FAILED
+          : TASK_WORDS.loading;
+    return { from, groups: [], status: [said], found: 0, pending: false, said };
+  }
   // What the gateway answered on another connection is gone before anything is drawn for this
   // one; Search asks again for it.
   const messages: MessagesState =
     input.messages.status === "idle" || sameConnection(on, from)
       ? input.messages
       : { status: from.status === "connected" ? "searching" : "offline" };
-  const botsById = new Map(state.bots.map((bot) => [bot.id, bot]));
-  const botName = (id: string) => redact(botsById.get(id)?.name ?? id);
-  const taskByKey = new Map<string, Task>(
-    Object.values(state.tasksByBot).flatMap((list) => list.map((task) => [task.key, task])),
+  const botsById = new Map(
+    (unread ? botsToldApart(state.bots) : state.bots).map((bot) => [bot.id, bot]),
   );
+  const botName = (id: string) => redact(botsById.get(id)?.name ?? id);
+  const taskByKey = unread
+    ? titledTasks(state)
+    : new Map(
+        Object.values(state.tasksByBot).flatMap((list) => list.map((task) => [task.key, task])),
+      );
   const mainKey = (botId: string) => botMainConversationKey(botId, state.tasksByBot[botId]);
   const listed = listedBots(state, kept);
   const discoveryFailed = state.discovery.status === "error";
@@ -305,33 +399,34 @@ export function searchView(input: SearchInput): SearchView {
   }
 
   if (shows.includes("tasks")) {
-    const rows = Object.values(listedTasks(state, kept))
-      .flatMap(tasksUnderBot)
-      .flatMap((task): SearchRow[] => {
-        // Core cuts a title, perhaps through a credential, so its edges are scrubbed too.
-        const title = redactExcerpt(teamTitle(state.botTeams, task));
-        const mark = findIn(title, query);
-        if (!mark) return [];
-        const when = rowTime(task.updatedAt, now);
-        const bot = botName(task.botId);
-        const draft = input.drafts?.get(task.key);
-        const second = draft ? `${bot} · Draft ${redactExcerpt(draft.text)}` : bot;
-        return [
-          {
-            key: `task:${task.key}`,
-            kind: "task",
-            botId: task.botId,
-            first: title,
-            mark,
-            address: null,
-            second,
-            time: when,
-            spoken: taskRowName(title, second, when),
-            note: null,
-            open: { kind: "task", botId: task.botId, key: task.key },
-          },
-        ];
-      });
+    const tasks = unread ?? Object.values(listedTasks(state, kept)).flatMap(tasksUnderBot);
+    const rows = tasks.flatMap((task): SearchRow[] => {
+      // Core cuts a title, perhaps through a credential, so its edges are scrubbed too.
+      const title = redactExcerpt(teamTitle(state.botTeams, taskByKey.get(task.key)!));
+      const mark = findIn(title, query);
+      const bot = botName(task.botId);
+      if (query && !mark && (scope !== "unread" || !findIn(bot, query))) return [];
+      const when =
+        unread && task.routine ? stampTime(task.routine.at, now) : rowTime(task.updatedAt, now);
+      const draft = input.drafts?.get(task.key);
+      const second = draft ? `${bot} · Draft ${redactExcerpt(draft.text)}` : bot;
+      return [
+        {
+          key: `task:${task.key}`,
+          ...(unread && { unreadKey: unreadKey(task, state.botHomeId) }),
+          kind: "task",
+          botId: task.botId,
+          first: title,
+          mark,
+          address: null,
+          second,
+          time: when,
+          spoken: taskRowName(title, second, when),
+          note: null,
+          open: { kind: "task", botId: task.botId, key: task.key },
+        },
+      ];
+    });
     facts("tasks", {
       count: rows.length,
       lines: discoveryFailed ? [SEARCH_WORDS.tasksStale] : [],
@@ -426,6 +521,32 @@ export function searchView(input: SearchInput): SearchView {
       });
   }
 
+  const all = scope === "all" && sameConnection(on, from);
+  const names = new Map((all ? botsToldApart(listed) : []).map((bot) => [bot.id, bot.name]));
+  const owner = (id: string) => redact(names.get(id) ?? id);
+  if (all && input.files && input.files !== "unavailable") {
+    const group = filesGroup(input.files, [...names.keys()], owner, engine);
+    const rows = group.rows.map(({ key, first, second, spoken, open }): SearchRow => ({
+      key,
+      kind: open.kind,
+      botId: open.botId,
+      first: redact(first),
+      mark: null,
+      second: redact(second),
+      spoken: redact(spoken),
+      note: null,
+      address: null,
+      open,
+    }));
+    facts("files", {
+      count: rows.length,
+      lines: group.lines.map(redact),
+      sections: [{ line: null, rows }],
+      actions: group.actions.map((each) => action(each.key, redact(each.label), each.open)),
+      searching: group.searching,
+    });
+  }
+
   if (shows.includes("links")) {
     const ordinals = new Map<string, number>();
     const rows = indexLinks(state.transcripts, drawnHere).flatMap((link): SearchRow[] => {
@@ -476,7 +597,66 @@ export function searchView(input: SearchInput): SearchView {
     });
   }
 
+  let routinesUnavailable = false;
+  if (
+    all &&
+    from.status === "connected" &&
+    (input.routineRead || state.routines.status !== "idle")
+  ) {
+    const { routines } = state;
+    const ready = routines.status === "loaded" && routines.listedOn === from.hello;
+    const read = input.routineRead;
+    const list = routineList(
+      {
+        ...routines,
+        routines: routines.routines.filter((routine) => names.has(routine.botId)),
+        ...(!ready && read?.status === "error" && { status: "error", error: read.error }),
+      },
+      null,
+      { status: "loading" },
+      undefined,
+      engine,
+    );
+    const error = read?.status === "loading" ? null : list.error;
+    routinesUnavailable = isNotAvailable(error?.reason);
+    const rows = ready
+      ? list.rows.flatMap(({ id, botId, name, enabled }): SearchRow[] => {
+          const first = redactExcerpt(name);
+          const mark = findIn(first, query);
+          if (!mark) return [];
+          const bot = owner(botId);
+          const status = enabled ? "On" : "Off";
+          return [
+            {
+              key: `routine:${id}`,
+              kind: "routine",
+              botId,
+              first,
+              mark,
+              second: `${bot} · ${status}`,
+              spoken: `Routine ${first}, ${bot}, ${status.toLowerCase()}. Opens routine.`,
+              note: null,
+              address: null,
+              open: { kind: "routine", botId, id },
+            },
+          ];
+        })
+      : [];
+    if (!routinesUnavailable)
+      facts("routines", {
+        count: rows.length,
+        lines: error ? [error.text] : [],
+        ...(error && { tone: "danger" }),
+        sections: [{ line: ready && list.omitted ? redact(list.omitted) : null, rows }],
+        actions: error
+          ? [action("routines:retry", SEARCH_WORDS.tryAgain, { kind: "routines" })]
+          : [],
+        searching: !ready && !error,
+      });
+  }
+
   const pending = groups.some((group) => group.searching);
+  const sources = scope === "all" ? "Messages, files and routines" : "Messages";
   // Once, before they are drawn or said: "No results for …" holds the query as typed.
   const status = searchStatus({
     query,
@@ -486,10 +666,25 @@ export function searchView(input: SearchInput): SearchView {
       asks && messages.status === "done" && messages.each === null ? messages.reply : null,
     discoveryFailed,
     connected: state.connection.status === "connected",
-    notSearched: asks ? SEARCH_SCREEN_WORDS.asked : null,
+    notSearched: asks && !engine ? sources : null,
+    where: engine,
     gatewayName: gatewayLabel(state.connection.gatewayUrl),
   }).map(redact);
+  if (engine && asks && from.status !== "connected")
+    status.push(redact(SEARCH_WORDS.notConnectedOn(engine, sources)));
+  if (
+    all &&
+    engine &&
+    from.status === "connected" &&
+    !from.canOperate &&
+    query.length >= 2 &&
+    listed.length
+  )
+    status.push("This device can't search files.");
+  if (all && input.files === "unavailable") status.push(notAvailableWords("File search"));
+  if (routinesUnavailable) status.push(notAvailableWords("Routines", true));
   const drawn = groups.filter(isDrawn).map((group) => withOpening(cut(group, input), input));
+  if (scope === "unread" && !query && !drawn.length) status.push("No unread tasks.");
   return {
     from,
     groups: drawn,
@@ -525,8 +720,9 @@ export function placeLine(
 function cut(group: SearchGroup, { scope, shown }: SearchInput): SearchGroup {
   const total = group.sections.reduce((sum, section) => sum + section.rows.length, 0);
   const first = scope === "all" ? ALL_ROWS : FIRST_ROWS;
+  const key = scope === "unread" ? "unread" : group.id;
   const seeAll = scope === "all" && SCOPE_OF[group.id];
-  if (total <= first || (!seeAll && shown.has(group.id))) return group;
+  if (total <= first || (!seeAll && shown.has(key))) return group;
   let left = first;
   const sections = group.sections.map((section) => {
     const rows = section.rows.slice(0, Math.max(0, left));
@@ -542,7 +738,7 @@ function cut(group: SearchGroup, { scope, shown }: SearchInput): SearchGroup {
       })
     : action(`${group.id}:all`, `Show all ${total} ${word}`, {
         kind: "show-all",
-        group: group.id,
+        group: key,
       });
   return { ...group, sections, actions: [more, ...group.actions] };
 }

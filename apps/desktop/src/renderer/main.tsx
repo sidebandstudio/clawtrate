@@ -1,6 +1,7 @@
 import {
   App,
   appearanceStore,
+  askLastChatAhead,
   BridgeProvider,
   draftCopy,
   followCopied,
@@ -66,6 +67,7 @@ async function boot() {
     ]);
     // Before the page hears of the chats, and so before it reads a draft of one.
     followCopied(bridge);
+    askLastChatAhead(bridge);
     // The host can receive the theme's background once it has answered hello.
     if (api) appearanceStore().onBackground((color) => api.setBackground(color));
     const onUnreadCount = api

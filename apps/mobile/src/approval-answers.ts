@@ -42,7 +42,8 @@ export async function answerApproval(
       ? NOT_ANSWERED.gone
       : NOT_ANSWERED.unreachable;
   try {
-    await send({ type: "openSession", key });
+    // Nobody reads the chat here: its unread mark stays.
+    await send({ type: "openSession", key, preview: true });
   } catch {
     return failed();
   }
@@ -89,6 +90,6 @@ export async function answerApproval(
   } catch {
     return failed();
   } finally {
-    void send({ type: "closeSession", key }).catch(() => {});
+    void send({ type: "closeSession", key, preview: true }).catch(() => {});
   }
 }

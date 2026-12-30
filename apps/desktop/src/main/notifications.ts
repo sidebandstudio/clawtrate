@@ -60,7 +60,9 @@ export type SystemNotifier = {
   show(
     text: { title: string; body: string; id?: string },
     events: { chosen(): void; shown(): void; failed(): void; closed(): void },
-  ): { close(): void } | null;
+  ): { close(): void; tag?: string } | null;
+  /** On Windows, remove these toast tags from this app's Action Center history. */
+  removeToasts?(tags: string[]): void;
   /** On macOS, this app's notifications still in Notification Center. */
   delivered?(): Promise<DeliveredNotification[]>;
   /** On macOS, takes those of these ids that are there out of Notification Center. */
@@ -151,7 +153,7 @@ type Choice = { spent: boolean };
  * system has said it made it.
  */
 type Kept = {
-  handle: { close(): void } | null;
+  handle: ReturnType<SystemNotifier["show"]>;
   up: boolean;
   made: boolean;
   gone: boolean;
@@ -192,9 +194,11 @@ export function systemNotifierFor(launch: string, system: () => SystemNotifier):
 export function electronNotifier(
   Notification: typeof ElectronNotification,
   asked: { added(): boolean; mark(): boolean },
+  removeToasts?: SystemNotifier["removeToasts"],
 ): SystemNotifier {
   let marked = false;
   return {
+    ...(removeToasts && { removeToasts }),
     show(text, events) {
       // No notifications on this system: `show` would do nothing and say nothing.
       if (!Notification.isSupported()) return null;
@@ -205,7 +209,7 @@ export function electronNotifier(
       shown.on("close", events.closed);
       shown.show();
       if (text.id !== undefined && !marked) marked = asked.mark();
-      return { close: () => shown.close() };
+      return { close: () => shown.close(), ...(removeToasts && { tag: shown.id }) };
     },
     async delivered() {
       if (!asked.added()) return [];
@@ -558,7 +562,7 @@ export function startNotifications(options: {
   /** The app's window has the keyboard. */
   focused(): boolean;
   /** The engine's state as it is now. */
-  current(): NoticeState & { botHomeId?: string };
+  current(): NoticeState & { botHomeId?: string; botHomes?: readonly { id: string }[] };
   homes?: {
     homeClients(): ReadonlyMap<string, { readonly state: NoticeState; handlingEvent(): boolean }>;
     useBotHome(id: string): boolean;
@@ -1113,14 +1117,22 @@ export function startNotifications(options: {
   // What is still in Notification Center from an earlier launch, on macOS: a question's or an
   // approval's is kept as one this launch shows, so it goes once its request no longer waits,
   // however late its computer's tasks are read. Any other notification is left as it is.
+  // A removal can finish before the launch's one history read. Keep it only until that read ends.
+  let removedWhileReading = mac && options.system.delivered ? new Set<string>() : null;
   const keepDelivered = (delivered: DeliveredNotification[]) => {
-    if (stopped) return;
+    const removed = removedWhileReading;
+    removedWhileReading = null;
     const earlier: Kept[] = [];
     for (const handle of delivered) {
       const notice = requestIn(handle.id);
       if (notice === null) continue;
       // Shown by this launch while it looked: macOS may give its click to either.
       const own = shown.find((each) => each.id === handle.id);
+      if (!own && removed?.has(notice.homeId ?? "")) {
+        handle.close();
+        continue;
+      }
+      if (stopped) continue;
       const kept: Kept = own ?? {
         handle,
         up: true,
@@ -1141,6 +1153,7 @@ export function startNotifications(options: {
       // Followed as this one from here on.
       for (const each of systemClosed) if (each.choice === kept.choice) systemClosed.delete(each);
     }
+    if (stopped) return;
     shown.unshift(...earlier);
     for (const [id, { state }] of notifiers) withdraw(id, state);
     keepRequests();
@@ -1367,6 +1380,25 @@ export function startNotifications(options: {
       return stays;
     });
   };
+  // A client can go away during a failed removal. Only losing the computer from
+  // the list as well ends its notifications. A first list proves no removal.
+  let listed: readonly string[] | undefined;
+  const forgetHome = (id: string) => {
+    removedWhileReading?.add(id);
+    for (let at = waiting.length - 1; at >= 0; at--)
+      if (waiting[at]!.homeId === id) waiting.splice(at, 1);
+    const leaving = shown.filter((each) => each.notice.homeId === id);
+    takeAway(leaving);
+    // Electron's close can miss a banner already in Action Center before the close event arrives.
+    if (windows && options.system.removeToasts) {
+      const tags = leaving.flatMap(({ handle }) => (handle?.tag ? [handle.tag] : []));
+      if (tags.length) options.system.removeToasts(tags);
+    }
+    for (const kept of systemClosed) if (kept.notice.homeId === id) endClosed(kept);
+    if (pending?.homeId === id) pending = null;
+    if (waitingChoice?.notice.homeId === id) dropChoice();
+    next();
+  };
   let showingHome: string | undefined;
   const follow = (state: NoticeState, live: boolean) => {
     if (stopped) {
@@ -1403,6 +1435,9 @@ export function startNotifications(options: {
       notifiers.delete(id);
       if (!windows) for (const kept of ending) if (kept.notice.homeId === id) ending.delete(kept);
     }
+    const current = options.current().botHomes?.map((home) => home.id) ?? [...homes.keys()];
+    for (const id of listed ?? []) if (!homes.has(id) && !current.includes(id)) forgetHome(id);
+    listed = current;
     for (const [id, client] of homes) update(id, client.state, client.handlingEvent());
     openWaitingChoice();
     sayWaiting();
@@ -1557,7 +1592,9 @@ export function startNotifications(options: {
   void readFile();
 
   if (mac) {
-    options.system.delivered?.().then(keepDelivered, () => {});
+    options.system.delivered?.().then(keepDelivered, () => {
+      removedWhileReading = null;
+    });
     const opened = options.openedWith ? requestIn(options.openedWith) : null;
     if (opened) chooseOnceRead(opened);
   }
