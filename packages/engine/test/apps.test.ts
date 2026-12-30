@@ -129,6 +129,24 @@ describe("an app", () => {
     expect(s.get(appId).pinnedAt).toBeNull();
   });
 
+  it("#7130: Restore acts only on the deletion shown and still takes an older client’s request", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.ok("app.remove", { appId });
+    const removedAt = s.clock.now;
+    s.ok("app.restore", { appId });
+    s.ok("app.rename", { appId, name: "Bills" });
+    s.add(appId, "new");
+    s.ok("app.remove", { appId });
+    const latest = s.clock.now;
+    expect(s.send("app.restore", { appId, removedAt }).status).toBe("refused");
+    expect(s.read("apps.removed", {})).toMatchObject({
+      apps: [{ name: "Bills", removedAt: latest, recordCount: 1 }],
+    });
+    s.ok("app.restore", { appId, removedAt: latest });
+    expect(s.records(appId).records[0]!.id).toBe("new");
+  });
+
   it("#6634: an earlier confirmation cannot purge an app removed again with new entries", async () => {
     const s = await appSetUp();
     const appId = s.make();

@@ -42,3 +42,33 @@ precondition(previous.updatedBoard(reset, at: date) == nil)
 let delayed = try snapshot(#","startedAt":2000,"working":[]"#, sequence: 2)
 precondition(delayed.updatedBoard(reset, at: date) == nil)
 precondition(changed.expires == date.addingTimeInterval(3600))
+
+let spans = (0..<3).map { index -> ShownWidget.Moment in
+  let start = Double(index) * 48000
+  let span = MeterSpan(from: start, to: start + 48000)
+  let meter = ShownBlock.meter(part: 0, span: span, ring: false, steps: 1, text: nil, tone: "tint")
+  return ShownWidget.Moment(at: start, sizes: ["small": meter])
+}
+let series = ShownWidget(name: "Intervals", tint: "green", fill: "plain", asOf: 0, staleAt: nil, moments: spans)
+let times = series.timeline(for: "small", after: Date(timeIntervalSince1970: 0))
+for end in [48, 96, 144] {
+  precondition(times.dates.contains(Date(timeIntervalSince1970: Double(end))))
+}
+precondition(times.reload != nil && times.dates.count <= 100)
+
+let oldPush = try snapshot(#","startedAt":1000,"revision":500,"working":[]"#, sequence: 500)
+let oldBoard = oldPush.updatedBoard(saved, at: date)!
+let app = Data(#"{"names":{},"tasks":{},"owners":{},"items":[],"startedAt":2000,"revision":10,"sequence":10}"#.utf8)
+let late = try snapshot(#","startedAt":1000,"revision":501,"working":[]"#, sequence: 501)
+precondition(late.updatedBoard(app, at: date) == nil)
+let earlier = try WidgetSnapshot(board: oldBoard, list: Data("old".utf8))
+let foreground = try WidgetSnapshot(board: app, list: Data("current".utf8))
+let interrupted = try WidgetSnapshot(board: late.updatedBoard(oldBoard, at: date)!, list: Data("late".utf8))
+var records: [String:Data] = [:]
+for snapshot in [earlier, foreground, interrupted] {
+  records[snapshot.account("one")] = try PropertyListEncoder().encode(snapshot)
+}
+let newest = WidgetSnapshot.latest(Array(records.keys))["one"]!
+let final = try PropertyListDecoder().decode(WidgetSnapshot.self, from: records[newest]!)
+precondition(final.board == app && final.list == foreground.list)
+precondition((try? PropertyListDecoder().decode(WidgetSnapshot.self, from: records[newest]!.dropLast())) == nil)

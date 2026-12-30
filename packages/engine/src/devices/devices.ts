@@ -927,23 +927,22 @@ export function createDevices(options: DevicesOptions): Devices {
       const activities = session.pushChoices?.activities;
       if (activities) given = { ...given, activities };
       const clear = address === null && !hasScreens(given);
-      const choices =
-        clear || given === undefined || Object.keys(given).length === 0 ? null : given;
-      if (choices?.widgets && session.pushChoices?.widgetSentAt !== undefined)
-        choices.widgetSentAt = session.pushChoices.widgetSentAt;
+      const widgetSentAt = session.pushChoices?.widgetSentAt;
+      const choices = clear || !given || Object.keys(given).length === 0 ? null : given;
+      const kept = widgetSentAt === undefined ? choices : { ...choices, widgetSentAt };
       const key = clear ? null : givenKey;
       // The same address, choices and key again write nothing.
       const same =
-        JSON.stringify([session.pushChoices, session.pushKey]) === JSON.stringify([choices, key]);
+        JSON.stringify([session.pushChoices, session.pushKey]) === JSON.stringify([kept, key]);
       if (session.pushAddress === address && same) {
         // A response to the previous registration must not disable this one.
-        session.pushChoices = choices;
+        session.pushChoices = kept;
         return true;
       }
       session.pushAddress = address;
-      session.pushChoices = choices;
+      session.pushChoices = kept;
       session.pushKey = key;
-      rows.setPush(id, address, choices, key);
+      rows.setPush(id, address, kept, key);
       return true;
     },
     widgetSent(id, at) {
@@ -971,7 +970,8 @@ export function createDevices(options: DevicesOptions): Devices {
       if (session?.pushAddress !== address) return;
       session.pushAddress = null;
       if (!hasScreens(session.pushChoices)) {
-        session.pushChoices = null;
+        const sent = session.pushChoices?.widgetSentAt;
+        session.pushChoices = sent === undefined ? null : { widgetSentAt: sent };
         session.pushKey = null;
       }
       rows.setPush(id, null, session.pushChoices, session.pushKey);

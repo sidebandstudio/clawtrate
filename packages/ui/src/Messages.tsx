@@ -996,7 +996,12 @@ export function MessageActions({
         copy(
           text,
           "text",
-          htmlOfMarkdown(text, of.role === "user" ? typedMarkup() : readReplyTags),
+          htmlOfMarkdown(
+            text,
+            of.role === "user" ? typedMarkup() : readReplyTags,
+            of.role === "user",
+            true,
+          ),
         ),
       (error: unknown) =>
         env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),

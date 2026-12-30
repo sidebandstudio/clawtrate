@@ -38,7 +38,11 @@ const keptAt = (key: string) => `clawtrate.draft-hand-to.${key}`;
 export function readDraftHandTo(key: string): HandTo | null {
   if (needsRecipient(key)) return null;
   const here = draftHandTo.get(key);
-  if (here !== undefined) return here;
+  return here !== undefined ? here : keptHandTo(key);
+}
+
+/** The bot chosen with the words in storage, even after this window cleared its own choice. */
+export function keptHandTo(key: string): HandTo | null {
   try {
     const kept = JSON.parse(localStorage.getItem(keptAt(key)) ?? "null") as HandTo | null;
     const whole = [kept?.botId, kept?.name, kept?.insert].every((each) => typeof each === "string");

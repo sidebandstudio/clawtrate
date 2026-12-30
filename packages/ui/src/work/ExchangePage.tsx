@@ -142,7 +142,7 @@ export function ExchangePage({
   useFocusAfterLoss(retryRef, () => titleRef.current);
   useFocusAfterLoss(earlierRef, () => titleRef.current);
 
-  // A file takes the list's place, read from its message's task; Back returns to the list where it
+  // A file takes the list's place, read through this task; Back returns to the list where it
   // was, on the file.
   const left = useRef<{ top: number; from: HTMLElement | null } | null>(null);
   const links = useMemo<WorkLinks>(
@@ -292,6 +292,7 @@ export function ExchangePage({
                           {message.cut && <p className="exchange-cut">{CUT_WORDS.notice}</p>}
                           <MessageFiles
                             taskKey={message.taskKey}
+                            openTask={taskKey}
                             files={message.files}
                             sender={fileSender(from.id, from.name)}
                             sentAt={message.at}

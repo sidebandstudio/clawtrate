@@ -72,6 +72,8 @@ export function desktopSpeech(
   ipc.on("clawtrate:dictation", (_event, id: number, update: Report) => {
     const mine = active;
     if (!mine || mine.id !== id) return;
+    // A receipt for Ready or a level may already be on its way when the window hangs.
+    if (update.kind === "at-limit") return ipc.send("clawtrate:dictate", "at-limit", id);
     const live =
       update.kind === "ready" ||
       update.kind === "level" ||

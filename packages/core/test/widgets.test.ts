@@ -217,3 +217,18 @@ it("#7457: widgets refuse invalid dates and numbers too large to draw", () => {
     ),
   ).toThrow("freshMinutes");
 });
+
+it("#7457: a full line stops reading substitutions beyond the visible text", () => {
+  let reads = 0;
+  const values = {
+    get word() {
+      reads++;
+      return "水".repeat(800);
+    },
+  };
+  expect(small({ type: "text", text: "{word}".repeat(100) }, values)).toMatchObject({
+    text: "水".repeat(199) + "…",
+  });
+  // The size check reads the data once, then the first word fills the line.
+  expect(reads).toBeLessThan(4);
+});

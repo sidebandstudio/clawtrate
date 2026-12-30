@@ -12,12 +12,15 @@ import { FileIcon } from "./parts.tsx";
 
 export function MessageFiles({
   taskKey,
+  openTask = taskKey,
   files,
   sender,
   sentAt = null,
 }: {
   /** The task the files are read in: the one the card is in, or, in the exchange, the message's. */
   taskKey: string;
+  /** The task the page has open, where that is another (`BotFiles`). */
+  openTask?: string;
   files: readonly MessageFile[] | undefined;
   /** The bot whose message carried them, for their facts; null when the record names none. */
   sender: FileSender | null;
@@ -26,7 +29,15 @@ export function MessageFiles({
 }) {
   if (files === undefined || files.length === 0) return null;
   if (files.every((file) => file.artifactId !== null))
-    return <BotFiles taskKey={taskKey} files={files} sender={sender} sentAt={sentAt} />;
+    return (
+      <BotFiles
+        taskKey={taskKey}
+        openTask={openTask}
+        files={files}
+        sender={sender}
+        sentAt={sentAt}
+      />
+    );
   return (
     <ul className="message-files" aria-label="Files">
       {files.map((file, index) => (

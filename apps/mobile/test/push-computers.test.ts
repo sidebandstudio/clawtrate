@@ -7,7 +7,7 @@ import { createStore, type ClawtrateState } from "@clawtrate/core";
 import { EngineRefusal } from "@clawtrate/engine-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Briefs, PushHost } from "../src/host/push.ts";
-import { createPush, PUSH_RETRY_MS } from "../src/push.ts";
+import { canStartActivity, createPush, PUSH_RETRY_MS } from "../src/push.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -419,4 +419,23 @@ it("#108: a computer paired after the start token arrived gets its current addre
       expect.objectContaining({ activityStart: "activity-start" }),
     ),
   );
+});
+
+it("#108: paused phones, muted bots and quiet hours prevent local starts", () => {
+  const now = new Date(2026, 1, 1, 12).getTime();
+  const end = now + 60_000;
+  const choices = {
+    offKinds: [],
+    off: [],
+    quiet: { on: false, from: { hour: 11, minute: 0 }, to: { hour: 13, minute: 0 } },
+  };
+  expect(canStartActivity(true, choices, "fern", now)).toBe(true);
+  expect(canStartActivity(end, choices, "fern", now)).toBe(false);
+  expect(canStartActivity(true, { ...choices, off: ["fern"] }, "fern", now)).toBe(false);
+  expect(
+    canStartActivity(true, { ...choices, bots: [{ id: "fern", until: end }] }, "fern", now),
+  ).toBe(false);
+  expect(
+    canStartActivity(true, { ...choices, quiet: { ...choices.quiet, on: true } }, "fern", now),
+  ).toBe(false);
 });

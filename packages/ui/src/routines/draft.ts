@@ -26,6 +26,7 @@ import {
   zonedTime,
   type Cron as ParsedCron,
 } from "./schedule.ts";
+import { PAUSED } from "./words.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -682,7 +683,7 @@ export function schedulePreview(
  * The desktop editor's line under the schedule: its next run, short ("Next run · Tue Nov 17 at
  * 8:00 AM"), with the viewer's time, and day where it differs, beside it when the routine keeps
  * another zone. With no next run, what it does in words, as `schedulePreview` says it. `engine` as
- * for `nextRuns`.
+ * for `nextRuns`. A paused routine (`edit`) stays paused when it is saved, so it is promised none.
  */
 export function nextRunLine(
   draft: Draft,
@@ -696,6 +697,7 @@ export function nextRunLine(
   const viewer = viewerZone();
   const schedule = scheduleOf(draft);
   if (next === undefined) return schedulePreview(draft, now, on, engine, edit);
+  if (edit && !edit.current.enabled) return { text: PAUSED, hasNext: true };
   const zone = schedule.kind === "every" ? viewer : tz;
   const day = new Intl.DateTimeFormat("en-US", {
     timeZone: zone,
