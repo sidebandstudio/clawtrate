@@ -48,6 +48,7 @@ const PAGE_ONLY = [
   "onStatePatch",
   "setBadge",
   "setUnsent",
+  "onRestartWarning",
   "storageWritten",
   "draftCopy",
   "draftsAre",

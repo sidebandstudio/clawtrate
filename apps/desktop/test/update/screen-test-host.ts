@@ -93,5 +93,26 @@ export async function startDesktopUpdates(
     appendFileSync(join(profile, "restart-calls"), JSON.stringify(id) + "\n");
     return restart(id);
   };
+  // CDP reaches the page alone. In this test build, let the blank page signal when to press
+  // the real menu item, and record the native question instead of leaving a dialog on the Mac.
+  if (process.platform === "darwin" && existsSync(join(profile, "test-update-menu"))) {
+    const { BrowserWindow, Menu, dialog } = await import("electron");
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.on("page-title-updated", (_event, title) => {
+        if (title !== "Check from blank window") return;
+        const item = Menu.getApplicationMenu()?.items[0]?.submenu?.items.find(
+          (entry) => entry.label === "Check for Updates…",
+        );
+        if (!item) throw Error("Missing update menu item");
+        const show = dialog.showMessageBoxSync;
+        dialog.showMessageBoxSync = (...args: unknown[]) => {
+          dialog.showMessageBoxSync = show;
+          appendFileSync(join(profile, "update-dialog"), JSON.stringify(args.at(-1)));
+          return 1;
+        };
+        (item.click as () => void)();
+      });
+    }
+  }
   return service;
 }

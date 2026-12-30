@@ -8,7 +8,8 @@ function menu(platform = "darwin", packaged = true) {
   const run = vi.fn();
   const open = vi.fn();
   const undo = vi.fn();
-  const items = applicationMenu(platform, packaged, run, open, undo);
+  const updates = vi.fn();
+  const items = applicationMenu(platform, packaged, run, open, undo, updates);
   const group = (name: string) => items.find((item) => item.role === name)?.submenu as Item[];
   const labels = (name: string) => group(name).map((item) => item.label ?? item.role ?? item.type);
   const click = (name: string, label: string) => {
@@ -16,8 +17,15 @@ function menu(platform = "darwin", packaged = true) {
     expect(item.enabled).not.toBe(false);
     (item.click as () => void)();
   };
-  return { items, group, labels, click, run, open, undo };
+  return { items, group, labels, click, run, open, undo, updates };
 }
+
+it("#8174: Check for Updates below About runs directly without a window shortcut", () => {
+  const { click, run, updates } = menu();
+  click("appMenu", "Check for Updates…");
+  expect(updates).toHaveBeenCalledOnce();
+  expect(run).not.toHaveBeenCalled();
+});
 
 it("F-735: the Mac menus offer the window's commands and their shortcuts", () => {
   const { items, group, labels, click, run, open } = menu();
@@ -31,6 +39,7 @@ it("F-735: the Mac menus offer the window's commands and their shortcuts", () =>
   ]);
   expect(labels("appMenu")).toEqual([
     "about",
+    "Check for Updates…",
     "separator",
     "Settings…",
     "separator",

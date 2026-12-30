@@ -153,9 +153,11 @@ function ConnectionsLink({
 export function App({
   info,
   onUnreadCount,
+  onRestartWarning,
   windowMenu,
 }: {
   info: HostInfo;
+  onRestartWarning?: ((warning: string) => () => void) | undefined;
   /** The host's dock or taskbar badge: called with the number of waiting or unread tasks. */
   onUnreadCount?: ((count: number) => void) | undefined;
   /** The host's window menu, where it shows no menu bar (Windows): the title row opens it. */
@@ -354,6 +356,7 @@ export function App({
   const lost = status !== "connected";
   const unsentHere = useUnsentHere();
   const waitingMessages = restartWaitingMessages(state, unsentHere, keepsSend);
+  useLayoutEffect(() => onRestartWarning?.(waitingMessages), [onRestartWarning, waitingMessages]);
   const openUpdates = useCallback(
     (row?: "update-changes") => openSettings("updates", false, row),
     [openSettings],

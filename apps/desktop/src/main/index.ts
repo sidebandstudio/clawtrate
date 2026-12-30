@@ -93,6 +93,7 @@ import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, enableWindowCommands, isMenuShortcut } from "./application-menu.ts";
+import { menuUpdates } from "./update/menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import {
   APPLICATIONS_PLACE,
@@ -1525,6 +1526,26 @@ async function startInterface(): Promise<void> {
     if (atOnce === true) typed.now();
     else typed.written();
   });
+  const updateQuestion = () =>
+    restartQuestion(
+      () => thisMac?.state ?? null,
+      () => confirmQuit(true),
+      askQuit.losses,
+    );
+  const updateMenu = menuUpdates({
+    service: () => (started ? updates : null),
+    show: (options) => dialog.showMessageBoxSync(options),
+    open: openExternally,
+    question: updateQuestion,
+    send(id) {
+      const page = appWindow();
+      page?.webContents.send("clawtrate:update:warning", id);
+      return !!page;
+    },
+  });
+  ipcMain.on("clawtrate:update:warning-answer", (event, id: unknown, words: unknown) => {
+    if (fromAppPage(event)) updateMenu.answered(id, words);
+  });
   const menu = applicationMenu(
     process.platform,
     app.isPackaged,
@@ -1551,6 +1572,7 @@ async function startInterface(): Promise<void> {
         window.webContents.send("clawtrate:menu-undo");
       else focused?.undo();
     },
+    () => void updateMenu.check(),
   );
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
   if (process.platform === "darwin") enableWindowCommands(Menu.getApplicationMenu(), false);
@@ -1637,15 +1659,7 @@ async function startInterface(): Promise<void> {
   ipcMain.handle(
     "clawtrate:update:restart",
     withUpdates((updates, id: unknown, seen: unknown) =>
-      updates.askRestart(
-        id,
-        seen,
-        restartQuestion(
-          () => thisMac?.state ?? null,
-          () => confirmQuit(true),
-          askQuit.losses,
-        ),
-      ),
+      updates.askRestart(id, seen, updateQuestion()),
     ),
   );
   ipcMain.handle(

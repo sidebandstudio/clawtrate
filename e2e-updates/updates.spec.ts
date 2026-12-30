@@ -301,6 +301,26 @@ const hostReading = (page: Page) => () =>
 const feedRequests = (server: { requests: string[] }) =>
   server.requests.filter((path) => path !== "/whats-new.json");
 
+if (process.platform === "darwin")
+  test("#8174: the Mac menu offers a download after the app window goes blank", async ({
+    desktopApp,
+  }) => {
+    const { profile, relaunch, server } = desktopApp;
+    writeFileSync(join(profile, "test-update-menu"), "");
+    const page = await relaunch("0.1.0");
+    await page.evaluate(() => {
+      document.body.replaceChildren();
+      document.title = "Check from blank window";
+    });
+    const dialog = join(profile, "update-dialog");
+    await expect.poll(() => existsSync(dialog)).toBe(true);
+    expect(JSON.parse(readFileSync(dialog, "utf8"))).toMatchObject({
+      message: "Clawtrate 1.1.0 is available.",
+      buttons: ["Download", "Later"],
+    });
+    expect(feedRequests(server)).toEqual(["/stable"]);
+  });
+
 test("F-231 F-554: what the offered build adds reaches the pane through the preload, after the feed answered", async ({
   desktopApp,
 }) => {

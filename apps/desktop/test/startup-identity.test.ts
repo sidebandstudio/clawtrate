@@ -2796,6 +2796,52 @@ describe("quitting with bots on this Mac", () => {
     expect(recorded.runtimeUse).not.toContain("engine.stop");
   });
 
+  it("#8174: with the window closed, a menu restart still asks before stopping a working bot", async () => {
+    const info = await import("../src/main/update/build-info.ts");
+    const start = vi.spyOn(info, "startDesktopUpdates");
+    onTestFinished(() => start.mockRestore());
+    recorded.tasks = { a: [other] };
+    const window = await startWith("darwin", []);
+    window.destroy();
+    const updates = (await start.mock.results[0]!.value) as Awaited<
+      ReturnType<typeof info.startDesktopUpdates>
+    >;
+    const offerId = "ready";
+    vi.spyOn(updates, "get").mockReturnValue({
+      ...updates.get(),
+      state: { kind: "verified", version: "1.2.4", offerId, size: 100 },
+      install: { kind: "restart-available", offerId },
+    });
+    const restart = vi
+      .spyOn(updates, "askRestart")
+      .mockImplementation(async (_id, _seen, question) => {
+        const choice = question();
+        return { outcome: choice === "cancel" ? "accepted" : "invalid", snapshot: updates.get() };
+      });
+    recorded.ask.mockReturnValueOnce(0).mockReturnValueOnce(2);
+    const item = recorded.menu
+      .flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []))
+      .find((entry) => entry.label === "Check for Updates…")!;
+    expect(item.enabled).not.toBe(false);
+    (item.click as () => void)();
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledOnce());
+    expect(recorded.ask).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        detail: expect.stringContaining("unsent words"),
+        defaultId: 1,
+      }),
+    );
+    expect(recorded.ask).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        message: "Otto is still working. Quit and stop it?",
+      }),
+    );
+    expect(recorded.ask).toHaveBeenCalledTimes(2);
+    expect(recorded.runtimeUse).not.toContain("engine.stop");
+  });
+
   it("#6079: the updater pauses this Mac's own engine, and a quit the person cancels lets its runs start again", async () => {
     const updating = vi.spyOn(
       await import("../src/main/update/build-info.ts"),

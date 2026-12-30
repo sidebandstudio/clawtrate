@@ -52,6 +52,8 @@ export type DesktopHostApi = {
   onStatePatch(listener: (patch: StatePatch) => void): () => void;
   /** The number of waiting or unread tasks, for the dock or taskbar badge. */
   setBadge(count: number): void;
+  /** Answer the Mac menu with the warning shown by Restart to Update while the page is mounted. */
+  onRestartWarning?(warning: string): () => void;
   /**
    * What a restart would lose, so no update installs by itself (`followUnsent`): true for files,
    * passages and recordings not yet sent, or since when words stand in a field that keeps them
@@ -426,6 +428,12 @@ const api: DesktopHostApi = {
   ...(process.platform === "darwin"
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
+        onRestartWarning(warning: string) {
+          const answer = (_event: IpcRendererEvent, id: number) =>
+            ipcRenderer.send("clawtrate:update:warning-answer", id, warning);
+          ipcRenderer.on("clawtrate:update:warning", answer);
+          return () => ipcRenderer.removeListener("clawtrate:update:warning", answer);
+        },
         setUnsent: (unsent: boolean | number, lost: readonly string[], entries: number) =>
           ipcRenderer.send("clawtrate:unsent", unsent, lost, entries),
         macPermissions: {
