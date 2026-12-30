@@ -369,6 +369,19 @@ describe("Post on a private Slack card", () => {
     expect(slack.of("respond")[0]!.address).not.toMatch(/other$/);
   });
 
+  it("#6459: a second press while Slack takes the result leaves that result in place", async () => {
+    const { person, posts, result, slack } = await asked();
+    const release = slack.hold("respond");
+    onTestFinished(release);
+    await person.presses("Post", "channel");
+    await soon(() => expect(slack.of("respond")).toHaveLength(1));
+    await person.presses("Post", "channel");
+    release();
+    await result(posted);
+    expect(slack.of("respond")).toHaveLength(1);
+    expect(posts()).toHaveLength(1);
+  });
+
   it.each([
     [
       "refused",
