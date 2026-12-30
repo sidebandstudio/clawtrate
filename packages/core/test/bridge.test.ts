@@ -552,6 +552,12 @@ describe("parseBridgeCommand for a bot's daily run limit", () => {
 describe("parseBridgeCommand for a bot's weekly limit", () => {
   const stamp = { gatewayId: "gw", target: 1 };
   const ask = (limit: unknown) => ({ type: "setBotWeekLimit", botId: "otto", limit, stamp });
+  it("#8203: weekly limit writes keep the bot's creation time and refuse a malformed one", () => {
+    const remove = { ...ask(null), createdAt: 12 };
+    expect(parseBridgeCommand(remove)).toEqual(remove);
+    for (const createdAt of ["12", null, NaN])
+      expect(() => parseBridgeCommand({ ...remove, createdAt })).toThrow("invalid creation time");
+  });
   it("#4659: takes whole tokens within the engine's bounds, or none, and nothing else with it", () => {
     for (const tokens of [WEEK_TOKENS_MIN, 2_000_000, WEEK_TOKENS_MAX]) {
       const limit = { tokens, pause: true, once: false };
@@ -869,4 +875,10 @@ describe("parseBridgeCommand for the live conversation", () => {
       ).toThrow("invalid answers");
     }
   });
+});
+
+it("#8156: the bridge takes just the task and reply ids to start a task from here", () => {
+  const command = { type: "branchTask", key: "task-1", messageId: "reply-2" };
+  expect(parseBridgeCommand({ ...command, text: "other words", botId: "other" })).toEqual(command);
+  expect(() => parseBridgeCommand({ ...command, messageId: "" })).toThrow();
 });

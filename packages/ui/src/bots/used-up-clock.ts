@@ -5,13 +5,17 @@ import { useEffect, useState } from "react";
  * The time subscriptions' used-up marks are judged at: now, and again the moment the nearest of
  * their resets comes, so each mark ends on its own clock. Nothing is written when one does.
  */
-export function useUsedUpClock(accounts: readonly GatewayAccount[]): number {
+export function useUsedUpClock(
+  accounts: readonly GatewayAccount[],
+  deadlines: readonly number[] = [],
+): number {
   const [now, setNow] = useState(() => Date.now());
   const next = Math.min(
+    ...deadlines.filter((at) => at > now),
     ...accounts.flatMap((each) =>
-      each.out?.until !== undefined && each.out.until !== null && each.out.until > now
-        ? [each.out.until]
-        : [],
+      [each.out?.until, each.fullUntil].filter(
+        (at): at is number => typeof at === "number" && at > now,
+      ),
     ),
   );
   useEffect(() => {

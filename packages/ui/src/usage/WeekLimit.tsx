@@ -7,7 +7,6 @@ import {
   type Bot,
   type BotWeek,
   type UsageHistory,
-  type WeekLimit,
   type WeekLimitAsked,
 } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -24,6 +23,9 @@ import { fullCount, shortCount } from "../settings/usage-chart.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "./parts.tsx";
 import {
+  askedOf,
+  sameKeptLimit as sameKept,
+  sameLimit as same,
   lastWeek,
   lastWeekWords,
   limitEnds,
@@ -95,18 +97,6 @@ export function useBotWeeks(bots: readonly Bot[], shown: boolean): ReadonlyMap<s
   return member ? NO_WEEKS : (weeks ?? NO_WEEKS);
 }
 const NO_WEEKS: ReadonlyMap<string, BotWeek> = new Map();
-
-/** A limit as a person would set it again; null for none. */
-const askedOf = (limit: WeekLimit | null): WeekLimitAsked | null =>
-  limit && { tokens: limit.tokens, pause: limit.pause, once: limit.until !== undefined };
-
-const same = (a: WeekLimitAsked | null, b: WeekLimitAsked | null) =>
-  a === b ||
-  (a !== null && b !== null && a.tokens === b.tokens && a.pause === b.pause && a.once === b.once);
-
-/** The same limit as the engine keeps it: one week's is another once set again in the next. */
-const sameKept = (a: WeekLimit | null, b: WeekLimit | null) =>
-  same(askedOf(a), askedOf(b)) && a?.until === b?.until;
 
 /**
  * The change just made: what it was, what it is, for the notice and its Undo. `until`: when what it was

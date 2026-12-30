@@ -3,11 +3,13 @@
 // coming into use. Then the sheet is there again, as it was left, when it next opens for the same
 // thing. Routines also keep a copy over a quit. An update waits while a sheet may still have
 // something only this window holds, such as files chosen for a routine.
-import { MAX_BOTS, type ClawtrateState } from "@clawtrate/core";
+import { MAX_ACCOUNTS, type ClawtrateState } from "@clawtrate/core";
 import { useEffect, useRef } from "react";
 import { draftKeys, letGoTyped, readDraft, removeStoredDraft } from "./kept-drafts.ts";
 import { endRoutineDraft, routinePrefix } from "./routines/kept.ts";
+import { sameShown } from "./stamp.ts";
 import { holdWords } from "./unsent-here.ts";
+import { allBotsListed } from "./whole-lists.ts";
 
 /** The question before a sheet closes with changes that aren't saved, as a routine's asks it. */
 export const DISCARD_WORDS = {
@@ -94,15 +96,27 @@ export const forgetBotSheets = (engineId: string, botId: string): void =>
 
 /** So does what was left in the sheet of a bot, team or routine that its engine doesn't have any more. */
 export function forgetRemovedSheets(state: ClawtrateState): void {
-  const { connection, discovery, bots, botTeams, routines } = state;
+  const { connection, bots, botTeams, routines } = state;
   const { gatewayId } = connection;
   if (gatewayId === null || connection.status !== "connected" || connection.saved) return;
   // The last one removed is named still once Undo has brought it back.
   const removed = routines.routines.some((routine) => routine.id === routines.removed?.id)
     ? null
     : routines.removed;
-  // A list cut at its bound doesn't say a bot past it is gone.
-  const listed = discovery.botsRead?.gatewayId === gatewayId && bots.length < MAX_BOTS;
+  const listed = allBotsListed(state);
+  // A missing program can hide all its subscriptions. Require a current list that includes
+  // the program's own account before dropping a rename. Add account has no id yet.
+  const { accounts, readOn } = state.accounts;
+  const removedAccount = (id: string) =>
+    id !== "" &&
+    connection.engine === true &&
+    readOn !== null &&
+    sameShown(readOn, connection) &&
+    accounts.length < MAX_ACCOUNTS &&
+    accounts.some(
+      (each) => each.subscription === each.provider && id.startsWith(`${each.provider}:`),
+    ) &&
+    !accounts.some((each) => each.id === id);
   const complete =
     routines.status === "loaded" &&
     routines.omitted === 0 &&
@@ -113,6 +127,7 @@ export function forgetRemovedSheets(state: ClawtrateState): void {
       (botId !== null && listed && !bots.some((bot) => bot.id === botId)) ||
       (kind === "routine" &&
         (removed?.id === id || (complete && !routines.routines.some((each) => each.id === id)))) ||
+      (kind === "subscription-name" && removedAccount(id)) ||
       (kind === "team" && botTeams !== undefined && !botTeams.some((team) => team.id === id)),
   );
 }

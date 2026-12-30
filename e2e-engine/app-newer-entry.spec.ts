@@ -2,7 +2,7 @@
 // device is a viewer of the same host, and the app is the smallest one that edits what it lists.
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import type { AppRecordsPage } from "../packages/core/src/index.ts";
-import { openTask } from "./handed.ts";
+import { openSavedApp, seedApp } from "./seed-app.ts";
 import { startScriptEngine } from "./script-engine.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 
@@ -57,48 +57,36 @@ async function lineOf(page: Page) {
 test("#7302: Try again saves the one change shown and leaves a newer entry that a filter hides", async ({
   page,
 }) => {
-  const engine = await startScriptEngine({
-    answer: ({ text }) =>
-      text === "Make a rep counter"
-        ? [
-            {
-              type: "tool",
-              id: "make-reps",
-              tool: "make_app",
-              input: {
-                name: "Reps",
-                icon: "dumbbell",
-                tint: "green",
-                collections: [
-                  {
-                    key: "sets",
-                    label: "Sets",
-                    one: "set",
-                    fields: [
-                      { key: "day", label: "Day", type: "text", required: true },
-                      { key: "reps", label: "Reps", type: "number", required: true },
-                    ],
-                  },
-                ],
-                html: HTML,
-              },
-            },
-            { type: "say", pieces: ["Here’s your counter."] },
-          ]
-        : undefined,
-  });
+  const engine = await startScriptEngine();
   try {
     const { url } = engine;
     const line = await lineOf(page);
     const bot = await seedBot(url, "Pip", "full");
-    await seedTask(url, bot, "Exercises");
-    await openTask(page, url, "Pip", "Exercises");
-    const field = page.getByTestId("composer-input");
-    await field.fill("Make a rep counter");
-    await field.press("Enter");
-    const card = page.getByTestId("app-card");
-    await card.getByRole("button", { name: "Save to Apps" }).click({ timeout: 15_000 });
-    await card.getByRole("button", { name: "Open in Apps" }).click();
+    const task = await seedTask(url, bot, "Exercises");
+    await seedApp(
+      engine,
+      bot,
+      task,
+      {
+        name: "Reps",
+        icon: "dumbbell",
+        tint: "green",
+        collections: [
+          {
+            key: "sets",
+            label: "Sets",
+            one: "set",
+            fields: [
+              { key: "day", label: "Day", type: "text", required: true },
+              { key: "reps", label: "Reps", type: "number", required: true },
+            ],
+          },
+        ],
+        html: HTML,
+      },
+      "saved",
+    );
+    const view = await openSavedApp(page, url, "Reps");
 
     const change = (writeId: string, ops: object[]) =>
       seedCommand(url, (stamp, state) => ({
@@ -119,7 +107,6 @@ test("#7302: Try again saves the one change shown and leaves a newer entry that 
       await change("both-days", [add("set-monday", "Monday", 5), add("set-tuesday", "Tuesday", 8)]),
     ).toEqual(taken);
 
-    const view = page.getByTestId("apps-view");
     const inside = view.frameLocator("iframe");
     await expect(inside.getByText("Monday 5", { exact: true })).toBeVisible();
     await expect(inside.getByText("Tuesday 8", { exact: true })).toBeVisible();

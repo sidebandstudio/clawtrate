@@ -564,6 +564,22 @@ describe("a routine's sheet", () => {
     stop();
   });
 
+  it("#7792: words changed back to what the disk already has aren't asked about after a refused write", async () => {
+    let lost: readonly string[] = [];
+    const stop = followUnsent((_unsent, keys) => (lost = keys), undefined);
+    const page = await editor(EDIT);
+    await page.type("e-text", "Water bed three.");
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation(full);
+    await page.type("e-text", "Water bed four.");
+    expect(lost).not.toEqual([]);
+    await page.type("e-text", "Water bed three.");
+    expect(lost).toEqual([]);
+    write.mockRestore();
+    await restart();
+    expect((await editor(EDIT)).value("e-text")).toBe("Water bed three.");
+    stop();
+  });
+
   it("#7036: only a complete current list removes an unopened edit after a restart", async () => {
     await (await editor(EDIT)).type("e-text", "Water only bed three.");
     await restart();
@@ -576,6 +592,29 @@ describe("a routine's sheet", () => {
     await restart();
     remove(2, 0);
     expect((await editor(EDIT)).value("e-text")).toBe(ROUTINE.text);
+  });
+
+  it("#7817: with 33 bots, an edit goes with its deleted bot by the engine's own list alone", async () => {
+    await (await editor(EDIT)).type("e-text", "Water only bed three.");
+    await leaveAll();
+    const others = Array.from({ length: 33 }, (_, at) => bot(`bot-${at}`, `Bot ${at}`));
+    const read = { gatewayId: "e1", target: 1, connectedAt: 1 };
+    const list = { ...initialState.discovery, status: "ready" as const, botsRead: read };
+    const look = async (bots: Bot[], discovery: Partial<typeof list> = {}, connection = {}) => {
+      forgetRemovedSheets(stateOf(connection, { bots, discovery: { ...list, ...discovery } }));
+      const text = (await editor(EDIT)).value("e-text");
+      await leaveAll();
+      return text;
+    };
+    // Listed last, it is there.
+    expect(await look([...others, PIP])).toBe("Water only bed three.");
+    expect(await look(others, { partial: true })).toBe("Water only bed three.");
+    expect(await look([JUNE], { botsRead: { ...read, connectedAt: 0 } })).toBe(
+      "Water only bed three.",
+    );
+    // A device that waits to be marked is shown none.
+    expect(await look([], {}, { hello: 1, scopes: [] })).toBe("Water only bed three.");
+    expect(await look(others)).toBe(ROUTINE.text);
   });
 
   for (const what of ["bot", "computer"])
@@ -719,6 +758,17 @@ describe("a routine's sheet", () => {
     expect((await make("beds")).value("e-name")).toBe("");
   });
 
+  it("#5961: after a restart a form from a message still has the files the message carried", async () => {
+    const from = { ...newDraft("pip", [], 0), text: "Read it.", files: [PLAN] };
+    const target: EditorTarget = { mode: "new", botId: "pip", from, source: { chat: "beds" } };
+    await (await editor(target)).type("e-name", "Beds");
+    await restart();
+    const back = await editor(target);
+    expect(back.value("e-name")).toBe("Beds");
+    expect(back.byId("files").map(textOf).join(" ")).toContain("Uses Beds.txt");
+    expect(back.text()).not.toContain("Choose the files again");
+  });
+
   it("#7036: after a restart the form says when a file needs choosing again", async () => {
     const page = await withFiles();
     await page.type("e-text", "Read Beds.txt");
@@ -832,6 +882,71 @@ const chat = (line = LINE) =>
   );
 
 describe("a bot team's sheet", () => {
+  it("#8112: ready teams return only when both name and goal are empty and undo the suggested picks", async () => {
+    const page = await settings();
+    const goal = "What should the team deliver?";
+    const choice = () => page.button("Research and write");
+    await page.press("New team");
+    expect(choice()).toBeDefined();
+    await page.type(NAME, " ");
+    expect(choice()).toBeUndefined();
+    await page.type(NAME, "");
+    await page.type(goal, "My goal");
+    expect(choice()).toBeUndefined();
+    await page.type(goal, "");
+    await page.press("Research and write");
+    expect(choice()).toBeUndefined();
+    await page.type(goal, "");
+    expect(choice()).toBeUndefined();
+    await page.type(NAME, "");
+    expect(choice()).toBeDefined();
+    expect(
+      page.all(({ props }) => props.type === "checkbox" && props.checked === true),
+    ).toHaveLength(0);
+    await page.escape();
+    expect(page.asks()).toBe(false);
+    expect(page.sent).toEqual([]);
+  });
+
+  it("#8112: clearing a ready team after reopening keeps my example and edited roles", async () => {
+    const goal = "What should the team deliver?";
+    const example = (page: Shown) =>
+      page.all(({ type, props }) => type === "textarea" && props.placeholder === undefined)[0]!;
+    const page = await settings();
+    await page.press("New team");
+    await page.call(example(page), "onChange", { target: { value: "Check the ferries." } });
+    await page.press("Research and write");
+    await page.submit();
+    await page.type("Give June a job", "Check the return trip.");
+    await leaveAll();
+
+    const back = await settings();
+    await back.press("New team");
+    expect(back.value("Give Pip a job")).toContain("draft");
+    await back.press("Back");
+    await back.type(NAME, "");
+    expect(back.button("Plan a trip")).toBeUndefined();
+    await back.type(goal, "");
+    await back.press("Plan a trip");
+    expect(example(back).props.value).toBe("Check the ferries.");
+    await back.submit();
+    expect(back.value("Give Pip a job")).toContain("itinerary");
+    expect(back.value("Give June a job")).toBe("Check the return trip.");
+    expect([...page.sent, ...back.sent]).toEqual([]);
+  });
+
+  it("#8112: a ready team keeps a chosen lead and skips helpers that cannot hear from it", async () => {
+    const moss = bot("moss", "Moss");
+    const page = await settings(stateOf({}, { bots: [{ ...PIP, closedTo: "all" }, JUNE, moss] }));
+    await page.press("New team");
+    await page.call(page.all(({ props }) => props["aria-label"] === "June")[0], "onChange");
+    await page.press("Plan a trip");
+    await page.submit();
+    expect(page.value("Give June a job")).toContain("itinerary");
+    expect(page.value("Give Moss a job")).toContain("travel times");
+    expect(page.value("Give Pip a job")).toBeUndefined();
+  });
+
   const sheets = [
     ["New team", settings, "New team", ""],
     ["Edit team", settings, "Edit team", "Homes"],
