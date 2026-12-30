@@ -3744,9 +3744,13 @@ describe("the iOS app", () => {
         await notYet();
         await shoot(`sending-${size}`, "dark");
         link.release();
+        // Orache stays thinking, but after two minutes the line also says how long it's been quiet.
+        const quiet = " · nothing new for (?:[2-9]|[1-9]\\d+) min";
         await picturedSteps(`sending-answered-${size}`, [
-          waitFor({ id: "running", text: "Orache, thinking\\." }, 60_000),
-          see({ id: "running-text", text: "Thinking" }),
+          waitFor({ id: "running", text: `Orache, thinking(?:: Thinking${quiet})?\\.` }, 60_000),
+          // Acceptance refocuses the composer. Put the keyboard away so the whole line fits at AX5.
+          ...(size === "large" ? [] : [tap({ id: "running" }), still]),
+          see({ id: "running-text", text: `Thinking(?:${quiet})?` }),
           notSee({ id: "outgoing-waiting" }),
           capture(`sending-thinking-${size}`, "dark"),
         ]);
