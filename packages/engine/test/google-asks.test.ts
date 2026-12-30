@@ -854,6 +854,7 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     // An app's entries only as far as they are of whoever asks (`tools/apps.ts`).
     ...["list_apps", "read_app", "read_app_records", "change_app_records"],
     ...["make_app", "revise_app"],
+    ...["widget_guide", "make_widget", "update_widget"],
     // Of bots and bot teams it gives what they are set to, as a bot's own instructions are.
     ...["list_bot_teams", "propose_bot_team"],
   ];
