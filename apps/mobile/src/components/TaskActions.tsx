@@ -155,23 +155,28 @@ type Handed = { botId: string; at: GatewayStamp; notice: Notice; until: number }
 // line goes to the bot's task list shown next on the same gateway, until the line's time is up.
 const handedByClient = new WeakMap<PhoneClient, readonly Handed[]>();
 
-type OpenRename = { task: Task; held: HeldTask; at: GatewayStamp };
+type OpenRename = { task: Task; held: HeldTask; at: GatewayStamp; nameKey: string };
 /** A bot's open rename sheet, shown by the list that has it, or by none since `left`. */
 type SharedRename = { open: OpenRename; owner: object | null; left: number };
 // A rename sheet stays with its bot, not with the list that opened it: folding the Duo moves the
 // bot's tasks to a list in the other pane, which takes the sheet if it starts or is there already.
-const renamesByClient = new WeakMap<PhoneClient, Store<ReadonlyMap<string, SharedRename>>>();
+type RenameSheets = {
+  sheets: Store<ReadonlyMap<string, SharedRename>>;
+  // A refused name stays with the chat across lists. Typing redraws only the sheet.
+  names: Map<string, { text: string }>;
+};
+const renamesByClient = new WeakMap<PhoneClient, RenameSheets>();
 const listsByClient = new WeakMap<PhoneClient, Map<string, object[]>>();
-// The words typed in an open sheet, outside the store so typing redraws no list: the sheet that
-// takes over reads them as it starts.
-const renameDrafts = new WeakMap<OpenRename, string>();
 /** How long a sheet whose list went waits for the bot's next list. */
 const RENAME_HANDOFF_MS = 2000;
 
-function renameSheets(client: PhoneClient): Store<ReadonlyMap<string, SharedRename>> {
+function renameSheets(client: PhoneClient): RenameSheets {
   const existing = renamesByClient.get(client);
   if (existing) return existing;
-  const created = createStore<ReadonlyMap<string, SharedRename>>(new Map());
+  const created: RenameSheets = {
+    sheets: createStore<ReadonlyMap<string, SharedRename>>(new Map()),
+    names: new Map(),
+  };
   renamesByClient.set(client, created);
   return created;
 }
@@ -296,7 +301,7 @@ export function useTaskActions({
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [renames, setRenames] = useState<Renaming[]>([]);
-  const sheets = useMemo(() => renameSheets(client), [client]);
+  const { sheets, names } = useMemo(() => renameSheets(client), [client]);
   const shared = useSyncExternalStore(sheets.subscribe, () => sheets.get().get(bot.id));
   const setRenaming = (open: OpenRename | null) =>
     putRename(sheets, bot.id, open && { open, owner: owner.current, left: 0 });
@@ -935,7 +940,12 @@ export function useTaskActions({
     const task = listedNow().find((each) => each.key === held.key)!;
     switch (action) {
       case "rename":
-        return setRenaming({ task, held, at });
+        return setRenaming({
+          task,
+          held,
+          at,
+          nameKey: JSON.stringify([at.target, at.gatewayId, task.key, task.sessionId]),
+        });
       case "regenerate":
         return void regenerate(held, at);
       case "pin":
@@ -1068,18 +1078,23 @@ export function useTaskActions({
       <RenameSheet
         key={renaming.task.key}
         title={redact(renaming.task.title)}
-        draft={renameDrafts.get(renaming)}
-        onDraft={(text) => renameDrafts.set(renaming, text)}
+        draft={names.get(renaming.nameKey)?.text}
+        onDraft={(text) => names.set(renaming.nameKey, { text })}
         say={say}
-        onCancel={() => setRenaming(null)}
-        onSave={(label) => {
-          const { task, held, at } = renaming;
+        onCancel={() => {
+          names.delete(renaming.nameKey);
+          setRenaming(null);
+        }}
+        onSave={(label, text) => {
+          const { task, held, at, nameKey } = renaming;
           // As Send does: while the list waits for its gateway, the words stay in the field; and
           // they stay while the list is behind, reads only, or the task is another now.
           const waits = sendWait(at, latest.current.state);
           if (waits) return waitWords(waits, latest.current.state.connection);
           const why = changed(at, held);
           if (why) return why;
+          const submitted = { text };
+          names.set(nameKey, submitted);
           setRenaming(null);
           setNotice(null);
           // This attempt, by itself: a later rename of the task takes its place, and what becomes
@@ -1100,6 +1115,7 @@ export function useTaskActions({
               if (mounted.current) setRenames((all) => all.filter((each) => each !== attempt));
               throw failure;
             }
+            if (names.get(nameKey) === submitted) names.delete(nameKey);
             if (mounted.current)
               setRenames((all) =>
                 all.map((each) => (each === attempt ? { ...each, status: "sent" } : each)),
@@ -1281,24 +1297,26 @@ function RenameSheet({
   say: (words: string) => void;
   onCancel: () => void;
   /** Sends it and closes, or answers why it waits, the words staying in the field. */
-  onSave: (label: string) => string | null;
+  onSave: (label: string, text: string) => string | null;
 }) {
   const { c } = useTheme();
   const sheet = useSheetAnimation();
   const [value, setValue] = useState(draft ?? title);
+  const latest = useRef(value);
   const [error, setError] = useState<string | null>(null);
   // Sent once: a second press before the sheet has gone sends nothing more.
   const sent = useRef(false);
   const save = () => {
     if (sent.current) return;
-    const label = asLabel(value);
+    const text = latest.current;
+    const label = asLabel(text);
     if (!label) {
       setError(W.empty);
       say(W.empty);
       return;
     }
     if (label === title) return onCancel();
-    const waits = onSave(label);
+    const waits = onSave(label, text);
     if (waits) {
       setError(waits);
       say(waits);
@@ -1328,6 +1346,7 @@ function RenameSheet({
             testID="rename-field"
             value={value}
             onChangeText={(text) => {
+              latest.current = text;
               setValue(text);
               onDraft(text);
               setError(null);
