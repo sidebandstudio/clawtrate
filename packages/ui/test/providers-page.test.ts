@@ -6,6 +6,7 @@
 import {
   initialState,
   type Bot,
+  type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -434,13 +435,14 @@ const { create, act } = createRequire(import.meta.url)(
 ) as { create(element: unknown): Renderer; act(work: () => Promise<void> | void): Promise<void> };
 
 /** Settings at Providers, with a stand-in for the engine. */
-function page(bots: Bot[], state = folded(), invoke = vi.fn(() => new Promise(() => {}))) {
+function page(bots: Bot[], state = folded(), add?: (command: BridgeCommand) => Promise<unknown>) {
   const bridge = {
     info,
     getState: () => state,
     subscribe: () => () => {},
     send: () => new Promise(() => {}),
-    invoke,
+    invoke: (command: BridgeCommand) =>
+      command.type === "addSubscription" && add ? add(command) : new Promise(() => {}),
   } as unknown as ClawtrateBridge;
   return createElement(BridgeProvider, {
     bridge,
