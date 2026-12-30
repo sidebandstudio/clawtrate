@@ -754,17 +754,17 @@ export const BOT_COMMANDS = {
       client.read("bot.files", { botId }),
       client.read("bot.commands", { botId }),
       // Beside the list, which is shown without them when they can't be read.
-      library ? sharedSkills(client, botId).catch(() => []) : [],
+      library ? sharedSkills(client, botId).catch(() => null) : null,
       library ? deletedSkills(client, botId).catch(() => []) : [],
       library ? ownSkills(client, botId).catch(() => null) : null,
     ])) as [
       { files: FileEntry[] },
       BotCommands,
-      SharedSkill[],
+      SharedSkill[] | null,
       DeletedSkill[],
       Awaited<ReturnType<typeof ownSkills>> | null,
     ];
-    const left = [...shared, ...deleted].flatMap(({ name, bots }) => {
+    const left = [...(shared ?? []), ...deleted].flatMap(({ name, bots }) => {
       const bot = bots?.find((each) => each.botId === botId);
       return bot?.left === undefined ? [] : [{ name: bot.copyName ?? name, why: bot.left }];
     });
@@ -791,6 +791,9 @@ export const BOT_COMMANDS = {
     }));
     return {
       ...{ own: found, agent },
+      ...(shared && {
+        standings: shared.flatMap(({ id, bots }) => bots.map((each) => ({ ...each, skillId: id }))),
+      }),
       ...(left.length > 0 && { left }),
       ...(its?.waiting && { waiting: its.waiting }),
     };

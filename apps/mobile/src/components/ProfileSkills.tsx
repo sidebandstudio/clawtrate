@@ -7,6 +7,7 @@ import {
   utf8Length,
   type Bot,
   type BotSkillRead,
+  type BotSkills,
   type GatewayStamp,
   type SkillLibrary,
 } from "@clawtrate/core";
@@ -180,12 +181,14 @@ export function SharedSkills({
   bot,
   name,
   library,
+  standings,
   changes,
   clean,
 }: {
   bot: Bot;
   name: string;
   library: SkillLibrary;
+  standings: BotSkills["standings"];
   changes: Changes;
   clean: (text: string) => string;
 }) {
@@ -193,7 +196,9 @@ export function SharedSkills({
   const botId = bot.id;
   const away = bot.worksOn !== undefined;
   return library.shared.map((skill) => {
-    const standing = skill.bots.find((each) => each.botId === botId);
+    const standing = standings
+      ? standings.find((each) => each.skillId === skill.id && each.botId === botId)
+      : skill.bots.find((each) => each.botId === botId);
     const on = standing?.on === true;
     const own = library.own.find((each) => each.botId === botId && sameName(each, skill));
     const line = skillStanding(away, standing, own, skill);
@@ -219,12 +224,19 @@ export function SharedSkills({
         const current = fresh.shared.find((each) => each.id === skillId);
         if (current?.name !== skill.name || current.versionId !== skill.versionId)
           throw new Error("This shared skill changed. Check it before turning it on.");
-        const local = fresh.own.find((each) => each.botId === botId && sameName(each, skill));
-        if (!local) throw new Error(W.gone(clean(skill.name)));
-        const { hash, made } = await send({ type: "readBotSkill", botId, name: local.name });
+        const local = fresh.own.filter((each) => each.botId === botId && sameName(each, skill));
+        const files = await Promise.all(
+          local.map(async ({ name }) => {
+            const { made, hash } = await send({ type: "readBotSkill", botId, name });
+            return [name, made, hash];
+          }),
+        );
         changes.check();
         if (!client.store.get().connection.libraryOwn) throw new Error(CONNECTION_CHANGED);
-        const version = JSON.stringify([local.name, made, hash, local.hash]);
+        const version = JSON.stringify([
+          local.map(({ name, editable, hash }) => [name, editable, hash]),
+          files,
+        ]);
         if (confirmed === version) {
           await send({ ...command, archiveOwn: true });
           return { skillId, text: W.uses(name, W.theShared) };

@@ -3776,6 +3776,8 @@ function count(value: unknown, max: number, what: string): number {
 export type BotSkills = {
   own: { name: string; editable: boolean; shared?: true; description?: string }[];
   agent: { name: string; description: string | null }[] | null;
+  /** How shared skills stand with this bot after its last run, when available. */
+  standings?: (SkillStanding & { skillId: string })[];
   /** The shared skills the bot's last run didn't bring it, each with why. */
   left?: { name: string; why: string }[];
   /** Its own skills that wait in its archive, missing when none does. */

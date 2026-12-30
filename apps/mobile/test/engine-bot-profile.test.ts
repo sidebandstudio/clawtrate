@@ -996,6 +996,79 @@ describe("a bot's profile on the engine", () => {
     expect(archived()).toBe(true);
   });
 
+  it("#8206: changing the second of two listed skills of one name asks again before archiving both", async () => {
+    const chosen = await pip();
+    const { botId, home, session, sent, stamp } = chosen;
+    const first = join(home, "bots", botId, ".claude/skills", "water");
+    const second = join(home, "bots", botId, ".agents/skills", "water");
+    mkdirSync(first, { recursive: true });
+    writeFileSync(join(first, "SKILL.md"), "Water in the morning.");
+    mkdirSync(second, { recursive: true });
+    writeFileSync(join(second, "SKILL.md"), "Water in summer.");
+    const { skillId } = await session.apply({
+      type: "shareSkill",
+      name: "water",
+      from: { description: "Shared.", text: "In spring." },
+      botIds: [],
+      stamp,
+    });
+    const view = await profile(chosen);
+    const id = `skill-switch-${skillId}`;
+    await waitFor(() => ids(view).includes(id));
+    const before = alert.mock.calls.length;
+    await act(async () => control(view, id).onIsOnChange(true));
+    await waitFor(() => alert.mock.calls.length > before);
+    writeFileSync(join(second, "SKILL.md"), "Water in winter.");
+    await act(async () =>
+      alert.mock.calls.at(-1)![2].find((each) => each.text === "Use the shared one")!.onPress!(),
+    );
+    const archived = () =>
+      sent.some((each) => each.type === "switchSharedSkill" && each.archiveOwn);
+    await waitFor(() => alert.mock.calls.length > before + 1 || archived());
+    expect(archived()).toBe(false);
+    expect(alert.mock.calls.at(-1)![1]).toContain("changed");
+  });
+
+  it("#8206: switching back on after Undo asks while the original skill waits in the archive", async () => {
+    const chosen = await pip();
+    const { botId, engine, session, stamp } = chosen;
+    const { skillId } = await session.apply({
+      type: "shareSkill",
+      name: "prune",
+      from: { description: "Shared.", text: "In spring." },
+      botIds: [],
+      stamp,
+    });
+    await session.apply({
+      type: "switchSharedSkill",
+      botId,
+      skillId,
+      on: true,
+      archiveOwn: true,
+      stamp,
+    });
+    const { key } = await session.apply({ type: "createTask", botId, text: "Hi", label: null });
+    await until(engine, (state) =>
+      state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
+    );
+    await session.apply({ type: "undoSharedSkill", skillId, what: { botId }, stamp });
+    const view = await profile(chosen);
+    const id = `skill-switch-${skillId}`;
+    await waitFor(() => ids(view).includes(id));
+    const before = alert.mock.calls.length;
+    // An Undo that leaves the shared one on can still require consent before the original returns.
+    vi.spyOn(engine, "call").mockRejectedValueOnce({ kind: "own-skill" });
+    await act(async () => control(view, id).onIsOnChange(true));
+    await waitFor(
+      () => alert.mock.calls.length > before || tree(view).includes("isn't here any more"),
+    );
+    expect(alert.mock.calls[before]?.[0]).toBe("Which prune should Pip use?");
+    await act(async () =>
+      alert.mock.calls[before]![2].find((each) => each.text === "Use the shared one")!.onPress!(),
+    );
+    await waitFor(() => ids(view).includes(id) && control(view, id).isOn);
+  });
+
   it("#8206: confirming an old choice cannot archive a bot's skill under a shared skill's new name", async () => {
     const chosen = await pip();
     const { engine, session, stamp, botId, sent } = chosen;
@@ -1109,6 +1182,31 @@ describe("a bot's profile on the engine", () => {
     await openOwn(view, "water");
     expect(tree(view)).toContain("At dawn.");
     expect(ids(view)).not.toContain("skill-edit");
+  });
+
+  it("#8206: a shared switch stops saying next run when the run installs the skill", async () => {
+    const chosen = await pip();
+    const { botId, session, stamp, engine } = chosen;
+    const { skillId } = await session.apply({
+      type: "shareSkill",
+      name: "water",
+      from: { description: "Water plants.", text: "At dawn." },
+      botIds: [botId],
+      stamp,
+    });
+    const view = await profile(chosen);
+    const id = `skill-switch-${skillId}-line`;
+    const line = () => modifierOf(control(view, id), "accessibilityLabel");
+    await waitFor(() => ids(view).includes(id));
+    expect(line()).toBe("From its next run");
+    await act(async () => {
+      const { key } = await session.apply({ type: "createTask", botId, text: "Hi", label: null });
+      await until(engine, (state) =>
+        state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
+      );
+    });
+    await waitFor(() => ids(view).includes("profile-skill-water"));
+    expect(line()).toBe("Water plants.");
   });
 
   it("#8206: runs refresh unused skills without reloading the library or interrupting an open skill editor", async () => {

@@ -1462,6 +1462,11 @@ export function BotProfile({
                       bot={bot}
                       name={name}
                       library={listed}
+                      standings={
+                        folder.status === "ready" && "standings" in folder.value
+                          ? folder.value.standings
+                          : undefined
+                      }
                       changes={skillChanges}
                       clean={clean}
                     />
