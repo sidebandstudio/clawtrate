@@ -1,12 +1,16 @@
-// The real app surface and session. The frame holds the words and reports only the edited flag.
+// The real app surface and session. The frame holds the draft until the page restarts.
 import {
   initialState,
+  type AppFrame,
   type AppRecord,
+  type AppSession,
   type AppSummary,
   type BridgeCommand,
   type ClawtrateBridge,
+  type ClawtrateState,
+  type PageValues,
 } from "@clawtrate/core";
-import { createElement, useState } from "react";
+import { createElement, useEffect, useRef, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppSurface } from "../src/apps/AppSurface.tsx";
 import { openAlready } from "../src/apps/open-apps.ts";
@@ -15,14 +19,34 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { act, create, setUpRailWorld } from "./rail-harness.ts";
 
 vi.mock("../src/work/InteractivePage.tsx", () => ({
-  PageSurface({ source, onEdited }: { source: string; onEdited: (edited: boolean) => void }) {
+  PageSurface({
+    source,
+    onEdited,
+    app,
+    onRefresh,
+  }: {
+    source: string;
+    onEdited: (edited: boolean) => void;
+    app: AppSession;
+    onRefresh: Parameters<AppSession["open"]>[1];
+  }) {
     const [words, setWords] = useState("");
+    const [saved] = useState(() => app.values());
+    const frame = useRef<AppFrame | null>(null);
+    useEffect(() => {
+      const opened = app.open(() => {}, onRefresh);
+      frame.current = opened;
+      return () => opened.close();
+    }, [app]);
     return createElement("input", {
       value: words,
       name: source,
+      "data-saved": saved,
+      onBlur: () => frame.current?.receive({ kept: [["note", words]] }),
       onChange({ target }: { target: { value: string } }) {
         setWords(target.value);
         onEdited(!!target.value);
+        frame.current?.receive({ edited: !!target.value });
       },
     });
   },
@@ -196,6 +220,17 @@ it("#7316: typing during a read protects the form through a failed load and a re
   expect(app.button("Switch design")).toBeUndefined();
 });
 
+it("#7032: a page error leaves the Refresh offer visible", async () => {
+  const app = await open();
+  const { app: session, onRefresh } = tree!.root.findAll(({ props }) => !!props.onRefresh)[0]!
+    .props;
+  const why = "Too many changes are waiting.";
+  (session as AppSession).state.why = why;
+  await act(async () => (onRefresh as (offer: () => void) => void)(() => {}));
+  expect(tree!.root.findAllByProps({ children: why })).toHaveLength(1);
+  expect(app.button("Refresh")).toBeDefined();
+});
+
 it("#7594: a connected app shows entries waiting for confirmation until the computer accepts them", async () => {
   let accept = () => {};
   const reply = new Promise<void>((done) => {
@@ -230,7 +265,7 @@ it("#7594: a connected app shows entries waiting for confirmation until the comp
 });
 
 // The words live only in the frame above. A new frame with the same source starts empty.
-async function library() {
+async function library(page = false) {
   vi.stubGlobal("document", { getElementById: () => null });
   const connection = {
     ...initialState.connection,
@@ -254,14 +289,20 @@ async function library() {
     updatedAt: 0,
   }));
   let level = "change";
+  let values: PageValues | undefined = page ? [] : undefined;
   const state = () => ({ ...initialState, connection, apps });
+  const listeners = new Set<(state: ClawtrateState) => void>();
   const bridge = {
     getState: state,
-    subscribe: () => () => {},
+    subscribe(listener: (state: ClawtrateState) => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     async invoke(command: BridgeCommand) {
       if (command.type === "readAppSource")
         return { source: command.appId + command.n, collections: [] };
-      if (command.type === "readApp") return { access: [{ botId: "other", level }] };
+      if (command.type === "readApp") return { access: [{ botId: "other", level }], values };
+      if (command.type === "setAppValues") return { outcome: "refused", why: "Changed." };
       return { records: [], removed: [], next: null, changed: 0 };
     },
   } as unknown as ClawtrateBridge;
@@ -293,12 +334,18 @@ async function library() {
   const type = (value: string) =>
     act(async () => (field()!.props.onChange as (event: object) => void)({ target: { value } }));
   await visit("A");
-  await type("beans");
+  if (!page) await type("beans");
   await visit("B");
   return {
     visit,
     type,
     field,
+    saveElsewhere: (note: string) =>
+      act(async () => {
+        values = [["note", note]];
+        apps = apps.map((app) => (app.id === "A" ? { ...app, updatedAt: app.updatedAt + 1 } : app));
+        for (const listener of listeners) listener(state());
+      }),
     sources: () => fields().map(({ props }) => props.name),
     change(what: "design" | "deletion" | "access") {
       if (what === "access") level = "read";
@@ -351,3 +398,24 @@ it.each(["deletion", "access"] as const)(
     expect(apps.sources()).toEqual(["B1"]);
   },
 );
+
+it("#7032: a hidden page follows saved changes until a draft needs Refresh", async () => {
+  const apps = await library(true);
+  await apps.saveElsewhere("peas");
+  expect(apps.field()?.props["data-saved"]).toEqual([["note", "peas"]]);
+  await apps.visit("A");
+  await apps.type("beans");
+  await apps.visit("B");
+  await apps.visit("C");
+  await apps.saveElsewhere("carrots");
+  await apps.visit("A");
+  expect(apps.field()?.props.value).toBe("beans");
+  expect(tree!.root.findAllByProps({ children: "Refresh" })).toHaveLength(1);
+  await act(async () => (apps.field()!.props.onBlur as () => void)());
+  const discard = tree!.root.findAllByProps({ children: "Discard" })[0]!;
+  await act(async () => (discard.props.onClick as (event: object) => void)({ detail: 1 }));
+  expect(apps.field()?.props.value).toBe("beans");
+  const refresh = tree!.root.findAllByProps({ children: "Refresh" })[0]!;
+  await act(async () => (refresh.props.onClick as () => void)());
+  expect(apps.field()?.props["data-saved"]).toEqual([["note", "carrots"]]);
+});

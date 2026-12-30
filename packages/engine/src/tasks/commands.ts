@@ -220,6 +220,18 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "task.model.set", taskId: task.id, payload: change }], effects: [] };
   },
 
+  "task.suggestions.dismiss"(state, command) {
+    const task = taskOf(state, command);
+    const answer = state.firstSuggestions();
+    if (!answer) return NOTHING;
+    if (!task || task.id !== answer.taskId || command.payload.messageId !== answer.messageId)
+      return { refused: "These suggestions belong to a different answer." };
+    return {
+      events: [{ kind: "task.suggestions.dismissed", taskId: task.id, payload: {} }],
+      effects: [],
+    };
+  },
+
   "task.pin"(state, command) {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };

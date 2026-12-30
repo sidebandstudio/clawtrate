@@ -114,6 +114,33 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`bot-instructions-tab-changed-dark-${size.name}.png`);
     });
 
+    test("#7951: saving by keyboard reaches the first choice and returns to Personality after saving over it", async ({
+      page,
+    }) => {
+      await open(page, `gateway=on&${ADMIN}&instructions=changed`);
+      await openPersonality(page);
+      await soul(page).fill("Brisk and exact.\n");
+      await save(page).focus();
+      await page.keyboard.press("Enter");
+      const overwrite = soulSheet(page).getByRole("button", { name: "Save mine over it" });
+      await expect(overwrite).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(soulSheet(page).getByRole("status")).toHaveText("Saved");
+      await expect(soul(page)).toBeFocused();
+    });
+
+    test("#7951: saving from the text leaves the keyboard there when a choice appears", async ({
+      page,
+    }) => {
+      await open(page, `gateway=on&${ADMIN}&instructions=changed`);
+      await openPersonality(page);
+      await soul(page).fill("Brisk and exact.\n");
+      await soul(page).press("Control+s");
+      await expect(page.getByTestId("instructions-changed-SOUL.md")).toBeVisible();
+      await settle(page);
+      await expect(soul(page)).toBeFocused();
+    });
+
     test("a save whose answer was lost says it couldn't check, with Check again", async ({
       page,
     }) => {

@@ -249,6 +249,35 @@ describe("a request handed to a task of the same bot", () => {
     expect(ada.prompts[3]).not.toContain("A later, separate answer.");
   });
 
+  it.each(["here", "task"] as const)(
+    "#7371: the chat's row says that its run only handed the work on (%s), the task's that it finished, and the chat's next run's end is its own",
+    async (handoff) => {
+      const ada = agent([[[delegate(handoff)]], [[say("42")]], [[say("Following up.")]]]);
+      const e = await engine(ada.adapter, agent([]).adapter);
+      const taskId = await e.task(e.adaId);
+      const rows = async (...ids: string[]) => {
+        e.peer.send({ t: "follow", stream: "shell" });
+        const { tasks } = await until(e.peer, (frame) => frame.t === "shell");
+        e.peer.send({ t: "unfollow", stream: "shell" });
+        return ids.map((id) => {
+          const { status, endedAs } = (tasks as Frame[]).find((each) => each.id === id)!;
+          return [status, endedAs];
+        });
+      };
+      await command(e.peer, "message.send", { taskId, text: "Start a task for this." });
+      const source = await e.settled(taskId, 1);
+      const child = String((source.items as Frame[])[0]!.startedTaskId);
+      await e.settled(child, 1);
+      expect(await rows(taskId, child)).toEqual([
+        ["done", "handed-on"],
+        ["done", undefined],
+      ]);
+      await command(e.peer, "message.send", { taskId, text: "And now?" });
+      await e.settled(taskId, 2);
+      expect(await rows(taskId)).toEqual([["done", undefined]]);
+    },
+  );
+
   it("#4745: a task that only said notes on the way hands back what it said", async () => {
     const ada = agent([
       [[delegate("here")]],

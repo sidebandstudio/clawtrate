@@ -73,7 +73,7 @@
     - paragraph: Claude Code is used up until 7:20 PM.
     - paragraph:
       - status
-    - paragraph: Your next message in this chat uses Claude Code · Work. The conversation so far goes along.
+    - paragraph: If you move, your next message in this chat uses Claude Code · Work. The conversation so far goes along.
     - button "Try again at 7:20 PM, if this Mac is awake"
     - button "Move to Claude Code · Work"
     - button "View in Providers"

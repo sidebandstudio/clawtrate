@@ -1,4 +1,9 @@
-import type { AppCollection, AppSession, AppSummary } from "@clawtrate/core";
+import {
+  PAGE_REFRESH,
+  type AppCollection,
+  type AppSession,
+  type AppSummary,
+} from "@clawtrate/core";
 import { useEffect, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
@@ -147,7 +152,7 @@ function Surface({
             })}
           onUnsaved={onUnsaved}
           {...(trial === undefined &&
-            !running.keepsValues && {
+            !running.session.keepsValues && {
               result: pageResult("app", JSON.stringify([engine, pairing || null, app.id])),
             })}
           {...(height !== undefined && { height })}
@@ -264,6 +269,8 @@ function Running({
     () => session.state,
   );
   const { status, connected, pending, unsaved, why } = state;
+  const [valuesVersion, setValuesVersion] = useState(0);
+  const [refresh, setRefresh] = useState<(() => void) | null>(null);
   useEffect(() => {
     onUnsaved?.(pending);
     return () => onUnsaved?.(0);
@@ -276,7 +283,7 @@ function Running({
   );
   const count = entryCount(total);
   const details =
-    state.review && (!waiting || unsaved > 1) ? reviewLines(collections, state.review.items) : [];
+    state.review && (!waiting || unsaved > 1) ? reviewLines(collections, state.review) : [];
   const line = waiting ? `${count} waiting` : `${count} not saved`;
   if (status === "closed")
     return (
@@ -288,7 +295,12 @@ function Running({
     <>
       <div className="interactive-content app-surface-page" style={height ? { height } : undefined}>
         <PageSurface
-          key={state.valuesVersion}
+          key={valuesVersion}
+          synced={valuesVersion > 0}
+          onRefresh={(offer) => {
+            setRefresh(() => offer);
+            if (!offer) setValuesVersion((n) => n + 1);
+          }}
           title={name}
           source={source}
           app={session}
@@ -371,6 +383,21 @@ function Running({
           >
             Try again
           </button>
+        </div>
+      ) : refresh ? (
+        <div className="app-surface-bar">
+          <p role="status">
+            {why && <span>{why}</span>}
+            <b>{PAGE_REFRESH.text}</b>
+            <span>{PAGE_REFRESH.more}</span>
+          </p>
+          <button type="button" className="button" onClick={refresh}>
+            {PAGE_REFRESH.button}
+          </button>
+        </div>
+      ) : why ? (
+        <div className="app-surface-bar">
+          <p role="status">{why}</p>
         </div>
       ) : !connected ? (
         <div className="app-surface-bar" data-quiet="">

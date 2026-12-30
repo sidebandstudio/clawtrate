@@ -26,6 +26,7 @@ import {
   tooOldToAskLine,
   updateFirst,
 } from "@clawtrate/engine/ask-words";
+import { ruledOut } from "@clawtrate/engine/wire";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
 
 type Rules = NonNullable<Bot["rules"]>;
@@ -403,6 +404,13 @@ export function allowedRow(action: AllowedAction): { title: string; detail: stri
     title: `${always.charAt(0).toUpperCase()}${always.slice(1)}`,
     detail: Object.hasOwn(TOOL_REACH, action.tool) ? TOOL_REACH[action.tool]! : "Every use of it.",
   };
+}
+
+export function allowedFileNote(rules: Bot["rules"], action: AllowedAction): string | null {
+  if (action.kind !== "file_change" || !ruledOut(rules, action)) return null;
+  return rules?.writeOnly !== undefined
+    ? "This answer doesn’t apply while Only these files is on."
+    : "This answer doesn’t apply while a file tool is turned off.";
 }
 
 /** Under each action of a bot allowed something on another computer: each counts only where it was. */
