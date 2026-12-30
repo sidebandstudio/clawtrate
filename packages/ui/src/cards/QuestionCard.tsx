@@ -685,7 +685,7 @@ function PendingQuestion({
             {item.multiSelect && <p className="request-hint">{QUESTION_WORDS.chooseAll}</p>}
             <ul
               className="options"
-              role={item.multiSelect ? "group" : "radiogroup"}
+              role={instant || item.multiSelect ? "group" : "radiogroup"}
               aria-label={title}
             >
               {item.options.map((option, index) => (
@@ -696,8 +696,9 @@ function PendingQuestion({
                     }}
                     type="button"
                     className="option"
-                    role={item.multiSelect ? "checkbox" : "radio"}
-                    aria-checked={draft.picked.includes(index)}
+                    role={instant ? undefined : item.multiSelect ? "checkbox" : "radio"}
+                    aria-checked={instant ? undefined : draft.picked.includes(index)}
+                    aria-pressed={instant && draft.picked.includes(index) ? true : undefined}
                     aria-disabled={busy || readOnly || undefined}
                     tabIndex={index === focused ? 0 : -1}
                     onClick={() => choose(item, index)}

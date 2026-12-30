@@ -2064,7 +2064,7 @@ test.describe("keyboard", () => {
     await record();
     await field(page).fill("Another draft that stays");
     const question = page.getByTestId("question-card");
-    await question.getByRole("radio").first().click();
+    await question.getByRole("group").getByRole("button").first().click();
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect(question).toHaveAttribute("data-state", "answered");
     expect(await types()).toEqual(["answerQuestion"]);

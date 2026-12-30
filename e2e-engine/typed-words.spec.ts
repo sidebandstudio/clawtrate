@@ -260,7 +260,7 @@ test("#7284: a send still on its way leaves Enter and Review unable to send the 
     // Moving focus by hand restores the usual Review shortcut.
     await box.focus();
     await page.keyboard.press("ControlOrMeta+j");
-    await expect(card(page).getByRole("radio").first()).toBeFocused();
+    await expect(card(page).getByRole("group").getByRole("button").first()).toBeFocused();
   } finally {
     other.close();
   }
@@ -471,7 +471,10 @@ test("#5890: a question that takes only its choices has no field for own words, 
   await seedBot(own.url, "Sorrel");
   await page.goto(own.url);
   await asks(page, "Sorrel", "Please pick a listed trail");
-  await expect(card(page).getByRole("radio")).toHaveText([/Lake loop/, /Ridge trail/]);
+  await expect(card(page).getByRole("group").getByRole("button")).toHaveText([
+    /Lake loop/,
+    /Ridge trail/,
+  ]);
   await expect(ownAnswer(page)).toHaveCount(0);
   const box = page.getByTestId("composer-input");
   await expect(box).toHaveAttribute("placeholder", "Pick an answer above");
@@ -481,7 +484,7 @@ test("#5890: a question that takes only its choices has no field for own words, 
   await expect(box).toHaveValue("");
   await expect(card(page)).toHaveAttribute("data-state", "pending");
   await card(page)
-    .getByRole("radio", { name: /Ridge trail/ })
+    .getByRole("button", { name: /Ridge trail/ })
     .click();
   await answeredAs(page, "Which listed trail is next?", "Ridge trail");
   await expect(page.getByText("Mapped the listed trail.").first()).toBeVisible();

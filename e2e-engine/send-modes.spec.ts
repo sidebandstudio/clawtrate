@@ -248,7 +248,7 @@ test("F-468: a question holds a message typed while it is pending, and answering
   await expect(row.getByRole("button")).toHaveText(["Edit", "Cancel"]);
   await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(0);
 
-  await card.getByRole("radio", { name: "North bed" }).click();
+  await card.getByRole("button", { name: "North bed" }).click();
   await expect(row).toHaveCount(0);
   await expect(said(page, WATERED)).toHaveCount(1);
   await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(1);
@@ -292,7 +292,7 @@ test("#6328: words in the box as a question comes wait behind it as a message, a
   await expect(card).toHaveAttribute("data-state", "pending");
   await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(0);
 
-  await card.getByRole("radio", { name: "North bed" }).click();
+  await card.getByRole("button", { name: "North bed" }).click();
   await expect(said(page, WATERED)).toHaveCount(1);
   await expect(row).toHaveCount(0);
   await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(1);
@@ -318,7 +318,7 @@ test("#6328: a file and words in the box as a question comes wait behind it as o
   await expect(row).toContainText("notes.txt");
   await expect(card).toHaveAttribute("data-state", "pending");
 
-  await card.getByRole("radio", { name: "North bed" }).click();
+  await card.getByRole("button", { name: "North bed" }).click();
   await expect(said(page, WATERED)).toHaveCount(1);
   await expect(row).toHaveCount(0);
   await expect(said(page, "Read these notes too.")).toHaveCount(1);
@@ -398,7 +398,7 @@ test("F-468: Send works at once after Stop and the question still takes an answe
   await page.getByTestId("send").click();
   await expect(said(page, "Send the plan")).toHaveCount(1);
   await expect(said(page, HELLO)).toBeVisible();
-  await card.getByRole("radio", { name: "North bed" }).click();
+  await card.getByRole("button", { name: "North bed" }).click();
   await expect(card).toHaveCount(0);
   await expect(said(page, "North bed")).toBeVisible();
 });
@@ -445,7 +445,7 @@ test("F-468: Wait explains that a queued message runs even if you stop before an
   await expect(queued).toHaveCount(0);
   await expect(said(page, "Send the plan")).toHaveCount(1);
   await expect(said(page, HELLO)).toBeVisible();
-  await expect(card.getByRole("radio", { name: "North bed" })).toBeEnabled();
+  await expect(card.getByRole("button", { name: "North bed" })).toBeEnabled();
   await expect(page.getByTestId("send")).toHaveAccessibleName("Send");
 });
 

@@ -65,13 +65,14 @@ export function AboutYouPage({
   /** Whether a change is out: the way back waits for it, so a Forget keeps its Undo. */
   onBusy: (busy: boolean) => void;
 }) {
-  const [draft, changeDraft] = usePageDraft(ABOUT_YOU_DRAFT, connection, NO_BOT);
+  const [draft, changeDraft, , nextDraft] = usePageDraft(ABOUT_YOU_DRAFT, connection, NO_BOT);
   const { items, busy, head, foot, group } = useMemoryItems({
     botId: null,
     connection,
     announce,
     visible: true,
     draft,
+    nextDraft,
     slotOf: () => changeDraft,
     changedLine: ABOUT_YOU_CHANGED,
     onList,

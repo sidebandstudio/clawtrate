@@ -85,7 +85,7 @@ test("F-112: a question card answered from the screen, and the turn goes on", as
   const question = page.getByTestId("question-card");
   await expect(question).toHaveAttribute("data-state", "pending");
   await expect(question.locator(".request-title")).toHaveText("Which bed should I water?");
-  await question.getByRole("radio", { name: "North bed" }).click();
+  await question.getByRole("button", { name: "North bed" }).click();
   // The card leaves, its focus going to the composer; the answer is the person's own message,
   // under the question.
   await expect(question).toHaveCount(0);

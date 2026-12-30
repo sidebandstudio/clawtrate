@@ -1215,7 +1215,7 @@ export type SentAttachment = {
   fileName: string;
   mimeType: string | null;
   sizeBytes: number | null;
-  /** Of a picture drawn from a smaller copy, on the engine: what its original is saved by. */
+  /** On the engine, the stored copy of a sent document or the original of a reduced picture. */
   fileId?: string;
 };
 
