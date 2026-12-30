@@ -166,12 +166,10 @@ test("F-753: not on the computer, Set up installs OpenCode, and it is Ready only
   }
 });
 
-/** Enabling free models on the computer and choosing one in New bot are separate decisions. */
 async function freeModelsFromNewBot(page: Page) {
   const row = page.getByTestId("first-run").locator('[data-agent="opencode"]');
   await expect(row).toContainText("Don't send anything private.");
   await expect(row).toContainText("Free models will be available to all bots on this Mac.");
-  await expect(row).toContainText("choose OpenCode when you return to Runs on.");
   const enable = row.getByRole("button", { name: "Enable free models", exact: true });
   await expect(enable).toBeVisible();
   await expect(enable).toBeEnabled();
@@ -304,9 +302,7 @@ test("#5467: with only its free models, New bot's OpenCode row leads to their ch
     // Back at New bot, with what was typed kept.
     await expect(dialog).toContainText("Otto");
     await expect(choice).toBeEnabled();
-    await expect(choice).not.toBeChecked();
     await expect(page.getByTestId("bot-list")).not.toContainText("Otto");
-    await choice.click();
     await expect(choice).toBeChecked();
     await dialog.getByTestId("create").click();
     await expect(dialog).toHaveCount(0);
@@ -483,6 +479,41 @@ test("#6452: signed in with only free models listed, a first bot starts on none 
     expect(engine.opened).toEqual([
       { agent: "opencode", model: FREE.id, permissionMode: "full-access" },
     ]);
+  } finally {
+    await engine.close();
+  }
+});
+
+test("#7782: on a free model of OpenCode's, the bot's answer to a question sent in a thread shows there and in the chat, and counts", async ({
+  page,
+}) => {
+  const engine = await startOpenCodeEngine("not-found");
+  try {
+    const dialog = await firstBotOnOpenCode(page, engine, [{ ...FREE, isDefault: true }]);
+    await dialog.getByTestId("model-select").click();
+    await page.getByRole("menu", { name: "Model" }).getByRole("menuitemradio").first().click();
+    await dialog.getByRole("button", { name: "Enable free models" }).click();
+    await dialog.getByTestId("create").click();
+    await expect(dialog).toHaveCount(0);
+    await sendTheOrder(page);
+    const transcript = page.getByTestId("transcript");
+    const root = transcript.getByTestId("message").filter({ hasText: REPLY }).first();
+    await root.locator(".msg > .bubble").hover();
+    await root
+      .getByTestId("message-actions")
+      .getByRole("button", { name: "Reply in a thread" })
+      .click();
+    const thread = page.getByRole("dialog", { name: "Thread" });
+    await thread.getByTestId("thread-input").fill("With the tax?");
+    await page.keyboard.press("Enter");
+    await expect(thread.getByTestId("thread-count")).toHaveText("2 replies");
+    await expect(thread.getByTestId("thread-message")).toContainText([
+      REPLY,
+      "With the tax?",
+      REPLY,
+    ]);
+    await expect(transcript.getByText(REPLY, { exact: true })).toHaveCount(2);
+    expect(engine.opened[0]).toMatchObject({ agent: "opencode", model: FREE.id });
   } finally {
     await engine.close();
   }

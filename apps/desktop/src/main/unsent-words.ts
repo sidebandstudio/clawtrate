@@ -2,9 +2,13 @@
 // deletes a page's storage when it can't open it at a start, and begins an empty one: the words in
 // it would be gone for good. The page says each change it makes there (`draft-copy.ts` in
 // packages/ui), and the next start gives them back to a storage that isn't the one they came from. Both have an id.
+// The themes a person made and the one in use are in it too (#6863).
 import {
-  isCopiedDraft,
+  isCopied,
   isStoredAppWrite,
+  isThemeEntry,
+  losesTheme,
+  type CopiedTheme,
   type DraftChange,
   type DraftCopy,
   type DraftCopyHost,
@@ -61,7 +65,7 @@ export function draftChangesOf(raw: unknown): DraftChange[] | null {
     const { name, value, only } = (each ?? {}) as Partial<Record<keyof DraftChange, unknown>>;
     return (
       typeof name === "string" &&
-      isCopiedDraft(name) &&
+      isCopied(name) &&
       (only === undefined || receiptOf(name, only)) &&
       (value === null || typeof value === "string")
     );
@@ -76,7 +80,7 @@ export function allDraftsOf(raw: unknown): All | null {
   const isEntry = (each: unknown): each is [string, string] =>
     Array.isArray(each) &&
     typeof each[0] === "string" &&
-    isCopiedDraft(each[0]) &&
+    isCopied(each[0]) &&
     typeof each[1] === "string";
   if (!drafts.every(isEntry)) return null;
   if (
@@ -94,10 +98,11 @@ function parsed(text: string): DraftCopy | null {
     const { sha256 } = JSON.parse(text.slice(0, end)) as { sha256?: unknown };
     const body = text.slice(end + 1);
     if (sha256 !== digestOf(body)) return null;
-    const raw = JSON.parse(body) as { drafts: unknown[] };
+    const raw = JSON.parse(body) as { drafts: unknown[]; themes?: unknown[] };
     const isKept = (each: unknown) =>
       !(Array.isArray(each) && typeof each[0] === "string" && each[0].startsWith(RETIRED));
-    const all = allDraftsOf({ ...raw, drafts: raw.drafts.filter(isKept) });
+    const drafts = [...raw.drafts.filter(isKept), ...(raw.themes ?? [])];
+    const all = allDraftsOf({ ...raw, drafts });
     return all && all.id !== null
       ? { id: all.id, drafts: all.drafts, ...(all.only && { only: all.only }) }
       : null;
@@ -115,11 +120,14 @@ export type UnsentWords = ReturnType<typeof unsentWords>;
  */
 export function unsentWords(dir: string, told: (state: DraftCopyState) => void) {
   const path = join(dir, NAME);
+  const next = `${path}.next`;
   /** What the page's storage has now, and its id: the file is written as this. */
   let id: string | null = null;
   const drafts = new Map<string, string>();
   const only = new Map<string, Receipt>();
   const snapshot = () => ({ id, drafts: [...drafts], ...(only.size && { only: [...only] }) });
+  /** The app entries it holds, for the page to know which are safe there. */
+  const copied = () => only.size > 0 && { copied: [...only.values()].map(({ token }) => token) };
   let dirty = false;
   let state: DraftCopyState = { id: null, full: false };
   /** The file there holds something that was sent, emptied or deleted since. */
@@ -130,14 +138,14 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
   let isHeld = false;
   let again: ReturnType<typeof setTimeout> | undefined;
 
-  const say = (next: DraftCopyState) => {
+  const say = (now: DraftCopyState) => {
     if (
-      next.id === state.id &&
-      next.full === state.full &&
-      JSON.stringify(next.copied) === JSON.stringify(state.copied)
+      now.id === state.id &&
+      now.full === state.full &&
+      JSON.stringify(now.copied) === JSON.stringify(state.copied)
     )
       return;
-    told((state = next));
+    told((state = now));
   };
   const read = () => {
     let text: string;
@@ -153,11 +161,7 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
     if (copy === null) return;
     ({ id } = copy);
     for (const [name, token] of copy.only ?? []) only.set(name, token);
-    state = {
-      ...state,
-      id,
-      ...(only.size && { copied: [...only.values()].map(({ token }) => token) }),
-    };
+    state = { ...state, id, ...copied() };
     for (const [name, value] of copy.drafts) drafts.set(name, value);
   };
   const putBy = () => {
@@ -169,18 +173,53 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
     }
     putsBy = false;
   };
+  /**
+   * The file as it is to be now. Themes are apart from the drafts: a version before them takes none
+   * of the drafts when one has a name it doesn't know.
+   */
+  const fileText = () => {
+    const themes = [...drafts].filter(([name]) => isThemeEntry(name));
+    const typed = [...drafts].filter(([name]) => !isThemeEntry(name));
+    const body = JSON.stringify({
+      ...snapshot(),
+      drafts: typed,
+      ...(themes.length && { themes }),
+    });
+    if (body.length > 2 * MAX_CHARS) throw new Error("More than a page keeps");
+    return `${JSON.stringify({ sha256: digestOf(body) })}\n${body}`;
+  };
+  /**
+   * Whether the file is exactly that, by its bytes as they are read now: one that was read or written
+   * before may have changed. What a write cut short left beside it goes, as with a write.
+   */
+  const isWritten = () => {
+    try {
+      if (putsBy || !readFileSync(path).equals(Buffer.from(fileText()))) return false;
+      rmSync(next, { force: true });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /**
+   * Whether a start that reads the file again would send an entry of an app that only it had, and
+   * that was saved, refused or discarded since.
+   */
+  const sendsAgain = () => {
+    const copy = parsed(readFileSync(path, "utf8"));
+    const there = new Map(copy?.drafts);
+    return copy?.only?.some(([name]) => drafts.get(name) !== there.get(name)) === true;
+  };
   const write = () => {
     clearTimeout(again);
     if (!dirty) return;
-    const next = `${path}.next`;
     try {
-      const body = JSON.stringify(snapshot());
-      if (body.length > 2 * MAX_CHARS) throw new Error("More than a page keeps");
+      const text = fileText();
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       rmSync(next, { force: true });
       const file = openSync(next, "wx", 0o600);
       try {
-        writeFileSync(file, `${JSON.stringify({ sha256: digestOf(body) })}\n${body}`);
+        writeFileSync(file, text);
         fsyncSync(file);
       } finally {
         closeSync(file);
@@ -192,19 +231,22 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
       }
       renameSync(next, path);
       dirty = isStale = false;
-      say({
-        id,
-        full: false,
-        ...(only.size && { copied: [...only.values()].map(({ token }) => token) }),
-      });
+      say({ id, full: false, ...copied() });
     } catch (error) {
       // The file from before is whole still, and stays while it only lacks what was typed since.
-      // One that holds what was sent or deleted goes, which a full disk allows.
-      for (const each of isStale ? [path, next] : [next])
+      // One that holds what was sent or deleted goes, which a full disk allows. One that is still to
+      // be put by isn't this page's, and stays.
+      try {
+        // Put by whole it still has what nobody has seen, and no start reads it.
+        if (isStale && putsBy && sendsAgain()) putBy();
+      } catch {
+        // Held by another program: tried again with the next write.
+      }
+      for (const each of isStale && !putsBy ? [path, next] : [next])
         try {
           rmSync(each, { force: true });
           if (each === path) {
-            isStale = putsBy = false;
+            isStale = false;
             say({ id: state.id, full: state.full });
           }
         } catch {
@@ -218,13 +260,17 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
   const set = ({ name, value, only: token }: DraftChange) => {
     if (token && value !== null) only.set(name, token);
     else only.delete(name);
-    if (value === null) {
-      if (drafts.delete(name)) isStale = true;
+    const was = drafts.get(name);
+    if (value === null) drafts.delete(name);
+    else drafts.set(name, value);
+    if (was === undefined) return;
+    // A deleted theme goes from a list that stays, and no other entry of a theme brings one back.
+    if (isThemeEntry(name)) {
+      if (losesTheme(name, was, value)) isStale = true;
       return;
     }
     // An app entry may now be refused. Restoring its earlier copy would send it again.
-    if (isStoredAppWrite(name) && drafts.has(name) && drafts.get(name) !== value) isStale = true;
-    drafts.set(name, value);
+    if (value === null || (isStoredAppWrite(name) && value !== was)) isStale = true;
   };
 
   read();
@@ -239,6 +285,13 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
   }
 
   return {
+    /** The theme in it, for a page's first picture, which can't wait; null when there is none. */
+    theme(): CopiedTheme | null {
+      if (isHeld && id === null) read();
+      if (id === null || ![...drafts.keys()].some(isThemeEntry)) return null;
+      const of = (key: string) => drafts.get(`clawtrate.${key}`) ?? null;
+      return { id, theme: of("theme"), paint: of("paint") };
+    },
     /** What a page that starts may take; null when nothing was ever kept, or it can't be read. */
     async copy(): Promise<DraftCopy | null> {
       for (let left = LOOKS; isHeld && id === null && left > 0; left -= 1) {
@@ -261,7 +314,11 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
       for (const [name, value] of all.drafts) set({ name, value });
       for (const [name, token] of all.only ?? []) if (drafts.has(name)) only.set(name, token);
       id = all.id ?? randomUUID();
-      dirty = true;
+      dirty = !isWritten();
+      if (!dirty) {
+        isStale = false;
+        state = { id, full: false, ...copied() };
+      }
       later.now();
       told(state);
     },

@@ -100,6 +100,7 @@ import {
   offerWords,
   oneLine,
   plainly,
+  questionPrompts,
   shownPath,
   startsIn,
 } from "../text.ts";
@@ -423,6 +424,16 @@ export const OUTSIDE_FOLDER = "Only files in this bot's own folder can be read h
 export const NOT_OWN_SKILL = "Only this bot's own skills can be used here.";
 /** The same for a tool that is neither one of `KEPT_TOOLS` nor the engine's own. */
 export const NOT_KEPT_TOOL = "This tool can't be used here.";
+/**
+ * Why Claude Code itself stops at a delete, also where it never asks: its target is the home
+ * folder, the disk or the like, or may come out as one. An external disk is left to the bot.
+ */
+const STOPS_AT_DELETE = /^Dangerous rm operation on (?!mounted drive path\b)/u;
+/** Told to a bot that works without asking when Claude Code stops at a delete. */
+const stoppedDelete = (reason: string): string =>
+  `This delete didn't run, and nobody was asked. ${reason}. Write out the exact path of what ` +
+  "should go. If that is the one named here, leave it. In your answer, tell the person what you " +
+  "didn't delete, and why.";
 /** Told to a bot that asks of a helper that would work as a program of its own, or elsewhere. */
 export const HELPER_ELSEWHERE =
   "A helper can only be started in this conversation here, on this computer.";
@@ -510,6 +521,7 @@ interface Call {
 type Told = Pick<ToolOptions, "title" | "displayName" | "description">;
 
 interface Question {
+  readonly entry: object;
   readonly question: string;
   readonly labels: readonly string[];
 }
@@ -1388,6 +1400,10 @@ export class Asks {
     if (turnId === null) return { behavior: "deny", message: NO_TURN, toolUseID };
     if (this.#notKept(toolName, options))
       return { behavior: "deny", message: NOT_KEPT_TOOL, toolUseID };
+    const ruleAsked = this.#ruleAsks(toolName, input);
+    const reason = options.decisionReason;
+    if (!this.#asking && !ruleAsked && reason !== undefined && STOPS_AT_DELETE.test(reason))
+      return { behavior: "deny", message: stoppedDelete(reason), toolUseID };
     const letBe = this.#letBe.get(toolUseID);
     if (letBe !== undefined) {
       if (isSame(letBe, { tool: toolName, input }))
@@ -1413,20 +1429,24 @@ export class Asks {
           return this.#wait(event, true, options.signal);
         }),
       );
-      if (answers.length === 0 || answers.some((answer) => answer === null || declined(answer))) {
+      // Cancelling withdraws the whole call. Decline belongs to just the question it answered.
+      if (!answers.every((answer) => answer !== null) || answers.every(declined)) {
         return { behavior: "deny", message: "User declined to answer.", toolUseID };
       }
       const given = questions.map((question, index) => {
         const answer = answers[index]!;
+        if (declined(answer)) return [question.question, "User skipped this question."];
         const label = "text" in answer ? answer.text : question.labels[Number(answer.optionId) - 1];
         return [question.question, label ?? ""];
       });
-      const updatedInput = { questions: input.questions, answers: Object.fromEntries(given) };
+      const updatedInput = {
+        questions: questions.map(({ entry }) => entry),
+        answers: Object.fromEntries(given),
+      };
       return { behavior: "allow", updatedInput, toolUseID };
     }
     if (this.#asksOfAll(toolName, input))
       return { behavior: "deny", message: NAME_A_SERVER, toolUseID };
-    const ruleAsked = this.#ruleAsks(toolName, input);
     const held = this.#asking || this.#working || ruleAsked;
     if ((!held && !this.#asksThere) || this.#readsHanded(toolName, input)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
@@ -1973,16 +1993,26 @@ function request(
 
 function readQuestions(input: Record<string, unknown>): Question[] {
   const questions = Array.isArray(input.questions) ? input.questions : [];
-  return questions.flatMap((entry: unknown) => {
-    const question = typeof entry === "object" && entry ? Reflect.get(entry, "question") : null;
+  const parts = questions.flatMap((entry: unknown) => {
+    if (!entry || typeof entry !== "object") return [];
+    const { question, header, options } = entry as Record<string, unknown>;
     if (typeof question !== "string") return [];
-    const options: unknown = Reflect.get(entry as object, "options");
     const labels = (Array.isArray(options) ? options : [])
       .map((option: unknown) =>
         typeof option === "object" && option ? Reflect.get(option, "label") : null,
       )
       .filter((label): label is string => typeof label === "string");
-    return [{ question, labels }];
+    return [{ entry, question, header, labels }];
+  });
+  const prompts = questionPrompts(parts);
+  // Claude Code keys answers by question text, so send back the same words the cards show.
+  return parts.map(({ entry, question, labels }, index) => {
+    const prompt = prompts[index]!;
+    return {
+      entry: prompt === question ? entry : { ...entry, question: prompt },
+      question: prompt,
+      labels,
+    };
   });
 }
 

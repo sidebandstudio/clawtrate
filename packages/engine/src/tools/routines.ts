@@ -64,13 +64,22 @@ function daysAndTime(schedule: Schedule) {
   };
 }
 
+/** A one-time reminder may name a time between whole minutes. */
+export function scheduledTime(at: number, schedule: Schedule): string {
+  if (schedule.kind !== "once" || at % 60_000 === 0) return clockTime(at, lineZone(schedule));
+  return new Date(at)
+    .toISOString()
+    .replace("T", " ")
+    .replace(/(?:\.000)?Z$/, " (UTC)");
+}
+
 /** When a routine runs, as list_routines gives it. */
 function runsOf(schedule: Schedule) {
   const plain = daysAndTime(schedule);
   if (plain !== undefined) return plain;
   switch (schedule.kind) {
     case "once":
-      return { once_at: clockTime(schedule.at, "UTC") };
+      return { once_at: scheduledTime(schedule.at, schedule) };
     case "every":
       return { every_minutes: schedule.ms / 60_000 };
     case "cron":
@@ -100,7 +109,7 @@ function runsOnDays(days: readonly string[], time: string, zone: string): string
 function runsWords(schedule: Schedule): string {
   const plain = daysAndTime(schedule);
   if (plain === undefined) {
-    if (schedule.kind === "once") return `once, at ${clockTime(schedule.at, "UTC")}`;
+    if (schedule.kind === "once") return `once, at ${scheduledTime(schedule.at, schedule)}`;
     if (schedule.kind === "every") return `every ${schedule.ms / 60_000} minutes`;
     return `on the cron schedule ${schedule.expression} (${schedule.timeZone})`;
   }
@@ -126,7 +135,7 @@ function foundWords(found: ShownCheckIn | undefined): string {
   if (found === undefined) return "it is no longer listed.";
   if (!found.enabled) return "it is paused.";
   if (found.nextRunAt === null) return "it is on, with no run left.";
-  return `it is on, and its next run is ${clockTime(found.nextRunAt, lineZone(found.schedule))}.`;
+  return `it is on, and its next run is ${scheduledTime(found.nextRunAt, found.schedule)}.`;
 }
 
 type Line = Extract<TaskLine, { kind: "routine-changed" }>;
@@ -180,9 +189,15 @@ const entryOf = (each: ListedCheckIn) => ({
   state: each.enabled ? "on" : "paused",
   runs: runsOf(each.schedule),
   next_run:
-    each.enabled && each.nextRunAt !== null
-      ? clockTime(each.nextRunAt, lineZone(each.schedule))
-      : null,
+    each.enabled && each.nextRunAt !== null ? scheduledTime(each.nextRunAt, each.schedule) : null,
+  // A missed one is noted once the computer is back, so later than it was due.
+  ...(each.lastRunAt !== null &&
+    each.lastStatus !== null && {
+      last_run: {
+        state: each.lastStatus,
+        noted: clockTime(each.lastRunAt, lineZone(each.schedule)),
+      },
+    }),
   made_by: MADE_BY[each.madeBy] ?? each.madeBy,
   ...(each.purpose === "brief" ? { brief: true } : {}),
   message: within(each.preview),
@@ -193,7 +208,8 @@ export const listRoutines = defineTool({
   description:
     "Lists your routines: the messages you are sent at set times, which the person sees on the " +
     "Routines page, whoever made them, oldest first. Returns JSON: routines, each one's id, name, " +
-    "whether it is on or paused, when it runs, its next run and the start of its message, as many " +
+    "whether it is on or paused, when it runs, its next run, how its last one went (sent, " +
+    "skipped or failed) and when that was noted, and the start of its message, as many " +
     "whole ones as fit; left_out, how many more did not; and next, where this part stopped while " +
     "any are left out, else null: call again with it as after for the rest. A routine added or put " +
     "back between two parts comes in the next one, so by the last part you were given every one " +

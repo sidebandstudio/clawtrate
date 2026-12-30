@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createRequire } from "node:module";
+import type { AppSummary, BridgeCommand, ClawtrateBridge } from "@clawtrate/core";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -211,7 +212,7 @@ describe("a page still starting past its time, where it can't be seen", () => {
 
 describe("what was set on a page whose frame was removed", () => {
   /** A frame with the page of `result`, and what the app has said to it. */
-  async function open(result: string) {
+  async function open(result: string, onEdited = (_edited: boolean) => {}) {
     loads.failing = 0;
     const { PageSurface } = await import("../src/work/InteractivePage.tsx");
     const told: { source?: string; kept?: unknown }[] = [];
@@ -222,6 +223,7 @@ describe("what was set on a page whose frame was removed", () => {
           source: "<p>Hi</p>",
           title: "Budget",
           result,
+          onEdited,
           onClose: () => {},
           onHeight: () => {},
         }),
@@ -241,6 +243,73 @@ describe("what was set on a page whose frame was removed", () => {
     await act(async () => tree!.unmount());
     tree = null;
   };
+
+  it("#8163: Refresh leaves with a failed frame and Try again starts a clean page", async () => {
+    loads.failing = 0;
+    const { AppSurface } = await import("../src/apps/AppSurface.tsx");
+    const { BridgeProvider } = await import("../src/bridge.tsx");
+    const app = { id: "budget", name: "Budget", version: 1, changed: 0 } as AppSummary;
+    const state = {
+      connection: { status: "connected", gatewayId: "home", target: 1 },
+      apps: [app],
+    };
+    let follow: () => void;
+    const bridge = {
+      getState: () => state,
+      subscribe(listener: (next: typeof state) => void) {
+        follow = () => listener(state);
+        return () => {};
+      },
+      async invoke(command: BridgeCommand) {
+        if (command.type === "readAppSource") return { source: "<p>Budget</p>", collections: [] };
+        return { values: [["count", String(app.changed)]] };
+      },
+    } as unknown as ClawtrateBridge;
+    const frame = { postMessage() {} };
+    const say = (data: object) =>
+      act(async () => {
+        for (const listener of [...hearing])
+          listener({ source: frame, data: { clawtratePage: true, ...data } });
+      });
+    await act(async () => {
+      tree = create(
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(AppSurface, { app }),
+        }),
+        { createNodeMock: () => ({ contentWindow: frame }) },
+      );
+    });
+    await act(() => vi.dynamicImportSettled());
+    await say({ listening: true });
+    await say({ edited: true });
+    await act(async () => {
+      app.changed++;
+      follow();
+    });
+    const buttons = () => all((node) => node.type === "button");
+    expect(buttons().map(text)).toEqual(["Refresh"]);
+    await say({ error: "Stopped" });
+    expect(buttons().map(text)).toEqual(["Try again"]);
+    expect(all((node) => node.type === "iframe")).toHaveLength(0);
+    await act(async () => (buttons()[0]!.props.onClick as () => void)());
+    expect(all((node) => node.type === "iframe")).toHaveLength(1);
+    expect(buttons()).toHaveLength(0);
+  });
+
+  it("#7316: the design follows only this frame's edit flag and lets go on restart", async () => {
+    const changes: boolean[] = [];
+    const frame = await open("design", (edited) => changes.push(edited));
+    await frame.say({ edited: true });
+    expect(changes.at(-1)).toBe(true);
+    await frame.say({ listening: true });
+    expect(changes.at(-1)).toBe(false);
+    await frame.say({ edited: true });
+    await leave();
+    expect(changes.at(-1)).toBe(false);
+    await frame.say({ edited: true });
+    expect(changes.at(-1)).toBe(false);
+  });
 
   it("#7011: a frame holds an idle update until cleared or closed, at most three days from the first edit", async () => {
     const { followUnsent, useUnsentHere } = await import("../src/unsent-here.ts");
@@ -345,10 +414,14 @@ describe("what was set on a page whose frame was removed", () => {
   });
 });
 
-it("#7011: only a person's edits reach the host, as a flag, until the fields are cleared or removed", () => {
+it("#7011: only a person's edits reach the host, until the fields are cleared or removed", () => {
   const script = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
   const told: object[] = [];
-  const context = { tell: (message: object) => told.push(message) };
+  const typed: unknown[] = [];
+  const context = {
+    tell: (message: object) =>
+      "typed" in message ? typed.push(message.typed) : told.push(message),
+  };
   // The display's field tracking in isolation, with the browser's controls standing in.
   const from = script.indexOf("  const originalFields =");
   const to = script.indexOf("  function draw(", from);
@@ -361,8 +434,12 @@ it("#7011: only a person's edits reach the host, as a flag, until the fields are
     editField(event: object): void;
     checkFields(): void;
   };
-  const note = { localName: "textarea", isConnected: true, value: "" };
-  const toggle = { localName: "input", type: "checkbox", isConnected: true, checked: false };
+  const label = (name: string) => ({ getAttribute: () => name });
+  const note = { ...label("Note"), localName: "textarea", isConnected: true, value: "" };
+  const toggle = {
+    ...{ ...label("Rain"), localName: "input", type: "checkbox" },
+    ...{ isConnected: true, checked: false },
+  };
   const input = (target: object, inputType: string, isTrusted = true) =>
     editField({ type: "input", isTrusted, target, inputType });
   observeField(note);
@@ -371,19 +448,25 @@ it("#7011: only a person's edits reach the host, as a flag, until the fields are
   observeField(note);
   input(note, "insertText", false);
   checkFields();
-  expect(told).toEqual([]);
+  expect([told, typed]).toEqual([[], []]);
   note.value = "private paste";
   input(note, "insertFromPaste");
   note.value = "dictated words";
   input(note, "insertText");
   toggle.checked = true;
   input(toggle, "");
+  expect(typed.at(-1)).toEqual([
+    ["Note", "dictated words", false],
+    ["Rain", "On", true],
+  ]);
   note.value = "";
   checkFields();
+  expect(typed.at(-1)).toEqual([["Rain", "On", true]]);
   expect(told).toEqual([{ edited: true }, { edited: true }, { edited: true }]);
   toggle.checked = false;
   input(toggle, "");
   expect(told.at(-1)).toEqual({ edited: false });
+  expect(typed.at(-1)).toEqual([]);
   note.value = "more";
   input(note, "insertText");
   note.isConnected = false;
@@ -391,6 +474,7 @@ it("#7011: only a person's edits reach the host, as a flag, until the fields are
   expect(told.slice(-2)).toEqual([{ edited: true }, { edited: false }]);
   // A partly typed number such as "-" or "1e" has no value until the number is complete.
   const amount = {
+    ...label("Amount"),
     localName: "input",
     type: "number",
     isConnected: true,
@@ -424,6 +508,7 @@ const textField = (id: string, value = "") => ({
   localName: "input",
   type: "text",
   matches: () => false,
+  getAttribute: (): string | null => null,
 });
 
 function pageFields(...fields: object[]) {
@@ -447,7 +532,11 @@ function pageFields(...fields: object[]) {
       part(runtime, "let told =", "const rectOf ="),
       "const worker = { postMessage: data => told(data) }; let writes = 0;",
       "function send(msg) {",
-      part(display, "      if (msg.kept)", "      if (msg.focus)"),
+      part(
+        display,
+        "      if (asApp && Number.isSafeInteger(msg.appWrite",
+        "      if (!resting && msg.focus)",
+      ),
       "}",
       "function reply(data) {",
       part(display, "    if (Array.isArray(data.pins))", "    // Marking and pins"),
@@ -486,6 +575,9 @@ function pageFields(...fields: object[]) {
     ].join("\n"),
     {
       asApp: true,
+      synced: false,
+      edit() {},
+      sendGiven() {},
       nodes: new Map(fields.map((field, i) => [i + 1, field])),
       edits,
       TextEncoder,
@@ -505,10 +597,31 @@ function pageFields(...fields: object[]) {
     input(target: object): void;
     save(data: object): void;
     reply(data: object): void;
-    checkFields(): void;
+    checkFields(saved?: object, reset?: object): void;
   };
   return { input, save, reply, checkFields, redraw, flags, writes, click };
 }
+
+it.each(["save", "reset", "restore"])(
+  "#7316: clearing a prefilled note stays an edit through a redraw until %s",
+  (finish) => {
+    const note = textField("note", "Tea");
+    const { input, save, reply, redraw, flags, checkFields } = pageFields(note);
+    note.value = "";
+    input(note);
+    if (finish === "save") save({ type: "input", id: 1, edit: 1 });
+    const next = { ...textField("note"), form: {} };
+    redraw(next);
+    expect(flags).toEqual([true]);
+    if (finish === "save") reply({ appReply: { n: 1, ids: ["row"] } });
+    else if (finish === "reset") checkFields(undefined, next.form);
+    else {
+      next.value = "Tea";
+      input(next);
+    }
+    expect(flags.at(-1)).toBe(false);
+  },
+);
 
 const redrawBeforeReply = [
   "redrawn text",
@@ -537,6 +650,7 @@ it.each(saveCases)(
       localName: choice ? "select" : "input",
       type: button ? "text" : choice ? "select-one" : "checkbox",
       checked: false,
+      ...(choice && { selectedOptions: [] }),
     };
     const other = textField("other");
     const { input, save, reply, checkFields, redraw, flags, writes } = pageFields(field, other);
@@ -631,6 +745,12 @@ it.each(["equal before", "equal after", "equal both times"])(
     expect(flags.at(-1)).toBe(when !== "equal before");
     right.value = "";
     input(right);
+    // A distinguishable second row started at "Other". Clearing it is a new edit.
+    if (when === "equal before") {
+      expect(flags.at(-1)).toBe(true);
+      right.value = "Other";
+      input(right);
+    }
     expect(flags.at(-1)).toBe(false);
   },
 );

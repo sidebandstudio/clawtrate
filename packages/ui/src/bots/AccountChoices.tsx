@@ -264,7 +264,11 @@ export function AccountChoices({
                 engine?.showUsedUp && chosen === account.id ? usedUpLine(account, now) : null;
               const title = plans ? programName(account, accounts.accounts) : account.title;
               // Each plan's grey line is the plan itself, as on the Subscriptions page.
-              const sub = plans ? providerPlan(account) : account.detail;
+              const sub = account.namesNoPaidPlan
+                ? "Needs a paid plan"
+                : plans
+                  ? providerPlan(account)
+                  : account.detail;
               const name = (
                 title !== undefined
                   ? [title, sayAlong(sub ?? undefined), limit, state]

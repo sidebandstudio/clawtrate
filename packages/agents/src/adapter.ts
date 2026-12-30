@@ -411,7 +411,8 @@ export type AgentLook =
    */
   | { readonly found: true; readonly couldNotLook: true }
   /**
-   * `plan` is the plan's short name, only when the program reports a known one. `models` is the
+   * `plan` is the plan's short name, only when the program reports a known one; `noPlanNamed` when it
+   * named no paid one for the account it is signed in with. `models` is the
    * program's own list, as it gave it, only when it gave one. `signedOutBecause`, only when signed
    * out: `unreachable` when this session cannot reach where the program keeps its sign-in.
    * `signedIn` is left out when nothing the program gave says whether it is signed in.
@@ -430,6 +431,7 @@ export type AgentLook =
       readonly signedOutBecause?: "unreachable";
       readonly onlyFree?: true;
       readonly plan?: string;
+      readonly noPlanNamed?: true;
       readonly models?: readonly AgentModel[];
       /** Only when `readLimits` said to ask and the program answered. */
       readonly limits?: AgentLimits;
@@ -751,6 +753,8 @@ export interface RequestAction {
   /** The files a change makes; for more access, every place it would let the program write. */
   readonly paths?: readonly string[];
   readonly tool?: string;
+  /** The server when the agent supplies it separately from the tool. */
+  readonly server?: string;
   /**
    * Why the program says it asks, in its own words: Codex gives one with a command or a change,
    * Claude Code a command's description. Or the engine's words in their place (`botReason`).
@@ -1029,6 +1033,27 @@ export interface LoadingEvent {
   readonly loading: boolean;
 }
 
+/**
+ * The model didn't answer, and the program asks it again by itself: which attempt this is, and of
+ * how many. `reason` is one of these words and never the program's own; none when it is another.
+ */
+export interface TryingAgain {
+  readonly attempt: number;
+  readonly of: number;
+  readonly reason?: "rate_limit" | "busy" | "connection";
+}
+
+/**
+ * The turn's own model is asked again (`trying`), or answers again (null). Null comes before the
+ * first of what it answered, and only for that: what a helper says or a call gives back meanwhile
+ * ends nothing. The turn's end ends it with no null.
+ */
+export interface TryingAgainEvent {
+  readonly type: "trying_again";
+  readonly turnId: string;
+  readonly trying: TryingAgain | null;
+}
+
 /** What a bot can do without of its folder, in the order it is said. */
 export const FOLDER_PARTS = ["helpers", "commands", "tools", "plugins"] as const;
 export type FolderPart = (typeof FOLDER_PARTS)[number];
@@ -1088,6 +1113,7 @@ export type AgentEvent =
   | TurnEndedEvent
   | UsageEvent
   | LoadingEvent
+  | TryingAgainEvent
   | LimitsEvent
   | CommandsEvent
   | ToolsEvent

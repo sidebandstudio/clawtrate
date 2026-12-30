@@ -4,6 +4,7 @@
 import {
   emptyActivity,
   initialState,
+  unreadEvidence,
   type Bot,
   type BotTeam,
   type ClawtrateBridge,
@@ -359,6 +360,7 @@ function chat(
   runs: unknown[] = [],
   of: Partial<Bot> = {},
   outbox: OutgoingMessage[] = [],
+  seesComputers = true,
 ): string {
   const bot = { ...ADA, ...of };
   const task = { key: KEY, botId: "ada", title: "Plan", status: "idle", updatedAt: T0 } as Task;
@@ -382,10 +384,33 @@ function chat(
     status: "connected" as const,
     engine: true as const,
     canOperate: true,
+    sendsAsRun: true,
+    retryTargets: seesComputers,
   };
   const state: ClawtrateState = {
     ...initialState,
     connection,
+    ...(seesComputers && { workMachines: [] }),
+    accounts: {
+      ...initialState.accounts,
+      bindings: [
+        {
+          botId: bot.id,
+          primary: "codex/default@codex:codex",
+          provider: "codex",
+          model: "default",
+          account: "codex:codex",
+          mode: "account",
+          fallbacks: null,
+          suffixLost: false,
+          accountMissing: false,
+          effort: null,
+          order: null,
+          evidence: unreadEvidence,
+          fallbacksUnwritten: false,
+        },
+      ],
+    },
     bots: [bot],
     tasksByBot: { ada: [task] },
     transcripts: { [KEY]: transcript },
@@ -585,6 +610,26 @@ describe("#3617: a chat says who wrote someone else's message, and who stopped a
     const nobodys = chat([says("u1", { unknown: true })], [failed]);
     expect(nobodys).toContain('data-testid="turn-error"');
     expect(nobodys).not.toContain(">Try again<");
+  });
+
+  it("#7824: someone who can't see the computers has Try again on their own failed message", () => {
+    const failed = {
+      id: "run-1",
+      state: "failed",
+      anchorItemId: "u1",
+      steps: [],
+      text: "",
+      textComplete: true,
+      startedAt: T0,
+      endedAt: T0 + 1,
+      outcomeKnown: true,
+      error: { message: "It broke.", kind: "other", subscription: "codex" },
+    };
+    const mine = chat([says("u1", YOU)], [failed], {}, [], false);
+    expect(mine).toContain(">Try again<");
+    const theirs = chat([says("u1", SAM)], [failed], {}, [], false);
+    expect(theirs).toContain('data-testid="turn-error"');
+    expect(theirs).not.toContain(">Try again<");
   });
 
   it("#3617: a message from a device nobody marked is someone else's, over it and for a screen reader", () => {

@@ -15,7 +15,6 @@ import {
   type AppChangesRead,
   type AppDetail,
   type AppExport,
-  type AppPageValues,
   type AppRecord,
   type AppRecordsPage,
   type AppSource,
@@ -43,6 +42,7 @@ import { filled } from "./shape.ts";
 export interface AppReadFor {
   viewer: Pick<Viewer, "owner" | "person">;
   kinds?: ReadonlySet<string>;
+  appsStay?: boolean;
 }
 
 type Read = { value: unknown } | { refused: string };
@@ -80,12 +80,6 @@ function recordShown(
     updatedBy: actorShown(state, updatedBy, who),
   };
 }
-
-const pageValues = (db: DatabaseSync, { id, fileId }: KeptApp): { values?: AppPageValues } => {
-  if (fileId === null) return {};
-  const row = stmt(db, "SELECT values_json FROM apps WHERE id = ?").get(id);
-  return { values: JSON.parse(String(row?.values_json)) as AppPageValues };
-};
 
 const count = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
@@ -155,7 +149,12 @@ const READS: Record<string, AppReader> = {
       .all(app.id)
       .filter((row) => who.kinds?.has(String(row.agent)) ?? true)
       .map((row) => ({ botId: String(row.bot_id), level: row.level }) as AppAccess);
-    const value: AppDetail = { ...rest, versions, access, ...pageValues(db, app) };
+    const value: AppDetail = {
+      ...rest,
+      versions,
+      access,
+      ...(app.fileId !== null && { values: state.pageValues(app.id) }),
+    };
     return { value };
   },
 
@@ -257,7 +256,16 @@ const READS: Record<string, AppReader> = {
     if ("refused" in page || payload.after !== undefined) return page;
     const { name, icon, tint, version, collections } = app;
     const { source, kind } = state.appVersion(app.id, version)!;
-    const about = { name, icon, tint, version, collections, source, kind, ...pageValues(db, app) };
+    const about = {
+      name,
+      icon,
+      tint,
+      version,
+      collections,
+      source,
+      kind,
+      ...(app.fileId !== null && { values: state.pageValues(app.id) }),
+    };
     return { value: { app: about, ...page.value } satisfies AppExport };
   },
 
@@ -275,7 +283,8 @@ export function readApp(
   payload: Payload,
   who: AppReadFor,
 ): Read {
-  const reads = (botId: string) => who.kinds?.has(state.bot(botId)?.agent ?? "") ?? true;
+  const reads = (botId: string) =>
+    botId ? !who.kinds || who.kinds.has(state.bot(botId)?.agent ?? "") : who.appsStay !== false;
   if (kind === "apps.removed") {
     const apps = stmt(db, `${REMOVED} ORDER BY apps.removed_at DESC`)
       .all()
@@ -285,9 +294,9 @@ export function readApp(
         purgedAt: Number(row.removed_at) + APP_KEEP_DAYS * 86_400_000,
         recordCount: Number(row.record_count),
         ...(row.file_id &&
-        row.task_id &&
-        state.task(String(row.task_id)) &&
-        !writesIn(state, who.viewer, String(row.task_id))
+        row.page_task_id &&
+        state.task(String(row.page_task_id)) &&
+        !writesIn(state, who.viewer, String(row.page_task_id))
           ? { readOnly: true }
           : {}),
       }))

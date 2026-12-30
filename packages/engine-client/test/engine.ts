@@ -237,8 +237,10 @@ export async function peer(
     rewrite?: (frame: Record<string, unknown>) => void;
     drop?: (frame: Record<string, unknown>) => boolean;
     reconnect?: boolean;
+    cacheClosedTasks?: number;
     fileLimits?: SendLimits;
     showsFiles?: boolean;
+    showsNeedsPlan?: boolean;
     /** Whether its app shows the engine's cards for T3 Code whole; it does by default. */
     showsT3Code?: boolean;
     /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
@@ -270,8 +272,10 @@ export async function peer(
       : { credential: options.credential ?? SECRET }),
     clock,
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
+    ...(options.cacheClosedTasks && { cacheClosedTasks: options.cacheClosedTasks }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
     ...(options.showsFiles === undefined ? {} : { showsFiles: options.showsFiles }),
+    showsNeedsPlan: options.showsNeedsPlan ?? false,
     showsT3Code: options.showsT3Code ?? true,
     readsProgress: options.readsProgress ?? true,
     ...(options.showsServiceWaits && { showsServiceWaits: true }),

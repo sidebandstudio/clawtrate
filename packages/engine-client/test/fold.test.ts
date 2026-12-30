@@ -1488,6 +1488,38 @@ describe("approvals", () => {
     expect(optionFor(request, "deny")).toBe("decline");
   });
 
+  it("#7288: Only these files leaves a change of a listed file with just one use, for the bot that has the rule", () => {
+    const request = ask(o("allow_once", "always_allow", "decline"), {
+      action: { kind: "file_change", paths: ["/work/notes.md"], exact: true },
+    });
+    const record = { ...empty, requests: [request] };
+    const rules = { deny: [], writeOnly: ["notes.md"] };
+    const ada = { id: "ada", name: "Ada" };
+    const bo = { id: "bo", name: "Bo", rules };
+    const offered = (bots: (typeof ada)[]) =>
+      transcriptOf("t1", record, 1, undefined, bots).approvals[0]!.allowedDecisions;
+    const limited = { ...ada, rules };
+    expect(offered([bo, limited])).toEqual(["allow-once", "deny"]);
+    expect(offered([bo, ada])).toEqual(["allow-once", "allow-always", "deny"]);
+    expect(optionFor(request, "allow-always", rules)).toBeUndefined();
+    expect(optionFor(request, "allow-once", rules)).toBe("allow_once");
+    expect(optionFor(request, "deny", rules)).toBe("decline");
+  });
+
+  it("#7289: the last command that fits offers Always allow and one character more leaves Allow once and Deny", () => {
+    const command = (size: number) =>
+      ask(o("accept", "acceptForSession", "decline"), {
+        action: { kind: "command", command: "x".repeat(size), exact: true },
+      });
+    expect(approvalCard(command(4096), null).allowedDecisions).toEqual([
+      "allow-once",
+      "allow-always",
+      "deny",
+    ]);
+    expect(approvalCard(command(4097), null).allowedDecisions).toEqual(["allow-once", "deny"]);
+    expect(optionFor(command(4097), "allow-always")).toBeUndefined();
+  });
+
   it("#3705: offers Always allow, the engine's own, only for an exact action, sent as the option that allows once", () => {
     const action = { kind: "command" as const, command: "git status", exact: true as const };
     const exact = ask(o("accept", "acceptForSession", "decline", "cancel"), { action });
@@ -3978,5 +4010,123 @@ describe("a bot's questions and the person's answers", () => {
       expect(item).not.toHaveProperty("sender");
       expect(item).not.toHaveProperty("brief");
     }
+  });
+});
+
+describe("#7782: a bot's answer to a question asked in a thread", () => {
+  const person = (messageId: string, ordinal: number, more: Record<string, unknown>) =>
+    event("message.sent", { messageId, role: "person", text: messageId, ordinal, ...more });
+  const inThread = { replyTo: { messageId: "b1", text: "b1", from: "bot" } };
+  const bot = (messageId: string, turnId: string, ordinal: number) =>
+    event("bot.message", { messageId, turnId, text: messageId, status: "whole", ordinal });
+  const began = (turnId: string) => event("turn.began", { turnId, canSteer: true });
+  const ended = (turnId: string) => event("turn.ended", { turnId, status: "finished" });
+  const first = [
+    person("m1", 1, { startsTurn: "u1" }),
+    began("u1"),
+    bot("b1", "u1", 2),
+    ended("u1"),
+  ];
+  /** Each of the bot's messages, with the message whose thread it is in. */
+  const threads = (events: StoredEvent[], from = empty) => {
+    const record = applyEvents(from, events);
+    const said = transcriptOf("t1", record, 5).items.flatMap(({ blocks: [block], role }) =>
+      role === "assistant" && block?.kind === "text"
+        ? [[block.text, block.replyToId ?? null] as const]
+        : [],
+    );
+    return { record, said: Object.fromEntries(said) };
+  };
+
+  it("#7782: is in that thread, its progress and the answers in the chat are not", () => {
+    const { said } = threads([
+      ...first,
+      person("m2", 3, { startsTurn: "u2", ...inThread }),
+      began("u2"),
+      bot("p2", "u2", 4),
+      event("message.progress", { messageIds: ["p2"], progress: true }),
+      bot("b2", "u2", 5),
+      ended("u2"),
+      person("m3", 6, { startsTurn: "u3" }),
+      began("u3"),
+      bot("b3", "u3", 7),
+      ended("u3"),
+    ]);
+    expect(said).toEqual({ b1: null, p2: null, b2: "b1", b3: null });
+  });
+
+  it("#7782: goes by the last message the run was given, not one that still waits", () => {
+    const steered = (messageId: string, ordinal: number, more = {}) =>
+      person(messageId, ordinal, { status: "steered", turnId: "u2", ...more });
+    const handed = (messageId: string) => event("message.handed", { messageId });
+    const { record, said } = threads([
+      ...first,
+      person("m2", 3, { startsTurn: "u2" }),
+      began("u2"),
+      bot("b2", "u2", 4),
+      steered("s1", 5, inThread),
+      handed("s1"),
+      bot("b3", "u2", 6),
+      steered("s2", 7),
+      handed("s2"),
+      bot("b4", "u2", 8),
+      steered("s3", 9, inThread),
+      bot("b5", "u2", 10),
+      ended("u2"),
+    ]);
+    expect(said).toEqual({ b1: null, b2: null, b3: "b1", b4: null, b5: null });
+    expect(record.messages.find(({ id }) => id === "s3")?.handed).toBe(false);
+  });
+
+  it("#7782: joins the thread as its run ends, since until then its words can still be progress", () => {
+    const asked = [
+      ...first,
+      person("m2", 3, { startsTurn: "u2", ...inThread }),
+      began("u2"),
+      bot("b2", "u2", 4),
+    ];
+    const { record, said } = threads(asked);
+    expect(said).toEqual({ b1: null, b2: null });
+    expect(threads([ended("u2")], record).said).toEqual({ b1: null, b2: "b1" });
+  });
+
+  it("#7782: stays in the thread past an answered question, in its run and after it", () => {
+    const question = event("request.changed", {
+      ...{ turnId: "u2", requestId: "q1", kind: "question", prompt: "Which bed?" },
+      ...{ options: [{ id: "north", label: "North" }], status: "pending" },
+    });
+    const answers = { turnId: "u2", requestId: "q1" };
+    const asking = [...first, person("m2", 3, { startsTurn: "u2", ...inThread }), began("u2")];
+    const inRun = threads([
+      ...asking,
+      question,
+      person("a1", 4, { turnId: "u2", answers }),
+      bot("b2", "u2", 5),
+      ended("u2"),
+    ]);
+    expect(inRun.said).toEqual({ b1: null, b2: "b1" });
+    const later = threads([
+      ...asking,
+      question,
+      ended("u2"),
+      person("a1", 4, { startsTurn: "u3", answers }),
+      began("u3"),
+      bot("b3", "u3", 5),
+      ended("u3"),
+    ]);
+    expect(later.said).toEqual({ b1: null, b3: "b1" });
+  });
+
+  it("#7782: joins the thread once an earlier page brings the question", () => {
+    const { record } = threads([
+      ...first,
+      person("m2", 3, { startsTurn: "u2", ...inThread }),
+      began("u2"),
+      bot("b2", "u2", 4),
+      ended("u2"),
+    ]);
+    const late = { ...record, messages: record.messages.filter(({ id }) => id !== "m2") };
+    expect(threads([], late).said).toEqual({ b1: null, b2: null });
+    expect(threads([], record).said).toEqual({ b1: null, b2: "b1" });
   });
 });

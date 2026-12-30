@@ -73,7 +73,11 @@ function home() {
 
 const options = (
   n: number,
-  more: { readonly title?: string; readonly displayName?: string } = {},
+  more: {
+    readonly title?: string;
+    readonly displayName?: string;
+    readonly decisionReason?: string;
+  } = {},
 ): ToolOptions => ({
   signal: new AbortController().signal,
   toolUseID: `tool-${n}`,
@@ -89,7 +93,7 @@ async function decided(
   n: number,
   toolName: string,
   input: Record<string, unknown>,
-  more: { readonly title?: string; readonly displayName?: string } = {},
+  more: Parameters<typeof options>[1] = {},
 ): Promise<"allowed" | RequestEvent> {
   const result = asks.decide("turn-1", toolName, input, options(n, more));
   const shown = () =>
@@ -109,6 +113,39 @@ async function decided(
   expect(await result).toMatchObject({ behavior: "allow", updatedInput: input });
   return "allowed";
 }
+
+it("#7415: declining one question keeps the other answer in Claude Code's reply", async () => {
+  const questions = [
+    { question: "Which day?", options: [{ label: "Monday" }, { label: "Tuesday" }] },
+    { question: "Where?", options: [{ label: "Home" }, { label: "Office" }] },
+  ];
+  const skip = { optionId: "decline" };
+  for (const which of ["first", "last", "both", "cancel"]) {
+    const asks = new Asks(() => {}, true);
+    const controller = new AbortController();
+    const result = asks.decide(
+      "turn-1",
+      "AskUserQuestion",
+      { questions },
+      { ...options(1), signal: controller.signal },
+    );
+    asks.answer("tool-1/1", which === "first" || which === "both" ? skip : { optionId: "2" });
+    if (which === "cancel") controller.abort();
+    else asks.answer("tool-1/2", which === "first" ? { text: "Park" } : skip);
+    if (which === "both" || which === "cancel") {
+      expect(await result).toMatchObject({ behavior: "deny" });
+    } else {
+      const answers =
+        which === "first"
+          ? { "Which day?": "User skipped this question.", "Where?": "Park" }
+          : { "Which day?": "Tuesday", "Where?": "User skipped this question." };
+      expect(await result).toMatchObject({
+        behavior: "allow",
+        updatedInput: { questions, answers },
+      });
+    }
+  }
+});
 
 describe("a file sent with a message", () => {
   for (const asking of [true, false]) {
@@ -2247,3 +2284,82 @@ it.each([
     expect([behavior, there()]).toEqual(["deny", KEPT]);
   },
 );
+
+it("#7444: both of Claude Code's questions reach it even when their words repeat", async () => {
+  for (const sameHeading of [false, true]) {
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), true);
+    const questions = ["Outbound", sameHeading ? "Outbound" : "Return"].map((header) => ({
+      header,
+      question: "Which time?",
+      options: [{ label: "Morning" }, { label: "Evening" }],
+      multiSelect: false,
+    }));
+    const reply = asks.decide("turn-1", "AskUserQuestion", { questions }, options(1));
+    const prompts = sameHeading
+      ? ["1 of 2 · Outbound — Which time?", "2 of 2 · Outbound — Which time?"]
+      : ["Outbound — Which time?", "Return — Which time?"];
+    expect(events).toMatchObject(prompts.map((prompt) => ({ prompt })));
+    asks.answer("tool-1/2", { optionId: "2" });
+    asks.answer("tool-1/1", { optionId: "1" });
+    expect(await reply).toMatchObject({
+      behavior: "allow",
+      updatedInput: {
+        questions: questions.map((item, index) => ({ ...item, question: prompts[index] })),
+        answers: { [prompts[0]!]: "Morning", [prompts[1]!]: "Evening" },
+      },
+    });
+  }
+});
+
+describe("a delete Claude Code itself stops at", () => {
+  const input = { command: "a delete" };
+  const says = (asks: Asks, decisionReason?: string) =>
+    asks.decide("turn-1", "Bash", input, options(1, decisionReason ? { decisionReason } : {}));
+
+  it.each([
+    "Dangerous rm operation on critical path: /",
+    "Dangerous rm operation on possibly-empty variable path: $FOLDER/*",
+    "Dangerous rm operation on statically-unresolvable target: command substitution output",
+  ])("#6589: isn't let through by a bot that works without asking (%s)", async (reason) => {
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), false);
+    const answer = await says(asks, reason);
+    expect(answer).toMatchObject({ behavior: "deny", toolUseID: "tool-1" });
+    expect(answer).toHaveProperty("message", expect.stringContaining(reason));
+    expect(answer).toHaveProperty("message", expect.stringContaining("tell the person what you"));
+    expect(events).toEqual([]);
+  });
+
+  // Claude Code alone says where it stops: the words of a command are never judged here.
+  it.each(["rm -r build/old", "rm -r ../../notes", 'rm -r "$FOLDER"/old'])(
+    "#6589: one it doesn't stop at still goes through where the bot works without asking (%s)",
+    async (command) => {
+      const events: AgentEvent[] = [];
+      const asks = new Asks((event) => events.push(event), false);
+      const answer = await asks.decide("turn-1", "Bash", { command }, options(1));
+      expect(answer).toMatchObject({ behavior: "allow", updatedInput: { command } });
+      expect(events).toEqual([]);
+    },
+  );
+
+  it.each([
+    undefined,
+    "Dangerous rm operation on mounted drive path: /Volumes/Disk/build",
+    "Dangerous rm operation not ruled out",
+  ])("#6589: anything else such a bot does goes on as before (%s)", async (reason) => {
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), false);
+    expect(await says(asks, reason)).toMatchObject({ behavior: "allow", updatedInput: input });
+    expect(events).toEqual([]);
+  });
+
+  it("#6589: is still the person's to answer where the bot asks before changes", async () => {
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), true);
+    const raised = await decided(asks, events, 1, "Bash", input, {
+      decisionReason: "Dangerous rm operation on critical path: /",
+    });
+    expect(raised).toMatchObject({ type: "request" });
+  });
+});
