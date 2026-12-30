@@ -81,6 +81,25 @@ describe("apps on the wire", () => {
     expect(await read(other, "app.get", { appId })).toMatchObject({ ok: false, reason: APP_GONE });
   });
 
+  it("#7785: only clients that understand apps without a bot see them, even in Recently deleted", async () => {
+    const s = await served();
+    const appId = s.make();
+    s.ok("app.save", { appId });
+    await s.settled("bot.remove", { botId: "pip" });
+    const older = await owner(s.port);
+    const current = await owner(s.port);
+    older.send({ t: "follow", stream: "shell", apps: true });
+    current.send({ t: "follow", stream: "shell", apps: true, appsStay: true });
+    const kept = [{ id: appId, botId: "", taskId: null }];
+    expect(await nextOf(older, "shell")).toMatchObject({ apps: [] });
+    expect(await nextOf(current, "shell")).toMatchObject({ apps: kept });
+    expect(await read(older, "app.get", { appId })).toMatchObject({ ok: false, reason: APP_GONE });
+    expect(await read(current, "app.get", { appId })).toMatchObject({ value: kept[0] });
+    s.ok("app.remove", { appId });
+    expect(await read(older, "apps.removed", {})).toMatchObject({ value: { apps: [] } });
+    expect(await read(current, "apps.removed", {})).toMatchObject({ value: { apps: kept } });
+  });
+
   it("#6634: only followers asking for apps read summaries, without shapes or page values", async () => {
     const s = await served();
     const appId = s.make();

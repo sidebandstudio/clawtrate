@@ -2,6 +2,7 @@
 // decides a command id once, so one whose answer a drop cut off is sent again, once, under the same
 // id; a call writes outside the record, so it is never sent twice.
 import {
+  ENGINE_AWAY,
   refusedWeekLimit,
   type ConnectionState,
   type KeyMissing,
@@ -13,6 +14,8 @@ import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
 import { MARK_WORDS } from "@clawtrate/engine/mark-words";
 import {
   ASK_END_KINDS,
+  FAULT_LINE,
+  FAULT_UNKNOWN,
   isConnectionRefusal,
   LINK_ARCHIVED,
   LINK_GONE,
@@ -25,7 +28,7 @@ import {
 } from "@clawtrate/engine/wire";
 import { NotAvailable, OutcomeUnknownError, ReadCutOff } from "./errors.ts";
 
-export const NOT_CONNECTED = "Not connected to the engine.";
+export const NOT_CONNECTED = ENGINE_AWAY;
 /** A command sent once under its own id while one under that id still waits: it never goes. */
 export const ALREADY_WAITING = "That is already waiting for the engine's answer.";
 
@@ -77,6 +80,7 @@ export class EngineRefusal extends Error {
 const kindOf = (kind: unknown): RefusalKind | undefined =>
   kind === "active-run" ||
   kind === "new-messages" ||
+  kind === "bot-kept" ||
   kind === "undo-blocked" ||
   kind === "undo-unfinished" ||
   kind === "undo-unknown" ||
@@ -84,6 +88,13 @@ const kindOf = (kind: unknown): RefusalKind | undefined =>
   kind === "app-record-changed"
     ? kind
     : undefined;
+
+/**
+ * What the engine said of a request that failed. One from before `FAULT_LINE` says "failed" alone,
+ * and may have kept a write all the same: only a read changed nothing.
+ */
+const saidOf = (reason: string, t: Request["t"]): string =>
+  reason !== "failed" ? reason : t === "read" ? FAULT_LINE : FAULT_UNKNOWN;
 
 /** What has become of a task a link is refused for, by the engine's own sentence for it. */
 export const linkStateOf = (reason: string): RefusedLinkState | undefined =>
@@ -124,9 +135,6 @@ export type Committed = {
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
-/** Said when a run can't be tried again only as it ran, on an engine that would run it anywhere. */
-export const UPDATE_TO_TRY_AGAIN = "Update the engine to try this again.";
-
 type Support = Pick<
   ConnectionState,
   | "replyQuotes"
@@ -134,12 +142,30 @@ type Support = Pick<
   | "briefRoutines"
   | "routineGuards"
   | "routineFiles"
+  | "routineSkip"
   | "proposalReceipts"
   | "botTeamProposals"
   | "botEdits"
   | "queueSends"
   | "sendsAsRun"
->;
+  | "copySource"
+  | "retryTargets"
+> & { repeatsSince?: boolean };
+
+/** Commands that set something to what was pressed, whatever it is by the time they arrive. */
+const SETTINGS = new Set([
+  ...["bot.update", "bot.relocate", "settings.set", "owner.name.set", "person.role.set"],
+  ...["checkin.enable", "checkin.disable", "checkin.update"],
+  ...["task.archive", "task.restore", "task.rename", "task.pin", "task.model.set"],
+  ...["app.rename", "app.pin", "app.access.set", "app.version.use", "app.remove", "app.restore"],
+  ...["botTeam.remove", "botTeam.restore", "subscription.rename", "subscription.default.set"],
+]);
+/** Fields that already hold a command to what the person saw. */
+const HELD = ["effortWas", "labelWas", "was", "seen", "ifChange", "removedAt"];
+
+/** Whether it could put back an old choice. A list's `edit` changes only what was pressed in it. */
+const overwrites = ({ kind, payload }: Pick<Request, "kind" | "payload">): boolean =>
+  SETTINGS.has(kind) && payload.edit === undefined;
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
 export function canRepeat(
@@ -151,14 +177,28 @@ export function canRepeat(
   },
   now: Support,
 ): boolean {
+  // Sent again, any of these would also end a run that started since.
+  if (kind === "botTeam.stop" || kind === "bot.make.undo") return false;
+  if (kind === "task.archive" && payload.stop === true) return false;
+  // The engine alone can tell whether it was changed since, in the write itself (#8480).
+  if (
+    overwrites({ kind, payload }) &&
+    now.repeatsSince !== true &&
+    HELD.every((field) => payload[field] === undefined)
+  )
+    return false;
+  if (payload.copySource !== undefined && now.copySource !== true) return false;
   // A message asked to wait would steer on an engine that ignores `queue`.
   if (kind === "message.send" && payload.queue === true && now.queueSends !== true) return false;
   // One held to its failed run's plan and computer would run wherever its bot is now.
+  if (kind === "message.send" && payload.retryOn !== undefined && now.retryTargets !== true)
+    return false;
   if (kind === "message.send" && payload.asRun !== undefined && now.sendsAsRun !== true)
     return false;
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
     return now.replyQuotes === true;
   if (kind === "bot.update" && payload.edit !== undefined) return now.botEdits === true;
+  if (kind === "checkin.skip") return now.routineSkip === true;
   if (
     (kind === "checkin.update" || kind === "checkin.remove") &&
     payload.ifChange !== undefined &&
@@ -190,6 +230,8 @@ export function canRepeat(
 
 interface Pending {
   frame: Request;
+  /** The last sequence the shell had as it was asked. */
+  since?: number;
   /** The first welcome at send time. A change of address can reset the connection before retry. */
   sentWithBriefRoutines?: boolean | undefined;
   /** Its id, and how many times it went out. */
@@ -205,7 +247,11 @@ interface Pending {
   reject(error: unknown): void;
 }
 
-export function createRequests(prefix: string, support: () => Support = () => ({})) {
+export function createRequests(
+  prefix: string,
+  support: () => Support = () => ({}),
+  seen: () => number = () => 0,
+) {
   const pending = new Map<string, Pending>();
   let count = 0;
 
@@ -250,6 +296,7 @@ export function createRequests(prefix: string, support: () => Support = () => ({
         went.id = frame.id;
         const entry: Pending = {
           frame,
+          since: seen(),
           went,
           once,
           resolve,
@@ -354,7 +401,9 @@ export function createRequests(prefix: string, support: () => Support = () => ({
           entry.reject(new OutcomeUnknownError());
           continue;
         }
-        send(entry.frame);
+        const { frame, since } = entry;
+        const held = now.repeatsSince === true && overwrites(frame);
+        send(held ? ({ ...frame, since } as Request) : frame);
         entry.went.sends += 1;
       }
     },
@@ -400,7 +449,7 @@ export function createRequests(prefix: string, support: () => Support = () => ({
           frame.t === "result" && frame.kind === "week-limit" ? refusedWeekLimit(frame) : null;
         return entry.reject(
           new EngineRefusal(
-            frame.reason,
+            saidOf(frame.reason, entry.frame.t),
             taskId,
             linkStateOf(frame.reason),
             kind,

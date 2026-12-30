@@ -73,13 +73,17 @@ export function generationOf(redact: (text: string) => string): number {
 const LEAD = /^\s*(?:…|\.\.\.)?/u;
 const TRAIL = /(?:…|\.\.\.)?\s*$/u;
 
-/** Upper case for ASCII letters alone, so each place in it is the same place in `text`. */
-const upper = (text: string) => text.replace(/[a-z]+/g, (letters) => letters.toUpperCase());
-
 export function createSecrets(): Secrets {
   const known = new Set<string>();
   /** The codes of engines' links, upper case as `parseEngineLink` gives them. */
   const codes = new Set<string>();
+  // Only codes ignore case. Uppercase ASCII alone so offsets still refer to the original text.
+  const upper = (text: string) => {
+    if (!codes.size) return text;
+    return /[^\p{ASCII}]/u.test(text)
+      ? text.replace(/[a-z]+/g, (letters) => letters.toUpperCase())
+      : text.toUpperCase();
+  };
   let generation = 0;
   /** Each credential as written and as JSON text writes it. */
   const forms = () => [

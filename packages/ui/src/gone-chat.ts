@@ -5,7 +5,6 @@
 import {
   mainTaskKey,
   MAX_BOTS,
-  MAX_LISTED_TASKS,
   NO_SUCH_TASK,
   type ArchivedList,
   type ArchivedPlace,
@@ -17,8 +16,10 @@ import {
 } from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { useEffect, useState } from "react";
+import { draftHome } from "./draft-home.ts";
 import { holdsKept, readDraft } from "./kept-drafts.ts";
 import { quotesKeptAt } from "./quotes.ts";
+import { allBotsListed, allChatsListed, listsRead } from "./whole-lists.ts";
 
 /** Where a bot went with its chats, as far as the engine tells this person. */
 export type Whereabouts = {
@@ -71,6 +72,16 @@ export const GONE_WORDS = {
   onlyFiles: "Attach them again where you send them. Discard removes them from here.",
 } as const;
 
+/** What became of a chat that is no more, in a line. */
+export const goneLine = ({ bot, botToo, movedTo, unsure }: GoneChat): string =>
+  movedTo !== undefined
+    ? GONE_WORDS.botMoved(bot.name, movedTo)
+    : !botToo
+      ? GONE_WORDS.deleted
+      : unsure
+        ? GONE_WORDS.botGone(bot.name)
+        : GONE_WORDS.botDeleted(bot.name);
+
 /** What a press here is settling or deleting, chats and bots, by their engine. */
 const leaving = new Set<string>();
 const at = (gatewayId: string | null, id: string) => JSON.stringify([gatewayId, id]);
@@ -87,9 +98,9 @@ export function leavesHere(
     for (const id of ids) if (stays(id)) leaving.delete(at(gatewayId, id));
   };
 }
-/** Whether the message box of a chat holds anything. */
+/** Whether the message box of a chat holds anything, also where storage had no room to move it. */
 function holdsUnsent(gatewayId: string, taskKey: string): boolean {
-  const box = `engine:${gatewayId}|${taskKey}`;
+  const box = draftHome(`engine:${gatewayId}|${taskKey}`);
   try {
     return readDraft(box) !== "" || holdsKept(box) || quotesKeptAt(gatewayId, taskKey);
   } catch {
@@ -98,9 +109,16 @@ function holdsUnsent(gatewayId: string, taskKey: string): boolean {
 }
 /** The bots a press here is moving to another computer. */
 const moving = new Set<string>();
-/** Said as the move starts. Its answer says that it did, not that a bot has gone. */
-export function movesHere(gatewayId: string | null, botIds: readonly string[]): void {
-  for (const id of botIds) moving.add(at(gatewayId, id));
+/**
+ * Said as the move starts. Its answer says that it did, not that a bot has gone. Call what this
+ * returns when it was refused; a bot that an earlier press is moving stays marked.
+ */
+export function movesHere(gatewayId: string | null, botIds: readonly string[]): () => void {
+  const added = botIds.map((id) => at(gatewayId, id)).filter((key) => !moving.has(key));
+  for (const key of added) moving.add(key);
+  return () => {
+    for (const key of added) moving.delete(key);
+  };
 }
 /**
  * The open chat's bot went by a move started here. With nothing unsent in the chat that goes on as
@@ -150,19 +168,6 @@ export function isHeld(
   return tasksByBot[id]?.some(({ key }) => key === open.task.key) !== true;
 }
 
-/** Whether the lists are the engine's own, read on this connection. */
-export function listsRead({ connection, discovery }: Pick<Lists, "connection" | "discovery">) {
-  const { status, saved, gatewayId, connectedAt, target } = connection;
-  const read = discovery.tasksRead;
-  return (
-    status === "connected" &&
-    saved === undefined &&
-    read?.gatewayId === gatewayId &&
-    read.connectedAt === connectedAt &&
-    read.target === target
-  );
-}
-
 /** Where a bot that left the list went. It was last there on the connection `on`. */
 function whereabouts(botId: string, on: number | null, state: MoveOf): Whereabouts {
   const { canManage, connectedAt } = state.connection;
@@ -187,12 +192,13 @@ export function became(
   state: Lists,
   settled: boolean | null | undefined,
 ): GoneChat | null {
-  const { bots, tasksByBot, transcripts } = state;
+  const { bots, transcripts } = state;
   const { bot, task } = open;
   const away = !bots.some(({ id }) => id === bot.id);
   if (settled && !away) return { ...open, how: "settled" };
   const read = listsRead(state);
-  if (away && read && bots.length < MAX_BOTS)
+  // At its bound, a task read alone can't vouch for the bot list.
+  if (away && read && (bots.length < MAX_BOTS || allBotsListed(state)))
     return { ...open, how: "deleted", ...whereabouts(bot.id, open.on, state) };
   const own = transcripts[task.key];
   const missing = own?.status === "error" && own.error === NO_SUCH_TASK;
@@ -202,8 +208,7 @@ export function became(
   if (read) {
     // It can't tell, or a list cut at its bound leaves out a bot or a chat that is there.
     if (away || settled === null) return null;
-    const tasks = Object.values(tasksByBot).reduce((sum, each) => sum + each.length, 0);
-    if (settled === false && tasks >= MAX_LISTED_TASKS) return null;
+    if (settled === false && !allChatsListed(state)) return null;
   }
   return { ...open, how: "unknown" };
 }

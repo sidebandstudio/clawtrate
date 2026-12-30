@@ -80,7 +80,7 @@ export function welcomed(
 ): ConnectionState {
   const operate = frame.scopes.includes("operate");
   // Said again by each welcome: one that says nothing of it leaves none from before.
-  const { google: _before, askFirst: _asked, ...held } = connection;
+  const { google: _before, askFirst: _asked, wordsRemoved: _removed, ...held } = connection;
   const google = googleOf(frame);
   return {
     ...held,
@@ -97,7 +97,12 @@ export function welcomed(
     pushKinds: frame.pushKinds === true,
     pushOffUntil: frame.pushOffUntil === true,
     pushBotCode: frame.pushBotCode === true,
+    pushWidgets: frame.pushWidgets === true,
+    pushActivities: frame.pushActivities === true,
     apps: frame.apps === true,
+    appsStay: frame.appsStay === true,
+    widgets: frame.widgets === true,
+    pageEdits: frame.pageEdits === true,
     botTeams: frame.botTeams !== undefined,
     botTeamProposals: frame.botTeams?.proposals === true,
     botTeamOpen: frame.botTeams?.open === true,
@@ -105,6 +110,8 @@ export function welcomed(
     sendsAtReset: frame.sendsAtReset === true,
     routineGuards: frame.routineGuards === true,
     routineFiles: frame.routineFiles === true,
+    teamRoutines: frame.teamRoutines === true,
+    routineSkip: frame.routineSkip === true,
     checksBots: frame.checksBots === true,
     macComputer: frame.macComputer === true && frame.scopes.includes("manage"),
     macAccessOnly: frame.macAccessOnly === true && frame.scopes.includes("manage"),
@@ -119,7 +126,9 @@ export function welcomed(
     ...(google && { google }),
     unknownAccounts: frame.unknownAccounts === true,
     pageRevisions: frame.pageRevisions === true,
+    ...(frame.wordsRemoved !== undefined && { wordsRemoved: frame.wordsRemoved }),
     botEdits: frame.botEdits === true,
+    importFileTarget: frame.importFileTarget === true,
     ...(frame.askFirst && {
       askFirst: {
         tools: [...frame.askFirst.tools],
@@ -130,7 +139,11 @@ export function welcomed(
     }),
     queueSends: frame.queueSends === true,
     sendsAsRun: frame.sendsAsRun === true,
+    copySource: frame.copySource === true,
+    retryTargets: frame.retryTargets === true,
+    skillSamples: frame.skillSamples === true,
     waitsAsSent: frame.waitsAsSent === true,
+    branchTask: operate && frame.branchTask === true,
     handTo: operate && frame.handTo !== undefined,
     library: frame.library === true,
     libraryOwn: frame.libraryOwn === true,

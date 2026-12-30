@@ -118,7 +118,7 @@ async function rules(bot: Bot, change: Partial<ConnectionState> = {}, agent = "c
       name: "Pip",
       shown: STAMP,
       offer: askOffer(bot, agent, state.connection.askFirst),
-      t3Code: false,
+      state,
     }),
   );
 }

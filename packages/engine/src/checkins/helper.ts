@@ -4,7 +4,6 @@ import type { DatabaseSync } from "node:sqlite";
 import { hashText } from "../bots/files.ts";
 import type { Command, NewEvent, StateView } from "../types.ts";
 import { endWaitingRuns } from "../turns/commands.ts";
-import { nextRun } from "./schedule.ts";
 import { type CheckIn, toCheckIn } from "./state.ts";
 import { CHANGED as TEAM_CHANGED, teamHold } from "./team-target.ts";
 
@@ -14,9 +13,11 @@ export const HELPER_ROUTINES = `bot_id <> :bot AND enabled = 1 AND target = 'one
 
 /** Only a helper deletion prefixes the change id with the removal's hash. An explicit
  * Pause can still stop that automatic restart, once, from the app or the lead's tool. */
+export const helperRemovalMark = (routine: CheckIn): string | undefined =>
+  routine.pausedReason === "team" ? /^[a-f0-9]{64}:/.exec(routine.changeId ?? "")?.[0] : undefined;
+
 export const canPause = (routine: CheckIn): boolean =>
-  routine.enabled ||
-  (routine.pausedReason === "team" && /^[a-f0-9]{64}:/.test(routine.changeId ?? ""));
+  routine.enabled || helperRemovalMark(routine) !== undefined;
 
 /** Take the deletion's identity before a restore clears it. The change id belongs to just
  * this pause. An edit, an earlier hold or a personal pause can't have this removal's mark. */
@@ -77,7 +78,7 @@ export function helperChanges(
           .all(mark + "*");
         for (const routine of rows.map(toCheckIn)) {
           const hold = teamHold(state, routine, command.at);
-          const nextRunAt = hold ? null : nextRun(routine.schedule, command.at);
+          const nextRunAt = hold ? null : state.nextCheckInRun(routine, command.at);
           const fields = {
             enabled: nextRunAt !== null,
             nextRunAt,

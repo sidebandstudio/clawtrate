@@ -62,6 +62,7 @@ import { APP_SETTINGS_TOOLS } from "./app-settings.ts";
 import { listBotTeams, proposeBotTeam } from "./bot-teams.ts";
 import { cutResult } from "./limits.ts";
 import { asksFirst, askPerson, NotAllowed } from "./asking.ts";
+import { hidesPaths } from "./key-review.ts";
 import { DECLINE } from "../turns/commands.ts";
 import { makeBot } from "./make-bot.ts";
 import { forgetTool, MEMORY_TOOLS_ELSEWHERE, rememberTool, replaceMemoryTool } from "./memory.ts";
@@ -95,6 +96,7 @@ import { ACCESS_TOOLS } from "./access-settings.ts";
 import { ASKED_BOT_TOOLS } from "./asked-bots.ts";
 import { removeSubscription, SETTING_CHANGE_TOOLS } from "./change-setting.ts";
 import { APPS_OFF } from "../apps/on.ts";
+import { makeWidget, updateWidget, widgetGuide } from "./widgets.ts";
 import { APP_TOOLS } from "./apps.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
@@ -145,6 +147,8 @@ export const PROGRESS_MS = 20_000;
 /** One agent session holds at most this many tickets, or receipts, not yet taken; the oldest go. */
 export const MAX_PROOFS_HELD = 64;
 
+const WIDGET_TOOLS: readonly Tool[] = [widgetGuide, makeWidget, updateWidget];
+
 export const TOOLS: readonly Tool[] = [
   renameBot,
   setBotPicture,
@@ -160,6 +164,7 @@ export const TOOLS: readonly Tool[] = [
   scheduleCheckIn,
   ...ROUTINE_TOOLS,
   ...(APPS_OFF === undefined ? APP_TOOLS : []),
+  ...WIDGET_TOOLS,
   makeBot,
   listBotTeams,
   proposeBotTeam,
@@ -285,6 +290,8 @@ export const MANAGING: ReadonlySet<Tool> = new Set([
  * beside them that only read stay out.
  */
 export const OWNERS_CHANGES: ReadonlySet<Tool> = new Set<Tool>([
+  makeWidget,
+  updateWidget,
   setMacAccess,
   setMacLevel,
   ...ACCESS_TOOLS,
@@ -357,6 +364,7 @@ export interface ToolEndpointOptions {
   home: string;
   /** The file a call from a machine names there, by the word its home put with it (`remote.ts`). */
   offered?: (word: string) => OfferedFile | undefined;
+  takesBotFiles?: ToolContext["takesBotFiles"];
   /** The store in `home`, when the engine shares it; else the endpoint opens it. */
   files?: FileStore;
   clock?: { now(): number };
@@ -732,6 +740,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.skills === undefined ? {} : { skills: options.skills() }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
+    ...(options.takesBotFiles && { takesBotFiles: options.takesBotFiles }),
     ...(grant.work && { work: true }),
     asksChanges: grant.asksChanges,
     profile: join(options.home, PROFILE_FOLDER),
@@ -827,19 +836,25 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     sendsFiles,
     work,
     known,
-  }: Pick<Grant, "botId" | "elsewhere" | "sendsFiles" | "work" | "known">): readonly Tool[] =>
-    work
-      ? workTools(google)
-      : elsewhere
-        ? sendsFiles
-          ? TOOLS_SENDING
-          : TOOLS_ELSEWHERE
-        : [
-            ...TOOLS,
-            ...macTools,
-            ...google,
-            ...(options.t3Code === undefined ? [] : t3CodeTools(botId, known)),
-          ];
+  }: Pick<Grant, "botId" | "elsewhere" | "sendsFiles" | "work" | "known">): readonly Tool[] => {
+    if (work) return workTools(google);
+    const tools = elsewhere
+      ? sendsFiles
+        ? TOOLS_SENDING
+        : TOOLS_ELSEWHERE
+      : [
+          ...TOOLS,
+          ...macTools,
+          ...google,
+          ...(options.t3Code === undefined ? [] : t3CodeTools(botId, known)),
+        ];
+    return options
+      .devices?.()
+      ?.list()
+      .some((phone) => phone.widgets)
+      ? tools
+      : tools.filter((tool) => !WIDGET_TOOLS.includes(tool));
+  };
   const t3CodeTools = (botId: string, known: boolean): readonly Tool[] => {
     const deny = record.view((state) => state.bot(botId)?.rules?.deny) ?? [];
     const changes = givesT3Changes(deny, known);
@@ -1114,7 +1129,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             ...(unheld && { unheld }),
           });
           keepChanges(record, botsRoot, before, { turnId });
-          ({ text, startedTaskId, png, title, existed, placed } =
+          ({ text, startedTaskId, png, title, existed, placed, forPerson } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {
           isError = true;
@@ -1127,7 +1142,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             // how its card ended, the card says it.
             if (tool === messageBot && !(error instanceof NotAllowed)) {
               refused = true;
-              refusedFiles = error.files;
+              const { files } = error;
+              const hidden = record.view((state) => hidesPaths(state, [files?.name]));
+              refusedFiles = files && hidden ? { why: files.why } : files;
             }
           } else if (error instanceof BotError) text = sentence(error.message);
           else {
@@ -1242,13 +1259,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     for (const tool of tools) {
       register(server, tool, context, grant, call, madeIn, limitAsks, file);
     }
-    // A send or a start in T3 Code this session isn't offered, called all the same: it says why not.
+    // A program may still call a tool it saw before a phone was unpaired or a rule changed.
     // Real work from a private chat has nothing of T3 Code's, as any tool not on its list.
-    if (!grant.elsewhere && !grant.work && options.t3Code !== undefined) {
+    if (!grant.work) {
       const called = new Set(
         asked.flatMap(({ method, params }) => (method === "tools/call" ? [params?.name] : [])),
       );
-      for (const tool of T3_CODE_CHANGES)
+      const changes = !grant.elsewhere && options.t3Code !== undefined ? T3_CODE_CHANGES : [];
+      for (const tool of [...changes, ...WIDGET_TOOLS])
         if (called.has(tool.name) && !tools.includes(tool))
           register(server, tool, context, grant, call, madeIn);
     }

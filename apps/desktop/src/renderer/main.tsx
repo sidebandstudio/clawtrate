@@ -1,8 +1,10 @@
 import {
   App,
   appearanceStore,
+  askLastChatAhead,
   BridgeProvider,
   draftCopy,
+  followCopied,
   followStorageWrites,
   followUnsent,
   leaveUndoKeyToMenu,
@@ -58,9 +60,14 @@ async function boot() {
   const title = windowMenu && <StartupTitleBar />;
   if (title) root.render(<div className="app">{title}</div>);
   try {
-    // Before anything reads a draft.
-    await copy?.start();
-    const bridge = api ? await createDesktopBridge(api, window) : await createWebBridge();
+    // Asked for together. Only what follows reads a draft or a theme, once both are here.
+    const [bridge] = await Promise.all([
+      api ? createDesktopBridge(api, window) : createWebBridge(),
+      copy?.start(),
+    ]);
+    // Before the page hears of the chats, and so before it reads a draft of one.
+    followCopied(bridge);
+    askLastChatAhead(bridge);
     // The host can receive the theme's background once it has answered hello.
     if (api) appearanceStore().onBackground((color) => api.setBackground(color));
     const onUnreadCount = api

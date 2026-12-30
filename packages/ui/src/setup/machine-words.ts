@@ -92,8 +92,11 @@ export const MACHINE_WORDS = {
   linger: (name: string) =>
     `Your bots there stop when you sign out of ${name}, and ${name} didn't let Clawtrate change that. To keep them running, run this once on ${name}:`,
   // What stopped a run: one line, then the one thing to do.
-  check: "Check that ",
-  worksThen: " works in Terminal, then press Try again.",
+  checkAgain: "Check again",
+  checkSsh: "Check name and user",
+  connectByCode: "Connect with a code",
+  codeRequiresApp: "Clawtrate has to be running on that computer already.",
+  checkInTerminal: "To check the sign-in in Terminal, run this command.",
   pressTryAgain: "Press Try again.",
   thenTryAgain: "Then press Try again.",
   // A computer whose key isn't known here: its window (`TrustComputer.tsx`), and what it leaves.
@@ -132,7 +135,7 @@ export const MACHINE_WORDS = {
     `Run this once in Terminal and accept ${whose} key, then press Try again.`,
   runToForget: (name: string) =>
     `If you set ${name} up again, run this in Terminal to forget its old key, then press Try again.`,
-  signInFailed: (name: string) => `Couldn't sign in to ${name} over SSH.`,
+  signInFailed: (name: string) => `${name} refused the sign-in.`,
   unreachable: (name: string) => `Can't reach ${name}.`,
   checkOnline: (name: string) => `Check the name, and that ${name} is on and online.`,
   /** The same for one already added: it has no name to check any more. */
@@ -146,19 +149,13 @@ export const MACHINE_WORDS = {
     "Type Optional features in Start and open it. In Settings, add OpenSSH Client, then press Try again.",
   noSshInfo: (here: string) =>
     `Clawtrate reaches other computers with OpenSSH, an optional part of Windows. Adding it takes an administrator of ${here}.`,
+  keyLocked: (name: string) => `Your SSH key for ${name} is locked`,
+  keyLockedLine:
+    "It needs its passphrase. Connect with a code instead, or unlock the key and press Check again.",
   // The steps: https://learn.microsoft.com/windows-server/administration/openssh/openssh_keymanagement
-  keyLocked: (name: string) => `Your SSH key for ${name} needs its passphrase.`,
-  keyLockedLine: [
-    "Run the command below in PowerShell as an administrator. Then run ",
-    { command: "ssh-add" },
-    " in a normal PowerShell window, type the passphrase and press Try again.",
-  ],
+  unlockOnWindows:
+    "To unlock the key, run this in PowerShell as an administrator. Then run ssh-add in a normal PowerShell window and type the passphrase. If your key's file has a name of its own, add its path after ssh-add.",
   agentOn: "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
-  keyLockedInfo: [
-    "Clawtrate can't ask for a passphrase, so Windows' SSH agent has to hold the key. It is off until an administrator turns it on. ",
-    { command: "ssh-add" },
-    " finds a key with a usual name, like id_ed25519. For any other key, add its file's path after it.",
-  ],
   rootTitle: "Clawtrate doesn't run bots as root.",
   rootLine: (name: string) => `Sign in to ${name} as your own user, or add one.`,
   keyNotKept: (name: string) => `Can't check ${name}'s key`,
@@ -205,6 +202,15 @@ const W = MACHINE_WORDS;
 export const MACHINE_STEPS = ["connected", "installing", "keep-running", "connect"] as const;
 
 /**
+ * How a key is made on a computer added with a setup code: no device may ask for that from here. A
+ * Mac whose bots run without the app has no button for it either.
+ */
+export const keyByHand = (name: string) => ({
+  line: `If Clawtrate on ${name} has no Make a new key, set ${name} up here over SSH and make it from its page. Or run this in Terminal on ${name}:`,
+  code: `${ENGINE_PROGRAM} pair --new-key`,
+});
+
+/**
  * A listed computer whose engine didn't show the key the app knows it by: `list`, at its row's end;
  * `words`, on its page and wherever the app says why it isn't connected; `sheet`, for a setup code.
  */
@@ -219,9 +225,19 @@ export const KEY_FOUND = {
         }
       : {
           title: `${atStart} has no key to show`,
-          line: `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, make a new key there, in Settings › Computers or with this command in Terminal. Then ${ssh ? "press Connect again" : "paste a new setup code here"}.`,
-          code: `${ENGINE_PROGRAM} pair --new-key`,
+          ...(ssh
+            ? {
+                line: `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first, then press Connect again. If that doesn't help, make a new key.`,
+                newKey: true as const,
+              }
+            : {
+                line: `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, make a new key there, in Settings › Computers. Then paste a new setup code here.`,
+                others: keyByHand(name),
+              }),
         },
+  /** The same where a computer is added, away from the page that has Make a new key. */
+  adding: (name: string) =>
+    `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, open ${name} in Settings › Computers and press Make a new key.`,
   sheet: {
     other: (host: string) => ({
       line: `${host} shows another key than the one in this code.`,
@@ -238,6 +254,27 @@ export const KEY_FOUND = {
 /** A part of a stop's line: words, or the machine's command to run in Terminal, in its face. */
 export type LinePart = string | { command: string };
 
+/** A refused sign-in or a failure without a known cause, never a change of key. */
+export function sshProblem(title: string, target: string) {
+  return {
+    title,
+    line: [`Clawtrate tried ${target} over SSH.`],
+    checkSsh: target,
+    others: { line: MACHINE_WORDS.checkInTerminal, code: `ssh ${target}` },
+  };
+}
+
+/** A locked key, as an add and a lost connection say it. `here` is the computer that holds the key. */
+export const passphraseWords = (name: string, here: string) => ({
+  title: MACHINE_WORDS.keyLocked(name),
+  line: [MACHINE_WORDS.keyLockedLine],
+  byCode: true as const,
+  button: "checkAgain" as const,
+  ...(here === "this PC" && {
+    others: { line: MACHINE_WORDS.unlockOnWindows, code: MACHINE_WORDS.agentOn },
+  }),
+});
+
 /** What a stopped run says: its one line, then the one thing to do. */
 export type StopWords = {
   title: string;
@@ -246,11 +283,17 @@ export type StopWords = {
   code?: string;
   /** The explanation behind an "i". */
   info?: LinePart[];
-  /** What a person who knows why can do in Terminal, behind Other ways: never beside a way on. */
+  /** The SSH name to check, which may differ from the name in Computers. */
+  checkSsh?: string;
+  /** A setup code is the first way on. */
+  byCode?: true;
+  /** What a person who knows why can do in Terminal, behind Other ways. */
   others?: { line: string; code: string };
+  /** Its engine has no key to show: its page has Make a new key, which asks first. */
+  newKey?: true;
   /** It stopped where its window asks (`TrustComputer.tsx`): that was cancelled, or is still to come. */
   asked?: true;
-  button?: "tryAgain" | "installAgain" | "connect";
+  button?: "tryAgain" | "checkAgain" | "installAgain" | "connect";
   /**
    * Said under Add a machine's field instead, where another name can be typed: `refused`, a name
    * ssh can't use; `said`, a machine Clawtrate can't run bots on, which isn't a wrong name.
@@ -311,7 +354,6 @@ export function stopWords(
   name = run.name,
 ): StopWords {
   const { call, result } = stop;
-  const ssh = { command: `ssh ${run.name}` };
   const tryAgain = { button: "tryAgain" } as const;
   const notRunning = W.notRunningTitle(name);
   const nobody = JOIN_WORDS.nobody.there(name, `press ${W.tryAgain}`);
@@ -330,7 +372,7 @@ export function stopWords(
         return { title: W.notConnectedYet(name), asked: true, button: "connect" };
       if (why === "unsaved") return { title: W.keyUnsaved(here, name), ...tryAgain };
       const accept = (whose: string) => ({
-        others: { line: W.runToAccept(whose), code: ssh.command },
+        others: { line: W.runToAccept(whose), code: `ssh ${run.name}` },
       });
       if (why === "settings")
         return { title: W.keySettings(here, name), ...accept(`${name}'s`), ...tryAgain };
@@ -342,15 +384,8 @@ export function stopWords(
       return { title: W.keyUnread(name), line: [W.keyUnreadLine], ...tryAgain };
     }
     case "sign-in-failed":
-      if ((result as { why?: unknown }).why === "passphrase")
-        return {
-          title: W.keyLocked(name),
-          line: [...W.keyLockedLine],
-          code: W.agentOn,
-          info: [...W.keyLockedInfo],
-          ...tryAgain,
-        };
-      return { title: W.signInFailed(name), line: [W.check, ssh, W.worksThen], ...tryAgain };
+      if ((result as { why?: unknown }).why === "passphrase") return passphraseWords(name, here);
+      return { ...sshProblem(W.signInFailed(name), run.name), ...tryAgain };
     case "unreachable": {
       const online = added ? W.checkOn(name) : W.checkOnline(run.name);
       return {
@@ -382,7 +417,7 @@ export function stopWords(
           info: [W.noSshInfo(here)],
           ...tryAgain,
         };
-      return { title: W.sshFailed, line: [W.check, ssh, W.worksThen], ...tryAgain };
+      return { ...sshProblem(W.sshFailed, run.name), ...tryAgain };
     case "key-not-kept":
       return {
         title: W.keyNotKept(name),
@@ -439,6 +474,7 @@ export function stopWords(
     case "key": {
       const { found } = result as MachineResult & { found: KeyFound };
       const { line, ...words } = KEY_FOUND.words(found, name, true);
+      if (found === "none" && !added) return { title: words.title, line: [KEY_FOUND.adding(name)] };
       return { ...words, line: [line] };
     }
     case "other-version":
@@ -490,6 +526,7 @@ export const MACHINES_WORDS = {
   notConnected: "Not connected",
   /** This computer's own line: where the bots live, and where they don't yet (its row ends it). */
   hereOn: (here: string, inApp: boolean) => `Bots work while ${awake(here, inApp)}.`,
+  /** In its place where this computer's bots came with a copy and don't work here (`CopiedRow`). */
   hereOff: (here: string, inApp: boolean) => `Bots here work while ${awake(here, inApp)}`,
   /** A machine added over SSH that the app isn't working with, and that didn't let it go. */
   notInUse: "Not in use",
@@ -549,6 +586,9 @@ export const MACHINES_WORDS = {
   /** Behind its "i": where such an address points, and where to run the commands that remove it. */
   tailscaleOff: (name: string, several: boolean) =>
     `If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run ${several ? "these" : "this"} on ${name}: `,
+  unverified: (name: string, unsettled: boolean) =>
+    `Couldn't confirm that Clawtrate on ${name} is the same installation. Nothing was removed.` +
+    (unsettled ? " If it's the right computer, restart it and sign in there, then try again." : ""),
   cantReach: (name: string) => `Couldn't reach ${name} to remove Clawtrate.`,
   cantRemove: (name: string) =>
     `Couldn't remove Clawtrate from ${name}. It's still installed there, and your bots keep running.`,
@@ -579,6 +619,8 @@ export const MACHINES_WORDS = {
   /** Under it, where a device that joins waits for a yes. */
   removeThisMacBack: (here: string) =>
     `To come back, it needs a yes on another device, or the administrator's command on ${here}.`,
+  /** Said of any computer whose Remove takes along a message typed here for a bot there. */
+  unsentGoes: "Messages you haven't sent there go too, with their files.",
   /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
   setupElsewhere: "A computer is being set up in another window.",
   /** The same, pressed while a removal runs, or a setup in this window. */
@@ -677,10 +719,12 @@ export const MACHINES_WORDS = {
  * head of a sentence.
  */
 export const removeFailed = (result: MachineResult, name: string, atStart = name) =>
-  ({
-    list: () => MACHINES_WORDS.saveFailed(atStart),
-    unknown: MACHINES_WORDS.unconfirmed,
-    reach: MACHINES_WORDS.cantReach,
-    half: MACHINES_WORDS.halfRemoved,
-    there: MACHINES_WORDS.cantRemove,
-  })[removalStop(result)](name);
+  result.state === "installation-unverified"
+    ? MACHINES_WORDS.unverified(name, atOf(result) === "unsettled")
+    : {
+        list: () => MACHINES_WORDS.saveFailed(atStart),
+        unknown: MACHINES_WORDS.unconfirmed,
+        reach: MACHINES_WORDS.cantReach,
+        half: MACHINES_WORDS.halfRemoved,
+        there: MACHINES_WORDS.cantRemove,
+      }[removalStop(result)](name);

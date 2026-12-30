@@ -1,3 +1,4 @@
+import { observeUpdates } from "../../src/main/chat-updates.ts";
 import { spawn, type SpawnOptions } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { fstatSync } from "node:fs";
@@ -1353,7 +1354,7 @@ it.skipIf(process.platform === "win32").each(["success", "failure", "quit"])(
     // The service keeps handed-to-system whatever the stage throws, so only record here.
     const installer = macInstaller("arm64", inspected, async (address, _signal, handed) => {
       url = address;
-      handed();
+      await handed();
       const state = service.get().state.kind;
       const attempt = await store().get("attempt");
       const feed = (await (await fetch(address)).json()) as Feed;
@@ -2132,7 +2133,7 @@ it("records a quit that finished after a handoff, and the next start tells it fr
       completesOnQuit: true,
       inspect: async () => null,
       launch: async (_file, _signal, handed) => {
-        handed();
+        await handed();
         return null;
       },
     };
@@ -2191,7 +2192,7 @@ it("a quit recorded while the clock moved back is still a finished quit, of no t
     completesOnQuit: true,
     inspect: async () => null,
     launch: async (_file, _signal, handed) => {
-      handed();
+      await handed();
       return null;
     },
   };
@@ -2225,8 +2226,13 @@ it("says nothing about a quit for an attempt written by a build that didn't reco
 });
 
 const HANDOFFS: [string, boolean, "stop" | "keep", UpdateInstaller["launch"]][] = [
-  ["restarted into", true, "stop", async (_file, _signal, handed) => (handed(), null)],
-  ["put off to a later quit", true, "keep", async (_file, _signal, handed) => (handed(), null)],
+  ["restarted into", true, "stop", async (_file, _signal, handed) => (await handed(), null)],
+  [
+    "put off to a later quit",
+    true,
+    "keep",
+    async (_file, _signal, handed) => (await handed(), null),
+  ],
   [
     "sent to macOS with no answer",
     true,
@@ -2480,4 +2486,19 @@ it("F-561: reports the build's own date and commit, for support, and nothing it 
   const service = await start({ commit });
   await service.check(service.get().selectedTrack, service.get().revision);
   expect(service.get().build).toEqual({ releaseDate: null, commit });
+});
+
+it("#8164: check, download and restart still work when the chat update list fails to load", async () => {
+  const installer = installStandIn();
+  const service = await start({ installer });
+  expect(
+    await observeUpdates(true, async () => {
+      throw Error("list unavailable");
+    }),
+  ).toBeUndefined();
+  const id = await offer(service);
+  await service.download(id);
+  expect((await service.restart(id)).outcome).toBe("accepted");
+  expect(installer.launch).toHaveBeenCalledOnce();
+  service.shutdown();
 });

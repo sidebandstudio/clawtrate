@@ -148,6 +148,81 @@ test("F-191: the list shows each routine by its next run with its schedule in wo
   await expect(row(page, digest.name)).toBeVisible();
 });
 
+test("#6513: skip the time shown and undo after reopening, even if the device clock jumps", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Sage");
+  const { id, name, nextRunAt } = await seedRoutine(url(), {
+    botId,
+    name: "Water the herbs",
+    schedule: HOURLY,
+  });
+  const facts = view(page).getByTestId("routine-facts");
+  const skip = facts.getByRole("button", { name: "Skip next run" });
+  await openRoutines(page);
+  await openPage(page, name);
+  await expect(skip).toBeVisible();
+
+  // The clock on the device jumps after the engine offered the time.
+  await page.clock.setFixedTime(nextRunAt! + 1);
+  await skip.focus();
+  await skip.press("Enter");
+  await expect
+    .poll(() => readBack(id))
+    .toMatchObject({
+      skipAt: nextRunAt,
+      nextRunAt: nextRunAt! + 3_600_000,
+      enabled: true,
+    });
+  const undo = facts.getByRole("button", { name: "Undo skip", exact: true });
+  await expect.soft(undo).toBeFocused();
+  await openRoutines(page);
+  await openPage(page, name);
+  await expect(undo).toBeVisible();
+  await undo.press("Space");
+  await expect(skip).toBeFocused();
+  await page.clock.setFixedTime(Date.now());
+  expect(await readBack(id)).toMatchObject({ nextRunAt, enabled: true });
+  expect((await runsOf(id)).runs).toHaveLength(0);
+});
+
+test("#6513: a skipped run is one line in the list, and in Calendar it opens the page with Undo", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Rue");
+  const { name, nextRunAt } = await seedRoutine(url(), {
+    botId,
+    name: "Water the thyme",
+    schedule: schedule({ kind: "cron", expr: "45 10 * * *", tz: NY }),
+  });
+  const undo = view(page)
+    .getByTestId("routine-facts")
+    .getByRole("button", { name: "Undo skip", exact: true });
+  await openRoutines(page);
+  await openPage(page, name);
+  await view(page).getByRole("button", { name: "Skip next run" }).click();
+  await expect(undo).toBeVisible();
+  // Before 10:45 the shorter "today" would pass even if the full date wrapped.
+  await page.clock.setFixedTime(nextRunAt! - 86_400_000);
+  await openRoutines(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const line = row(page, name).getByText(/^Skipping \w{3} \w{3} \d+(?:, \d{4})? at 10:45\sAM$/u);
+  const lines = (node: Element) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return new Set([...range.getClientRects()].map(({ top }) => top)).size;
+  };
+  expect(await line.evaluate(lines)).toBe(1);
+  expect(await line.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+
+  await view(page).getByRole("button", { name: "Calendar", exact: true }).click();
+  await view(page).getByRole("radio", { name: "3 days" }).click();
+  const skipped = view(page).getByRole("button", { name: /^Water the thyme, Rue, .*, Skipped$/u });
+  await expect(skipped.getByText("Skipped", { exact: true })).toBeVisible();
+  await skipped.click();
+  await expect(undo).toBeVisible();
+});
+
 test("F-188 F-353: a routine's page shows its instruction, when it runs in words with its zone and next run, and where its runs go", async ({
   page,
 }) => {
@@ -480,7 +555,7 @@ test("F-190: a done run leaves later replies in its chat", async ({ page }) => {
   const composer = page.getByTestId("composer-input");
   await composer.fill("Ask a question");
   await composer.press("Enter");
-  await page.getByRole("radio", { name: /North bed/ }).click();
+  await page.getByRole("button", { name: /North bed/ }).click();
   const later = "Watered the bed you chose.";
   await expect(page.getByTestId("transcript")).toContainText(later);
   await composer.fill("hand over AGENTS.md");

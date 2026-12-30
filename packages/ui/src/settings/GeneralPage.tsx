@@ -1,15 +1,20 @@
 // Settings › General: what the bots remember about the person, and how long a reply may run before
 // Clawtrate stops it.
 
-import type { MemoryItems } from "@clawtrate/core";
-import { useState } from "react";
+import {
+  CHANGED_WHILE_CHOOSING,
+  CONNECTION_CHANGED,
+  sameStamp,
+  type HelloStamp,
+  type MemoryItems,
+} from "@clawtrate/core";
+import { useRef, useState } from "react";
 import { useClawtrateState, useCommand } from "../bridge.tsx";
 import { TimerIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { machineName } from "../format.ts";
-import { ABOUT_YOU } from "../memory/memory-groups.ts";
+import { ABOUT_YOU, ABOUT_YOU_ROW_LINE, factsWord } from "../memory/memory-groups.ts";
 import { unmarkedChangeWords } from "../others-chat-words.ts";
-import { ABOUT_YOU_ROW_LINE, factsWord } from "./AboutYouPage.tsx";
 import { AboutYouIcon } from "./page-icons.tsx";
 import {
   SettingsCard,
@@ -18,6 +23,7 @@ import {
   SettingsPage,
   SettingsRow,
 } from "./parts.tsx";
+import { validMinutes, TURN_LIMIT as T } from "./turn-limit.ts";
 import "./GeneralPage.css";
 
 export function GeneralPage({
@@ -67,26 +73,54 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
   const minutes = state.turnLimitMinutes ?? 50;
   // On the engine the limit is the engine's, for every turn whichever device started it.
   const engine = state.connection.engine === true;
-  const [draft, setDraft] = useState<string | null>(null);
+  const { gatewayId, gatewayUrl, target, hello } = state.connection;
+  const [draft, setDraft] = useState<{
+    text: string;
+    stamp: HelloStamp;
+    address: string | null;
+    from: number;
+  } | null>(null);
+  const saving = useRef<typeof draft>(null);
   const [error, setError] = useState<string | null>(null);
   // With a team it is the owner's to change: anyone else is shown it, and whose it is. A device
   // nobody marked is shown how to mark it.
   const { onlyReads } = state.connection;
   const fixed = onlyReads === true || state.connection.cantSetTurnLimit === true;
-  const title = "Stop a reply that runs longer than";
+  const title = T.title;
   const commit = () => {
-    if (draft === null) return;
-    const next = Number(draft);
-    if (!Number.isInteger(next) || next < 1 || next > 1440) {
-      setError("Use a whole number of minutes from 1 to 1440.");
+    if (draft === null || saving.current === draft || error === CONNECTION_CHANGED) return;
+    // A reconnect may refresh only the hello, and only while the original limit still stands.
+    if (
+      !sameStamp(draft.stamp, state.connection) ||
+      draft.address !== gatewayUrl ||
+      (draft.stamp.hello !== hello &&
+        (state.connection.status !== "connected" || draft.from !== state.turnLimitMinutes))
+    ) {
+      setError(CONNECTION_CHANGED);
+      return;
+    }
+    const next = Number(draft.text);
+    if (!validMinutes(next)) {
+      setError(T.invalid);
       return;
     }
     setError(null);
-    setDraft(null);
-    if (next === minutes) return;
-    void send({ type: "setTurnLimit", minutes: next }).then(
-      () => announce(`Replies stop after ${next} minutes`),
-      (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)),
+    if (next === minutes) return setDraft(null);
+    // Enter followed by blur saves once. A late answer must leave a newer edit alone.
+    saving.current = draft;
+    void send({ type: "setTurnLimit", minutes: next, stamp: { ...draft.stamp, hello } }).then(
+      () => {
+        if (saving.current !== draft) return;
+        saving.current = null;
+        setDraft(null);
+        announce(`Replies stop after ${next} minutes`);
+      },
+      (failure: unknown) => {
+        if (saving.current !== draft) return;
+        saving.current = null;
+        const why = failure instanceof Error ? failure.message : String(failure);
+        setError(why.includes(CHANGED_WHILE_CHOOSING) ? CONNECTION_CHANGED : why);
+      },
     );
   };
   return (
@@ -107,9 +141,9 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
           onlyReads
             ? unmarkedChangeWords(state.connection)
             : fixed
-              ? "Only the owner can change this."
+              ? T.owner
               : engine
-                ? "For every bot, whichever device started the reply."
+                ? T.all
                 : "For replies started on this device."
         }
         testId="turn-limit-row"
@@ -126,19 +160,28 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
               min={1}
               max={1440}
               step={1}
-              value={draft ?? String(minutes)}
+              value={draft?.text ?? String(minutes)}
               data-testid="turn-limit"
               // Its unit is part of its name: "minutes" beside it is hidden from a screen reader.
               aria-labelledby="turn-limit-label turn-limit-unit"
               aria-describedby="turn-limit-note"
               aria-invalid={error ? true : undefined}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => {
+                const start =
+                  draft && saving.current !== draft && error !== CONNECTION_CHANGED
+                    ? draft
+                    : { stamp: { gatewayId, target, hello }, address: gatewayUrl, from: minutes };
+                saving.current = null;
+                if (error === CONNECTION_CHANGED) setError(null);
+                setDraft({ ...start, text: event.target.value });
+              }}
               onBlur={commit}
               onKeyDown={(event) => {
                 if (event.key === "Enter") commit();
                 // An edit Escape drops puts the saved value back, and Settings stays open.
                 if (event.key === "Escape" && draft !== null) {
                   event.preventDefault();
+                  saving.current = null;
                   setDraft(null);
                   setError(null);
                 }
@@ -152,7 +195,7 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
       </SettingsRow>
       <InfoCard id="turn-limit-note">
         {engine
-          ? `At the limit Clawtrate stops the reply so it doesn't hang. The reply ends with a note naming the limit; send a message to pick up where it left off. It applies to every reply on ${machineName(state.connection)}, whichever device started it.`
+          ? T.note(machineName(state.connection))
           : "At the limit Clawtrate asks the gateway to stop the reply, so it doesn't hang. Once the gateway confirms, the reply ends with a note naming the limit. Send a message to pick up where it left off. It applies to replies this device starts."}
       </InfoCard>
       {error && (

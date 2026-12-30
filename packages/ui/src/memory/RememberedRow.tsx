@@ -18,7 +18,8 @@ import { useBridgeIfAny } from "../bridge.tsx";
 import { engineToolOf } from "../live.ts";
 import { noteMemoryChanged, useMemoryChanges } from "./memory-changes.ts";
 import { forgotLine } from "./memory-groups.ts";
-import { NotPutBack, notPutBack, whoseMemory, wordsOf } from "./NotPutBack.tsx";
+import { notPutBack, whoseMemory, wordsOf } from "./memory-edits.ts";
+import { NotPutBack } from "./NotPutBack.tsx";
 
 const REMOVED = "This was already removed.";
 const PUT_BACK = "Put back.";

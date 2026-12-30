@@ -1086,6 +1086,150 @@ it("#6134: with no room on the disk the words are there after a restart, and the
   await later.quit();
 });
 
+function unreadablePlan() {
+  const rejected = new File(["new"], "plan.txt", { type: "text/plain" });
+  rejected.arrayBuffer = async () => {
+    throw new Error("Could not read the file.");
+  };
+  return rejected;
+}
+
+it.each([false, true])(
+  "#8090: reopening still names a file that failed to read unless removed (removed: %s)",
+  async (removed) => {
+    const engine = engineId();
+    const first = await start(engine, null);
+    const at = await first.chat();
+    await at.type("Check the plan");
+    await at.addHeld(unreadablePlan());
+    await waitUntil(() => at.busy() === 0, "the read refused");
+    expect(first.files()[0]?.info).toBeNull();
+    if (removed) await at.takeOff("plan.txt");
+    await first.quit();
+
+    const later = await start(engine, null);
+    const back = await later.chat();
+    expect(back.words()).toBe("Check the plan");
+    // A saved unreadable chip can offer Choose again in place of the reminder.
+    const reminders = [back.has("plan.txt wasn't kept."), back.has("Choose again for plan.txt")];
+    expect(reminders.filter(Boolean)).toHaveLength(removed ? 0 : 1);
+    await later.quit();
+  },
+);
+
+it("#8090: a rejected replacement leaves the missing file reminder until a readable file is added", async () => {
+  const engine = engineId();
+  const first = await start(engine, null);
+  const at = await first.chat();
+  await at.type("Check the plan");
+  await at.add("plan.txt");
+  await first.quit();
+
+  const later = await start(engine, null);
+  const back = await later.chat();
+  const note = "plan.txt wasn't kept.";
+  expect(back.has(note)).toBe(true);
+  await back.addHeld(unreadablePlan());
+  await waitUntil(() => back.busy() === 0, "the read refused");
+  expect(later.files()[0]?.info).toBeNull();
+  expect(back.has(note)).toBe(true);
+  await back.takeOff("plan.txt");
+  expect(back.has(note)).toBe(true);
+  await back.close();
+
+  const again = await later.chat();
+  expect(again.has(note)).toBe(true);
+  await again.add("plan.txt");
+  expect(again.has(note)).toBe(false);
+  await later.quit();
+});
+
+it("#8090: a dropped folder leaves the missing file reminder until a readable file is added", async () => {
+  const engine = engineId();
+  const first = await start(engine, null);
+  const at = await first.chat();
+  await at.type("Check the plan");
+  await at.add("plan.txt");
+  await first.quit();
+
+  const later = await start(engine, null);
+  const back = await later.chat();
+  const note = "plan.txt wasn't kept.";
+  expect(back.has(note)).toBe(true);
+  const { droppedFiles, FOLDER } = await import("../src/file-refusals.ts");
+  const rejected = new File([], "plan.txt");
+  const [folder] = droppedFiles({
+    files: [rejected] as unknown as FileList,
+    items: [
+      { kind: "file", webkitGetAsEntry: () => ({ isDirectory: true }) },
+    ] as unknown as DataTransferItemList,
+  });
+  await back.addHeld(folder!);
+  expect(back.has(FOLDER)).toBe(true);
+  await back.takeOff("plan.txt");
+  expect(back.has(note)).toBe(true);
+  await back.close();
+
+  const again = await later.chat();
+  expect(again.has(note)).toBe(true);
+  await again.add("plan.txt");
+  expect(again.has(note)).toBe(false);
+  await later.quit();
+});
+
+it("#7127: only the file added again leaves the note, even after leaving the chat", async () => {
+  const engine = engineId();
+  const first = await start(engine, null);
+  const at = await first.chat();
+  await at.type("Compare these");
+  await at.add("plan.txt");
+  await at.add("costs.txt");
+  await first.quit();
+
+  const later = await start(engine, null);
+  const back = await later.chat();
+  const both = "plan.txt and costs.txt weren't kept.";
+  const one = "costs.txt wasn't kept.";
+  expect(back.has(both)).toBe(true);
+  await back.add("other.txt");
+  expect(back.has(both)).toBe(true);
+  await back.add("plan.txt");
+  expect(back.has(one)).toBe(true);
+  await back.close();
+
+  const again = await later.chat();
+  expect(again.has(one)).toBe(true);
+  await again.press();
+  expect(later.sent).toHaveLength(1);
+  expect(again.has(one)).toBe(false);
+  await later.quit();
+});
+
+it("#7127: a replacement counts once among namesakes and clearing the draft clears the note", async () => {
+  const engine = engineId();
+  const first = await start(engine, null);
+  const at = await first.chat();
+  await at.type("Compare these");
+  await at.add("plan.txt", "First");
+  await at.add("plan.txt", "Second");
+  await first.quit();
+
+  const later = await start(engine, folder());
+  const back = await later.chat();
+  const one = "plan.txt wasn't kept.";
+  await back.add("plan.txt", "First");
+  expect(back.has(one)).toBe(true);
+  await back.close();
+  const again = await later.chat();
+  expect(again.has(one)).toBe(true);
+  await again.takeOff("plan.txt");
+  await again.type("");
+  expect(again.has(one)).toBe(false);
+  await again.type("New draft");
+  expect(again.has(one)).toBe(false);
+  await later.quit();
+});
+
 it("#6134: a file that is gone from the disk says so on its chip, and its words are there", async () => {
   const [engine, dir] = [engineId(), folder()];
   const first = await start(engine, dir);
@@ -2040,6 +2184,9 @@ it.each([false, true])(
     expect(next.files().map(({ changed }) => changed)).toEqual(times);
     expect(back.removes()).toEqual(was);
     expect(back.chips()[0]).toContain(UNREAD);
+    // Both say it on their chips, not only to a screen reader.
+    for (const [place, chip] of back.chips().entries())
+      expect(chip).toContain(/Changed .*/.exec(was[place]!)![0]);
     await next.quit();
   },
 );
@@ -2233,6 +2380,31 @@ it("#6134: a file says nothing of it while it is being written", async () => {
   expect(at.chips()[0]).toContain("plan.txt");
   expect(at.chips()[0]).not.toContain(CLOSES);
   await app.quit();
+});
+
+it("#6648: a moved file that the browser has no room to name counts as lost by a restart, until it has", async () => {
+  const minute = minutes();
+  const [engine, dir] = [engineId(), folder()];
+  const app = await start(engine, dir);
+  const at = await app.chat();
+  await at.type("The map of the beds");
+  const { setItem } = localStorage;
+  localStorage.setItem = (name, value) => {
+    if (name.startsWith("clawtrate.draft-unread-files.")) throw new Error("no room in the storage");
+    setItem.call(localStorage, name, value);
+  };
+  await addMoved(at);
+  expect(at.chips()[0]).toContain(UNREAD);
+  await waitUntil(() => at.loses() === 1, "that a restart loses it");
+  // With room in the storage again, it is named by itself, and a restart has it.
+  localStorage.setItem = setItem;
+  await minute();
+  await waitUntil(() => at.loses() === 0, "that it is kept");
+  await app.quit();
+
+  const next = await start(engine, dir);
+  expect((await next.chat()).chips()[0]).toContain(UNREAD);
+  await next.quit();
 });
 
 /** Numbers from 0 up to 1 that are the same for each run of a seed. */

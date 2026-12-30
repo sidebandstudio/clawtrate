@@ -5,7 +5,9 @@
 // and not known, which offers a check that only reads and a separate retry.
 
 import {
+  ENGINE_UNCONFIRMED,
   changedFields,
+  sameSchedule,
   fieldsOf,
   listedBots,
   randomId,
@@ -43,6 +45,7 @@ import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
 import { Dialog, focusInside } from "../bots/Dialog.tsx";
 import { Note, Select } from "../bots/parts.tsx";
 import { RoutineModel } from "../bots/BotsModel.tsx";
+import { useNowUntil } from "../bots/UsedUp.tsx";
 import {
   draftOf,
   AT_A_TIME,
@@ -56,6 +59,9 @@ import {
   problems,
   SCHEDULE_KINDS,
   nextRunLine,
+  scheduleOf,
+  skipGuard,
+  skipPreview,
   WEEK_DAYS,
   whenWords,
   withKind,
@@ -66,6 +72,16 @@ import {
   type Problems,
   type WhenKind,
 } from "./draft.ts";
+import { TeamChatLine, TeamNote } from "../team-chat/ScheduleParts.tsx";
+import {
+  madeHere,
+  saveHere,
+  teamChanges,
+  teamPlaceOf,
+  type TeamPlace,
+  type TeamSend,
+} from "../team-chat/schedule.ts";
+import { changeWords } from "./recovery-words.ts";
 import { RoutineSummary } from "./RoutineSummary.tsx";
 import { useKeyedRead } from "./read.ts";
 import { inTeamChat } from "./runnable.ts";
@@ -84,6 +100,8 @@ export type EditorTarget =
       botId: string | null;
       from?: Draft;
       source?: { chat: string } | { routine: string };
+      /** Its bot and where it runs are fixed: a bot team's own chat (#6499). */
+      team?: TeamPlace;
     }
   | { mode: "edit"; routine: Routine };
 
@@ -138,23 +156,40 @@ export type Left = {
 };
 type Mine = { draft: Draft; base: RoutineFields };
 
+/** `here`: the team chat a create was sent for (#6499). */
 type Asked =
-  | { key: string; botId: string }
+  | { key: string; botId: string; here?: TeamSend }
   | { id: string; original: RoutineFields; expected: RoutineFields };
+
+const teamSheet = (engineId: string, botId: string | null, taskId: string, pairing: string) =>
+  sheetKey(engineId, botId, "team-routine", taskId, pairing);
+
+/** The form left with changes, or a save in doubt, for the bot team's chat `taskId` (#6499). */
+export const leftForTeam = (
+  engineId: string | null,
+  botId: string,
+  taskId: string,
+  pairing: string | null | undefined,
+) =>
+  engineId === null
+    ? null
+    : (keptSheet<Left>(teamSheet(engineId, botId, taskId, pairing ?? ""))?.mode ?? null);
 
 /** What the editor is kept under on the engine: its routine, or what a new one started from. */
 const keptAs = (engineId: string, target: EditorTarget, pairing: string): string => {
   if (target.mode === "edit")
     return sheetKey(engineId, target.routine.botId, "routine", target.routine.id, pairing);
+  if (target.team) return teamSheet(engineId, target.botId, target.team.taskId, pairing);
   const { source } = target;
   // A copy's goes with the routine it is of.
   if (source && "routine" in source)
     return sheetKey(engineId, target.botId, "routine", source.routine, pairing, "copy");
-  const { name = "", text = "", when, date = "" } = target.from ?? {};
+  const { name = "", text = "", when, date = "", files = [] } = target.from ?? {};
   const day = when === "once" ? date : "";
-  // The same words from another chat are another routine.
+  // The same words from another chat, or with other files, are another routine.
   const chat = source ? [source.chat] : [];
-  const start = sha256Hex(utf8Bytes(JSON.stringify([name, text, day, ...chat])));
+  const own = files.map((file) => file.id);
+  const start = sha256Hex(utf8Bytes(JSON.stringify([name, text, day, ...chat, ...own])));
   return sheetKey(engineId, target.botId, "new-routine", start, pairing);
 };
 
@@ -167,18 +202,55 @@ function Preview({
   on,
   engine,
   edit,
+  clearsSkip,
 }: {
   draft: Draft;
   now: number;
   on: string;
   engine: boolean;
   edit: PreviewEdit | undefined;
+  clearsSkip: boolean;
 }) {
-  const { text, hasNext } = nextRunLine(draft, now, on, engine, edit);
+  // A new or changed interval starts at Save. Keep its preview current even while
+  // the person leaves the form open without typing.
+  const interval = draft.when === "every" && !draft.cron.trim();
+  const [minute, setMinute] = useState(now);
+  useEffect(() => {
+    if (!interval) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const at = Date.now();
+      setMinute(at);
+      timer = setTimeout(tick, 60_000 - (at % 60_000));
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [interval]);
+  const routine = edit?.current;
+  const skipAt = routine?.skipAt;
+  const current = useNowUntil([skipAt]);
+  const schedule = scheduleOf(draft);
+  const skip = skipPreview(edit, schedule, current, clearsSkip);
+  const unchanged = routine && sameSchedule(routine.schedule, schedule);
+  const saved =
+    unchanged && routine.enabled && !routine.gated && schedule.kind === "every"
+      ? routine.nextRunAt
+      : undefined;
+  const { text, hasNext } = skip?.next
+    ? { text: skip.next, hasNext: true }
+    : nextRunLine(draft, interval ? minute : now, on, engine, edit, saved ?? undefined);
   return (
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
       <ClockIcon />
-      <span>{text}</span>
+      <span>
+        {text}
+        {skip && (
+          <>
+            <br />
+            {skip.line}
+          </>
+        )}
+      </span>
     </p>
   );
 }
@@ -268,7 +340,7 @@ export function Editor({
   const [mode, setMode] = useState(left?.mode ?? target);
   const id = mode.mode === "edit" ? mode.routine.id : null;
   const cached = store.routines.find((each) => each.id === id);
-  const removed = id !== null && store.removed?.id === id;
+  const removed = id !== null && !cached && store.removed?.id === id;
   // The global list is capped; only a gateway read or removal event can confirm deletion.
   const [read] = useKeyedRead(
     id && !cached && !removed && connection.status === "connected"
@@ -325,6 +397,22 @@ export function Editor({
   // The hello that was current when the editor opened: a later one is another
   // connection, whose identity cannot be told from this draft's gateway's.
   const [openedAt] = useState(connection.connectedAt);
+  // A bot team's chat: the engine's word that this person can save here now, as they were shown it.
+  const team = mode.mode === "new" ? mode.team : undefined;
+  const teamNow = team ? teamPlaceOf(state, draft.botId, team.taskId) : null;
+  const moved = team ? teamChanges(state, team) : [];
+  const [review, reviewAgain] = useKeyedRead(
+    teamNow && moved.length === 0
+      ? JSON.stringify([gateway, connection.hello, team!.taskId, teamNow.team.revision])
+      : null,
+    () =>
+      bridge.invoke({
+        type: "readTeamRoutine",
+        ...{ taskId: team!.taskId, botId: draft.botId, stamp },
+        ...{ teamId: teamNow!.team.id, teamRevision: teamNow!.team.revision },
+      }),
+  );
+  const teamGuard = review.status === "ready" ? review.value?.guard : undefined;
   const attempt = useRef(0);
   const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -368,10 +456,11 @@ export function Editor({
   const source = target.mode === "new" ? target.source : undefined;
   const fromMessage = source && "chat" in source ? source.chat : null;
   const main = fromMessage === null ? tasks?.find((each) => each.isMain === true) : undefined;
-  const candidate =
-    fromMessage === null
-      ? openChat
-      : tasks?.find((each) => each.key === fromMessage && !each.teamChat);
+  // Opened through a link it can be in no list: the engine answers for it, also when it is gone.
+  const written =
+    tasks?.find((each) => each.key === fromMessage) ??
+    (openChat?.key === fromMessage ? openChat : undefined);
+  const candidate = fromMessage === null ? openChat : written?.teamChat ? undefined : written;
   const chat =
     candidate?.botId === draft.botId && !candidate.channel && !candidate.cantWrite
       ? candidate
@@ -379,8 +468,8 @@ export function Editor({
         ? undefined
         : main;
   const canFile = admin && connection.routineFiles === true && !theirs;
-  // A bot team's routine takes none: one it has can only be removed.
-  const noFiles = kept !== undefined && inTeamChat(state, kept);
+  // A bot team's routine takes none: one it has can only be removed, and a name is never looked for.
+  const noFiles = team !== undefined || (kept !== undefined && inTeamChat(state, kept));
   const fileChat = canFile && !noFiles ? (chat?.key ?? null) : null;
   // The one chat its runs go to can have a model of its own.
   const runsIn = state.tasksByBot[draft.botId]?.find((each) => each.key === kept?.sharedSessionKey);
@@ -475,6 +564,8 @@ export function Editor({
     },
     [gateway, sheetId],
   );
+  const current = changed ?? live ?? accepted;
+  const guard = current && skipGuard(connection, current);
   const set = (change: Partial<Draft>) => setDraft((each) => ({ ...each, ...change }));
 
   const focusField = (field: keyof Problems) => {
@@ -508,7 +599,7 @@ export function Editor({
     }),
     [mode, original, accepted, opening, draft, mine, createdBy],
   );
-  const needsFiles = missingFiles || adding || !named.settled || named.found.uses.length > 0;
+  const needsFiles = missingFiles || adding || files.files.length > (draft.files?.length ?? 0);
   const submit = (against = accepted, asNew = mode.mode === "new") => {
     if (asNew && mode.mode === "edit" && !accepted?.canRecreate) return;
     const submittedAt = Date.now();
@@ -516,6 +607,12 @@ export function Editor({
     setPressed(null);
     // A retry sends the original choices, even if the clock, machine zone or chat files moved.
     const retry = save.status === "unknown" && "key" in save.asked;
+    // In a team's chat a retry goes to the team as it was sent the first time, whatever changed since.
+    const sentHere = retry && "here" in save.asked ? save.asked.here : undefined;
+    const here =
+      sentHere ?? (teamNow && teamGuard ? { place: teamNow, guard: teamGuard } : undefined);
+    if (team && !here) return;
+    if (team) setGone(false);
     let fields: RoutineFields;
     if (retry) fields = save.sent;
     else {
@@ -525,7 +622,7 @@ export function Editor({
         return;
       }
       fields = fieldsOfDraft(draft);
-      if (files.files.length > 0) fields.files = files.files;
+      if (!team && files.files.length > 0) fields.files = files.files;
       if (original && against && (against.payload !== "agentTurn" || against.textCut))
         fields.text = original.text;
       const schedule = fields.schedule;
@@ -545,7 +642,7 @@ export function Editor({
         ? { id: mode.routine.id, original, expected: fieldsOf(against) }
         : retry
           ? save.asked
-          : { key: randomId(), botId: draft.botId };
+          : { key: randomId(), botId: draft.botId, ...(here && { here }) };
     const id = (attempt.current += 1);
     const sentOn = connection.gatewayId;
     // Mark the draft before Create leaves. If storage refuses, leave no draft to retry.
@@ -568,8 +665,9 @@ export function Editor({
       // Also once something else closed the editor: what it kept is saved.
       if (result.status === "saved") over(submitted);
       if (id !== attempt.current || sentOn !== state.connection.gatewayId) return;
-      // A retry that never left or was refused before reaching the record proves nothing.
-      if (retry && (result.status === "not-sent" || result.status === "refused")) {
+      // A retry that never left or was refused before reaching the record proves nothing. In a team's
+      // chat it was looked up by its receipt first (`saveHere`), so there a refusal is the last word.
+      if (retry && !here && (result.status === "not-sent" || result.status === "refused")) {
         const error = result.status === "refused" ? result.error : save.error;
         setSave({ ...save, error, check: { status: "idle" } });
         return;
@@ -594,6 +692,7 @@ export function Editor({
         setSave(result);
         // It may be for a file that left the chat since: what the words name is looked at again.
         if (result.status === "refused") named.again();
+        if (team) reviewAgain();
       }
     };
     const timer = setTimeout(() => {
@@ -619,17 +718,21 @@ export function Editor({
             edit: fields,
             expected: { ...asked.expected, updatedAt: against!.updatedAt },
             stamp,
+            ...guard,
           })
         : // Let the desktop copy's queued change go to the host first.
-          Promise.resolve().then(() =>
-            bridge.invoke({
-              type: "createRoutine",
-              input: { ...fields, botId: asked.botId },
-              key: asked.key,
-              reuseKey: true,
-              stamp,
-            }),
-          );
+          Promise.resolve().then(() => {
+            const input = { ...fields, botId: asked.botId };
+            return here
+              ? saveHere(bridge, here, { input, commandId: asked.key, stamp }, retry)
+              : bridge.invoke({
+                  type: "createRoutine",
+                  input,
+                  key: asked.key,
+                  reuseKey: true,
+                  stamp,
+                });
+          });
     void request
       .then(settle, (error: unknown) => settle({ status: "unknown", error: errorText(error) }))
       .finally(() => clearTimeout(timer));
@@ -669,6 +772,20 @@ export function Editor({
       );
     at({ status: "checking" });
     try {
+      if (team && "key" in asked) {
+        if (!admin) throw new Error(`Clawtrate can't ask ${on} now.`);
+        const made = await madeHere(bridge, asked.key, stamp);
+        if (id !== attempt.current) return;
+        if (made?.status === "saved") {
+          over();
+          return onSaved(made.routine, true);
+        }
+        if (!made) return at({ status: "missing" });
+        attempt.current += 1;
+        setSave({ status: "idle" });
+        setGone(true);
+        return;
+      }
       // `gateway` is the one the save was written to: it never changes once bound.
       const found =
         "key" in asked
@@ -732,6 +849,9 @@ export function Editor({
   const leave = (then: () => void) => {
     if (saving) return;
     setPressed(null);
+    // A create in doubt in a team's chat stays kept as it was sent, and is there when this opens
+    // again: let go of, the next one would have another id, and both could be made.
+    if (team && save.status === "unknown") return then();
     if (asking) setAsking(null);
     else if (unsaved) {
       cameFrom.current = document.activeElement?.id ?? "";
@@ -775,6 +895,14 @@ export function Editor({
         </p>
       </Note>,
     );
+  if (team && gone)
+    notes.push(
+      <Note tone="warn" key="made-gone" testId="editor-made-gone">
+        <p role="alert">
+          <strong>The routine was made, and has been deleted since.</strong>
+        </p>
+      </Note>,
+    );
   if (save.status === "refused")
     notes.push(
       <Note tone="danger" key="refused" testId="editor-refused">
@@ -797,8 +925,8 @@ export function Editor({
             </>
           ) : save.reason === "changed" ? (
             <>
-              <strong>Not saved.</strong> The connection changed since this was opened, so nothing
-              was sent.
+              <strong>Not saved.</strong> {team ? "This chat, its team or the" : "The"} connection
+              changed since this was opened, so nothing was sent.
             </>
           ) : (
             <>
@@ -831,7 +959,8 @@ export function Editor({
             </>
           ) : (
             <>
-              <strong>Not confirmed.</strong> {save.error} This may or may not have saved.{" "}
+              <strong>Not confirmed.</strong>{" "}
+              {save.error !== ENGINE_UNCONFIRMED && `${save.error} `}This may or may not have saved.{" "}
               {c.status === "failed"
                 ? `Couldn't check: ${c.error}`
                 : `Check what ${on} has before saving again.`}
@@ -882,6 +1011,24 @@ export function Editor({
       </Note>,
     );
   }
+  const unsure = review.status === "error" || (review.status === "ready" && !teamGuard);
+  if (
+    team &&
+    !busy &&
+    connection.status === "connected" &&
+    (!teamNow || moved.length > 0 || unsure)
+  )
+    notes.push(
+      <TeamNote
+        key="team"
+        moved={changeWords(moved, (each) => bots.find(({ id }) => id === each)?.name ?? "A bot")}
+        usable={teamNow !== null}
+        onUse={() => {
+          if (moved.length > 0) setMode({ mode: "new", botId: draft.botId, team: teamNow! });
+          else reviewAgain();
+        }}
+      />,
+    );
   if (changed && !deleted)
     notes.push(
       <Note tone="warn" key="changed" testId="editor-changed">
@@ -981,10 +1128,16 @@ export function Editor({
     </label>
   );
 
-  const current = changed ?? live ?? accepted;
   const edit = !deleted && original && current ? { original, current } : undefined;
   const preview = (
-    <Preview draft={draft} now={checkedAt ?? now} on={on} engine={engine} edit={edit} />
+    <Preview
+      draft={draft}
+      now={checkedAt ?? now}
+      on={on}
+      engine={engine}
+      edit={edit}
+      clearsSkip={!!guard}
+    />
   );
   let when: ReactNode;
   if (draft.locked) {
@@ -1155,7 +1308,7 @@ export function Editor({
             />
           </Field>
         )}
-        {mode.mode === "new" ? (
+        {mode.mode === "new" && !team ? (
           <Field id="e-target" label="Runs in" error={undefined}>
             <Select
               label="Runs in"
@@ -1170,7 +1323,9 @@ export function Editor({
           <div className="r-field">
             <span className="r-label">Runs in</span>
             <p className="r-locked">
-              {ENGINE_TARGETS.find(([value]) => value === draft.target)?.[1] ?? null}
+              {team
+                ? "This team chat"
+                : (ENGINE_TARGETS.find(([value]) => value === draft.target)?.[1] ?? null)}
             </p>
           </div>
         )}
@@ -1288,6 +1443,7 @@ export function Editor({
         </header>
         <div className="b-body" ref={bodyRef}>
           {notes}
+          {team && <TeamChatLine state={state} place={team} />}
           <fieldset
             className="r-fields"
             disabled={busy || readOnly}
@@ -1309,7 +1465,7 @@ export function Editor({
                   {...asRead}
                 />
               </Field>
-              {mode.mode === "new" ? (
+              {mode.mode === "new" && !team ? (
                 <Field id="e-bot" label="Bot" error={undefined}>
                   <span className="r-bot-pick">
                     {bot && <Avatar bot={bot} />}
@@ -1328,7 +1484,10 @@ export function Editor({
               ) : (
                 <div className="r-field">
                   <span className="r-label">Bot</span>
-                  <p className="r-bot-fixed" title="To run it on another bot, make a new routine.">
+                  <p
+                    className="r-bot-fixed"
+                    title={team ? undefined : "To run it on another bot, make a new routine."}
+                  >
                     {bot && <Avatar bot={bot} />}
                     <span>{botName}</span>
                   </p>
@@ -1422,7 +1581,8 @@ export function Editor({
               state={state}
               bot={bot}
               newTask={draft.target === "isolated"}
-              taskKey={kept?.sharedSessionKey}
+              taskKey={team ? team.taskId : kept?.sharedSessionKey}
+              saving={team !== undefined}
               routine={kept}
               disabled={busy}
               leave={leave}
@@ -1432,7 +1592,9 @@ export function Editor({
             />
           )}
           {mode.mode === "new" ? (
-            <span className="r-foot-hint">Creating it doesn&apos;t run it.</span>
+            <span className="r-foot-hint">
+              {team ? "Nothing is sent now." : "Creating it doesn't run it."}
+            </span>
           ) : (
             onDetails &&
             !deleted && (
@@ -1464,7 +1626,7 @@ export function Editor({
                   type="button"
                   className="button r-primary"
                   data-variant="primary"
-                  disabled={saving || adding}
+                  disabled={saving || adding || (team !== undefined && !teamGuard)}
                   onClick={() => {
                     if (named.settled && held === undefined) return submit();
                     // What stopped it may be over by now: that is asked once more.

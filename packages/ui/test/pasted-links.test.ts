@@ -147,23 +147,24 @@ async function box({
     ...{ invoke, send: invoke },
   } as unknown as ClawtrateBridge;
   const none = () => {};
-  const page = createElement(BridgeProvider, {
-    bridge,
-    children: createElement(ThreadLinksContext, {
-      value: { engine: true, gatewayId: HERE, tasks: TASKS, bot: none } as never,
-      children: createElement(Composer, {
-        ...{ bot: { id: "ada", name: "Ada" }, gateway, gatewayId: HERE, taskKey: "t1" },
-        ...{ transcript: transcriptOf("t1", record, 50), connected, canAnswer: true },
-        ...{ notesHost: {}, notices: [], limits: null, needsYou: null },
-        ...{ focusRef: { current: null }, onReview: none, onNotice: none, onDismissNotice: none },
-        ...{ onClearNotices: none, onAnnounce: (words: string) => void said.push(words) },
-      } as unknown as ComponentProps<typeof Composer>),
-    }),
-  });
+  const page = () =>
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(ThreadLinksContext, {
+        value: { engine: true, gatewayId: HERE, tasks: TASKS, bot: none } as never,
+        children: createElement(Composer, {
+          ...{ bot: { id: "ada", name: "Ada" }, gateway, gatewayId: HERE, taskKey: "t1" },
+          ...{ transcript: transcriptOf("t1", record, 50), connected, canAnswer: true },
+          ...{ notesHost: {}, notices: [], limits: null, needsYou: null },
+          ...{ focusRef: { current: null }, onReview: none, onNotice: none, onDismissNotice: none },
+          ...{ onClearNotices: none, onAnnounce: (words: string) => void said.push(words) },
+        } as unknown as ComponentProps<typeof Composer>),
+      }),
+    });
   let tree!: ReturnType<typeof create>;
   const settled = () => act(() => new Promise<void>((done) => setTimeout(done, 5)));
   const draw = async () => {
-    await act(() => void (tree = create(page)));
+    await act(() => void (tree = create(page())));
     await settled();
   };
   await draw();
@@ -186,6 +187,10 @@ async function box({
     );
   return {
     ...{ sent, said, change },
+    show(next: typeof record) {
+      record = next;
+      return act(() => tree.update(page()));
+    },
     words: () => field().value,
     draftKey: `${gateway}|t1`,
     refuse: () => void (refuses = true),
@@ -264,6 +269,29 @@ describe("one chat's link, pasted alone", () => {
     await at.enter();
     expect(at.sent).toMatchObject([{ linkKeys: ["pond"] }]);
     expect(at.sent[0]!.text).toBe(`What did it say?\n\n${POND}`);
+    await at.end();
+  });
+
+  it("#4124: a pasted link becoming a chip during Stop leaves the new words ready to send once the private question closes", async () => {
+    const at = await box();
+    at.hold("linkTasks");
+    await at.paste(POND);
+    const stopping = applyEvents(asking(true), [event(4, "turn.stopping", { turnId: "u1" })]);
+    await at.show(stopping);
+    await at.change(`${POND}Compare the beds`, "insertText");
+    await at.answer();
+    expect([at.words(), at.chips()]).toEqual(["Compare the beds", ["Pond notes"]]);
+    await at.enter();
+    expect(at.sent).toEqual([]);
+    await at.show(
+      applyEvents(stopping, [
+        event(5, "request.skipped", { turnId: "u1", requestId: "q1" }),
+        event(6, "turn.ended", { turnId: "u1", status: "stopped" }),
+      ]),
+    );
+    expect(JSON.stringify([...kept])).not.toContain("Compare the beds");
+    await at.enter();
+    expect(at.sent).toMatchObject([{ text: `Compare the beds\n\n${POND}`, linkKeys: ["pond"] }]);
     await at.end();
   });
 
