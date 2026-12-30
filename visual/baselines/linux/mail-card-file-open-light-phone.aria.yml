@@ -41,7 +41,6 @@
       - button "Don’t send"
     - group "Otto, waiting for you.": Waiting for you
     - status
-  - 'button "Jump to latest: Waiting for you"': Waiting for you
   - text: Otto wants to send an email
   - button "Review"
   - button "Attach files"
