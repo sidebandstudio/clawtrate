@@ -1459,7 +1459,7 @@ function ArchivedGroup({
     };
     // `at` is read again when `reads` changes, which names it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, send, redact, bot.id, keys, goneKeys, kinds, reads]);
+  }, [open, send, redact, bot.id, bot.archivedTasks, keys, goneKeys, kinds, reads]);
   const addOlder = () => {
     if (!list || !at) return;
     wanted.current = list.pages + 1;

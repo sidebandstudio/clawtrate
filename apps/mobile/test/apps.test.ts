@@ -16,8 +16,15 @@ import { createElement, type ReactElement } from "react";
 import { Alert } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  bot as makeBot,
+  engine,
+  peer,
+  stamp,
+  until as reached,
+} from "../../../packages/engine-client/test/engine.ts";
 import { listDay } from "../../../packages/ui/src/format.ts";
-import type { AppActions } from "../src/app-actions.ts";
+import { useAppActions, type AppActions } from "../src/app-actions.ts";
 import { APP_SYMBOLS, appLine, APPS_WORDS as W, keptApps } from "../src/presentation/apps.ts";
 import { AppCard } from "../src/components/AppCard.tsx";
 import { OpenAppContext } from "../src/file-links.ts";
@@ -40,7 +47,7 @@ vi.mock("react-native", async () => ({
   ScrollView: "ScrollView",
   Pressable: "Pressable",
   Modal: "Modal",
-  Alert: { alert: vi.fn() },
+  Alert: { alert: vi.fn(), prompt: vi.fn() },
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
@@ -165,6 +172,49 @@ describe("the list of apps", () => {
         ...more,
       }),
     );
+
+  it("#8327: a delayed Rename keeps the icon and colour saved on another device", async () => {
+    const input = { name: "Lifts", icon: "dumbbell", tint: "green", html: "<p>Lifts</p>" };
+    const { address } = await engine([
+      [
+        { type: "tool", id: "make", tool: "make_app", input },
+        { type: "say", pieces: ["Done."] },
+      ],
+    ]);
+    const other = await peer(address);
+    const botId = await makeBot(other);
+    await other.apply({ type: "createTask", botId, text: "Lifts", label: null });
+    const phone = await peer(address);
+    const shown = await reached(phone.client, ({ apps }) => apps?.[0]);
+    let menu!: AppActions;
+    function Menu() {
+      menu = useAppActions(() => {});
+      return null;
+    }
+    await draw(phone.client.state, createElement(Menu));
+    menu.rename(shown);
+    const buttons = vi.mocked(Alert.prompt).mock.calls[0]![2];
+    if (!Array.isArray(buttons)) throw new Error("Expected the Rename buttons");
+    send.mockImplementationOnce((command) => phone.apply(command));
+    const command = phone.client.command;
+    phone.client.command = async (...args) => {
+      await other.apply({
+        type: "renameApp",
+        appId: shown.id,
+        icon: "flame",
+        tint: "pink",
+        stamp: stamp(other.client),
+      });
+      return command(...args);
+    };
+    buttons.find((button) => button.text === W.save)!.onPress!("Training");
+    await send.mock.results[0]!.value;
+    expect(phone.client.state.apps?.[0]).toMatchObject({
+      name: "Training",
+      icon: "flame",
+      tint: "pink",
+    });
+  });
 
   it("#7033: Recently deleted opens even when no apps remain", async () => {
     const onDeleted = vi.fn();

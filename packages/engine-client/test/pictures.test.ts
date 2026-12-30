@@ -22,7 +22,7 @@ async function twoClients() {
       type: "setBotPicture",
       botId,
       avatar,
-      expected: null,
+      expected: read ?? null,
       stamp: stamp(other.client),
       ...(read === undefined ? {} : { read }),
     });
@@ -40,6 +40,32 @@ const pictureReads = (me: Peer) =>
     .filter((frame) => frame.t === "read" && frame.kind === "bot.picture");
 
 describe("a bot's picture on the engine", () => {
+  it("#8327: a save delayed after checking the picture cannot replace another device's new picture", async () => {
+    const { me, botId, set, shown } = await twoClients();
+    await set(png("first"));
+    const read = pictureDigest((await shown(png("first"))).avatarUrl);
+    const command = me.client.command;
+    me.client.command = async (...args) => {
+      expect(args[0]).toBe("bot.picture");
+      await set(png("theirs"), read);
+      await shown(png("theirs"));
+      return command(...args);
+    };
+    const late = me.apply({
+      type: "setBotPicture",
+      botId,
+      avatar: png("late"),
+      expected: read,
+      read,
+      stamp: stamp(me.client),
+    });
+    await expect(late).rejects.toBeInstanceOf(PictureSaveRefused);
+    await expect(late).rejects.toThrow(PICTURE_REFUSED["picture-changed"]);
+    expect(await me.apply({ type: "readBotPicture", botId, stamp: stamp(me.client) })).toEqual({
+      read: pictureDigest(png("theirs")),
+    });
+  });
+
   it("is drawn from its file, read once a change; a new one replaces it, and a cleared one goes", async () => {
     const { me, other, botId, set, shown } = await twoClients();
     await shown(null);
