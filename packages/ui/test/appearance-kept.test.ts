@@ -387,7 +387,7 @@ describe("F-786: a save that storage doesn't keep", () => {
 
   it("takes a theme away in the window when storage won't let it go", () => {
     const { here, page, harbour } = withHarbour();
-    here.fail((key, value) => (key === "saved-themes" && value === null ? "throw" : undefined));
+    here.fail((key, value) => (key === "saved-themes" && value === "[]" ? "throw" : undefined));
     expect(page.store.deleteTheme(harbour.id)).toMatchObject({ kept: false });
     expect(page.store.get()).toMatchObject({ saved: [], light: "clawtrate", dark: "clawtrate" });
     expect(opened(here.storage).saved).toEqual([harbour]);

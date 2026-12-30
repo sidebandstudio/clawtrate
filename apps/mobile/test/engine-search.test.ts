@@ -11,10 +11,11 @@ import { createElement, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { waitForScreen as settle, stubAnimationFrames } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { bot } from "../../../packages/engine-client/test/engine.ts";
+import { bot, stamp } from "../../../packages/engine-client/test/engine.ts";
 import { PAUSE_MS, SAY_AFTER_MS } from "../../../packages/ui/src/search/rules.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
+import { createArrangements } from "../src/arrangements.ts";
 import { countedHolds } from "../src/holds.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
@@ -140,7 +141,9 @@ async function searchOn(more?: string, names?: { name: string; label: string }) 
   const holds = countedHolds((command) => chat.session.apply(command));
   const secrets = createSecrets();
   secrets.learn("deviceToken:wss://test", JSON.stringify({ token: SECRET }));
+  const arrangements = createArrangements({ get: () => null, set: () => {} });
   const runtime = chat.runtime({
+    arrangements,
     send: ((command: BridgeCommand) => {
       chat.commands.push(command);
       return holds.apply(command);
@@ -155,6 +158,7 @@ async function searchOn(more?: string, names?: { name: string; label: string }) 
     (state) =>
       createElement(Search, {
         state,
+        seen: {},
         kept: null,
         now: Date.now(),
         covered: false,
@@ -165,7 +169,7 @@ async function searchOn(more?: string, names?: { name: string; label: string }) 
   );
   /** The engine's message searches this phone asked for. */
   const searches = () => chat.sent("messages.search");
-  return { chat, renderer, cancelled, searches };
+  return { chat, renderer, cancelled, searches, arrangements };
 }
 
 const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn(), measureInWindow: () => {} };
@@ -210,7 +214,6 @@ describe("the search screen on the engine", () => {
       autoCorrect: false,
       autoComplete: "off",
     });
-    // The scopes are a segmented control: All, Messages, Bots, All chosen first.
     const scopes = renderer.root.findByType("Picker" as never);
     expect(scopes.props.selection).toBe("all");
     expect(
@@ -221,6 +224,7 @@ describe("the search screen on the engine", () => {
       ["All", [{ modifier: "tag", args: ["all"] }]],
       ["Messages", [{ modifier: "tag", args: ["messages"] }]],
       ["Bots", [{ modifier: "tag", args: ["bots"] }]],
+      ["Unread", [{ modifier: "tag", args: ["unread"] }]],
     ]);
     expect(startsWith(renderer, "search-group-")).toEqual([]);
     expect(all(renderer, "search-status")).toEqual([]);
@@ -232,6 +236,40 @@ describe("the search screen on the engine", () => {
     expect(padding.findAll((node) => node === hint)).toHaveLength(1);
     await press(one(renderer, "search-cancel"));
     expect(cancelled).toEqual([1]);
+  });
+
+  it("#6366: lifting off an unread result without opening it leaves its mark alone", async () => {
+    const { chat, renderer, searches, arrangements } = await searchOn();
+    const { key, me, session } = chat;
+    await act(async () => {
+      await session.apply({ type: "closeSession", key });
+      await session.apply({
+        type: "markTask",
+        key,
+        unread: true,
+        opened: false,
+        stamp: stamp(me.client),
+      });
+      await until(() => chat.task().unreadMarker != null);
+    });
+    const before = chat.sent("task.mark");
+    const follow = vi.spyOn(me.client, "follow");
+    await act(async () =>
+      renderer.root.findByType("Picker" as never).props.onSelectionChange("unread"),
+    );
+    const id = `search-option-task:${key}`;
+    const gateway = me.client.state.connection.gatewayId!;
+    const hide = (hidden: boolean) =>
+      act(async () => arrangements.change(gateway, { op: "hide", botId: chat.botId, hidden }));
+    await hide(true);
+    expect(all(renderer, id)).toHaveLength(0);
+    await hide(false);
+    await act(async () => one(renderer, id).props.onPressIn({ nativeEvent: {} }));
+    expect(follow).toHaveBeenCalledWith(key, true);
+    await press(one(renderer, "search-cancel"));
+    expect(searches()).toEqual([]);
+    expect(chat.sent("task.mark")).toEqual(before);
+    expect(chat.task().unread).toBe(true);
   });
 
   it("filters bots and task titles at once, and asks the engine for messages once typing pauses", async () => {
