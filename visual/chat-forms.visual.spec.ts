@@ -128,6 +128,59 @@ for (const size of SIZES.filter(({ name }) => name === "1440"))
   test.describe(`forms in a chat, ${size.name}`, () => {
     test.use(contextFor(size));
 
+    for (const reset of ["clears only Note", "replaces Note inside a form"]) {
+      for (const result of ["refused", "saved"]) {
+        test(`#7993: when Add ${reset}, the first copy stays after the next entry is ${result}`, async ({
+          page,
+        }) => {
+          const replace = reset.startsWith("replaces");
+          const { card, inside } = await openApp(
+            page,
+            `
+            ${replace ? "<form>" : '<label>Title<input id="title"></label>'}
+            <label id="label">Note<input id="note"></label>
+            <button id="save">Add</button><p id="now">Ready</p>
+            ${replace ? "</form>" : ""}
+            <script>
+              let count = 0;
+              document.getElementById("save").addEventListener("click", () => {
+                const note = document.getElementById("note");
+                const title = document.getElementById("title");
+                const status = document.getElementById("now");
+                const n = ++count;
+                app.records("sets").add({ ...(title && {date:title.value}), exercise:note.value })
+                  .then(() => status.textContent = "saved " + n, () => status.textContent = "refused " + n);
+                if (title) note.value = "";
+                else {
+                  const next = document.createElement("input");
+                  next.id = "note";
+                  note.replaceWith(next);
+                }
+              });
+            </script>`,
+          );
+          if (!replace) await inside.getByLabel("Title").fill("Work");
+          const note = inside.getByLabel("Note");
+          const copy = card.getByRole("group", { name: /You had typed/ });
+          const first = "A".repeat(4001);
+          const second = result === "saved" ? "B" : "B".repeat(4001);
+          const add = async (words: string, outcome: string) => {
+            await note.fill(words);
+            await inside.getByText("Add", { exact: true }).click();
+            await expect(inside.locator("#now")).toHaveText(outcome);
+            await expect(note).toHaveValue("");
+          };
+          await add(first, "refused 1");
+          await expect(copy).toContainText("Note: " + first);
+          if (!replace) await expect(inside.getByLabel("Title")).toHaveValue("Work");
+          await add(second, result + " 2");
+          await expect(copy).toContainText("Note: " + first);
+          await expect(copy.locator("b")).toHaveCount(result === "saved" ? 1 : 2);
+          if (result === "refused") await expect(copy).toContainText("Note: " + second);
+        });
+      }
+    }
+
     test("#7993: a styled password stays covered even when the page uncovers it", async ({
       page,
     }) => {
@@ -184,7 +237,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440"))
       );
       await inside.getByText("Save").click();
       await expect(
-        card.getByRole("status").filter({ hasText: "There’s no room to keep another entry." }),
+        card.getByRole("status").filter({ hasText: "There's no room to keep another entry." }),
       ).toBeVisible();
       await expect(card.getByRole("button", { name: "Copy what you typed" })).toHaveCount(0);
     });

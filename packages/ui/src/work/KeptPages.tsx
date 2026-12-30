@@ -105,18 +105,6 @@ const textOf = (fields: readonly TypedField[]) =>
     .map(([, words]) => words.trim())
     .sort();
 
-function owner(place: string, now: Now | null) {
-  const [home, engine, pairing, , , id] = JSON.parse(place) as Where;
-  if (
-    !now ||
-    (now.botHomeId ?? null) !== home ||
-    now.connection.gatewayId !== engine ||
-    (now.connection.pairingId ?? "") !== pairing
-  )
-    return;
-  return now.apps?.find((app) => app.id === id)?.botId;
-}
-
 /** The place a page had before it was saved as the app of `place`. */
 function asPage(place: string | null): string | null {
   if (place === null) return null;
@@ -189,7 +177,6 @@ export function createKeptPages(lot: () => HTMLElement | null) {
   const left = new Map<string, { fields: readonly TypedField[]; hold(edited: boolean): void }>();
   const entries = new Map<string, Refusal[]>();
   const limited = new Set<string>();
-  const owners = new Map<string, string>();
   const listeners = new Set<() => void>();
   const tell = () => {
     for (const listener of [...listeners]) listener();
@@ -213,14 +200,8 @@ export function createKeptPages(lot: () => HTMLElement | null) {
   function changeEntries(app: string, next: Refusal[], full = false) {
     if (full) limited.add(app);
     else limited.delete(app);
-    if (next.length || full) {
-      entries.set(app, next);
-      const bot = owner(app, now);
-      if (bot) owners.set(app, bot);
-    } else {
-      entries.delete(app);
-      owners.delete(app);
-    }
+    if (next.length || full) entries.set(app, next);
+    else entries.delete(app);
     for (const { place } of pages) if (place && appOf(place) === app) count(place);
     holdRefused(app, next.length);
     tell();
@@ -423,11 +404,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
       now = state;
       for (const page of pages)
         if (!page.view.drawn && page.place !== null && isGone(page.place, state)) remove(page);
-      for (const app of entries.keys()) {
-        const bot = owner(app, state);
-        if (isGone(app, state) || (bot !== undefined && owners.has(app) && owners.get(app) !== bot))
-          dismiss(app);
-      }
+      for (const app of entries.keys()) if (isGone(app, state)) dismiss(app);
       for (const place of left.keys()) if (isGone(place, state)) dismiss(place);
     },
   };
@@ -590,6 +567,6 @@ export function KeptWords({ place, app = null }: { place: string | null; app?: s
   );
 }
 
-const FULL = "There’s no room to keep another entry.";
+const FULL = "There's no room to keep another entry.";
 const STARTED_OVER = "This form started over. You had typed:";
 const NEVER = () => () => {};

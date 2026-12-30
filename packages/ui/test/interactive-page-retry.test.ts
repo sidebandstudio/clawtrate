@@ -457,6 +457,46 @@ const textField = (id: string, value = "") => ({
   getAttribute: (): string | null => null,
 });
 
+it.each([false, true])(
+  "#7993: typing 4,001 letters without a redraw keeps the title readable, password present %s",
+  (password) => {
+    const script = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
+    const tracking = script.slice(
+      script.indexOf("  const originalFields ="),
+      script.indexOf("  function draw("),
+    );
+    const { observeField, editField, entryOf } = runInNewContext(
+      tracking + "\ncopyLimit = 1000000; ({ observeField, editField, entryOf })",
+      {
+        tell() {},
+        getComputedStyle: (field: { id: string }) => ({
+          webkitTextSecurity: field.id === "Code" ? "disc" : "none",
+        }),
+      },
+    ) as {
+      observeField(field: object): void;
+      editField(event: object): void;
+      entryOf(ops: object[]): { fields: unknown[] };
+    };
+    const type = (label: string, text: string) => {
+      const field = { ...textField(label), getAttribute: () => label };
+      observeField(field);
+      for (const letter of text) {
+        field.value += letter;
+        editField({ type: "input", isTrusted: true, target: field });
+      }
+      return field.value;
+    };
+    const title = type("Title", "Work");
+    const secret = password ? { code: type("Code", "covered") } : {};
+    const note = type("Note", "a".repeat(4001));
+    const { fields } = entryOf([{ op: "add", values: { title, ...secret, note } }]);
+    expect(fields[0]).toEqual(["Title", "Work", false]);
+    if (password) expect(fields[1]).toEqual(["Code", "covered", false, true]);
+    expect(fields.at(-1)).toEqual(["Note", note, false]);
+  },
+);
+
 function pageFields(...fields: object[]) {
   const display = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
   const runtime = readFileSync(new URL("../../engine/pages/worker.js", import.meta.url), "utf8");

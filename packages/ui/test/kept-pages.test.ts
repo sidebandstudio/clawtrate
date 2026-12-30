@@ -382,12 +382,10 @@ it("#7993: the copy limit keeps the oldest and newest entries whole and says it 
   expect(store.full(garden)).toBe(true);
 });
 
-it("#7993: deleting the bot clears old copies even when its saved app stays", () => {
+it("#7993: deleting the bot leaves the copy with its saved app until the app is removed", () => {
   store.entry(garden, note("before"))("Full");
-  const orphan = now({}, { apps: [{ id: "garden", botId: "", saved: true }] });
-  store.follow(orphan);
+  store.follow(now({}, { apps: [{ id: "garden", botId: "", saved: true }] }));
+  expect(store.refused(garden)?.[0]?.fields).toEqual(note("before"));
+  store.follow(now({}, { apps: [] }));
   expect(store.refused(garden)).toBeUndefined();
-  store.entry(garden, note("after"))("Full");
-  store.follow(orphan);
-  expect(store.refused(garden)?.[0]?.fields).toEqual(note("after"));
 });

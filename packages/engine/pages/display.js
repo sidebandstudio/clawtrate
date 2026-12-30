@@ -250,49 +250,55 @@
     return passwords.has(field);
   }
   // Remember a step after its controls leave, without holding on to their DOM.
-  // If we lose track of which words were covered, cover everything.
   let copyLimit = 0;
   const wordsSeen = new Map();
   const marks = new WeakMap();
   const typedAt = new WeakMap();
   let serialForm = 0;
   let seenChars = 0;
-  let uncertain = false;
+  // A covered value may come back in another field. Remember it even after its label
+  // goes, without keeping old passwords. A collision can only cover extra text.
+  const coveredBefore = new Uint8Array(65536);
+  function slotOf(words) {
+    let slot = 0;
+    for (let i = 0; i < words.length; i++) slot = (31 * slot + words.charCodeAt(i)) & 65535;
+    return slot;
+  }
+  function forgetWords(words) {
+    wordsSeen.delete(words);
+    seenChars -= words.length;
+  }
+  function clearMark(field) {
+    const mark = marks.get(field);
+    if (mark) mark.gone = true;
+    marks.delete(field);
+  }
   function remember(field) {
     if (!copyLimit || !originalFields.has(field)) return;
-    const key = field.form ?? field;
     const number = field.type === "number" && Number.isFinite(field.valueAsNumber);
     const words = number ? String(field.valueAsNumber) : field.value?.trim();
-    if (!words) {
-      if (marks.has(field)) marks.delete(key);
-      marks.delete(field);
-      return;
+    if (!words) return clearMark(field);
+    if (!marks.has(field)) marks.set(field, {});
+    const mark = marks.get(field);
+    // Keep the current and previous value for an edit still on its way from the worker.
+    if (words !== mark.current) {
+      if (wordsSeen.get(mark.previous)?.mark === mark) forgetWords(mark.previous);
+      mark.previous = mark.current;
+      mark.current = words;
     }
-    if (!marks.has(key)) marks.set(key, ++serialForm);
-    marks.set(field, marks.get(key));
-    const prior = wordsSeen.get(words);
-    if (!prior) seenChars += words.length;
-    const hidden = covered(field) || prior?.hidden;
-    wordsSeen.set(words, {
-      label: labelOf(field),
-      number,
-      hidden,
-      picked: field.matches(choice),
-      form: marks.get(key),
-    });
-    while (wordsSeen.size > 4000 || seenChars > copyLimit) {
-      const first = wordsSeen.keys().next().value;
-      if (wordsSeen.get(first).hidden) uncertain = true;
-      seenChars -= first.length;
-      wordsSeen.delete(first);
-    }
+    if (!wordsSeen.has(words)) seenChars += words.length;
+    if (covered(field)) coveredBefore[slotOf(words)] = 1;
+    wordsSeen.set(words, { label: labelOf(field), number, picked: field.matches(choice), mark });
+    while (wordsSeen.size > 4000 || seenChars > copyLimit)
+      forgetWords(wordsSeen.keys().next().value);
   }
   // Use only the submitted values, never a search box or another unfinished form.
   function entryOf(ops, field) {
     if (!copyLimit || !Array.isArray(ops)) return;
     const fields = [];
     let chars = 0;
-    let form = field && !field.matches(choice) ? marks.get(field) : undefined;
+    const sources = new Set();
+    if (marks.has(field) && !field.matches(choice)) sources.add(marks.get(field));
     let input;
     for (const op of ops) {
       const values = op?.op === "add" ? op.values : op?.op === "update" ? op.set : null;
@@ -302,7 +308,7 @@
         if (typeof words !== "string" || !words.trim()) continue;
         const known = wordsSeen.get(words.trim());
         if (typeof value === "number" && !known?.number) continue;
-        if (known && !known.picked) form ??= known.form;
+        if (known && !known.picked) sources.add(known.mark);
         if (field?.value && editedFields.has(field) && words.includes(field.value))
           input = typedAt.get(field);
         if ((chars += words.length) > copyLimit || fields.length >= 4000)
@@ -311,11 +317,22 @@
           known?.label ?? "",
           words,
           !!known?.picked,
-          ...(!known || known.hidden || uncertain ? [true] : []),
+          ...(!known || coveredBefore[slotOf(words.trim())] ? [true] : []),
         ]);
       }
     }
-    if (fields.length) return { fields, form: form ?? ++serialForm, input };
+    if (!fields.length) return;
+    // Only the same live controls, none cleared since, can replace a refused entry.
+    const controls = [...sources];
+    let group = controls[0]?.group;
+    if (
+      group?.count !== controls.length ||
+      controls.some((mark) => mark.gone || mark.group !== group)
+    ) {
+      group = { count: controls.length, id: ++serialForm };
+      for (const mark of controls) mark.group = group;
+    }
+    return { fields, form: group.id, input };
   }
   function tellTyped(limit = 200000) {
     const typed = [];
@@ -430,7 +447,10 @@
     }
     visit(root, 0, false);
     nodes = next;
-    if (copyLimit) for (const field of nodes.values()) remember(field);
+    if (copyLimit) {
+      for (const field of previous.values()) if (!field.isConnected) clearMark(field);
+      for (const field of nodes.values()) remember(field);
+    }
     // Redrawing a list can change both the position and the id of a field.
     const removed = new Map();
     for (const field of editedFields.keys()) {
