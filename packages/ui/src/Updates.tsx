@@ -440,6 +440,7 @@ export function useEngineResult(open: boolean): EngineResult | null {
     ({ engineUpdate, connection }) => ({
       ...gatewayStamp(connection),
       update: engineUpdate,
+      version: connection.status === "connected" ? connection.serverVersion : null,
       there: updatedElsewhere(connection),
     }),
     shallowEqual,
@@ -455,7 +456,7 @@ export function useEngineResult(open: boolean): EngineResult | null {
       setSeen({ ...gatewayStamp(current), to: update.to, there });
     return { to: update.to, there };
   }
-  if (seen && !sameStamp(seen, current)) {
+  if (seen && (!sameStamp(seen, current) || (current.version && current.version !== seen.to))) {
     setSeen(null);
     return null;
   }
