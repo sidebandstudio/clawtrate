@@ -2252,7 +2252,7 @@ test.describe("errors and resync", () => {
     page,
   }) => {
     await open(page, "run-failed");
-    const card = page.getByRole("alert").filter({ hasText: "Otto couldn't finish this turn" });
+    const card = page.getByRole("group").filter({ hasText: "Otto couldn't finish this turn" });
     await expect(card).toContainText("The model provider is overloaded.");
     // A warning triangle, a bold title, the reason on its own line, and a round close button.
     await expect(card.locator(":scope > svg.icon")).toBeVisible();

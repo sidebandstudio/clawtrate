@@ -347,6 +347,9 @@ export function BotTeamsSection({
   const [changing, setChanging] = useState(false);
   const notices = useActionRunner(announce);
   const team = (chosen === null ? teams[0] : teams.find((each) => each.id === chosen)) ?? null;
+  // A create can return its id before the list includes it.
+  const [created, setCreated] = useState<string | null>(null);
+  if (created !== null && (team || chosen !== created)) setCreated(null);
   const { opening, cancelOpen, open } = useOpenTeamChat(state, team, onOpenTask);
   const busy = changing || opening;
   useLayoutEffect(() => cancelOpen, [cancelOpen, describing, sheet]);
@@ -391,6 +394,7 @@ export function BotTeamsSection({
       }
       savedId = kept.id;
     }
+    if (of === null) setCreated(savedId);
     choose(savedId);
     setSheet(null);
     // This line sits above Open chat. Removing it on a timer moves the button under the pointer.
@@ -518,7 +522,7 @@ export function BotTeamsSection({
         {notices.notice && notices.notice.still?.() !== false && (
           <RailNoticeLine notice={notices.notice} dismiss={notices.dismiss} onHold={notices.hold} />
         )}
-        {team === null && chosen !== null && (
+        {team === null && chosen !== null && chosen !== created && (
           <div className="sp-teams-none" role="status">
             <h4>{botTeams ? "That team is unavailable." : "Waiting for the team…"}</h4>
             {teams.length > 0 && (

@@ -1241,6 +1241,22 @@ const chat = (line = LINE) =>
   );
 
 describe("a bot team's sheet", () => {
+  it("#8428: a new team is announced when listed and unavailable only after it goes away", async () => {
+    const team = { ...TEAM, id: "new", name: "Orchard" };
+    const page = await settings(stateOf(), async () => ({ teamId: team.id }));
+    const status = () => page.all(({ props }) => props.role === "status").map(textOf);
+    await page.press("New team");
+    await page.type(NAME, team.name);
+    await page.press("Select all");
+    await page.submit();
+    await page.submit();
+    expect(status()).toEqual([]);
+    await page.now(stateOf({}, { botTeams: [TEAM, team] }));
+    expect(status()).toEqual(["Created Orchard"]);
+    await page.now(stateOf());
+    expect(status().join(" ")).toContain("That team is unavailable.");
+  });
+
   it("#8112: ready teams return only when both name and goal are empty and undo the suggested picks", async () => {
     const page = await settings();
     const goal = "What should the team deliver?";

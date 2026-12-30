@@ -101,6 +101,8 @@ const taskOf = (bot: Bot): Task =>
 
 type Run =
   | boolean
+  | "loading"
+  | "failed"
   | "stopping"
   | "stopped"
   | "question"
@@ -144,6 +146,16 @@ function transcript(bot: Bot, working: Run): Transcript {
       ? [event(4, "turn.ended", { turnId: "a", status: "stopped", handed: true })]
       : []),
   ];
+  if (working === "failed")
+    events.push(
+      event(3, "turn.ended", {
+        turnId: "a",
+        status: "failed",
+        handed: true,
+        failureKind: "other",
+        failureMessage: "It ended.",
+      }),
+    );
   if (typeof working === "object") {
     for (const text of [working.earlier, working.reply]) {
       if (text === undefined) continue;
@@ -206,7 +218,7 @@ function view(
   restarting = false,
 ) {
   const task = bot === undefined ? null : taskOf(bot);
-  const tr = bot === undefined ? undefined : transcript(bot, working);
+  const tr = bot === undefined || working === "loading" ? undefined : transcript(bot, working);
   const connection = {
     ...initialState.connection,
     status: connected ? "connected" : "reconnecting",
@@ -278,6 +290,29 @@ afterEach(async () => {
 });
 
 describe("the conversation's polite live region", () => {
+  it("#8425: only a run that ends in the open chat announces its result or raises an alert", async () => {
+    const bots = [otto, juniper];
+    const alerts = () => tree!.root.findAllByProps({ "data-testid": "turn-error", role: "alert" });
+    await show(view(bots, otto, "loading"));
+    await show(view(bots, otto, "failed"));
+    expect(tree!.root.findAllByProps({ "data-testid": "turn-error" })).toHaveLength(1);
+    expect(alerts()).toHaveLength(0);
+    await show(view(bots, juniper, { reply: "Earlier." }));
+    await show(view(bots, otto, "failed"));
+    expect(alerts()).toHaveLength(0);
+    expect(heard).toEqual([""]);
+
+    await show(view(bots, juniper, true));
+    expect(region()).toBe("");
+    await show(view(bots, juniper, "loading", false));
+    await show(view(bots, juniper, { reply: "Ready." }));
+    expect(region()).toBe("Juniper: Ready.");
+    await show(view(bots, otto, true));
+    await show(view(bots, otto, "failed"));
+    expect(alerts()).toHaveLength(1);
+    expect(region()).toBe("Otto couldn't finish");
+  });
+
   it.each([
     ["a short reply", "Done. The backups are safe.", "Done. The backups are safe."],
     ["a long reply", "All done! " + "More details. ".repeat(20), "All done!"],
