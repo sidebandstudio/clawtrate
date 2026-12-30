@@ -294,7 +294,14 @@ describe("a bot of a bot team", () => {
         .all()
         .map(({ name }) => String(name));
       expect(tables).toEqual(expect.arrayContaining(["bots", "connection_grants", "effects"]));
-      const rows = tables.map((table) => [table, s.db.prepare(`SELECT * FROM "${table}"`).all()]);
+      const rows = tables.map((table) => [
+        table,
+        s.db
+          .prepare(`SELECT * FROM "${table}"`)
+          .all()
+          // Undo records the last team restoration it checked, which grants no bot access.
+          .filter((row) => table !== "meta" || row.key !== "team-lead-only-through"),
+      ]);
       return { rows, files: filesIn(s.botsRoot) };
     };
     const before = everything();

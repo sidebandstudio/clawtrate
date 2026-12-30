@@ -62,6 +62,7 @@ import release from "../assets/team-release.webp";
 import { TEAM_ROUTE_NAME } from "../settings-meta.ts";
 import { DESCRIBE_TEAM_WORDS, DescribeTeam } from "./DescribeTeam.tsx";
 import { LeadPermission } from "./LeadPermission.tsx";
+import { READY_TEAMS, readyPair, type ReadyTeam } from "./ready-teams.ts";
 import {
   PageAction,
   SettingsCard,
@@ -154,7 +155,9 @@ type LeftTeam = {
   step: Step;
   name: string;
   goal: string;
-  example: string;
+  ready: (ReadyTeam & { before: string[] | null }) | null;
+  // An empty string keeps an example the person cleared from coming back.
+  example: string | null;
   roles: Record<string, string>;
   picked: string[];
   leadId: string | null;
@@ -944,9 +947,11 @@ export function BotTeamSheet({
   const start = suggested?.team ?? team;
   const [left] = useState(() => keptSheet<LeftTeam>(keptAs));
   const [step, setStep] = useState(left?.step ?? first);
+  const [ready, setReady] = useState(left?.ready ?? null);
   const [name, setName] = useState(left?.name ?? start?.name ?? "");
   const [goal, setGoal] = useState(left?.goal ?? start?.goal ?? "");
-  const [example, setExample] = useState(left?.example ?? start?.example ?? "");
+  const [ownExample, setExample] = useState(left?.example ?? start?.example ?? null);
+  const example = ownExample ?? ready?.example ?? "";
   const [roles, setRoles] = useState<Record<string, string>>(
     () =>
       left?.roles ??
@@ -984,6 +989,10 @@ export function BotTeamSheet({
   const lead =
     mayLead.find((each) => each.id === leadId) ?? (leadGone ? null : (mayLead[0] ?? null));
 
+  // Defaults follow the lead. Even an intentionally blank role stays with its bot.
+  const roleOf = (botId: string) =>
+    roles[botId] ?? (botId === lead?.id ? ready?.lead : ready?.helper) ?? "";
+
   const mayBeOpen = useClawtrateSelector((state) => state.connection.botTeamOpen === true);
   const [route, setRoute] = useState<TeamChat["route"]>(left?.route ?? team?.route ?? "lead");
   const [error, setError] = useState<{ at: "name" | "bots" | "save"; text: string } | null>(null);
@@ -1001,7 +1010,7 @@ export function BotTeamSheet({
       of.members.find((member) => member.botId === botId)?.role ?? "";
     setName((mine) => (mine === was.name ? team.name : mine));
     setGoal((mine) => (mine === (was.goal ?? "") ? (team.goal ?? "") : mine));
-    setExample((mine) => (mine === (was.example ?? "") ? (team.example ?? "") : mine));
+    setExample((mine) => ((mine ?? "") === (was.example ?? "") ? (team.example ?? "") : mine));
     setLeadId((mine) => (mine === was.leadBotId ? team.leadBotId : mine));
     setRoute((mine) => (mine === was.route ? team.route : mine));
     setPicked((mine) => (mine.join() === ids(was).join() ? ids(team) : mine));
@@ -1035,7 +1044,18 @@ export function BotTeamSheet({
   const unsaved = changed && gone === null;
   // Something else may close it at any time.
   useEffect(() => {
-    const now: LeftTeam = { team, step, name, goal, example, roles, picked, leadId, route };
+    const now: LeftTeam = {
+      team,
+      step,
+      ready,
+      name,
+      goal,
+      example: ownExample,
+      roles,
+      picked,
+      leadId,
+      route,
+    };
     keepSheet(keptAs, unsaved ? now : null);
   });
   const [asking, setAsking] = useState(false);
@@ -1062,6 +1082,7 @@ export function BotTeamSheet({
   };
 
   const pick = (next: string[]) => {
+    if (ready?.before) setReady({ ...ready, before: null });
     setPicked(next);
     if (error?.at === "bots") setError(null);
   };
@@ -1098,7 +1119,7 @@ export function BotTeamSheet({
         route,
         members: members.map((each) => ({
           botId: each.id,
-          role: (roles[each.id] ?? "").trim(),
+          role: roleOf(each.id).trim(),
         })),
       });
       keepSheet(keptAs, null);
@@ -1120,8 +1141,41 @@ export function BotTeamSheet({
           ))}
       </p>
     );
+  const startWith = (choice: ReadyTeam) => {
+    const pair = picked.length < BOT_TEAM_MIN_BOTS ? readyPair(bots, picked) : null;
+    setReady({ ...choice, before: pair ? picked : null });
+    if (pair) setPicked(pair);
+    setName(choice.name);
+    setGoal(choice.goal);
+    setError(null);
+    sheet.current?.querySelector<HTMLInputElement>("input.input")?.focus();
+  };
+  // Undo only the suggested picks. Keep the bots if the person chose a lead or wrote a role.
+  const clearStart = () => {
+    if (ready?.before && leadId === null && Object.keys(roles).length === 0)
+      setPicked(ready.before);
+    setReady(null);
+  };
   const nameAndGoal = (
     <>
+      {start === null && bots.length >= BOT_TEAM_MIN_BOTS && name === "" && goal === "" && (
+        <div className="b-field" role="group" aria-labelledby={`${id}-start`}>
+          <span id={`${id}-start`}>Start with</span>
+          <div className="sp-team-examples">
+            {READY_TEAMS.map((choice) => (
+              <button
+                key={choice.name}
+                type="button"
+                className="button"
+                data-size="sm"
+                onClick={() => startWith(choice)}
+              >
+                {choice.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <label className="b-field">
         <span>Team name</span>
         <input
@@ -1141,6 +1195,7 @@ export function BotTeamSheet({
           aria-describedby={error?.at === "name" ? `${id}-name-error` : undefined}
           onChange={(event) => {
             setName(event.target.value);
+            if (event.target.value === "" && goal === "") clearStart();
             if (error?.at === "name") setError(null);
           }}
         />
@@ -1154,7 +1209,10 @@ export function BotTeamSheet({
           value={goal}
           maxLength={BOT_TEAM_GOAL_MAX_CHARS}
           placeholder="What should the team deliver?"
-          onChange={(event) => setGoal(event.target.value)}
+          onChange={(event) => {
+            setGoal(event.target.value);
+            if (event.target.value === "" && name === "") clearStart();
+          }}
         />
       </label>
     </>
@@ -1316,7 +1374,7 @@ export function BotTeamSheet({
                   <textarea
                     className="input b-job"
                     rows={2}
-                    value={roles[each.id] ?? ""}
+                    value={roleOf(each.id)}
                     maxLength={BOT_TEAM_ROLE_MAX_CHARS}
                     placeholder={`Give ${each.name} a job`}
                     onChange={(event) =>

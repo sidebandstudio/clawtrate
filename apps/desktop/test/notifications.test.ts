@@ -218,6 +218,7 @@ async function host(
     system?: SystemNotifier;
     homes?: Parameters<typeof startNotifications>[0]["homes"];
     ownEngine?: string;
+    joined?: boolean;
     openedWith?: string;
   } = {},
 ) {
@@ -254,6 +255,7 @@ async function host(
     current: () => now,
     ...(options.homes && { homes: options.homes }),
     ...(options.ownEngine && { ownEngine: options.ownEngine }),
+    ...(options.joined && { joined: true }),
     ...(options.openedWith && { openedWith: options.openedWith }),
     now: () => clock.at,
     setTimer: (run, ms) => {
@@ -2999,6 +3001,53 @@ describe("notifications across launches on macOS", () => {
     return { ...base, connection: { ...base.connection, status: "connecting" } } as NoticeState;
   };
 
+  it("#7244: Quit removes only the question that needed the stopped bot, in either order in one chat", async () => {
+    for (const first of ["hidden", "ordinary"]) {
+      const center = notificationCenter();
+      const app = await launch(center, { ownEngine: GATEWAY });
+      const askOne = (id: string) => {
+        const row = askingFor(A, id);
+        app.notifications.update(
+          state([
+            {
+              ...row,
+              liveHiddenQuestion: true,
+              asking: {
+                ...row.asking!,
+                live: true,
+                ...(id === "hidden" && { endsWithRun: true as const }),
+              },
+            },
+          ]),
+          true,
+        );
+      };
+      app.notifications.update(state([task(A)]), false);
+      askOne(first);
+      askOne(first === "hidden" ? "ordinary" : "hidden");
+      expect(center.ids()).toHaveLength(2);
+      const ordinary = center.ids()[first === "ordinary" ? 0 : 1];
+      expect(app.notifications.stop()).toEqual([ordinary]);
+      center.end(app.notifications.stop());
+      expect(center.ids()).toEqual([ordinary]);
+    }
+  });
+
+  it("#7244: a question needing its bot stays when the engine keeps running after Quit", async () => {
+    for (const options of [{ ownEngine: GATEWAY, joined: true }, { ownEngine: "another" }, {}]) {
+      const center = notificationCenter();
+      const app = await launch(center, options);
+      const row = askingFor(A, "q");
+      app.notifications.update(state([task(A)]), false);
+      app.notifications.update(
+        state([{ ...row, asking: { ...row.asking!, endsWithRun: true } }]),
+        true,
+      );
+      center.end(app.notifications.stop());
+      expect(center.bodies()).toEqual([QUESTION]);
+    }
+  });
+
   it("#3938: a quit leaves a waiting question's notification; an approval's on the engine that stops with the app, and every other, closes", async () => {
     const center = notificationCenter();
     const app = await launch(center, { ownEngine: GATEWAY });
@@ -3069,6 +3118,87 @@ describe("notifications across launches on macOS", () => {
     expect(center.bodies()).toEqual([QUESTION, APPROVAL]);
   });
 
+  it("#7278: a Mac history read that ends after removing a computer clears only its earlier notification", async () => {
+    const center = notificationCenter();
+    const clients = new Map(
+      ["here", "there"].map((id) => [
+        id,
+        { state: { ...state([task(A)]), botHomeId: id }, handlingEvent: () => true },
+      ]),
+    );
+    const homes = { homeClients: () => clients, useBotHome: () => true };
+    const first = await launch(center, { homes });
+    const here = clients.get("here")!;
+    first.notifications.update(here.state, false);
+    for (const [id, client] of clients)
+      client.state = { ...state([askingFor(A, "same")]), botHomeId: id };
+    first.notifications.update(here.state, true);
+    center.end(first.notifications.stop());
+    const [kept] = center.ids();
+    expect(center.ids()).toHaveLength(2);
+
+    const system = electronNotifier(center.launch(), center.asked);
+    const history = await system.delivered!();
+    let deliver!: () => void;
+    const next = await host({
+      homes,
+      system: {
+        ...system,
+        delivered: () =>
+          new Promise((resolve) => {
+            deliver = () => resolve(history);
+          }),
+      },
+    });
+    next.notifications.update(here.state, false);
+    clients.delete("there");
+    next.notifications.update(here.state, false);
+    expect(center.ids()).toHaveLength(2);
+    deliver();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(center.ids()).toEqual([kept]);
+  });
+
+  it.each(["darwin", "win32"])(
+    "#7278: only a confirmed removal closes the computer's notices, including one still being delivered (%s)",
+    async (platform) => {
+      const clients = new Map(
+        ["here", "there"].map((id) => [
+          id,
+          { state: { ...state([task(A), task(B)]), botHomeId: id }, handlingEvent: () => true },
+        ]),
+      );
+      const app = await host({
+        platform,
+        homes: { homeClients: () => clients, useBotHome: () => true },
+      });
+      const list = (ids: string[]) => {
+        const current = { ...clients.get("here")!.state, botHomes: ids.map((id) => ({ id })) };
+        app.notifications.update(current, false);
+      };
+      list(["here", "there"]);
+      clients.get("here")!.state = { ...state([askingFor(A, "a")]), botHomeId: "here" };
+      clients.get("there")!.state = {
+        ...state([askingFor(A, "a"), askingFor(B, "b")]),
+        botHomeId: "there",
+      };
+      list(["here", "there"]);
+      const [here, there, arriving] = app.shown;
+      here!.events.shown();
+      there!.events.shown();
+      // A client can disappear before the saved computer is actually removed.
+      clients.delete("there");
+      list(["here", "there"]);
+      expect(app.shown.map((one) => one.closed)).toEqual([false, false, false]);
+      list(["here"]);
+      expect(app.shown.map((one) => one.closed)).toEqual([false, true, false]);
+      arriving!.events.shown();
+      expect(app.shown.map((one) => one.closed)).toEqual([false, true, true]);
+      there!.events.chosen();
+      expect(app.chosen()).toBe(0);
+    },
+  );
+
   it("#3938: a quit closes the notification of a computer the app has forgotten, and leaves one it can't reach now", async () => {
     const center = notificationCenter();
     const clients = new Map(
@@ -3090,6 +3220,7 @@ describe("notifications across launches on macOS", () => {
     clients.get("kept")!.state = { ...unread(), botHomeId: "kept" } as never;
     clients.delete("forgotten");
     now();
+    expect(center.ids()).toEqual([kept]);
     center.end(app.notifications.stop());
     expect(center.ids()).toEqual([kept]);
   });
