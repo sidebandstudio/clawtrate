@@ -16,7 +16,9 @@ import {
   fixtureNotifications,
   type FixtureNotifications,
 } from "../../../apps/desktop/src/fixture/notifications.ts";
+import { NotificationsRow, TaskNotificationsRow } from "../src/bots/NotificationsRow.tsx";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
+import { saveTaskChoice } from "../src/notify.ts";
 import { Rail } from "../src/Rail.tsx";
 import { useSelection } from "../src/selection.ts";
 import {
@@ -87,6 +89,8 @@ async function open(
   host: FixtureNotifications | undefined,
   first = state(),
   more: Partial<Parameters<typeof Rail>[0]> = {},
+  /** What is open beside the sidebar. */
+  beside: ReactNode = null,
 ) {
   let now = first;
   const listeners = new Set<(state: ClawtrateState) => void>();
@@ -115,7 +119,12 @@ async function open(
   }
   let tree!: Renderer;
   await act(async () => {
-    tree = create(createElement(BridgeProvider, { bridge, children: createElement(Shown) }));
+    tree = create(
+      createElement(BridgeProvider, {
+        bridge,
+        children: [createElement(Shown, { key: 0 }), beside],
+      }),
+    );
   });
   const all = (test: (node: Instance) => boolean) =>
     tree.root.findAll((node) => typeof node.type === "string" && test(node));
@@ -158,6 +167,8 @@ async function open(
     notice: () =>
       all((node) => node.props["data-testid"] === "rail-notice").map((node) => textOf(node))[0],
     said: () => all((node) => node.props["role"] === "status").map((node) => textOf(node)),
+    alerts: () => all((node) => node.props["role"] === "alert").map((node) => textOf(node)),
+    toggle: () => all((node) => node.props["aria-labelledby"] === "bot-notify-label")[0]!,
     says: (node: Instance) => node.props["aria-label"] as string,
     bells: () => all((node) => /\b(bot|task)-quiet\b/.test(String(node.props["className"]))).length,
     close: () => act(async () => tree.unmount()),
@@ -464,6 +475,54 @@ it("#8438: a time kept after a change of computer is said as it ends for the bot
     }),
   );
   expect(shown.said()).toContain("Notifications off for Otto until 6:40 PM");
+  await shown.close();
+});
+
+it.each(["For an hour", FOR_GOOD])(
+  "#8439: a refusal on a bot's page goes once the sidebar keeps the choice: %s",
+  async (choice) => {
+    const host = stand();
+    const page = createElement(NotificationsRow, {
+      ...{ key: 1, botId: "otto", name: "Otto", announce: () => {} },
+    });
+    const shown = await open(host, state(), {}, page);
+    const refused = () => Promise.reject(new Error("not kept"));
+    vi.spyOn(host, "setBot").mockImplementationOnce(refused);
+    await act(async () => (shown.toggle().props.onClick as () => void)());
+    const line = ["Couldn't keep this on this device."];
+    expect(shown.alerts()).toEqual(line);
+
+    // Refused in the sidebar too: it stays.
+    vi.spyOn(host, "setOffFor").mockImplementationOnce(refused);
+    await shown.menu(shown.otto);
+    await shown.press("Notifications");
+    await shown.press("For an hour");
+    expect(shown.alerts()).toEqual(expect.arrayContaining(line));
+
+    await shown.menu(shown.otto);
+    await shown.press("Notifications");
+    await shown.press(choice);
+    expect(shown.alerts()).not.toContain(line[0]);
+    expect(shown.toggle().props["aria-checked"]).toBe(false);
+    await shown.close();
+  },
+);
+
+it("#8439: a refusal in a chat's Details goes once the sidebar keeps the choice", async () => {
+  const host = stand();
+  const target = { gatewayId: ENGINE, taskKey: DISK, sessionId: `s-${DISK}` };
+  const details = createElement(TaskNotificationsRow, {
+    ...{ key: 1, bot: OTTO, target, announce: () => {} },
+  });
+  const shown = await open(host, state(), {}, details);
+  vi.spyOn(host, "setTask").mockImplementationOnce(() => Promise.reject(new Error("not kept")));
+  await act(async () => saveTaskChoice(host, target, "off"));
+  const line = "Couldn't keep this on this device.";
+  expect(shown.alerts()).toContain(line);
+  await shown.menu(shown.disk);
+  await shown.press("Notifications");
+  await shown.press(FOR_GOOD);
+  expect(shown.alerts()).not.toContain(line);
   await shown.close();
 });
 
