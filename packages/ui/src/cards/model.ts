@@ -14,6 +14,7 @@ import type {
   InterSessionMessage,
   QuestionCard,
   QuestionItem,
+  ReadScope,
   Run,
   RunState,
   StartedTaskState,
@@ -26,6 +27,7 @@ import type {
 import {
   ALWAYS_ANY_SITE,
   approvalHeadline,
+  connectedTool,
   callFromStep,
   cleanLine,
   commandStart,
@@ -36,19 +38,23 @@ import {
   MAX_PLUGIN_DETAIL_CHARS,
   MAX_TITLE_CHARS,
   ownersLines,
+  nameInWords,
   pastFolder,
   placeAsk,
   shownExactly,
   startedTaskOf,
+  takesAnswer,
   waitsForAnother,
   WEB_ASK_CHARS,
   webAsk,
 } from "@clawtrate/core";
 import { BOT_MESSAGES_LABEL } from "../bots/bot-messages.ts";
 import { askedByRule } from "../bots/rule-words.ts";
+import { allowedOn, engineMachine, machineName } from "../format.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
 import { firstWords } from "./first-words.ts";
 import { macControlOutcome, macControlWords } from "./mac-control-words.ts";
+import { mailShown, mailWords, mayDecline, maySend } from "./mail-words.ts";
 import { titleWords } from "./question-draft.ts";
 import { stopAskingOutcome, stopAskingWords } from "./stop-asking-words.ts";
 import type { RawContent } from "./raw.ts";
@@ -179,6 +185,7 @@ export type ApprovalView = {
   always: boolean;
   /** The words for `always` where the title names one site, file or folder: it allows every one. */
   alwaysAny: string | null;
+  readScope?: ReadScope;
   /**
    * The form: the request's own fields and what the gateway keeps, in words.
    * `defaultDays` is the lifetime the gateway gives the grant unless told otherwise.
@@ -199,6 +206,30 @@ export type ApprovalView = {
    */
   ownSetting?: { notHere: string };
 };
+
+/** Only the desktop offers this choice. The shared card still has one use and Deny. */
+function offeredRead(card: ApprovalCard): ReadScope | undefined {
+  const action = card.action;
+  if (
+    action?.kind !== "tool" ||
+    action.tool !== "Read" ||
+    !action.place ||
+    action.place.search ||
+    action.exact ||
+    card.ruleAsked ||
+    !card.allowedDecisions.includes("allow-once")
+  )
+    return undefined;
+  const scope = action.readScope;
+  return scope === "once" ? undefined : scope;
+}
+
+function readButton(scope: ReadScope): string {
+  const name = nameInWords(scope.path.slice(scope.path.lastIndexOf("/") + 1));
+  return scope.kind === "read_folder"
+    ? `Always allow in “${name}”`
+    : `Always allow reading ${name}`;
+}
 
 export function approvalView(
   card: ApprovalCard,
@@ -226,6 +257,8 @@ export function approvalView(
       : null;
   const web = headline && webAsk(card.action, card.plugin?.title ?? "");
   const place = headline && placeAsk(card.action);
+  const original = headline && connectedTool(card.action)?.original;
+  const readScope = offeredRead(card);
   const wants = place ? place.words : headline?.words;
   // A command still to be allowed: what would not show is written as its code, here and in Details.
   const command =
@@ -324,11 +357,7 @@ export function approvalView(
     };
     // Exactly as it will be sent, what would not show written as its code, and said to be.
     if (card.plugin.detail) exact = { label: "Detail", text: shownExactly(card.plugin.detail) };
-    rows.push(...hiddenRow(card.plugin.detail ?? ""));
-    if (card.plugin.detail && card.plugin.detailCut) {
-      const most = MAX_PLUGIN_DETAIL_CHARS.toLocaleString("en-US");
-      rows.push({ label: "Cut", value: `Only its first ${most} characters are shown.` });
-    }
+    rows.push(...detailRows(card.plugin.detail ?? "", card.plugin.detailCut));
     if (card.plugin.pluginId) rows.push({ label: "Plugin", value: card.plugin.pluginId });
     if (card.plugin.toolName) rows.push({ label: "Tool", value: card.plugin.toolName, mono: true });
     if (card.plugin.severity) rows.push({ label: "Severity", value: card.plugin.severity });
@@ -379,8 +408,13 @@ export function approvalView(
     asked: command
       ? { text: commandStart(command), address: false, command: true }
       : place && card.status === "pending"
-        ? { text: place.folder(WEB_ASK_CHARS), address: false }
-        : web && { text: web.short(WEB_ASK_CHARS), address: web.site !== null },
+        ? {
+            text: readScope ? shownExactly(readScope.path) : place.folder(WEB_ASK_CHARS),
+            address: false,
+          }
+        : original
+          ? { text: original, address: false }
+          : web && { text: web.short(WEB_ASK_CHARS), address: web.site !== null },
     askerLine,
     reason: asks
       ? asks.line
@@ -396,8 +430,15 @@ export function approvalView(
     argv,
     rows,
     once: card.allowedDecisions.includes("allow-once"),
-    always: card.allowedDecisions.includes("allow-always"),
-    alwaysAny: place ? place.always : web?.site ? ALWAYS_ANY_SITE : null,
+    ...(readScope && { readScope }),
+    always: !!readScope || card.allowedDecisions.includes("allow-always"),
+    alwaysAny: readScope
+      ? readButton(readScope)
+      : place
+        ? place.always
+        : web?.site
+          ? ALWAYS_ANY_SITE
+          : null,
     // A lifetime only where the gateway mints a dated grant, and never for a plugin request.
     form: {
       rows: formRows,
@@ -410,6 +451,15 @@ export function approvalView(
     saysAll: !!question,
     ...(asks && { ownSetting: { notHere: asks.notHere } }),
   };
+}
+
+export function detailRows(text: string, cut = false): Row[] {
+  const rows = hiddenRow(text);
+  if (text && cut) {
+    const most = MAX_PLUGIN_DETAIL_CHARS.toLocaleString("en-US");
+    rows.push({ label: "Cut", value: `Only its first ${most} characters are shown.` });
+  }
+  return rows;
 }
 
 /** Says that text shown by `shownExactly` holds characters written as their codes; none when it holds none. */
@@ -730,10 +780,21 @@ export function sendableDecisions(
   card: ApprovalCard,
   wholeTextRead: boolean,
   connection: Pick<ConnectionState, "engine" | "canManage">,
+  // Only a client that actually shows this grant can offer it. The phone passes none.
+  displayed?: ReadScope,
 ): Set<ApprovalDecision> {
   const out = new Set<ApprovalDecision>(["deny"]);
   if (card.status !== "pending" || card.decisionError === "unknown") return out;
   if (card.decisionCut && !wholeTextRead) return out;
+  const offered = offeredRead(card);
+  if (
+    connection.engine &&
+    connection.canManage &&
+    offered &&
+    displayed?.kind === offered.kind &&
+    displayed.path === offered.path
+  )
+    out.add("allow-always");
   const always = connection.engine !== true || connection.canManage;
   for (const each of card.allowedDecisions) if (each !== "allow-always" || always) out.add(each);
   return out;
@@ -1335,6 +1396,36 @@ export function waitsHere(
     .flatMap((run) => run.steps)
     .findLast((step) => step.messaged?.turnId === runId);
   return last === undefined || last.id === card.stepId;
+}
+
+export const needsApproval = (bot: string) => `${bot} needs your approval.`;
+
+/**
+ * An approval answered only in its own task: what became of an email, also one Gmail didn't confirm,
+ * shows only there, and access to a Mac is allowed "for this task", which here would name another.
+ */
+export const answeredThere = (card: ApprovalCard): boolean =>
+  card.action?.mail !== undefined ||
+  card.action?.computer !== undefined ||
+  card.action?.macBlocked !== undefined;
+
+/**
+ * What such an approval says here: an email someone else has to send says who can, as its card does,
+ * and that this person can still decline it there when they may.
+ */
+export function thereLine(card: ApprovalCard, bot: Bot, connection: ConnectionState): string {
+  const mail = card.action?.mail;
+  const machine = engineMachine(connection);
+  if (!mail)
+    return takesAnswer(card)
+      ? needsApproval(bot.name)
+      : whoAllows(card, allowedOn(connection) ?? machineName(connection));
+  if (maySend(connection.scopes, card)) return needsApproval(bot.name);
+  const shown = mailShown(card, mail);
+  const { line } = mailWords(shown, mail, bot.name, false, machine, card);
+  return shown === "waiting" && mayDecline(card, false, connection.canApprove)
+    ? `${line} You can still choose Don't send in ${bot.name}.`
+    : line;
 }
 
 /** What a card says of a task the list here doesn't hold, which it can't open. */

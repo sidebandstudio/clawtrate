@@ -392,9 +392,7 @@ test.describe("1440", () => {
     await fillNew(page, "In doubt");
     await save(page).click();
     const note = editor(page).getByTestId("editor-unknown");
-    await expect(note).toContainText(
-      "Not confirmed. The engine didn't confirm it. This may or may not have saved.",
-    );
+    await expect(note).toContainText("Not confirmed. This may or may not have saved.");
     await expect(save(page)).toHaveCount(0);
     await expect(editor(page).getByLabel("Name")).toBeDisabled();
     await note.getByRole("button", { name: "Check now" }).click();
@@ -1094,7 +1092,7 @@ test.describe("1440", () => {
     await view(page).getByRole("button", { name: "More" }).click();
     await page.getByRole("menuitem", { name: "Delete…" }).click();
     await expect(page.getByTestId("routine-delete")).toContainText(
-      "Delete Plan the week for Pip?It won't run again, and Clawtrate can't show its runs afterwards. Its last run was Nov 13 at 10:40 PM.",
+      "Delete Plan the week for Pip?It won't run again, and Clawtrate can't show its runs afterwards. Its last run was Nov 13 at 5:40 PM.",
     );
     await page
       .getByTestId("routine-delete")

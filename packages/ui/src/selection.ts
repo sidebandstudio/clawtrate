@@ -15,10 +15,12 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type RefObject,
   type SetStateAction,
 } from "react";
+import { isHeld, openedHere, type OpenChat } from "./gone-chat.ts";
 import { readIdSet, readPreference, writeIdSet, writePreference } from "./preferences.ts";
 import { rosterScope } from "./roster.ts";
 import { isUnread, markSeen, unreadSeenOf, unseen, type SeenMap } from "./unread.ts";
@@ -72,7 +74,7 @@ export type BotSummary = {
 export function taskState(task: Task, seen: SeenMap, onScreenKey: string | null): RunState | null {
   // A run that failed after the one that asks: the question still counts for its bot and Needs you.
   if (task.status === "waiting" && !task.asking?.live && task.lastRun?.status === "failed")
-    if (!task.cutOff) return "failed";
+    if (!task.cutOff && task.endedAs !== "time-limit") return "failed";
   if (waitsForPerson(task)) return "waiting";
   // Its computer disconnected first: how the run went isn't known, so it isn't marked as failed.
   if (task.status === "failed" && task.cutOff)
@@ -249,10 +251,32 @@ function readJson<T extends object>(key: string): T {
   }
 }
 
-/** The bot whose chat is open on this home, as the shell keeps it: for a page over the chat. */
-export function chatBotId(home: string): string | null {
+/** Only the first desktop home has the selection kept from before homes were named. */
+const onHome = (name: string, home: string): string => {
   const first = readPreference("firstHome");
-  return readPreference(home && first && first !== home ? `bot:${home}` : "bot");
+  return home && first && first !== home ? `${name}:${home}` : name;
+};
+/** The bot whose chat is open on this home, as the shell keeps it: for a page over the chat. */
+export const chatBotId = (home: string): string | null => readPreference(onHome("bot", home));
+/** The chat each bot of this home had open last, by the bot's id, as the shell keeps them. */
+export const chatTasks = (home: string): Record<string, string> => readJson(onHome("tasks", home));
+
+/**
+ * The bot a window shows of those `listed`: the one it kept (`saved`), when it is still in view or
+ * the person keeps it open (`kept`), else the first in view.
+ */
+export function botOnScreen(
+  listed: readonly Bot[],
+  bots: readonly Bot[],
+  showGatewayBot: boolean,
+  saved: string | null,
+  kept: string | null,
+): Bot | undefined {
+  const inView = (each: Bot) => !gatewayBotHidden(each, bots, showGatewayBot);
+  const chosen = bots.find((each) => each.id === saved);
+  return chosen && (kept === chosen.id || (inView(chosen) && listed.includes(chosen)))
+    ? chosen
+    : (listed.find(inView) ?? listed[0]);
 }
 
 // A late reply updates only the selection it started on, even when two homes use the same keys.
@@ -301,8 +325,9 @@ type OnGateway = { id: string; gatewayId: string | null; target: number };
 export function useSelection(
   state: ClawtrateState,
   gatewayOwnsUnread = false,
-  conversationVisible = true,
   visit?: RefObject<{ key: string; marker: number | null } | null>,
+  /** `state` leaves out the lists, as another screen stands in for them: nothing is gone by that. */
+  covered = false,
 ) {
   const home = state.botHomeId ?? "";
   const [openingHome, setOpeningHome] = useState<string | null>(null);
@@ -370,6 +395,10 @@ export function useSelection(
   const onScreenHere = here(onScreen);
   const shownByRule = (each: Bot) => !gatewayBotHidden(each, state.bots, showGatewayBot);
   const chosen = state.bots.find((b) => b.id === botId);
+  // The open chat stays, with its bot, though the lists hold it no more, until the person opens
+  // something themselves (`gone-chat.ts`): a change from elsewhere never puts another in its place.
+  const [open, setOpen] = useHomeValue<OpenChat | null>(home, () => null);
+  const held = !covered && isHeld(open, state) ? open : null;
   // On screen and still listed because it waits, though the rule now leaves it out (the switch
   // was turned off): the person's choice, kept.
   const stays =
@@ -384,12 +413,10 @@ export function useSelection(
     kept === null
       ? byRule
       : listedBots({ bots: state.bots, tasksByBot: state.tasksByBot, showGatewayBot }, kept);
-  const bot =
-    chosen && (kept === chosen.id || (shownByRule(chosen) && listed.includes(chosen)))
-      ? chosen
-      : (listed.find(shownByRule) ?? listed[0]);
+  const heldBot = held && (state.bots.find((each) => each.id === held.bot.id) ?? held.bot);
+  const bot = heldBot ?? botOnScreen(listed, state.bots, showGatewayBot, botId, kept);
   // A saved bot out of view gives way, and the bot opened in its place becomes the saved one.
-  if (chosen && bot && bot !== chosen) {
+  if (!held && chosen && bot && bot !== chosen) {
     setBotId(bot.id);
     writePreference(botKey, bot.id);
   }
@@ -467,7 +494,7 @@ export function useSelection(
   // none for yet. Kept while the list is the same, so the open task is one object across renders.
   const main = useMemo(() => (bot ? botMainConversation(bot.id, tasks) : null), [bot, tasks]);
   // What the bot last had open, else its main conversation (docs/design/bot-opens-main.md).
-  const task = main
+  const shown = main
     ? shownConversation(
         tasks,
         remembered,
@@ -478,6 +505,37 @@ export function useSelection(
           : null,
       )
     : null;
+  const task = held?.task ?? shown;
+  // What `isHeld` goes by once the lists hold it no more.
+  if (bot && task && gatewayId !== null && state.connection.engine === true) {
+    const same =
+      open?.gatewayId === gatewayId && open.bot.id === bot.id && open.task.key === task.key;
+    const isListed = held === null && tasks.includes(task);
+    const isRead = state.transcripts[task.key]?.status === "ready";
+    const next: OpenChat = {
+      ...{ gatewayId, bot, task },
+      listed: isListed || (same && open.listed),
+      on: isListed ? state.connection.connectedAt : same ? open.on : null,
+      read: isRead || (same && open.read),
+    };
+    if (
+      !same ||
+      open.listed !== next.listed ||
+      open.on !== next.on ||
+      open.read !== next.read ||
+      (held === null && (open.bot.name !== bot.name || open.task.title !== task.title))
+    )
+      setOpen(next);
+  }
+  // What a press here was taking away is over once another chat is shown.
+  const openKey = open?.task.key;
+  const openBot = open?.bot.id;
+  useEffect(() => {
+    if (openKey === undefined || openBot === undefined) return;
+    const over = () => openedHere(gatewayId, [openKey, openBot]);
+    over();
+    return over;
+  }, [gatewayId, openKey, openBot]);
 
   // Under each bot, the tasks opened last, newest first: the one just left stays in view until
   // another takes its place (#3011).
@@ -492,18 +550,16 @@ export function useSelection(
   // returns for activity that happens after this viewer saw it. A mark another
   // device made during the visit is not read: only the one it was opened with is.
   const markRead = useCallback(() => {
-    if (!conversationVisible || !task || openingHome === home || keptUnread.has(task.key)) return;
+    if (!task || openingHome === home || keptUnread.has(task.key)) return;
     const last = visit?.current;
-    const read =
-      last?.key === task.key && task.unreadMarker != null
-        ? { ...task, unreadMarker: last.marker }
-        : task;
+    if (visit && last?.key !== task.key) return;
+    if (last && task.unreadMarker != null && task.unreadMarker !== last.marker) return;
     setSeen((current) => {
-      const next = markSeen(current, read);
+      const next = markSeen(current, task);
       if (next !== current) writePreference(seenKey, JSON.stringify(next));
       return next;
     });
-  }, [task, keptUnread, conversationVisible, setSeen, seenKey, openingHome, home, visit]);
+  }, [task, keptUnread, setSeen, seenKey, openingHome, home, visit]);
 
   /**
    * A read the gateway refused or that failed: this viewer forgets having read
@@ -534,22 +590,29 @@ export function useSelection(
     [forgetReadHere, setKeptUnread],
   );
 
+  const releaseUnread = useCallback(
+    (key: string) => {
+      setKeptUnread((current) => {
+        if (!current.has(key)) return current;
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      });
+    },
+    [setKeptUnread],
+  );
+
   /** "Mark as read": as if this viewer had just read it. */
   const markReadHere = useCallback(
     (target: Task) => {
-      setKeptUnread((current) => {
-        if (!current.has(target.key)) return current;
-        const next = new Set(current);
-        next.delete(target.key);
-        return next;
-      });
+      releaseUnread(target.key);
       setSeen((current) => {
         const next = markSeen(current, target);
         if (next !== current) writePreference(seenKey, JSON.stringify(next));
         return next;
       });
     },
-    [setKeptUnread, setSeen, seenKey],
+    [releaseUnread, setSeen, seenKey],
   );
 
   // Only an explicit unfold survives leaving the bot.
@@ -588,29 +651,41 @@ export function useSelection(
     [scopeOf, folds, scope, bot, setFolded],
   );
 
+  // A choice made while a task settles takes precedence over the suggested neighbour.
+  // Losing a row can change the displayed task by itself, without a new choice.
+  const choice = useRef(0);
+  const [reopened, setReopened] = useState(0);
+  // Choosing the same chat again starts a visit even though the host still holds it.
+  const beginVisit = useCallback(
+    (key: string) => {
+      releaseUnread(key);
+      if (key === task?.key) setReopened((n) => n + 1);
+    },
+    [releaseUnread, task?.key],
+  );
+
   /**
    * Open a bot: its main conversation, also for the bot already open on one of its tasks
    * (docs/design/bot-opens-main.md). Nothing is written to the gateway to open it.
    */
   const selectBot = useCallback(
     (id: string) => {
+      choice.current++;
+      setOpen(null);
       const opening = botOpening(id, state.tasksByBot[id], {
         botId: bot?.id ?? null,
         key: task?.key ?? null,
       });
       // Opening a bot shows its tasks under it, also the open bot folded by hand.
       setFolded(null);
-      if (!opening) return;
+      if (!opening) {
+        if (task) beginVisit(task.key);
+        return;
+      }
       const { key } = opening;
+      beginVisit(key);
       markRead();
       keepIfLeftOut(id);
-      // Opening it reads it again from now on, as opening a task kept unread does.
-      setKeptUnread((current) => {
-        if (!current.has(key)) return current;
-        const next = new Set(current);
-        next.delete(key);
-        return next;
-      });
       if (opening.otherBot) {
         setBotId(id);
         writePreference(botKey, id);
@@ -625,11 +700,12 @@ export function useSelection(
     [
       bot,
       task,
+      setOpen,
       markRead,
       keepIfLeftOut,
       state.tasksByBot,
       setFolded,
-      setKeptUnread,
+      beginVisit,
       setBotId,
       botKey,
       setTaskByBot,
@@ -640,24 +716,18 @@ export function useSelection(
   /** Open a task under any bot: one operation for the bot, the task and what is read. */
   const selectTask = useCallback(
     (id: string, key: string, linkedTask: Task | null = null, sessionId: string | null = null) => {
+      choice.current++;
+      setOpen(null);
       setFolded(null);
       setOpenedAs(sessionId === null ? null : { botId: id, key, sessionId });
       const linkedTo = linkTarget(state.tasksByBot[id], id, key, linkedTask);
       setLinked(linkedTo && { task: linkedTo, gatewayId });
       keepIfLeftOut(id);
+      beginVisit(key);
       // The task shown may be only the bot's newest, nothing chosen: choosing it remembers it,
       // so a newer task of the bot does not take its place.
       if (id === bot?.id && key === remembered) return;
-      if (id !== bot?.id || key !== task?.key) {
-        markRead();
-        // Opening a task kept unread reads it again from now on.
-        setKeptUnread((current) => {
-          if (!current.has(key)) return current;
-          const next = new Set(current);
-          next.delete(key);
-          return next;
-        });
-      }
+      if (id !== bot?.id || key !== task?.key) markRead();
       if (id !== bot?.id) {
         setBotId(id);
         writePreference(botKey, id);
@@ -673,13 +743,14 @@ export function useSelection(
       task,
       remembered,
       gatewayId,
+      setOpen,
       markRead,
       state.tasksByBot,
       keepIfLeftOut,
       setFolded,
       setOpenedAs,
       setLinked,
-      setKeptUnread,
+      beginVisit,
       setBotId,
       botKey,
       setTaskByBot,
@@ -716,12 +787,17 @@ export function useSelection(
       kept,
       tasks,
       task,
+      /** The open chat, while it stays though the lists hold it no more. */
+      held,
+      reopened,
+      markRead,
       seen,
       unreadSeen,
       showAll,
       opened,
       isOpen,
       foldAll,
+      choice,
       selectBot,
       selectTask,
       toggleShowAll,
@@ -740,6 +816,9 @@ export function useSelection(
       kept,
       tasks,
       task,
+      held,
+      reopened,
+      markRead,
       seen,
       unreadSeen,
       showAll,

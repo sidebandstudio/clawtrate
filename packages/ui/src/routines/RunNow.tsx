@@ -22,7 +22,7 @@ import { running } from "./runnable.ts";
 import { RunReviewCard, useRunReview } from "./RunReview.tsx";
 import { runOutcome } from "./schedule.ts";
 import { WaitingChat } from "./WaitingChat.tsx";
-import { newRunWords, RUN_CHATS } from "./words.ts";
+import { isOver, newRunWords, RUN_CHATS } from "./words.ts";
 
 const NO_TASKS: readonly Task[] = [];
 
@@ -100,12 +100,13 @@ function StartedRun({
   onPage: boolean;
   onOpen: ((botId: string, key: string) => void) | undefined;
 }) {
+  const wait = awayWait(useClawtrateState().workMachines, routine);
   const now = running(routine)
-    ? "Running"
+    ? (wait ?? `Running ${routine.name}`)
     : routine.lastRunAt === started.last.lastRunAt && routine.lastStatus === started.last.lastStatus
-      ? "Queued"
+      ? `Queued ${routine.name}`
       : null;
-  const said = recorded?.words ?? (now && `${now} ${routine.name}`);
+  const said = recorded?.words ?? now;
   const elsewhere = onOpen && chat !== undefined;
   if (!said && !elsewhere) return null;
   return (
@@ -188,7 +189,8 @@ export function RunNow({
     : accounts.bindings.find((each) => each.botId === held?.botId);
   const out = accounts.accounts.find((each) => each.id === binding?.account)?.out;
   const until = out?.skips ? out.until : null;
-  const usedUp = useNowUntil([until]) < (until ?? 0);
+  const now = useNowUntil([until]);
+  const usedUp = now < (until ?? 0);
   const routine = usedUp ? null : offers(routines.routines, connection, tasks);
   const [started, setStarted] = useState<Started | null>(null);
   const [review, readAgain] = useRunReview(
@@ -284,7 +286,7 @@ export function RunNow({
       data-look={reviews ? undefined : "card"}
       {...(!reviews && focus)}
     >
-      <RunNoteLine note={said} paused={!held.enabled} />
+      <RunNoteLine note={said} routine={held} paused={!held.enabled && !isOver(held, now)} />
       {atLimit && <RunAtLimit routine={held} actions={actions} />}
       {started && !note && (
         <StartedRun
@@ -305,6 +307,7 @@ export function RunNow({
       {review && (
         <RunReviewCard
           review={review}
+          now={now}
           tasks={tasks}
           taskKey={taskKey}
           bot={bots.find((each) => each.id === (ready?.routine ?? held)?.botId)?.name ?? "its bot"}

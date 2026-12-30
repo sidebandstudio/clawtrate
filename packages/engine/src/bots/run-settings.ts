@@ -20,6 +20,7 @@ import {
   isWeekLimitAsked,
   tokensText,
   WEEK_LIMIT_NOT_HELD,
+  WEEK_OVER,
   type KeptWeekLimit,
 } from "../turns/week-limit.ts";
 import type {
@@ -86,8 +87,6 @@ const WEEK_TOKENS_REFUSED = {
     `Use a whole number from ${tokensText(WEEK_TOKENS_MIN)} to ${tokensText(WEEK_TOKENS_MAX)}. ` +
     "Nothing was changed.",
 };
-/** Why Undo puts no one-week limit back once its week is over: it would hold for a new one. */
-const WEEK_OVER = { refused: "That limit was for one week only, and that week is over." };
 
 const NOT_THE_BOTS = { refused: "That task is not the bot's." };
 const NOT_A_SETTING = { refused: "That change is not one of a bot's own settings." };

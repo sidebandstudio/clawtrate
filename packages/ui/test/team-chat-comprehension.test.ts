@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { TEAM_PAGE_WORDS } from "../src/settings/BotTeams.tsx";
 import { TEAM_CHAT_WORDS } from "../src/TeamChat.tsx";
-import { TEAM_BOX_WORDS } from "../src/team-chat/at-team.tsx";
+import { TEAM_BOX_WORDS } from "../src/team-chat/at-team.ts";
 import { SWITCHED_WORDS } from "../src/team-chat/TeamStart.tsx";
 
 // A helper asked to check a draft may have missed an earlier requirement.

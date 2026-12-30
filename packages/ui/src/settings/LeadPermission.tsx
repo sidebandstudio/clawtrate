@@ -2,6 +2,7 @@
 // the team's page (#6490). It is the bot's own setting, the one in its settings (`AskFirstSwitch.tsx`),
 // so a question says that before anything changes. Saving a team never touches it.
 import { CHANGED_WHILE_CHOOSING, CONNECTION_CHANGED, type Bot } from "@clawtrate/core";
+import { asksAboutCommands } from "@clawtrate/engine/ask-words";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { isMembers } from "../access.ts";
@@ -48,8 +49,9 @@ export const LEAD_WORDS = {
     },
     ask: {
       title: (lead: string) => `Have ${lead} ask you first?`,
-      text: (lead: string) =>
-        `${permissionScope(lead)} ${lead} asks before it messages a bot, edits a file or runs a command that changes something.`,
+      /** `agent`: the one it runs on, once that is known; else only what every agent asks about. */
+      text: (lead: string, agent?: string | null) =>
+        `${permissionScope(lead)} ${lead} asks before it messages a bot, edits a file or ${asksAboutCommands(agent ?? "", !agent)}.`,
     },
   },
 } as const;
@@ -62,14 +64,11 @@ const CHOICES = [
 
 const listed = new Intl.ListFormat("en-US", { type: "disjunction" });
 
-/** The bots of `mates` that `lead` can't message: closed to it, or not on the computer it works on. */
-const outOfReach = (lead: Bot, mates: readonly Bot[]) =>
-  mates.filter(
-    ({ closedTo, worksOn }) =>
-      closedTo === "all" ||
-      closedTo?.includes(lead.id) === true ||
-      (lead.worksOn !== undefined && lead.worksOn !== worksOn),
-  );
+/** A helper may be closed to the lead, or on a computer the lead can't reach. */
+export const canReach = (lead: Bot, { closedTo, worksOn }: Bot) =>
+  closedTo !== "all" &&
+  !closedTo?.includes(lead.id) &&
+  (lead.worksOn === undefined || lead.worksOn === worksOn);
 
 type Props = {
   lead: Bot;
@@ -159,7 +158,7 @@ function LeadRow({
     notYet ??
     (lead.worksOn == null ? cantAskLine(account, connection.computer ?? "this computer") : null);
   const rule = messagingRule(lead);
-  const missed = outOfReach(lead, mates);
+  const missed = mates.filter((mate) => !canReach(lead, mate));
   const away = connection.canManage && connection.status !== "connected";
   const line = () => {
     if (rule === "off") return W.ruleOff(name);
@@ -219,7 +218,7 @@ function LeadRow({
         createPortal(
           <Confirm
             title={chosen.title(name)}
-            text={chosen.text(name)}
+            text={chosen.text(name, binding?.provider)}
             action={W[asked.to]}
             plain
             busy={busy}

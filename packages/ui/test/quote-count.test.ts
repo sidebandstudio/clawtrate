@@ -12,6 +12,7 @@ import { findRanges } from "../src/Find.tsx";
 import { Markdown } from "../src/Markdown.tsx";
 import { ReplyFiles } from "../src/ReplyFiles.tsx";
 import { passage, QuoteNavigation, SentReplyQuotes } from "../src/ReplyQuotes.tsx";
+import { foundWords } from "../src/search/found.tsx";
 import { htmlOfSelection } from "../src/rich-copy.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { cutBlocks } from "../src/work/code-lines.ts";
@@ -188,13 +189,20 @@ const PARTS: [string, string][] = [
 afterEach(() => void vi.unstubAllGlobals());
 
 describe("a quote's place", () => {
+  it("#6971: a page preview counts the leading spaces in its code before a quote", () => {
+    const reply = "Start here.\n\n```html preview\n  <h1>Beds</h1>\n```\n\nWater them twice.";
+    const { unit, select } = drawn(reply);
+    const found = passage(unit, select("Water", "twice."), false)!;
+    expect(engineTakes(reply, found)).toEqual({ at: found.at, text: "Water them twice." });
+  });
+
   it.each(PARTS)("#7023: after %s is where the engine counts it", (_, part) => {
     const reply = `Start here.\n\n${part}\n\nWater them twice.`;
     const { unit, select } = drawn(reply);
-    const found = passage(unit, select("Water", "twice."))!;
+    const found = passage(unit, select("Water", "twice."), false)!;
     expect(found.text).toBe("Water them twice.");
     expect(engineTakes(reply, found)).toEqual({ at: found.at, text: found.text });
-    const back = passage(unit, asKept(found))!;
+    const back = passage(unit, asKept(found), false)!;
     expect(back.range.startContainer.nodeValue).toBe("Water them twice.");
     expect(back.folded).toEqual([]);
   });
@@ -203,7 +211,7 @@ describe("a quote's place", () => {
     const reply = PARTS.map(([, part], i) => `${part}\n\nStep-${i} is done.`).join("\n\n");
     const { unit, select } = drawn(reply);
     PARTS.forEach((_, i) => {
-      const found = passage(unit, select(`Step-${i} is`, `Step-${i} is done.`))!;
+      const found = passage(unit, select(`Step-${i} is`, `Step-${i} is done.`), false)!;
       expect(engineTakes(reply, found)).toEqual({ at: found.at, text: `Step-${i} is done.` });
     });
   });
@@ -212,7 +220,7 @@ describe("a quote's place", () => {
 describe("a selection over what the reply doesn't have as it is drawn", () => {
   const taken = (reply: string, from: string, to: string) => {
     const { unit, select } = drawn(reply);
-    const found = passage(unit, select(from, to));
+    const found = passage(unit, select(from, to), false);
     if (found) expect(engineTakes(reply, found)).toEqual({ at: found.at, text: found.text });
     return found && { text: found.text, cut: found.cut };
   };
@@ -254,15 +262,15 @@ describe("a kept quote", () => {
 
   it("#7023: has the same place with its block open or collapsed", () => {
     const open = drawn(reply, { whole: true });
-    const found = passage(open.unit, open.select("Water", "twice."))!;
+    const found = passage(open.unit, open.select("Water", "twice."), false)!;
     const inside = { at: code.indexOf("bed-18") + "Start here.\n".length, text: "bed-18 dry" };
     expect(engineTakes(reply, inside)).toEqual(inside);
-    expect(passage(open.unit, asKept(inside))?.folded).toEqual([]);
+    expect(passage(open.unit, asKept(inside), false)?.folded).toEqual([]);
 
     const onOpen = vi.fn();
     const cut = drawn(reply, { onOpen });
-    expect(passage(cut.unit, asKept(found))).toMatchObject({ at: found.at, folded: [] });
-    const hidden = passage(cut.unit, asKept(inside))!;
+    expect(passage(cut.unit, asKept(found), false)).toMatchObject({ at: found.at, folded: [] });
+    const hidden = passage(cut.unit, asKept(inside), false)!;
     expect(hidden).toMatchObject({ ...inside, folded: [onOpen] });
     // Only looking opens nothing.
     expect(onOpen).not.toHaveBeenCalled();
@@ -351,4 +359,12 @@ describe("what the count says of a reply", () => {
     for (const words of ["notes (/srv", "crew (crew@example.org) and", "print plan.pdf, ask"])
       expect(findRanges(md, words), words).toHaveLength(1);
   });
+});
+
+it("#7024: Search marks a phrase across bold text in the opened reply", () => {
+  const { unit } = drawn("The **final** invoice is due.");
+  vi.stubGlobal("getComputedStyle", () => ({ display: "inline" }));
+  const [range] = foundWords(unit, "final invoice");
+  expect(range?.startContainer.nodeValue).toBe("final");
+  expect(range?.endContainer.nodeValue?.slice(0, range.endOffset)).toBe(" invoice");
 });

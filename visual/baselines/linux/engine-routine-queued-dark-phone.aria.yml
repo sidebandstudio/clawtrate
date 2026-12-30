@@ -15,7 +15,7 @@
       - button "More for your message"
     - group "Otto, thinking.": Thinking
     - group:
-      - text: Routine Queued
+      - text: Routine Waiting for earlier work
       - list:
         - listitem: Check the free space on every disk and say which ones are under 20%.
     - status

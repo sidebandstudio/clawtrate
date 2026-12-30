@@ -12,13 +12,23 @@ import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
+import * as theme from "../src/appearance/designer/theme-command.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { Composer, type Notice } from "../src/Composer.tsx";
+import { CAME_BACK, Composer, type Notice } from "../src/Composer.tsx";
+import { whyBack } from "../src/draft-why.ts";
 import { readDraftHandTo, writeDraftHandTo } from "../src/hand-to.ts";
-import { keptDraft, forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
+import {
+  ENTRY,
+  entryValue,
+  keptDraft,
+  forgetWords,
+  readDraft,
+  writeDraft,
+} from "../src/kept-drafts.ts";
 import { attachedAs, keepFiles, keptFilesOf } from "../src/kept-files.ts";
 import { keepsSend, keepSend, useNoRoom, waitingSends, type KeptSend } from "../src/kept-sends.ts";
 import { addQuote, quotePlaces, quotesAt } from "../src/quotes.ts";
+import { OpenSettings } from "../src/settings-close.ts";
 import { NO_ROOM_TO_SETTLE, takeBackBeforeSettling } from "../src/settle-waiting.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { setReadingAsk } from "../src/work/reading-ask.ts";
@@ -89,6 +99,7 @@ async function box(
   transcript = QUIET,
   connected = true,
   appId?: string,
+  subscriptions?: Promise<unknown>,
 ) {
   const sent: BridgeCommand[] = [];
   const said: Omit<Notice, "id">[] = [];
@@ -98,6 +109,7 @@ async function box(
   const state = { ...initialState, connection, apps } as unknown as ClawtrateState;
   const invoke = async (command: BridgeCommand) => {
     if (command.type === "listArchived") return { tasks: [], more: false };
+    if (command.type === "listAskableSubscriptions") return subscriptions;
     if (command.type === "readComposerMenu") {
       await listing;
       return [];
@@ -110,12 +122,16 @@ async function box(
     return take(command);
   };
   const bridge = {
-    ...{ getState: () => state, subscribe: () => none, info: { kind: "desktop" } },
+    ...{ getState: () => state, subscribe: () => none },
+    info: { kind: "desktop", engine: !!subscriptions },
     ...{ invoke, send: invoke },
   } as unknown as ClawtrateBridge;
   const value = { engine: true, gatewayId: engine, tasks: [{ key: "t9", title: "Beds" }] };
   let tree!: ReturnType<typeof create>;
-  const drawn = (online: boolean) =>
+  const opened = vi.fn();
+  const drawn = (online: boolean, notices: Notice[] = []) =>
+    createElement(OpenSettings.Provider, { value: opened }, chat(online, notices));
+  const chat = (online: boolean, notices: Notice[]) =>
     createElement(BridgeProvider, {
       bridge,
       children: createElement(ThreadLinksContext, {
@@ -123,8 +139,9 @@ async function box(
         children: createElement(Composer, {
           ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}` },
           ...{ gatewayId: engine, taskKey: "t1", transcript, canAnswer: true },
+          recordedQuestions: online && "questions" in transcript ? transcript.questions : undefined,
           appId,
-          ...{ connected: online, newTasks: true, notesHost: {}, quoteWrap: {}, notices: [] },
+          ...{ connected: online, newTasks: true, notesHost: {}, quoteWrap: {}, notices },
           ...{ limits: null, focusRef: { current: null }, onAnnounce: none, onReview: none },
           ...{ onNotice: (notice: Omit<Notice, "id">) => said.push(notice) },
           ...{ onDismissNotice: none, onClearNotices: none },
@@ -136,23 +153,30 @@ async function box(
   type Field = { value: string; onChange(event: unknown): void; onKeyDown(event: unknown): void };
   const field = () =>
     tree.root.findAllByProps({ "data-testid": "composer-input" })[0]!.props as unknown as Field;
+  const change = (value: string) =>
+    field().onChange({ target: { value, selectionStart: value.length } });
   /** Enter in the box as it is drawn now, also once it is drawn anew. */
-  const enter = () => {
+  const enter = (newTask = false) => {
     const { onKeyDown } = field();
     const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange: none };
     const at = { preventDefault: none, stopPropagation: none, currentTarget };
-    return () => onKeyDown({ ...at, key: "Enter", nativeEvent: {} });
+    const shortcut = newTask ? { shiftKey: true, metaKey: true, ctrlKey: true } : {};
+    return () => onKeyDown({ ...at, ...shortcut, key: "Enter", nativeEvent: {} });
   };
   return {
     sent,
     said,
+    opened,
+    change,
+    value: () => field().value,
+    locked: () => !!(field() as { readOnly?: boolean }).readOnly,
     enter,
     async press() {
       await act(async () => enter()());
       await looked();
     },
     async type(text: string) {
-      await act(() => field().onChange({ target: { value: text, selectionStart: text.length } }));
+      await act(() => change(text));
       await looked();
     },
     /** Presses Edit on the message that waits. */
@@ -161,6 +185,29 @@ async function box(
         ({ type, props }) => type === "button" && props.children === "Edit",
       );
       await act(async () => (button!.props.onClick as () => void)());
+      await looked();
+    },
+    async weekButton() {
+      const notices = said.map((notice, index) => ({ ...notice, id: String(index) }));
+      await act(() => tree.update(drawn(connected, notices)));
+      const buttons = tree.root.findAll(
+        ({ type, props }) => type === "button" && props.children === "Send once anyway",
+      );
+      const [button] = buttons;
+      return {
+        count: buttons.length,
+        disabled: button?.props.disabled,
+        says: (text: string) =>
+          tree.root.findAll(({ props }) => props.children === text).length > 0,
+        async press() {
+          await act(async () => (button!.props.onClick as () => void)());
+          await looked();
+        },
+      };
+    },
+    async remove(name: string) {
+      const button = tree.root.findAllByProps({ "aria-label": `Remove ${name}` })[0]!;
+      await act(async () => (button.props.onClick as () => void)());
       await looked();
     },
     async online(on: boolean) {
@@ -210,12 +257,15 @@ it.each([
   ["the storage has says so as it goes", true],
   ["no storage took doesn't, so it is given back as the app ends", false],
 ])("#5864: a message %s", async (_, has) => {
-  const at = await box(engineId(), () => new Promise(none));
+  const answer = Promise.withResolvers<unknown>();
+  const at = await box(engineId(), () => answer.promise);
   await at.type("Water the beds");
   room = (name) => has || !name.startsWith(SENDING);
   await at.press();
   expect(sendings()).toHaveLength(has ? 1 : 0);
   expect(sends(at.sent).map(({ kept }) => kept)).toEqual([has ? true : undefined]);
+  // Until it is answered it looks for room every five seconds, in the tests after this one too.
+  await act(async () => answer.resolve({ messageId: "m2" }));
   await at.close();
 });
 
@@ -225,6 +275,23 @@ it("#5864: one its engine refuses is back in the box, and kept nowhere else", as
   await at.press();
   expect(at.words()).toBe("Water the beds");
   expect(sendings()).toEqual([]);
+  await at.close();
+});
+
+it("#6971: a message whose quote its engine refuses is back in the box, words, quote and comment", async () => {
+  const engine = engineId();
+  const reply = { messageId: "m1", at: 13, comment: "This one", tags: true as const };
+  const place = { gatewayId: engine, taskKey: "t1" };
+  addQuote(place, { title: "Ada", where: null, text: "beside", cut: false, reply });
+  const refused = "That passage doesn't match the reply.";
+  const at = await box(engine, () => Promise.reject(new Error(refused)));
+  await at.type("Water the beds");
+  await at.press();
+  expect(sends(at.sent)).toMatchObject([{ quotes: [{ ...reply, text: "beside" }] }]);
+  expect(at.words()).toBe("Water the beds");
+  expect(quotesAt(place)).toMatchObject([{ text: "beside", reply }]);
+  expect(sendings()).toEqual([]);
+  expect(JSON.stringify(at.said)).toContain(refused);
   await at.close();
 });
 
@@ -461,6 +528,146 @@ const asking = (secret = false) => {
   return transcriptOf("t1", record, 50);
 };
 
+it.each([
+  ["unsent", "North", "North"],
+  ["sending", undefined, ""],
+  ["refused", "North", "North"],
+  ["disconnected", "pending", "North"],
+  ["disconnected", "South", "North"],
+  ["disconnected", "secret", ""],
+  ["restored", "North", ""],
+  ["restored", "South", "North"],
+  ["restored", "option", "North"],
+  ["edited", "North", "North"],
+  ["sending", "secret", ""],
+  ["returned", "reply", ""],
+  ["storage full", "reply", ""],
+] as const)("#7010: %s answer with %s in the record", async (state, recorded, left) => {
+  const engine = engineId();
+  const home = `engine:${engine}|t1`;
+  const chat = asking();
+  const reply = Promise.withResolvers<void>();
+  const open = () => box(engine, () => reply.promise, chat);
+  const restored = state === "restored" || state === "edited";
+  kept.set(ENTRY + home, entryValue("North", "u1:q1", restored));
+  room = () => state !== "storage full" && recorded !== "secret";
+  if (restored) chat.questions = [];
+  let at = await open();
+  if (restored) expect(whyBack(home)).toMatchObject([CAME_BACK.unsure]);
+  else if (state !== "unsent") await at.press();
+  if (state === "disconnected") await at.online(false);
+  if (state === "refused") await act(async () => reply.reject(new Error("Closed")));
+  if (state === "edited") {
+    await at.type("N");
+    await at.type("North");
+  }
+  if (recorded === "reply") {
+    expect(kept.get(ENTRY + home)).toBe(entryValue("North", "u1:q1", state === "returned"));
+    await at.close();
+    at = await open();
+    await at.press();
+    expect(at.sent).toEqual([]);
+    expect(at.locked()).toBe(true);
+    await act(async () => reply.resolve());
+  } else {
+    if (recorded === "secret" && state === "sending") chat.questions = asking(true).questions;
+    else if (recorded !== "pending") {
+      const card = asking(recorded === "secret").questions[0]!;
+      const answer = recorded === "option" ? { optionId: "south" } : { text: recorded };
+      chat.questions = [{ ...card, status: "answered", raw: { answer } }];
+    }
+    await at.online(true);
+    if (recorded === undefined) await act(async () => reply.resolve());
+  }
+  expect(at.locked()).toBe(false);
+  expect(at.value()).toBe(left);
+  if (recorded === "pending") expect(whyBack(home)).toMatchObject([CAME_BACK.unsure]);
+  else expect(kept.get(ENTRY + home)).toBe(left ? entryValue(left, null) : undefined);
+  if (recorded === "secret") expect(JSON.stringify([...kept])).not.toContain("North");
+  await at.close();
+});
+
+it.each([
+  ["reply after leaving", "Revised", null],
+  ["reply", "North", "u1:q2"],
+  ["record", "Revised", null],
+  ["secret record", "Revised", null],
+] as const)("#7010: a %s leaves another window's %s for %s alone", async (how, words, meant) => {
+  const engine = engineId();
+  const home = `engine:${engine}|t1`;
+  const chat = asking();
+  const reply = Promise.withResolvers<void>();
+  kept.set(ENTRY + home, entryValue("North", "u1:q1"));
+  const at = await box(engine, () => reply.promise, chat);
+  await at.press();
+  if (how === "reply after leaving") await at.close();
+  vi.resetModules();
+  const other = await import("../src/secret-draft.ts");
+  other.writeWords(home, words, { answers: null, meant });
+  writes = [];
+  if (how.endsWith("record")) {
+    const raw = { answer: { text: "North" } };
+    const card = asking(how === "secret record").questions[0]!;
+    chat.questions = [{ ...card, status: "answered", raw }];
+    await at.online(true);
+  }
+  await act(async () => reply.resolve());
+  expect(kept.get(ENTRY + home)).toBe(entryValue(words, meant));
+  expect(writes).toEqual([]);
+  if (how !== "reply after leaving") {
+    expect(at.value()).toBe(words);
+    expect(at.locked()).toBe(false);
+    await at.close();
+  }
+});
+
+it("#7010: a sent answer the storage had no room for leaves none of its earlier words", async () => {
+  const engine = engineId();
+  const reply = Promise.withResolvers<void>();
+  const at = await box(engine, () => reply.promise, asking());
+  await at.type("Nor");
+  room = () => false;
+  await at.type("North");
+  await at.press();
+  await act(async () => reply.resolve());
+  expect(at.value()).toBe("");
+  expect(kept.get(`${ENTRY}engine:${engine}|t1`)).toBeUndefined();
+  await at.close();
+});
+
+it.each(["success", "refusal", "edited"])(
+  "#7010: after 30 seconds a late reply respects the draft (%s)",
+  async (end) => {
+    const engine = engineId();
+    const home = `engine:${engine}|t1`;
+    const reply = Promise.withResolvers<void>();
+    const at = await box(engine, () => reply.promise, asking());
+    await at.type("North");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => at.enter()());
+      await act(async () => void (await vi.advanceTimersByTimeAsync(29_999)));
+      expect(at.locked()).toBe(true);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1)));
+      expect(at.locked()).toBe(false);
+      expect(whyBack(home)).toMatchObject([CAME_BACK.unsure]);
+      if (end === "edited") await act(() => at.change("Revised"));
+      await act(async () =>
+        end === "refusal" ? reply.reject(new Error("Closed")) : reply.resolve(),
+      );
+      expect(at.value()).toBe(end === "success" ? "" : end === "edited" ? "Revised" : "North");
+      expect(whyBack(home)).toEqual([]);
+      if (end === "refusal") {
+        expect(kept.get(ENTRY + home)).toBe(entryValue("North", "u1:q1"));
+        expect(at.said).toMatchObject([{ title: "Couldn't send this answer." }]);
+      }
+    } finally {
+      vi.useRealTimers();
+      await at.close();
+    }
+  },
+);
+
 it("#5864: one queued behind a question comes back as that, and not as its answer", async () => {
   const engine = engineId();
   const chat = asking();
@@ -633,6 +840,183 @@ it.each([
   await later.close();
 });
 
+it.each([
+  "closed",
+  "another file",
+  "another page",
+  "still open",
+  "no page",
+  "remove page",
+  "host",
+  "missing",
+  "removed",
+])(
+  "#7323: Send once anyway keeps the refused PDF and page exactly once, or says what is missing (%s)",
+  async (view) => {
+    const engine = engineId();
+    const first = Promise.withResolvers<never>();
+    const info = { id: "local", fileName: "plan.pdf", mimeType: "application/pdf", sizeBytes: 2 };
+    const file = { key: "plan", name: info.fileName, type: info.mimeType, bytes: 2 };
+    const ask = {
+      gatewayId: engine,
+      taskKey: "t1",
+      page: 3,
+      chip: view !== "no page",
+      file,
+      slot: null,
+      attach: vi.fn(async () => info),
+      onSent: vi.fn(),
+    };
+    const other = {
+      ...ask,
+      file: { ...file, key: "other", name: "next.pdf" },
+      attach: vi.fn(async () => ({ ...info, id: "other" })),
+      onSent: vi.fn(),
+    };
+    setReadingAsk(ask);
+    const at = await box(engine, (cmd) =>
+      cmd.type === "sendMessage" && !cmd.pastWeekLimit ? first.promise : {},
+    );
+    try {
+      await at.type("Explain this page");
+      await at.press();
+      const text = ask.chip ? "Page 3\n\nExplain this page" : "Explain this page";
+      expect(sends(at.sent)).toMatchObject([{ text, attachmentIds: ["local"] }]);
+      const saved = { ...info, id: "saved" };
+      await act(async () => {
+        if (view === "closed" || view === "missing" || view === "host") setReadingAsk(null);
+        if (view === "another file" || view === "removed") setReadingAsk(other);
+        if (view === "another page" || view === "no page")
+          setReadingAsk({ ...ask, page: 8, chip: true });
+        const weekLimit = {
+          botId: "ada",
+          botName: "Ada",
+          tokens: 1000,
+          mayChange: true,
+          resetsAt: Date.now() + 86400000,
+        };
+        const files =
+          view === "missing"
+            ? { kept: [], missing: [{ id: info.id, why: "gone" }] }
+            : { kept: view === "host" ? [] : [{ id: info.id, file: saved }], missing: [] };
+        first.reject(Object.assign(new Error("Weekly limit reached."), { weekLimit, files }));
+      });
+      await looked();
+      expect(at.words()).toBe("Explain this page");
+      expect(at.sent.some(({ type }) => type === "releaseAttachments")).toBe(false);
+      if (view === "removed") await at.remove("plan.pdf");
+      if (view === "remove page") await at.remove("Page 3");
+      const once = await at.weekButton();
+      if (view === "missing" || view === "removed") {
+        expect(once.disabled).toBe(true);
+        expect(
+          once.says(
+            view === "missing" ? "Wasn't kept. Add it again." : "plan.pdf is no longer attached.",
+          ),
+        ).toBe(true);
+        expect(sends(at.sent)).toHaveLength(1);
+        return;
+      }
+      expect(once.disabled).toBe(false);
+      await once.press();
+      expect(sends(at.sent)).toMatchObject([
+        { text, attachmentIds: ["local"] },
+        {
+          text: view === "remove page" ? "Explain this page" : text,
+          attachmentIds: [view === "host" ? info.id : saved.id],
+          engineFiles: view === "host" ? [] : [saved],
+          pastWeekLimit: true,
+        },
+      ]);
+      expect(ask.attach).toHaveBeenCalledTimes(1);
+      expect(other.attach).not.toHaveBeenCalled();
+      expect(other.onSent).not.toHaveBeenCalled();
+    } finally {
+      await at.close();
+      setReadingAsk(null);
+    }
+  },
+);
+
+it.each([
+  ["plan.pdf", "next.pdf", 8, "second"],
+  ["plan.pdf", "plan.pdf", 3, "first"],
+] as const)(
+  "#7323: Send once anyway waits for one returned PDF and sends just its page (%s, %s, keep page %i)",
+  async (one, two, page, keep) => {
+    const engine = engineId();
+    const first = Promise.withResolvers<never>();
+    const second = Promise.withResolvers<never>();
+    const read = (id: string, name: string, page: number) => {
+      const type = "application/pdf";
+      setReadingAsk({
+        gatewayId: engine,
+        taskKey: "t1",
+        page,
+        chip: true,
+        slot: null,
+        file: { key: name, name, type, bytes: 2 },
+        attach: async () => ({ id, fileName: name, mimeType: type, sizeBytes: 2 }),
+        onSent: none,
+      });
+    };
+    read("first", one, 3);
+    const at = await box(engine, (cmd) => {
+      if (cmd.type !== "sendMessage" || cmd.pastWeekLimit) return {};
+      return cmd.attachmentIds?.[0] === "first" ? first.promise : second.promise;
+    });
+    try {
+      await at.type("Explain the table");
+      await at.press();
+      await act(() => read("second", two, 8));
+      await at.type("Check the total");
+      await at.press();
+      expect(sends(at.sent)).toMatchObject([
+        { text: "Page 3\n\nExplain the table", attachmentIds: ["first"] },
+        { text: "Page 8\n\nCheck the total", attachmentIds: ["second"] },
+      ]);
+      const weekLimit = {
+        botId: "ada",
+        botName: "Ada",
+        tokens: 1000,
+        mayChange: true,
+        resetsAt: Date.now() + 86400000,
+      };
+      for (const reply of [second, first]) {
+        await act(async () =>
+          reply.reject(Object.assign(new Error("Weekly limit reached."), { weekLimit })),
+        );
+        await looked();
+      }
+      const both = await at.weekButton();
+      expect(both.count).toBe(0);
+      expect(
+        both.says(
+          "More than one message came back with a file. Keep one file and check the words before sending.",
+        ),
+      ).toBe(true);
+      await at.press();
+      expect(sends(at.sent)).toHaveLength(2);
+      await at.remove(keep === "second" ? "plan.pdf, Page 3" : "plan.pdf, 2 of 2 · Page 8");
+      const once = await at.weekButton();
+      expect([once.count, once.disabled]).toEqual([1, false]);
+      const words = at.words();
+      expect(words).toContain("Explain the table");
+      expect(words).toContain("Check the total");
+      await once.press();
+      expect(sends(at.sent)).toHaveLength(3);
+      expect(sends(at.sent)[2]).toMatchObject({
+        text: `Page ${page}\n\n${words}`,
+        attachmentIds: [keep],
+        pastWeekLimit: true,
+      });
+    } finally {
+      await at.close();
+      setReadingAsk(null);
+    }
+  },
+);
+
 it("#5864: a question about an open file is kept before the file is attached, and its file is named as it comes back", async () => {
   const engine = engineId();
   const file = { key: "f", name: "plan.pdf", type: "application/pdf", bytes: 2 };
@@ -658,6 +1042,42 @@ it("#5864: a question about an open file is kept before the file is attached, an
   await later.close();
 });
 
+it.each([true, false])(
+  "#7324: Start as new task leaves an open PDF and the draft ready to send here (page shown: %s)",
+  async (chip) => {
+    const engine = engineId();
+    const file = { key: "plan", name: "plan.pdf", type: "application/pdf", bytes: 2 };
+    const info = { id: "local", fileName: file.name, mimeType: file.type, sizeBytes: file.bytes };
+    const attach = vi.fn(async () => info);
+    const ask = { gatewayId: engine, taskKey: "t1", page: 3, chip, file, slot: null };
+    setReadingAsk({ ...ask, attach, onSent: none });
+    const at = await box(engine, () => ({}));
+    try {
+      const words = "Explain this page";
+      await at.type(words);
+      await act(() => at.enter(true)());
+      await looked();
+      expect(at.sent).toEqual([]);
+      expect(attach).not.toHaveBeenCalled();
+      expect(at.words()).toBe(words);
+      expect(at.said).toEqual([
+        {
+          title: "Couldn't start a new task.",
+          reason: "A new task can't take files yet. Send them in this task, or remove them first.",
+        },
+      ]);
+      await at.press();
+      expect(sends(at.sent)).toMatchObject([
+        { text: chip ? `Page 3\n\n${words}` : words, attachmentIds: [info.id] },
+      ]);
+      expect(attach).toHaveBeenCalledTimes(1);
+    } finally {
+      await at.close();
+      setReadingAsk(null);
+    }
+  },
+);
+
 it("#5864: one that made a new chat comes back unconfirmed, and nothing is sent by itself", async () => {
   const engine = engineId();
   left(engine, { newTask: true });
@@ -671,7 +1091,13 @@ it("#5864: one that made a new chat comes back unconfirmed, and nothing is sent 
 it("#5864: while the engine can't be asked it stays kept, and goes with its chat", async () => {
   const engine = engineId();
   left(engine);
-  const at = await box(engine, () => Promise.reject(new Error("Not connected to the engine.")));
+  const at = await box(engine, () =>
+    Promise.reject(
+      new Error(
+        "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+      ),
+    ),
+  );
   expect(at.words()).toBe("");
   expect(at.said).toEqual([]);
   expect(sendings()).toHaveLength(1);
@@ -713,6 +1139,90 @@ it("#5864: a second Enter before the emptied box is drawn sends nothing again", 
   await at.type("Water the beds");
   await at.press();
   expect(sends(at.sent)).toHaveLength(2);
+  await at.close();
+});
+
+it.each(["same", "edited", "retyped", "left", "back", "unsupported"])(
+  "#7155: a late /theme acts only on its own draft (%s)",
+  async (change) => {
+    const engine = engineId();
+    const home = `engine:${engine}|t1`;
+    const read = Promise.withResolvers<unknown>();
+    const first = await box(engine, none, QUIET, true, undefined, read.promise);
+    await first.type("/theme");
+    await first.press();
+    expect(first.opened).not.toHaveBeenCalled();
+    const left = change === "left" || change === "back";
+    if (left) await first.close();
+    const current = left ? await box(change === "back" ? engine : engineId(), none) : first;
+    if (change !== "same") await current.type("Bring tea.");
+    if (change === "retyped") await current.type("/theme");
+    await act(async () => read.resolve(change === "unsupported" ? null : { subscriptions: [] }));
+    expect(first.opened).toHaveBeenCalledTimes(change === "same" ? 1 : 0);
+    if (change === "same") expect(first.opened).toHaveBeenCalledWith("appearance");
+    expect(sends(first.sent)).toEqual([]);
+    const expected = change === "same" ? "" : change === "retyped" ? "/theme" : "Bring tea.";
+    expect(current.value()).toBe(expected);
+    expect(current.words()).toBe(expected);
+    expect(keptDraft(home)).toBe(change === "left" ? "/theme" : expected);
+    await current.close();
+  },
+);
+
+it("#7155: a late theme failure still says why beside the new words in the same chat", async () => {
+  const answer = Promise.withResolvers<theme.ThemeCommandEnd>();
+  const run = vi.fn(() => answer.promise);
+  const useCommand = theme.useThemeCommand;
+  const hook = vi.spyOn(theme, "useThemeCommand").mockImplementation(function useWaitingCommand() {
+    return { ...useCommand(), run };
+  });
+  try {
+    const read = Promise.resolve({ subscriptions: [] });
+    const at = await box(engineId(), none, QUIET, true, undefined, read);
+    await at.type("/theme blue skies");
+    await at.press();
+    expect(run).toHaveBeenCalledOnce();
+    await at.type("Bring tea.");
+    await act(async () => answer.resolve({ failure: "No model available." }));
+    expect(at.said).toEqual([{ title: "No model available.", reason: null }]);
+    expect(at.value()).toBe("Bring tea.");
+    expect(at.words()).toBe("Bring tea.");
+    expect(at.opened).not.toHaveBeenCalled();
+    await at.close();
+  } finally {
+    hook.mockRestore();
+  }
+});
+
+it("#7155: words placed in the draft as Appearance opens survive the command finishing", async () => {
+  const engine = engineId();
+  const home = `engine:${engine}|t1`;
+  const read = Promise.withResolvers<unknown>();
+  const at = await box(engine, none, QUIET, true, undefined, read.promise);
+  at.opened.mockImplementation(() => at.change("Bring tea."));
+  await at.type("/theme");
+  await at.press();
+  await act(async () => read.resolve({ subscriptions: [] }));
+  expect(at.opened).toHaveBeenCalledWith("appearance");
+  expect(at.value()).toBe("Bring tea.");
+  expect(at.words()).toBe("Bring tea.");
+  expect(keptDraft(home)).toBe("Bring tea.");
+  await at.close();
+});
+
+it("#7155: a late command list cannot send a command after its words were replaced", async () => {
+  const engine = engineId();
+  kept.set(`clawtrate.draft-tasks.engine:${engine}|t1`, JSON.stringify(["t9"]));
+  const read = Promise.withResolvers<void>();
+  const at = await box(engine, none);
+  await at.type("/water the beds");
+  listing = read.promise;
+  await at.press();
+  await at.type("Bring tea.");
+  await act(async () => read.resolve());
+  expect(sends(at.sent)).toEqual([]);
+  expect(at.value()).toBe("Bring tea.");
+  expect(keptDraft(`engine:${engine}|t1`)).toBe("Bring tea.");
   await at.close();
 });
 
@@ -921,7 +1431,7 @@ it.each([
     await act(async () => read.reject(new Error("Not now.")));
     await looked();
     expect(sends(at.sent)).toEqual([]);
-    const reason = "Its tasks couldn't be read. Send it again.";
+    const reason = "Its linked chats couldn't be read. Send it again.";
     expect(at.said).toEqual([{ title: "Couldn't send this message.", reason }]);
     if (!handTo) {
       expect(at.words()).toBe("First\nSecond");
@@ -1072,7 +1582,12 @@ it("#5864: time without a connection is none of the two minutes", async () => {
   await clocked(async (wait) => {
     const engine = engineId();
     left(engine, { emptied: true });
-    const gone = () => Promise.reject(new Error("Not connected to the engine."));
+    const gone = () =>
+      Promise.reject(
+        new Error(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        ),
+      );
     const away = await box(engine, gone, QUIET, false);
     await wait(600_000);
     expect([away.words(), sendings().length]).toEqual(["", 1]);
@@ -1196,7 +1711,12 @@ const WHOLE = {
 };
 const EMPTY = { words: "", files: [], links: [], quotes: [] };
 const unanswered = () =>
-  Object.assign(new Error("The engine didn't confirm it."), { kind: "send-unsure" });
+  Object.assign(
+    new Error(
+      "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+    ),
+    { kind: "send-unsure" },
+  );
 
 it("#6634: editing an untagged waiting message beside an app keeps it untagged", async () => {
   const back = { text: "Another thing", attachments: [] };
@@ -1223,6 +1743,29 @@ it("#6634: the next draft stays untagged when the app chat reopens", async () =>
   expect(sends(again.sent)[0]).not.toHaveProperty("app");
   await again.close();
 });
+
+it.each(["before", "after"])(
+  "#8352: an app removed from an empty box %s another window writes about it stays off",
+  async (when) => {
+    const engine = engineId();
+    const home = `engine:${engine}|t1`;
+    const at = await box(engine, () => ({ messageId: "sent" }), QUIET, true, "garden");
+    if (when === "before") await at.remove("Garden");
+    kept.set(ENTRY + home, entryValue("Add a chart", null));
+    kept.set(`clawtrate.draft-app.${home}`, "garden");
+    if (when === "after") await at.remove("Garden");
+    expect(at.value()).toBe("");
+    await at.type("Another thing");
+    expect(keptDraft(home)).toBe("Add a chart\nAnother thing");
+    expect(kept.get(`clawtrate.draft-app.${home}`)).toBe("");
+    await at.press();
+    expect(sends(at.sent)).toMatchObject([{ text: "Another thing" }]);
+    expect(sends(at.sent)[0]).not.toHaveProperty("app");
+    expect(keptDraft(home)).toBe("Add a chart");
+    expect(kept.get(`clawtrate.draft-app.${home}`)).toBe("");
+    await at.close();
+  },
+);
 
 it("#6634: the first send takes the app even while the engine has yet to answer", async () => {
   const answer = Promise.withResolvers<unknown>();
@@ -1311,7 +1854,10 @@ it.each([
     let there = false;
     const take = async (command: BridgeCommand) => {
       if (command.type === "takeBackMessage") throw lost();
-      if (!there) throw new Error("Not connected to the engine.");
+      if (!there)
+        throw new Error(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        );
       return { found: "taken-back", reason: "" };
     };
     const at = await box(engine, editing(take), WAITS);
@@ -1379,7 +1925,10 @@ it("#5884: one queued behind a question goes back to the box as that, and not as
       if (command.look) return { text: BACK.text, attachments: [] };
       throw unanswered();
     }
-    if (!there) throw new Error("Not connected to the engine.");
+    if (!there)
+      throw new Error(
+        "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+      );
     return { found: "taken-back", reason: "" };
   };
   const at = await box(engine, take, { ...chat, outbox });
@@ -1435,22 +1984,26 @@ it("#5884: a device with room for the quotes only once has them in the draft aft
   await at.close();
 });
 
-it("#5884: with no room for a copy, Edit still works, and says when it couldn't", async () => {
+it("#7144: without room for a copy, Edit only looks and the whole message can be edited once there is room", async () => {
   const engine = engineId();
   room = (name) => !name.startsWith(SENDING);
-  const answers = [Promise.reject(unanswered()), Promise.resolve(BACK)];
-  answers[0]!.catch(none);
   const at = await box(
     engine,
-    editing(() => answers.shift()),
+    editing(() => BACK),
     WAITS,
   );
   await at.edit();
-  expect(at.said).toEqual([
-    { title: "Couldn't take this message back.", reason: "The engine didn't confirm it." },
+  expect(at.sent).toEqual([
+    { type: "takeBackMessage", key: "t1", messageId: "m2", replyQuotes: true, look: true },
   ]);
+  expect(at.said).toEqual([
+    { title: "Couldn't take this message back.", reason: NO_ROOM_TO_SETTLE },
+  ]);
+  expect([inBox(engine), sendings()]).toEqual([EMPTY, []]);
+  room = () => true;
   await at.edit();
   expect(inBox(engine)).toEqual(WHOLE);
+  expect(sendings()).toEqual([]);
   await at.close();
 });
 
@@ -1992,10 +2545,16 @@ it("#6649: a take-back asked for again while the first may still arrive never dr
   ordinary(engine);
   let tries = 0;
   const { settle } = queueOf(engine, () => {
-    throw ++tries === 1 ? lostReply() : new Error("Not connected to the engine.");
+    throw ++tries === 1
+      ? lostReply()
+      : new Error(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        );
   }, ["north"]);
   await expect(settle()).rejects.toThrow(lostReply().message);
-  await expect(settle()).rejects.toThrow("Not connected to the engine.");
+  await expect(settle()).rejects.toThrow(
+    "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+  );
   expect(sendings()).toMatchObject([{ edit: "m2", text: "Count north" }]);
   const at = await reopened(engine);
   expect(drafted(engine)).toEqual({

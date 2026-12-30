@@ -212,6 +212,8 @@ function setting({
   const answers: (RequestAnswer | undefined)[] = [];
   /** What happens while the next card is up, before its answer comes. */
   const meanwhile: (() => void)[] = [];
+  /** The subscriptions a look found signed out. */
+  const signedOut = new Set<string>();
   const context = (): ToolContext =>
     ({
       botId: "ada",
@@ -221,6 +223,13 @@ function setting({
       record,
       signal: new AbortController().signal,
       canAsk: canAskOf,
+      programs: {
+        // It reads the record, as the engine's own does.
+        signInOf: ({ id }: { id: string }) =>
+          record.view((state) => state.subscription(id)) && {
+            state: signedOut.has(id) ? "not-signed-in" : "ready",
+          },
+      },
       commit: (kind: string, payload: Record<string, unknown>) =>
         record.commit({ id: `effect:tool:${randomUUID()}`, kind, payload, at: ++at }),
       refusal: (kind: string, payload: Record<string, unknown>) =>
@@ -245,7 +254,8 @@ function setting({
       const result = await tool.run(input as never, context());
       return typeof result === "string" ? result : result.text;
     } catch (error) {
-      if (error instanceof ToolRefusal) return { refused: error.message };
+      if (error instanceof ToolRefusal)
+        return { refused: error.message, forPerson: error.forPerson };
       throw error;
     }
   };
@@ -261,7 +271,19 @@ function setting({
   return {
     ...{ record, write, ok, commit, work, home, asked, routine, messaged, ended },
     taskId: () => taskId,
-    ...{ cards, answers, meanwhile, call, run, startsOn, lines, changeOf, undo, requests },
+    ...{
+      cards,
+      answers,
+      meanwhile,
+      signedOut,
+      call,
+      run,
+      startsOn,
+      lines,
+      changeOf,
+      undo,
+      requests,
+    },
   };
 }
 
@@ -423,6 +445,26 @@ describe("#3873: a bot changes a setting from its chat", () => {
     );
     expect(s.lines()).toEqual([]);
     expect(s.startsOn()).toBe("codex");
+  });
+
+  it("#7307: an accepted change that reads differently afterwards doesn't say that nothing was changed", async () => {
+    const s = setting();
+    s.asked();
+    const entry = SETTINGS["new-bots-start"]!;
+    const { read } = entry;
+    // Once it is on Work, it reads as Home.
+    const reads = vi.spyOn(entry, "read").mockImplementation((state, of) => {
+      const now = read(state, of);
+      return now === s.work ? s.home : now;
+    });
+    onTestFinished(() => reads.mockRestore());
+    const accepted = "The change was accepted, but the setting reads differently now.";
+    expect(await s.run(s.work)).toEqual({
+      refused: `${accepted} Read it again before you tell the person or change it again.`,
+      forPerson: accepted,
+    });
+    expect(s.startsOn()).toBe(s.work);
+    expect(s.lines()).toHaveLength(1);
   });
 
   it("#3873: in a routine's run the change asks with one card, and Allow makes exactly that", async () => {
@@ -687,6 +729,29 @@ describe("#3873: a bot removes a named subscription", () => {
     );
     expect(alone.lines()[0]!.text).toBe(`Ada removed ${NAME("Work")}.`);
     expect(alone.startsOn()).toBe("codex");
+  });
+
+  it("#7368: the card says that its bots wait where the subscription they move to is signed out", async () => {
+    const s = setting();
+    s.signedOut.add("codex");
+    onWork(s, "kit");
+    s.asked();
+    s.answers.push(DECLINE, DECLINE, DECLINE, ALLOW);
+    await remove(s);
+    onWork(s, "ada");
+    await remove(s);
+    s.signedOut.clear();
+    await remove(s);
+    const moves = `Remove ${NAME("Work")}? Ada and Kit move to Codex.`;
+    expect(s.cards.map((card) => card.prompt)).toEqual([
+      `Remove ${NAME("Work")}? Kit moves to Codex. Codex is signed out, so it waits until you sign in.${LEAVES}`,
+      `${moves} Codex is signed out, so they wait until you sign in.${LEAVES}`,
+      `${moves}${LEAVES}`,
+    ]);
+    // Signed out while the card is up: Allow doesn't cover it.
+    s.meanwhile.push(() => s.signedOut.add("codex"));
+    expect(await remove(s)).toEqual({ refused: CHANGED });
+    expect(there(s)).toBe(true);
   });
 
   it("#3873: the card opens to every bot that moves where it cuts their names", async () => {

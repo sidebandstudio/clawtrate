@@ -206,6 +206,8 @@ const codexArgs = (servers: string[] = []) => [
   "features.codex_hooks=false",
   "-c",
   "features.hooks=false",
+  "-c",
+  "notify=[]",
   "-",
 ];
 const NO_PLUGIN_ARGS = CODEX_LIST_ARGS.slice(0, 6);

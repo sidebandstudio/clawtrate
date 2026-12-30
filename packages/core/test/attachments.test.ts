@@ -50,7 +50,7 @@ describe("attachment store (F-074, F-285)", () => {
   it("rejects malformed names and types, and bounds what waits in memory", () => {
     const files = store({ maxTotalBytes: 100 });
     expect(() => files.check({ fileName: "../etc/passwd", mimeType: "text/plain" }, 1)).toThrow(
-      "invalid file name",
+      "Its name can't be sent. Rename the file, then add it again.",
     );
     expect(() => files.check({ fileName: "a.txt", mimeType: "text" }, 1)).toThrow(
       "invalid file type",
