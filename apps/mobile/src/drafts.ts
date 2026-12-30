@@ -39,15 +39,21 @@ import type {
   ConnectionState,
   KeyValueStore,
   MenuRow,
+  QuestionCard,
   ReplyQuote,
   Routine,
   RoutineFields,
 } from "@clawtrate/core";
-import { sha256Hex, utf8Bytes } from "@clawtrate/core";
+import { randomId, sha256Hex, utf8Bytes } from "@clawtrate/core";
 import { knownZone, type Draft as Form } from "../../../packages/ui/src/routines/draft.ts";
 import { createQuestionDrafts, type CardWords, type QuestionDrafts } from "./question-drafts.ts";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
 import type { ReplyTarget } from "./presentation/message-actions.ts";
+import {
+  draftOf,
+  typedDraft,
+  type Drafts as Choices,
+} from "../../../packages/ui/src/cards/question-draft.ts";
 import { sentText } from "../../../packages/ui/src/menu-rows.ts";
 
 /** The stored item that holds every draft, oldest first. */
@@ -166,17 +172,19 @@ export type KeptEdit = {
   at?: number;
 };
 
-/**
- * The words answer this question. Typed for a secret (`secret`), they never go as a message
- * while there are any, and live only while the app runs; `aside` holds the words the box held
- * before, an ordinary draft that comes back once the answer is done with (#5923). Emptied, an
- * answer keeps only what it set aside.
- */
-type Answering = { answer: string; secret?: true; aside?: string; chooseBot?: true };
-const parked = ({ answer, aside, chooseBot }: Answering): Answering | null =>
-  aside ? { answer, aside, ...(chooseBot && { chooseBot }) } : null;
-// Closing the preview is a choice about one question, even before the first word.
-type DraftQuestion = string | Answering | { separateFor: string } | null;
+// A message, visible or set aside, can resume only its original question. Mixed words
+// (owner: null) stay a message. The other answers survive their cards until returned.
+type Saved = { owner?: string | null | undefined; others?: Choices | undefined };
+/** A secret lives only while the app runs. Emptying the field keeps what it set aside. */
+type Answering = Saved & { answer: string; secret?: true; aside?: string; chooseBot?: true };
+type Separate = Saved & { separateFor: string | null };
+type DraftQuestion = string | Answering | Separate | null;
+const parked = ({ answer, aside, chooseBot, owner, others }: Answering): DraftQuestion =>
+  aside
+    ? { answer, aside, ...(chooseBot && { chooseBot }), owner, others }
+    : others
+      ? { separateFor: null, others }
+      : null;
 const answerOf = (saved: DraftQuestion | undefined): Answering | null =>
   typeof saved === "string" ? { answer: saved } : saved && "answer" in saved ? saved : null;
 /** Words set aside together, each on lines of its own. */
@@ -186,24 +194,31 @@ type Draft = { text: string; chip: MenuRow | null; question: DraftQuestion; app:
 
 /** Merge by destination before combining any words. Only answers to the same question go together. */
 function combine(parts: readonly Draft[], field = parts.at(-1)!): Draft {
+  const saved: Saved = {};
+  for (const { question } of parts)
+    if (typeof question === "object" && question?.others)
+      saved.others = { ...saved.others, ...question.others };
   const answering =
     answerOf(field.question) ??
     answerOf(parts.findLast((part) => part.text && answerOf(part.question))?.question);
   if (answering) {
-    const question: Answering = { answer: answering.answer };
+    const question: Answering = { ...saved, answer: answering.answer };
     if (answering.secret) question.secret = true;
     const replies: string[] = [];
     const aside: string[] = [];
     const apps = new Set<string | null>();
     for (const part of parts) {
       const to = answerOf(part.question);
+      const owner = typeof part.question === "object" ? part.question?.owner : undefined;
       if (to?.aside) {
+        question.owner = aside.length ? null : owner;
         aside.push(to.aside);
         apps.add(part.app);
       }
       if (to?.chooseBot || part.chip?.kind === "bot") question.chooseBot = true;
       if (to?.answer === answering.answer) replies.push(part.text);
       else if (!to?.secret && (part.text.trim() || part.chip)) {
+        question.owner = aside.length ? null : (to?.answer ?? owner);
         aside.push(bodyOf(part.chip, part.text));
         apps.add(part.app);
       }
@@ -217,11 +232,23 @@ function combine(parts: readonly Draft[], field = parts.at(-1)!): Draft {
     return { words: to?.aside ?? text, chip: to?.chooseBot ? CHOOSE_BOT : chip, app };
   });
   const message = returnedDraft(parts.at(-1)!, back);
-  const closed = parts.findLast(({ question }) => question && !answerOf(question));
-  return { ...message, question: closed?.question ?? null, app: message.app ?? null };
+  const closed = parts
+    .map(({ question }) => question)
+    .findLast((q): q is Separate => !!q && typeof q === "object" && "separateFor" in q);
+  const question =
+    closed || saved.others
+      ? { ...saved, separateFor: closed?.separateFor ?? null, owner: null }
+      : null;
+  return { ...message, question, app: message.app ?? null };
 }
 
 export type DraftPreview = { text: string; at: number };
+
+type LiveFiles = {
+  boxes: ReadonlyMap<string, unknown>;
+  readonly restored: boolean;
+  move(from: string, to: string, keep: Drafts["setFiles"]): void;
+};
 
 type RoutinePlace = {
   gatewayId: string | null;
@@ -293,6 +320,13 @@ export type Drafts = {
   ): void;
   app(key: string): string | null;
   questionId(key: string): string | null;
+  switchAnswer(
+    key: string,
+    cards: readonly QuestionCard[],
+    target: string | null,
+    close?: string,
+  ): void;
+  hasOtherAnswers(key: string): boolean;
   separateFor(key: string): string | null;
   /** The draft's words were typed for a secret (`Answering`). */
   secret(key: string): boolean;
@@ -366,6 +400,7 @@ export type Drafts = {
    * null until the kept drafts have been read.
    */
   files(): ReadonlyMap<string, readonly KeptFile[]> | null;
+  bindFiles(live: LiveFiles): void;
   /** Keep a draft's files, in the box and in its sends the engine doesn't have yet. */
   setFiles(key: string, files: readonly KeptFile[]): void;
   /** What the message `id`, still held here, was pressed with (`hold`); null when not known. */
@@ -424,6 +459,9 @@ export function gatewayOf(key: string): string {
   return separator === -1 ? "" : key.slice(0, separator);
 }
 const taskOf = (key: string) => key.slice(key.indexOf("|") + 1);
+// Earlier launches may have kept a field without an id.
+const fieldTask = (key: string) =>
+  /^field:(?:[a-f0-9-]+:)?((?:new|app):.*)$/.exec(taskOf(key))?.[1];
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const words = (value: unknown): value is string => typeof value === "string" && value !== "";
@@ -540,10 +578,22 @@ function parse(value: string | null): Kept {
         .filter((entry): entry is [string, string] => words(entry[1]) || entry[1] === "")
         .map(([key, text]) => {
           const question = answers[key];
-          if (record(question) && words(question.separateFor))
-            return [key, text, { separateFor: question.separateFor }];
-          if (record(question) && words(question.answer)) {
-            const to: Answering = { answer: question.answer };
+          if (!record(question)) return [key, text, words(question) ? question : null];
+          const saved: Saved = {};
+          if (question.owner === null || words(question.owner)) saved.owner = question.owner;
+          // Earlier versions kept no owner: these words may have been another question's answer.
+          else if (words(question.aside) || (text && words(question.separateFor)))
+            saved.owner = null;
+          if (record(question.others))
+            saved.others = Object.fromEntries(
+              Object.entries(question.others).flatMap(([id, draft]) =>
+                record(draft) && words(draft.own) ? [[id, typedDraft(draft.own)]] : [],
+              ),
+            );
+          if (words(question.separateFor) || question.separateFor === null)
+            return [key, text, { ...saved, separateFor: question.separateFor }];
+          if (words(question.answer)) {
+            const to: Answering = { ...saved, answer: question.answer };
             if (words(question.aside)) {
               to.aside = question.aside;
               if (question.chooseBot === true) to.chooseBot = true;
@@ -551,7 +601,7 @@ function parse(value: string | null): Kept {
             // Kept by a build that kept words typed for a secret: those go, as at any launch.
             return [key, question.secret === true ? "" : text, to];
           }
-          return [key, text, words(question) ? question : null];
+          return [key, text, null];
         }),
       held: (Array.isArray(kept.held) ? kept.held : []).flatMap((each): Kept["held"] => {
         if (!Array.isArray(each) || !words(each[0])) return [];
@@ -866,9 +916,15 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     else edited.delete(key);
     const gateway = gatewayOf(key);
     // A closed answer bar with no words is no draft: those give way only to each other.
-    const empty = (each: string) => !drafts.has(each) && !chips.has(each) && !tasks.has(each);
+    const empty = (each: string) =>
+      !drafts.has(each) &&
+      !chips.has(each) &&
+      !tasks.has(each) &&
+      !separate(each)?.others &&
+      !answerOf(answers.get(each))?.aside;
+    // Nor does a field that joins its bot's draft again (`mergeNew`): it would push out that draft.
     const scoped = [...order].filter(
-      (each) => gatewayOf(each) === gateway && empty(each) === empty(key),
+      (each) => gatewayOf(each) === gateway && empty(each) === empty(key) && !fieldTask(each),
     );
     for (const oldest of scoped.slice(0, Math.max(0, scoped.length - MAX_DRAFTS))) {
       order.delete(oldest);
@@ -893,7 +949,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       return;
     }
     const emptied = text ? null : answerOf(question);
-    const kept = emptied ? parked(emptied) : question;
+    const kept = emptied
+      ? parked(emptied)
+      : !text && typeof question === "object" && question?.owner !== undefined
+        ? { ...question, owner: undefined }
+        : question;
     if (kept) answers.set(key, kept);
     else answers.delete(key);
     drafts.delete(key);
@@ -969,30 +1029,59 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     assignChip(key, draft.chip);
   };
 
+  let liveFiles: LiveFiles | undefined;
+  const putFiles = (key: string, list: readonly KeptFile[]) => {
+    if (!list.length) return files.delete(key);
+    files.set(key, list);
+    return true;
+  };
+  const hasNew = (key: string) =>
+    order.has(key) ||
+    local.has(key) ||
+    liveFiles?.boxes.has(key) ||
+    (!liveFiles?.restored && files.has(key));
+  const moveField = (from: string, to: string, merge: boolean) => {
+    if (!hasNew(from)) return false;
+    const words = merge
+      ? [get(to), get(from)]
+          .filter(
+            (text) =>
+              text && !(taskOf(to).startsWith("app:") && text === COMPOSER_WORDS.newAppStart),
+          )
+          .join("\n\n")
+      : get(from);
+    const links = merge
+      ? [...new Set([...getTaskKeys(to), ...getTaskKeys(from)])]
+      : getTaskKeys(from);
+    const at = edited.get(from);
+    const restored = returned.has(from);
+    const missing = lost.delete(from);
+    assign(from, "");
+    assignTasks(from, NO_TASKS);
+    assign(to, words);
+    assignTasks(to, links);
+    if (merge && at !== undefined) edited.set(to, at);
+    if (restored) returned.add(to);
+    if (missing) loseFiles(to);
+    // At launch the copies are still known only by name. Once restored, the box knows
+    // which of them belong to a send already in progress.
+    if (!liveFiles?.restored && files.has(from)) {
+      files.set(to, [...(files.get(to) ?? []), ...files.get(from)!]);
+      files.delete(from);
+    }
+    liveFiles?.move(from, to, putFiles);
+    return true;
+  };
   let activeField: string | null = null;
   // A switch into a bot with a draft keeps the field separately, including across an
   // interruption. Only leaving New task combines the two, never sending or switching away.
   const mergeNew = (field: string) => {
-    const task = taskOf(field);
-    if (field === activeField || !/^field:(new|app):/.test(task) || !order.has(field)) return false;
-    const saved = field.replace("|field:", "|");
-    const words = [get(saved), get(field)]
-      .filter(
-        (text) => text && !(task.startsWith("field:app:") && text === COMPOSER_WORDS.newAppStart),
-      )
-      .join("\n\n");
-    const links = [...new Set([...getTaskKeys(saved), ...getTaskKeys(field)])];
-    const at = edited.get(field);
-    const restored = returned.has(field);
-    const missing = lost.delete(field);
-    put(field, "");
-    putTasks(field, NO_TASKS);
-    put(saved, words);
-    putTasks(saved, links);
-    if (at !== undefined) edited.set(saved, at);
-    if (restored) returned.add(saved);
-    if (missing) loseFiles(saved);
-    return true;
+    const task = fieldTask(field);
+    return (
+      task !== undefined &&
+      field !== activeField &&
+      moveField(field, `${gatewayOf(field)}|${task}`, true)
+    );
   };
   const secretQuestion = (key: string, id: string) => {
     const current = state?.get();
@@ -1026,7 +1115,12 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         const prefill =
           taskOf(key).startsWith("app:") && typed?.text === COMPOSER_WORDS.newAppStart;
         const chip = keptChips.get(key) ?? null;
-        if (text || chip || answerOf(question)?.aside) {
+        if (
+          text ||
+          chip ||
+          (typeof question === "object" && question?.others) ||
+          answerOf(question)?.aside
+        ) {
           const both = combine([
             { text, chip, question, app: words(app) ? app : null },
             {
@@ -1106,7 +1200,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         returned.add(key);
       }
       // The app may have ended with the bot strip still open.
-      for (const key of [...order]) if (mergeNew(key)) again = true;
+      for (const key of new Set([...order, ...files.keys(), ...(liveFiles?.boxes.keys() ?? [])]))
+        if (mergeNew(key)) again = true;
       early.clear();
       if (protectAnswers() || again || kept.held.length > 0) void write();
       notify();
@@ -1276,7 +1371,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     list: (engineId) => {
       const rows = new Map<string, DraftPreview>();
       for (const key of order) {
-        if (gatewayOf(key) !== engineId || /^field:(new|app):/.test(taskOf(key))) continue;
+        if (gatewayOf(key) !== engineId || fieldTask(key)) continue;
         // An older draft may be private until its question arrives.
         const to = answerOf(answers.get(key));
         const text =
@@ -1296,17 +1391,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     moveNew: (from, to) => {
       if (from === to || gatewayOf(from) !== gatewayOf(to)) return taskOf(from);
-      const field = order.has(to) || !read ? to.replace("|", "|field:") : to;
+      // Before storage answers, the same bot may still have an earlier field to restore.
+      const field = hasNew(to) || !read ? to.replace("|", `|field:${randomId()}:`) : to;
       activeField = field;
-      const words = get(from);
-      const links = getTaskKeys(from);
-      if (words || links.length) {
-        if (returned.delete(from)) returned.add(field);
-        if (lost.delete(from)) loseFiles(field);
-        assign(from, "");
-        assignTasks(from, NO_TASKS);
-        assign(field, words);
-        assignTasks(field, links);
+      if (moveField(from, field, false)) {
         void write();
         notify();
       }
@@ -1315,6 +1403,62 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     closeNew: (key) => {
       if (key === activeField) activeField = null;
       if (!read || !mergeNew(key)) return;
+      void write();
+      notify();
+    },
+    hasOtherAnswers: (key) => !!separate(key)?.others,
+    switchAnswer(key, cards, target, close) {
+      const saved = separate(key);
+      const current = answerOf(answers.get(key));
+      const text = get(key);
+      if (current?.secret || (target && current?.answer === target && text)) return;
+      const others = { ...saved?.others };
+      let aside = current ? (current.aside ?? "") : text;
+      let owner = saved?.owner;
+      if (target && target === owner && aside) {
+        others[target] = typedDraft(aside);
+        aside = "";
+        owner = undefined;
+      }
+      const putAside = (words: string, from: string | null | undefined) => {
+        owner = aside && owner !== from ? null : from;
+        aside = [aside, words].filter(Boolean).join("\n");
+      };
+      if (current && text) {
+        if (target) others[current.answer] = typedDraft(text);
+        else putAside(text, current.answer);
+      }
+      let ended: string | undefined;
+      for (const [id, draft] of Object.entries(others)) {
+        const card = cards.find((card) => card.id === id);
+        const secret = card?.questions.some((item) => item.secret);
+        if (!secret && card?.status === "pending") continue;
+        if (!secret) putAside(draft.own, id);
+        ended = id;
+        delete others[id];
+      }
+      const kept = target ? draftOf(others, target).own : "";
+      if (!close && !text && !ended && !kept && (!aside || target === current?.answer)) return;
+      if (target) delete others[target];
+      const next: Saved = Object.keys(others).length ? { others } : {};
+      if (target) {
+        assign(key, kept, {
+          ...next,
+          answer: target,
+          ...(aside && { aside, owner }),
+          ...(current?.chooseBot && { chooseBot: true }),
+        });
+      } else {
+        const separateFor = close ?? ended ?? owner ?? (owner === null ? current?.answer : null);
+        assign(
+          key,
+          aside,
+          separateFor || next.others
+            ? { ...next, separateFor: separateFor ?? null, owner: aside ? owner : undefined }
+            : null,
+        );
+        if (current?.chooseBot && aside) assignChip(key, CHOOSE_BOT);
+      }
       void write();
       notify();
     },
@@ -1349,6 +1493,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       if (was && now?.answer === was.answer && typeof answers.get(key) === "object")
         question = { ...was, ...now };
       if (was?.chooseBot && text && !now) chip = CHOOSE_BOT;
+      const saved = separate(key);
+      if (now && saved?.others && !was) question = { ...now, others: saved.others };
       if (
         get(key) === text &&
         appOf(key) === app &&
@@ -1409,11 +1555,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     lostFiles: (key) => lost.has(key),
     files: () => (read ? files : null),
+    bindFiles: (live) => {
+      liveFiles = live;
+    },
     setFiles: (key, list) => {
-      if (!named(key)) return;
-      if (list.length > 0) files.set(key, list);
-      else if (!files.delete(key)) return;
-      void write();
+      if (named(key) && putFiles(key, list)) void write();
     },
     hold: (key, text, bot, count = 0, chip = null, quote = null, app = appOf(key)) => {
       const each: Holding = {
