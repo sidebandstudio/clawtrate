@@ -77,7 +77,7 @@ const host = (frame: string, worker: string) => `(() => {
       const field = data.field;
       if (field === null || (Array.isArray(field) && field.length === 2 &&
           field.every(Number.isFinite) && field[0] >= 0 && field[0] < field[1] && field[1] <= 16000))
-        tell({ field, version: page.version });
+        tell({ field, tapped: data.tapped === true, version: page.version });
     } else if (page.app && typeof data.editing === "boolean") {
       tell({ editing: data.editing, version: page.version });
     } else if (page.app && typeof data.edited === "boolean") {

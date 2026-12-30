@@ -169,6 +169,7 @@ import { ThreadLinksContext } from "../thread-links.ts";
 import {
   AppFieldContext,
   type AppField,
+  type AppFieldReport,
   createFileLinks,
   FileLinksContext,
   ShowPageContext,
@@ -1917,6 +1918,16 @@ export function Chat({
   const lastRow = rows.findLast((row) => row.kind !== "run-line");
   const choicesCard = shownCard ?? (lastRow?.kind === "turn-error" ? rowKey(lastRow) : null);
   const [appField, setAppField] = useState<AppField | null>(null);
+  const reportAppField = useCallback((report: AppFieldReport) => {
+    setAppField((field) => {
+      // A redraw can move the field, but only another tap can resume following after a drag.
+      if ("tapped" in report && report.tapped) return report;
+      if (report.page !== field?.page) return field;
+      if ("blur" in report) return null;
+      return "layout" in report ? { ...field } : report;
+    });
+  }, []);
+  const followedAtShow = useRef<number | null>(null);
   const beforeApp = useRef<{ y: number; place: ReadingPlace | null; following: boolean } | null>(
     null,
   );
@@ -1945,6 +1956,7 @@ export function Chat({
   const jump = useRef(0);
   const reached = useRef<string | null>(null);
   const leaveAppField = () => {
+    followedAtShow.current = null;
     beforeApp.current = null;
     setAppField(null);
   };
@@ -2328,7 +2340,8 @@ export function Chat({
     const reveal = () =>
       list.measureInWindow((_x, listY, _w, height) => {
         page.measureInWindow((_px, pageY, _pw, pageHeight) => {
-          if (!current || appField.bottom > pageHeight || height <= keyboardInset) return;
+          if (!current || moving.current || appField.bottom > pageHeight || height <= keyboardInset)
+            return;
           const scroll = scrollY.current;
           const view = height - keyboardInset - pillHeight;
           const fieldHeight = appField.bottom - appField.top;
@@ -2342,8 +2355,12 @@ export function Chat({
               gap: Math.max(0, Math.min(S["space-2"], (view - readingTop - fieldHeight) / 2)),
             },
           );
+          beforeApp.current ??= {
+            y: scroll,
+            place: place.current,
+            following: followedAtShow.current === drags.current || following.current,
+          };
           if (Math.abs(y - scroll) < 1) return;
-          beforeApp.current ??= { y: scroll, place: place.current, following: following.current };
           void scroller.current?.scrollToOffset({ offset: y, animated: false });
         });
       });
@@ -2435,6 +2452,7 @@ export function Chat({
     let followed: number | null = null;
     const rising = Keyboard.addListener("keyboardWillShow", () => {
       followed = following.current && !moving.current ? drags.current : null;
+      followedAtShow.current = followed;
     });
     const shown = Keyboard.addListener("keyboardDidShow", () => {
       revealNow.current(followed === drags.current);
@@ -3449,6 +3467,7 @@ export function Chat({
               extent.current.content = height;
               setTranscriptFits(height <= extent.current.view - keyboardInset);
               resize("content", width);
+              if (appField) reportAppField({ page: appField.page, layout: true });
               // A held event isn't followed, so content that comes in below it shows
               // Jump to latest, however near the end the hold left the reader.
               const held = openedEvent.current;
@@ -3752,7 +3771,7 @@ export function Chat({
     <FileLinksContext.Provider value={fileLinks}>
       <ShowPageContext.Provider value={pageShower}>
         <OpenExchange.Provider value={canShowInfo ? setInfo : null}>
-          <AppFieldContext.Provider value={setAppField}>
+          <AppFieldContext.Provider value={reportAppField}>
             <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
           </AppFieldContext.Provider>
         </OpenExchange.Provider>

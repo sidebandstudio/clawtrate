@@ -422,8 +422,9 @@
     }
     const { top, bottom } = field.getBoundingClientRect();
     if (activeField[0] === top && activeField[1] === bottom) return;
+    const tapped = activeField.length === 0;
     activeField = [top, bottom];
-    tell({ field: activeField });
+    tell({ field: activeField, tapped });
   };
   let lastHeight = 0;
   let sentBoxes = "";

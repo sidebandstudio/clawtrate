@@ -32,7 +32,7 @@ it("#3227: the page's document runs only the runtime's scripts, in a sandboxed f
   const own = host.replace(JSON.stringify(frame), "").replace(JSON.stringify(worker), "");
   expect(own.match(/tell\(\{[^}]*\}\)/g)).toEqual([
     "tell({ opened: true, version: page.version })",
-    "tell({ field, version: page.version })",
+    "tell({ field, tapped: data.tapped === true, version: page.version })",
     "tell({ editing: data.editing, version: page.version })",
     "tell({ edited: data.edited, version: page.version })",
     "tell({ appWrite: data.appWrite, sent: Date.now(), version: page.version })",
@@ -247,11 +247,13 @@ it("#8311: only an inline app's own frame can report two bounded field edges or 
     {},
   ])
     say({ field });
-  say({ field: [20, 68], value: "private" });
+  say({ field: [20, 68], tapped: true, value: "private" });
+  say({ field: [21, 69], tapped: "true" });
   say({ field: null });
   expect(told).toEqual([
     { ready: true },
-    { version: "list", field: [20, 68] },
-    { version: "list", field: null },
+    { version: "list", field: [20, 68], tapped: true },
+    { version: "list", field: [21, 69], tapped: false },
+    { version: "list", field: null, tapped: false },
   ]);
 });

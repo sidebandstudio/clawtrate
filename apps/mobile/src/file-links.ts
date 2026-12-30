@@ -2,7 +2,7 @@
 // bot's folder at the file it handed this task, `clawtrate://file/<engine>/<task>/<file>`. Each
 // file card in the chat offers its own open under that exact reference, so the link opens the
 // file as its card does. Any other reference is the link's words alone.
-import { createContext, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { createContext, type Dispatch, type RefObject } from "react";
 
 export const FILE_LINK = "clawtrate://file/";
 
@@ -51,9 +51,11 @@ export type AppField = {
   top: number;
   bottom: number;
 };
-export const AppFieldContext = createContext<Dispatch<SetStateAction<AppField | null>> | null>(
-  null,
-);
+export type AppFieldReport =
+  | (AppField & { tapped: boolean })
+  | { page: AppField["page"]; blur: true }
+  | { page: AppField["page"]; layout: true };
+export const AppFieldContext = createContext<Dispatch<AppFieldReport> | null>(null);
 
 /** Opens a saved app over the chat it was made in. */
 export const OpenAppContext = createContext<((appId: string) => void) | null>(null);

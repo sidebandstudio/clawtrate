@@ -575,6 +575,7 @@ function pageFields(...fields: object[]) {
     ].join("\n"),
     {
       asApp: true,
+      fills: true,
       synced: false,
       edit() {},
       sendGiven() {},

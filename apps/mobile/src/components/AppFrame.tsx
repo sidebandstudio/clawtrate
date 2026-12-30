@@ -293,10 +293,7 @@ function Page({
   };
   const page = useRef<ComponentRef<typeof View>>(null);
   const focus = useContext(AppFieldContext);
-  const blur = useCallback(
-    () => focus?.((field) => (field?.page === page ? null : field)),
-    [focus],
-  );
+  const blur = useCallback(() => focus?.({ page, blur: true }), [focus]);
   useLayoutEffect(() => blur, [blur, version, trouble]);
   // Only this shape comes back from the host document; the session checks what the page wrote.
   const message = ({ nativeEvent }: WebViewMessageEvent) => {
@@ -320,7 +317,7 @@ function Page({
         top < bottom &&
         bottom <= 16000
       )
-        focus?.({ page, top, bottom });
+        focus?.({ page, top, bottom, tapped: data.tapped === true });
       return;
     }
     const kept = pageValuesOf(data.kept);
@@ -486,6 +483,7 @@ function Page({
           {!visible && trouble === null && <Loading />}
           <View
             ref={page}
+            onLayout={inline ? () => focus?.({ page, layout: true }) : undefined}
             testID="app-page"
             style={[
               inline
