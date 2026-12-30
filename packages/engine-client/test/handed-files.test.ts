@@ -520,6 +520,19 @@ describe("the files of one name sent before a message", () => {
     expect([save("f1"), save("f300")]).toEqual(["report.csv", "note-300.txt"]);
   });
 
+  it("#8423: a bot's file of the name is found without reading the chat's history, too long to be read whole", async () => {
+    const client = engineOf([at(1, "report.csv")], 600);
+    const held = client.record(KEY)!;
+    client.record = () =>
+      ({ ...held, turns: [], earlier: true, skipped: [{ tooLarge: true }] }) as never;
+    const read = vi.spyOn(client, "read");
+    expect((await list(client, REPORT)).files.map((file) => file.artifactId)).toEqual(["f1"]);
+    expect(read.mock.calls.map(([kind]) => kind)).toEqual(["task.handed"]);
+    await expect(list(client, { ...REPORT, title: "mine.csv" })).rejects.toThrow(
+      "The files didn't load.",
+    );
+  });
+
   it("#4223: a list that can't be read to its end is refused, never taken for all", async () => {
     await expect(listed([at(1, "report.csv")], 60_000, true)).rejects.toThrow(
       "The files didn't load.",

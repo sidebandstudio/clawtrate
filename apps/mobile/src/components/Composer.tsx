@@ -51,6 +51,7 @@ import {
   atMenuRows,
   isStopNow,
   parseThreadLinkMarkdown,
+  rowsReadOn,
   sameStamp,
   takenBackSend,
   THREAD_LINK_WORDS,
@@ -105,7 +106,7 @@ import {
   tasksRefusal,
 } from "../../../../packages/ui/src/menu-rows.ts";
 import { LINK_OFFER, onlyLink, usePastedLinks } from "../../../../packages/ui/src/pasted-links.ts";
-import { tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
+import { goneLinksNote, tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
 import {
   backTitle,
   chatStop,
@@ -1084,7 +1085,16 @@ export function Composer({
     // Offline, no list can make the links: the words wait with their tasks, never go without them.
     if (client.store.get().connection.status !== "connected") throw new Error(TASK_LINKS_OFFLINE);
     const stillHere = drafts.taskKeys(draftKey);
-    const linked = linkTasks(taskKeys.filter((key) => stillHere.includes(key)));
+    const wanted = taskKeys.filter((key) => stillHere.includes(key));
+    const linked = linkTasks(wanted);
+    // Left behind, a chip would go with a later message once its chat is back.
+    const gone = wanted.length - linked.length;
+    if (gone > 0)
+      throw new Error(
+        rowsReadOn(client.store.get()) === null
+          ? TASK_LINKS_OFFLINE
+          : goneLinksNote(Array(gone).fill(undefined))!,
+      );
     const body = withThreadLinks(plain, linked);
     if (!body.trim() && !hasFiles) throw new Error(THREAD_LINK_WORDS.gone);
     return { body, keys: linked.map(({ link }) => link.key) };

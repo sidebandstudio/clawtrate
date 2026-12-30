@@ -1521,11 +1521,6 @@ export function FirstRun({
     setQueue(queue.filter((each) => each !== open));
   }
 
-  // An install goes on when the page is left: opened again, it shows that row at its step.
-  const left =
-    open === null ? agents.find((each) => each.state === "not-found" && installs(each)) : undefined;
-  if (left !== undefined) setOpen(left.agent);
-
   const install = (agent: EngineAgentKind) => {
     setOpen(agent);
     const row = find(agent);
@@ -1556,6 +1551,13 @@ export function FirstRun({
       (row.signingIn || was === "pending" || was === "started" || was === "running")
     );
   };
+  // Installs and local sign-ins keep going when the page is left.
+  if (open === null) {
+    const left =
+      agents.find((each) => each.state === "not-found" && installs(each)) ??
+      agents.find((each) => waitsHere(each) && !stops.of(each.agent));
+    if (left) setOpen(left.agent);
+  }
   /** The person's own Cancel ended the last one, and nothing has ended or waits since. */
   const cancelledHere = (row: EngineAgent) => {
     const own = done[row.agent]?.cancelled;

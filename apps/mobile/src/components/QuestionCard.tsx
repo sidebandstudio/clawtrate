@@ -706,7 +706,8 @@ function Pending({
                 const chosen = draft.picked.includes(index);
                 return (
                   <Pressable
-                    key={option.index}
+                    // Drawn anew: iOS keeps the width of the words from the large sizes.
+                    key={`${option.index} ${stack}`}
                     testID={`question-option-${letter}`}
                     accessibilityRole="button"
                     accessibilityLabel={optionSpoken(letter, option)}

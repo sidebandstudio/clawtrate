@@ -100,7 +100,7 @@ describe("a question's text on its card", () => {
     expect(html).toContain("<strong>wait</strong>");
     expect(html).toContain('<h2 class="request-title" data-prose="true">');
     expect(html).toContain(`aria-label="The bot asks: ${WORDS}"`);
-    expect(html).toContain(`role="radiogroup" aria-label="${WORDS}"`);
+    expect(html).toContain(`role="group" aria-label="${WORDS}"`);
     expect(shown(card({ prompt: "Move the pots?" }))).not.toContain("data-prose");
   });
 
