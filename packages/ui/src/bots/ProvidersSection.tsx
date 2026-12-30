@@ -726,6 +726,7 @@ export function useProvidersSection({
         setBusy(false);
       }
     };
+    // Another write can still be waiting for its reply. Only the name being saved is read-only.
     const nameRow =
       named &&
       (editing ? (
@@ -735,7 +736,7 @@ export function useProvidersSection({
             <input
               className="input"
               value={editing.name}
-              readOnly={busy}
+              readOnly={pending === editing}
               maxLength={account.nameMax}
               aria-label={W.name}
               aria-invalid={problem ? true : undefined}
@@ -780,7 +781,7 @@ export function useProvidersSection({
             type="button"
             className="b-open"
             data-bs="rename"
-            disabled={!admin || busy || !here}
+            disabled={!admin || !here}
             onClick={() => {
               setError(null);
               openName({
