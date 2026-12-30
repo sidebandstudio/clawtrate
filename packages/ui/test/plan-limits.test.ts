@@ -48,6 +48,23 @@ const stateOf = (agent: "claude" | "codex", limits: ShellSubscription["limits"])
 };
 
 describe("a plan's limits on the screen", () => {
+  it("#7186: an old reading beside a tighter one hides the plan's figure until it resets", () => {
+    const limits = {
+      windows: [
+        window("five_hour", 90),
+        window("seven_day", 30, {
+          recordedAt: now - 7 * 3_600_000,
+          resetsAt: new Date(now + 10_000).toISOString(),
+        }),
+      ],
+      seenAt: now,
+    };
+    const { providers } = limitsOf([shell("claude", limits)]);
+    expect(stateOf("claude", limits).kind).toBe("stale");
+    expect(limitLine(account("claude"), providers, now)).toBeNull();
+    expect(limitLine(account("claude"), providers, now + 10_000)?.text).toBe("10% left");
+  });
+
   it("#4655: what is left is 100 less what either program says is used", () => {
     const { providers } = limitsOf([
       shell("claude", { windows: [window("five_hour", 38), window("seven_day", 9)], seenAt: now }),

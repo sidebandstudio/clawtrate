@@ -17,11 +17,12 @@ export function foundWords(found: readonly { product: ImportProduct; bots: numbe
 
 /** What one bot holds or brought, zeros left out: "112 chats · 3 routines, paused · 5 skills". */
 export function countsWords(
-  counts: { chats: number; routines: number; skills: number },
+  counts: { chats: number; newMessages?: number; routines: number; skills: number },
   paused = 0,
 ): string {
   const parts: string[] = [];
   if (counts.chats > 0) parts.push(many(counts.chats, "chat"));
+  if (counts.newMessages) parts.push(many(counts.newMessages, "new message"));
   if (counts.routines > 0) {
     const routines = many(counts.routines, "routine");
     parts.push(paused > 0 ? `${routines}, paused` : routines);
@@ -143,15 +144,53 @@ export const BRING_WORDS = {
       : "Bring them over again to try once more.",
   /** An import that ended before every bot was finished: its title, and each such bot's line. */
   stoppedPartway: "Stopped partway",
-  incomplete: (came: string) => (came === "" ? "May be incomplete" : `${came} · may be incomplete`),
+  incomplete: (came: string) => (came === "" ? "Not complete yet" : `${came} · not complete yet`),
   notBrought: "Not brought over yet",
   notUpdated: "Not updated yet",
   notConfirmed: (before: boolean) => `Couldn't confirm it ${before ? "was updated" : "came over"}`,
-  /** Under those: what looking at the same source again does. */
+  /**
+   * At a bot already here: nothing of it is new, nothing new came while something stayed behind, or
+   * only changes to its notes and work came.
+   */
+  noneNew: "Nothing new",
+  noneNewCame: "Nothing new came over",
+  updated: "Updated",
+  /** Under those: what Finish does. */
+  finish: "Finish",
+  finishRest: "Finish brings the rest. Nothing already here is copied twice.",
+  /** The same where the engine can't tell every bot: what looking at the source again does. */
   finishFrom: (product: ImportProduct) =>
     `Check ${PRODUCT_NAMES[product]} again to see what's left and bring it over. Nothing already here is copied twice.`,
   open: "Open",
   undo: "Undo",
+  undoTitle: (names: readonly string[]) =>
+    `Remove ${names.length === 1 ? names[0] : many(names.length, "bot")} again?`,
+  keep: "Keep",
+  remove: "Remove",
+  /** `stay`: after Finish, how many bots here from before it this leaves alone. */
+  undoWarning: (
+    n: number,
+    product: ImportProduct,
+    again: boolean,
+    alsoChats: boolean,
+    stay: number,
+  ) => {
+    const program = PRODUCT_NAMES[product];
+    const them = n === 1 ? "it" : "them";
+    return [
+      `Chats, memory, skills, routines, files and unsaved apps go too, also what's new since you brought ${them} over.`,
+      n === 1
+        ? `The original in ${program} stays as it is.`
+        : `The originals in ${program} stay as they are.`,
+      again && `You can bring ${them} over again.`,
+      stay > 0 &&
+        `This removes only the ${n === 1 ? "bot" : "bots"} you just brought over. ${stay === 1 ? "The one from before stays." : "The ones from before stay."}`,
+      alsoChats &&
+        "In bots already here, only chats added this time go, unless they changed since.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  },
   done: "Done",
   stayedBehind: (n: number) => `${many(n, "thing")} stayed behind`,
   pausedNote: (product: ImportProduct) =>
@@ -179,7 +218,7 @@ export const BRING_WORDS = {
   isSeparate: (name: string, label: string | null) =>
     `Separate from your other ${name}${label === null ? "" : `, labeled ${label}`}.`,
   newChats: (n: number) => many(n, "new chat"),
-  mayBeIncomplete: "may be incomplete",
+  notComplete: "not complete yet",
   isNew: "New",
   keptHere: "Changes you made to a bot here are kept.",
   /** A source in the way: why, when the engine says (`folder`, `settings`), else the plain one. */
@@ -260,7 +299,7 @@ export const BRING_WORDS = {
   noticeDone: (n: number, product: ImportProduct, left: number) =>
     `${areHere(n)} from ${PRODUCT_NAMES[product]}.${left > 0 ? ` ${many(left, "thing")} stayed behind.` : ""}`,
   noticePartway: (here: number, total: number, incomplete = 0) =>
-    `Bringing bots over stopped partway. ${here} of ${total} are here.${incomplete > 0 ? ` ${incomplete} may be incomplete.` : ""}`,
+    `Bringing bots over stopped partway. ${here} of ${total} are here.${incomplete > 0 ? ` ${incomplete} ${incomplete === 1 ? "isn't" : "aren't"} complete yet.` : ""}`,
   /** The same where an older engine lost count of some of them. */
   noticeUnsure: "Bringing bots over stopped partway. We couldn't confirm which bots came over.",
   /** Some bots are here, and each other one says on its own row why it isn't. */

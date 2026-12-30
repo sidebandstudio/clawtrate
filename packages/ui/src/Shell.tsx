@@ -190,6 +190,7 @@ import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { OpenAppContext } from "./apps/AppCard.tsx";
 import { AppChatEdge } from "./apps/AppChat.tsx";
 import { AppsPlaces } from "./apps/AppsPlaces.tsx";
+import { KeptPages } from "./work/KeptPages.tsx";
 import { useAppRequest } from "./apps/app-request.ts";
 import { RailApps } from "./apps/RailApps.tsx";
 import { appTask, useAppsNav, type AppsNav } from "./apps/nav.ts";
@@ -755,6 +756,7 @@ export function Shell({
   // On another machine, confirmed: what "Show in chat" or a search said, and a message still to be
   // shown, go; a reveal begun on the machine before does nothing from then on, even back there.
   const stillOnMachine = useMachineChange(lastVerified, () => {
+    setSearchTerm("");
     setChatNote("");
     setReveal(null);
     setLanded(null);
@@ -766,7 +768,7 @@ export function Shell({
   // One its owner hasn't marked yet says so there.
   const canOpenNewBot =
     ((interactive || multipleHomes) && makesBotsSomewhere(state)) || waitsForMark(state.connection);
-  const [newBot, setNewBot] = useState<"first" | "regular" | null>(null);
+  const [newBot, setNewBot] = useState<{ first: boolean; setUp?: AgentsPage["open"] } | null>(null);
   const [firstPromptedTarget, setFirstPromptedTarget] = useState<number | null>(null);
   const focusCreatedComposer = useRef<{ botId: string; target: number } | null>(null);
   /** Counts asks for that handoff, so one for the bot already open is taken too. */
@@ -1186,21 +1188,24 @@ export function Shell({
     !firstBotModel(state.accounts, null)
   ) {
     setFirstPromptedTarget(firstTarget);
-    setNewBot("first");
+    setNewBot({ first: true });
   }
   const finishingFirstBot =
     firstPromptedTarget === firstTarget &&
     (state.accounts.creation?.status === "partial" || state.accounts.creation?.uncertain === true);
-  const openNewBot = useCallback(() => {
-    if (firstRunOn) setFirstPromptedTarget(firstTarget);
-    // First setup's Create that couldn't be confirmed waits there, whatever bots there are since.
-    const waits = keptAttempt(firstGateway, true)?.told === true;
-    setNewBot(waits || (!multipleHomes && (firstRunOn || finishingFirstBot)) ? "first" : "regular");
-  }, [firstRunOn, finishingFirstBot, firstTarget, firstGateway, multipleHomes]);
+  const openNewBot = useCallback(
+    (setUp: AgentsPage["open"] = null) => {
+      if (firstRunOn) setFirstPromptedTarget(firstTarget);
+      // First setup's Create that couldn't be confirmed waits there, whatever bots there are since.
+      const waits = keptAttempt(firstGateway, true)?.told === true;
+      setNewBot({ first: waits || (!multipleHomes && (firstRunOn || finishingFirstBot)), setUp });
+    },
+    [firstRunOn, finishingFirstBot, firstTarget, firstGateway, multipleHomes],
+  );
   // From a bot's suggestion, only where this person makes bots on its own engine.
   const setUpSuggested = useCallback((suggested: SuggestedBot) => {
     openSuggested(suggested);
-    setNewBot("regular");
+    setNewBot({ first: false });
   }, []);
   // A Create that failed with New bot closed is said where a refused action is, once no dialog
   // covers it (#3931), and only on its engine: New bot opens with what was typed.
@@ -1229,7 +1234,7 @@ export function Shell({
         label: "New bot",
         onSelect: () => {
           openFrom(saying);
-          setNewBot(saying.first ? "first" : "regular");
+          setNewBot({ first: saying.first });
         },
       },
       on: saying.on,
@@ -1365,6 +1370,14 @@ export function Shell({
     };
     return listenForShortcuts(onKey);
   }, [canOpenNewBot, inert, shellDialogOpen, openNewBot]);
+  // Work doesn't show under Settings, a page or another computer's card, nor in the list of one pane.
+  // An app with its chat makes way for it.
+  const workShows =
+    !inert &&
+    !settingsShown &&
+    !covered &&
+    (appChat || !workless) &&
+    (!onePane || view === "detail");
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const command = event.metaKey || event.ctrlKey;
@@ -1375,7 +1388,7 @@ export function Shell({
         setShortcuts((open) => (open ? false : "all"));
       } else if (command && event.key === "\\") {
         event.preventDefault();
-        togglePanel();
+        if (workShows) togglePanel();
       } else if (
         command &&
         event.key === "[" &&
@@ -1411,7 +1424,7 @@ export function Shell({
       }
     };
     return listenForShortcuts(onKey);
-  }, [togglePanel, drawerKeys, wideShown, setPanel, deletingOpen]);
+  }, [workShows, togglePanel, drawerKeys, wideShown, setPanel, deletingOpen]);
 
   // A selected chat may be behind Settings or a dialog. Reading, the Dock and notifications
   // all go by the conversation the person can actually see.
@@ -1599,14 +1612,17 @@ export function Shell({
     if (broughtOver) gatewaySeen();
   }, [broughtOver, gatewaySeen]);
   // First run closed: back to Settings › Providers, or to New bot's draft, when opened from there.
-  const closeAgentsPage = useCallback(() => {
-    const back = backToProviders(agentsPage);
-    const toNewBot = agentsPage !== false && agentsPage?.from === "new-bot";
-    setAgentsPage(false);
-    gatewaySeen();
-    if (back) onOpenSettings("accounts");
-    else if (toNewBot) openNewBot();
-  }, [agentsPage, gatewaySeen, onOpenSettings, openNewBot]);
+  const closeAgentsPage = useCallback(
+    (setUp: AgentsPage["open"]) => {
+      const back = backToProviders(agentsPage);
+      const toNewBot = agentsPage !== false && agentsPage?.from === "new-bot";
+      setAgentsPage(false);
+      gatewaySeen();
+      if (back) onOpenSettings("accounts");
+      else if (toNewBot) openNewBot(setUp);
+    },
+    [agentsPage, gatewaySeen, onOpenSettings, openNewBot],
+  );
   // Opened from Providers, it closed by itself once the record showed its agent signed in: back
   // there, once for each such close.
   const shownBack = useRef(0);
@@ -3236,7 +3252,7 @@ export function Shell({
     );
 
   return (
-    <>
+    <KeptPages>
       <div
         className="shell"
         data-notice-slot={noticeSlot || undefined}
@@ -3716,7 +3732,8 @@ export function Shell({
           <NewBot
             state={state}
             info={info}
-            first={newBot === "first"}
+            first={newBot.first}
+            setUp={newBot.setUp ?? null}
             canSetUp={interactive && engineAgents.length > 0}
             onClose={() => setNewBot(null)}
             // A bot made on the plan, then undone: Delete bot… as anywhere, with its confirmation.
@@ -3725,7 +3742,7 @@ export function Shell({
               askDelete(each);
             }}
             onCreated={(id, key, setup, unsent, made, look) => {
-              if (newBot === "first") setFirstConversation({ botId: id, target: firstTarget });
+              if (newBot.first) setFirstConversation({ botId: id, target: firstTarget });
               const on = setup?.stamp?.gatewayId ?? state.connection.gatewayId;
               const madeBot = { on, botId: id, made: made ?? madeBotOf(id, on, state).made };
               const { bots: before, connection } = bridge.getState();
@@ -3803,9 +3820,9 @@ export function Shell({
                       })
                   : typeFolder && openBring
               }
-              onStart={() => {
+              onStart={(setUp) => {
                 setAgentsPage(false);
-                openNewBot();
+                openNewBot(setUp);
               }}
               onClose={closeAgentsPage}
             />
@@ -3959,6 +3976,6 @@ export function Shell({
           </SettingsSlotsContext.Provider>
         )}
       </div>
-    </>
+    </KeptPages>
   );
 }

@@ -9,6 +9,7 @@
 // gateway answered on another is never in it, and another gateway's view is empty until Search
 // has started again for it.
 
+import { teamTitle } from "./bot-teams.ts";
 import type { DraftPreview } from "../drafts.ts";
 import {
   botMainConversationKey,
@@ -245,6 +246,26 @@ export function unreadTasks(
   return unreadReplies(listed, state, unreadSeenOnPhone(state, seen), null).map(({ task }) => task);
 }
 
+type Named = Pick<ClawtrateState, "tasksByBot" | "bots"> & {
+  botTeams?: ClawtrateState["botTeams"];
+};
+let titled: { from: Named; byKey: Map<string, Task> } | undefined;
+// Search draws again on every key, and telling team chats apart compares each with the others.
+function titledTasks({ tasksByBot, bots, botTeams }: Named) {
+  const last = titled?.from;
+  if (last?.tasksByBot !== tasksByBot || last.bots !== bots || last.botTeams !== botTeams)
+    titled = {
+      from: { tasksByBot, bots, botTeams },
+      byKey: new Map(
+        Object.values(tasksByBot).flatMap((list) => {
+          const titleOf = railTaskTitles(list, bots, botTeams);
+          return list.map((task) => [task.key, { ...task, title: titleOf(task) }] as const);
+        }),
+      ),
+    };
+  return titled!.byKey;
+}
+
 export function searchView(input: SearchInput): SearchView {
   // On the engine, the machine searched.
   const engine = engineMachine(input.state.connection);
@@ -273,13 +294,11 @@ export function searchView(input: SearchInput): SearchView {
     (unread ? botsToldApart(state.bots) : state.bots).map((bot) => [bot.id, bot]),
   );
   const botName = (id: string) => redact(botsById.get(id)?.name ?? id);
-  const taskByKey = new Map<string, Task>(
-    Object.values(state.tasksByBot).flatMap((list) => {
-      if (!unread) return list.map((task) => [task.key, task] as const);
-      const titleOf = railTaskTitles(list, state.bots, state.botTeams);
-      return list.map((task) => [task.key, { ...task, title: titleOf(task) }] as const);
-    }),
-  );
+  const taskByKey = unread
+    ? titledTasks(state)
+    : new Map(
+        Object.values(state.tasksByBot).flatMap((list) => list.map((task) => [task.key, task])),
+      );
   const mainKey = (botId: string) => botMainConversationKey(botId, state.tasksByBot[botId]);
   const listed = listedBots(state, kept);
   const discoveryFailed = state.discovery.status === "error";
@@ -364,7 +383,7 @@ export function searchView(input: SearchInput): SearchView {
     const tasks = unread ?? Object.values(listedTasks(state, kept)).flatMap(tasksUnderBot);
     const rows = tasks.flatMap((task): SearchRow[] => {
       // Core cuts a title, perhaps through a credential, so its edges are scrubbed too.
-      const title = redactExcerpt(taskByKey.get(task.key)!.title);
+      const title = redactExcerpt(teamTitle(state.botTeams, taskByKey.get(task.key)!));
       const mark = findIn(title, query);
       const bot = botName(task.botId);
       if (query && !mark && (scope !== "unread" || !findIn(bot, query))) return [];
@@ -416,12 +435,25 @@ export function searchView(input: SearchInput): SearchView {
           ...(section.tone ? { tone: section.tone } : {}),
           rows: newestFirst(section.hits).map((hit): SearchRow => {
             const bot = botName(hit.botId);
-            const title =
-              hit.sessionKey === mainKey(hit.botId)
+            const task = taskByKey.get(hit.sessionKey);
+            const source = hit.teamAnswerIn ? taskByKey.get(hit.teamAnswerIn) : undefined;
+            const team = source?.teamChat ? source : undefined;
+            const started = task?.askedFromChat ?? task?.startedBy?.fromKey;
+            const fallback =
+              !team &&
+              (hit.teamAnswerIn ||
+                (hit.role === "assistant" &&
+                  hit.teamAnswerIn === undefined &&
+                  started &&
+                  taskByKey.get(started)?.teamChat))
+                ? `Opens in ${bot}’s task. The team message couldn't be located.`
+                : null;
+            const destination = team ?? task;
+            const title = destination?.teamChat
+              ? redactExcerpt(teamTitle(state.botTeams, destination))
+              : hit.sessionKey === mainKey(hit.botId)
                 ? bot
-                : redactExcerpt(
-                    hitTitle(taskByKey.get(hit.sessionKey), section.reply, hit.sessionKey),
-                  );
+                : redactExcerpt(hitTitle(task, section.reply, hit.sessionKey));
             const when = rowTime(hit.timestamp, now);
             // Scrubbed as the gateway sent it, before its white space is made one.
             const scrubbed = redactExcerpt(hit.snippet);
@@ -442,20 +474,24 @@ export function searchView(input: SearchInput): SearchView {
               time: when,
               address: null,
               second: snippet,
-              spoken: messageRowName(title, sender, bot, hit.timestamp, snippet),
-              note: null,
-              open: {
-                kind: "message",
-                hit: {
-                  key: hit.sessionKey,
-                  botId: hit.botId,
-                  messageId: hit.messageId,
-                  timestamp: hit.timestamp,
-                  sessionId: hit.sessionId,
-                  wasListed: listedKeys.has(hit.sessionKey),
-                },
-                said: openedSaid(title, sender, bot, hit.timestamp),
-              },
+              spoken: [messageRowName(title, sender, bot, hit.timestamp, snippet), fallback]
+                .filter(Boolean)
+                .join(". "),
+              note: fallback ? { text: fallback } : null,
+              open: team
+                ? { kind: "task", key: team.key, botId: team.botId }
+                : {
+                    kind: "message",
+                    hit: {
+                      key: hit.sessionKey,
+                      botId: hit.botId,
+                      messageId: hit.messageId,
+                      timestamp: hit.timestamp,
+                      sessionId: hit.sessionId,
+                      wasListed: listedKeys.has(hit.sessionKey),
+                    },
+                    said: openedSaid(title, sender, bot, hit.timestamp),
+                  },
             };
           }),
         })),

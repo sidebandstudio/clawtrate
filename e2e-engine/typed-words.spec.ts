@@ -314,16 +314,16 @@ test("#7284: Discard and a successful answer in one window spare the other windo
   }
 });
 
-test("#7284: reloading before the reply to Send never offers the recorded answer as unsent", async ({
-  page,
-}) => {
-  await seedBot(own.url, "Vervain");
+async function withholdAnswerReply(page: Page, drop = () => false) {
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     let answer: string | undefined;
     ws.onMessage((message) => {
       const request = JSON.parse(String(message)) as { id: string; command?: { type: string } };
-      if (request.command?.type === "answerQuestion") answer = request.id;
+      if (request.command?.type === "answerQuestion") {
+        if (drop()) return;
+        answer = request.id;
+      }
       server.send(message);
     });
     server.onMessage((message) => {
@@ -331,6 +331,48 @@ test("#7284: reloading before the reply to Send never offers the recorded answer
       if (response.type !== "result" || response.id !== answer) ws.send(message);
     });
   });
+}
+
+test("#7010: after a restart the box returns a lost answer once and forgets one the engine received", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Laurel");
+  let presses = 0;
+  await withholdAnswerReply(page, () => ++presses === 1);
+  await page.goto(own.url);
+  await asks(page, "Laurel");
+  const box = page.getByTestId("composer-input");
+  await box.fill("Along the ridge");
+  await box.press("Enter");
+  await expect.poll(() => presses).toBe(1);
+  await expect(box).toHaveValue("Along the ridge");
+  await expect(box).not.toBeEditable();
+  await expect(page.getByTestId("send")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "How to send: Answer" })).toBeDisabled();
+  await box.press("Enter");
+  await page.reload();
+  await openBot(page, "Laurel");
+  await expect(card(page)).toHaveAttribute("data-state", "pending");
+  await expect(box).toHaveValue("Along the ridge");
+  await expect(page.getByText("Couldn't confirm this message.", { exact: true })).toBeVisible();
+  expect(presses).toBe(1);
+  await box.press("Enter");
+  await answeredAs(page, QUESTION, "Along the ridge");
+  await expect(box).toHaveValue("");
+  await expect(box).toBeEditable();
+  await page.reload();
+  await openBot(page, "Laurel");
+  await answeredAs(page, QUESTION, "Along the ridge");
+  await expect.poll(() => kept(page)).not.toContain("Along the ridge");
+  await expect(box).toHaveValue("");
+  expect(presses).toBe(2);
+});
+
+test("#7284: reloading before the reply to Send never offers the recorded answer as unsent", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Vervain");
+  await withholdAnswerReply(page);
   await page.goto(own.url);
   await asks(page, "Vervain");
   await ownAnswer(page).fill("Along the wall");

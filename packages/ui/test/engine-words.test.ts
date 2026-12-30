@@ -493,7 +493,7 @@ describe("each changed line, on the engine and on a gateway", () => {
     // Kept on disk, and still gone for the app: the keep list doesn't contradict the line above.
     const own = { ...read, workspace: null };
     expect(deleteLines("Otto", own, false, "this Mac").stays[0]).toBe(
-      "Its tasks and routines stay on this computer's disk; the app can't bring them back",
+      "Its tasks, with the files sent in them, and its routines; the app can't bring them back",
     );
     expect(deleteLines("Otto", own, false).stays[0]).toBe(
       "Its workspace folder, with its files and memory",
@@ -614,9 +614,12 @@ describe("each changed line, on the engine and on a gateway", () => {
 
   it("a task's delete and model lines", () => {
     expect(deleteQuestion("Disk", "Otto", false, "this Mac").body[0]).toBe(
-      "This removes the task and its conversation from this Mac. It can't be undone. What Otto saved to memory during it stays.",
+      "This removes the task, its conversation and Otto's notes on it from this Mac, with Clawtrate's copies of the files sent in it. It can't be undone. Anything else Otto saved to its memory or folder stays.",
     );
-    expect(deleteQuestion("Disk", "Otto", false).body[0]).toMatch(/from the gateway/);
+    // Only the engine keeps copies of a chat's files.
+    expect(deleteQuestion("Disk", "Otto", false).body[0]).toBe(
+      "This removes the task and its conversation from the gateway. It can't be undone. What Otto saved to memory during it stays.",
+    );
     expect(unconfirmed("this Mac")).toBe("Couldn't confirm the change. Showing what this Mac has.");
     expect(unconfirmed()).toBe(UNCONFIRMED);
   });

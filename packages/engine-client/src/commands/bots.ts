@@ -72,6 +72,9 @@ export const CHANGED_SINCE_READ = "This file changed since it was read.";
 const FILE_CHANGED = "That file has just changed. This is what's in it now.";
 /** The engine's reason for that refusal. */
 const STALE = "stale";
+/** The engine's refusals of an ask-first tool that name it (its `askRefused` and `checkAskFirst`). */
+export const NAMES_A_TOOL =
+  / isn't given | can't be held to asking before |^".+" is not a tool a bot can ask about /;
 /**
  * For a new memory that an engine from before can't take as typed (#6451): `add`, which puts it on
  * one line and takes one that reads like a note there as saved. So only for plain words on one line,
@@ -433,9 +436,7 @@ export const BOT_COMMANDS = {
     await client.command("bot.update", { botId, edit }).catch((error: unknown) => {
       if (!(error instanceof EngineRefusal)) throw error;
       // The engine names a tool as an agent calls it; the page never does.
-      const names = [...add, ...remove].map((each) => each.split("__").at(-1)!);
-      const named = names.some((each) => error.reason.includes(each));
-      throw named ? new Error(CHANGE_NOT_SAVED) : error;
+      throw NAMES_A_TOOL.test(error.reason) ? new Error(CHANGE_NOT_SAVED) : error;
     });
   },
   async removeAllowedAction(command, { client }) {
@@ -854,7 +855,7 @@ export const BOT_COMMANDS = {
             hash,
             ...(made !== undefined && { made }),
           });
-    return (await remove.catch(skillRemovalRefused)) as { archived: string };
+    return (await remove.catch(skillRemovalRefused)) as { archived: string; keptOther?: true };
   },
   async restoreBotSkill(command, { client }) {
     heldTo(client, command.stamp);

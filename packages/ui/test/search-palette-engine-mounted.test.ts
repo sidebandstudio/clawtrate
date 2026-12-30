@@ -270,6 +270,62 @@ describe("a file search that stopped early", () => {
 });
 
 describe("Search with several computers", () => {
+  it.each(["bot", "chat"])(
+    "#8128: Return waits for the selected %s on another computer or a new choice",
+    async (kind) => {
+      const at = await open();
+      const bot = at.me.client.state.bots[0]!;
+      const { key } = await at.me.apply({
+        type: "newTask",
+        botId: bot.id,
+        label: bot.name + " notes",
+      });
+      await until(
+        at.me.client,
+        (state) => !!state.tasksByBot[bot.id]?.some((task) => task.key === key),
+      );
+      const { bots, tasksByBot } = at.me.client.state;
+      const here: BotHome = {
+        id: "here",
+        name: "This Mac",
+        connected: true,
+        current: true,
+        bots,
+        tasksByBot,
+      };
+      const studio: BotHome = {
+        id: "studio",
+        name: "Studio",
+        connected: true,
+        current: false,
+        bots,
+        tasksByBot,
+      };
+      await at.beside([here, studio]);
+      await at.type(bot.name);
+      const result = at
+        .results()
+        .find(
+          (name) =>
+            name.startsWith(kind === "bot" ? "Bot " : `Task ${bot.name} notes`) &&
+            name.includes("on Studio"),
+        );
+      expect(result).toBeDefined();
+      const [row] = tree!.root.findAllByProps({ role: "option", "aria-label": result });
+      await act(async () => (row!.props.onMouseMove as () => void)());
+      await at.beside([here, { ...studio, connected: false }]);
+      expect(at.results().length).toBeGreaterThan(0);
+      await at.enter(false);
+      expect(at.opened).toEqual([]);
+      await at.beside([here, studio]);
+      await at.enter(false);
+      expect(at.opened).toEqual([
+        { kind: "away", homeId: studio.id, botId: bot.id, ...(kind === "chat" && { key }) },
+      ]);
+      at.viewer.dispose();
+    },
+  );
+
   it("#7325: finds the bots and chats of a connected one by name, says where they are, and what was searched here alone", async () => {
     const at = await open();
     const { state } = at.me.client;

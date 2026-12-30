@@ -45,6 +45,7 @@ import { settingKey, settingWritten } from "../setting-written.ts";
 import { asksFirstWritten } from "./ask-first.ts";
 import { readMeta, writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
+import { firstBot } from "../tasks/first-suggestions.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import { unseenMessages } from "../tasks/new-messages.ts";
 import type {
@@ -90,6 +91,8 @@ import {
   BOT_REPLACED,
   BOT_LABEL_CHANGED,
   BOT_NAME_CHANGED,
+  BOT_REMOVED,
+  NO_SUCH_BOT,
   missingFolderWords,
   CHOICE_REQUIRED,
   isKnown,
@@ -745,8 +748,9 @@ function request(
   statuses: readonly BotStatus[],
   effect: (row: BotRow) => NewEffect,
 ): Decision {
-  if (row === undefined) return { refused: "That bot does not exist." };
-  if (!statuses.includes(row.status)) return { refused: `That bot is ${row.status}.` };
+  if (row === undefined) return { refused: NO_SUCH_BOT };
+  if (!statuses.includes(row.status))
+    return { refused: row.status === "removed" ? BOT_REMOVED : `That bot is ${row.status}.` };
   return {
     events: [{ kind: "bot.requested", payload: { botId: row.id } }],
     effects: [effect(row)],
@@ -1325,6 +1329,7 @@ export function createBot(
           payload: {
             bot,
             subscription,
+            ...(command.kind === "bot.create" && !state.bots().length && { firstBot: true }),
             ...("instructionsFrom" in instructions && { filesFrom: instructions.instructionsFrom }),
           },
         },
@@ -2488,6 +2493,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       macViewOnly,
     } = event.payload;
     const bot = botOf(event);
+    if (event.payload.firstBot === true) firstBot(db, event.sequence);
     insertBot(
       db,
       bot,

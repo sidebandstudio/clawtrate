@@ -15,6 +15,8 @@ import { handshake, Rpc, RpcError, SYSTEM_CLOCK } from "./rpc.ts";
 import type { CodexProcess } from "./transport.ts";
 
 export interface CodexAccount {
+  /** As Codex names it in its answer to `initialize`; absent where that has none. */
+  readonly version: string | undefined;
   readonly signedIn: boolean;
   readonly account: Account | null;
   /** Null when Codex has none to give, as with an API key or no sign-in, or wasn't asked. */
@@ -22,6 +24,12 @@ export interface CodexAccount {
   /** Null when Codex gave no list: not signed in, an older Codex, an error, or none in time. */
   readonly models: AgentModel[] | null;
 }
+
+/** The version in the name Codex gives itself. Shown and kept, so nothing but a version is one. */
+const versionIn = (userAgent: unknown): string | undefined =>
+  typeof userAgent === "string"
+    ? /^[^/]*\/(\d+\.\d+\.\d+(?:-[\w.]+)?)(?:\s|$)/u.exec(userAgent)?.[1]
+    : undefined;
 
 /** The answer to `account/read` as Codex documents it; anything else is not an answer. */
 function documented(answer: unknown): GetAccountResponse {
@@ -47,7 +55,7 @@ export async function readCodexAccount(
 ): Promise<CodexAccount> {
   const rpc = new Rpc(transport, { notification() {}, request() {}, exit() {} }, clock);
   try {
-    await handshake(rpc, version);
+    const { userAgent } = (await handshake(rpc, version)) ?? {};
     const { account, requiresOpenaiAuth } = documented(
       await rpc.request<GetAccountResponse>("account/read", {}),
     );
@@ -73,7 +81,7 @@ export async function readCodexAccount(
           clock.sleep(MODELS_READ_MS).then(() => null),
         ])
       : null;
-    return { signedIn, account, limits, models };
+    return { version: versionIn(userAgent), signedIn, account, limits, models };
   } finally {
     rpc.detach();
   }
