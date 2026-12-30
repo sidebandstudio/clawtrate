@@ -23,6 +23,7 @@ import type {
 } from "@clawtrate/core/chat-service";
 import {
   CHAT_CARD_MAX,
+  CHAT_SEND_MAX_AGE_MS,
   CHAT_TEXT_MAX_BYTES,
   chatFileIsTheirs,
   chatLength,
@@ -275,6 +276,7 @@ export class ChatServices {
   /** The addresses each card was shown at after "See it". Never written down either. */
   readonly #copies = new Map<number, (ReplyToken & { sendId: string })[]>();
   readonly #results = new Set<string>();
+  #retryResults: (() => void) | undefined;
   readonly #recovering = new Set<string>();
   #copyOver = (): void => {};
   /** What forgets the next address whose time is over. */
@@ -403,6 +405,7 @@ export class ChatServices {
     for (const { stop } of this.#attempts.values()) stop();
     this.#attempts.clear();
     this.#copyOver();
+    this.#retryResults?.();
     this.#addressOver();
     this.#waitOver();
     this.#listened();
@@ -1014,7 +1017,8 @@ export class ChatServices {
       // A refusal ends the post at the first gap, even while the claim is still open.
       const outcome = this.chat.outcome(seq) ?? (missed?.why ? "failed" : undefined);
       if (eventId !== undefined && outcome === undefined) continue;
-      const no = row.state === "asking" || outcome === "ended" || outcome === "expired";
+      const no =
+        row.state === "asking" || (outcome === "ended" && !missed?.part) || outcome === "expired";
       const gone = { as: "card-gone", card: String(row.answer_digest), posted: !no } as const;
       const to = {
         linkId: String(row.link_id),
@@ -1045,21 +1049,33 @@ export class ChatServices {
           missed,
         );
         const what = { ...gone, text: line === null ? title : `${title}. ${line}` };
-        // Once per connection, under the same id for each private copy.
+        // A repeat uses the same id for each private copy.
         this.#results.add(eventId);
         const at = Number(db.prepare("SELECT at FROM chat_offers WHERE card = ?").get(eventId)!.at);
         let left = targets.length;
+        let full = false;
         for (const target of targets) {
           const { sendId } = target;
           this.#socket.call({ kind: "send", ...to, what, ...target, at }, (sent) => {
             if (typeof sent === "string") return;
             if (--left === 0) this.#results.delete(eventId);
             if (this.chat.pressed(seq) !== eventId) return;
-            if (left === 0) db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
+            if (!sent.ok && sent.why === "full" && clock.now() - at < CHAT_SEND_MAX_AGE_MS) {
+              full = true;
+              // The per-minute limit comes before the service takes the id. A quiet
+              // engine may have no other reason to settle once that minute passes.
+              this.#retryResults ??= clock.after(60_000, () => {
+                this.#retryResults = undefined;
+                this.#settle();
+              });
+              return;
+            }
+            const done = left === 0 && !full;
+            if (done) db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
             // A late press can leave the card waiting for a new press at the same address.
             if (outcome !== "posted" && valueOf<ChatSendOutcome>(sent)?.outcome !== "posted")
               return;
-            if (left === 0) this.#forget(seq);
+            if (done) this.#forget(seq);
             else {
               const pending = this.#copies.get(seq)?.filter((copy) => copy.sendId !== sendId);
               if (pending) this.#copies.set(seq, pending);

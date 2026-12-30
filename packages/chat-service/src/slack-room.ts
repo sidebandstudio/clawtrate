@@ -130,8 +130,8 @@ export class SlackRoom extends InstallationRoom {
     "response:": RESPONSE_MS,
   };
   readonly #slack: Slack;
-  /** A pressed card's answer address, until the card is settled. */
-  readonly #cards = new Map<string, { response: string; until: number }>();
+  /** Once the result goes, only the expiry stays so another press can't replace it. */
+  readonly #cards = new Map<string, { response?: string; until: number }>();
   /** The notices that wait until Slack takes messages again, by question. */
   readonly #notices = new Map<string, symbol>();
   /** The lines about links that just ended, until each was said or given up. */
@@ -151,6 +151,7 @@ export class SlackRoom extends InstallationRoom {
     const now = this.parts.now();
     this.#unkept.expire(now);
     this.#unkeptToday.expire(now);
+    for (const [key, card] of this.#cards) if (card.until <= now) this.#cards.delete(key);
   }
 
   // --- The sign-in ---------------------------------------------------------------------------
@@ -1161,9 +1162,8 @@ export class SlackRoom extends InstallationRoom {
         }
         const key = `${link.linkId} ${what.card}`;
         const card = this.#cards.get(key);
-        this.#cards.delete(key);
         // Slack lets only a press change what one person alone sees.
-        if (!card || card.until <= this.parts.now()) {
+        if (!card?.response || card.until <= this.parts.now()) {
           // A restart loses the response address, but the link still names just one reader.
           if (
             link.audience === "shared" &&
@@ -1185,6 +1185,8 @@ export class SlackRoom extends InstallationRoom {
             );
           return { outcome: "failed", why: "too-late" };
         }
+        if (what.posted && text) this.#cards.set(key, { until: card.until });
+        else this.#cards.delete(key);
         return outcome(
           await this.#respond(
             card.response,
