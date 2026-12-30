@@ -30,7 +30,7 @@ import { ChevronIcon } from "../components/icons.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { useNavBar } from "../components/NavBar.tsx";
 import { Button, Txt } from "../components/ui.tsx";
-import type { FirstBotFlow } from "../presentation/first-bot.ts";
+import { FIRST_DRAFT, type FirstBotFlow } from "../presentation/first-bot.ts";
 import {
   noAccountsOn,
   READ_ACCOUNTS_AGAIN,
@@ -334,7 +334,7 @@ export function FirstBot({
           connection={connection}
           opened={gatewayStamp(connection)}
           wait={null}
-          draft={first.boxName}
+          draft={FIRST_DRAFT}
           autoFocus={active}
         />
       </KeyboardPadding>

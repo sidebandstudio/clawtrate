@@ -1,5 +1,6 @@
 import {
   botMainConversation,
+  encodeAvatarChoice,
   reviewOf,
   sameStamp,
   STARTER_BOTS,
@@ -53,7 +54,7 @@ const initial = (picture: AvatarChoice): FirstBotDraft => ({
 });
 type Offer = { botId: string; agent: string; use: StarterUse };
 type Attempt = {
-  field: string;
+  pairingId: string | undefined;
   name: string;
   text: string;
   agent: string;
@@ -104,11 +105,13 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   const signIn = useAgentSignIn(state);
   const { connection, accounts } = state;
   const key = "clawtrate.starters." + connection.gatewayId;
-  const boxName = connection.pairingId ? `${FIRST_DRAFT}:${connection.pairingId}` : FIRST_DRAFT;
-  const field = drafts.place(connection, boxName).key;
+  const { pairingId } = connection;
+  const field = drafts.place(connection, FIRST_DRAFT).key;
   const saved = useSyncExternalStore(drafts.subscribe, () => drafts.firstBot(field));
   const hasWords = useSyncExternalStore(drafts.subscribe, () => !!drafts.get(field));
-  const draft = saved ?? blank;
+  const onPhone = (form: FirstBotDraft | null | undefined) =>
+    form && form.pairingId === pairingId ? form : { ...blank, pairingId };
+  const draft = onPhone(saved);
 
   function openChat(attempt: Attempt, botId: string, automatic: boolean) {
     const { text, agent, use } = attempt;
@@ -141,10 +144,16 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   }
   useEffect(() => {
     const attempt = interrupted.current;
-    if (!attempt || attempt.field !== field || working || !sameStamp(attempt.use.stamp, connection))
+    if (
+      !attempt ||
+      attempt.pairingId !== pairingId ||
+      working ||
+      !sameStamp(attempt.use.stamp, connection)
+    )
       return;
     const now = client.store.get();
     if (
+      now.connection.pairingId !== pairingId ||
       !botListStamp(now.connection, now.discovery) ||
       !sameStamp(attempt.use.stamp, now.connection)
     )
@@ -306,11 +315,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   useEffect(() => {
     if (!options) return;
     if (!saved) {
-      // Earlier releases kept just the message under the pairing's own drafts item.
-      const old = drafts.place(connection, FIRST_DRAFT).key;
-      if (old !== field && !drafts.firstBot(old) && drafts.get(old))
-        drafts.append(field, drafts.get(old), old);
-      if (hasWords) drafts.setFirstBot(field, blank);
+      if (hasWords) drafts.setFirstBot(field, draft);
     } else if (
       options.ready &&
       !signIn.busy &&
@@ -358,11 +363,10 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
         return;
       }
       const now = client.store.get();
-      if (!canMake(now) || now.bots.length || now.connection.pairingId !== connection.pairingId)
-        return;
+      if (!canMake(now) || now.bots.length || now.connection.pairingId !== pairingId) return;
       const stamp = editStamp(now, shown);
       const use = { ...plan, account: choice.id, stamp };
-      attempt = { field, name, text, agent: uncheckedAgent(choice), use };
+      attempt = { pairingId, name, text, agent: uncheckedAgent(choice), use };
       const asks = now.engineAgents?.find((each) => each.agent === plan.provider)?.canAskFirst;
       const permissions =
         asks === false || (full && notYetOn(now, plan.provider, null) !== null) ? "full" : "ask";
@@ -378,7 +382,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       const latest = client.store.get();
       if (
         !sameStamp(stamp, latest.connection) ||
-        latest.connection.pairingId !== connection.pairingId ||
+        latest.connection.pairingId !== pairingId ||
         !canMake(latest) ||
         !latest.bots.some((each) => each.id === botId)
       ) {
@@ -404,7 +408,6 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   return {
     first: {
       ...draft,
-      boxName,
       full,
       account: choice?.id ?? null,
       choices,
@@ -417,15 +420,25 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       working,
       disabled,
       note: problem === PICTURE_FAILED ? problem : foot.note,
-      patch: (change: Partial<Omit<FirstBotDraft, "creating">>) => {
-        const before = drafts.firstBot(field) ?? blank;
+      patch: (change: Partial<Omit<FirstBotDraft, "creating" | "pairingId">>) => {
+        const before = onPhone(drafts.firstBot(field));
         const account = change.full ? choice!.id : (change.account ?? before.account);
-        drafts.setFirstBot(field, {
+        const next = {
           ...before,
           ...change,
           account,
           full: change.full ?? (account === before.account && before.full),
-        });
+        };
+        if (
+          next.name === before.name &&
+          next.account === before.account &&
+          next.full === before.full &&
+          encodeAvatarChoice(next.picture) === encodeAvatarChoice(before.picture)
+        )
+          return;
+        interrupted.current = null;
+        tried.current = null;
+        drafts.setFirstBot(field, { ...next, creating: false });
       },
       submit,
     },

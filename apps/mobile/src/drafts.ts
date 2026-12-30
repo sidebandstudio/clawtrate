@@ -219,6 +219,7 @@ function combine(parts: readonly Draft[], field = parts.at(-1)!): Draft {
 }
 
 export type FirstBotDraft = {
+  pairingId?: string | undefined;
   name: string;
   picture: AvatarChoice;
   account: string | null;
@@ -411,9 +412,11 @@ type Kept = {
 function firstBotOf(value: unknown): FirstBotDraft | null {
   if (!record(value) || typeof value.name !== "string" || typeof value.picture !== "string")
     return null;
+  const { pairingId, name } = value;
   const picture = decodeAvatarChoice(value.picture);
+  if (!picture || (pairingId !== undefined && !words(pairingId))) return null;
   const account = words(value.account) ? value.account : null;
-  return picture && { name: value.name, picture, account, full: !!account && value.full === true };
+  return { pairingId, name, picture, account, full: !!account && value.full === true };
 }
 
 /** The "/" rows. A team recipient also needs its bot id. */
@@ -713,8 +716,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       }),
     );
     const apps = [...kept].flatMap(([key]) => (appOf(key) ? [[key, appOf(key)]] : []));
-    const forms = [...firstBots].flatMap(([key, { name, picture, account, full, creating }]) =>
-      creating ? [] : [[key, { name, picture: encodeAvatarChoice(picture), account, full }]],
+    const forms = [...firstBots].flatMap(
+      ([key, { pairingId, name, picture, account, full, creating }]) =>
+        creating
+          ? []
+          : [[key, { pairingId, name, picture: encodeAvatarChoice(picture), account, full }]],
     );
     const keptAnswers = [...kept].flatMap(([key, [, question]]) =>
       question === null ? [] : [[key, question] as const],
@@ -728,6 +734,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     const done =
       cards.length ||
       last ||
+      forms.length ||
       order.size > 0 ||
       holding.length > 0 ||
       edits.size > 0 ||
@@ -802,14 +809,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
    */
   const touch = (key: string) => {
     order.delete(key);
-    const empty = (each: string) =>
-      !drafts.has(each) && !chips.has(each) && !tasks.has(each) && !firstBots.has(each);
-    if (answers.has(key) || !empty(key)) order.add(key);
+    if (drafts.has(key) || answers.has(key) || chips.has(key) || tasks.has(key)) order.add(key);
     else returned.delete(key);
     if (order.has(key)) edited.set(key, Date.now());
     else edited.delete(key);
     const gateway = gatewayOf(key);
     // A closed answer bar with no words is no draft: those give way only to each other.
+    const empty = (each: string) => !drafts.has(each) && !chips.has(each) && !tasks.has(each);
     const scoped = [...order].filter(
       (each) => gatewayOf(each) === gateway && empty(each) === empty(key),
     );
@@ -820,7 +826,6 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       answers.delete(oldest);
       chips.delete(oldest);
       tasks.delete(oldest);
-      firstBots.delete(oldest);
       returned.delete(oldest);
     }
   };
@@ -991,11 +996,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       // alone keeps its place. One kept with no place, by an earlier version, follows them.
       for (const [key, chip] of kept.chips) if (!earlyChips.has(key)) chips.set(key, chip);
       for (const [key, keys] of kept.taskKeys) if (!earlyTasks.has(key)) tasks.set(key, keys);
+      for (const [key, value] of Object.entries(kept.firstBots ?? {})) {
+        const form = firstBotOf(value);
+        if (form && named(key) && !dropped.has(key)) firstBots.set(key, form);
+      }
       last ??= kept.last;
       for (const [key, text, question] of kept.drafts) {
         const app = kept.apps?.[key];
-        const form = firstBotOf(kept.firstBots?.[key]);
-        if (form && named(key) && !dropped.has(key)) firstBots.set(key, form);
         put(key, text, question, words(app) ? app : null);
         const at = kept.edited?.[key];
         if (order.has(key)) edited.set(key, typeof at === "number" && Number.isFinite(at) ? at : 0);
@@ -1274,7 +1281,6 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       if (!read || forgotten || handedOver || !named(key)) return;
       if (form) firstBots.set(key, form);
       else firstBots.delete(key);
-      touch(key);
       void write();
       notify();
     },

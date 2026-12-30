@@ -19,7 +19,8 @@ import { createAttached } from "../src/attached.ts";
 import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import { FirstBot } from "../src/screens/FirstBot.tsx";
 import { StarterCard } from "../src/components/StarterCard.tsx";
-import { createDrafts, draftKey } from "../src/drafts.ts";
+import { createDrafts, draftKey, DRAFTS_KEY, MAX_DRAFTS } from "../src/drafts.ts";
+import { questionKey } from "../src/question-drafts.ts";
 import { useFirstBot } from "../src/presentation/first-bot.ts";
 import { randomLook } from "../src/presentation/new-bot.ts";
 import { createSetupAsks } from "../src/setup-asks.ts";
@@ -314,6 +315,84 @@ it("F-005: two ready agents need a choice and a fold keeps the picture, name, ch
   );
 });
 
+it("#8313: naming the first bot without a message leaves all fifty message drafts on disk", async () => {
+  const p = await phone(["codex"], "garden", undefined, { kept: memoryStorage() });
+  for (let i = 0; i < MAX_DRAFTS; i++) p.drafts.set(`garden|task-${i}`, "Draft");
+  await act(async () => p.host("first-bot-name").props.onChangeText("Pip"));
+  const back = await phone(["codex"], "garden", undefined, { kept: p.storage });
+  expect(back.flow.first?.name).toBe("Pip");
+  for (let i = 0; i < MAX_DRAFTS; i++) expect(back.drafts.get(`garden|task-${i}`)).toBe("Draft");
+});
+
+it("#8313: opening an older first message leaves it first to give way to the next draft", async () => {
+  const kept = memoryStorage();
+  const drafts = createDrafts(kept);
+  await drafts.ready;
+  drafts.set("garden|first-bot", text);
+  for (let i = 1; i < MAX_DRAFTS; i++) drafts.set(`garden|task-${i}`, "Draft");
+  await drafts.saveBeforePairing();
+  const p = await phone(["codex"], "garden", undefined, { kept, pairingId: "phone" });
+  expect(p.host("composer-field").props.value).toBe(text);
+  await act(async () => p.drafts.set("garden|next", "Next"));
+  const back = await relaunch(p.storage);
+  expect(back.drafts.get("garden|task-1")).toBe("Draft");
+  expect(back.drafts.get("garden|first-bot")).toBe("");
+});
+
+it("#8313: the previous app can still read a paired phone's first message", async () => {
+  const p = await phone(["codex"], "garden", undefined, { pairingId: "phone" });
+  const back = await relaunch(p.storage);
+  expect(back.drafts.get("garden|first-bot")).toBe(text);
+});
+
+it("#8313: saving the first bot leaves the stored messages, chips, files and questions untouched", async () => {
+  const p = await phone(["codex"], "garden", undefined, { kept: memoryStorage() });
+  const key = "garden|agent:otto:main";
+  p.drafts.set(key, "Tomorrow", {
+    kind: "skill",
+    name: "notes",
+    insert: "/notes",
+    description: "",
+  });
+  p.drafts.setFiles(key, [
+    { copy: "copy", name: "note.txt", mimeType: "text/plain", bytes: 5, at: 1 },
+  ]);
+  p.drafts.questions.update(questionKey(key, "ask_1"), (entry) => ({
+    ...entry,
+    keepOwn: true,
+    choices: { route: { picked: [], own: "Via town" } },
+  }));
+  await p.drafts.saveBeforePairing();
+  const stored = () => JSON.parse(p.storage.data.get(DRAFTS_KEY)!);
+  const before = stored();
+  expect(before).toMatchObject({
+    cards: expect.any(Array),
+    chips: expect.any(Object),
+    files: expect.any(Object),
+  });
+  await act(async () => p.host("first-bot-name").props.onChangeText("Pip"));
+  expect(stored()).toEqual({ ...before, firstBots: expect.any(Object) });
+});
+
+it.each([false, true])(
+  "#8313: after an uncertain Create a changed name survives restart, including after a refusal (%s)",
+  async (refused) => {
+    const p = await phone();
+    p.send.mockRejectedValueOnce(new OutcomeUnknownError());
+    await p.submit();
+    await act(async () => p.host("first-bot-name").props.onChangeText("Pip"));
+    if (refused) {
+      p.send.mockRejectedValueOnce(new Error("Refused"));
+      await p.submit();
+    }
+    await p.revise({ bots: [plainBot("juniper", "Juniper")] });
+    expect(p.ask()).toBeNull();
+    const back = await phone(["codex"], "garden", undefined, { kept: p.storage });
+    expect(back.flow.first?.name).toBe("Pip");
+    expect(back.words()).toBe(text);
+  },
+);
+
 it("#8313: the first bot and its message reopen on the same computer and pairing until Create succeeds", async () => {
   const providers = ["codex", "opencode"];
   const options = { pairingId: "phone", cant: ["opencode"] };
@@ -325,13 +404,12 @@ it("#8313: the first bot and its message reopen on the same computer and pairing
   await p.press("first-bot-full");
   const restart = (kept = p.storage, gateway = "garden", pairingId = "phone") =>
     phone(providers, gateway, undefined, { ...options, kept, pairingId });
-  for (const other of [
-    await restart(p.storage, "shed"),
-    await restart(p.storage, "garden", "new"),
-  ]) {
-    expect(other.host("composer-field").props.value).toBe("");
-    expect(other.flow.first).toMatchObject({ name: "Juniper", account: null, full: false });
-  }
+  const other = await restart(p.storage, "shed");
+  expect(other.host("composer-field").props.value).toBe("");
+  expect(other.flow.first).toMatchObject({ name: "Juniper", account: null, full: false });
+  const paired = await restart(p.storage, "garden", "new");
+  expect(paired.host("composer-field").props.value).toBe(text);
+  expect(paired.flow.first).toMatchObject({ name: "Juniper", account: null, full: false });
   const back = await restart();
   const { accounts } = back.read();
   await back.revise({ accounts: { ...accounts, readOn: null } });
