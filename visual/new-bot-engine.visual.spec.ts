@@ -745,7 +745,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(newBot(page)).toHaveCount(0);
       await expect(firstRun.getByRole("button", { name: "Enable these models" })).toBeVisible();
       await expect(firstRun).toContainText(
-        "Free models will be available to all bots on this Mac.",
+        "These models will be available to all bots on this Mac.",
       );
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(newBot(page).getByRole("heading", { name: "Runs on", level: 2 })).toBeVisible();
