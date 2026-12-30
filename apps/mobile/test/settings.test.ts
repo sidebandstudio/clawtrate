@@ -868,6 +868,7 @@ it("F-664: iPhone Settings on the engine keeps its first-level rows, and Machine
     "usage-open",
     "providers-open",
     "gateway-details-open",
+    "turn-limit-open",
     "bubbles-open",
     "privacy-open",
     "licenses-open",
@@ -1240,6 +1241,7 @@ async function usageSettings(
       shape?: WindowShape;
       visible?: boolean;
       now?: number;
+      turnLimitMinutes?: number;
       bots?: ClawtrateState["bots"];
       connection?: Partial<ClawtrateState["connection"]>;
       engineAgents?: EngineAgent[];
@@ -1252,6 +1254,7 @@ async function usageSettings(
       now = next.now ?? now;
       state = {
         ...state,
+        ...(next.turnLimitMinutes && { turnLimitMinutes: next.turnLimitMinutes }),
         bots: next.bots ?? state.bots,
         connection: { ...state.connection, ...next.connection },
         ...(next.engineAgents && { engineAgents: next.engineAgents }),
@@ -2034,6 +2037,389 @@ describe("Usage in iPhone Settings", () => {
       screen.dispose();
       native.app.currentState = "active";
     }
+  });
+});
+
+describe("Limits on iPhone", () => {
+  const end = USAGE_NOW + 86_400_000;
+  const week = {
+    from: end - 7 * 86_400_000,
+    resetsAt: end,
+    used: 1200,
+    partly: 1,
+    unreported: 0,
+    countedFrom: null,
+    reports: true,
+  };
+  const saved = { tokens: 2000, pause: true, held: true };
+  const fern = (weekLimit: Bot["weekLimit"] = null) =>
+    ({ id: "fern", name: "Fern", weekLimit }) as Bot;
+  const open = async (
+    options: {
+      bot?: Bot;
+      minutes?: number;
+      connection?: Partial<ConnectionState>;
+      read?: () => unknown;
+      write?: () => unknown;
+    } = {},
+  ) => {
+    const screen = await usageSettings(
+      async (command) => {
+        switch (command.type) {
+          case "readUsageLimits":
+            return readUsage(command);
+          case "readBotWeek":
+            return options.read ? options.read() : week;
+          case "setBotWeekLimit":
+          case "setTurnLimit":
+            return options.write?.();
+          case "readUsageHistory":
+            return null;
+          case "checkEngineUpdate":
+            return;
+          default:
+            throw new Error(command.type);
+        }
+      },
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => {
+      screen.dispose();
+    });
+    await screen.render({
+      bots: [options.bot ?? fern()],
+      ...(options.minutes && { turnLimitMinutes: options.minutes }),
+      connection: { engine: true, computer: "Orchard", canManage: true, ...options.connection },
+    });
+    const writes = () =>
+      screen.send.mock.calls
+        .map(([c]) => c)
+        .filter((c) => c.type === "setBotWeekLimit" || c.type === "setTurnLimit");
+    const type = (id: string, value: string) =>
+      act(() => screen.byId(id).props.onChangeText(value));
+    const weekly = async () => {
+      await screen.button("usage-open");
+      await screen.button("usage-bot-fern");
+    };
+    return { ...screen, writes, type, weekly };
+  };
+
+  it("#8203: Usage lists even an idle bot and previews its weekly pause, warning and partial count in dark mode at large type", async () => {
+    const screen = await open();
+    const scale = native.window.fontScale;
+    native.window.fontScale = 3;
+    onTestFinished(() => {
+      native.window.fontScale = scale;
+    });
+    searchSettings(screen.renderer, "weekly limit");
+    await screen.weekly();
+    expect(screen.text()).toContain("At least 1,200 tokens");
+    await screen.button("week-limit-open");
+    expect(screen.byId("week-tokens").props).toMatchObject({
+      keyboardType: "number-pad",
+      accessibilityLabel: "Tokens a week",
+      style: expect.objectContaining({ color: DARK.text }),
+    });
+    expect(screen.byId("week-pause").props.accessibilityState.checked).toBe(true);
+    expect(screen.byId("week-every").props.accessibilityState.checked).toBe(true);
+    for (const invalid of ["999", "1,00", "1.5", "1000000000001"]) {
+      screen.type("week-tokens", invalid);
+      await screen.button("week-save");
+      expect(screen.text()).toContain("Use a whole number from 1,000 to 1,000,000,000,000.");
+    }
+    expect(screen.writes()).toEqual([]);
+    screen.type("week-tokens", "١٬٠٠٠");
+    expect(screen.text()).toContain("New work will pause immediately.");
+    expect(screen.text()).toContain(
+      "Runs that have already started, or are waiting, still finish.",
+    );
+    await screen.button("week-warn");
+    expect(screen.text()).toContain("Fern has already used this many this week.");
+    await screen.button("week-once");
+    await screen.button("week-save");
+    expect(screen.writes()).toEqual([
+      {
+        type: "setBotWeekLimit",
+        botId: "fern",
+        stamp: { gatewayId: "fixture", target: 1 },
+        limit: { tokens: 1000, pause: false, once: true },
+        until: end,
+      },
+    ]);
+    expect(screen.text()).toContain("Limited for this week");
+  });
+
+  it("#8203: editing a weekly limit warns before replacing it and preserves the typed number on a failed or repeated press", async () => {
+    const reply = Promise.withResolvers<void>();
+    const screen = await open({
+      bot: fern(saved),
+      write: vi.fn().mockReturnValueOnce(reply.promise),
+    });
+    await screen.weekly();
+    await screen.button("week-limit-open");
+    screen.type("week-tokens", "1 000 000");
+    await screen.button("week-once");
+    expect(screen.text()).toContain("This replaces its weekly limit.");
+    const save = screen.byId("week-save");
+    act(() => {
+      save.props.onPress({ nativeEvent: {} });
+      save.props.onPress({ nativeEvent: {} });
+    });
+    expect(screen.writes()).toHaveLength(1);
+    await act(async () => reply.reject(new Error("Storage full.")));
+    expect(screen.text()).toContain("Storage full.");
+    expect(screen.byId("week-tokens").props.value).toBe("1 000 000");
+    await screen.button("week-save");
+    expect(screen.writes()).toHaveLength(2);
+    expect(screen.writes()[1]).toMatchObject({
+      limit: { tokens: 1000000, pause: true, once: true },
+    });
+  });
+
+  it("#8203: a changed end date blocks removal until reviewed and Undo restores only the original week", async () => {
+    const screen = await open({ bot: fern({ ...saved, until: end + 1 }) });
+    await screen.weekly();
+    await screen.button("week-limit-open");
+    await screen.render({ bots: [fern({ ...saved, until: end })] });
+    await screen.button("week-remove");
+    expect(screen.text()).toContain("Its limit was changed since.");
+    expect(screen.writes()).toEqual([]);
+    await screen.button("week-remove");
+    expect(screen.writes()[0]).toMatchObject({ limit: null });
+    await screen.render({ bots: [fern()] });
+    expect(screen.text()).toContain("Fern's limit removed");
+    await screen.button("week-undo");
+    expect(screen.writes()[1]).toMatchObject({
+      limit: { tokens: 2000, once: true, pause: true },
+      until: end,
+    });
+  });
+
+  it("#8203: an expired one-week limit opens as unset by the engine’s clock", async () => {
+    const screen = await open({
+      bot: fern({ ...saved, until: end }),
+      read: () => ({ ...week, from: end, resetsAt: end + 7 * 86_400_000 }),
+    });
+    await screen.weekly();
+    expect(screen.text()).toContain("No weekly limit");
+    await screen.button("week-limit-open");
+    expect(screen.byId("week-tokens").props.value).toBe("");
+    expect(() => screen.byId("week-remove")).toThrow();
+  });
+
+  it("#8203: Undo cannot restore a one-week limit after the engine starts the next week", async () => {
+    let current = week;
+    const screen = await open({ bot: fern({ ...saved, until: end }), read: () => current });
+    await screen.weekly();
+    await screen.button("week-limit-open");
+    await screen.button("week-remove");
+    current = { ...week, from: end, resetsAt: end + 7 * 86_400_000 };
+    await screen.render({ bots: [fern()], now: end });
+    await screen.button("week-undo");
+    expect(screen.text()).toContain("That limit was for one week only, and that week is over.");
+    expect(screen.writes()).toHaveLength(1);
+  });
+
+  it("#8203: managers can save every week but only an owner can change how long a reply runs", async () => {
+    const screen = await open({
+      minutes: 1,
+      connection: { cantSetTurnLimit: true, cantRunComputer: true },
+    });
+    await screen.button("turn-limit-open");
+    expect(screen.text()).toContain("1 minute");
+    expect(screen.text()).toContain("Only the owner can change this.");
+    await screen.back();
+    await screen.weekly();
+    await screen.button("week-limit-open");
+    screen.type("week-tokens", "1,000,000,000,000");
+    await screen.button("week-save");
+    expect(screen.writes()).toEqual([
+      {
+        type: "setBotWeekLimit",
+        botId: "fern",
+        stamp: { gatewayId: "fixture", target: 1 },
+        limit: { tokens: 1_000_000_000_000, pause: true, once: false },
+      },
+    ]);
+    await screen.render({ bots: [fern(saved)] });
+    await screen.button("week-undo");
+    expect(screen.text()).toContain("Its limit was changed since.");
+    expect(screen.writes()).toHaveLength(1);
+  });
+
+  it("#8203: the same bot id used again gets a fresh read and no earlier save or announcement", async () => {
+    const pending = Promise.withResolvers<void>();
+    const screen = await open({ write: () => pending.promise });
+    await screen.weekly();
+    await screen.button("week-limit-open");
+    screen.type("week-tokens", "1000");
+    await screen.button("week-save");
+    await screen.render({ bots: [{ ...fern(saved), botSequence: 2 }] });
+    await screen.button("week-limit-open");
+    native.announce.mockClear();
+    await act(async () => pending.resolve());
+    expect(native.announce).not.toHaveBeenCalled();
+    expect(screen.byId("week-tokens").props.value).toBe("2,000");
+    expect(() => screen.byId("week-undo")).toThrow();
+  });
+
+  it("#8203: a failed read retries without making up a count and an unmarked phone loses the controls and counts", async () => {
+    const screen = await open({
+      minutes: 50,
+      bot: fern(saved),
+      read: vi.fn().mockRejectedValueOnce(new Error("Try later.")).mockResolvedValue(week),
+    });
+    await screen.weekly();
+    expect(screen.text()).toContain("Try later.");
+    expect(screen.text()).not.toContain("Current week");
+    await screen.button("week-retry");
+    expect(screen.text()).toContain("Current week");
+    await screen.render({ connection: { onlyReads: true, canManage: false } });
+    expect(screen.text()).toContain("This device isn't marked as yours");
+    expect(screen.text()).not.toContain("Current week");
+    expect(() => screen.byId("week-limit-open")).toThrow();
+    await screen.back();
+    await screen.back();
+    await screen.button("turn-limit-open");
+    expect(screen.text()).toContain("This device isn't marked as yours");
+    expect(() => screen.byId("turn-minutes")).toThrow();
+  });
+
+  it("#8203: a program that reports no tokens permits only removal of a saved limit", async () => {
+    const screen = await open({
+      bot: fern({ ...saved, held: false }),
+      read: () => ({ ...week, reports: false }),
+    });
+    await screen.weekly();
+    expect(screen.text()).toContain("doesn't say how many tokens");
+    expect(() => screen.byId("week-limit-open")).toThrow();
+    await screen.button("week-remove");
+    expect(screen.writes()[0]).toMatchObject({ limit: null });
+    expect(() => screen.byId("week-undo")).toThrow();
+  });
+
+  it("#8203: members see both limits and why, without reading another person's usage", async () => {
+    const screen = await open({
+      bot: fern(saved),
+      minutes: 23,
+      connection: { canManage: false, cantSetTurnLimit: true, cantRunComputer: true },
+    });
+    await screen.button("turn-limit-open");
+    expect(screen.text()).toContain("Only the owner can change this.");
+    expect(screen.text()).toContain("23 minutes");
+    expect(() => screen.byId("turn-minutes")).toThrow();
+    await screen.back();
+    await screen.weekly();
+    expect(screen.text()).toContain("2,000 tokens");
+    expect(screen.text()).toContain("Only an Owner or a Manager");
+    expect(() => screen.byId("week-limit-open")).toThrow();
+    expect(screen.send.mock.calls.map(([c]) => c.type)).toEqual(["readUsageLimits"]);
+  });
+
+  it("#8203: older engines and disconnected computers explain why neither limit can be edited", async () => {
+    const screen = await open({ bot: { id: "fern", name: "Fern" } as Bot });
+    await screen.button("turn-limit-open");
+    expect(screen.text()).toContain("Update Clawtrate on Orchard");
+    expect(() => screen.byId("turn-minutes")).toThrow();
+    await screen.back();
+    await screen.weekly();
+    expect(screen.text()).toContain("Update Clawtrate on Orchard");
+    await screen.render({
+      bots: [fern(saved)],
+      turnLimitMinutes: 10,
+      connection: { status: "disconnected" },
+    });
+    expect(screen.text()).toContain("Reconnect");
+    expect(() => screen.byId("week-limit-open")).toThrow();
+    await screen.back();
+    await screen.back();
+    await screen.button("turn-limit-open");
+    expect(screen.text()).toContain("Reconnect");
+    expect(() => screen.byId("turn-minutes")).toThrow();
+    expect(screen.writes()).toEqual([]);
+  });
+
+  it("#8203: a run's time limit takes whole minutes, warns about running replies and checks the latest saved value before retrying", async () => {
+    const reply = Promise.withResolvers<void>();
+    const screen = await open({ minutes: 50, write: vi.fn().mockReturnValueOnce(reply.promise) });
+    await screen.button("turn-limit-open");
+    expect(screen.text()).toContain("a lower limit can stop it at once");
+    expect(screen.byId("turn-minutes").props).toMatchObject({
+      keyboardType: "number-pad",
+      accessibilityLabel: "Stop a reply that runs longer than minutes",
+    });
+    for (const invalid of ["0", "1.5", "1441", "1e2"]) {
+      screen.type("turn-minutes", invalid);
+      await screen.button("turn-save");
+      expect(screen.text()).toContain("Use a whole number of minutes from 1 to 1440.");
+    }
+    screen.type("turn-minutes", "۱۴۴۰");
+    await screen.render({ turnLimitMinutes: 20 });
+    await screen.button("turn-save");
+    expect(screen.text()).toContain("20 minutes");
+    expect(screen.text()).toContain("changed");
+    expect(screen.writes()).toEqual([]);
+    const save = screen.byId("turn-save");
+    act(() => {
+      save.props.onPress({ nativeEvent: {} });
+      save.props.onPress({ nativeEvent: {} });
+    });
+    expect(screen.writes()).toEqual([{ type: "setTurnLimit", minutes: 1440 }]);
+    await act(async () => reply.reject(new Error("Could not write.")));
+    expect(screen.text()).toContain("Could not write.");
+    expect(screen.byId("turn-minutes").props.value).toBe("۱۴۴۰");
+    await screen.button("turn-cancel");
+    expect(screen.byId("turn-minutes").props.value).toBe("20");
+    screen.type("turn-minutes", "1");
+    await screen.button("turn-save");
+    expect(screen.writes()[1]).toEqual({ type: "setTurnLimit", minutes: 1 });
+  });
+
+  it("#8203: leaving a bot or reopening Settings drops late replies and announcements", async () => {
+    const reply = Promise.withResolvers<void>();
+    const screen = await open({ minutes: 10, write: () => reply.promise });
+    await screen.weekly();
+    await screen.button("week-limit-open");
+    screen.type("week-tokens", "1000");
+    await screen.button("week-save");
+    await screen.back();
+    await screen.back();
+    await screen.button("turn-limit-open");
+    screen.type("turn-minutes", "1");
+    await screen.button("turn-save");
+    await screen.back();
+    native.announce.mockClear();
+    await act(async () => reply.reject(new Error("Late answer.")));
+    expect(native.announce).not.toHaveBeenCalled();
+    await screen.button("turn-limit-open");
+    expect(screen.text()).not.toContain("Late answer.");
+    expect(screen.byId("turn-minutes").props.value).toBe("10");
+  });
+
+  it("#8203: the computer chosen on Duo owns the run limit and a slow failure stays off another computer", async () => {
+    const { renderer, one, two, second } = pairedSettings(true, openDuo("horizontal").layout);
+    onTestFinished(() => {
+      act(() => renderer.unmount());
+    });
+    act(() => second.update((state) => ({ ...state, turnLimitMinutes: 25 })));
+    const select = (id: number) =>
+      act(() =>
+        renderer.root.findByProps({ testID: "settings-computer" }).props.onSelectionChange(id),
+      );
+    select(2);
+    press(renderer, "turn-limit-open");
+    expect(shownText(renderer.root)).toContain("Garden Mac 2");
+    const reply = Promise.withResolvers<void>();
+    vi.mocked(two.send).mockReturnValueOnce(reply.promise);
+    act(() => renderer.root.findByProps({ testID: "turn-minutes" }).props.onChangeText("12"));
+    press(renderer, "turn-save");
+    expect(two.send).toHaveBeenCalledWith({ type: "setTurnLimit", minutes: 12 });
+    expect(one.send).not.toHaveBeenCalledWith({ type: "setTurnLimit", minutes: 12 });
+    select(1);
+    await act(async () => reply.reject(new Error("Other computer.")));
+    expect(shownText(renderer.root)).not.toContain("Other computer.");
   });
 });
 
