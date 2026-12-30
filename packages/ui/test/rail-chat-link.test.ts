@@ -483,8 +483,13 @@ describe("A chat link taken while another computer connects", () => {
   });
 
   it("#7563: a resting drag holds the Retry row until the bot is put down", async () => {
-    const drag = vi.spyOn(rowDrag, "useRowDrag");
-    drag.mockReturnValue({ drag: { id: "otto", group: "list" }, onPointerDown() {} });
+    // The rail stays mounted after the spy is restored, so keep its hooks in the same order.
+    const real = rowDrag.useRowDrag;
+    let lifted: rowDrag.RowDrag | null = { id: "otto", group: "list" };
+    vi.spyOn(rowDrag, "useRowDrag").mockImplementation((options) => ({
+      ...real(options),
+      drag: lifted,
+    }));
     const app = await launch(windowOn("here", "connected"));
     await listEvent(app.tree, "onPointerMove");
     await app.step(windowOn("here", "connecting"));
@@ -492,7 +497,7 @@ describe("A chat link taken while another computer connects", () => {
     expect(offlineRows(app.tree)).toHaveLength(0);
     await listEvent(app.tree, "onPointerLeave");
     expect(offlineRows(app.tree)).toHaveLength(0);
-    drag.mockReturnValue({ drag: null, onPointerDown() {} });
+    lifted = null;
     await app.step(windowOn("here", "connecting"));
     expect(offlineRows(app.tree)).toHaveLength(1);
   });
