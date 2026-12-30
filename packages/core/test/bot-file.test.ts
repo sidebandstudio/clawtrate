@@ -110,6 +110,42 @@ describe("F-265 the order a file is read in", () => {
     );
   });
 
+  it("#1458: a field written twice refuses the whole file, at every level, however its name is written", () => {
+    // Read alone, `JSON.parse` keeps the last of two and says nothing of the first.
+    const twice = (field: string, was: string, now: string, file: object = good()) => {
+      const text = JSON.stringify(file);
+      expect(text).toContain(was);
+      expect(JSON.parse(text.replace(was, () => now))).toEqual(file);
+      expect(reason(utf8Bytes(text.replace(was, () => now)))).toBe(
+        `It has the field “${field}” more than once.`,
+      );
+    };
+    twice("writtenBy", '"writtenBy":', '"writtenBy":"Another","writtenBy":');
+    // What the first copy holds is never looked at by the checks of the fields.
+    twice("bot", '"bot":', '"bot":{"tools":{"deny":[]}},"bot":');
+    twice("label", '"label":', '"label" :\n"Kitchen","label":');
+    twice("label", '"label":', '"l\\u0061bel":"Kitchen","label":');
+    twice("SOUL.md", '"SOUL.md":', '"SOUL.md":"Rash.","SOUL.md":');
+    const given = { ...good(), formatVersion: 2 };
+    const references = [
+      { name: "a.md", text: "One." },
+      { name: "b.md", text: "Two." },
+    ];
+    const withGiven = { ...given, bot: { ...given.bot, references } };
+    twice("text", '"text":"Two."', '"text":"Other.","text":"Two."', withGiven);
+  });
+
+  it("#1458: the same words in a field's text, and the same field in two sets of fields, are no field twice", () => {
+    const text = 'A line, "label": "label", and a \\ before "label": {"name": 1, "name": 2}\\';
+    const references = [
+      { name: "a.md", text },
+      { name: "b.md", text },
+    ];
+    const instructions = { "AGENTS.md": text, "SOUL.md": text };
+    const bot = { ...good().bot, label: "label", instructions, references };
+    expect(reason({ ...good(), formatVersion: 2, bot })).toBeNull();
+  });
+
   it("F-265 5, each field's type and limit", () => {
     const file = good();
     expect(reason({ ...file, bot: { ...file.bot, label: 7 } })).toBe(

@@ -146,7 +146,9 @@ const secondFails = (page: Page, how: "dropped" | "away") =>
         };
       });
       throw new Error(
-        ends === "dropped" ? "The engine didn't confirm it." : "The bot or account has changed.",
+        ends === "dropped"
+          ? "Your bots' computer didn't confirm this. Check whether it changed before you try again."
+          : "The bot or account has changed.",
       );
     };
   }, how);

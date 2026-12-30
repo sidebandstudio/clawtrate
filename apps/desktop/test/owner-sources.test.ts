@@ -64,7 +64,9 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/waiting-files.ts:store>full":
     "local to one call: those of its ids, at most MAX_PENDING_ATTACHMENTS, that found the disk full",
   "apps/desktop/src/main/unsent-words.ts:unsentWords>drafts":
-    "one entry per part of an unsent message in the page's storage, one storage's worth at most",
+    "one entry per part of an unsent message or a theme in the page's storage, one storage's worth at most",
+  "apps/desktop/src/main/unsent-words.ts:unsentWords>only":
+    "one receipt per app entry kept only on disk, removed with the entry or when browser storage takes it",
   // Static: built once from constants, never grown.
   "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
     "static, the fields a request must have",
@@ -224,6 +226,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/pictures.ts:SIGNATURES.image/gif": "static, two byte signatures",
   "packages/core/src/pictures.ts:SIGNATURES.image/webp": "static, one byte signature",
   "packages/core/src/files.ts:PICTURE_EXTENSIONS": "static, nine extensions",
+  "packages/core/src/draft-copy.ts:THEMES": "static, the eight entries a choice of theme writes",
   "packages/core/src/files.ts:AUDIO_EXTENSIONS": "static, nine extensions",
   "packages/core/src/files.ts:VIDEO_EXTENSIONS": "static, six extensions",
   "packages/core/src/files.ts:SCRIPT_EXTENSIONS": "static, four extensions",
@@ -294,7 +297,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.tasks":
     "static, an empty list copied on write",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":
-    "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix, further switches refused",
+    "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix and a creation time of up to 17 characters, further switches refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
     "at most `MAX_TASK_NOTIFY_CHOICES` tasks' own settings, three ids of at most `MAX_NOTIFY_GATEWAY_ID_CHARS` and `MAX_NOTIFY_TASK_ID_CHARS` each; a new one beyond it is refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>shown":
@@ -314,7 +317,9 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:startNotifications>toldAt":
     "when each of the last `MAX_REQUESTS_KEPT` requests was told of, the oldest let go first",
   "apps/desktop/src/main/notifications.ts:startNotifications>notifiers":
-    "one notifier per home client, stopped and dropped when that home goes away or the host stops",
+    "one notifier per home client with its last read of waiting requests, dropped when that home goes away or the host stops",
+  "apps/desktop/src/main/notifications.ts:<anonymous>>missed":
+    "the missed requests on computers that answered, kept only while choosing what to notify in this pass",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
   "packages/core/src/routines.ts:ROUTINE_SKIPS": "static, the five reasons an engine skips a run",
   "packages/core/src/routines.ts:RUN_WAITS": "static, the five things a run waits for",
@@ -374,13 +379,17 @@ const ALLOWED: Record<string, string> = {
     "renderer; commands awaiting an answer, each answered by the host or rejected when the socket closes",
   "packages/core/src/remote-bridge.ts:createRemoteBridge>wanted":
     "renderer; the tasks the host accepted as open, at most `MAX_VIEWER_OPEN_TASKS`, plus opens in flight",
-  "packages/core/src/remote-bridge.ts:createRemoteBridge>reopenRefusals":
-    "renderer; one per listener for refused reopens, removed by its unsubscribe",
+  "packages/core/src/remote-bridge.ts:createRemoteBridge>reopens":
+    "renderer; one per listener for reopen results, removed by its unsubscribe",
   // Hosts.
   "apps/desktop/src/main/index.ts:<anonymous>>agreed":
     "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
+  "apps/desktop/src/main/menu-bar.ts:restartQuestion>covered":
+    "one restart's; the lost drafts and app entries its last question named, replaced with each answer",
   "apps/desktop/src/main/index.ts:startInterface>sessions":
     "one bridge session per open window, removed when it closes",
+  "apps/desktop/src/main/index.ts:startInterface>coveredChats":
+    "one weak key per page with a covered chat, removed when the chat shows again or the page is collected",
   "apps/desktop/src/main/save.ts:replacing":
     "one tail per destination comparing and renaming a save, removed when its last turn ends",
   "apps/desktop/src/main/index.ts:startInterface>handedSaves":

@@ -38,7 +38,7 @@ export const MACHINE_WORDS = {
         ? "Found on your Tailscale"
         : "Found in your SSH settings",
   here: (here: string) => sentence(here),
-  hereLine: (here: string, inApp: boolean) => `Ready now. Bots work while ${awake(here, inApp)}.`,
+  hereLine: (here: string, inApp: boolean) => `Bots work while ${awake(here, inApp)}.`,
   windows: "Clawtrate can't run bots on Windows yet.",
   offline: "Not online right now.",
   another: "Another computer",
@@ -51,8 +51,7 @@ export const MACHINE_WORDS = {
     `Clawtrate no longer connects to an OpenClaw gateway. It runs your bots itself, with the agent you have. Bringing bots over only reads OpenClaw, so your gateway and its bots keep running there until you stop them. Clawtrate ${version} still connects to an OpenClaw gateway, and stays available until ${until}.`,
   gatewayDownload: (version: string) => `Download ${version}`,
   /** The row of the machine the gateway ran on, first. */
-  gatewayHere: "Your OpenClaw gateway is here. Ready now.",
-  gatewayThere: "Your OpenClaw gateway is here.",
+  gatewayHere: "Your OpenClaw gateway is here.",
   // Add a machine.
   addTitle: "Add a computer",
   addLede: "The name you use with ssh, like homelab or you@server.example.com.",
@@ -206,6 +205,15 @@ const W = MACHINE_WORDS;
 export const MACHINE_STEPS = ["connected", "installing", "keep-running", "connect"] as const;
 
 /**
+ * How a key is made on a computer added with a setup code: no device may ask for that from here. A
+ * Mac whose bots run without the app has no button for it either.
+ */
+export const keyByHand = (name: string) => ({
+  line: `If Clawtrate on ${name} has no Make a new key, set ${name} up here over SSH and make it from its page. Or run this in Terminal on ${name}:`,
+  code: `${ENGINE_PROGRAM} pair --new-key`,
+});
+
+/**
  * A listed computer whose engine didn't show the key the app knows it by: `list`, at its row's end;
  * `words`, on its page and wherever the app says why it isn't connected; `sheet`, for a setup code.
  */
@@ -220,9 +228,19 @@ export const KEY_FOUND = {
         }
       : {
           title: `${atStart} has no key to show`,
-          line: `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, make a new key there, in Settings › Computers or with this command in Terminal. Then ${ssh ? "press Connect again" : "paste a new setup code here"}.`,
-          code: `${ENGINE_PROGRAM} pair --new-key`,
+          ...(ssh
+            ? {
+                line: `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first, then press Connect again. If that doesn't help, make a new key.`,
+                newKey: true as const,
+              }
+            : {
+                line: `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, make a new key there, in Settings › Computers. Then paste a new setup code here.`,
+                others: keyByHand(name),
+              }),
         },
+  /** The same where a computer is added, away from the page that has Make a new key. */
+  adding: (name: string) =>
+    `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, open ${name} in Settings › Computers and press Make a new key.`,
   sheet: {
     other: (host: string) => ({
       line: `${host} shows another key than the one in this code.`,
@@ -249,6 +267,8 @@ export type StopWords = {
   info?: LinePart[];
   /** What a person who knows why can do in Terminal, behind Other ways: never beside a way on. */
   others?: { line: string; code: string };
+  /** Its engine has no key to show: its page has Make a new key, which asks first. */
+  newKey?: true;
   /** It stopped where its window asks (`TrustComputer.tsx`): that was cancelled, or is still to come. */
   asked?: true;
   button?: "tryAgain" | "installAgain" | "connect";
@@ -440,6 +460,7 @@ export function stopWords(
     case "key": {
       const { found } = result as MachineResult & { found: KeyFound };
       const { line, ...words } = KEY_FOUND.words(found, name, true);
+      if (found === "none" && !added) return { title: words.title, line: [KEY_FOUND.adding(name)] };
       return { ...words, line: [line] };
     }
     case "other-version":
@@ -537,7 +558,7 @@ export const MACHINES_WORDS = {
   removeSsh: (name: string) => `Remove Clawtrate from ${name}…`,
   removeSshTitle: (name: string) => `Remove Clawtrate from ${name}?`,
   removeSshLine: (name: string, here: string) =>
-    `Clawtrate stops there and ${here} disconnects. Your bots and their files stay on ${name}. Install again to bring them back.`,
+    `Clawtrate and its bots stop there, including any bot that's working, and ${here} disconnects. Your bots and their files stay on ${name}. Install again to bring them back.`,
   remove: "Remove",
   removing: "Removing…",
   cancel: "Cancel",
@@ -550,6 +571,8 @@ export const MACHINES_WORDS = {
   /** Behind its "i": where such an address points, and where to run the commands that remove it. */
   tailscaleOff: (name: string, several: boolean) =>
     `If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run ${several ? "these" : "this"} on ${name}: `,
+  unverified: (name: string) =>
+    `Couldn't confirm that Clawtrate on ${name} is the same installation. Nothing was removed.`,
   cantReach: (name: string) => `Couldn't reach ${name} to remove Clawtrate.`,
   cantRemove: (name: string) =>
     `Couldn't remove Clawtrate from ${name}. It's still installed there, and your bots keep running.`,
@@ -580,6 +603,8 @@ export const MACHINES_WORDS = {
   /** Under it, where a device that joins waits for a yes. */
   removeThisMacBack: (here: string) =>
     `To come back, it needs a yes on another device, or the administrator's command on ${here}.`,
+  /** Said of any computer whose Remove takes along a message typed here for a bot there. */
+  unsentGoes: "Messages you haven't sent there go too, with their files.",
   /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
   setupElsewhere: "A computer is being set up in another window.",
   /** The same, pressed while a removal runs, or a setup in this window. */
@@ -678,10 +703,12 @@ export const MACHINES_WORDS = {
  * head of a sentence.
  */
 export const removeFailed = (result: MachineResult, name: string, atStart = name) =>
-  ({
-    list: () => MACHINES_WORDS.saveFailed(atStart),
-    unknown: MACHINES_WORDS.unconfirmed,
-    reach: MACHINES_WORDS.cantReach,
-    half: MACHINES_WORDS.halfRemoved,
-    there: MACHINES_WORDS.cantRemove,
-  })[removalStop(result)](name);
+  result.state === "installation-unverified"
+    ? MACHINES_WORDS.unverified(name)
+    : {
+        list: () => MACHINES_WORDS.saveFailed(atStart),
+        unknown: MACHINES_WORDS.unconfirmed,
+        reach: MACHINES_WORDS.cantReach,
+        half: MACHINES_WORDS.halfRemoved,
+        there: MACHINES_WORDS.cantRemove,
+      }[removalStop(result)](name);

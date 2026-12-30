@@ -26,13 +26,14 @@
   - list:
     - listitem:
       - paragraph: Claude Code
-      - paragraph: Step 2 of 2
+      - paragraph: Step 2 of 2 · Needs a paid Claude plan
       - list:
         - listitem:
           - paragraph: Installed
         - listitem:
           - paragraph: Claude Code is signing you in
           - paragraph: Finish there. This turns to Ready when you're signed in.
+          - paragraph: No paid Claude plan? Codex works with any ChatGPT plan, even the free one.
           - status: Waiting for Claude Code
           - button "Cancel"
     - listitem:

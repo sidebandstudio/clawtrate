@@ -41,15 +41,19 @@ import { Avatar } from "../Avatar.tsx";
 import { isMembers, letsPhonesIn } from "../access.ts";
 import { notYetOf } from "../background-engine.ts";
 import { useBridge } from "../bridge.tsx";
+import { modalOver } from "../bots/on-top.ts";
 import { useSpokenReplies } from "../call-offered.ts";
 import { findHistory, searchEarlier } from "../find-history.ts";
-import { gatewayLabel, rowTime } from "../format.ts";
+import { homeName, namesHomes } from "../computer-title.ts";
+import { gatewayLabel, rowTime, stampTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { offersLanguage, useLanguages } from "../speech-languages.ts";
 import { useSpeechServices } from "../speech-services.ts";
 import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
 import { railTaskTitles } from "../rail-task-title.ts";
+import { readRoster, rosterScope } from "../roster.ts";
+import { unreadKey, unreadReplies, type SeenMap } from "../unread.ts";
 import {
   CLAWTRATE_HELP,
   sectionNameOn,
@@ -68,7 +72,7 @@ import { useAboutYou } from "../settings/AboutYouPage.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { NOTIFICATIONS_DEVICE_LABELS } from "../notify.ts";
 import { shownStamp } from "../stamp.ts";
-import { dragThread } from "../thread-links.ts";
+import { dragThread, LINK_CHAT_WORDS, linksHere } from "../thread-links.ts";
 import { couldnt, TASK_FAILED, TASK_MENU_WORDS } from "../task-menu.ts";
 import { runsBots } from "../whose.ts";
 import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
@@ -121,11 +125,15 @@ export type SearchTarget =
   | { kind: "bot"; botId: string }
   | { kind: "app"; id: string }
   | { kind: "task"; botId: string; key: string; latest?: true }
+  /** A bot of another connected computer, or with `key` a chat of it (#7325). */
+  | { kind: "away"; homeId: string; botId: string; key?: string }
   | { kind: "message"; botId: string; key: string; messageId: string; said: string }
   | { kind: "routine"; botId: string; id: string }
   | { kind: "file"; botId: string; path: string }
   | { kind: "theme"; id: string }
   | { kind: "setting"; section: SettingsSection; row?: string }
+  /** A bot's own model, in its settings. */
+  | { kind: "bot-model"; botId: string }
   /** Bring your bots over, on the machine searched. */
   | { kind: "bring-over" };
 
@@ -211,6 +219,8 @@ type Row = {
   drag?: { key: string; link: string };
   /** The key of the chat it is, or is in: it can be settled or deleted elsewhere. */
   chat?: string | undefined;
+  /** A bot or chat on another computer, which can drop out of the list while selected. */
+  remote?: true;
   /** Its name or its message has the query's words as typed, not inside longer words: ranked first. */
   exact?: true;
   /** A bot or task named by the query itself: first of all. */
@@ -456,7 +466,9 @@ const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>
 
 export function SearchPalette({
   state,
+  unreadSeen,
   kept = null,
+  bot: inView = null,
   themesFirst = false,
   term = "",
   mac,
@@ -464,10 +476,13 @@ export function SearchPalette({
   onClose,
 }: {
   state: ClawtrateState;
+  unreadSeen?: SeenMap | null;
   /** The words typed when a result was last opened: Search opens with them, selected. */
   term?: string;
   /** The gateway's own bot the person keeps open: listed, as in the sidebar (F-562). */
   kept?: string | null;
+  /** The bot in view: whose model "model" finds. */
+  bot?: string | null;
   themesFirst?: boolean;
   /** ⌘ on a Mac, Ctrl elsewhere. */
   mac: boolean;
@@ -479,6 +494,7 @@ export function SearchPalette({
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  const modelBot = state.bots.find((each) => each.id === inView) ?? state.bots[0];
   const replies = useSpokenReplies(state.connection);
   const services = useSpeechServices(bridge.speech?.services);
   const speechServices = !!services?.offered.length;
@@ -503,11 +519,19 @@ export function SearchPalette({
   const [themeFilter, setThemeFilter] = useState<string | null>(themesFirst ? "" : null);
   const choosing = themeFilter !== null;
   const query = choosing ? "" : text.trim();
+  const [showUnread, setShowUnread] = useState(false);
+  const unreadButton = useRef<HTMLButtonElement>(null);
+  const expanded = choosing || !!query || showUnread;
   const appearance = useAppearance();
   const side = appearanceStore().shownMode();
   const current = appearance[side];
   const shortcut = mac ? "⇧⌘Y" : "Ctrl+Shift+Y";
   const back = () => {
+    if (showUnread) {
+      setShowUnread(false);
+      fieldRef.current?.focus();
+      return;
+    }
     if (!choosing || themesFirst) return onClose();
     setThemeFilter(null);
     fieldRef.current?.focus();
@@ -519,8 +543,8 @@ export function SearchPalette({
   const [activeKey, setActiveKey] = useState<string | null>(null);
   /** The person moved the active row, by key or pointer, since the text last changed. */
   const chose = useRef(false);
-  /** The active row's chat, kept for when the row goes. */
-  const activeChat = useRef<string | undefined>(undefined);
+  /** The selected result can disappear while its chat is checked or its computer is away. */
+  const selected = useRef<Pick<Row, "chat" | "remote">>({});
   const [opening, setOpening] = useState<Opening | null>(null);
   const [fileNote, setFileNote] = useState<string | null>(null);
   const [said, setSaid] = useState("");
@@ -561,6 +585,80 @@ export function SearchPalette({
     [state.bots],
   );
   const botName = useCallback((id: string) => botNames.get(id) ?? id, [botNames]);
+  // The other computers the sidebar lists: this app knows their bots and chats by name already.
+  const { botHomes } = state;
+  const others = namesHomes(botHomes) && botHomes!.some((home) => !home.current);
+  const elsewhere = useMemo(
+    () =>
+      !others
+        ? []
+        : botHomes!
+            .filter((home) => !home.current && home.connected)
+            .map((home) => ({
+              home,
+              id: home.id,
+              on: homeName(home.name).name,
+              bots: listedBots(home),
+              names: new Map(botsToldApart(home.bots).map(({ id, name }) => [id, name])),
+              tasks: Object.values(listedTasks(home)).flatMap((list) => {
+                const titleOf = railTaskTitles(list, home.bots, undefined);
+                return list.map((task) => ({ ...task, title: titleOf(task) }));
+              }),
+            })),
+    [others, botHomes],
+  );
+  const unread = useMemo(() => {
+    if (!unreadSeen || choosing || query) return [];
+    const hidden = state.sidebar?.prefs?.hidden ?? readRoster(rosterScope(state.connection)).hidden;
+    const here = botHomes?.find((home) => home.current);
+    const replies = unreadReplies(
+      listedBotsNow.filter((bot) => !hidden.includes(bot.id)),
+      state,
+      unreadSeen,
+      null,
+    ).map(({ bot, task }) => ({
+      bot,
+      task,
+      title: taskByKey.get(task.key)!.title,
+      name: others && here ? `${botName(bot.id)} on ${homeName(here.name).name}` : botName(bot.id),
+      homeId: undefined as string | undefined,
+    }));
+    for (const { home, bots, names, on, tasks } of elsewhere) {
+      if (!home.tasksRead) continue;
+      const hidden =
+        home.sidebar?.prefs?.hidden ??
+        readRoster(home.gatewayId ? `gateway:${home.gatewayId}` : null).hidden;
+      const titles = new Map(tasks.map((task) => [task.key, task.title]));
+      for (const { bot, task } of unreadReplies(
+        bots.filter((bot) => !hidden.includes(bot.id)),
+        home,
+        {},
+        null,
+      )) {
+        replies.push({
+          bot,
+          task,
+          title: titles.get(task.key)!,
+          name: `${names.get(bot.id)} on ${on}`,
+          homeId: home.id,
+        });
+      }
+    }
+    return replies.sort((a, b) => (a.task.updatedAt ?? Infinity) - (b.task.updatedAt ?? Infinity));
+  }, [
+    unreadSeen,
+    choosing,
+    query,
+    state,
+    botHomes,
+    others,
+    listedBotsNow,
+    taskByKey,
+    botName,
+    elsewhere,
+  ]);
+  const available = unread.length > 0;
+  if (showUnread && !available) setShowUnread(false);
   // A task's link, as its rail row carries it: on the gateway the task list was read from.
   const linkGateway = (state.discovery.tasksRead ?? shownStamp(state.connection)).gatewayId;
 
@@ -959,6 +1057,7 @@ export function SearchPalette({
   useEffect(() => {
     if (lastConnection.current === connectionKey) return;
     lastConnection.current = connectionKey;
+    setShowUnread(false);
     const gen = restart(latest.current.query, latest.current.connected, true);
     if (!latest.current.connected) return;
     const now = latest.current.state.connection.gatewayId;
@@ -1295,6 +1394,7 @@ export function SearchPalette({
   const phones = letsPhonesIn(state.connection);
   const aboutYou = useAboutYou(state.connection, false)[0] !== null;
   const runs = runsBots(state);
+  const unreadState = showUnread ? state : null;
   const bringsOver = connected && offersBringOver(state.connection);
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
@@ -1320,6 +1420,40 @@ export function SearchPalette({
         {
           id: "themes",
           name: "Change theme",
+          count: rows.length,
+          lines: [],
+          sections: [{ line: null, rows }],
+          actions: [],
+          searching: false,
+        },
+      ];
+    }
+    if (unreadState) {
+      const rows = unread.map(({ bot, task, name, title, homeId }): Row => {
+        const when = task.routine ? stampTime(task.routine.at) : rowTime(task.updatedAt);
+        return {
+          key: unreadKey(task, homeId ?? unreadState.botHomeId),
+          kind: "task",
+          name: taskRowName(title, name, when),
+          lead: <Avatar bot={bot} />,
+          first: title,
+          second: (
+            <>
+              <span className="s-title">{name}</span>
+              {when && <span className="s-meta"> · {when}</span>}
+            </>
+          ),
+          open: () => {
+            if (bridge.getState() !== unreadState) return;
+            if (homeId) onOpen({ kind: "away", homeId, botId: bot.id, key: task.key });
+            else onOpen({ kind: "task", botId: bot.id, key: task.key });
+          },
+        };
+      });
+      return [
+        {
+          id: "tasks",
+          name: "Unread",
           count: rows.length,
           lines: [],
           sections: [{ line: null, rows }],
@@ -1380,6 +1514,21 @@ export function SearchPalette({
         ...nameRank(bot.name, query),
         open: () => onOpen({ kind: "bot", botId: bot.id }),
       }));
+    for (const { id: homeId, on, bots } of elsewhere)
+      for (const bot of bots)
+        if (findIn(bot.name, query))
+          botRows.push({
+            key: `bot:${homeId}:${bot.id}`,
+            remote: true,
+            kind: "bot",
+            name: `${botRowName(bot)}, on ${on}`,
+            lead: <Avatar bot={bot} />,
+            first: <Marked text={bot.name} query={query} />,
+            second: bot.theme ? `${bot.theme} · ${on}` : on,
+            hint: "Open",
+            ...nameRank(bot.name, query),
+            open: () => onOpen({ kind: "away", homeId, botId: bot.id }),
+          });
     out.push({
       id: "bots",
       name: "Bots",
@@ -1398,10 +1547,10 @@ export function SearchPalette({
       .map((app) => ({
         key: `app:${app.id}`,
         kind: "app",
-        name: `App ${app.name}, ${botName(app.botId)}`,
+        name: app.botId ? `App ${app.name}, ${botName(app.botId)}` : `App ${app.name}`,
         lead: <AppTile icon={app.icon} tint={app.tint} />,
         first: <Marked text={app.name} query={query} />,
-        second: botName(app.botId),
+        second: app.botId ? botName(app.botId) : undefined,
         hint: "Open",
         ...nameRank(app.name, query),
         open: () => onOpen({ kind: "app", id: app.id }),
@@ -1440,6 +1589,29 @@ export function SearchPalette({
           open: () => onOpen({ kind: "task", botId: task.botId, key: task.key }),
         };
       });
+    for (const { id: homeId, on, bots, names, tasks: theirs } of elsewhere)
+      for (const task of theirs) {
+        const bot = bots.find((each) => each.id === task.botId);
+        if (!bot || !findIn(task.title, query)) continue;
+        const name = names.get(bot.id) ?? bot.name;
+        taskRows.push({
+          key: `task:${homeId}:${task.key}`,
+          remote: true,
+          kind: "task",
+          name: taskRowName(task.title, `${name} on ${on}`, rowTime(task.updatedAt)),
+          lead: <Avatar bot={bot} />,
+          first: <Marked text={task.title} query={query} />,
+          second: (
+            <>
+              {`${name} · ${on}`}
+              <ResultAge at={task.updatedAt} />
+            </>
+          ),
+          hint: "Open",
+          ...nameRank(task.title, query),
+          open: () => onOpen({ kind: "away", homeId, botId: bot.id, key: task.key }),
+        });
+      }
     // The engine answers these after the tasks above are drawn: they stand below, so none moves.
     const waiting = new Set(checks.keys());
     function whileChecking(key: string, row: Row): Row {
@@ -1643,6 +1815,22 @@ export function SearchPalette({
         hint: "Open",
         open: () => onOpen({ kind: "bring-over" }),
       });
+    // A bot's model is in that bot's settings, not a page of these (#6567): of the bot in view.
+    if (engineHere && modelBot && query.length >= 2 && findIn("Models", query)?.[0] === 0)
+      settingRows.unshift({
+        key: "setting:bot-model",
+        kind: "setting",
+        name: `Setting Model, ${modelBot.name}`,
+        lead: (
+          <span className="s-icon">
+            <SettingsIcon />
+          </span>
+        ),
+        first: <Marked text="Model" query={query} />,
+        second: `${modelBot.name}’s settings`,
+        hint: "Open",
+        open: () => onOpen({ kind: "bot-model", botId: modelBot.id }),
+      });
     out.push({
       id: "settings",
       name: "Settings",
@@ -1821,7 +2009,7 @@ export function SearchPalette({
       ];
       const settled = fileBots.every((bot) => bot.state !== "pending");
       const rows: Row[] = [];
-      // Only a failure, with its Try again, has a line.
+      // Only a failure, with its Try again, and a search that stopped early have a line.
       const lines: string[] = [];
       const retries: Row[] = [];
       for (const bot of fileBots) {
@@ -1846,6 +2034,7 @@ export function SearchPalette({
         }
         const result = bot.result!;
         if (result.status !== "searched") continue;
+        if (result.truncated) lines.push(SEARCH_WORDS.filesCut(name));
         for (const path of result.paths) {
           const slash = path.lastIndexOf("/");
           const file = path.slice(slash + 1);
@@ -1980,12 +2169,16 @@ export function SearchPalette({
     }
   }, [
     query,
+    unreadState,
+    unread,
+    bridge,
     themeFilter,
     appearance.saved,
     current,
     side,
     shortcut,
     listedBotsNow,
+    elsewhere,
     state.apps,
     state.discovery,
     state.connection.engine,
@@ -2003,8 +2196,6 @@ export function SearchPalette({
     accessNotYet,
     phones,
     aboutYou,
-    bridge.notifications,
-    bridge.speech?.choice,
     replies,
     languages,
     dictationOff,
@@ -2067,6 +2258,7 @@ export function SearchPalette({
         notSearched: "Messages, files and routines",
         gatewayName,
         where,
+        others,
       });
 
   /** The rows and actions shown, in order, with the opening line and its action under its row. */
@@ -2177,19 +2369,19 @@ export function SearchPalette({
   const options = view.options;
   const preferred = choosing ? `theme:${current}` : null;
   const held = options.find((row) => row.key === (activeKey ?? preferred));
-  // The active row went because its chat was settled or deleted elsewhere: no other row takes its
-  // place, or Enter would act on one nobody chose. It is active again if it comes back.
+  // If a chat or computer goes away, Enter waits for the same row or a new choice.
+  // Another computer can have the same chat key as this one.
   const away =
     !held &&
     activeKey !== null &&
-    activeChat.current !== undefined &&
-    !taskByKey.has(activeChat.current);
-  const active = held ?? (away ? null : (options[0] ?? null));
+    (selected.current.remote ||
+      (selected.current.chat !== undefined && !taskByKey.has(selected.current.chat)));
+  const active = held ?? (away || showUnread ? null : (options[0] ?? null));
   // The active row is held by identity, so a group filling in above it does not move it; only an
   // exact match arriving first takes its place, until the person moves it themselves.
   const first = options[0];
   const select = useCallback((row: Row) => {
-    activeChat.current = row.chat;
+    selected.current = row.remote ? { remote: true } : { chat: row.chat };
     setActiveKey(row.key);
   }, []);
   useEffect(() => {
@@ -2263,7 +2455,8 @@ export function SearchPalette({
         event.altKey ||
         !event.shiftKey ||
         !(mac ? event.metaKey : event.ctrlKey) ||
-        event.key.toLowerCase() !== "y"
+        event.key.toLowerCase() !== "y" ||
+        modalOver() !== dialogRef.current
       )
         return;
       event.preventDefault();
@@ -2274,6 +2467,17 @@ export function SearchPalette({
     host.addEventListener("keydown", changeTheme, true);
     return () => host.removeEventListener("keydown", changeTheme, true);
   }, [mac]);
+
+  // What dragging a chat's row to the message box does, from the keyboard.
+  const linkable = state.connection.engine && !choosing ? active?.drag : undefined;
+  const target = linkable ? linksHere(linkable.key) : null;
+  const linkActive =
+    linkable && target
+      ? () => {
+          onClose();
+          target.link(linkable.link);
+        }
+      : null;
 
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
     // The window's own shortcuts stay behind the palette while it is open.
@@ -2289,7 +2493,8 @@ export function SearchPalette({
     if (event.target !== fieldRef.current) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      move(index + 1);
+      if (unreadButton.current) unreadButton.current.focus();
+      else move(index + 1);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       move(index - 1);
@@ -2303,14 +2508,19 @@ export function SearchPalette({
       if (previous !== undefined) move(previous);
     } else if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      if (!active) return;
+      if (!active || (showUnread && event.repeat)) return;
       pick(active);
-      active.open();
+      if (command && linkActive) linkActive();
+      else active.open();
     } else if (event.key === "Enter") {
       // Shift+Enter hands a link to the browser only once the link confirmation exists (#71).
       event.preventDefault();
-    } else if (event.key === "Tab" && !cancelRef.current?.checkVisibility()) {
-      // The field is the palette's one stop; where Cancel shows (the phone), Tab reaches it.
+    } else if (
+      event.key === "Tab" &&
+      !unreadButton.current &&
+      !cancelRef.current?.checkVisibility()
+    ) {
+      // Keep Tab here only when the field is the only stop.
       event.preventDefault();
     }
   };
@@ -2435,10 +2645,10 @@ export function SearchPalette({
             type="text"
             role="combobox"
             aria-label={choosing ? "Filter themes" : "Search"}
-            aria-expanded={choosing || query !== ""}
+            aria-expanded={expanded}
             aria-controls="s-results"
             aria-autocomplete="list"
-            aria-activedescendant={choosing || query ? activeId : undefined}
+            aria-activedescendant={expanded ? activeId : undefined}
             placeholder={
               choosing
                 ? "Filter themes"
@@ -2459,6 +2669,20 @@ export function SearchPalette({
               } else setText(event.target.value);
             }}
           />
+          {available && !showUnread && (
+            <button
+              ref={unreadButton}
+              type="button"
+              className="button s-unread"
+              onClick={() => {
+                setActiveKey(null);
+                setShowUnread(true);
+                fieldRef.current?.focus();
+              }}
+            >
+              Unread
+            </button>
+          )}
           <button
             ref={cancelRef}
             type="button"
@@ -2466,10 +2690,10 @@ export function SearchPalette({
             data-variant="quiet"
             onClick={back}
           >
-            {choosing && !themesFirst ? "Back" : "Cancel"}
+            {showUnread || (choosing && !themesFirst) ? "Back" : "Cancel"}
           </button>
         </div>
-        {choosing || query !== "" ? (
+        {expanded ? (
           <div
             className="s-body"
             ref={listRef}
@@ -2545,8 +2769,9 @@ export function SearchPalette({
           where !== undefined && <p className="s-status s-idle">Results appear here as you type.</p>
         )}
         <p className="s-foot">
-          ↑↓ Move · ↵ {choosing ? "Choose" : "Open"} · Esc{" "}
-          {choosing && !themesFirst ? "Back" : "Close"}
+          ↑↓ Move · ↵ {choosing ? "Choose" : "Open"}
+          {linkActive && ` · ${mac ? "⌘↵" : "Ctrl+↵"} ${LINK_CHAT_WORDS.here}`} · Esc{" "}
+          {showUnread || (choosing && !themesFirst) ? "Back" : "Close"}
         </p>
         <p
           className="visually-hidden"
@@ -2554,11 +2779,13 @@ export function SearchPalette({
           aria-live="polite"
           data-testid="search-announcer"
         >
-          {choosing
-            ? found
-              ? `${found} ${found === 1 ? "theme" : "themes"}`
-              : "No themes found."
-            : said}
+          {showUnread
+            ? `${found} unread ${found === 1 ? "task" : "tasks"}`
+            : choosing
+              ? found
+                ? `${found} ${found === 1 ? "theme" : "themes"}`
+                : "No themes found."
+              : said}
         </p>
       </div>
     </dialog>

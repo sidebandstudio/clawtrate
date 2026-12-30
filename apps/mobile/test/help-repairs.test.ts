@@ -38,6 +38,8 @@ import { sleep } from "./fixtures/waits.ts";
 
 const native = vi.hoisted(() => ({
   opened: [] as string[],
+  copy: vi.fn(async (_text: string) => true),
+  share: vi.fn(async (_content: { message: string }) => {}),
   announced: [] as string[],
   sheet:
     vi.fn<
@@ -47,6 +49,8 @@ const native = vi.hoisted(() => ({
 
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  Platform: { OS: "ios", Version: "18.2" },
+  Share: { share: native.share },
   View: "View",
   Text: "Text",
   ScrollView: "ScrollView",
@@ -66,6 +70,8 @@ vi.mock("react-native", async () => ({
   Easing: { linear: (value: number) => value, bezier: () => (value: number) => value },
   useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
 }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: native.copy }));
+vi.mock("../src/host/index.ts", () => ({ APP_VERSION: "0.2.4" }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
   useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }),
@@ -176,6 +182,8 @@ afterEach(async () => {
   onOpenTask.mockReset();
   onModel.mockReset();
   native.opened.length = 0;
+  native.copy.mockReset();
+  native.share.mockReset();
   native.announced.length = 0;
   native.sheet.mockReset();
 });
@@ -872,4 +880,64 @@ describe("#5615: Get help signs in to Kiro on iPhone", () => {
     await press("help-program-fix");
     expect(textOf(view!.root)).toContain(`${W.signInDidnt} ${W.signInDidntLine("Kiro")}`);
   });
+});
+
+it("#5792: on iPhone only a press copies, shares or opens the edited report, even after a new check", async () => {
+  await open(
+    engineHelpChecks(
+      answer({
+        agents: [{ agent: "codex", state: "ready", version: "0.8.1", signInCommand: null }],
+        turn: { id: "run-1", status: "failed", failureKind: "busy", resetsAt: null },
+      }),
+      PHONE,
+    ),
+    { serverVersion: "0.2.8" },
+  );
+  await press("help-report");
+  const field = byId("help-report-text");
+  expect(field.props.text.value).toBe(
+    "What happened\n\n\nRun: The agent was busy.\n\nClawtrate: 0.2.4\nEngine: 0.2.8\nSystem: iOS 18.2\nAgent: Codex 0.8.1",
+  );
+  expect(textOf(byId("help-report-notice"))).toContain(
+    "GitHub reports are public. You need a GitHub account",
+  );
+  const edit = "My edit & nothing else";
+  await act(async () => field.props.onTextChange(edit));
+  await press("help-report-back");
+  await press("help-report");
+  expect(byId("help-report-text").props.text.value).toBe(edit);
+  await act(async () =>
+    store.update((state) => ({ ...state, help: ready([engineCheck("answered")]) })),
+  );
+  expect(native.copy).not.toHaveBeenCalled();
+  expect(native.share).not.toHaveBeenCalled();
+  expect(native.opened).toEqual([]);
+  await press("help-report-copy");
+  expect(native.copy).toHaveBeenCalledWith(edit);
+  await press("help-report-share");
+  expect(native.share).toHaveBeenCalledWith({ message: edit });
+  await press("help-report-github");
+  expect(native.opened).toEqual([
+    "https://github.com/sidebandstudio/clawtrate/issues/new?template=bug.yml&what=" +
+      encodeURIComponent(edit),
+  ]);
+  await press("help-report-back");
+  expect(all("help-report")).toHaveLength(0);
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it("#5792: on iPhone a long report must copy successfully before the blank form opens", async () => {
+  await open([engineCheck("not-connected")]);
+  await press("help-report");
+  const long = "é".repeat(400);
+  await act(async () => byId("help-report-text").props.onTextChange(long));
+  expect(textOf(byId("help-report-notice"))).toContain("open a blank form");
+  native.copy.mockResolvedValueOnce(false);
+  await press("help-report-github");
+  expect(native.opened).toEqual([]);
+  await press("help-report-github");
+  expect(native.copy).toHaveBeenLastCalledWith(long);
+  expect(native.opened).toEqual([
+    "https://github.com/sidebandstudio/clawtrate/issues/new?template=bug.yml",
+  ]);
 });

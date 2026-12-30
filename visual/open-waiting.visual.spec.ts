@@ -1,7 +1,4 @@
-// "Open Clawtrate" in Slack or Discord (#4187), as the window takes it: the one request that waits
-// opens at its card, of several the sidebar's Needs you shows, and where nothing waits or the person
-// would lose something the app stays as it was. At 1440 and at phone width. The requests are the
-// fixture's (apps/desktop/src/fixture/service-waits.ts), and nothing here is a picture.
+// A bare link shows Needs you, even for a single request. The person chooses the chat.
 import { test, type Locator, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
 import { holdFrames, releaseFrames } from "./bots-helpers.ts";
@@ -117,12 +114,6 @@ async function settingsOpen(page: Page) {
   await expect(settingsPage(page).first()).toBeVisible();
 }
 
-/** The card has the keyboard and is on screen. */
-async function atCard(page: Page) {
-  await expect(card(page)).toBeInViewport();
-  await expect(card(page).locator(":focus")).toHaveCount(1);
-}
-
 /** Nothing covers the card: `control`, in it, is what a click there reaches. */
 async function inSight(control: Locator) {
   expect(
@@ -137,7 +128,6 @@ async function inSight(control: Locator) {
 const DISK = "agent:otto:disk-space";
 const reader = (page: Page) => page.getByTestId("artifact-reader");
 const whole = (page: Page) => page.locator("[data-covers-window]");
-const question = (page: Page) => page.locator("#card-question-question-1");
 
 /**
  * Otto's report in the whole window, and the one request that waits: a question in the chat beside
@@ -216,7 +206,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(chatOf(page)).toHaveText("Pip");
     };
 
-    test("#4187: one request opens in its task at its card, over Settings, and another chat's draft is kept", async ({
+    test("#6432: one request shows the list and keeps the draft in the open chat", async ({
       page,
     }) => {
       await openFixture(page, `${ENGINE}&waits=reply`);
@@ -225,24 +215,26 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await settingsOpen(page);
       await openLink(page);
       await expect(settingsPage(page)).toHaveCount(0);
-      await expect(chatOf(page)).toHaveText("Otto");
-      await atCard(page);
-      await openPip(page);
+      await atList(page, 1);
+      if (size.phone) await page.locator('.bot[data-bot="pip"]').click();
+      await expect(chatOf(page)).toHaveText("Pip");
       await expect(composer(page)).toHaveValue("Water the ferns");
     });
 
-    test("#4187: one request in the chat under Settings closes Settings and is at its card", async ({
+    test("#6432: typing while the computer answers keeps the chat and the keyboard", async ({
       page,
     }) => {
       await openFixture(page, `${ENGINE}&waits=reply`);
-      await settingsOpen(page);
-      await openLink(page);
-      await expect(settingsPage(page)).toHaveCount(0);
-      await atCard(page);
-      // Again from the chat itself, with the keyboard elsewhere in it.
+      await openPip(page);
       await composer(page).focus();
+      await listRead(page, false);
       await openLink(page);
-      await atCard(page);
+      await composer(page).pressSequentially("Later");
+      await listRead(page, true);
+      await settle(page);
+      await expect(chatOf(page)).toHaveText("Pip");
+      await expect(composer(page)).toBeFocused();
+      await expect(composer(page)).toHaveValue("Later");
     });
 
     test("#4187: of several, the whole list shows in place of Settings, with the keyboard on its first row", async ({
@@ -375,8 +367,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await settle(page);
       await expect(chatOf(page)).toHaveText("Pip");
       await listRead(page, true);
-      await expect(chatOf(page)).toHaveText("Otto");
-      await atCard(page);
+      await atList(page, 1);
     });
 
     test("#4187: a chat opened while the list was still being read stays open", async ({
@@ -391,13 +382,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(chatOf(page)).toHaveText("Pip");
       // The next one is taken as ever.
       await openLink(page);
-      await atCard(page);
+      await atList(page, 1);
     });
   });
 }
 
 test.describe("Open Clawtrate with the sidebar out of the way", () => {
   test.use({ ...contextFor(SIZES[0]!), reducedMotion: "reduce" });
+
+  test("#6432: an unsent Other answer stays in its chat when the list opens", async ({ page }) => {
+    await openFixture(page, "scene=question-single&panel=closed");
+    await ask(page, 1);
+    const answer = page.getByPlaceholder("Type your own answer");
+    await answer.fill("Keep three weeks");
+    await openLink(page);
+    await atList(page, 1);
+    await expect(answer).toHaveValue("Keep three weeks");
+  });
 
   test("#4187: of several, a folded sidebar unfolds to show the list, also from under Settings", async ({
     page,
@@ -431,7 +432,7 @@ test.describe("Open Clawtrate with the sidebar out of the way", () => {
     await expect(joinRows(page).first()).toBeInViewport();
   });
 
-  test("#4187: one request under Settings over the Work drawer closes both and is at its card", async ({
+  test("#4187: one request under Settings over the Work drawer closes both and shows the list", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 800, height: 700 });
@@ -440,15 +441,15 @@ test.describe("Open Clawtrate with the sidebar out of the way", () => {
     await openLink(page);
     await expect(settingsPage(page)).toHaveCount(0);
     await expect(page.locator("#bots-rail")).not.toHaveAttribute("inert", "");
-    await atCard(page);
-    await inSight(card(page).locator(":focus"));
+    await atList(page, 1);
+    await inSight(needs(page).first());
   });
 
   for (const [width, fold, over] of [
     [1100, true, false],
     [1440, false, true],
   ] as const)
-    test(`#4187: one request at ${width} with a file in the whole window${fold ? ", and the sidebar unfolded since," : " under Settings"} is at its card, the file ${fold ? "closed" : "beside it"}`, async ({
+    test(`#4187: one request at ${width} with a file in the whole window${fold ? ", and the sidebar unfolded since," : " under Settings"} shows the list, the file ${fold ? "closed" : "beside it"}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 800 });
@@ -460,10 +461,8 @@ test.describe("Open Clawtrate with the sidebar out of the way", () => {
       await expect(settingsPage(page)).toHaveCount(0);
       await expect(whole(page)).toHaveCount(0);
       await expect(reader(page)).toBeVisible({ visible: !fold });
-      const first = question(page).locator(".option").first();
-      await expect(first).toBeFocused();
-      await expect(first).toBeInViewport({ ratio: 1 });
-      await inSight(first);
+      await atList(page, 1);
+      await inSight(needs(page).first());
     });
 
   test("#4187: of several at 1100, a folded sidebar beside Work unfolds to the list, Work out of its way", async ({

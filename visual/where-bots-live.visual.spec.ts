@@ -1002,7 +1002,7 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
           shown.getByText("Bring your bots over with their chats. Your OpenClaw stays as it is."),
         ).toBeVisible();
         await expect(firstRow(page)).toHaveAttribute("data-machine", "here");
-        await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here. Ready now.");
+        await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here.");
         await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
         await picture(page, `where-bots-live-gateway-here-dark-${size.name}.png`);
       });

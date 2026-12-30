@@ -9,6 +9,7 @@ import {
   type GoogleActivity,
   type GoogleSendActivity,
 } from "@clawtrate/core";
+import { FAULT_UNKNOWN } from "@clawtrate/engine/wire";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -229,7 +230,13 @@ describe("Connections words", () => {
     expect(changeFailed(lost)).toBe(line);
     // The browser's host passes only the words, and the desktop app puts Electron's before them.
     for (const before of ["", "Error invoking remote method 'x': OutcomeUnknownError: "])
-      expect(changeFailed(new Error(`${before}The engine didn't confirm it.`))).toBe(line);
+      expect(
+        changeFailed(
+          new Error(
+            `${before}Your bots' computer didn't confirm this. Check whether it changed before you try again.`,
+          ),
+        ),
+      ).toBe(line);
     // The browser lost its own host first: the change may still have gone.
     expect(changeFailed(new HostReplyLost())).toBe(line);
     const refused = "The bot or account has changed.";
@@ -248,7 +255,10 @@ describe("Connections words", () => {
     expect(over("TypeError", fault)).toBe(ACCESS_WORDS.unknown);
     expect(over("TypeError [ERR_INVALID_ARG_TYPE]", fault)).toBe(ACCESS_WORDS.unknown);
     expect(changeFailed(new TypeError(fault))).toBe(ACCESS_WORDS.unknown);
-    // All the engine says of a fault of its own.
+    // What the engine says of a fault of its own, where it can't tell whether the change was made.
+    expect(over("EngineRefusal", FAULT_UNKNOWN)).toBe(ACCESS_WORDS.unknown);
+    expect(changeFailed(new Error(FAULT_UNKNOWN))).toBe(ACCESS_WORDS.unknown);
+    // The same from an engine before it had words for that.
     expect(over("EngineRefusal", "failed")).toBe(ACCESS_WORDS.unknown);
     expect(changeFailed(new Error("failed"))).toBe(ACCESS_WORDS.unknown);
   });

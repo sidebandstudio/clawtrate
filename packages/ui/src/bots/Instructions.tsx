@@ -11,13 +11,14 @@ import {
   instructionsTooLong,
   MAX_INSTRUCTION_EDIT_BYTES,
   utf8Bytes,
+  type Bot,
   type ConnectionState,
   type GatewayStamp,
   type InstructionFile,
   type InstructionRead,
   type InstructionWrite,
 } from "@clawtrate/core";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts";
 import { atStart, engineMachine } from "../format.ts";
@@ -44,15 +45,19 @@ export function placeOf(engine: boolean, on: string | undefined) {
 }
 
 /** A file's draft: the text typed, and the read it was typed over. */
-type Draft = { text: string; base: InstructionRead };
+type Draft = { text: string; base: InstructionRead; createdAt?: number; keptAt?: number };
 type Drafts = Partial<Record<InstructionFile, Draft>>;
 /**
  * What the person typed, by gateway and bot, in memory and, where the browser allows it, in its
  * storage beside the message drafts: two files a bot at most, until each is saved or dropped or its
  * bot or computer goes. Nothing writes it to the gateway but Save.
  */
-const kept = new Map<string, Drafts>();
+// A failed edit is ours until saved. A failed adoption belongs only to the draft we found.
+type Pending = { draft: Draft | null; adoptedFrom?: string };
+const kept = new Map<string, Partial<Record<InstructionFile, Pending>>>();
 const STORED = "clawtrate.instructions-draft.";
+// Older apps treat everything after the newline as the id and delete drafts for unlisted ids.
+// Keep the creation time in each file's draft so those apps still find the same two files.
 const draftKey = (gatewayId: string | null, botId: string) => `${gatewayId ?? ""}\n${botId}`;
 /** A file's stored draft, only in the shape this page wrote it. */
 const storedDraft = (name: InstructionFile, value: unknown): value is Draft => {
@@ -64,50 +69,112 @@ const storedDraft = (name: InstructionFile, value: unknown): value is Draft => {
   );
 };
 function keptOf(key: string): Drafts | undefined {
-  if (kept.has(key)) return kept.get(key);
+  const drafts: Drafts = {};
+  const pending = kept.get(key);
+  let stored: Record<string, unknown> | undefined;
   try {
-    const raw = localStorage.getItem(STORED + key);
-    if (raw === null) return undefined;
-    const stored = JSON.parse(raw) as Record<string, unknown>;
-    const drafts: Drafts = {};
-    for (const name of ["AGENTS.md", "SOUL.md"] as const)
-      if (storedDraft(name, stored[name])) drafts[name] = stored[name];
-    if (Object.keys(drafts).length === 0) return undefined;
-    kept.set(key, drafts);
-    return drafts;
+    stored = JSON.parse(localStorage.getItem(STORED + key) ?? "{}") ?? {};
   } catch {
-    return undefined;
+    // Storage may be unavailable. This page still has its own changes.
   }
+  for (const name of ["AGENTS.md", "SOUL.md"] as const) {
+    const from = pending?.[name]?.adoptedFrom;
+    if (stored && pending && from !== undefined && from !== JSON.stringify(stored[name]))
+      delete pending[name];
+    const local = pending?.[name];
+    const value = local ? local.draft : stored?.[name];
+    if (storedDraft(name, value)) drafts[name] = value;
+  }
+  return Object.keys(drafts).length ? drafts : undefined;
 }
-function store(key: string, drafts: Drafts | null): void {
+function store(key: string, drafts: Drafts | null): boolean {
   /** A quit would lose it, and asks (#6988). */
-  let isLost = false;
+  let stored = true;
   try {
     if (drafts) localStorage.setItem(STORED + key, JSON.stringify(drafts));
     else localStorage.removeItem(STORED + key);
   } catch {
-    // Storage may be unavailable; the draft still lives for this page.
-    isLost = drafts !== null;
+    // Storage may be unavailable. The draft still lives for this page.
+    stored = false;
   }
   const [engineId, botId] = key.split("\n");
-  holdWords(`engine:${engineId}|instructions:${botId}`, isLost);
+  holdWords(`engine:${engineId}|instructions:${botId}`, !stored && drafts !== null);
+  return stored;
 }
 /** Who is told when a bot's kept drafts change (the "Draft" on its Settings rows). */
 const watchers = new Set<() => void>();
 const told = () => {
   for (const watcher of watchers) watcher();
 };
-function keep(key: string, name: InstructionFile, draft: Draft | null): void {
-  const had = keptOf(key)?.[name] !== undefined;
-  const drafts = { ...keptOf(key) };
-  if (draft && draft.text !== draft.base.text) drafts[name] = draft;
+// Only an unbound draft compares this device's clock with the bot's computer.
+const CLOCK_ALLOWANCE = 24 * 60 * 60_000;
+
+/** Keep a draft with the bot that was there when it was typed. Older versions kept no
+ * time of their own. The file's modification time says nothing about when we typed. */
+function draftsFor(key: string, createdAt?: number, saved = keptOf(key)): Drafts | undefined {
+  if (!saved) return undefined;
+  const drafts: Drafts = {};
+  for (const name of ["AGENTS.md", "SOUL.md"] as const) {
+    const draft = saved[name];
+    if (!draft) continue;
+    if (draft.createdAt === createdAt) drafts[name] = draft;
+    else if (
+      draft.createdAt === undefined &&
+      createdAt !== undefined &&
+      (typeof draft.keptAt !== "number" || draft.keptAt + CLOCK_ALLOWANCE >= createdAt)
+    )
+      drafts[name] = { ...draft, createdAt };
+  }
+  return Object.keys(drafts).length ? drafts : undefined;
+}
+
+function replaceDrafts(key: string, drafts: Drafts | undefined, changed: InstructionFile | Drafts) {
+  if (store(key, drafts ?? null)) kept.delete(key);
+  else {
+    const pending = kept.get(key) ?? {};
+    if (typeof changed === "string") pending[changed] = { draft: drafts?.[changed] ?? null };
+    else {
+      for (const name of ["AGENTS.md", "SOUL.md"] as const) {
+        const before = changed[name];
+        if (!before || before === drafts?.[name]) continue;
+        pending[name] = {
+          ...(pending[name] ?? { adoptedFrom: JSON.stringify(before) }),
+          draft: drafts?.[name] ?? null,
+        };
+      }
+    }
+    kept.set(key, pending);
+  }
+}
+
+function keep(key: string, name: InstructionFile, draft: Draft, createdAt?: number): void {
+  const drafts = draftsFor(key, createdAt) ?? {};
+  const had = drafts[name] !== undefined;
+  if (draft.text !== draft.base.text)
+    drafts[name] =
+      createdAt === undefined ? { ...draft, keptAt: Date.now() } : { ...draft, createdAt };
   else delete drafts[name];
-  kept.delete(key);
-  const any = Object.keys(drafts).length > 0;
-  if (any) kept.set(key, drafts);
-  store(key, any ? drafts : null);
+  replaceDrafts(key, Object.keys(drafts).length ? drafts : undefined, name);
   if (had !== (drafts[name] !== undefined)) told();
 }
+
+/** Bind older drafts on the first list, even for bots whose Settings are never opened. */
+export function adoptInstructions(
+  engineId: string,
+  bots: readonly Pick<Bot, "id" | "createdAt">[],
+): void {
+  let changed = false;
+  for (const { id, createdAt } of bots) {
+    if (createdAt === undefined) continue;
+    const key = draftKey(engineId, id);
+    const saved = keptOf(key);
+    if (!saved || Object.values(saved).every((draft) => draft.createdAt === createdAt)) continue;
+    replaceDrafts(key, draftsFor(key, createdAt, saved), saved);
+    changed = true;
+  }
+  if (changed) told();
+}
+
 /** Drops what was typed for a deleted bot, so no later bot of its id opens on it. */
 export function forgetInstructions(gatewayId: string | null, botId: string): void {
   const key = draftKey(gatewayId, botId);
@@ -117,12 +184,16 @@ export function forgetInstructions(gatewayId: string | null, botId: string): voi
 }
 /** Drops what was typed for every bot of an engine, as its computer is removed, but those `there`. */
 export function forgetInstructionsOf(
-  gatewayId: string,
+  gatewayId: string | null,
   there: (botId: string) => boolean = () => false,
 ): void {
   const start = draftKey(gatewayId, "");
   const goes = (key: string) => key.startsWith(start) && !there(key.slice(start.length));
-  for (const key of [...kept.keys()]) if (goes(key)) kept.delete(key);
+  for (const key of [...kept.keys()])
+    if (goes(key)) {
+      kept.delete(key);
+      store(key, null);
+    }
   try {
     const names = Array.from(
       { length: localStorage.length },
@@ -136,8 +207,13 @@ export function forgetInstructionsOf(
   told();
 }
 /** Whether this bot has text typed and not saved: in `file`, or in either file. */
-export const hasUnsaved = (gatewayId: string | null, botId: string, file?: InstructionFile) => {
-  const drafts = keptOf(draftKey(gatewayId, botId));
+export const hasUnsaved = (
+  gatewayId: string | null,
+  botId: string,
+  file?: InstructionFile,
+  createdAt?: number,
+) => {
+  const drafts = draftsFor(draftKey(gatewayId, botId), createdAt);
   return file ? drafts?.[file] !== undefined : drafts !== undefined;
 };
 const watch = (change: () => void) => {
@@ -147,12 +223,12 @@ const watch = (change: () => void) => {
 /** `hasUnsaved`, drawn again as soon as a draft starts or ends. */
 export function useHasUnsaved(
   gatewayId: string | null,
-  botId: string | undefined,
+  bot: Pick<Bot, "id" | "createdAt"> | undefined,
   file?: InstructionFile,
 ): boolean {
   return useSyncExternalStore(
     watch,
-    () => botId !== undefined && hasUnsaved(gatewayId, botId, file),
+    () => bot !== undefined && hasUnsaved(gatewayId, bot.id, file, bot.createdAt),
   );
 }
 
@@ -162,6 +238,13 @@ type Outcome =
   | { kind: "changed"; now: InstructionRead; again: boolean }
   | { kind: "unknown"; error: string }
   | { kind: "failed"; error: string };
+
+/** Only a complete file, including Clawtrate's section, can confirm a save. */
+const matchesDraft = (now: InstructionRead, { base, text }: Draft) =>
+  now.name === base.name &&
+  !now.missing &&
+  !now.tooLong &&
+  instructionContent(now, now.text) === instructionContent(base, text);
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -184,7 +267,9 @@ export function useInstructionsEditor({
   const bridge = useBridge();
   const state = useClawtrateState();
   const online = connection.status === "connected";
-  const missing = folderWords(state.bots.find((bot) => bot.id === botId));
+  const bot = state.bots.find((each) => each.id === botId);
+  const createdAt = bot?.createdAt;
+  const missing = folderWords(bot);
   // On the engine, the machine the bot lives on, named where the gateway was.
   const on = engineMachine(connection);
   const place = placeOf(connection.engine === true, on);
@@ -208,11 +293,11 @@ export function useInstructionsEditor({
   const [reads, setReads] = useState<InstructionRead[] | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
-  const [drafts, setDrafts] = useState<Drafts>(() => keptOf(key) ?? {});
+  const [drafts, setDrafts] = useState<Drafts>(() => draftsFor(key, createdAt) ?? {});
   const [outcomes, setOutcomes] = useState<Partial<Record<InstructionFile, Outcome>>>({});
   const [saving, setSaving] = useState(false);
   // Read again when the bot changes its job or instructions from a chat, or that is undone.
-  const instructionsRev = state.bots.find((bot) => bot.id === botId)?.instructionsRev ?? 0;
+  const instructionsRev = bot?.instructionsRev ?? 0;
   // An answer counts only while this page stands.
   const live = useRef(true);
   useEffect(() => {
@@ -224,10 +309,64 @@ export function useInstructionsEditor({
   // Saves written so far: a read that began before the last one may hold the text it replaced, so
   // the files are read again.
   const saves = useRef(0);
+  // Reads and saves settle only the draft they started with.
+  const revisions = useRef<Partial<Record<InstructionFile, number>>>({});
+  // Keep the exact copy written for this edit, including any storage timestamps.
+  const copies = useRef(new WeakMap<Draft, string>());
+  const settleSaved = (now: InstructionRead) => {
+    const file = now.name;
+    const clean = { text: now.text, base: now };
+    const draft = drafts[file];
+    let expected = draft && (copies.current.get(draft) ?? JSON.stringify(draft));
+    // Retire our cached edit independently. A failed local write can hide a newer stored one.
+    const local = kept.get(key);
+    if (local && expected && JSON.stringify(keptOf(key)?.[file]) === expected) {
+      // When only memory had room for the bot's creation time, the disk still has the old copy.
+      expected = local[file]?.adoptedFrom ?? expected;
+      const rest = { ...local };
+      delete rest[file];
+      if (Object.keys(rest).length) kept.set(key, rest);
+      else {
+        kept.delete(key);
+        holdWords(`engine:${opened?.gatewayId ?? ""}|instructions:${botId}`, false);
+      }
+    }
+    try {
+      const stored = JSON.parse(localStorage.getItem(STORED + key) ?? "{}") as Drafts;
+      if (expected && JSON.stringify(stored[file]) === expected) {
+        delete stored[file];
+        if (Object.keys(stored).length) localStorage.setItem(STORED + key, JSON.stringify(stored));
+        else localStorage.removeItem(STORED + key);
+      }
+    } catch {
+      // Never replace a copy we couldn't read.
+    }
+    told();
+    revisions.current[file] = (revisions.current[file] ?? 0) + 1;
+    setDrafts((current) => ({ ...current, [file]: clean }));
+    setOutcomes((current) => ({ ...current, [file]: { kind: "written" } }));
+  };
+  // A lost reply may leave a draft whose whole text is already on the computer.
+  const settleRead = useEffectEvent(
+    (files: InstructionRead[], started: typeof revisions.current) => {
+      if (saving) return;
+      for (const now of files) {
+        const draft = drafts[now.name];
+        if (
+          !draft ||
+          draft.text === draft.base.text ||
+          started[now.name] !== revisions.current[now.name]
+        )
+          continue;
+        if (matchesDraft(now, draft)) settleSaved(now);
+      }
+    },
+  );
   useEffect(() => {
     if (!online || !visible || !stamp || missing) return;
     let active = true;
     const began = saves.current;
+    const started = { ...revisions.current };
     bridge
       .invoke({ type: "readBotInstructions", botId, stamp })
       .then((files) => {
@@ -235,6 +374,7 @@ export function useInstructionsEditor({
         if (saves.current !== began) return setRevision((n) => n + 1);
         setReads(files);
         setReadError(null);
+        settleRead(files, started);
         // A file shows what was read now, unless text typed in it waits to be saved: that stays,
         // held to the read it was typed on.
         setDrafts((current) => {
@@ -256,12 +396,17 @@ export function useInstructionsEditor({
 
   const draftOf = (read: InstructionRead): Draft =>
     drafts[read.name] ?? { text: read.text, base: read };
-  // Each file's draft revision: Check again settles only the draft it started with.
-  const revisions = useRef<Partial<Record<InstructionFile, number>>>({});
   const setDraft = (name: InstructionFile, draft: Draft) => {
     revisions.current[name] = (revisions.current[name] ?? 0) + 1;
-    keep(key, name, draft);
+    keep(key, name, draft, createdAt);
     setDrafts((current) => ({ ...current, [name]: draft }));
+    const copy = keptOf(key)?.[name];
+    if (
+      copy &&
+      copy.text === draft.text &&
+      JSON.stringify(copy.base) === JSON.stringify(draft.base)
+    )
+      copies.current.set(draft, JSON.stringify(copy));
   };
   const tooLongErrorOf = (base: InstructionRead, text: string): string | null => {
     if (base.tooLong) return null;
@@ -283,8 +428,8 @@ export function useInstructionsEditor({
     if (opened !== null && (sameShown(opened, listed) || unsaved)) return;
     setOpened(listed);
     if (opened?.gatewayId !== listed.gatewayId)
-      setDrafts(keptOf(draftKey(listed.gatewayId, botId)) ?? {});
-  }, [opened, listed, botId, saving, unsaved]);
+      setDrafts(draftsFor(draftKey(listed.gatewayId, botId), createdAt) ?? {});
+  }, [opened, listed, botId, createdAt, saving, unsaved]);
 
   /** Save one file over `base`, and say what its read-back showed. */
   const saveFile = async (
@@ -298,6 +443,7 @@ export function useInstructionsEditor({
       setOutcomes((current) => ({ ...current, [file]: { kind: "failed", error: tooLong } }));
       return false;
     }
+    const started = revisions.current[file];
     let result: InstructionWrite;
     try {
       // Sent nothing unless the bot list shown is still the read the page opened on.
@@ -311,24 +457,28 @@ export function useInstructionsEditor({
         stamp: at,
       });
     } catch (error) {
-      if (!live.current) return false;
+      if (!live.current || started !== revisions.current[file]) return false;
       setOutcomes((current) => ({
         ...current,
         [file]: { kind: "failed", error: errorText(error) },
       }));
       return false;
     }
-    if (!live.current) return false;
-    if (result.outcome === "written") {
+    if (!live.current || started !== revisions.current[file]) return false;
+    if (
+      result.outcome === "written" ||
+      (result.outcome === "changed" && matchesDraft(result.file, { base, text }))
+    ) {
       saves.current += 1;
       const saved = result.file;
       // The file as it is now, which Cancel puts back.
       setReads((current) => current && current.map((each) => (each.name === file ? saved : each)));
-      setDraft(file, { text: saved.text, base: saved });
-      setOutcomes((current) => ({ ...current, [file]: { kind: "written" } }));
+      settleSaved(saved);
       return true;
     }
     if (result.outcome === "changed") {
+      // A read already on its way cannot dismiss this newer warning.
+      revisions.current[file] = (started ?? 0) + 1;
       setOutcomes((current) => ({
         ...current,
         [file]: { kind: "changed", now: result.file, again },
@@ -352,15 +502,8 @@ export function useInstructionsEditor({
       const now = files.find((each) => each.name === file)!;
       const draft = drafts[file];
       setReads(files);
-      // The file holds what Save sent: Clawtrate's section as read, then the person's text. A file
-      // too long to edit is read only in part, so it never confirms a save.
-      if (
-        draft &&
-        !now.tooLong &&
-        instructionContent(now, now.text) === instructionContent(draft.base, draft.text)
-      ) {
-        setDraft(file, { text: now.text, base: now });
-        setOutcomes((current) => ({ ...current, [file]: { kind: "written" } }));
+      if (draft && matchesDraft(now, draft)) {
+        settleSaved(now);
       } else if (draft && now.hash !== draft.base.hash) {
         setOutcomes((current) => ({ ...current, [file]: { kind: "changed", now, again: false } }));
       } else setOutcomes((current) => ({ ...current, [file]: undefined }));
@@ -386,8 +529,15 @@ export function useInstructionsEditor({
   };
   /** Drop what was typed in one file: it shows the file as last read. */
   const discard = (file: InstructionFile) => {
-    const read = reads?.find((each) => each.name === file);
+    const outcome = outcomes[file];
+    const read =
+      outcome?.kind === "changed" ? outcome.now : reads?.find((each) => each.name === file);
     if (!read) return;
+    if (outcome?.kind === "changed") {
+      // A later Cancel must also return to the file the person chose.
+      saves.current += 1;
+      setReads((current) => current && current.map((each) => (each.name === file ? read : each)));
+    }
     setDraft(file, { text: read.text, base: read });
     setOutcomes((current) => ({ ...current, [file]: undefined }));
   };

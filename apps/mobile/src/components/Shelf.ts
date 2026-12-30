@@ -11,13 +11,12 @@
 // message stays, and its row says so. Its files are copied before it is taken back, so a failed
 // copy leaves it as it was, and all of it comes back at once, so Send never goes with part of it.
 // On the engine it comes back by the engine client's take back, with the tasks it links, from a
-// copy kept first (`Drafts.keepEdit`), which a lost answer leaves for the composer to ask for.
+// copy kept first (`takeOut`), which a lost answer leaves for the composer to ask for.
 // A reply named from history is scrubbed, as shown and as VoiceOver reads it. A refusal is said
 // under its message and by VoiceOver, scrubbed.
 
 import {
   gatewayStamp,
-  randomId,
   unsureSend,
   type ConnectionState,
   type GatewayStamp,
@@ -36,14 +35,13 @@ import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { returnedDraft } from "../drafts.ts";
 import { SECRET_IN_BOX } from "../question-drafts.ts";
 import { useRuntime } from "../runtime.ts";
+import { takeOut } from "../take-out.ts";
 
 export const SHELF_WORDS = {
   /** Edit with something in the field: nothing moves. */
   notEmpty: "The field already has something in it. Send or clear it, then Edit.",
   /** Edit couldn't copy the message's files to the app's own: it stays as it was. */
   notCopied: "Its files couldn't be copied here to edit, so the message stays as it was.",
-  /** Edit couldn't keep a copy of the message first: it stays as it was. */
-  notKept: "It couldn't be saved here to edit, so the message stays as it was.",
   /** Edit of a reply while a question holds the field, which would hide what it answers. */
   questionOpen: "A question is open. Answer it, then Edit this reply.",
 } as const;
@@ -115,7 +113,8 @@ export function useShelf(chat: {
       attached.get(key).length === 0 &&
       now.replying === null;
     if (!empty) return note(messageId, SHELF_WORDS.notEmpty);
-    const replyToId = now.transcript?.outbox.find((each) => each.id === messageId)?.replyToId;
+    const waiting = now.transcript?.outbox.find((each) => each.id === messageId);
+    const replyToId = waiting?.replyToId;
     const pressed = drafts.pressed(messageId);
     if ((replyToId || pressed?.quote) && !now.replies)
       return note(messageId, SHELF_WORDS.questionOpen);
@@ -141,28 +140,18 @@ export function useShelf(chat: {
       return;
     }
     const taking = { type: "takeBackMessage", key: now.taskKey, messageId } as const;
-    // On the engine its copy is kept first, and it is taken out under an id of its own (#5884):
-    // with the answer lost, the composer asks for it under that id once the chat is back.
-    const editId = engine ? randomId() : undefined;
-    if (editId) {
-      const look = await send({ ...taking, look: true });
-      const kept = await drafts.keepEdit(key, {
-        id: editId,
-        message: messageId,
-        text: pressed?.words ?? look.text,
-        chip: pressed?.chip ?? null,
-        taskKeys: pressed?.taskKeys ?? look.links ?? [],
-        ...(look.app && { app: look.app }),
-      });
-      if (!kept) throw new Error(SHELF_WORDS.notKept);
-    }
-    const back = await send({ ...taking, ...(editId && { editId }) }).catch((error: unknown) => {
+    const out = await (
+      engine
+        ? takeOut({ send, drafts }, key, taking, pressed, waiting?.createdAt)
+        : send(taking).then((back) => ({ back, editId: undefined }))
+    ).catch((error: unknown) => {
       copies.discard();
-      if (editId && unsureSend(error)) return drafts.editLost(editId);
-      if (editId) drafts.editEnded(editId);
+      // Its copy is kept, and the composer asks for it once the chat is back.
+      if (engine && unsureSend(error)) return null;
       throw error;
     });
-    if (!back) return;
+    if (!out) return;
+    const { back, editId } = out;
     // A message this composer didn't send comes back as its words, with the reply history shows,
     // scrubbed as it is shown and read, its id kept.
     const words = pressed?.words ?? back.text;

@@ -138,6 +138,7 @@ vi.mock("@legendapp/list/keyboard", async () =>
 vi.mock("react-native-keyboard-controller", async () =>
   (await import("./legend-list-native.ts")).keyboardController(),
 );
+vi.mock("../src/host/index.ts", () => ({ APP_VERSION: "0.2.4" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("../src/system-sheet.ts", () => ({
   dismissSheet: () => {},
