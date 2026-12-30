@@ -17,7 +17,7 @@ import {
   type ReactNode,
 } from "react";
 import { selectionAsync } from "expo-haptics";
-import { Alert } from "react-native";
+import { AccessibilityInfo, Alert } from "react-native";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEVICE_SESSION_ENDED, type EngineSocket } from "@clawtrate/engine-client";
@@ -63,7 +63,13 @@ import type { ConversationList } from "../src/screens/ConversationList.tsx";
 import { front } from "./navigation-native.ts";
 
 const drafts = createDrafts(memoryStorage());
-const work = { follow: vi.fn(), unfollow: vi.fn() };
+const botStatus = createStore<"ready" | "removed" | undefined>(undefined);
+const work = {
+  follow: vi.fn(),
+  unfollow: vi.fn(),
+  bot: () => botStatus.get() && { status: botStatus.get() },
+  onShell: botStatus.subscribe,
+};
 const client = {
   store: createStore(initialState),
   get state() {
@@ -80,7 +86,7 @@ const native = vi.hoisted(() => ({
   appChanged: null as ((status: string) => void) | null,
   /** The runtime's cancel: true when the code page stays to say the code went. */
   cancelSetup: vi.fn(async (): Promise<boolean | void> => {}),
-  send: vi.fn(async (_command: object) => {}),
+  send: vi.fn(async (_command: object): Promise<unknown> => undefined),
   /** The notification tap that launched the app, and the one listening for taps since. */
   launchTap: null as Tap | null,
   tapped: null as ((tap: Tap) => void) | null,
@@ -127,6 +133,7 @@ vi.mock("react-native", async () => ({
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
     announceForAccessibility: () => {},
+    announceForAccessibilityWithOptions: vi.fn(),
   },
   Alert: { alert: vi.fn(), prompt: vi.fn() },
 }));
@@ -336,6 +343,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     onBack,
     backLabel,
     onOpenTask,
+    onProfile,
     setupAsk,
     onTasks,
     onInfo,
@@ -365,6 +373,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
         backLabel,
         onBack,
         onTasks,
+        onProfile,
         onInfo: () => onInfo?.(gatewayStamp(client.store.get().connection)),
         onFile: () =>
           onInfo?.(gatewayStamp(client.store.get().connection), {
@@ -668,6 +677,7 @@ afterEach(async () => {
   native.picker.mockClear();
   native.scheme = "light";
   client.store.set(initialState);
+  botStatus.set(undefined);
   native.cancelSetup.mockClear();
   native.send.mockClear();
   native.launchTap = null;
@@ -1172,6 +1182,118 @@ it("F-050: Delete bot…'s sheet outlives the profile when the engine drops the 
   await act(async () => shown(root, "DeleteBotSheet").props.onClose());
   expect(host(root, "DeleteBotSheet")).toHaveLength(0);
   expect(shown(root, "Home")).toBeDefined();
+});
+
+describe("Undo after deleting a bot", () => {
+  async function deleted(chat = false) {
+    botStatus.set("removed");
+    const renderer = await engineHome();
+    const { root } = renderer;
+    const before = client.state;
+    const stamp = gatewayStamp(before.connection);
+    if (chat) await act(async () => shown(root, "Home").props.onOpenChat(second));
+    await press(shown(root, chat ? "Chat" : "Home"), "onProfile");
+    await act(async () => shown(root, "BotProfile").props.onDelete("Spruce"));
+    const update = async (state: ClawtrateState) => {
+      client.store.set(state);
+      await act(async () => renderer.update(createElement(App, {})));
+    };
+    await update({ ...before, bots: [], tasksByBot: {} });
+    const undo = () => host(root, "Button").find((each) => each.props.label === "Undo");
+    const words = () =>
+      host(root, "Txt").find((each) => each.props.testID === "task-notice-text")?.props.children;
+    expect(undo()).toBeUndefined();
+    await act(async () => shown(root, "DeleteBotSheet").props.onStack.deleted(stamp));
+    expect(front(root).props.name).toBe("home");
+    expect(words()).toBe("Spruce was deleted");
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith(
+      "Spruce was deleted",
+      { queue: true },
+    );
+    return { root, before, stamp, update, undo, words };
+  }
+
+  it("#8229: two Undo presses restore once, reopen the same chat and announce the newly scheduled routine", async () => {
+    const { root, before, stamp, undo, words, update } = await deleted(true);
+    const answer = Promise.withResolvers<unknown>();
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setHours(8, 15, 0, 0);
+    const routine = { name: "Report", nextRunAt: tomorrow.getTime(), schedule: { kind: "at" } };
+    native.send
+      .mockReturnValueOnce(answer.promise)
+      .mockResolvedValueOnce({ routines: { on: [routine], paused: 0 } });
+    const button = undo()!;
+    expect(button.props.spoken).toContain("Spruce");
+    await act(async () => {
+      button.props.onPress({ nativeEvent: {} });
+      button.props.onPress({ nativeEvent: {} });
+    });
+    expect(native.send.mock.calls).toEqual([[{ type: "restoreBot", botId: bot.id, stamp }]]);
+    await update(before);
+    await act(async () => {
+      botStatus.set("ready");
+      answer.resolve({ kind: "restored" });
+    });
+    expect(shown(root, "Chat").props.name).toBe(second.key);
+    expect(native.send.mock.calls.at(-1)).toEqual([{ type: "readBotDelete", botId: bot.id }]);
+    expect(words()).toBe("Spruce is back. Its next routine is Report, due tomorrow at 8:15 AM.");
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenLastCalledWith(
+      words(),
+      { queue: true },
+    );
+    expect(undo()).toBeUndefined();
+  });
+
+  it("#8229: a lost answer offers Undo again on the same computer, a final refusal ends it", async () => {
+    const { undo, words, update, stamp } = await deleted();
+    native.send.mockResolvedValueOnce({
+      kind: "refused",
+      message: "The connection dropped before the answer came.",
+      again: true,
+    });
+    await press(undo()!);
+    expect(words()).toBe(
+      "Couldn't bring Spruce back. The connection dropped before the answer came.",
+    );
+    await update({
+      ...client.state,
+      connection: { ...client.state.connection, target: stamp.target + 1 },
+    });
+    native.send.mockResolvedValueOnce({
+      kind: "refused",
+      message: "Its folder is gone.",
+      again: false,
+    });
+    await press(undo()!);
+    expect(native.send.mock.calls.at(-1)).toEqual([{ type: "restoreBot", botId: bot.id, stamp }]);
+    expect(words()).toBe("Couldn't bring Spruce back. Its folder is gone.");
+    expect(undo()).toBeUndefined();
+  });
+
+  it.each(["ready", undefined] as const)(
+    "#8229: a bot restored or purged elsewhere loses Undo on the next engine list (%s)",
+    async (status) => {
+      const { undo, words } = await deleted();
+      expect(undo()).toBeDefined();
+      await act(async () => botStatus.set(status));
+      expect(undo()).toBeUndefined();
+      expect(words()).toBe(
+        status ? "Spruce is back" : "Couldn't bring Spruce back. Its folder is gone.",
+      );
+      expect(native.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("#8229: switching computers drops the delete notice", async () => {
+    const { undo, words, update } = await deleted();
+    await update({
+      ...client.state,
+      connection: { ...client.state.connection, gatewayId: "other" },
+    });
+    expect(undo()).toBeUndefined();
+    expect(words()).toBeUndefined();
+  });
 });
 
 describe("#8154: iPhone shortcuts", () => {

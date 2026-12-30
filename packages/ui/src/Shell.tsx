@@ -46,7 +46,6 @@ import { flushSync } from "react-dom";
 import { ThemeEditor, chooseTheme, type ThemeEditorHandle } from "./appearance/theme-choice.ts";
 import { appearanceStore, SESSION_LINE } from "./appearance/store.ts";
 import { RailNoticeLine, useActionRunner } from "./RailActions.tsx";
-import { couldnt } from "./task-menu.ts";
 import { makesBots, makesBotsSomewhere } from "./whose.ts";
 import { StudioNotice } from "./appearance/designer/StudioNotice.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
@@ -174,7 +173,7 @@ import {
   offerScope,
 } from "./bots/setup-offers.ts";
 import { firstBotModel } from "./bots/words.ts";
-import { backWords, UNDO_DELETE } from "./bots/delete-words.ts";
+import { restoreDeletedBot, UNDO_DELETE } from "./bots/delete-words.ts";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
 import { UNDO } from "./bots/line-words.ts";
 import { useDeletedNotice } from "./bots/DeletedBots.tsx";
@@ -1114,29 +1113,24 @@ export function Shell({
     const action = { label: UNDO, undo: true, onSelect: () => void restore() };
     const on = stamp.gatewayId === null ? {} : { on: stamp.gatewayId };
     const restore = async () => {
-      const outcome = await bridge
-        .invoke({ type: "restoreBot", botId: gone.id, stamp })
-        .catch((failure: unknown) => ({
-          kind: "refused" as const,
-          message: failure instanceof Error ? failure.message : String(failure),
-          again: true,
-        }));
+      const outcome = await restoreDeletedBot(
+        bridge.invoke,
+        { botId: gone.id, name, stamp },
+        () => {
+          botRestored(stamp.gatewayId, gone.id);
+          haptic("return");
+          if (gone.open !== null) latestSelection.current.selectTask(gone.id, gone.open);
+        },
+      );
       if (outcome.kind === "refused")
         return themeNotice.tell({
-          text: couldnt(UNDO_DELETE.failed(name), outcome.message),
+          text: outcome.text,
           tone: "danger",
           ...(outcome.again && { action }),
           ...on,
           still,
         });
-      botRestored(stamp.gatewayId, gone.id);
-      haptic("return");
-      // The conversation that was open opens again.
-      if (gone.open !== null) latestSelection.current.selectTask(gone.id, gone.open);
-      // When its routines run next is the engine's to say, now that it has planned them again.
-      const now = await bridge.invoke({ type: "readBotDelete", botId: gone.id }).catch(() => null);
-      const next = now?.routines && backWords(name, now.routines, Date.now());
-      if (next) themeNotice.tell({ text: next, tone: "info", ...on });
+      if (outcome.next) themeNotice.tell({ text: outcome.next, tone: "info", ...on });
       else setChatNote(UNDO_DELETE.back(name));
     };
     themeNotice.tell({ text: UNDO_DELETE.deleted(name), tone: "info", action, ...on, still });

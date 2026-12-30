@@ -11,6 +11,7 @@ import {
   type BotDeleteOutcome,
   type BotDeleteRead,
   type ClawtrateState,
+  type GatewayStamp,
 } from "@clawtrate/core";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -25,9 +26,11 @@ import {
 import {
   changedLine,
   confirmLabel,
+  deletedOnClose,
   deleteLines,
   deleteOffer,
   finalLine,
+  finalUndoLine,
   folderLabel,
   folderOption,
   keepsHeading,
@@ -35,6 +38,8 @@ import {
   removesHeading,
   resultView,
   STOPS_WORK,
+  undoable,
+  undoLine,
 } from "../../../../packages/ui/src/bots/delete-words.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { useRuntime } from "../runtime.ts";
@@ -50,7 +55,7 @@ type Phase =
   | { at: "read-failed"; message: string }
   | { at: "confirm"; read: BotDeleteRead; note: string | null; tone: "warn" | "danger" }
   | { at: "deleting"; read: BotDeleteRead }
-  | { at: "result"; outcome: BotDeleteOutcome };
+  | { at: "result"; read: BotDeleteRead; outcome: BotDeleteOutcome };
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -70,13 +75,13 @@ export function DeleteBotSheet({
    * A sheet screen on the app's stack, not modals of its own: the result then shows in the same
    * sheet, which `short` makes as tall as what it holds.
    */
-  onStack?: { short: () => void };
+  onStack?: { short: () => void; deleted: (stamp: GatewayStamp) => void };
 }) {
   const { c } = useTheme();
   const sheet = useSheetAnimation();
   const stack = stacked(useWindowDimensions().fontScale);
   const insets = useScreenInsets();
-  const { send, redact } = useRuntime();
+  const { send, redact, work } = useRuntime();
   const machine = engineMachine(state.connection);
   const on = machine === undefined ? undefined : redact(machine);
   const [phase, setPhase] = useState<Phase>({ at: "reading" });
@@ -129,7 +134,9 @@ export function DeleteBotSheet({
         if (outcome.kind === "unread")
           return setPhase({ at: "read-failed", message: outcome.message });
         if (outcome.kind === "changed") return ask(outcome.read, changedLine(name, outcome, on));
-        setPhase({ at: "result", outcome });
+        if (onStack && undoable(read, deleteFiles, on) && deletedOnClose(outcome))
+          return onStack.deleted(read.stamp);
+        setPhase({ at: "result", read, outcome });
       },
       (error: unknown) => {
         // No answer came back, so nothing says the delete didn't go out.
@@ -137,6 +144,7 @@ export function DeleteBotSheet({
         const message = redact(errorText(error));
         setPhase({
           at: "result",
+          read,
           outcome: { kind: "unconfirmed", message, deleteFiles, listed: null },
         });
       },
@@ -146,8 +154,18 @@ export function DeleteBotSheet({
   const busy = phase.at === "deleting";
   const holdSwipe = useContext(HoldStackBack);
   useLayoutEffect(() => (busy && holdSwipe ? holdSwipe() : undefined), [busy, holdSwipe]);
-  const short = phase.at === "result" ? onStack?.short : undefined;
-  useLayoutEffect(() => short?.(), [short]);
+  useLayoutEffect(() => {
+    if (!onStack || phase.at !== "result") return;
+    const { read, outcome } = phase;
+    if (
+      outcome.kind === "unconfirmed" &&
+      undoable(read, outcome.deleteFiles, on) &&
+      read.stamp.gatewayId === state.connection.gatewayId &&
+      work?.bot(bot.id)?.status === "removed"
+    )
+      return onStack.deleted(read.stamp);
+    onStack.short();
+  }, [bot.id, on, onStack, phase, state.connection.gatewayId, work, state.bots]);
   const close = () => {
     if (!busy) onClose();
   };
@@ -157,7 +175,8 @@ export function DeleteBotSheet({
   const offered = read !== null && read.listed && (busy || offer === "ready");
   const option = read && folderOption(name, read, on);
   const ticked = removeFolder && !!option?.enabled;
-  const lines = read && deleteLines(name, read, ticked, on);
+  const undo = !!onStack && !!read && undoable(read, ticked, on);
+  const lines = read && deleteLines(name, read, ticked, on, undo);
   const canDelete =
     offered &&
     !busy &&
@@ -272,7 +291,11 @@ export function DeleteBotSheet({
                 "danger",
                 "bot-delete-read-failed",
               )}
-            {read && <Txt testID="bot-delete-lead">Deleting {name} can&apos;t be undone.</Txt>}
+            {read && (
+              <Txt testID="bot-delete-lead">
+                {undoLine(name, undo && "while-gone", read.arriving)}
+              </Txt>
+            )}
             {read?.listed && !!read.leads?.length && (
               <View testID="bot-delete-teams" style={{ gap: S["space-3"] }}>
                 {read.leads.map((each) => (
@@ -311,7 +334,7 @@ export function DeleteBotSheet({
             {offered && (
               <View style={{ gap: S["space-2"] }}>
                 <Txt testID="bot-delete-final" weight="strong" color="danger">
-                  {finalLine(name, ticked, on)}
+                  {undo ? finalUndoLine(name) : finalLine(name, ticked, on)}
                 </Txt>
                 <Txt testID="bot-delete-stops" color="text-muted">
                   {STOPS_WORK}

@@ -1049,7 +1049,14 @@ export function useTaskActions({
     notice: notice && (
       <TaskNotice
         notice={notice}
-        onRestore={({ task, held, at }) => restore(task, held, at, true)}
+        undo={
+          restoring && notice.left
+            ? {
+                spoken: SETTLED_WORDS.row(restoring.task.title),
+                onPress: () => restore(restoring.task, restoring.held, restoring.at, true),
+              }
+            : undefined
+        }
         onDismiss={() => {
           handing.current = null;
           setNotice(null);
@@ -1133,11 +1140,11 @@ export function useTaskActions({
 /** The line under a list after an action: its words, Undo when it has one, and Dismiss. */
 export function TaskNotice({
   notice,
-  onRestore,
+  undo,
   onDismiss,
 }: {
-  notice: Notice;
-  onRestore: (task: NonNullable<Notice["restore"]>) => void;
+  notice: Pick<Notice, "text" | "tone" | "retry">;
+  undo?: { spoken: string; onPress: () => void } | undefined;
   onDismiss: () => void;
 }) {
   const { c } = useTheme();
@@ -1173,13 +1180,13 @@ export function TaskNotice({
           onPress={notice.retry}
         />
       )}
-      {notice.restore && notice.left && (
+      {undo && (
         <Button
           testID="task-notice-restore"
           label={UNDO_SETTLE}
-          spoken={redact(SETTLED_WORDS.row(notice.restore.task.title))}
+          spoken={redact(undo.spoken)}
           style={{ minHeight: TOUCH.taskRow }}
-          onPress={() => onRestore(notice.restore!)}
+          onPress={undo.onPress}
         />
       )}
       <Button
