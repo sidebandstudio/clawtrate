@@ -392,6 +392,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/remote-bridge.ts:createRemoteBridge>reopens":
     "renderer; one per listener for reopen results, removed by its unsubscribe",
   // Hosts.
+  "apps/desktop/src/main/dock-count.ts:dockCount>counts":
+    "rebuilt with at most one count per computer still listed, cleared before taking a window's count",
   "apps/desktop/src/main/index.ts:<anonymous>>agreed":
     "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
   "apps/desktop/src/main/menu-bar.ts:restartQuestion>covered":

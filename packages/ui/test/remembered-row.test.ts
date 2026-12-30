@@ -264,6 +264,13 @@ it("#7493: editing a bot's correction in Memory takes Undo off the open chat rec
   expect(e.sent).not.toContain("undoMemoryChange");
 });
 
+it("#7309: Memory says when an open chat gets a change and what stays as it was", async () => {
+  const e = await setUp([saves("amber", AMBER)]);
+  const chat = await e.draw();
+  await chat.says("Ada uses changes from its next run on, also in an open chat.");
+  await chat.says("A run in progress can still use the old text.");
+});
+
 describe("#6687: a Remembered row is of the one entry its call saved", () => {
   it("#6687: after the entry was edited and its old words put in About you, Forget takes the edited entry and never the other", async () => {
     const e = await setUp([saves("amber", AMBER)]);

@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { test, type Browser, type Locator, type Page } from "@playwright/test";
 import { expect, NOW, picture, settle, type Theme } from "./fixture.ts";
 import type { ClawtrateBridge, QuestionCard, RoutineBrief } from "../packages/core/src/index.ts";
+import { STILL_MS } from "../packages/ui/src/cards/still.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 
 const OUT = process.env.BRIEF_PICTURES;
@@ -1124,6 +1125,18 @@ const answerButton = (within: Locator) =>
   within.getByRole("button", { name: "Answer", exact: true });
 const asked = (within: Locator) => within.getByTestId("brief-question");
 const questionCard = (within: Locator) => asked(within).getByTestId("question-card");
+/** The fixture clock is paused. Let a newly opened question reach its first decision. */
+async function openQuestion(within: Locator) {
+  await answerButton(within).click();
+  const choice = questionCard(within).getByRole("radio").first();
+  await expect(choice).toBeVisible();
+  await expect
+    .poll(async () => {
+      await within.page().clock.runFor(STILL_MS);
+      return choice.isEnabled();
+    })
+    .toBe(true);
+}
 /** The answers and dismissals the page wrote, in order. */
 const answerWrites = async (page: Page) =>
   (await sent(page)).filter(
@@ -1390,7 +1403,7 @@ test.describe("#3534: answering a brief's question from its card", () => {
     await expect(heading).toHaveText("Needs you2");
     const first = card(page, 0);
     const second = card(page, 1);
-    await answerButton(first).click();
+    await openQuestion(first);
     await expect(answerButton(first)).toHaveAttribute("aria-expanded", "true");
     // The question as its own task draws it, with no ×: a brief only answers.
     await expect(questionCard(first)).toHaveAttribute("data-state", "pending");
@@ -1419,7 +1432,7 @@ test.describe("#3534: answering a brief's question from its card", () => {
     // The other card's question, in the same task, is still waiting, and nothing is loading.
     await expect(answerButton(second)).toBeVisible();
     await expect(needsYou(page).getByText("Loading…")).toHaveCount(0);
-    await answerButton(second).click();
+    await openQuestion(second);
     await questionCard(second).getByRole("radio", { name: "7 days" }).click();
     await run(page, 400);
     await expect(questionCard(second)).toHaveAttribute("data-state", "answered");
@@ -1449,7 +1462,7 @@ test.describe("#3534: answering a brief's question from its card", () => {
     });
     const row = card(page, 0);
     await expect(countOf(page)).toHaveText("Needs you1");
-    await answerButton(row).click();
+    await openQuestion(row);
     await questionCard(row).getByRole("radio", { name: "Two copies" }).click();
     await run(page, 400);
     await expect(questionCard(row).first()).toHaveAttribute("data-state", "answered");
@@ -1462,7 +1475,7 @@ test.describe("#3534: answering a brief's question from its card", () => {
     await expect(answerButton(row)).toBeFocused();
     await expect(questionCard(row)).toHaveCount(1);
     await expect(questionCard(row)).toHaveAttribute("data-state", "answered");
-    await answerButton(row).click();
+    await openQuestion(row);
     await questionCard(row).getByRole("radio", { name: "7 days" }).click();
     await run(page, 400);
     await expect(row.locator('[data-testid="question-card"][data-state="answered"]')).toHaveCount(
@@ -1499,7 +1512,7 @@ test.describe("#3534: answering a brief's question from its card", () => {
     });
     const row = card(page, 0);
     await expect(countOf(page)).toHaveText("Needs you2");
-    await answerButton(row).click();
+    await openQuestion(row);
     await expect(questionCard(row)).toHaveCount(1);
     await questionCard(row).getByRole("radio", { name: "One copy" }).click();
     await run(page, 400);
@@ -1518,7 +1531,7 @@ test.describe("#3534: answering a brief's question from its card", () => {
       answers.push({ ...answers[0]! });
     });
     const row = card(page, 0);
-    await answerButton(row).click();
+    await openQuestion(row);
     await expect(questionCard(row)).toHaveCount(1);
     await questionCard(row).getByRole("radio", { name: "Two copies" }).click();
     await run(page, 400);
@@ -1567,10 +1580,10 @@ test.describe("#3534: answering a brief's question from its card", () => {
     await sundayCitesIt(page);
     const sunday = card(page, 0, "Sunday brief");
     await expect(countOf(page, "Sunday brief")).toHaveText("Needs you1");
-    await answerButton(sunday).click();
+    await openQuestion(sunday);
     await expect(questionCard(sunday)).toHaveAttribute("data-state", "pending");
     const monday = card(page, 0);
-    await answerButton(monday).click();
+    await openQuestion(monday);
     await questionCard(monday).getByRole("radio", { name: "Two copies" }).click();
     await run(page, 400);
     for (const each of [monday, sunday]) {
@@ -1689,7 +1702,7 @@ test.describe("#3534: answering a brief's question from its card", () => {
       await page.setViewportSize({ width: size.width, height: size.height });
       await open(page, "dark");
       const first = card(page, 0);
-      await answerButton(first).click();
+      await openQuestion(first);
       await questionCard(first).getByRole("radio", { name: "Two copies" }).click();
       await run(page, 400);
       await expect(questionCard(first)).toHaveAttribute("data-state", "answered");
@@ -1798,7 +1811,7 @@ test.describe("#3534: answering a brief's question from its card", () => {
       };
     });
     const first = card(page, 0);
-    await answerButton(first).click();
+    await openQuestion(first);
     await questionCard(first).getByRole("radio", { name: "Two copies" }).click();
     await run(page, 400);
     await expect(questionCard(first).getByRole("alert")).toHaveText(
@@ -1980,7 +1993,7 @@ test.describe("#3534: answering a brief's question from its card", () => {
     await page.setViewportSize({ width: 1440, height: 1500 });
     await open(page, "dark");
     const first = card(page, 0);
-    await answerButton(first).click();
+    await openQuestion(first);
     await expect(questionCard(first)).toHaveAttribute("data-state", "pending");
     await toTop(page, "Monday brief");
     await picture(needsYou(page), "brief-answer-open.png");
@@ -2043,7 +2056,7 @@ for (const rate of [6, 30]) {
     await open(page, "dark");
     await slowed(page, rate, async () => {
       const first = card(page, 0);
-      await answerButton(first).click();
+      await openQuestion(first);
       await expect(questionCard(first)).toHaveAttribute("data-state", "pending");
       await questionCard(first).getByRole("radio", { name: "Two copies" }).click();
       // Held by the clock: the record answers when the clock passes the engine's reply.
@@ -2068,7 +2081,7 @@ if (OUT)
           const first = card(page, 0);
           await needsYou(page).evaluate((element) => element.scrollIntoView({ block: "start" }));
           await still(page, `open-task-${theme}-${size.name}`);
-          await answerButton(first).click();
+          await openQuestion(first);
           await expect(questionCard(first)).toHaveAttribute("data-state", "pending");
           await run(page, 400);
           await needsYou(page).evaluate((element) => element.scrollIntoView({ block: "start" }));

@@ -1,8 +1,8 @@
 import {
+  appBadge,
   botMainConversation,
   callSteps,
   gatewayStamp,
-  listedTasks as listedTasksOf,
   mapSessionRow,
   NO_SUCH_TASK,
   NOT_OPEN_IN_VIEW,
@@ -90,7 +90,7 @@ import {
   type Swipe,
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
-import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
+import { quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import { useChatCovered } from "./open-over-window.ts";
 import { leavingLoses } from "./typed-words.ts";
@@ -1459,22 +1459,14 @@ export function Shell({
     (!atHide?.onCall || hiddenTask.updatedAt !== atHide.updatedAt)
   )
     setAtHide({ key: hiddenTask.key, updatedAt: hiddenTask.updatedAt, onCall: true });
-  // Only tasks of the bots the sidebar lists (F-562): a count always has something to open.
   // This window's own call: its replies are heard, so they count for nothing, hidden or not.
-  const countHere = () =>
-    badgeCount(
-      listedTasksOf(state, selection.kept),
-      selection.unreadSeen,
-      conversationVisible ? (task?.key ?? null) : null,
-      atHide,
-      calling,
-    );
-  // Bot and chat keys can be the same on two computers. Only this one has the window's read marks.
-  let badge = botHomes ? 0 : countHere();
-  for (const home of botHomes ?? []) {
-    if (!home.connected) continue;
-    badge += home.current ? countHere() : badgeCount(listedTasksOf(home), {}, null);
-  }
+  const badge = appBadge(state, {
+    kept: selection.kept,
+    seen: selection.unreadSeen,
+    onScreenKey: conversationVisible ? (task?.key ?? null) : null,
+    atHide,
+    calling,
+  });
   useEffect(() => {
     onUnreadCount?.(badge);
   }, [badge, onUnreadCount]);

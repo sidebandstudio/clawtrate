@@ -1156,7 +1156,9 @@ test.describe("a team's open chat", () => {
   }) => {
     await open(page, "needs");
     const name = said(page, "Otto").getByRole("heading").first();
-    await said(page, "Otto").locator('[data-decision="allow-once"]').focus();
+    const allow = said(page, "Otto").locator('[data-decision="allow-once"]');
+    await expect(allow).toBeEnabled();
+    await allow.focus();
     await page.keyboard.press("Enter");
     await expect(said(page, "Otto").locator("[data-decision]")).toHaveCount(0);
     await expect(name).toBeFocused();
