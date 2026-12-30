@@ -307,6 +307,41 @@ export function useInstructionsEditor({
   const saves = useRef(0);
   // Reads and saves settle only the draft they started with.
   const revisions = useRef<Partial<Record<InstructionFile, number>>>({});
+  // Keep the exact copy written for this edit, including any storage timestamps.
+  const copies = useRef(new WeakMap<Draft, string>());
+  const settleSaved = (now: InstructionRead) => {
+    const file = now.name;
+    const clean = { text: now.text, base: now };
+    const draft = drafts[file];
+    let expected = draft && (copies.current.get(draft) ?? JSON.stringify(draft));
+    // Retire our cached edit independently. A failed local write can hide a newer stored one.
+    const local = kept.get(key);
+    if (local && expected && JSON.stringify(keptOf(key)?.[file]) === expected) {
+      // When only memory had room for the bot's creation time, the disk still has the old copy.
+      expected = local[file]?.adoptedFrom ?? expected;
+      const rest = { ...local };
+      delete rest[file];
+      if (Object.keys(rest).length) kept.set(key, rest);
+      else {
+        kept.delete(key);
+        holdWords(`engine:${opened?.gatewayId ?? ""}|instructions:${botId}`, false);
+      }
+    }
+    try {
+      const stored = JSON.parse(localStorage.getItem(STORED + key) ?? "{}") as Drafts;
+      if (expected && JSON.stringify(stored[file]) === expected) {
+        delete stored[file];
+        if (Object.keys(stored).length) localStorage.setItem(STORED + key, JSON.stringify(stored));
+        else localStorage.removeItem(STORED + key);
+      }
+    } catch {
+      // Never replace a copy we couldn't read.
+    }
+    told();
+    revisions.current[file] = (revisions.current[file] ?? 0) + 1;
+    setDrafts((current) => ({ ...current, [file]: clean }));
+    setOutcomes((current) => ({ ...current, [file]: { kind: "written" } }));
+  };
   // A lost reply may leave a draft whose whole text is already on the computer.
   const settleRead = useEffectEvent(
     (files: InstructionRead[], started: typeof revisions.current) => {
@@ -357,8 +392,6 @@ export function useInstructionsEditor({
 
   const draftOf = (read: InstructionRead): Draft =>
     drafts[read.name] ?? { text: read.text, base: read };
-  // Keep the exact copy written for this edit, including any storage timestamps.
-  const copies = useRef(new WeakMap<Draft, string>());
   const setDraft = (name: InstructionFile, draft: Draft) => {
     revisions.current[name] = (revisions.current[name] ?? 0) + 1;
     keep(key, name, draft, createdAt);
@@ -370,39 +403,6 @@ export function useInstructionsEditor({
       JSON.stringify(copy.base) === JSON.stringify(draft.base)
     )
       copies.current.set(draft, JSON.stringify(copy));
-  };
-  const settleSaved = (now: InstructionRead) => {
-    const file = now.name;
-    const clean = { text: now.text, base: now };
-    const draft = drafts[file];
-    let expected = draft && (copies.current.get(draft) ?? JSON.stringify(draft));
-    // Retire our cached edit independently. A failed local write can hide a newer stored one.
-    const local = kept.get(key);
-    if (local && expected && JSON.stringify(keptOf(key)?.[file]) === expected) {
-      // When only memory had room for the bot's creation time, the disk still has the old copy.
-      expected = local[file]?.adoptedFrom ?? expected;
-      const rest = { ...local };
-      delete rest[file];
-      if (Object.keys(rest).length) kept.set(key, rest);
-      else {
-        kept.delete(key);
-        holdWords(`engine:${opened?.gatewayId ?? ""}|instructions:${botId}`, false);
-      }
-    }
-    try {
-      const stored = JSON.parse(localStorage.getItem(STORED + key) ?? "{}") as Drafts;
-      if (expected && JSON.stringify(stored[file]) === expected) {
-        delete stored[file];
-        if (Object.keys(stored).length) localStorage.setItem(STORED + key, JSON.stringify(stored));
-        else localStorage.removeItem(STORED + key);
-      }
-    } catch {
-      // Never replace a copy we couldn't read.
-    }
-    told();
-    revisions.current[file] = (revisions.current[file] ?? 0) + 1;
-    setDrafts((current) => ({ ...current, [file]: clean }));
-    setOutcomes((current) => ({ ...current, [file]: { kind: "written" } }));
   };
   const tooLongErrorOf = (base: InstructionRead, text: string): string | null => {
     if (base.tooLong) return null;
