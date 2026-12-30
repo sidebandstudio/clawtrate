@@ -5,6 +5,7 @@
 // (docs/design/conversation.md, 7.11); visual/quiet.visual.spec.ts checks the cards without it.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
+  bareButtons,
   contextFor,
   holdClock,
   NOW,
@@ -192,7 +193,7 @@ test.describe("approval cards", () => {
     await expect(card.locator(".request-inset")).toBeHidden();
   });
 
-  test("#7286: a click just as an approval moves allows nothing until the button stands still", async ({
+  test("#7286: a moving approval keeps its buttons visible and ignores a click until it stands still", async ({
     page,
   }) => {
     await openFixture(page, "commands=show&scene=approval-pending", "light");
@@ -207,6 +208,7 @@ test.describe("approval cards", () => {
     });
     await allow.click();
     await expect(allow).toHaveAttribute("data-arriving", "");
+    expect(await bareButtons(card, "Moving approval")).toEqual([]);
     expect(await sent(page)).toEqual([]);
     await passes(page, 501);
     await expect(allow).not.toHaveAttribute("data-arriving", "");

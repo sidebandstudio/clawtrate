@@ -286,7 +286,8 @@ textarea {
 .button[data-arriving]:not(:disabled):hover,
 .button[data-arriving][aria-disabled="true"],
 .button[data-arriving][aria-disabled="true"]:hover {
-  background: var(--bg-bubble);
+  background: var(--button-fill);
+  box-shadow: inset 0 0 0 1px var(--button-line);
   color: var(--text);
 }
 
