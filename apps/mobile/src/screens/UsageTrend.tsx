@@ -1,13 +1,6 @@
 import { USAGE_RANGES, type ClawtrateState, type UsageView } from "@clawtrate/core";
 import { Host, Picker, Text as UIText } from "@expo/ui/swift-ui";
-import {
-  labelsHidden,
-  lineLimit,
-  minimumScaleFactor,
-  pickerStyle,
-  tag,
-  tint,
-} from "@expo/ui/swift-ui/modifiers";
+import { labelsHidden, pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
 import { useState } from "react";
 import { Pressable, useWindowDimensions, View } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
@@ -35,7 +28,7 @@ import { NameValueRow } from "../components/NameValueRow.tsx";
 import { SettingsGroup } from "../components/SettingsRows.tsx";
 import { Button, NATIVE_ACCENT, Txt } from "../components/ui.tsx";
 import { useRuntime } from "../runtime.ts";
-import { S, stacked, useTheme } from "../theme/index.ts";
+import { accessibilitySize, S, stacked, useTheme } from "../theme/index.ts";
 import type { useUsageHistory } from "./Usage.tsx";
 
 type Read = NonNullable<ReturnType<typeof useUsageHistory>>;
@@ -196,6 +189,7 @@ export function UsageTrend({
     (line) => redact(grouping === "account" ? account(line.key, line) : bot(line.key)),
     tonesOf(keys, keys),
   );
+  const largest = accessibilitySize(fontScale);
   const controls = [
     pickerStyle(stacked(fontScale) ? "menu" : "segmented"),
     labelsHidden(),
@@ -222,20 +216,21 @@ export function UsageTrend({
       {problem}
       <SettingsGroup>
         <View style={{ padding: S["space-4"], gap: S["space-2"] }}>
-          <Host matchContents={{ vertical: true }} ignoreSafeArea="all" colorScheme={scheme}>
+          {/* The menu puts a long name on two lines and still gives the height of one. */}
+          <Host
+            key={String(largest)}
+            matchContents={!largest && { vertical: true }}
+            style={largest && { height: 46 * fontScale }}
+            alignment="leading"
+            ignoreSafeArea="all"
+            colorScheme={scheme}
+          >
             <Picker
               testID="usage-figure"
               label="Choose a metric to chart"
               selection={figure}
               onSelectionChange={read.setFigure}
-              // On a second line, the metric's name would run over the total below it.
-              modifiers={[
-                pickerStyle("menu"),
-                labelsHidden(),
-                lineLimit(1),
-                minimumScaleFactor(0.5),
-                tint(NATIVE_ACCENT),
-              ]}
+              modifiers={[pickerStyle("menu"), labelsHidden(), tint(NATIVE_ACCENT)]}
             >
               {FIGURES.map((each) => (
                 <UIText key={each} modifiers={[tag(each)]}>
