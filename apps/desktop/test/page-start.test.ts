@@ -13,6 +13,7 @@ vi.mock("../src/renderer/caption-color.ts", () => ({ keepCaptionColor() {} }));
 vi.mock("../src/renderer/computer-keys.ts", () => ({ followComputerKeys() {} }));
 vi.mock("../src/renderer/menu-shortcut.ts", () => ({ dispatchMenuShortcut() {} }));
 vi.mock("@clawtrate/ui", async () => ({
+  ...(await vi.importActual<object>("../../../packages/ui/src/copied-words.ts")),
   ...(await import("../../../packages/ui/src/draft-copy.ts")),
   App: () => null,
   appearanceStore: () => ({ onBackground() {} }),

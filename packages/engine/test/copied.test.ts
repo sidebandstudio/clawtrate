@@ -129,7 +129,7 @@ async function oldHome() {
   );
   record.close();
   db.close();
-  return { home, engineId, taskId, token };
+  return { home, engineId, taskId, token, next };
 }
 /** The same home, as another folder. */
 function copyOf(home: string): string {
@@ -207,8 +207,8 @@ it("#7319: a copy on another Mac runs nothing, can be read, refuses the rest in 
   expect(rows(copy, "SELECT id FROM turns WHERE status IN ('queued', 'running')")).toEqual([]);
 });
 
-it("#7319: once its bots work here, what is sent runs, and nothing from before does", async () => {
-  const { home, taskId } = await oldHome();
+it("#7319: a copy misses the past runs, switches off the one-time routine and keeps the next hourly slot", async () => {
+  const { home, taskId, next } = await oldHome();
   const copy = copyOf(home);
   mkdirSync(join(copy, "uploads"));
   const { engine, given, looks } = await on(copy, NEW_MAC);
@@ -236,8 +236,7 @@ it("#7319: once its bots work here, what is sent runs, and nothing from before d
   expect(given()[0]).toContain("Are you there?");
   const { "Send the report": once, "Water the beds": every } = routines(copy);
   expect(once).toEqual({ enabled: 0, next: null, last: "skipped-missed" });
-  expect(every).toMatchObject({ enabled: 1, last: "skipped-missed" });
-  expect(Number(every!.next)).toBeGreaterThan(Date.now());
+  expect(every).toEqual({ enabled: 1, next, last: "skipped-missed" });
 });
 
 it("#7319: a no is kept over a restart and can be changed, for an engine with no window too", async () => {
