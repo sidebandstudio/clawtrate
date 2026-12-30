@@ -849,7 +849,8 @@ export function BotSettings({
     const needed = binding.modelChoice === "needed";
     const here = `${connection.gatewayId} ${bot.id}`;
     const going = choosing[here];
-    const model = going ? going.model : needed ? null : binding.model;
+    const savedModel = needed ? null : binding.model;
+    const model = going ? going.model : savedModel;
     const effort = going ? going.effort : binding.effort;
     // Where the page shown was read: a restored copy has the same bot ids.
     const shownOn = accounts.readOn ?? shownStamp(connection);
@@ -925,11 +926,13 @@ export function BotSettings({
     const there = modelsThere(workMachines, bot.worksOn, provider);
     const offered = withModelsOf(accounts, binding.account, there);
     const row = rowFor(offered, provider, model);
+    // Fast mode is checked against the saved model, even while the menus preview a choice.
+    const fastRow = model === savedModel ? row : rowFor(offered, provider, savedModel);
     // Fast mode left on for a model that can't run fast, where its computer's models are known.
     const known = bot.worksOn === undefined || there !== undefined;
     const fastLost =
-      connection.engine && provider && model && binding.fast === true && known
-        ? noFastLine(offered, provider, model)
+      connection.engine && provider && savedModel && binding.fast === true && known
+        ? noFastLine(offered, provider, savedModel)
         : null;
     // Changes with each run of the bot's that starts, waits or ends, and with each connection.
     const ranKey = [
@@ -1143,13 +1146,13 @@ export function BotSettings({
           )}
           {/* Only a model whose list says it can run fast shows the switch, or one it was left on for,
               which goes once it is off. */}
-          {(row?.supportsFast === true || fastLost !== null) && (
+          {(fastRow?.supportsFast === true || fastLost !== null) && (
             <BotFastMode
               key={`fast-mode-${bot.id}`}
               binding={binding}
               gatewayDefault={null}
-              admin={admin}
-              model={row?.name || model || ""}
+              admin={admin && model === savedModel}
+              model={fastRow?.name || savedModel || ""}
               lost={fastLost}
               save={async (on) => {
                 await bridge.invoke({
