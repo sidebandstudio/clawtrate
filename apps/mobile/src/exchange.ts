@@ -10,6 +10,7 @@ import {
   type HeldExchange,
 } from "../../../packages/ui/src/cards/exchange-pages.ts";
 import { sameShown } from "../../../packages/ui/src/stamp.ts";
+import { watchMachine } from "./engine.ts";
 import { useRuntime } from "./runtime.ts";
 
 // Steady changes, such as two bots at work, must not keep the phone reading without a break.
@@ -26,7 +27,7 @@ export function useExchange(
 ) {
   const { send, client } = useRuntime();
   const { store } = client;
-  const signal = useSyncExternalStore(store.subscribe, () => {
+  const signal = useSyncExternalStore(watchMachine(store), () => {
     const state = store.get();
     if (!sameStamp(drawnOn, state.connection)) return null;
     return exchangeSignal(state, taskKey, botId);

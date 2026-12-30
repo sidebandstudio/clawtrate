@@ -71,7 +71,6 @@ import {
   OTHER_WORDS,
   SavePairing,
   ownCheck,
-  passphraseWords,
   THIS_WINDOW,
   useBusyLine,
   useCheckLine,
@@ -98,12 +97,14 @@ import { useComputerName } from "./ComputerName.tsx";
 import { BACKGROUND_WORDS, backgroundShown, botsInApp, notYetOf } from "../background-engine.ts";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { LaptopIcon, ServerIcon } from "./machine-icons.tsx";
+import { CopiedRow } from "../CopiedCard.tsx";
 import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
 import { RemoveAllDevices } from "./RemoveAllDevices.tsx";
 import {
   KEY_FOUND,
   MACHINE_WORDS,
   MACHINES_WORDS as W,
+  passphraseWords,
   removeFailed,
   type StopWords,
 } from "./machine-words.ts";
@@ -137,7 +138,7 @@ export type Machine = {
   replaced?: true;
   /** Not connected: its engine didn't show its key (`BotHome.keyFound`). */
   keyFound?: KeyFound;
-  /** Windows needs this computer's SSH key unlocked. */
+  /** SSH needs this computer's key unlocked. */
   passphrase?: true;
   /** Not connected yet, and still tried after its setup code (`BotHome.connecting`). */
   connecting?: true;
@@ -462,6 +463,7 @@ export const howLine = (machine: Machine) =>
  */
 function AwayCard({
   machine,
+  here,
   connection,
   check,
   again,
@@ -472,6 +474,7 @@ function AwayCard({
   nameRow,
 }: {
   machine: Machine;
+  here: string;
   connection: ConnectionState;
   check: MachineCheck | null;
   again: Again;
@@ -505,11 +508,11 @@ function AwayCard({
       : null;
   const locked =
     machine.state === "offline" && machine.passphrase && !again.connecting && !checked
-      ? passphraseWords(homeInside(machine))
+      ? passphraseWords(homeInside(machine), here)
       : null;
-  const problem = failed ?? locked;
+  const problem: StopWords | null = failed ?? locked;
   const command = problem?.code;
-  const keyWords: Pick<StopWords, "title" | "others" | "newKey"> | null = failed ?? keyed;
+  const keyWords: Pick<StopWords, "title" | "others" | "newKey"> | null = problem ?? keyed;
   // This Mac's background side, beside the app's own: what its bots do (#4124).
   const line = machine.thisMac
     ? `${W.keepsWorking}.`
@@ -551,7 +554,7 @@ function AwayCard({
         : machine.state === "offline" && machine.homeId
           ? !restarts(machine) &&
             button(
-              locked ? OTHER_WORDS.tryAgain : "Retry",
+              locked ? MACHINE_WORDS.checkAgain : "Retry",
               () => void bridge.send({ type: "retryBotHome", homeId: machine.homeId! }),
             )
           : switchable
@@ -624,7 +627,7 @@ function AwayCard({
             !again.connecting &&
             !checked &&
             button(KEY_WORDS.make, onNewKey)}
-          {failed?.checkSsh && <SshChoices target={failed.checkSsh} />}
+          {(problem?.checkSsh || problem?.byCode) && <SshChoices target={problem.checkSsh} />}
           {main}
         </div>
       )}
@@ -979,12 +982,15 @@ export function MachinePage({
     connections,
     joining,
     workMachines = [],
+    engineCopied,
   } = useClawtrateState();
   const homeId = machine.homeId ?? (machine.current ? botHomeId : undefined);
   const temporary = botHomes?.find((home) => home.id === homeId && home.unsavedPairing);
   const live =
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
+  /** Its engine was copied from another Mac, and its bots don't work there. */
+  const copied = live && engineCopied?.state !== undefined;
   const asked = { ask: phoneAsk, onAsked: onPhoneAsked };
   // On this Mac's background bots: what only the engine's own computer can do.
   const { phones, letIn } = notYetOf(connection, botHomes);
@@ -1069,6 +1075,7 @@ export function MachinePage({
   const state = !machine.current ? (
     <AwayCard
       machine={machine}
+      here={here}
       connection={connection}
       check={entry?.check ?? null}
       again={again}
@@ -1084,16 +1091,20 @@ export function MachinePage({
     />
   ) : machine.kind === "here" ? (
     <div className="facts settings-card">
-      <div className="settings-card-row">
-        <span className="settings-card-text">
-          <span className="settings-card-title other-wrap">
-            {machine.beside
-              ? `${hereOffOf(machine, connection)}.`
-              : W.hereOn(here, botsInApp(connection))}
+      {copied ? (
+        <CopiedRow connection={connection} />
+      ) : (
+        <div className="settings-card-row">
+          <span className="settings-card-text">
+            <span className="settings-card-title other-wrap">
+              {machine.beside
+                ? `${hereOffOf(machine, connection)}.`
+                : W.hereOn(here, botsInApp(connection))}
+            </span>
           </span>
-        </span>
-        {hereState}
-      </div>
+          {hereState}
+        </div>
+      )}
       {live && <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />}
       {live && <BringOverRow name={here} onClose={onClose} />}
       {live && <MoveBotsRow here={here} />}
@@ -1135,6 +1146,7 @@ export function MachinePage({
         </State>
       </div>
       {nameRow}
+      {copied && <CopiedRow connection={connection} />}
       {live && <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />}
       {live && <BringOverRow name={homeInside(machine)} onClose={onClose} />}
       {live && <AllowMovesRow here={homeInside(machine)} />}
@@ -1552,7 +1564,9 @@ export function RemoveSheet({
         "machine-remove-line",
         ...(unsent ? ["machine-remove-unsent"] : []),
       ].join(" ")}
-      onClose={onClose}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
       testId="machine-remove"
       role="alertdialog"
     >
@@ -1568,6 +1582,7 @@ export function RemoveSheet({
               aria-label="Close"
               title="Close"
               data-b-focus
+              disabled={busy}
               onClick={onClose}
             >
               <CloseIcon />
@@ -1629,7 +1644,7 @@ export function RemoveSheet({
           </div>
         ) : (
           <div className="b-actions">
-            <button type="button" className="button" data-b-focus onClick={onClose}>
+            <button type="button" className="button" data-b-focus disabled={busy} onClick={onClose}>
               {W.cancel}
             </button>
             <button
@@ -1791,7 +1806,7 @@ export function useEngineMachines({
   }, [active, bridge, keptNames]);
   const platform = bridge.info.setup?.platform;
   // The computers that run the bots of the one where they live now, from its engine's shell.
-  const { botHomes, workMachines: work = [], botsElsewhere } = useClawtrateState();
+  const { botHomes, workMachines: work = [], botsElsewhere, engineCopied } = useClawtrateState();
   const here = hereIn(connection, platform, botHomes);
   const machines = machinesOf(connection, found ?? [], platform, botHomes);
   // A work code is offered only by an engine that runs its bots on the computer that joins with it,
@@ -2089,7 +2104,12 @@ export function useEngineMachines({
       <span className="mh-head">
         <Mark machine={shown} />
         <span className="mh-head-name">{name}</span>
-        {shown.current && <span className="mh-tag">{W.yourBots}</span>}
+        {shown.current &&
+          (shown.kind === "here" && engineCopied?.state !== undefined ? (
+            hereState
+          ) : (
+            <span className="mh-tag">{W.yourBots}</span>
+          ))}
       </span>
     ),
     back:

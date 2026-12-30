@@ -119,6 +119,33 @@ describe("a reply under way as the engine quits", () => {
     expect(words(back)).toEqual([SHOWN]);
   });
 
+  it("#7204: words the engine has and no window was sent yet are kept at a quit too", async () => {
+    const first = await engine([], {
+      agents: stopsMidway([{ type: "say", pieces: [...PIECES, "ek."], id: "reply" }]),
+      paced: true,
+    });
+    const me = await peer(first.address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "When?", label: null });
+    const shown = (state: typeof me.client.state) => state.transcripts[key]?.runs[0]?.text;
+    await until(me.client, (state) => shown(state) === PIECES[0]);
+    // One that opens the chat now has all the words so far. This one still waits for the later ones.
+    const late = await peer(first.address);
+    await late.apply({ type: "openSession", key });
+    await until(late.client, (state) => shown(state) === SHOWN);
+    expect(shown(me.client.state)).toBe(PIECES[0]);
+    await first.close();
+
+    const second = await engine([[]], { home: first.home });
+    const anew = await peer(second.address);
+    await anew.apply({ type: "openSession", key });
+    const opened = await until(
+      anew.client,
+      ({ transcripts }) => transcripts[key]?.status === "ready" && transcripts[key],
+    );
+    expect(words(opened)).toEqual([SHOWN]);
+  });
+
   it("#5889: a thought under way at an ordinary quit is there as far as it came at the next start", async () => {
     const thought = { type: "work", id: "t", kind: "thinking", title: "Thinking" } as const;
     const first = await engine([], {

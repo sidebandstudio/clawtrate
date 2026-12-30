@@ -145,6 +145,7 @@ import {
   electronNotifier,
   followEngine,
   notificationFileAt,
+  notificationsOfCopy,
   serveNotifications,
   startNotifications,
   systemNotifierFor,
@@ -229,7 +230,7 @@ import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/
 import { computerAsking } from "../host/computer-asks.ts";
 import { carryAppSettings, pageSettings } from "../host/app-settings.ts";
 import { carryComputers } from "../host/computer-requests.ts";
-import { savedViews } from "../host/saved-view.ts";
+import { pairingId, savedViews } from "../host/saved-view.ts";
 import { answerWaitingFiles, WindowFiles } from "../host/waiting-files.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
 import {
@@ -307,6 +308,8 @@ function openExternally(raw: string): void {
 let engineProcess: DesktopEngine | null = null;
 /** The client of the process we stop, even while the window shows a different machine. */
 let thisMac: HostClient | null = null;
+/** The engine this Mac's own was copied from with the app (#7319): what the app kept has its id. */
+let thisMacCopiedFrom: string | undefined;
 /**
  * The engine, in a process of its own, another computer's or a machine's reached over SSH, and its
  * client, once it listens.
@@ -1286,6 +1289,7 @@ async function startOnEngine(): Promise<boolean> {
   // What only the app's own engine has: its quit, its menu bar item and login item, and its owner.
   if (!started.joined) {
     thisMac = started.client;
+    thisMacCopiedFrom = started.copiedFrom;
     thisMacGoogle = started.google ?? null;
     started.client.store.subscribe(google.check);
   }
@@ -1790,14 +1794,16 @@ async function startInterface(): Promise<void> {
       systemPreferences.unsubscribeNotification(saverOn);
       systemPreferences.unsubscribeNotification(saverOff);
     });
+    const idleHere = () => ({
+      away: locked || saver,
+      idleMs: powerMonitor.getSystemIdleTime() * 1000,
+      unsent: unsentHere(),
+      sending: sendsGoing.any(),
+      now: Date.now(),
+    });
     updates.installWhenIdle(
       async () =>
         idleInstallHold({
-          away: locked || saver,
-          idleMs: powerMonitor.getSystemIdleTime() * 1000,
-          engine: thisMac?.state ?? null,
-          unsent: unsentHere(),
-          sending: sendsGoing.any(),
           // A client that can't read the list leaves it unread, so the update waits.
           devices: thisMac
             ? await (thisMac as HostClient & Partial<Pick<EngineClient, "read">>)
@@ -1805,9 +1811,10 @@ async function startInterface(): Promise<void> {
                 .catch(() => undefined)
             : [],
           asksPassword: asksPassword(),
-          now: Date.now(),
+          engine: thisMac?.state ?? null,
+          ...idleHere(),
         }) === null,
-      () => idleInstallQuit(thisMac?.state ?? null),
+      () => idleInstallQuit(thisMac?.state ?? null, idleHere()),
     );
   }
   // The platform, for This Mac in Machines.
@@ -2314,6 +2321,9 @@ async function startInterface(): Promise<void> {
   // System notifications (docs/design/notifications.md): made here from the engine's state, so
   // they come with the window closed too. Choosing one brings the window, which takes its task.
   // Only a person's own packaged app reaches the system: never a development build or a test.
+  const ownEngine = engine!.local.state.connection.gatewayId;
+  const notificationFile = notificationFileAt(join(userDir, "notifications.json"));
+  const localHome = (device: string) => pairingId({ kind: "local", device });
   const notifications = startNotifications({
     system: systemNotifierFor(SETUP.kind, () =>
       electronNotifier(
@@ -2322,12 +2332,22 @@ async function startInterface(): Promise<void> {
         appUserModelId ? removeWindowsToasts : undefined,
       ),
     ),
-    file: notificationFileAt(join(userDir, "notifications.json")),
+    file:
+      thisMacCopiedFrom === undefined || ownEngine === null
+        ? notificationFile
+        : notificationsOfCopy(
+            notificationFile,
+            addedOnceFile(join(userDir, `notifications-of-${ownEngine}`)),
+            [
+              [thisMacCopiedFrom, ownEngine],
+              [localHome(thisMacCopiedFrom), localHome(ownEngine)],
+            ],
+          ),
     platform: process.platform,
     focused: inFront,
     current: () => client.state,
     homes: engine!,
-    ownEngine: engine!.local.state.connection.gatewayId,
+    ownEngine,
     joined: thisMac === null,
     openedWith,
     startedAway: atLogin,
@@ -2421,6 +2441,7 @@ async function startInterface(): Promise<void> {
       }),
       driven: () => macDriven,
       tell: (chat) => {
+        if (chat !== null) notifications.atChat(chat);
         if (window && !window.isDestroyed()) sessions.get(window.webContents.id)?.present?.(chat);
       },
     });

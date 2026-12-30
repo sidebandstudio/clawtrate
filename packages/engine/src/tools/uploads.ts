@@ -63,6 +63,8 @@ export interface UploadsOptions {
   /** The engine's own folder. */
   home: string;
   clock: { now(): number; after(ms: number, fn: () => void): () => void };
+  /** Does what clears away once a copied engine's bots work here (`copied.ts`). */
+  later?(work: () => void): void;
 }
 
 export interface Uploads {
@@ -126,7 +128,9 @@ export function createUploads(options: UploadsOptions): Uploads {
   const { record, files, sweep, home, clock } = options;
   const folder = join(home, "uploads");
   // What a run that ended left unfinished.
-  rmSync(folder, { recursive: true, force: true });
+  const clear = (): void => rmSync(folder, { recursive: true, force: true });
+  if (options.later) options.later(clear);
+  else clear();
   const open = new Map<string, Upload>();
   /** Each ended upload whose file is put and not sent, by its id; nothing of it is kept after. */
   const ended = new Map<string, Ended>();
@@ -350,7 +354,8 @@ export function createUploads(options: UploadsOptions): Uploads {
     }
     stopExpiring = clock.after(EXPIRE_EVERY_MS, expire);
   };
-  expire();
+  if (options.later) options.later(expire);
+  else expire();
 
   // An unfinished upload goes with its task; an ended one's id, once its file is sent or gone.
   const unsubscribe = record.subscribe((event) => {

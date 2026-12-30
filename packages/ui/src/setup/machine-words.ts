@@ -92,6 +92,7 @@ export const MACHINE_WORDS = {
   linger: (name: string) =>
     `Your bots there stop when you sign out of ${name}, and ${name} didn't let Clawtrate change that. To keep them running, run this once on ${name}:`,
   // What stopped a run: one line, then the one thing to do.
+  checkAgain: "Check again",
   checkSsh: "Check name and user",
   connectByCode: "Connect with a code",
   codeRequiresApp: "Clawtrate has to be running on that computer already.",
@@ -148,19 +149,13 @@ export const MACHINE_WORDS = {
     "Type Optional features in Start and open it. In Settings, add OpenSSH Client, then press Try again.",
   noSshInfo: (here: string) =>
     `Clawtrate reaches other computers with OpenSSH, an optional part of Windows. Adding it takes an administrator of ${here}.`,
+  keyLocked: (name: string) => `Your SSH key for ${name} is locked`,
+  keyLockedLine:
+    "It needs its passphrase. Connect with a code instead, or unlock the key and press Check again.",
   // The steps: https://learn.microsoft.com/windows-server/administration/openssh/openssh_keymanagement
-  keyLocked: (name: string) => `Your SSH key for ${name} needs its passphrase.`,
-  keyLockedLine: [
-    "Run the command below in PowerShell as an administrator. Then run ",
-    { command: "ssh-add" },
-    " in a normal PowerShell window, type the passphrase and press Try again.",
-  ],
+  unlockOnWindows:
+    "To unlock the key, run this in PowerShell as an administrator. Then run ssh-add in a normal PowerShell window and type the passphrase. If your key's file has a name of its own, add its path after ssh-add.",
   agentOn: "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
-  keyLockedInfo: [
-    "Clawtrate can't ask for a passphrase, so Windows' SSH agent has to hold the key. It is off until an administrator turns it on. ",
-    { command: "ssh-add" },
-    " finds a key with a usual name, like id_ed25519. For any other key, add its file's path after it.",
-  ],
   rootTitle: "Clawtrate doesn't run bots as root.",
   rootLine: (name: string) => `Sign in to ${name} as your own user, or add one.`,
   keyNotKept: (name: string) => `Can't check ${name}'s key`,
@@ -269,6 +264,17 @@ export function sshProblem(title: string, target: string) {
   };
 }
 
+/** A locked key, as an add and a lost connection say it. `here` is the computer that holds the key. */
+export const passphraseWords = (name: string, here: string) => ({
+  title: MACHINE_WORDS.keyLocked(name),
+  line: [MACHINE_WORDS.keyLockedLine],
+  byCode: true as const,
+  button: "checkAgain" as const,
+  ...(here === "this PC" && {
+    others: { line: MACHINE_WORDS.unlockOnWindows, code: MACHINE_WORDS.agentOn },
+  }),
+});
+
 /** What a stopped run says: its one line, then the one thing to do. */
 export type StopWords = {
   title: string;
@@ -279,13 +285,15 @@ export type StopWords = {
   info?: LinePart[];
   /** The SSH name to check, which may differ from the name in Computers. */
   checkSsh?: string;
+  /** A setup code is the first way on. */
+  byCode?: true;
   /** What a person who knows why can do in Terminal, behind Other ways. */
   others?: { line: string; code: string };
   /** Its engine has no key to show: its page has Make a new key, which asks first. */
   newKey?: true;
   /** It stopped where its window asks (`TrustComputer.tsx`): that was cancelled, or is still to come. */
   asked?: true;
-  button?: "tryAgain" | "installAgain" | "connect";
+  button?: "tryAgain" | "checkAgain" | "installAgain" | "connect";
   /**
    * Said under Add a machine's field instead, where another name can be typed: `refused`, a name
    * ssh can't use; `said`, a machine Clawtrate can't run bots on, which isn't a wrong name.
@@ -376,14 +384,7 @@ export function stopWords(
       return { title: W.keyUnread(name), line: [W.keyUnreadLine], ...tryAgain };
     }
     case "sign-in-failed":
-      if ((result as { why?: unknown }).why === "passphrase")
-        return {
-          title: W.keyLocked(name),
-          line: [...W.keyLockedLine],
-          code: W.agentOn,
-          info: [...W.keyLockedInfo],
-          ...tryAgain,
-        };
+      if ((result as { why?: unknown }).why === "passphrase") return passphraseWords(name, here);
       return { ...sshProblem(W.signInFailed(name), run.name), ...tryAgain };
     case "unreachable": {
       const online = added ? W.checkOn(name) : W.checkOnline(run.name);
@@ -525,6 +526,7 @@ export const MACHINES_WORDS = {
   notConnected: "Not connected",
   /** This computer's own line: where the bots live, and where they don't yet (its row ends it). */
   hereOn: (here: string, inApp: boolean) => `Bots work while ${awake(here, inApp)}.`,
+  /** In its place where this computer's bots came with a copy and don't work here (`CopiedRow`). */
   hereOff: (here: string, inApp: boolean) => `Bots here work while ${awake(here, inApp)}`,
   /** A machine added over SSH that the app isn't working with, and that didn't let it go. */
   notInUse: "Not in use",

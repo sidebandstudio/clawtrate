@@ -241,6 +241,7 @@ export function ProviderRow({
       <button
         type="button"
         className="b-choice providers-row"
+        data-signed-in={signedInDot(signIn) || undefined}
         ref={self}
         data-account={account.id}
         data-sign-in={signIn}

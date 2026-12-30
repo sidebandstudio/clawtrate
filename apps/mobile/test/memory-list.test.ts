@@ -1,7 +1,14 @@
-import type { BridgeCommand, MemoryEntry, MemoryFile } from "@clawtrate/core";
+import {
+  initialState,
+  type BridgeCommand,
+  type MemoryEntry,
+  type MemoryFile,
+} from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { act, create, type ReactTestInstance } from "react-test-renderer";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { memoryEdits } from "../../../packages/ui/src/memory/memory-edits.ts";
+import type { Runtime } from "../src/runtime.ts";
 import { countedHolds } from "../src/holds.ts";
 import { MemoryList } from "../src/components/MemoryList.tsx";
 import { folderWords } from "../../../packages/ui/src/live.ts";
@@ -11,11 +18,8 @@ import { mount } from "./fixtures/render.ts";
 import { deferred } from "./fixtures/waits.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
-const runtime = vi.hoisted(() => vi.fn());
-vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
-const prompt = vi.hoisted(() => vi.fn());
 vi.mock("react-native", () => ({
-  Alert: { prompt },
+  useWindowDimensions: () => ({ fontScale: 1 }),
   AccessibilityInfo: {
     announceForAccessibility: () => {},
     announceForAccessibilityWithOptions: () => {},
@@ -36,24 +40,32 @@ const missing = folderWords({ name: "Otto", missingFolder: "/Volumes/Work/bots/o
 
 const list = (
   missingFolder: typeof missing,
-  more: Partial<ComponentProps<typeof MemoryList>> = {},
+  {
+    files = [],
+    open = () => {},
+    ...more
+  }: Partial<ComponentProps<typeof MemoryList>> & {
+    files?: MemoryFile[];
+    open?: (path: string) => void;
+  } = {},
 ) =>
   createElement(MemoryList, {
     items,
-    bot: "Otto",
-    usesProfile: true,
+    bot: {
+      name: "Otto",
+      usesProfile: true,
+      missingFolder,
+      files,
+      preview: () => {},
+      open,
+    },
     canEdit: true,
     visible: true,
     current: () => true,
-    missingFolder,
     inRail: false,
-    clean: (text) => text,
-    botName: () => null,
-    taskName: () => null,
-    change: async () => {},
-    add: async () => {},
-    files: [],
-    open: () => {},
+    state: initialState,
+    runtime: { redact: String, redactExcerpt: String } as unknown as Runtime,
+    edits: memoryEdits(vi.fn(), "otto", initialState.connection),
     ...more,
   });
 
@@ -89,6 +101,22 @@ it("F-762: memory on iPhone says the folder is missing and offers no change, Und
 
   await act(async () => renderer.update(list(undefined)));
   expect(buttons(root).some(off)).toBe(false);
+});
+
+it("#8263: adding what a bot remembers happens at the top, where no keyboard covers it", async () => {
+  let renderer!: ReturnType<typeof create>;
+  await act(async () => {
+    renderer = create(list(undefined));
+  });
+  const { root } = renderer;
+  const order = () =>
+    root
+      .findAll((node) => ["memory-text", "memory-preview"].includes(node.props.testID as string))
+      .map((node) => node.props.testID as string);
+  const add = buttons(root).find((node) => node.props.testID === "memory-add-bot")!;
+  await act(async () => add.props.onPress({ nativeEvent: {} }));
+  expect(order()[0]).toBe("memory-text");
+  expect(words(root)[0]).toBe("Otto remembers");
 });
 
 const NOW = new Date(2026, 11, 24, 12).getTime();
@@ -182,7 +210,6 @@ const asked = said("user", "first", "Remember the seeds", { messageId: "question
 const page = transcript(chat.key, [asked], { runs: [run("saved", { anchorItemId: asked.id })] });
 
 async function memories() {
-  prompt.mockClear();
   const client = plainClient(
     connected({
       bots: [plainBot("ada", "Ada"), plainBot("otto", "Otto")],
@@ -196,16 +223,25 @@ async function memories() {
     await send(command);
     return undefined as never;
   });
-  runtime.mockReturnValue({ client, send: apply, handOver, work });
+  const runtime = {
+    client,
+    send: apply,
+    handOver,
+    work,
+    redact: String,
+    redactExcerpt: String,
+  } as unknown as Runtime;
   const draw = (more: Partial<ComponentProps<typeof MemoryList>> = {}) =>
     list(undefined, {
       items: [saved],
       onChat,
-      botName: (id) => client.state.bots.find((bot) => bot.id === id)?.name ?? null,
-      taskName: (id) =>
-        Object.values(client.state.tasksByBot)
-          .flat()
-          .find((row) => row.key === id)?.title ?? null,
+      state: client.state,
+      runtime,
+      edits: memoryEdits(
+        vi.fn().mockResolvedValue({ text: saved.text }),
+        "otto",
+        client.state.connection,
+      ),
       current: () =>
         client.state.connection.status === "connected" &&
         client.state.connection.gatewayId === "gateway-test",
@@ -357,7 +393,9 @@ it.each(["covered", "edit", "add", "machine"])(
         (node) => node.props.label === (choice === "edit" ? "Edit" : "Add"),
       )!;
       await act(async () => button.props.onPress({ nativeEvent: {} }));
-      expect(prompt).toHaveBeenCalled();
+      expect(m.root.findByProps({ testID: "memory-text" }).props.text.value).toBe(
+        choice === "edit" ? saved.text : "",
+      );
     }
     await act(async () => wait.resolve());
     expect(m.onChat).not.toHaveBeenCalled();

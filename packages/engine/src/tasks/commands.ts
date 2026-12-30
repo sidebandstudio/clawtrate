@@ -1,4 +1,4 @@
-import { graphemes } from "@clawtrate/agents";
+import { titleFrom } from "./title.ts";
 import { unsaidApps } from "../bots/unsaid-apps.ts";
 import { BotError } from "../bots/files.ts";
 import { chatPerson, writesIn } from "../devices/writes.ts";
@@ -23,41 +23,7 @@ import type {
   Task,
 } from "../types.ts";
 
-/** A title made from a message is cut to this many characters. */
-export const TITLE_MAX_CHARS = 60;
-/** The title of a task whose first message has no words. */
-export const UNTITLED = "New task";
-
-export { graphemes };
-
-const isSpace = (grapheme: string | undefined): boolean =>
-  grapheme !== undefined && /^\s+$/u.test(grapheme);
-
-/**
- * Cuts `text` to `max` characters, the mark included, between whole characters. At the last word
- * boundary when that keeps at least half of `max`; in the word otherwise.
- */
-export function cutAtWord(text: string, max: number): string {
-  // One more than fits says that it is cut: a long text isn't read to its end for that.
-  const chars = graphemes(text, max + 1);
-  if (chars.length <= max) return text;
-  let end = max - 1;
-  if (!isSpace(chars[end])) {
-    let space = end - 1;
-    while (space > 0 && !isSpace(chars[space])) space--;
-    if (space >= max / 2) end = space;
-  }
-  return `${chars.slice(0, end).join("").trimEnd()}…`;
-}
-
-/** A task's name from its first message: its first line with words, trimmed and cut. */
-export function titleFrom(text: string): string {
-  const line = text
-    .split("\n")
-    .map((each) => each.trim())
-    .find((each) => /[\p{L}\p{N}]/u.test(each));
-  return line === undefined ? UNTITLED : cutAtWord(line, TITLE_MAX_CHARS);
-}
+export { cutAtWord, graphemes, TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./title.ts";
 
 /**
  * The person's messages a task is named from: the first this many. While the task keeps its
@@ -169,6 +135,10 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     const title = typeof command.payload.title === "string" ? command.payload.title.trim() : "";
     if (title === "") return { refused: "A name needs text." };
+    // Compare the name shown on the row, including the placeholder for an unnamed chat.
+    const seen = command.payload.seen;
+    if (seen !== undefined && seen !== (task.title || "New task") && title !== task.title)
+      return { refused: "The chat name changed elsewhere. Check the new name before renaming it." };
     const payload = { title, source: "person" };
     return { events: [{ kind: "task.titled", taskId: task.id, payload }], effects: [] };
   },
@@ -256,7 +226,7 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     // A person can mark an unread task again. Only a repeated report keeps the old mark.
     const byPerson = unread && !command.id.startsWith(REPORT_ID_PREFIX);
     if (unread === was && !byPerson) return NOTHING;
-    // A second device may have marked it unread while an automatic read was in flight.
+    // A second device may have marked it unread while a read was in flight.
     if (!unread && command.payload.ifMarkedAt !== undefined) {
       const at = marks === null ? (task.markedUnreadAt ?? null) : marks.get(task.id);
       if (at !== command.payload.ifMarkedAt) return NOTHING;

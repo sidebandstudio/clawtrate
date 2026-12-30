@@ -2903,6 +2903,31 @@ describe("moving this computer's bots to the engine it joined", () => {
   }
   const CAME = "Files that came with an imported bot, in references/.";
 
+  it("#8361: a moved bot is told of the files it brought, and that it can't check one given at home since", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await giveBoth(at);
+    const { botId, folder } = await movedHome(at);
+    expect(readFileSync(join(folder, "references/trip.txt"), "utf8")).toBe("Train at 9:15.");
+    const later = { botId, name: "later.md", text: "New." };
+    expect(await ask(at.home.me, "call", "bot.reference.add", later)).toEqual({ value: {} });
+    const told = await toldAfterMove(at, botId);
+    expect(told).toContain("- references/trip.txt");
+    expect(told).toContain("- references/prices.csv");
+    expect(told).toContain("other files that aren't on this computer");
+    expect(told).not.toContain("later.md");
+  });
+
+  it("#8361: a moved bot isn't told of a file changed or removed where it works, even with both intact at home", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await giveBoth(at);
+    const { botId, folder } = await movedHome(at);
+    writeFileSync(join(folder, "references/prices.csv"), "A,C");
+    rmSync(join(folder, "references/trip.txt"));
+    const told = await toldAfterMove(at, botId);
+    expect(told).toContain("The files you were given aren't on this computer.");
+    expect(told).not.toMatch(/prices\.csv|trip\.txt|given you no files/);
+  });
+
   it("#4419: a file that came with an imported bot still says so once its bot is moved, on its page and to the bot", async () => {
     const at = await thisComputerAndHome({ joined: true });
     await giveBoth(at);

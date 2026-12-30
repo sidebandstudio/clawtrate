@@ -369,6 +369,7 @@ async function firstRun(
   theme: Theme,
   options: {
     bots?: ImportBotPreview[];
+    routineWarning?: ImportResult["routineWarning"];
     hermes?: boolean;
     readable?: boolean;
     two?: boolean;
@@ -388,7 +389,11 @@ async function firstRun(
       options.homes ??
       homes(options.hermes ?? true, options.readable ?? true, options.two ?? false, options.why),
     importPreview: {
-      [OC]: { product: "openclaw", bots: options.bots ?? FOUR },
+      [OC]: {
+        product: "openclaw",
+        bots: options.bots ?? FOUR,
+        routineWarning: options.routineWarning,
+      },
       [OC_CLAWTRATE]: { product: "openclaw", bots: HERMES_BOTS },
       [HERMES]: { product: "hermes", bots: HERMES_BOTS },
     },
@@ -772,7 +777,15 @@ for (const theme of ["dark", "light"] as const) {
       });
 
       test("9: again later, only what is new", async ({ page }) => {
-        const opened = await choose(page, theme, AGAIN);
+        const opened = await sheet(page, theme, {
+          bots: AGAIN,
+          hermes: false,
+          routineWarning: "unchecked",
+        });
+        await opened.getByRole("button", { name: "Bring over" }).click();
+        await expect(
+          opened.getByText("Clawtrate couldn't check for routines, so none will come over."),
+        ).toBeVisible();
         await expect(opened.getByTestId("bring-bot")).toHaveText([
           /Already here · 6 new chats/,
           /Already here · nothing new/,
@@ -797,7 +810,10 @@ for (const theme of ["dark", "light"] as const) {
       });
 
       test("5: what came, Open each, Undo, and what stayed behind", async ({ page }) => {
-        const opened = await landed(page, theme);
+        const opened = await landed(page, theme, { ...DONE, routineWarning: { withoutBot: 2 } });
+        await expect(
+          opened.getByText("2 routines stay in OpenClaw because their bots aren't there any more."),
+        ).toBeVisible();
         await expect(opened.getByTestId("bring-here").first()).toContainText(
           "112 chats · 3 routines, paused · 5 skills",
         );

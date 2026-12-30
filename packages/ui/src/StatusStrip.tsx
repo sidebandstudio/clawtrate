@@ -175,7 +175,7 @@ export function stripFor(
   const other = otherComputer?.current ? otherInside(otherComputer, connection.computer) : null;
   // Another machine the host stopped trying: what stopped it, and the one thing that fixes it.
   const unreached = connection.engine ? unreachedWords(connection) : null;
-  if (unreached?.key || unreached?.code || unreached?.checkSsh)
+  if (unreached?.key || unreached?.code || unreached?.checkSsh || unreached?.byCode)
     return {
       tone: "danger",
       text: unreached.title.replace(/\.$/, ""),

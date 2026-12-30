@@ -2,8 +2,11 @@ import { barAction } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import {
   OFF_FOR_A_WHILE,
+  CONNECTION_CHANGED,
   gatewayStamp,
   listedBots,
+  sameStamp,
+  type GatewayStamp,
   type ClawtrateState,
   type ConnectionState,
   type UsagePeriod,
@@ -107,6 +110,17 @@ import {
 } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import MARK from "../../assets/logo-mark.png";
+import { memoryEditor, MemoryList } from "../components/MemoryList.tsx";
+import { memoryEdits } from "../../../../packages/ui/src/memory/memory-edits.ts";
+import {
+  ABOUT_YOU,
+  ABOUT_YOU_ROW_LINE,
+  factsWord,
+} from "../../../../packages/ui/src/memory/memory-groups.ts";
+import { useMemoryChanges } from "../../../../packages/ui/src/memory/memory-changes.ts";
+import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
+import { sameShown, shownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { refusalWords } from "../presentation/composer.ts";
 import { Access } from "../components/Access.tsx";
 import { settingsColumn } from "../components/SettingsRows.tsx";
 import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-licenses.ts";
@@ -122,7 +136,7 @@ import {
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import type { Permission } from "../host/push.ts";
 import { machineLabel, sharedMachineLabel, useMachines } from "../machine.ts";
-import { mainRoute, type Route } from "../navigation.ts";
+import { conversationRoute, mainRoute, type Route } from "../navigation.ts";
 import { profileWords } from "../profile-read.ts";
 import { RuntimeContext, useRuntime, type Runtime } from "../runtime.ts";
 import { NotificationsRow, useDeviceNotifications } from "../components/NotificationsRow.tsx";
@@ -156,13 +170,15 @@ import {
 import { TURN_LIMIT } from "../../../../packages/ui/src/settings/turn-limit.ts";
 import { Uncovered } from "../components/FormWords.tsx";
 import { minutesText, TurnLimit } from "./Limits.tsx";
-import { Bar, Usage, USAGE_TITLE } from "./Usage.tsx";
+import { Bar, Usage, USAGE_TITLE, useUsageHistory, type UsageSnapshot } from "./Usage.tsx";
 import { OWNER_UPDATES, runsComputer } from "../../../../packages/ui/src/access.ts";
 import { BOT_SETTINGS_SECTIONS } from "../../../../packages/ui/src/bots/settings-sections.ts";
 import { computersWords } from "../../../../packages/ui/src/settings/computers-words.ts";
 import { NOTIFICATIONS_PAGE_WORDS as N } from "../../../../packages/ui/src/settings/notifications-words.ts";
 import { noPlanLimits, planCard, PLAN_SECTION } from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
+import { namedStamp } from "../gateway-read.ts";
+import { usageBotKey } from "../usage-read.ts";
 import { listNames, toldPlans } from "../presentation/usage.ts";
 import { useSheetAnimation } from "../components/motion.ts";
 import { FONTS, S, stacked, type Appearance, useTheme } from "../theme/index.ts";
@@ -1072,6 +1088,8 @@ function PageStack({
     const shown = held.path.includes(value) && held.drawn.get(value)?.[0];
     held.drawn.set(value, [shown || ++held.pushes, draw(value)]);
   }
+  // A popped profile must release its editor and any outstanding source read immediately.
+  if (!path.includes("aboutYou")) held.drawn.delete("aboutYou");
   held.path = path;
   return (
     <NavigationStack {...props} path={path}>
@@ -1091,6 +1109,7 @@ function PageStack({
 }
 
 type Page =
+  | "aboutYou"
   | "bots"
   | "gateway"
   | "gateways"
@@ -1176,8 +1195,27 @@ export function Settings({
   const [usage, setUsage] = useState<{
     botId: string | null;
     botName?: string;
+    botKey?: string | undefined;
+    overview?: UsageSnapshot;
+    stamp: GatewayStamp;
     period: UsagePeriod;
   } | null>(null);
+  const onUsageComputer = sameStamp(usage?.stamp, gatewayStamp(connection));
+  const selectedBot =
+    onUsageComputer && usage?.botId && engine
+      ? state.bots.find((bot) => bot.id === usage.botId)
+      : undefined;
+  if (usage) {
+    const stamp = namedStamp(usage.stamp, connection);
+    if (stamp !== usage.stamp) setUsage({ ...usage, stamp });
+    if (
+      usage.botId &&
+      engine &&
+      onUsageComputer &&
+      usage.botKey !== (selectedBot && usageBotKey(selectedBot))
+    )
+      setUsage({ ...usage, botId: null });
+  }
   const [rename, setRename] = useState<Rename | null>(null);
   const sheet = useSheetAnimation();
   const vertical = useVerticalBar();
@@ -1210,6 +1248,41 @@ export function Settings({
     redact,
   );
   const connected = connection.status === "connected";
+  const profileKey = JSON.stringify([runtime.generation, gatewayStamp(connection)]);
+  // Folding the Duo moves the page between stacks while its draft or a save may still be open.
+  const [openedProfile, setOpenedProfile] = useState<{
+    key: string;
+    editor: ReturnType<typeof memoryEditor>;
+  } | null>(null);
+  const aboutYou = page === "aboutYou";
+  const profileCurrent = () => {
+    const now = runtime.client.store.get().connection;
+    return now.status === "connected" && sameShown(shownStamp(now), shownStamp(connection));
+  };
+  if (aboutYou && openedProfile?.key !== profileKey) goBack();
+  if (!aboutYou && openedProfile) setOpenedProfile(null);
+  const changes = useMemoryChanges(runtime);
+  const [profileRead, retryProfile] = useKeyedRead(
+    visible && engine && !sample && connected && connection.engine && connection.gatewayId !== null
+      ? JSON.stringify([
+          profileKey,
+          connection.connectedAt,
+          connection.canManage,
+          changes,
+          aboutYou,
+        ])
+      : null,
+    () => send({ type: "listProfileItems" }),
+    runtime,
+  );
+  const facts = profileRead.status === "ready" ? profileRead.value : null;
+  const problem = !connected
+    ? `Connect to ${machine} to read memory.`
+    : profileRead.status === "error"
+      ? `Couldn't read this. ${refusalWords(profileRead.error, runtime.redactExcerpt)}`
+      : facts && facts.unread.length > 0
+        ? `Couldn't read this. ${[...new Set(facts.unread.map((file) => redact(file.reason)))].join(" ")}`
+        : null;
   const canUpdate = manage && (connected || asked);
   const updateWords =
     canUpdate && machine !== undefined && update
@@ -1281,10 +1354,16 @@ export function Settings({
     onClose();
   };
   const follow = (next: string[]) => {
+    if (next.includes("aboutYou") && !aboutYou)
+      setOpenedProfile({ key: profileKey, editor: memoryEditor(runtime.client, profileKey) });
     setRoute(next.filter((value) => value !== "usage" && value !== "usage-bot"));
     if (!next.includes("usage")) setUsage(null);
     else if (!next.includes("usage-bot"))
-      setUsage((held) => (held ? { ...held, botId: null } : USAGE_START));
+      setUsage((held) =>
+        held
+          ? { ...held, botId: null }
+          : { botId: null, period: "week", stamp: gatewayStamp(connection) },
+      );
   };
   // On the rail the frame already keeps Settings clear of the bar; the list's own inset would
   // narrow it again. Each Form reads the safe area itself, so the stack's modifier misses it.
@@ -1344,14 +1423,17 @@ export function Settings({
   const searching = query.trim() !== "";
   const terms = query.trim().toLowerCase().split(/\s+/);
   const matches = (words: string) => terms.every((term) => words.toLowerCase().includes(term));
-  // On the engine, Usage is the plans: its title, and a row a plan on top of Settings.
-  const usageTitle = engine ? PLAN_SECTION : USAGE_TITLE;
+  const history = useUsageHistory(runtime, state, visible && onUsageComputer);
+  const usageTitle = engine && !history?.reading ? PLAN_SECTION : USAGE_TITLE;
   const plans = engine && !sample ? toldPlans(state.accounts.accounts, state.usage?.limits) : [];
   const planRows = plans.filter(({ name }) => matches(`${redact(name)} plan usage limits reset`));
   const weekly = engine && !sample && state.bots.length > 0;
   const showUsage =
     (plans.length === 0 && matches(`${usageTitle} usage limits`)) ||
-    (weekly && planRows.length === 0 && matches("usage weekly limits by bot tokens"));
+    (engine &&
+      !sample &&
+      planRows.length === 0 &&
+      matches(`usage over time history by bot providers tokens ${weekly ? "weekly limits" : ""}`));
   const turnLimit =
     engine &&
     !sample &&
@@ -1533,6 +1615,21 @@ export function Settings({
         <LinkRow to="usage" label={USAGE_TITLE} testID="usage-open" />
       </Group>
     ),
+    facts &&
+      matches(
+        `${ABOUT_YOU} ${ABOUT_YOU_ROW_LINE} profile memory memories facts personalization`,
+      ) && (
+        <Group key="aboutYou">
+          <LinkRow
+            to="aboutYou"
+            testID="about-you-open"
+            icon="person.crop.circle"
+            label={ABOUT_YOU}
+            line={ABOUT_YOU_ROW_LINE}
+            value={facts.unread.length ? undefined : factsWord(facts.items.length)}
+          />
+        </Group>
+      ),
     botRows.length > 0 && (
       <Group key="bots" title={searching || bots.length === 1 ? BOT_SETTINGS : undefined}>
         {searching || bots.length === 1 ? (
@@ -1735,16 +1832,31 @@ export function Settings({
     hosted(
       <Usage
         key={runtime.generation}
+        history={history}
+        {...(engine &&
+          selection.botId &&
+          botId === null &&
+          selection.overview && { preview: selection.overview })}
         state={state}
         now={now}
         botId={botId}
-        botName={selection.botName}
+        botName={selectedBot ? redact(selectedBot.name) : selection.botName}
         period={selection.period}
         onPeriod={(period) => setUsage({ ...selection, period })}
-        onBot={(next, botName) => setUsage({ ...selection, botId: next, botName })}
+        onBot={(next, botName, overview) => {
+          const bot = state.bots.find((each) => each.id === next);
+          setUsage({
+            ...selection,
+            botId: next,
+            botName,
+            overview,
+            botKey: bot && usageBotKey(bot),
+          });
+        }}
       />,
     );
   const titles = {
+    aboutYou: ABOUT_YOU,
     bots: BOT_SETTINGS,
     gateways: M.machines,
     gateway: machine ?? W.gateway,
@@ -1756,6 +1868,40 @@ export function Settings({
     usage: usageTitle,
   };
   const pages: Record<string, (value: string) => ReactNode> = {
+    aboutYou: () =>
+      titled(
+        ABOUT_YOU,
+        <MemoryList
+          key={profileKey}
+          held={openedProfile?.editor}
+          items={facts?.items ?? null}
+          visible={visible && aboutYou}
+          current={profileCurrent}
+          onChat={({ botId, key, messageId, said }) => {
+            const route = {
+              ...conversationRoute(runtime.client.store.get(), { botId, key }),
+              at: messageId === null ? null : { key, messageId, said },
+            };
+            close();
+            onOpen(runtime, route);
+          }}
+          canEdit={connection.canManage && connected}
+          inRail={vertical}
+          state={state}
+          runtime={runtime}
+          problem={problem}
+          retry={connected ? retryProfile : undefined}
+          edits={memoryEdits(
+            (command) => {
+              if (!profileCurrent() || !runtime.client.store.get().connection.canManage)
+                throw new Error(CONNECTION_CHANGED);
+              return send(command);
+            },
+            null,
+            connection,
+          )}
+        />,
+      ),
     bots: () =>
       titled(
         titles.bots,
@@ -2084,5 +2230,3 @@ export function Settings({
     </Modal>
   );
 }
-
-const USAGE_START = { botId: null, period: "week" } as const;

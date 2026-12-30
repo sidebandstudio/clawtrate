@@ -315,8 +315,9 @@ export interface Transport {
    */
   run(name: string, command: string, options: RunOptions): Promise<Answer>;
   /**
-   * On Windows only: `run` with `SSH_KEYS_OPTIONS` before the rest, once a sign-in was refused. Its
-   * `stderr` names the person's key files and account: the package reads one yes or no from it.
+   * On a Mac and on Windows: `run` with `SSH_KEYS_OPTIONS` before the rest, once a sign-in was
+   * refused. Its `stderr` names the person's key files and account: the package reads one yes or no
+   * from it.
    */
   triedKeys?(name: string, command: string, options: RunOptions): Promise<Answer>;
   /**
@@ -456,9 +457,9 @@ export interface Reached {
  *   `/dev/null` or `none`, or the host is `localhost` or a loopback address, reached directly (no
  *   `ProxyJump` or `ProxyCommand`), with no host key alias, and the person's settings say
  *   `NoHostAuthenticationForLocalhost yes`. No command.
- * - `sign-in-failed`: the box refused the sign-in. `passphrase`, on Windows only: it takes a key of
- *   the person's that `ssh` couldn't open, as the key has a passphrase and no agent holds it. Without
- *   it, that isn't ruled out.
+ * - `sign-in-failed`: the box refused the sign-in. `passphrase`, on a Mac and on Windows: it takes a
+ *   key of the person's that `ssh` couldn't open, as the key has a passphrase and no agent holds it.
+ *   Without it, that isn't ruled out.
  * - `unreachable`: the box could not be reached (its name included: one that does not resolve), or
  *   did not answer in time.
  * - `ssh-failed`: any other failure, including an answer that could not be read. `hostKey`: `ssh`

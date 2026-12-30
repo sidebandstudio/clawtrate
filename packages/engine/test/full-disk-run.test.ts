@@ -8,6 +8,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import {
   NOT_SAVED_LINE,
   SAVED_AT_ONCE,
+  STREAM_WRITE_MS,
   UNSAVED_MAX_BYTES,
   WRITE_AGAIN_MS,
 } from "../src/turns/runner.ts";
@@ -289,6 +290,34 @@ it("#5906: what waits is written as the engine closes when there is room by then
   ]);
 });
 
+it.each([-5000, 5000])(
+  "#8332: a clock change of %i ms leaves replies and thoughts on their two-second save interval",
+  async (shift) => {
+    const say = (text: string): ScriptStep => ({
+      type: "say",
+      id: "r",
+      pieces: [text],
+      unfinished: true,
+    });
+    const thought = { type: "work", id: "t", kind: "thinking", title: "Thinking" } as const;
+    const { engine, taskId } = ada([
+      [say("A"), { ...thought, detail: "X" }, HOLD, say("AB"), { ...thought, detail: "XY" }, HOLD],
+    ]);
+    send(engine, taskId, "Go");
+    await settled();
+    const now = engine.clock.now;
+    engine.clock.now = () => now() + shift;
+    engine.clock.advance(500);
+    await goOn(engine);
+    engine.clock.advance(STREAM_WRITE_MS - 501);
+    const before = engine.record.snapshot(taskId);
+    expect([before.messages.at(-1)?.text, before.items[0]?.detail]).toEqual(["A", "X"]);
+    engine.clock.advance(1);
+    const after = killed(engine).record.snapshot(taskId);
+    expect([after.messages.at(-1)?.text, after.items[0]?.detail]).toEqual(["AB", "XY"]);
+  },
+);
+
 it("#5906: an engine that ends with a run's end still waiting never runs the bot again", async () => {
   const { engine, taskId } = ada([[HOLD, ...SAID]]);
   send(engine, taskId, "Start");
@@ -490,6 +519,105 @@ function askJune(engine: Engine, taskId: string) {
   const made = engine.person("task.start", { botId: "bot-2", text: "Look around", startedBy });
   return String(made.events[0]!.taskId);
 }
+
+async function juneAsks(engine: Engine, taskId: string) {
+  await vi.waitFor(() => expect(engine.held).toHaveLength(1));
+  const helper = askJune(engine, taskId);
+  await vi.waitFor(() => expect(engine.held).toHaveLength(2));
+  engine.held[1]!();
+  await vi.waitFor(() => expect(chat(engine, helper).requests).toEqual(["open"]));
+  return helper;
+}
+
+it("#8331: the limit interrupts once with a full disk and leaves an ordinary chat's helper alone", async () => {
+  const { engine, taskId } = ada([[HOLD, ask("approval")]]);
+  engine.person("settings.set", { turnLimitMinutes: 1 });
+  send(engine, taskId, "Go");
+  const helper = await juneAsks(engine, taskId);
+  const slow = Promise.withResolvers<void>();
+  engine.program.stop = () => slow.promise;
+  const room = fill(engine, (command) => command?.kind === "turn.limit");
+  engine.clock.advance(65_000);
+  await settled();
+  expect(engine.program.stopped).toEqual([1]);
+  room();
+  await again(engine);
+  expect(lastTurn(engine, taskId)).toMatchObject({ status: "running", stopReason: "limit" });
+  expect(engine.program.stopped).toEqual([1]);
+  slow.resolve();
+  await settled();
+  expect(lastTurn(engine, taskId)).toMatchObject({ status: "stopped", stopReason: "limit" });
+  expect(chat(engine, helper).requests).toEqual(["open"]);
+});
+
+it("#8331: a routine's limit stops its blocked helper with a full disk and records the reason once", async () => {
+  const { engine } = ada([[HOLD, ask("approval")]]);
+  engine.person("settings.set", { turnLimitMinutes: 1 });
+  const schedule = { kind: "every", ms: 3_600_000, anchor: 0 };
+  const routine = { botId: "bot-1", name: "Morning", text: "Plan.", schedule };
+  const checkInId = engine.person("checkin.create", routine).receipt.made[0];
+  const ran = engine.person("checkin.run", { checkInId });
+  const taskId = String(ran.events.find((event) => event.kind === "message.sent")!.taskId);
+  const helper = await juneAsks(engine, taskId);
+  const room = fill(engine, (command) => command?.kind === "turn.limit");
+  engine.clock.advance(65_000);
+  await settled();
+  expect(engine.program.stopped.toSorted()).toEqual([1, 2]);
+  expect(lastTurn(engine, helper).status).toBe("running");
+  room();
+  await again(engine, 2);
+  expect(lastTurn(engine, taskId)).toMatchObject({
+    status: "stopped",
+    stopReason: "limit",
+    handoffs: [{ taskId: helper, stop: "stopped" }],
+  });
+  expect(lastTurn(engine, helper)).toMatchObject({ status: "stopped", stopReason: null });
+  expect(chat(engine, helper).requests).toEqual(["closed"]);
+  expect(
+    engine.record.eventsAfter(0).filter((event) => event.kind === "turn.stopping"),
+  ).toMatchObject([
+    { taskId, payload: { reason: "limit" } },
+    { taskId: helper, payload: { stoppedFrom: lastTurn(engine, taskId).id } },
+  ]);
+  expect(engine.program.stopped.toSorted()).toEqual([1, 2]);
+});
+
+it("#8331: a run that finishes before its interrupt and the next write keeps its own end", async () => {
+  const { engine, taskId } = ada([[HOLD, ...SAID]]);
+  engine.person("settings.set", { turnLimitMinutes: 1 });
+  send(engine, taskId, "Go");
+  await settled();
+  const slow = Promise.withResolvers<void>();
+  engine.program.stop = () => slow.promise;
+  const room = fill(engine, (command) => command?.kind === "turn.limit");
+  engine.clock.advance(65_000);
+  expect(engine.program.stopped).toEqual([1]);
+  await goOn(engine);
+  slow.resolve();
+  room();
+  await again(engine);
+  expect(lastTurn(engine, taskId)).toMatchObject({ status: "finished", stopReason: null });
+  expect(engine.program.stopped).toEqual([1]);
+});
+
+it("#8331: a kill before the limit can be written leaves the interrupted run stopped on restart", async () => {
+  const { engine, taskId } = ada([[HOLD]]);
+  engine.person("settings.set", { turnLimitMinutes: 1 });
+  send(engine, taskId, "Go");
+  await settled();
+  fill(engine, reports);
+  engine.clock.advance(65_000);
+  await settled();
+  expect(engine.program.stopped).toEqual([1]);
+  const next = killed(engine);
+  await settled();
+  expect(lastTurn(next, taskId)).toMatchObject({
+    status: "stopped",
+    stopReason: null,
+    failureKind: "engine-restarted",
+  });
+  expect(next.agent.prompts).toEqual([]);
+});
 
 /** A person's Stop, as the server takes it: written, or refused by the record and given here. */
 function pressStop(engine: Engine, taskId: string) {

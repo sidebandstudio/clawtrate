@@ -6,6 +6,8 @@
 
 import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "@clawtrate/core";
 
+export const EXCEL_SEPARATOR = /^sep=;(?:\r\n?|\n|$)/i;
+
 export type Table = {
   /** The rows drawn, the first one the header, each with exactly `columns` cells. */
   rows: string[][];
@@ -29,13 +31,14 @@ function fieldEnd(text: string, from: number, delimiter: number): number {
 }
 
 /**
- * The table `text` holds, with `delimiter` between its fields ("," for CSV, a tab for TSV). A
+ * The table `text` holds, with `delimiter` between its fields ("," or ";" for CSV, a tab for TSV). A
  * record ends at `\r\n`, `\r` or `\n`; a line end that ends the text starts no record. Where the
  * text breaks the RFC's form, it is read as written: a quote inside an unquoted field is a quote,
  * what follows a closing quote up to the delimiter stays in the field, and a quote that never
  * closes takes the rest of the text (as when the preview was cut inside it).
  */
-export function tableOf(text: string, delimiter: "," | "\t"): Table {
+export function tableOf(text: string, delimiter: "," | ";" | "\t"): Table {
+  if (delimiter === ";") text = text.replace(EXCEL_SEPARATOR, "");
   const split = delimiter.charCodeAt(0);
   const rows: string[][] = [];
   let totalRows = 0;

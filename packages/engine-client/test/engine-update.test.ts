@@ -378,6 +378,19 @@ describe("updating", () => {
     expect(now.shown()).toEqual({ phase: "restarting", long: true });
   });
 
+  it("#8340: a later version replaces an unseen update result on another computer", async () => {
+    const s = stand();
+    s.updates.update(false);
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.welcome("start-2", "2.0.0");
+    s.welcome("start-3", "2.0.0");
+    expect(s.shown()).toEqual({ phase: "updated", from: "1.0.0", to: "2.0.0" });
+    s.welcome("start-4", "1.0.0");
+    expect(s.shown()).toBeUndefined();
+    expect(s.calls).toHaveLength(1);
+  });
+
   it("#5465: puts away how an update ended once the engine is on another version, updated another way", async () => {
     const ends: [unknown, EngineUpdateState][] = [
       [

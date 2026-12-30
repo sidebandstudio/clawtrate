@@ -24,11 +24,11 @@
           - text: Marlow
           - 'region "Marlow asks: Should I count homes sold more than 90 days ago?"':
             - heading "Should I count homes sold more than 90 days ago?" [level=2]
-            - radiogroup "Should I count homes sold more than 90 days ago?":
+            - group "Should I count homes sold more than 90 days ago?":
               - listitem:
-                - radio "Only the last 90 days"
+                - button "Only the last 90 days"
               - listitem:
-                - radio "Count older ones too"
+                - button "Count older ones too"
             - textbox "Type your own answer"
             - button "Send this answer" [disabled]
     - group: Messaged Pip · When can 14 Willow Lane be toured this week? Sent

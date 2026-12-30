@@ -141,6 +141,7 @@ export type ArtifactPhase =
       body: ArtifactBody;
       /** The whole text, for a body that shows text (what Copy gives); null otherwise. */
       text: string | null;
+      encoding?: string;
       /** The part of the text the pane draws, and what it leaves out; null with no text. */
       preview: Preview | null;
       /**
@@ -206,12 +207,15 @@ export function contentPhase(
 ): ArtifactPhase {
   const type = mimeType || file.mimeType;
   let body = bodyOf(file.name, type, data);
-  const text = TEXT_BODIES.has(body) ? textOf(data) : null;
+  const decoded = TEXT_BODIES.has(body)
+    ? textOf(data, body === "table" || body === "code" ? "text" : undefined)
+    : null;
+  const text = decoded?.text ?? null;
   const preview = text === null ? null : previewOf(text);
   // Keep line endings inside quoted fields exact, without parsing past the preview limit.
   const table =
     body === "table" && preview
-      ? tableOf(preview.cut ? preview.text : text!, delimiterOf(file.name, type))
+      ? tableOf(preview.cut ? preview.text : text!, delimiterOf(file.name, type, preview))
       : null;
   // An empty table has nothing to draw: its text shows.
   if (table?.rows.length === 0) body = "code";
@@ -224,6 +228,7 @@ export function contentPhase(
     data,
     body,
     text,
+    ...(decoded?.encoding && { encoding: decoded.encoding }),
     preview,
     // Counted before anything is rendered: past the bound, the renderer never sees the text.
     sourceOnly:
@@ -1564,8 +1569,12 @@ export function ArtifactBodyView({
       {ARTIFACT_WORDS.textCut(cut)}
     </p>
   );
+  const encoding = phase.encoding && (
+    <p className="reader-why artifact-cut">{ARTIFACT_WORDS.encoding(phase.encoding)}</p>
+  );
   const source = (
     <>
+      {encoding}
       {note}
       <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
     </>
@@ -1639,6 +1648,7 @@ export function ArtifactBodyView({
     case "table":
       return view === "preview" && phase.table ? (
         <>
+          {encoding}
           {ARTIFACT_WORDS.tableCut(phase.table, phase.preview?.cut ?? null) !== null && (
             <p className="reader-why artifact-cut" data-testid="artifact-cut">
               {ARTIFACT_WORDS.tableCut(phase.table, phase.preview?.cut ?? null)}
