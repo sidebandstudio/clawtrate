@@ -164,13 +164,15 @@ export function DuplicateBot({
       ? botNotYet(state, here)
       : null;
   });
-  const why =
-    !here ||
-    here.worksOn !== bot.worksOn ||
-    (bot.source &&
-      (bot.source.createdAt !== here.createdAt || bot.source.botSequence !== here.botSequence))
-      ? `${bot.name} changed. Close this dialog and open Duplicate again.`
-      : duplicateReason(here, connection, machines);
+  // The list is read again after a reconnect. The engine itself refuses a bot of its own that went.
+  const changed = here
+    ? here.worksOn !== bot.worksOn ||
+      (bot.source &&
+        (bot.source.createdAt !== here.createdAt || bot.source.botSequence !== here.botSequence))
+    : bot.worksOn !== undefined;
+  const why = changed
+    ? `${bot.name} changed. Close this dialog and open Duplicate again.`
+    : duplicateReason(here ?? { name: bot.name }, connection, machines);
 
   const halfWay = (source: BotCopySource, press: Press, why: HalfWayAt) => {
     if (live.current) setPhase({ at: "half-way", source, press, why });
