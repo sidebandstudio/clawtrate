@@ -254,11 +254,7 @@ export type FirstBotDraft = {
   creating?: boolean;
 };
 
-type NewBotForms = {
-  draft: NewBotDraft;
-  suggestions: NewBotDraft[];
-};
-type KeptNewBot = NewBotForms & { v1: string | null };
+type KeptNewBot = { draft: NewBotDraft; v1: string | null };
 
 export type DraftPreview = { text: string; at: number };
 
@@ -340,12 +336,8 @@ export type Drafts = {
   /** Wait for the Keychain (undefined) before offering a new random look (null). */
   firstBot(key: string): FirstBotDraft | null | undefined;
   setFirstBot(key: string, form: FirstBotDraft | null): void;
-  newBot(key: string): NewBotForms | undefined;
-  setNewBot(
-    key: string,
-    form: NewBotForms | null,
-    redact: (text: string) => string,
-  ): Promise<boolean>;
+  newBots(key: string): readonly NewBotDraft[] | undefined;
+  setNewBots(key: string, forms: NewBotDraft[], redact: (text: string) => string): Promise<boolean>;
   app(key: string): string | null;
   questionId(key: string): string | null;
   switchAnswer(
@@ -786,7 +778,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   const lost = new Set<string>();
   /** Each named gateway's drafts' chips. */
   const chips = new Map<string, MenuRow>();
-  const newBots = new Map<string, KeptNewBot>();
+  const newBots = new Map<string, KeptNewBot[]>();
   const firstBots = new Map<string, FirstBotDraft>();
   const tasks = new Map<string, readonly string[]>();
   const getTaskKeys = (key: string) => tasks.get(key) ?? NO_TASKS;
@@ -867,7 +859,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       }),
     );
     const apps = [...kept].flatMap(([key]) => (appOf(key) ? [[key, appOf(key)]] : []));
-    const bots = [...newBots].filter(([, form]) => form.v1);
+    const bots = [...newBots].flatMap(([key, forms]) => {
+      const rows = forms.filter((row) => row.v1);
+      return rows.length ? [[key, rows]] : [];
+    });
     const forms = [...firstBots].flatMap(
       ([key, { pairingId, name, picture, account, full, creating }]) =>
         creating
@@ -1196,11 +1191,15 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       // alone keeps its place. One kept with no place, by an earlier version, follows them.
       for (const [key, chip] of kept.chips) if (!earlyChips.has(key)) chips.set(key, chip);
       for (const [key, keys] of kept.taskKeys) if (!earlyTasks.has(key)) tasks.set(key, keys);
-      for (const [key, value] of Object.entries(kept.newBots ?? {}).slice(-MAX_DRAFTS)) {
-        if (!named(key) || dropped.has(key) || newBots.has(key) || !record(value)) continue;
-        const { v1, draft, suggestions } = value as KeptNewBot;
-        if (words(v1) && v1 === formDigest({ key, draft, suggestions }))
-          newBots.set(key, { v1, draft, suggestions });
+      for (const [key, rows] of Object.entries(kept.newBots ?? {}).slice(-MAX_DRAFTS)) {
+        if (!named(key) || dropped.has(key) || !Array.isArray(rows)) continue;
+        const forms = rows.slice(0, MAX_DRAFTS + 1).flatMap((row: unknown) => {
+          if (!record(row)) return [];
+          const { v1, draft } = row as KeptNewBot;
+          if (!words(v1) || v1 !== formDigest({ key, draft })) return [];
+          return [{ draft, v1 }];
+        });
+        if (forms.length) newBots.set(key, [...(newBots.get(key) ?? []), ...forms]);
       }
       for (const [key, value] of Object.entries(kept.firstBots ?? {})) {
         const form = firstBotOf(value);
@@ -1581,20 +1580,30 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       if (!key.startsWith(LOCAL)) void write();
       notify();
     },
-    newBot: (key) => newBots.get(key),
-    setNewBot: (key, form, redact) => {
+    newBots: (key) => newBots.get(key)?.map((row) => row.draft),
+    setNewBots: (key, forms, redact) => {
       if (forgotten || handedOver) return Promise.resolve(false);
       const before = newBots.get(key);
+      const store = read && named(key);
+      // Only cards give way to newer cards, including ones refused and now ordinary drafts.
+      let cards = 0;
+      const rows = forms
+        .filter((form) => form.suggested === undefined || ++cards <= MAX_DRAFTS)
+        .map(
+          (draft) =>
+            before?.find((row) => row.draft === draft) ?? {
+              draft,
+              v1: store ? formDigest({ key, draft }, redact) : null,
+            },
+        );
       newBots.delete(key);
-      let v1 = null;
-      if (form) {
-        const { draft, suggestions } = form;
-        if (named(key)) v1 = formDigest({ key, draft, suggestions }, redact);
-        newBots.set(key, { draft, suggestions, v1 });
-        if (newBots.size > MAX_DRAFTS) newBots.delete(newBots.keys().next().value!);
-      }
+      if (rows.length) newBots.set(key, rows);
+      if (newBots.size > MAX_DRAFTS) newBots.delete(newBots.keys().next().value!);
       notify();
-      return v1 || before?.v1 ? write() : Promise.resolve(false);
+      // A failed read leaves the old drafts alone and this sheet usable in memory.
+      if (!store) return Promise.resolve(false);
+      const current = rows.find(({ draft }) => !draft.parked);
+      return write().then((saved) => saved && current?.v1 !== null);
     },
     firstBot: (key) => (read ? (firstBots.get(key) ?? null) : undefined),
     setFirstBot: (key, form) => {

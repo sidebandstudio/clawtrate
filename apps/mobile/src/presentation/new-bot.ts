@@ -46,7 +46,7 @@ import {
   sharedAccounts,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { atStart, engineMachine } from "../../../../packages/ui/src/format.ts";
-import { MAX_DRAFTS, type Drafts } from "../drafts.ts";
+import type { Drafts } from "../drafts.ts";
 import { refusalWords } from "./composer.ts";
 
 export const STARTER = firstChoice("clawling", "blue");
@@ -120,9 +120,9 @@ export type NewBotDraft = {
   permissions?: "full" | "ask";
   /** The command id stays with the press, even if the models change while the phone is away. */
   tried: string | null;
-  suggested?: BotTeamPress | undefined;
-  /** A refused suggestion becomes an ordinary draft, with the earlier one still waiting. */
-  previous?: NewBotDraft | undefined;
+  /** A refused card (null) becomes an ordinary draft ahead of the person's own. */
+  suggested?: BotTeamPress | null;
+  parked?: boolean;
 };
 
 export const freshNewBot = (): NewBotDraft => ({
@@ -183,28 +183,27 @@ export function useNewBotDraft(
 ) {
   const { gatewayId, target, connectedAt, status, pairingId } = connection;
   const { key } = drafts.place(connection, JSON.stringify(["new-bot", pairingId]));
-  const read = () => drafts.newBot(key);
-  const saved = useSyncExternalStore(drafts.subscribe, read);
-  const draft = saved?.draft ?? freshNewBot();
-  const save = (next: NewBotDraft, suggestions = read()?.suggestions ?? []) =>
-    drafts.setNewBot(
-      key,
-      next.name || next.job || next.picture || next.suggested || next.previous || suggestions.length
-        ? { draft: next, suggestions }
-        : null,
-      redact,
-    );
-  const reset = () => save(read()?.draft.previous ?? freshNewBot());
-  const sent = useRef<string | undefined>(undefined);
+  const forms = () => drafts.newBots(key) ?? [];
+  const read = () => forms().find((each) => !each.parked);
+  const draft = useSyncExternalStore(drafts.subscribe, read) ?? freshNewBot();
+  const save = (next: NewBotDraft | null) => {
+    const current = read();
+    const rest = forms().filter((each) => each !== current);
+    return drafts.setNewBots(key, next ? [next, ...rest] : rest, redact);
+  };
+  const reset = () => save(null);
+  const [unsaved, setUnsaved] = useState<NewBotDraft>();
+  // Don't ask for a receipt while the id is reserved here or its request is in flight.
+  const [local, setLocal] = useState<string | null>(null);
   const commandId = draft.tried;
   const settle = useEffectEvent((id: string, answer: BotMade) => {
-    const current = read()?.draft;
-    if (current?.tried !== id || sent.current === id) return;
+    const current = read();
+    if (current?.tried !== id || local === id) return;
     if (answer.kind === "made" || answer.kind === "removed") void reset();
     if (answer.kind === "refused") void save({ ...current, tried: null, submittedJob: null });
   });
   useEffect(() => {
-    if (!commandId || commandId === sent.current || !gatewayId || status !== "connected") return;
+    if (!commandId || commandId === local || !gatewayId || status !== "connected") return;
     let live = true;
     // A receipt outlives the phone. No receipt yet still leaves the original id for Retry.
     void send({ type: "readBotMade", commandId, stamp: { gatewayId, target } })
@@ -215,14 +214,14 @@ export function useNewBotDraft(
     return () => {
       live = false;
     };
-  }, [key, commandId, status, gatewayId, target, connectedAt, send]);
+  }, [key, commandId, local, status, gatewayId, target, connectedAt, send]);
+  const queued = useRef<SuggestedBot["proposal"] | null>(null);
   return {
     draft,
+    unsaved: draft === unsaved,
     patch: (patch: Partial<NewBotDraft>) => {
-      if (patch.tried && patch.submittedJob) sent.current = patch.tried;
-      const before = read()?.draft ?? freshNewBot();
+      const before = read() ?? freshNewBot();
       const next = { ...before, ...patch };
-      // An answer to an earlier Create mustn't clear an edit made while the phone checked.
       if (
         before.tried &&
         patch.tried === undefined &&
@@ -235,30 +234,39 @@ export function useNewBotDraft(
           before.account !== next.account)
       )
         next.tried = null;
-      return save(next);
+      // If the Keychain fills up at Create, the last saved form already has its own id.
+      if (connection.engine && !next.tried && next.job) {
+        next.tried = randomId();
+        setLocal(next.tried);
+      }
+      if (patch.tried && patch.submittedJob) setLocal(patch.tried);
+      return save(next).then((saved) => {
+        if (!saved) setUnsaved(next);
+      });
     },
+    ended: (id: string) => setLocal((current) => (current === id ? null : current)),
     reset,
     suggest: ({ name, job, proposal }: Pick<SuggestedBot, "name" | "job" | "proposal">) => {
-      const { draft: current, suggestions } = read() ?? { draft: freshNewBot(), suggestions: [] };
-      const same = ({ suggested }: NewBotDraft) =>
-        suggested?.messageId === proposal.messageId && suggested.proposalId === proposal.proposalId;
-      if (same(current)) return;
-      const left = suggestions.find(same);
-      const others = suggestions.filter((each) => each !== left);
-      if (current.suggested) others.push({ ...current, previous: undefined });
-      void save(
-        {
-          ...(left ?? { ...freshNewBot(), name, job, suggested: proposal }),
-          previous: current.suggested ? current.previous : current,
-        },
-        others.slice(-MAX_DRAFTS),
-      );
+      queued.current = proposal;
+      void drafts.ready.then(() => {
+        if (queued.current !== proposal) return;
+        const same = ({ suggested }: NewBotDraft) =>
+          suggested?.messageId === proposal.messageId &&
+          suggested.proposalId === proposal.proposalId;
+        const left = forms().find(same);
+        const next = left
+          ? { ...left, parked: false }
+          : { ...freshNewBot(), name, job, suggested: proposal };
+        const others = forms()
+          .filter((each) => each !== left)
+          .map((each) => (each.suggested && !each.parked ? { ...each, parked: true } : each));
+        void drafts.setNewBots(key, [next, ...others], redact);
+      });
     },
     leave: () => {
+      queued.current = null;
       const current = read();
-      if (!current?.draft.suggested) return;
-      const { previous, ...left } = current.draft;
-      void save(previous ?? freshNewBot(), [...current.suggestions, left].slice(-MAX_DRAFTS));
+      if (current?.suggested) void save({ ...current, parked: true });
     },
   };
 }

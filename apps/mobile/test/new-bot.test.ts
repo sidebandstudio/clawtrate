@@ -20,7 +20,7 @@ import {
   type GatewayAccount,
   type EngineAgent,
 } from "@clawtrate/core";
-import { defaultModelName } from "@clawtrate/engine-client";
+import { defaultModelName, OutcomeUnknownError } from "@clawtrate/engine-client";
 import { AccessibilityInfo } from "react-native";
 import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -43,7 +43,7 @@ import {
   useNewBotDraft,
 } from "../src/presentation/new-bot.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
-import { createDrafts, DRAFTS_KEY } from "../src/drafts.ts";
+import { createDrafts, DRAFTS_KEY, MAX_DRAFTS } from "../src/drafts.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import { creates, engineCreates } from "./fixtures/engine-creates.ts";
@@ -259,7 +259,6 @@ async function sheet(
   const focus = vi.fn();
   let drafts!: ReturnType<typeof useNewBotDraft>;
   const kept = createDrafts(options?.storage ?? memoryStorage());
-  await kept.ready;
   const runtime = {
     drafts: kept,
     send,
@@ -311,7 +310,7 @@ async function sheet(
       renderer.root.findAll(
         (node) => typeof node.type === "string" && node.props.testID?.startsWith("creature-"),
       ),
-    job: (text = JOB) => act(async () => host("new-bot-job").props.onChangeText(text)),
+    job: (text = JOB) => act(async () => void host("new-bot-job").props.onChangeText(text)),
     host,
     press: (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} })),
     text: () => JSON.stringify(renderer.toJSON()),
@@ -322,7 +321,7 @@ async function sheet(
           node.props.accessibilityRole === "radio" &&
           node.props.accessibilityLabel.startsWith(label),
       ),
-    type: (name: string) => act(async () => host("new-bot-name").props.onChangeText(name)),
+    type: (name: string) => act(async () => void host("new-bot-name").props.onChangeText(name)),
     setOpen: (next: boolean) => {
       open = next;
       return revise();
@@ -389,6 +388,123 @@ describe("New bot after a restart", () => {
     await ui.press("new-bot-ask-first-full");
     return ui;
   };
+
+  it.each(["Next", "Create"])(
+    "#8387: a full Keychain at %s warns and the last saved draft already has the receipt id",
+    async (at) => {
+      const storage = memoryStorage();
+      const ui = await open(storage);
+      await ui.type("Fern");
+      await ui.job();
+      if (at === "Create") await ui.press("new-bot-next");
+      vi.spyOn(storage, "set").mockRejectedValue(new Error("Full"));
+      if (at === "Next") await ui.press("new-bot-next");
+      ui.send.mockImplementation(engineCreates(ui.send.getMockImplementation()!));
+      await ui.press("new-bot-create");
+      const commandId = creates(ui.send)[0]!.commandId;
+      expect(ui.text()).toContain("Couldn't save");
+      const back = await open(storage, { receipt: { kind: "none" } });
+      expect(back.send).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "readBotMade", commandId }),
+      );
+      if (at === "Next") await back.press("new-bot-next");
+      await back.press("new-bot-create");
+      expect(creates(back.send)).toMatchObject([{ commandId }]);
+    },
+  );
+
+  it("#8387: the fields wait for the Keychain and opening a card meanwhile preserves the personal draft", async () => {
+    const storage = memoryStorage();
+    await fill(storage);
+    const read = Promise.withResolvers<string>();
+    vi.spyOn(storage, "get").mockReturnValueOnce(read.promise);
+    const ui = await open(storage);
+    expect(ui.text()).not.toContain("new-bot-name");
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await act(async () => {
+      read.resolve(storage.data.get(DRAFTS_KEY)!);
+      await ui.kept.ready;
+    });
+    expect(ui.host("new-bot-name").props.value).toBe("Maple");
+    await ui.leave();
+    const back = await open(storage);
+    await back.press("new-bot-back");
+    expect(back.host("new-bot-name").props.value).toBe("Fern");
+  });
+
+  it("#8387: repeated Keychain read failures still let Create reach the computer", async () => {
+    const storage = memoryStorage();
+    vi.spyOn(storage, "get").mockRejectedValue(new Error("Unavailable"));
+    const ui = await open(storage);
+    await ui.type("Fern");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(creates(ui.send)).toMatchObject([{ name: "Fern" }]);
+    expect(ui.created).toHaveBeenCalledOnce();
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("#8387: a credential in one card leaves another card and the personal draft on disk", async () => {
+    const storage = memoryStorage();
+    const ui = await open(storage, { redact: (text) => text.replaceAll("held-code", "••••") });
+    await ui.type("Fern");
+    const card = { name: "Maple", job: JOB, proposal: SUGGESTION };
+    await ui.suggest(card);
+    await ui.type("Rowan");
+    await ui.leave();
+    await ui.suggest({ ...card, proposal: { ...SUGGESTION, proposalId: "other" } });
+    await ui.job("Check held-code");
+    expect(storage.data.get(DRAFTS_KEY) ?? "").not.toContain("held-code");
+    const back = await open(storage);
+    expect(back.host("new-bot-name").props.value).toBe("Fern");
+    await back.suggest(card);
+    expect(back.host("new-bot-name").props.value).toBe("Rowan");
+  });
+
+  it("#8387: a lost answer is checked after the request ends and again on reconnect", async () => {
+    const storage = memoryStorage();
+    const ui = await fill(storage);
+    const answer = Promise.withResolvers<never>();
+    ui.creation(answer.promise);
+    await ui.press("new-bot-create");
+    const commandId = creates(ui.send)[0]!.commandId;
+    const read = expect.objectContaining({ type: "readBotMade", commandId });
+    expect(ui.send).not.toHaveBeenCalledWith(read);
+    await act(async () => answer.reject(new OutcomeUnknownError()));
+    expect(ui.send).toHaveBeenCalledWith(read);
+    await ui.status("disconnected");
+    const send = ui.send.getMockImplementation()!;
+    ui.send.mockImplementation(async (command) =>
+      command.type === "readBotMade" ? { kind: "made", botId: "fern" } : send(command),
+    );
+    await ui.status("connected");
+    expect(ui.host("new-bot-name").props.value).toBe("");
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("#8387: refused suggestions stay bounded and never displace the personal draft", async () => {
+    const storage = memoryStorage();
+    const ui = await open(storage);
+    await ui.type("Fern");
+    for (let i = 0; i <= MAX_DRAFTS; i++) {
+      await ui.suggest({
+        name: "Maple " + i,
+        job: JOB,
+        proposal: { ...SUGGESTION, proposalId: String(i) },
+      });
+      await ui.press("new-bot-next");
+      ui.send.mockRejectedValueOnce(new Error(BOT_PROPOSAL_ANSWERED));
+      await ui.press("new-bot-create");
+      await ui.leave();
+    }
+    const kept = storage.data.get(DRAFTS_KEY)!;
+    expect(kept).toContain("Fern");
+    expect(kept).not.toContain('"Maple 0"');
+    const back = await open(storage);
+    await back.press("new-bot-back");
+    expect(back.host("new-bot-name").props.value).toBe("Maple " + MAX_DRAFTS);
+  });
 
   it("#8387: New bot keeps the step, name, job, look, account and permissions only on its computer and pairing", async () => {
     const storage = memoryStorage();

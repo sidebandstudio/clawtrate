@@ -6,7 +6,7 @@ import {
   sameStamp,
   type ClawtrateState,
 } from "@clawtrate/core";
-import { Fragment, useEffect, useRef, useState, type ComponentRef } from "react";
+import { Fragment, use, useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
   Keyboard,
@@ -139,39 +139,9 @@ export function NewBotSheet({
   /** A full-screen screen on the app's stack, not a modal of its own. */
   onStack?: boolean;
 }) {
-  return (
-    <NewBot
-      onStack={onStack}
-      state={state}
-      draft={draftState.draft}
-      setDraft={draftState.patch}
-      onClose={onClose}
-      {...(onImport && { onImport })}
-      onCreated={(botId, ask) => {
-        draftState.reset();
-        onCreated(botId, ask);
-      }}
-    />
-  );
-}
-
-function NewBot({
-  state,
-  draft,
-  setDraft: patch,
-  onClose,
-  onCreated,
-  onImport,
-  onStack,
-}: {
-  state: ClawtrateState;
-  draft: NewBotDraft;
-  setDraft: ReturnType<typeof useNewBotDraft>["patch"];
-  onClose: () => void;
-  onCreated: (botId: string, ask?: SetupAsk) => void;
-  onImport?: () => void;
-  onStack: boolean;
-}) {
+  const runtime = useRuntime();
+  use(runtime.drafts.ready);
+  const { draft, patch } = draftState;
   const { c } = useTheme();
   const sheet = useSheetAnimation();
   const { fontScale, width, height } = useWindowDimensions();
@@ -183,7 +153,6 @@ function NewBot({
   const importButton = onImport && (
     <Button label="Import a bot file…" testID="new-bot-import" onPress={onImport} />
   );
-  const runtime = useRuntime();
   const { send, client, redact, engine, simulator } = runtime;
   const machine = sharedMachineLabel(runtime);
   const { accounts, bots, connection } = state;
@@ -289,6 +258,7 @@ function NewBot({
     handledCreation.current = true;
     void send({ type: "dismissBotCreation" }).catch(() => {});
     announce(`Created ${redact(name)}`);
+    void draftState.reset();
     onCreated(botId, job ? newBotSetup(botId, job, stamp, automatic, engine === true) : undefined);
   };
   useEffect(() => {
@@ -329,6 +299,7 @@ function NewBot({
       (finish === undefined && (foot.disabled || !plan))
     )
       return;
+    const commandId = draft.tried ?? randomId();
     pending.current = true;
     setWorking(true);
     setProblem(null);
@@ -352,7 +323,6 @@ function NewBot({
         ? retainedSubmission
         : { text: cleanJob(draft.job), gatewayId: stamp.gatewayId, name, botId: null };
       const job = submission?.text ?? cleanJob(draft.job);
-      const commandId = draft.tried ?? randomId();
       const made =
         !finish && engine && plan?.account
           ? createCommand(
@@ -402,13 +372,14 @@ function NewBot({
       // Refused: the next press is a new Create.
       if (createOutcome(error) === "refused") setDraft({ tried: null });
       const said = error instanceof Error ? error.message : String(error);
-      if (draft.suggested && isProposalRefused(said)) setDraft({ suggested: undefined });
+      if (draft.suggested && isProposalRefused(said)) setDraft({ suggested: null });
       if (live()) {
         setProblem(engine ? createFailedWords(name, error, redact) : COULD_NOT_CREATE);
         announce("Could not create the bot");
       }
     } finally {
       pending.current = false;
+      draftState.ended(commandId);
       if (active.current) setWorking(false);
     }
   };
@@ -697,6 +668,12 @@ function NewBot({
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ padding: 16, gap: 8 }}
         >
+          {draftState.unsaved && (
+            <Txt accessibilityLiveRegion="polite" color="danger">
+              Couldn't save this draft on this iPhone. Check your bots before trying again if the
+              app closes.
+            </Txt>
+          )}
           {!onAccount ? (
             <ClockRow clear={wide}>
               <View style={{ gap: 8 }}>
