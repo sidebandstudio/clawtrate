@@ -38,6 +38,10 @@ export type QuotePlace = {
 type DraftQuote = Quote & { reply?: Pick<ReplyQuote, "at" | "messageId" | "comment" | "tags"> };
 export type HeldQuote = DraftQuote & { id: string };
 
+/** A passage and what was said about it, as words to copy. */
+export const quoted = ({ text, reply }: HeldQuote): string =>
+  [text.replace(/^/gm, "> "), reply?.comment].filter(Boolean).join("\n\n");
+
 // A comment before Add is separate from the passages a message can send. Two occurrences of
 // the same words in a reply, or different selections starting there, can each have a comment.
 type Passage = Pick<ReplyQuote, "messageId" | "at" | "text" | "cut">;

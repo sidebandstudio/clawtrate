@@ -1475,7 +1475,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         const to = answerOf(answers.get(key));
         const text =
           to && get(key) && (to.secret || secretQuestion(key, to.answer) !== false)
-            ? "Unsent answer"
+            ? COMPOSER_WORDS.unsentAnswer
             : bodyOf(chips.get(key) ?? null, get(key)).trim();
         if (text || getTaskKeys(key).length)
           rows.set(taskOf(key), { text, at: edited.get(key) ?? 0 });

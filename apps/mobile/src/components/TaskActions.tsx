@@ -155,7 +155,14 @@ type Handed = { botId: string; at: GatewayStamp; notice: Notice; until: number }
 // line goes to the bot's task list shown next on the same gateway, until the line's time is up.
 const handedByClient = new WeakMap<PhoneClient, readonly Handed[]>();
 
-type OpenRename = { task: Task; held: HeldTask; at: GatewayStamp; nameKey: string };
+type OpenRename = {
+  task: Task;
+  held: HeldTask;
+  at: GatewayStamp;
+  nameKey: string;
+  /** The name the person saw when they chose Rename. */
+  seen: string;
+};
 /** A bot's open rename sheet, shown by the list that has it, or by none since `left`. */
 type SharedRename = { open: OpenRename; owner: object | null; left: number };
 // A rename sheet stays with its bot, not with the list that opened it: folding the Duo moves the
@@ -974,6 +981,7 @@ export function useHostedTaskActions({
           held,
           at,
           nameKey: JSON.stringify([at.target, at.gatewayId, task.key, task.sessionId]),
+          seen: shownTitle(task, renames),
         });
       case "regenerate":
         return void regenerate(held, at);
@@ -1133,7 +1141,7 @@ export function useHostedTaskActions({
     sheet: renaming && (
       <RenameSheet
         key={renaming.task.key}
-        title={redact(renaming.task.title)}
+        title={redact(renaming.seen)}
         draft={names.get(renaming.nameKey)?.text}
         onDraft={(text) => names.set(renaming.nameKey, { text })}
         say={say}
@@ -1142,13 +1150,15 @@ export function useHostedTaskActions({
           setRenaming(null);
         }}
         onSave={(label, text) => {
-          const { task, held, at, nameKey } = renaming;
+          const { task, held, at, nameKey, seen } = renaming;
           // As Send does: while the list waits for its gateway, the words stay in the field; and
           // they stay while the list is behind, reads only, or the task is another now.
           const waits = sendWait(at, latest.current.state);
           if (waits) return waitWords(waits, latest.current.state.connection);
           const why = changed(at, held);
           if (why) return why;
+          // An own rename still on its way may be refused, so what they saw isn't what the engine has.
+          const own = renames.some((each) => each.key === task.key && each.status === "sending");
           const submitted = { text };
           names.set(nameKey, submitted);
           setRenaming(null);
@@ -1165,7 +1175,13 @@ export function useHostedTaskActions({
           setRenames((all) => [...all.filter((each) => each.key !== task.key), attempt]);
           void run(W.renameFailed(task.title), async () => {
             try {
-              await send({ type: "renameTask", key: task.key, label, stamp: at });
+              await send({
+                type: "renameTask",
+                key: task.key,
+                label,
+                ...(!own && { seen }),
+                stamp: at,
+              });
             } catch (failure) {
               // Refused: the old name comes back, and the gateway's words say why.
               if (mounted.current) setRenames((all) => all.filter((each) => each !== attempt));
@@ -1220,7 +1236,7 @@ export function TaskNotice({
   notice: Pick<Notice, "text" | "tone" | "retry">;
   /** It stands over a screen, not in a list: its words scroll, so its buttons stay in reach. */
   pinned?: boolean;
-  undo?: { spoken: string; onPress: () => void } | undefined;
+  undo?: { spoken: string; onPress: () => void; label?: string } | undefined;
   onDismiss: () => void;
 }) {
   const { c } = useTheme();
@@ -1278,7 +1294,7 @@ export function TaskNotice({
       {undo && (
         <Button
           testID="task-notice-restore"
-          label={UNDO_SETTLE}
+          label={undo.label ?? UNDO_SETTLE}
           spoken={redact(undo.spoken)}
           style={{ minHeight: TOUCH.taskRow }}
           onPress={undo.onPress}
