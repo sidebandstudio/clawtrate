@@ -390,6 +390,7 @@ vi.mock("../src/screens/BotTasks.tsx", () => ({
 vi.mock("../src/screens/BotProfile.tsx", () => ({
   BotProfile: ({
     state,
+    onChat,
     onBack,
     onFiles,
     onRoutines,
@@ -403,6 +404,7 @@ vi.mock("../src/screens/BotProfile.tsx", () => ({
       "BotProfile",
       {
         engineId: state.connection.gatewayId,
+        onChat,
         onBack,
         onFiles,
         onRoutines,
@@ -1563,6 +1565,27 @@ it("F-627: the app retires a setup when the bot disappears and returns before Re
     update(createElement(App, {}));
   });
   expect(shown(root, "Chat").props.setupAsk).toBeNull();
+});
+
+it("#8198: the source chat opens over Memory on its computer at the saving message and Back returns there", async () => {
+  const { root } = await shell();
+  await press(shown(root, "Home"), "onProfile");
+  await press(shown(root, "BotProfile"), "onInner");
+  const profile = shown(root, "BotProfile").props;
+  const at = {
+    key: first.key,
+    botId: first.botId,
+    messageId: "seeds",
+    said: "Showing where Spruce saved this.",
+  };
+  await act(async () => profile.onChat(at));
+  expect(shown(root, "Chat").props).toMatchObject({
+    name: first.key,
+    engineId: profile.engineId,
+    at: { messageId: at.messageId, said: at.said },
+  });
+  await back(root);
+  expect(shown(root, "BotProfile").props.inner).toBe(true);
 });
 
 it("F-242: a profile goes Back to the screen it opened from", async () => {

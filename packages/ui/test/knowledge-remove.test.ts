@@ -17,7 +17,8 @@ import {
   REMOVE_STEPS,
 } from "../src/bots/knowledge-words.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
-import { act, bridgeFor, create, setUpRailWorld, type Instance } from "./rail-harness.ts";
+import { readDraft, writeDraft } from "../src/kept-drafts.ts";
+import { act, bridgeFor, create, setUpRailWorld, storage, type Instance } from "./rail-harness.ts";
 
 setUpRailWorld();
 
@@ -110,12 +111,14 @@ async function page(steps: "knowledge" | "skill" | null = null) {
     await act(async () => (found.props.onClick as () => void)());
   };
   return {
+    me,
     said,
     until,
     press,
     button,
     text: () => words(tree.root),
     skill,
+    editKey: `engine:${me.client.state.connection.gatewayId}|skill-edit:${botId}/weekly`,
     instructions: () => tree.root.findAll((node) => node.type === "textarea")[0],
     file: () => readFileSync(at, "utf8"),
     write: (text: string) => writeFileSync(at, text),
@@ -206,4 +209,62 @@ it("#7149: Remove in Knowledge leaves steps changed after the question opened", 
   await e.press(REMOVE);
   await e.press(REMOVE_STEPS);
   await e.until(() => !e.button(OPTIONS("weekly")));
+});
+
+it("#8013: Remove steps in Knowledge keeps edits made in Skills even after the question opens", async () => {
+  const e = await page("knowledge");
+  const key = e.editKey;
+  const stored = `clawtrate.draft.${key}`;
+  const base = { revision: "one", text: "Check the garden.", description: "Once a week." };
+  const edit = JSON.stringify({ base, text: "Check the shed.", description: base.description });
+  const other = JSON.stringify({ base, text: base.text, description: "Every Friday." });
+  const warning = "Save or cancel your change in Skills before removing these steps.";
+  const original = readFileSync(e.skill, "utf8");
+  await e.press(OPTIONS("weekly"));
+  await e.press(REMOVE);
+  // An edit held only in this window.
+  writeDraft(key, edit, true);
+  await e.press(REMOVE_STEPS);
+  await e.until(() => e.text().includes(warning));
+  expect(readDraft(key)).toBe(edit);
+  expect(readFileSync(e.skill, "utf8")).toBe(original);
+
+  // After Cancel here, another window edits just the description.
+  writeDraft(key, "");
+  storage.set(stored, other);
+  await e.press(REMOVE_STEPS);
+  await e.until(() => e.text().includes(warning));
+  expect(storage.get(stored)).toBe(other);
+  expect(readFileSync(e.skill, "utf8")).toBe(original);
+
+  // Once that change is cancelled, a different skill's draft does not prevent removal.
+  storage.delete(stored);
+  storage.set(stored + "-report", edit);
+  await e.press(REMOVE_STEPS);
+  await e.until(() => !e.button(OPTIONS("weekly")));
+  expect(storage.get(stored + "-report")).toBe(edit);
+  storage.delete(stored + "-report");
+});
+
+it("#8030: losing the connection before Add sends no file and gives the draft back for editing", async () => {
+  const e = await page();
+  const type = (value: string) =>
+    act(async () => {
+      const change = e.instructions()!.props.onChange as (event: {
+        target: { value: string };
+      }) => void;
+      change({ target: { value } });
+    });
+  await type("Take the train.");
+  e.me.cut.after = ({ kind }) => kind === "bot.created";
+  await e.press("Add to Ada");
+  const away = "Clawtrate isn't connected to your bots' computer right now. Try again once it is.";
+  await e.until(() => e.text().includes(away));
+  expect(e.instructions()?.props.disabled).toBe(false);
+  expect(e.instructions()?.props.value).toBe("Take the train.");
+  await type("Take the train at noon.");
+  expect(e.instructions()?.props.value).toBe("Take the train at noon.");
+  const sent = e.me.sockets.flatMap(({ sent }) => sent.map(({ kind }) => kind));
+  expect(sent).toContain("bot.created");
+  expect(sent).not.toContain("bot.reference.add");
 });

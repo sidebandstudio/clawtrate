@@ -191,10 +191,10 @@ function useMinuteClock(): number {
 
 type TaskRoute = Extract<Route, { name: "task" }>;
 type NewRoute = Extract<Route, { name: "new" }>;
-/** What one visit to a task's chat opens at: a Search result, or a Messaged card's run. */
+/** What one visit to a task's chat opens at: a message from Search or Memory, or a Messaged card's run. */
 type Visit = {
   compose?: true;
-  at?: Extract<SearchTarget, { kind: "message" }> | null;
+  at?: { key: string; messageId: string; said: string; query?: string } | null;
   arrive?: { key: string; runId: string } | null;
 };
 type StackParams = {
@@ -1360,20 +1360,11 @@ function Screens({
           onOpenTask={(target: OpenTarget) => {
             if (target.key === task.key) return;
             if (target.messageId || target.compose) {
-              const { botId, key, messageId } = target;
+              const { key, messageId } = target;
               return push({
                 ...conversationRoute(client.store.get(), target, "message"),
                 ...(target.compose && { compose: true }),
-                at: messageId
-                  ? {
-                      kind: "message",
-                      botId,
-                      key,
-                      messageId,
-                      said: "Showing the answer",
-                      query: "",
-                    }
-                  : null,
+                at: messageId ? { key, messageId, said: "Showing the answer" } : null,
               });
             }
             if (
@@ -1994,6 +1985,13 @@ function Screens({
                             profile,
                           })
                         }
+                        onChat={({ botId, key, messageId, said }) => {
+                          if (!navigation.isFocused()) return;
+                          push({
+                            ...conversationRoute(client.store.get(), { botId, key }),
+                            at: messageId === null ? null : { key, messageId, said },
+                          });
+                        }}
                         onUsage={() => push({ ...profile, page: "usage" })}
                         onFiles={() => push({ ...profile, page: "files" })}
                         onDelete={(name) =>

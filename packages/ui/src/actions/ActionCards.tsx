@@ -191,7 +191,11 @@ function rowLine(given: ActionCall, env: ActionEnv): RowLine {
       label = `Stopped ${running[0]!.toLowerCase()}${running.slice(1)}`;
       break;
     case "failed":
-      label = row?.failed ?? `Couldn't ${action}`;
+      // A click may have been sent even when the Mac couldn't say where it landed.
+      label =
+        call.engineTool === "computer"
+          ? "Tried to use the computer"
+          : (row?.failed ?? `Couldn't ${action}`);
       break;
     default:
       // A call with no known result must never claim to have finished. Its own words, named the
