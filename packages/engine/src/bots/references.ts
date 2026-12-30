@@ -377,7 +377,12 @@ export function addReferenceFile(
   const folders = folderOf(folder, true)!;
   keepWhatMayBeTheirs(folders, name);
   // Looked at again just before it takes its place: the bot may be writing there too.
-  writeFile(folders, name, text, onlyNew ? () => refuseIfThere(folders, name) : undefined);
+  writeFile(
+    folders,
+    name,
+    text,
+    onlyNew ? { onlyNew: REFERENCE_THERE, check: () => refuseIfThere(folders, name) } : undefined,
+  );
   return { hash: hashText(text), size };
 }
 
