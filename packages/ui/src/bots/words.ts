@@ -342,6 +342,9 @@ export function engineCreateLine(
 export const goneLine = (name: string): string =>
   `${name} isn't available right now. Choose a subscription.`;
 
+export const updateToAsk = (name: string, computer: string) =>
+  `Update ${name} on ${computer} to use ${ASK_FIRST_LABEL}.`;
+
 /**
  * On the engine, why the bot `name` can't ask before changes on `account`: its agent doesn't do that
  * there yet, or its program on `computer` is too old for it. Null for one it can, and on an account
@@ -355,7 +358,10 @@ export const cantAskLine = (
   account?.asksNotYet
     ? asksNotYetLine(ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider), name)
     : account?.programNeeds === "asks"
-      ? `Update ${ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider)} on ${computer} to use ${ASK_FIRST_LABEL}.`
+      ? updateToAsk(
+          ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider),
+          computer,
+        )
       : null;
 
 /** How old a lock's evidence is, against the connection it is shown on. */

@@ -12,6 +12,8 @@ import {
   until,
   type Peer,
 } from "../../../packages/engine-client/test/engine.ts";
+import { answerApproval, NOT_ANSWERED } from "../src/approval-answers.ts";
+import { countedHolds } from "../src/holds.ts";
 import { useWaitingTasks } from "../src/waiting-tasks.ts";
 import { mount } from "./fixtures/render.ts";
 
@@ -85,4 +87,73 @@ describe("#4268: a reply in a task the phone only follows to show it runs", () =
     });
     expect((await reply()).unread).toBe(false);
   });
+});
+
+describe("#8255: a reply in a chat whose preview is held too", () => {
+  const over = async () => {
+    const chat = await working();
+    await leave(chat.me, chat.key);
+    const { apply } = countedHolds((command) => chat.me.apply(command));
+    await act(async () => {
+      await apply({ type: "openSession", key: chat.key, preview: true });
+    });
+    return { ...chat, apply };
+  };
+
+  it("#8255: is left unread while only the preview is open", async () => {
+    const { reply } = await over();
+    expect((await reply()).unread).toBe(true);
+  });
+
+  it("#8255: is read while the chat is open, also once its preview is gone", async () => {
+    const { apply, key, reply } = await over();
+    await act(async () => {
+      await apply({ type: "openSession", key });
+      await apply({ type: "closeSession", key, preview: true });
+    });
+    expect((await reply()).unread).toBe(false);
+  });
+
+  it("#8255: is left unread once the chat is left and only the preview is open", async () => {
+    const { apply, key, reply } = await over();
+    await act(async () => {
+      await apply({ type: "openSession", key });
+      await apply({ type: "closeSession", key });
+    });
+    expect((await reply()).unread).toBe(true);
+  });
+});
+
+it("#8282: a reply is left unread while an old approval's notification is answered there", async () => {
+  const { me, key, reply } = await working();
+  await leave(me, key);
+  const { apply } = countedHolds((command) => me.apply(command));
+  const opened = Promise.withResolvers<void>();
+  const looked = Promise.withResolvers<void>();
+  const said = answerApproval(
+    {
+      client: me.client,
+      // The task's record is still on its way until the reply is in.
+      work: { record: () => undefined },
+      send: async (command) => {
+        await apply(command);
+        if (command.type === "openSession") opened.resolve();
+        else looked.resolve();
+      },
+    },
+    {
+      engineId: me.client.state.connection.gatewayId!,
+      botId: "",
+      taskId: key,
+      turnId: "old",
+      requestId: "old",
+      decision: "deny",
+    },
+    50,
+  );
+  await opened.promise;
+  const row = await reply();
+  await looked.promise;
+  expect(await said).toBe(NOT_ANSWERED.unreachable);
+  expect(row.unread).toBe(true);
 });

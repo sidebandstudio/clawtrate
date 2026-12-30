@@ -386,7 +386,11 @@ it("#8095: the full setup list returns the program made ready in another row", a
   await at.press(at.button("Sign in"));
   await at.now({
     ...start,
-    engineAgents: [...start.engineAgents.slice(0, 2), agent("claude", "ready")],
+    engineAgents: [
+      agent("codex", "ready"),
+      agent("opencode", "not-found"),
+      agent("claude", "ready"),
+    ],
     accounts: {
       ...start.accounts,
       accounts: [...start.accounts.accounts, account(claude)],

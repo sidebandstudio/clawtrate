@@ -529,9 +529,7 @@ export function useBotActions({
     held,
     swipe,
     unhide,
-    notice: notice && (
-      <TaskNotice notice={notice} onRestore={() => {}} onDismiss={() => setNotice(null)} />
-    ),
+    notice: notice && <TaskNotice notice={notice} onDismiss={() => setNotice(null)} />,
     pictureAgain: picture.node,
   };
 }

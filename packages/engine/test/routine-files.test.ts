@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { namedFiles } from "../src/checkins/files.ts";
+import { namedFiles, newlyLost } from "../src/checkins/files.ts";
 import type { ListedRun } from "../src/checkins/state.ts";
 import { startEngine, type CheckIn } from "../src/index.ts";
 import { ROUTINE_FILES_MIGRATION } from "../src/schema.ts";
@@ -226,6 +226,60 @@ describe("a routine's own files", () => {
     expect(given(fern.turns[0]!)).toEqual([[NAME, FIRST]]);
     expect((await runs(again, id)).map(({ status }) => status)).toEqual(["sent"]);
     e.untouched();
+  });
+
+  it("#7940: two names for the same copy need one check per start", async () => {
+    const path = join(tempDir("routine-copy-"), NAME);
+    const stored = vi.fn(() => path);
+    const hash = createHash("sha256").update(FIRST).digest("hex");
+    const files = ["a", "b"].map((id) => ({
+      id,
+      name: id,
+      checkInId: "stock",
+      type: "text/plain",
+      size: FIRST.length,
+      hash,
+    }));
+    const { signal } = new AbortController();
+    writeFileSync(path, FIRST);
+    expect(await newlyLost(files, stored, signal)).toEqual([]);
+    expect(stored).toHaveBeenCalledTimes(1);
+    writeFileSync(path, FIRST.replace("290", "999"));
+    expect(await newlyLost(files, stored, signal)).toEqual(["a", "b"]);
+    expect(stored).toHaveBeenCalledTimes(2);
+  });
+
+  it("#7940: Run now and a scheduled run both refuse a shared copy changed without changing its size", async () => {
+    const e = await twoChats();
+    const { peer, nova } = e.first;
+    const manual = await create(peer, { botId: e.novaId, files: [e.a.fileId] });
+    const shared = (await routine(peer, manual)).files![0]!.id;
+    const scheduled = await create(peer, { botId: e.novaId, files: [shared] });
+    const turns = nova.turns.length;
+    writeFileSync(e.stored(FIRST), FIRST.replace("290", "999"));
+
+    expect(await ask(peer, "command", "checkin.run", { checkInId: manual })).toMatchObject({
+      ok: false,
+      reason: MISSING,
+    });
+    expect(await runs(peer, manual)).toEqual([]);
+    e.clock.advance(HOUR);
+    await vi.waitFor(async () =>
+      expect(await runs(peer, scheduled)).toMatchObject([
+        { status: "failed", reason: MISSING, taskId: null, turnId: null },
+      ]),
+    );
+    for (const id of [manual, scheduled])
+      expect((await routine(peer, id)).files).toMatchObject([{ lost: true }]);
+    expect(nova.turns).toHaveLength(turns);
+
+    // Replacing the bytes for one routine does not silently clear the other's warning.
+    const replacement = await e.put(e.b.taskId, FIRST, peer, NAME, true);
+    await done(peer, "command", "checkin.update", { checkInId: manual, files: [replacement] });
+    await done(peer, "command", "checkin.run", { checkInId: manual });
+    await vi.waitFor(() => expect(nova.turns).toHaveLength(turns + 1));
+    expect(given(nova.turns.at(-1)!)).toEqual([[NAME, FIRST]]);
+    expect((await routine(peer, scheduled)).files).toMatchObject([{ lost: true }]);
   });
 
   it("#6571: a missing file stops the routine once, by name, until another copy is chosen", async () => {

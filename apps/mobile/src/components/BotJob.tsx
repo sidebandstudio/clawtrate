@@ -74,9 +74,10 @@ export function BotJob({
     onEdit?.(busy ? "saving" : changed ? "changed" : null);
   }, [busy, changed, onEdit]);
   const document = connection.engine === true && isJobDocument(job);
+  // A page over the field blocks new edits, but a Save already sent still belongs to it.
   const canEdit =
-    !document && active && connection.canManage && sameStamp(loaded?.stamp, connection);
-  if (draft && (!active || (connection.status === "connected" && !connection.canManage))) {
+    !document && (active || busy) && connection.canManage && sameStamp(loaded?.stamp, connection);
+  if (draft && connection.status === "connected" && !connection.canManage) {
     setDraft(null);
     setProblem(null);
   } else if (draft && loaded && (document || draft.masked !== masked)) {
@@ -173,7 +174,7 @@ export function BotJob({
       <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
         {JOB_ROW}
       </Txt>
-      {draft !== null && canEdit ? (
+      {draft !== null && active && canEdit ? (
         <>
           {conflict && (
             <>
@@ -235,7 +236,7 @@ export function BotJob({
           {value}
           {problem === JOB_CHANGED && <Txt accessibilityRole="alert">{problem}</Txt>}
           {keptDraft}
-          {canEdit && (
+          {active && canEdit && (
             <Button
               label="Change"
               testID="bot-job-change"

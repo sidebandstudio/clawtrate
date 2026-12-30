@@ -107,6 +107,7 @@ function setup(notifications = () => true) {
     activity: vi.fn<Widgets["activity"]>().mockResolvedValue(true),
     activities: vi.fn<Widgets["activities"]>().mockReturnValue([]),
     faces: vi.fn(),
+    showWords: vi.fn(),
     widgetToken: vi.fn(),
     widgetPush: vi.fn(),
     storedEngines: () => [],
