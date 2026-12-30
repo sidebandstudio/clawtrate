@@ -489,7 +489,12 @@ describe("#3873: a bot removes its own skill when the person asks", () => {
       [BACK, back("invoices")],
     ] as const) {
       e.plays[said] = [play];
-      expect(await e.told(said)).toBe(W.shared("invoices"));
+      const told = await e.told(said);
+      expect(told.split("\n")[0]).toBe(W.shared("invoices"));
+      // The bot is given the link to that very switch.
+      expect(told).toMatch(
+        /\[Open Shared skill\]\(clawtrate-setting:shared-skill\/[^/]+\/[^/]+\/invoices\)$/,
+      );
     }
     expect(e.has("invoices")).toBe(true);
     expect(lines(await e.now())).toEqual([]);
