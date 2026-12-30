@@ -179,7 +179,12 @@ export function Providers({
                   testID={`provider-${account.id}`}
                 />
                 {program && (
-                  <AgentUpdate key={`${generation}:${program.agent}`} state={state} row={program} />
+                  <AgentUpdate
+                    key={`${generation}:${program.agent}`}
+                    state={state}
+                    row={program}
+                    grouped
+                  />
                 )}
                 {offersFreeModels(account) && (
                   <>

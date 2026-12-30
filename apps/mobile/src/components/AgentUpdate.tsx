@@ -65,11 +65,13 @@ export function AgentUpdate({
   state,
   row,
   subject,
+  grouped = false,
   busy = false,
 }: {
   state: Programs;
   row: EngineAgent;
   subject?: HelpSubject;
+  grouped?: boolean;
   busy?: boolean;
 }) {
   const { client, send, redact } = useRuntime();
@@ -167,7 +169,7 @@ export function AgentUpdate({
   const body = (
     <View
       testID={`agent-update-${agent}`}
-      style={{ gap: S["space-2"], ...(!subject && { padding: S["space-4"] }) }}
+      style={{ gap: S["space-2"], ...(grouped && { padding: S["space-4"] }) }}
     >
       <Txt size={S["text-sm"]} color={allowed && failed ? "danger" : "text-muted"}>
         {words ?? first}
@@ -211,11 +213,13 @@ export function AgentUpdate({
   );
   return subject ? (
     <RNHostView matchContents={{ vertical: true }}>{body}</RNHostView>
-  ) : (
+  ) : grouped ? (
     <>
       <SettingsDivider />
       {body}
     </>
+  ) : (
+    body
   );
 }
 
