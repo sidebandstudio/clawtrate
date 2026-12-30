@@ -69,6 +69,7 @@ import {
   keyByHand,
   MACHINE_WORDS,
   MACHINES_WORDS,
+  sshProblem,
   stopWords,
   type LinePart,
   type StopWords,
@@ -456,6 +457,7 @@ export type UnreachedWords = {
   key?: true;
   /** What that button says, in place of its own words. */
   button?: string;
+  checkSsh?: string;
   others?: StopWords["others"];
   newKey?: StopWords["newKey"];
 };
@@ -501,10 +503,7 @@ export function unreachedWords(connection: ConnectionState): UnreachedWords | nu
       return { title: MACHINE_WORDS.keyNotKept(name), line: [MACHINE_WORDS.keyNotKeptLine(host)] };
     case "sign-in-failed":
       if (gaveUp.passphrase) return passphraseWords(name);
-      return {
-        title: MACHINE_WORDS.signInFailed(name),
-        line: [MACHINE_WORDS.check, { command: `ssh ${host}` }, MACHINE_WORDS.worksThen],
-      };
+      return sshProblem(MACHINE_WORDS.signInFailed(name), host);
     case "other-key": {
       // As a Connect again that stops at that key says it.
       const { title, line, others } = stopWords(
@@ -1185,6 +1184,36 @@ const SheetOpener = createContext<
 >(() => {});
 export const useOpenOtherComputer = () => useContext(SheetOpener);
 
+/** The window can reopen Add a computer with the saved SSH target filled in. */
+const CheckSsh = createContext<((target: string) => void) | undefined>(undefined);
+
+/** A code adds a connection of its own. An SSH entry is not a code session to renew. */
+export function SshChoices({
+  target,
+  onCheck,
+  onConnected,
+}: {
+  target: string;
+  onCheck?: ((target: string) => void) | undefined;
+  onConnected?: (() => void) | undefined;
+}) {
+  const open = useOpenOtherComputer();
+  const add = useContext(CheckSsh);
+  const check = onCheck ?? add;
+  return (
+    <>
+      {check && (
+        <button type="button" className="button" onClick={() => check(target)}>
+          {MACHINE_WORDS.checkSsh}
+        </button>
+      )}
+      <button type="button" className="button" onClick={() => open("", onConnected)}>
+        {MACHINE_WORDS.connectByCode}
+      </button>
+    </>
+  );
+}
+
 /**
  * Enter link: ends the wait for a yes that `cancel` ends and, once it is over, opens the sheet for
  * the link its command printed. No sheet when there was no wait any more, as one let in meanwhile.
@@ -1319,7 +1348,7 @@ export function OtherComputerSheetProvider({
   children,
 }: {
   here: string;
-  onSsh?: () => void;
+  onSsh?: (target?: string) => void;
   settingsOpen?: boolean;
   children: ReactNode;
 }) {
@@ -1459,7 +1488,9 @@ export function OtherComputerSheetProvider({
         <CodeLeftOver.Provider value={left}>
           <LinkEnterer.Provider value={enter}>
             <HeldChatLink.Provider value={held}>
-              <OpenedLinkTaker.Provider value={taker}>{children}</OpenedLinkTaker.Provider>
+              <OpenedLinkTaker.Provider value={taker}>
+                <CheckSsh.Provider value={onSsh}>{children}</CheckSsh.Provider>
+              </OpenedLinkTaker.Provider>
             </HeldChatLink.Provider>
           </LinkEnterer.Provider>
         </CodeLeftOver.Provider>
@@ -1997,7 +2028,7 @@ export function WaitCard({
   const stopped = stage === "stopped";
   const unreached = stage === "unreached" && checked === null ? unreachedWords(connection) : null;
   const infoId = useId();
-  const under = unreached?.settings || unreached?.code;
+  const under = unreached?.settings || unreached?.code || unreached?.checkSsh;
   const restart = restarting && checked === null && unreached === null && !stopped;
   const press = (checked !== null || !stopped) && !restart && (
     <button
@@ -2050,9 +2081,11 @@ export function WaitCard({
       {under && (
         <div className="settings-card-row other-actions">
           {unreached?.settings && <LocalNetworkButton />}
+          {unreached?.checkSsh && <SshChoices target={unreached.checkSsh} />}
           {press}
         </div>
       )}
+      {unreached?.others && <OtherWays others={unreached.others} />}
       {nameRow}
     </div>
   );
@@ -2215,7 +2248,11 @@ export function EndedCard({
   // Its window was cancelled, and it still waits for the OK the card asks for; or it stopped at
   // what the card says already.
   const said = last.failed?.asked ? keyed?.button : keyed?.title === last.failed?.title;
-  const failed = said ? null : last.failed;
+  // An inconclusive retry cannot clear a changed-key warning.
+  const gaveUp = connection?.wait?.gaveUp;
+  const changedKey =
+    gaveUp?.why === "other-key" || (gaveUp?.why === "key" && gaveUp.found === "other");
+  const failed = said || (keyed && changedKey && last.failed?.checkSsh) ? null : last.failed;
   // Its check that ended is what failed: said once, with Connect again's own button.
   const checked = failed === null ? line : null;
   const waits = connecting && checked === null;
@@ -2318,6 +2355,7 @@ export function EndedCard({
               {KEY_WORDS.make}
             </button>
           )}
+          {failed?.checkSsh && <SshChoices target={failed.checkSsh} />}
           {!waits && (
             <button
               key={label}
@@ -2553,7 +2591,7 @@ export function OtherComputerCover({
             onInstall={onOpenMachine}
           />
         </div>
-      ) : unreached?.code ? (
+      ) : unreached?.code || unreached?.checkSsh ? (
         <div className="other-screen-card">
           <WaitCard connection={connection} check={ownCheck(connection)} />
         </div>

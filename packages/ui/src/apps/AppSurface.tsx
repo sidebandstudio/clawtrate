@@ -76,6 +76,10 @@ function Surface({
   fallbackFocus,
 }: SurfaceProps & { connected: boolean; engine: string | null; pairing: string }) {
   const bridge = useBridge();
+  const canUndo = useClawtrateSelector(
+    ({ connection }) =>
+      connection.status === "connected" && connection.canOperate && connection.saved === undefined,
+  );
   const n = trial ?? app.version;
   const keptPages = useKeptPages();
   const place = usePagePlace(keep?.task, keep?.file, app.id);
@@ -151,6 +155,7 @@ function Surface({
           collections={running.sources.get(shown.n)!.collections}
           session={running.session}
           atRisk={running.atRisk}
+          canUndo={app.saved && canUndo}
           resting={resting}
           {...(keep && {
             place,
@@ -246,6 +251,7 @@ function Running({
   collections,
   session,
   atRisk,
+  canUndo,
   resting,
   onEdited,
   offer,
@@ -261,6 +267,7 @@ function Running({
   collections: AppCollection[];
   session: AppSession;
   atRisk: () => number;
+  canUndo: boolean;
   resting: boolean | undefined;
   onEdited: (edited: boolean) => void;
   offer?: ReactNode;
@@ -280,7 +287,11 @@ function Running({
     () => session.state,
     () => session.state,
   );
-  const { status, connected, pending, unsaved, why } = state;
+  const { status, connected, pending, unsaved } = state;
+  const why =
+    state.needsRestore && canUndo
+      ? "An entry was deleted. In Apps, check What changed for Undo."
+      : state.why;
   const [valuesVersion, setValuesVersion] = useState(0);
   const [refresh, setRefresh] = useState<(() => void) | null>(null);
   const keptPages = useKeptPages();
@@ -376,7 +387,7 @@ function Running({
               Discard
             </button>
           )}
-          {connected && unsaved > 0 && (status === "failed" || state.review?.canRetry) && (
+          {connected && unsaved > 0 && state.canRetry && (
             <button
               type="button"
               className="button"

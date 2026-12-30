@@ -6,6 +6,8 @@
 // the engine nothing, and no credential drawn. The rest of Search is in search-screen.test.ts.
 // Every name and text is invented.
 
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { MAX_SEARCH_QUERY_CHARS, type BridgeCommand } from "@clawtrate/core";
 import { createElement, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -19,7 +21,7 @@ import { createArrangements } from "../src/arrangements.ts";
 import { countedHolds } from "../src/holds.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
-import { Search } from "../src/screens/Search.tsx";
+import { Search, type SearchTarget } from "../src/screens/Search.tsx";
 import { FONTS } from "../src/theme/index.ts";
 import { drawOver, engineChat } from "./fixtures/engine-chat.ts";
 import { sleep, until } from "./fixtures/waits.ts";
@@ -153,6 +155,7 @@ async function searchOn(more?: string, names?: { name: string; label: string }) 
     redactExcerpt: secrets.excerpt,
   });
   const cancelled: number[] = [];
+  const opened: SearchTarget[] = [];
   const renderer = await drawOver(
     chat,
     (state) =>
@@ -163,13 +166,13 @@ async function searchOn(more?: string, names?: { name: string; label: string }) 
         now: Date.now(),
         covered: false,
         onCancel: () => void cancelled.push(1),
-        onOpen: () => {},
+        onOpen: (target) => void opened.push(target),
       }),
     { runtime, dark: true, createNodeMock },
   );
   /** The engine's message searches this phone asked for. */
   const searches = () => chat.sent("messages.search");
-  return { chat, renderer, cancelled, searches, arrangements };
+  return { chat, renderer, cancelled, searches, arrangements, opened };
 }
 
 const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn(), measureInWindow: () => {} };
@@ -229,13 +232,60 @@ describe("the search screen on the engine", () => {
     expect(startsWith(renderer, "search-group-")).toEqual([]);
     expect(all(renderer, "search-status")).toEqual([]);
     const hint = one(renderer, "search-empty");
-    expect(textOf(hint)).toBe("Search bots, tasks, links and messages.");
+    expect(textOf(hint)).toBe("Search bots, tasks, messages, files, links and routines.");
     expect(hint.props.style).toMatchObject({ flex: 1, justifyContent: "center" });
     // The hint centres in the room the keyboard leaves, and moves with it (#2060).
     const padding = renderer.root.findByType(KeyboardPadding);
     expect(padding.findAll((node) => node === hint)).toHaveLength(1);
     await press(one(renderer, "search-cancel"));
     expect(cancelled).toEqual([1]);
+  });
+
+  it("#8228: All finds file paths and routine names and opens them without reading file contents", async () => {
+    const { chat, renderer, opened } = await searchOn();
+    const { botId, home, me } = chat;
+    const folder = join(home, "bots", botId, "Plans");
+    mkdirSync(folder);
+    writeFileSync(join(folder, "garden.txt"), "Water the lawn.");
+    writeFileSync(join(folder, "other.txt"), "Garden");
+    let id = "";
+    await act(async () => {
+      const made = await chat.session.apply({
+        type: "createRoutine",
+        key: "draft",
+        stamp: stamp(me.client),
+        input: {
+          botId,
+          name: "Gárden check",
+          text: "Water the lawn.",
+          schedule: { kind: "every", everyMs: 3600000, expr: null, tz: null, at: null, name: null },
+          target: "isolated",
+          delivery: "none",
+        },
+      });
+      if (made.status !== "saved") throw new Error("Routine not saved");
+      id = made.routine.id;
+    });
+    await type(renderer, "garden");
+    expect(chat.sent("bot.workspace.search")).toEqual([]);
+    await settle(
+      () =>
+        all(renderer, "search-group-files").length === 1 &&
+        all(renderer, "search-group-routines").length === 1,
+    );
+    expect(options(renderer)).toEqual([
+      "File Plans/garden.txt, Otto",
+      "Routine Gárden check, Otto, on. Opens routine.",
+    ]);
+    const file = one(renderer, `search-option-file:${botId}:Plans/garden.txt`);
+    expect(textOf(file)).toBe("garden.txtPlans · Otto");
+    await press(file);
+    await press(one(renderer, `search-option-routine:${id}`));
+    expect(opened).toEqual([
+      { kind: "file", botId, path: "Plans/garden.txt" },
+      { kind: "routine", botId, id },
+    ]);
+    expect(chat.sent("bot.workspace.file")).toEqual([]);
   });
 
   it("#6366: lifting off an unread result without opening it leaves its mark alone", async () => {
