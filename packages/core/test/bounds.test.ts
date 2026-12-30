@@ -366,7 +366,10 @@ it("#5686: the line of a suggested bot keeps its 80-character name and the longe
       job: each.repeat(MAX_BOT_JOB_CHARS),
       receipt: null,
     };
-    const answered = { ...engineLine, receipt: { botId: "maple", name: each.repeat(80) } };
+    const answered = {
+      ...engineLine,
+      receipt: { botId: "maple", name: each.repeat(80), createdAt: 123 },
+    };
     const kept = enforce(TRANSCRIPT, { items: [{ engineLine }, { engineLine: answered }] });
     expect(kept.items.map((item) => item.engineLine)).toEqual([engineLine, answered]);
   }
@@ -584,6 +587,11 @@ describe("#6711: a routine its bot scheduled, on its chat's line", () => {
     const items = [{ missedRun }, { limitLowered }];
     expect(enforce(TRANSCRIPT, { items }).items).toEqual(items);
   });
+});
+
+it("#6307: when the bot was given a message that waited stays with it", () => {
+  const told = { timestamp: 1_000, wentAt: 4_000 };
+  expect(enforce(TRANSCRIPT, { items: [told] }).items).toEqual([told]);
 });
 
 it("#4319: the runs a chat's line says are used stay with it", () => {

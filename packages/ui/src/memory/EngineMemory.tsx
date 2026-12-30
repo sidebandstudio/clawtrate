@@ -194,8 +194,11 @@ export function useMemoryItems({
     let line: string | null = null;
     setTrip({ item, line });
     try {
-      const hold = () => (held = true);
-      messageId = await findSource(bridge, key, source.turnId, mine.signal, hold);
+      if (source.turnId !== null && bridge.getState().transcripts[key] === undefined) {
+        held = true;
+        await bridge.send({ type: "openSession", key, preview: true });
+      }
+      messageId = await findSource(bridge, key, source.turnId, mine.signal);
     } catch (error) {
       line = `Couldn't open this chat. ${errorText(error)}`;
     }
@@ -783,7 +786,13 @@ export function EngineMemory({
           {missingFolder.title} {missingFolder.reason}
         </p>
       )}
-      <MemoryHead name={name} title={title} busy={busy} onBack={onBack} />
+      <MemoryHead
+        name={name}
+        title={title}
+        busy={busy}
+        onBack={onBack}
+        info={`${name} uses changes from its next run on, also in an open chat. A run in progress can still use the old text.`}
+      />
       {!missingFolder && (
         <p>
           {tooLong && `${tooLongLine(name)} `}

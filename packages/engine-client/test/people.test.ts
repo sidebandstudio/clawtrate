@@ -1,9 +1,23 @@
 // The people of a shared engine as an app reads and changes them (#3617), against a real engine in
 // this process: nothing of them in any build, and with them on who is listed, what each may be
 // asked for, and the engine's own words for what it refuses. Every person is a stand-in.
+import { once } from "node:events";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { UnclaimedRoutine } from "@clawtrate/core";
 import { PEOPLE } from "@clawtrate/engine/people";
 import { expect, it, onTestFinished } from "vitest";
+import type { WebSocket } from "ws";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  addDevice,
+  addPerson,
+  createTask,
+  openTestRecord,
+  taskIdOf,
+  testRecord,
+} from "../../engine/test/helpers.ts";
+import { owner as localOwner, serve } from "../../engine/test/socket.ts";
 import { DEVICE_SESSION_ENDED, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
 
@@ -203,4 +217,142 @@ it("#3617: a routine that is nobody's is listed for the owner to take as theirs,
   const [now] = (await unclaimed(owner)) as UnclaimedRoutine[];
   expect(await owner.apply(claim(now!.mark))).toEqual({ kind: "done" });
   expect(await unclaimed(owner)).toEqual([]);
+});
+
+it.each([
+  ["the owner unmarks a team device", true, true],
+  ["the first teammate joins", false, true],
+  ["the owner unmarks a device without a team", true, false],
+] as const)(
+  "#5913: open and cached chats refresh after reconnecting when %s",
+  async (_, marked, team) => {
+    const detail = "Private meeting at noon";
+    const input = { query: "planning" };
+    const e = await engine([
+      [
+        {
+          ...{ type: "work", id: "calendar", kind: "tool_call", status: "completed" },
+          title: "mcp__clawtrate__read_calendar",
+          input,
+          detail,
+        },
+        { type: "say", pieces: ["Done."] },
+      ],
+    ]);
+    const me = await peer(e.address);
+    const botId = await bot(me);
+    const chat = async () => {
+      const { key } = await me.apply({ type: "createTask", botId, text: "Look", label: null });
+      await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+      return key;
+    };
+    const open = await chat();
+    const cached = await chat();
+    me.client.stop();
+    await e.close();
+
+    const path = join(e.home, "record.sqlite");
+    const record = openTestRecord(path);
+    const db = new DatabaseSync(path);
+    const credential = addDevice(record, db, null, ["read", "operate", "manage"], marked);
+    if (marked && team) addPerson(db);
+    db.close();
+    let line: WebSocket | undefined;
+    let blocked = false;
+    const { port } = await serve(record, {
+      bufferedAmount(socket) {
+        line ??= socket;
+        return blocked && socket === line ? 1024 * 1024 : 0;
+      },
+    });
+    const phone = await peer(`ws://127.0.0.1:${port}/ws`, { credential, cacheClosedTasks: 1 });
+    const { client } = phone;
+    for (const key of [open, cached]) {
+      client.follow(key);
+      await until(client, (state) => state.transcripts[key]?.status === "ready");
+      if (marked) expect(client.record(key)!.messages[0]?.directInstruction).toBe(true);
+      expect(client.record(key)).toMatchObject({
+        items: [{ status: "completed", detail }],
+        requests: [],
+      });
+    }
+    client.unfollow(cached);
+    const { turnId, id: itemId } = client.record(open)!.items[0]!;
+    const step = () => client.read("task.item", { taskId: open, turnId, itemId });
+    expect(await step()).toMatchObject({ item: { input, detail } });
+    // A read queued behind another chat's follow makes the engine cut the socket on losing access.
+    blocked = true;
+    client.follow("another");
+    await once(line!, "message");
+    const read = step();
+    await once(line!, "message");
+    if (marked) {
+      const deviceId = record.deviceRows().all()[0]!.id;
+      const owner = await localOwner(port);
+      expect(await owner.call("device.owner.unmark", { deviceId })).toMatchObject({ ok: true });
+    } else {
+      const payload = { personId: "sam", name: "Sam", role: "member" };
+      const joined = record.commit({ id: "join", kind: "person.join", payload, at: Date.now() });
+      expect(joined.receipt.status).toBe("accepted");
+    }
+    await until(client, (state) => state.connection.status === "reconnecting");
+    phone.clock.advance(RETRY_FIRST_MS);
+    const retried = await read;
+    if (team) {
+      expect(retried).toMatchObject({ item: { detail: null } });
+      expect(retried).not.toHaveProperty("item.input");
+    } else expect(retried).toMatchObject({ item: { input, detail } });
+    client.follow(cached);
+    expect.soft(client.state.transcripts[cached]?.status).toBe("loading");
+    for (const key of [open, cached]) {
+      await until(
+        client,
+        ({ transcripts }) => transcripts[key]?.status === "ready" && !transcripts[key].behind,
+      );
+      if (marked)
+        expect.soft(client.record(key)!.messages[0]).not.toHaveProperty("directInstruction");
+      if (!team) continue;
+      expect
+        .soft(client.record(key)!.items[0])
+        .toMatchObject({ status: "completed", detail: null });
+      expect.soft(client.state.transcripts[key]?.runs[0]?.steps[0]).toMatchObject({
+        status: "done",
+        result: { text: "" },
+      });
+    }
+  },
+);
+
+it("#5913: from an older engine, open chats go on from their cursors when the first teammate joined meanwhile", async () => {
+  const path = join(tempDir("older-engine-"), "record.sqlite");
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  const credential = addDevice(record, db, null, ["read", "operate", "manage"]);
+  db.close();
+  const { port } = await serve(record);
+  // An engine from before `settledPrompts` doesn't echo it.
+  const reshape = ({ t, value }: Record<string, unknown>) => {
+    if (t === "answer") delete (value as Record<string, unknown> | null)?.settledPrompts;
+  };
+  const phone = await peer(`ws://127.0.0.1:${port}/ws`, { credential, reshape });
+  const { client } = phone;
+  const chats = ["a", "b", "c"].map((id) => taskIdOf(createTask(record, id)));
+  for (const key of chats) {
+    client.follow(key);
+    await until(client, (state) => state.transcripts[key]?.status === "ready");
+  }
+  phone.sockets.at(-1)!.socket.terminate();
+  await until(client, (state) => state.connection.status === "reconnecting");
+  const payload = { personId: "sam", name: "Sam", role: "member" };
+  const joined = record.commit({ id: "join", kind: "person.join", payload, at: Date.now() });
+  expect(joined.receipt.status).toBe("accepted");
+  phone.clock.advance(RETRY_FIRST_MS);
+  await until(client, (state) => state.connection.ownersAlone);
+  await until(client, ({ transcripts }) =>
+    chats.every((key) => transcripts[key]?.status === "ready" && !transcripts[key].behind),
+  );
+  expect(phone.sockets).toHaveLength(2);
+  expect(phone.sockets[1]!.sent.filter(({ stream }) => stream === "task")).toEqual(
+    chats.map((taskId) => ({ t: "follow", stream: "task", taskId, after: expect.any(Number) })),
+  );
 });

@@ -35,7 +35,7 @@ import { refusalNow, STOP_TASKS_WAIT_MS, UNHEARD_NOTICES } from "../adapter.ts";
 import { Secrets } from "../codex/scrub.ts";
 import { agentCommands, KEPT_OWN_COMMANDS, type OfferedCommand } from "../commands.ts";
 import { forConversation, turnText } from "../context.ts";
-import { isPicture, withFiles, withUnseenFiles } from "../files.ts";
+import { isPicture, withFiles, withPictureNames, withUnseenFiles } from "../files.ts";
 import { homeOf } from "../paths.ts";
 import { ruleKind } from "../rules.ts";
 import { OpenWork } from "../settle.ts";
@@ -44,7 +44,7 @@ import { Untaken } from "../untaken.ts";
 import { addTokens, NO_TOKENS } from "../usage.ts";
 import { Asks } from "./asks.ts";
 import { engineServer } from "../engine-tools.ts";
-import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
+import { failureOf, limitWindow, stampOf, Translator, tryingAgain } from "./events.ts";
 import {
   allowedWithTicket,
   CLAUDE_ENGINE_TICKETS,
@@ -169,6 +169,8 @@ interface Turn {
   queued: boolean;
   /** Claude Code has taken this turn's prompt, so a stop now reaches the turn. */
   begun: boolean;
+  /** Claude Code said it asks the model again, and the model hasn't answered since. */
+  tryingAgain: boolean;
   stopping: boolean;
   /** Claude Code is being told the turn's model, effort or speed; nothing is sent yet. */
   choosing: boolean;
@@ -420,6 +422,7 @@ export class ClaudeSession implements AgentSession {
       leftQueued: undefined,
       queued: false,
       begun: false,
+      tryingAgain: false,
       stopping: false,
       choosing: false,
       answered: false,
@@ -762,7 +765,7 @@ export class ClaudeSession implements AgentSession {
     if (turn.stopping) throw new Error("the turn is being stopped");
     this.#input.beforeActing?.();
     const message = { ...this.#message(input), priority: "next" as const };
-    const taken = turn.untaken.wait(message.uuid!);
+    const taken = turn.untaken.wait(message.uuid!, input.taken);
     this.#push(turn, message);
     input.written?.();
     return taken;
@@ -1038,13 +1041,33 @@ export class ClaudeSession implements AgentSession {
       return;
     }
     if (message.type === "system" && this.#tracked(message)) return;
+    const answers = this.#answering !== "ended" && !turn?.queued ? turn : null;
+    if (message.type === "system" && message.subtype === "api_retry") {
+      const trying = tryingAgain(message);
+      if (!answers?.begun || answers.stopping || trying === undefined) return;
+      // It doesn't say whose request it was. While the turn waits for a call of its own it asks its
+      // model nothing: the request is a helper's.
+      if (this.#translator.ownCallRuns(answers.id)) return;
+      answers.tryingAgain = true;
+      this.#emit({ type: "trying_again", turnId: answers.id, trying });
+      return;
+    }
+    if (
+      answers?.tryingAgain &&
+      (message.type === "stream_event" || message.type === "assistant") &&
+      message.parent_tool_use_id === null
+    ) {
+      answers.tryingAgain = false;
+      this.#emit({ type: "trying_again", turnId: answers.id, trying: null });
+    }
     if (message.type === "rate_limit_event") {
       this.#limit = message.rate_limit_info;
       this.#learnLimits(message.rate_limit_info);
       return;
     }
     if (message.type === "result") return this.#result(message, stamp);
-    if (turn && this.#answering !== "ended" && !turn.queued) {
+    if (answers) {
+      const turn = answers;
       if (message.type === "assistant") this.#answeredBy(message, turn);
       if (message.type === "system" && message.subtype === "model_refusal_fallback") {
         // The turn goes on with another model, which its next reply names, unless that one came
@@ -1507,18 +1530,24 @@ export class ClaudeSession implements AgentSession {
    */
   #message(input: SteerInput & Pick<TurnInput, "context" | "history" | "command">): SDKUserMessage {
     const pictures: PictureBlock[] = [];
+    const pictureFiles: TurnFile[] = [];
     const others: TurnFile[] = [];
     for (const file of input.files ?? []) {
       const picture = pictureOf(file);
       if (picture === undefined) others.push(file);
-      else pictures.push(picture);
+      else {
+        pictures.push(picture);
+        pictureFiles.push(file);
+      }
     }
     const limited = this.#input.answersOnly === true;
-    const text = turnText(input, others, limited ? withUnseenFiles : withFiles);
+    const text = turnText(
+      { ...input, text: withPictureNames(input.text, pictureFiles, input.command) },
+      others,
+      limited ? withUnseenFiles : withFiles,
+    );
     const content: SDKUserMessage["message"]["content"] =
-      pictures.length === 0
-        ? text
-        : [...pictures, ...(text === "" ? [] : [{ type: "text" as const, text }])];
+      pictures.length === 0 ? text : [...pictures, { type: "text", text }];
     const uuid = this.#deps.newUuid() as NonNullable<SDKUserMessage["uuid"]>;
     const plain = input.command !== true && /^\s*\//u.test(text);
     return {

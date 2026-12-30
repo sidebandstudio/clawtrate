@@ -8,7 +8,7 @@ import { gatewayStamp, replacedItem, type MemoryChange, type Run } from "@clawtr
 import { useContext, useEffect, useState } from "react";
 import { ActionEnvContext } from "../actions/ActionCards.tsx";
 import { useBridge, useBridgeIfAny, useClawtrateSelector } from "../bridge.tsx";
-import { noteMemoryChanged } from "./memory-changes.ts";
+import { noteMemoryChanged, useMemoryChanges } from "./memory-changes.ts";
 import { memoryWriterFor } from "./memory-groups.ts";
 import { differsLine, receiptLine, receiptTitle, savedLine } from "./receipt-words.ts";
 
@@ -41,7 +41,7 @@ function MemoryReceipt({ step, runId }: { step: Run["steps"][number]; runId: str
   const state = bridge.getState();
   const item = env ? replacedItem(step, runId, env.taskKey, state) : null;
   const [change, setChange] = useState<MemoryChange | null>(null);
-  const [revision, setRevision] = useState(0);
+  const revision = useMemoryChanges();
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const botId = item?.botId;
@@ -84,7 +84,6 @@ function MemoryReceipt({ step, runId }: { step: Run["steps"][number]; runId: str
       .finally(() => {
         setBusy(false);
         // What it reads now, either way: a refusal names a newer edit, which then shows first.
-        setRevision((value) => value + 1);
         noteMemoryChanged();
       });
   };

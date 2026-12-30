@@ -3,8 +3,8 @@
 // link the engine refuses says why on its own chip.
 
 import { expect, test, type Page } from "@playwright/test";
-import { LINK_OWN_TASK, LINK_TOO_MANY } from "../packages/engine/src/wire/frames.ts";
-import { THREAD_STATE_WORDS } from "../packages/ui/src/thread-links.ts";
+import { LINK_OWN_TASK } from "../packages/engine/src/wire/frames.ts";
+import { THREAD_STATE_WORDS, tooManyLinks } from "../packages/ui/src/thread-links.ts";
 import { seedArchive, seedBot, seedConnection, seedDelete, seedTask } from "./seed.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
@@ -119,7 +119,9 @@ test("a link the engine refuses marks its own chip, and the words and chips stay
   await expect(page.getByTestId("transcript-turn")).toHaveCount(0);
 });
 
-test("a refusal of the whole list is the send's error, and marks no chip", async ({ page }) => {
+test("more chats than one message links are said in the message box, and mark no chip", async ({
+  page,
+}) => {
   const botId = await seedBot(URL, "Rowan");
   const beds: string[] = [];
   for (let n = 1; n <= 9; n += 1) beds.push(await seedTask(URL, botId, `Bed ${n}`));
@@ -129,10 +131,11 @@ test("a refusal of the whole list is the send's error, and marks no chip", async
   await openTask(page, "Rowan", "Plan");
   await expect(chips(page)).toHaveCount(9);
   await send(page, "All of them");
-  await expect(page.getByRole("group", { name: "Notifications" })).toContainText(LINK_TOO_MANY);
+  await expect(page.locator(".attachments-note")).toHaveText(tooManyLinks(9)!);
   await expect(chips(page)).toHaveCount(9);
   await expect(chips(page).and(page.locator('[data-tone="danger"]'))).toHaveCount(0);
   await expect(field(page)).toHaveValue("All of them");
+  await expect(page.getByTestId("transcript-turn")).toHaveCount(0);
 });
 
 test('"Start as new task" with an archived chip makes no task, and the chip says why', async ({
@@ -191,7 +194,7 @@ test("#6479: of two tasks of one name, the one looked at from the draft is the o
   await expect(page.locator("h1.task-line")).toContainText("Plan");
   await field(page).fill("Use the count ");
   const options = page.getByRole("option", {
-    name: /^Orders Pignut · (?:Updated .+|Task [12] of 2) Task$/,
+    name: /^Orders Pignut · (?:Updated .+|Chat [12] of 2) Chat$/,
   });
   const back = page.getByTestId("way-back");
   // The older one, then the one with the message: each chip opens its own chat.
@@ -231,7 +234,7 @@ test("#6479: a link to another bot's task says who will read it, until this chat
   await chip(page, "Letters");
   const reach = page.locator(".attachments-reach");
   await expect(reach).toHaveText(
-    "Sending this link may let Bogbean read Moschatel's task, including later messages. You can unlink it.",
+    "Sending this link may let Bogbean read Moschatel's chat, including later messages. You can unlink it.",
   );
   // Sent to the task's own bot instead, it lets nobody new read it.
   await field(page).fill("@Moschatel");
@@ -239,7 +242,7 @@ test("#6479: a link to another bot's task says who will read it, until this chat
   await expect(page.getByTestId("hand-to-chip")).toBeVisible();
   await expect(reach).toHaveCount(0);
   await page.getByTestId("hand-to-chip").getByRole("button").click();
-  await expect(reach).toContainText("Bogbean read Moschatel's task");
+  await expect(reach).toContainText("Bogbean read Moschatel's chat");
   await send(page, "Read these");
   await expect(sentChips(page)).toContainText("Letters");
   await expect(reach).toHaveCount(0);
@@ -247,12 +250,12 @@ test("#6479: a link to another bot's task says who will read it, until this chat
   await chip(page, "Letters");
   await expect(reach).toHaveCount(0);
   await sentChips(page).getByRole("button", { name: "Unlink Letters" }).click();
-  await expect(reach).toContainText("Bogbean read Moschatel's task");
+  await expect(reach).toContainText("Bogbean read Moschatel's chat");
   // To a third bot, Unlink in this chat would end nothing.
   await field(page).fill("@Milkweed");
   await page.getByRole("option", { name: /^@Milkweed/ }).click();
   await expect(reach).toHaveText(
-    "Sending this link may let Milkweed read Moschatel's task, including later messages.",
+    "Sending this link may let Milkweed read Moschatel's chat, including later messages.",
   );
 });
 
@@ -272,7 +275,7 @@ test("#6482: a draft with a deleted task's link says to remove it, and then goes
   await field(page).fill("Check this count");
   await seedDelete(URL, order);
   const note = page.getByText(
-    "Remove the unavailable link “Order” to send. To link another task, type @.",
+    "Remove the unavailable link “Order” to send. To link another chat, type @.",
   );
   await expect(note).toBeVisible();
   await expect(stale).toHaveAttribute("data-tone", "danger");

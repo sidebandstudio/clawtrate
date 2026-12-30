@@ -227,7 +227,7 @@ export const editable = (target: EventTarget | null): boolean =>
 
 /**
  * Select-all in the reading view: the file's own text and nothing of the bar, the strip or the
- * composer. A PDF's text is its pages' text layers; any other kind, its body.
+ * composer. Take the text layers of a PDF, or just the lines or changed rows of a comparison.
  */
 export function selectPageText(body: HTMLElement | null): void {
   const selection = window.getSelection();
@@ -238,7 +238,10 @@ export function selectPageText(body: HTMLElement | null): void {
     range.setStartBefore(layers[0]!);
     range.setEndAfter(layers[layers.length - 1]!);
   } else {
-    const content = body.querySelector(".code-view, .reader-preview") ?? body;
+    const content =
+      body.querySelector(
+        ".code-view, .reader-preview, .compare-lines, .reader-compare .artifact-table",
+      ) ?? body;
     range.selectNodeContents(content);
   }
   selection.removeAllRanges();

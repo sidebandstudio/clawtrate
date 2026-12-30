@@ -195,6 +195,7 @@ for (const [where, name, open, decision] of [
   }) => {
     await open(page);
     const button = press(page, name);
+    await expect(button).toBeEnabled();
     const before = await decided(page);
     for (const key of ["Enter", " "] as const) {
       await button.focus();
@@ -216,6 +217,7 @@ for (const [where, open, at, decision] of [
     page,
   }) => {
     await open(page);
+    await expect(press(page, at)).toBeEnabled();
     await press(page, at).focus();
     await repeatsAlone(page, "Enter", true);
     await settle(page);

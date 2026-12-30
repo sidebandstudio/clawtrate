@@ -76,6 +76,9 @@ export const CHIPS_SHARE = 0.2;
 export const chipsMaxHeight = (windowHeight: number) =>
   Math.max(TOUCH.taskRow, Math.round(windowHeight * CHIPS_SHARE));
 
+export const fileCountLimit = (limits: SendLimits | null) =>
+  Math.min((limits ?? DEFAULT_LIMITS).files, MAX_ATTACHMENTS_PER_MESSAGE);
+
 /** A chosen file as drawn. */
 export type ChipRow = {
   key: string;
@@ -115,11 +118,13 @@ export function attachedView(
     error: string | null;
     gone?: true;
     unkept?: "iPhone" | "iPad" | true;
+    engine?: object;
   }>,
   message: { taskKey: string; text: string; steer: boolean; replyToId?: string | null },
   given: SendLimits | null,
 ): AttachedView {
   const limits = given ?? DEFAULT_LIMITS;
+  const most = fileCountLimit(limits);
   let overLimit = false;
   // A gone one doesn't go: the message is sent without it.
   const going = chips.filter((chip) => !chip.gone);
@@ -136,7 +141,8 @@ export function attachedView(
       name: chip.name,
       line: refusal ?? (chip.unkept ? ATTACH_WORDS.notKeptIfClosed(chip.unkept) : size(chip.bytes)),
       refused: refusal !== null,
-      picture: !chip.gone && isImageType(chip.mimeType),
+      // One the engine keeps has no copy here to show.
+      picture: !chip.gone && !chip.engine && isImageType(chip.mimeType),
       uri: chip.uri,
     };
   });
@@ -163,7 +169,7 @@ export function attachedView(
     note,
     sendReason:
       note ?? (overLimit ? ATTACH_WORDS.tooLarge : refused ? ATTACH_WORDS.cannotSend : null),
-    most: Math.min(limits.files, MAX_ATTACHMENTS_PER_MESSAGE),
-    room: Math.min(limits.files, MAX_ATTACHMENTS_PER_MESSAGE) - chips.length,
+    most,
+    room: most - chips.length,
   };
 }

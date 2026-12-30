@@ -4,11 +4,24 @@
 export const GATEWAY_CHANGED_MESSAGE = "The selected gateway changed. Choose again.";
 /** What an open task says when its live updates couldn't be started, after the tries again. */
 export const LIVE_UPDATES_NOT_STARTED = "Live updates for this task couldn't be started.";
+/** What an open task says once the engine has it no more. */
+export const NO_SUCH_TASK = "This task no longer exists.";
 /** Why a write stamped on an earlier connection target is not sent (`requireSameGateway`). */
 export const CONNECTION_CHANGED =
   "The connection changed since this screen was read, so nothing was sent. Look again, then try again.";
 /** The same refusal on the engine, where there is no gateway to name. */
 export const CHANGED_WHILE_CHOOSING = "This changed while you were choosing. Choose again.";
+/** What a person reads of a press that couldn't be asked of the engine, with no connection (#7254). */
+export const ENGINE_AWAY =
+  "Clawtrate isn't connected to your bots' computer right now. Try again once it is.";
+/**
+ * The same of an answer that never came: it may have taken. "didn't confirm" is what screens tell it
+ * by where the error's name is lost.
+ */
+export const ENGINE_UNCONFIRMED =
+  "Your bots' computer didn't confirm this. Check whether it changed before you try again.";
+/** How Try again says first that its copy went, where the message that never ran may still be there. */
+export const SENT_AGAIN = "Your message was sent again.";
 /** What the Effort menu says when the bot's effort was changed elsewhere since it was drawn. */
 export const EFFORT_CHANGED_ELSEWHERE =
   "The effort was changed elsewhere. Choose again if you still want yours.";

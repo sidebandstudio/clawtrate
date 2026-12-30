@@ -21,6 +21,7 @@ import {
   type ShellBotTeam,
 } from "../wire/frames.ts";
 import { NOT_IN_TEAM } from "../connections/google-models.ts";
+import { keepLeadOnly } from "./lead-only.ts";
 import { isClosedTo } from "./bot.ts";
 import { sameName, whyNotReady } from "./record.ts";
 import {
@@ -363,6 +364,7 @@ export const BOT_TEAM_PROJECTORS: Record<string, Projector> = {
   },
   "botTeam.proposal.receipt": receiptProjector,
   "botTeam.restored"(db, event) {
+    keepLeadOnly(db);
     db.prepare("UPDATE bot_teams SET removed_at = NULL WHERE id = ?").run(
       String(event.payload.teamId),
     );
@@ -416,8 +418,8 @@ function toShown(db: DatabaseSync, team: KeptBotTeam): BotTeam {
 /** The teams not removed, each with what its bots are now. */
 const shownTeams = (db: DatabaseSync): BotTeam[] => teamsOf(db).map((team) => toShown(db, team));
 
-/** The same teams for the shell, each with the chat a person goes on with. */
-export function shellBotTeams(db: DatabaseSync): ShellBotTeam[] {
+/** Record the matching chats newest first, once for all viewers of this shell. */
+export function shellBotTeams(db: DatabaseSync, matching?: Map<string, string[]>): ShellBotTeam[] {
   return shownTeams(db).map((team) => {
     const chats = db
       .prepare(
@@ -427,11 +429,18 @@ export function shellBotTeams(db: DatabaseSync): ShellBotTeam[] {
          ORDER BY chat.rowid DESC`,
       )
       .all(team.id, team.route, team.leadBotId);
-    const now = team.members.map((member) => member.botId).toSorted();
-    const same = chats.find((chat) => {
+    const now = team.members
+      .map((member) => member.botId)
+      .toSorted()
+      .join();
+    const same: string[] = [];
+    for (const chat of chats) {
       const began = (JSON.parse(String(chat.members_json)) as Member[]).map((each) => each.botId);
-      return began.toSorted().join() === now.join();
-    });
+      if (began.toSorted().join() !== now) continue;
+      same.push(String(chat.task_id));
+      if (!matching) break;
+    }
+    if (same.length) matching?.set(team.id, same);
     const members = team.members.map((member) =>
       member.removed
         ? {
@@ -442,7 +451,7 @@ export function shellBotTeams(db: DatabaseSync): ShellBotTeam[] {
           }
         : member,
     );
-    return { ...team, members, chatId: same === undefined ? null : String(same.task_id) };
+    return { ...team, members, chatId: same[0] ?? null };
   });
 }
 

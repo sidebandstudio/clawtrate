@@ -402,6 +402,54 @@ describe("your message on its way to the engine", () => {
     expect(all(renderer, "outgoing")).toHaveLength(0);
   });
 
+  it("#6319: a file the engine kept from a message taken back is in the box as a file, and goes with the next message under the engine's id", async () => {
+    const pace = paced();
+    const { chat, renderer, runtime, draft, send } = await drawn([[PAUSE], [], []], {
+      agent: { clock: pace.clock },
+    });
+    const { session, key } = chat;
+    await act(() =>
+      session.apply({
+        type: "sendMessage",
+        key,
+        text: "Plan Saturday",
+        mode: "auto",
+        attachmentIds: [],
+      }),
+    );
+    await settle(() => chat.task().status === "running");
+    const file = chat.files.add(
+      { fileName: "notes.txt", mimeType: "text/plain" },
+      NOTES.length,
+      () => toBase64(NOTES),
+    ).id;
+    const { messageId } = await act(() =>
+      session.apply({
+        type: "sendMessage",
+        key,
+        text: "Read these",
+        mode: "queue",
+        attachmentIds: [file],
+      }),
+    );
+    await settle(() => !!chat.me.client.record(key)?.messages.some((m) => m.id === messageId));
+    const back = await act(() => session.apply({ type: "takeBackMessage", key, messageId }));
+    const kept = back.attachments[0]!.id;
+    await act(async () => runtime.attached.putBack(draft(), back.attachments));
+    // No copy of it is here to preview.
+    expect(textOf(one(renderer, "attached-file"))).toContain("notes.txt");
+    expect(one(renderer, "attached-file").findAll((node) => "source" in node.props)).toEqual([]);
+    await act(() => pace.next());
+    await settle(() => chat.task().status !== "running");
+    await send(NEXT);
+    await settle(() => chat.sent("message.send").length === 3);
+    expect(chat.sent("message.send").at(-1)).toMatchObject({ text: NEXT, files: [kept] });
+    await settle(() => all(renderer, "outgoing").length === 0);
+    const sent = chat.me.client.record(key)!.messages.find((m) => m.text === NEXT)!;
+    expect(sent.files.map((each) => each.name)).toEqual(["notes.txt"]);
+    expect(all(renderer, "attached-file")).toHaveLength(0);
+  });
+
   it("whose answer is lost, keeps its row while it waits for the connection, and is in the chat once, with nothing given back", async () => {
     const { chat, renderer, runtime, transcript, draft, send } = await drawn([[]]);
     chat.held.hold(answersAndEvents);

@@ -343,9 +343,11 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
           ...each,
           asksNotYet: true as const,
         }));
+        const bot = { ...chat.bot(), permissions };
+        const bots = state.bots.map((each) => (each.id === bot.id ? bot : each));
         return createElement(DuplicateSheet, {
-          state: { ...state, accounts: { ...state.accounts, accounts: cant } },
-          bot: { ...chat.bot(), permissions },
+          state: { ...state, bots, accounts: { ...state.accounts, accounts: cant } },
+          bot,
           onClose: () => {},
         });
       });

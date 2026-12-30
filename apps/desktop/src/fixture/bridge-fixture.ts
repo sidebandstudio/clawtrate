@@ -36,6 +36,7 @@ import {
   readbackPending,
   resolveRequest,
   markQuestion,
+  CHANGED_WHILE_CHOOSING,
   GATEWAY_CHANGED_MESSAGE,
   cleanGatewayName,
   handedFileList,
@@ -154,6 +155,7 @@ import {
 export const FIXTURE_INFO: HostInfo = {
   kind: "web",
   version: "0.1.0",
+  system: { name: "macOS", version: "15.4" },
   deviceName: "Clawtrate Web",
 };
 
@@ -265,6 +267,8 @@ function loaded(now: number, gateway: boolean): ClawtrateState {
     // The fixture's engine runs bots on another computer, so the pages that offer one are drawn. A
     // scene for an engine that doesn't takes this away.
     botsElsewhere: true,
+    // An engine lists its other computers to whoever may manage it, also when there are none.
+    ...(!gateway && { workMachines: [] }),
     tasksByBot: fixtureTasks(now, bots),
     transcripts: fixtureTranscripts(now, bots),
     unroutedApprovals: [],
@@ -1061,7 +1065,7 @@ export function createFixtureBridge(
     set({ ...state, transcripts });
     return true;
   };
-  const reopenRefusals = new Set<(key: string, error: string) => void>();
+  const reopens = new Set<(key: string, error: string | null) => void>();
   const linkListeners = new Set<(link: ChatLinkDelivery) => void>();
   let linksOpened = 0;
   const reads: string[] = [];
@@ -1142,6 +1146,13 @@ export function createFixtureBridge(
     if (teamed) {
       sent.push(command);
       return teamed;
+    }
+    if (command.type === "removeWidget" && state.widgets) {
+      sent.push(command);
+      if (!sameStamp(command.stamp, gatewayStamp(state.connection)))
+        throw new Error(CHANGED_WHILE_CHOOSING);
+      set({ ...state, widgets: state.widgets.filter(({ id }) => id !== command.widgetId) });
+      return;
     }
     const ofApp = appsCommand(command, () => state, set);
     if (ofApp) {
@@ -2018,16 +2029,16 @@ export function createFixtureBridge(
     sendFrom: async (view, command) => {
       await apply(command, view);
     },
-    onReopenRefused(listener) {
-      reopenRefusals.add(listener);
-      return () => reopenRefusals.delete(listener);
+    onReopen(listener) {
+      reopens.add(listener);
+      return () => reopens.delete(listener);
     },
     refuseReopen(key, error) {
       if (!releaseHold(key, PAGE_VIEW) && key in state.transcripts) {
         pageOmitted.add(key);
         publish();
       }
-      for (const listener of reopenRefusals) listener(key, error);
+      for (const listener of reopens) listener(key, error);
     },
     onChatLink(listener) {
       linkListeners.add(listener);

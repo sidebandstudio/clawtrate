@@ -45,6 +45,72 @@ async function wentOnce(page: Page) {
   expect(await sent(page, "sendMessage")).toMatchObject([{ text: DRAFT }]);
 }
 
+test("#7463: Command-Return in the sidebar task menu leaves the draft unsent", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+  });
+  await openFixture(page, `gateway=on&scene=main&${CHAT}`);
+  await box(page).fill(DRAFT);
+  const title = "Disk almost full on the media box";
+  await page.getByTestId("task").filter({ hasText: title }).first().hover();
+  await page.getByRole("button", { name: `More for ${title}` }).click();
+  const menu = page.getByRole("menu", { name: title });
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.press("Meta+Enter");
+  await settle(page);
+  expect(await sent(page, "sendMessage")).toEqual([]);
+  await expect(box(page)).toHaveValue(DRAFT);
+});
+
+test("#7463: the menu keeps the window's shortcuts until Escape returns them to the chat", async ({
+  page,
+}) => {
+  await openFixture(page, `gateway=on&scene=main&${CHAT}&sort=manual`);
+  await box(page).fill(DRAFT);
+  await page.getByRole("button", { name: /^Sort bots/ }).click();
+  const menu = page.getByRole("menu", { name: "Sort bots" });
+  const focused = menu.locator(":focus");
+  await expect(focused).toHaveCount(1);
+  for (const key of ["i", "f", "n", "k", "\\", "[", "/", "2"]) {
+    await page.keyboard.press(`ControlOrMeta+${key}`);
+    await settle(page);
+    await expect(focused, key).toHaveCount(1);
+    await expect(work(page)).toHaveCount(0);
+  }
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator(".title-pill-name")).toHaveText("Otto");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await wentOnce(page);
+});
+
+test("#7463: Control-Tab closes the menu without switching bots on the same press", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=main&${CHAT}`);
+  await page.getByRole("button", { name: /^Sort bots/ }).click();
+  const menu = page.getByRole("menu", { name: "Sort bots" });
+  await expect(menu.locator(":focus")).toHaveCount(1);
+  await page.keyboard.press("Control+Tab");
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator(".title-pill-name")).toHaveText("Otto");
+  await page.keyboard.press("Control+Tab");
+  await expect(page.locator(".title-pill-name")).toHaveText("Juniper");
+});
+
+for (const text of ["Ask @", "/"])
+  test(`#7463: Command-Return still sends with the ${text.at(-1)} list beside the field`, async ({
+    page,
+  }) => {
+    await openFixture(page, `gateway=on&scene=composer&${CHAT}`);
+    await box(page).pressSequentially(text);
+    await expect(page.getByRole("listbox")).toBeVisible();
+    await expect(box(page)).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(box(page)).toHaveValue("");
+    expect(await sent(page, "sendMessage")).toMatchObject([{ text }]);
+  });
+
 /** Opened over the chat, then closed. */
 const CLOSED = [
   {
