@@ -787,7 +787,11 @@ describe("the main process's own part of a quit", () => {
       "const choice = confirmQuit();",
     );
     expect(main.replace(/\s+/g, " ")).toContain(
-      "updates.askRestart( id, seen, restartQuestion( () => thisMac?.state ?? null, () => confirmQuit(true), askQuit.losses, ), )",
+      "const updateQuestion = () => restartQuestion( () => thisMac?.state ?? null, () => confirmQuit(true), askQuit.losses, );",
+    );
+    expect(main).toContain("updates.askRestart(id, seen, updateQuestion())");
+    expect(part("const updateMenu = menuUpdates(", "\n  });")).toContain(
+      "question: updateQuestion,",
     );
     const move = part("const moveHost =", "\n};");
     // Shutting the Mac down, it asks nothing and moves nothing, and opens nothing after it.

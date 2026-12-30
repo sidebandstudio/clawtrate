@@ -104,11 +104,11 @@ export async function startDesktopUpdates(
           (entry) => entry.label === "Check for Updates…",
         );
         if (!item) throw Error("Missing update menu item");
-        const show = dialog.showMessageBoxSync;
-        dialog.showMessageBoxSync = (...args: unknown[]) => {
-          dialog.showMessageBoxSync = show;
+        const show = dialog.showMessageBox;
+        dialog.showMessageBox = async (...args: unknown[]) => {
+          dialog.showMessageBox = show;
           appendFileSync(join(profile, "update-dialog"), JSON.stringify(args.at(-1)));
-          return 1;
+          return { response: 1, checkboxChecked: false };
         };
         (item.click as () => void)();
       });

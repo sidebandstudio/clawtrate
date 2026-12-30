@@ -23,6 +23,7 @@ import {
 import {
   app,
   autoUpdater,
+  BaseWindow,
   BrowserWindow,
   clipboard,
   dialog,
@@ -387,6 +388,8 @@ const callChecks = new AbortController();
 let endingSession = false;
 /** Takes a quit's question off the window: Clawtrate goes, whatever is answered. */
 const goes = new AbortController();
+/** Dismiss a menu sheet before Quit asks its own question, even if that quit is cancelled. */
+let menuQuit = new AbortController();
 let refreshMenuBar: (() => void) | undefined;
 
 // A link waits here until the window takes it; the window is told one is waiting.
@@ -1532,12 +1535,38 @@ async function startInterface(): Promise<void> {
       () => confirmQuit(true),
       askQuit.losses,
     );
+  let saver = false;
+  let locked = false;
   const updateMenu = menuUpdates({
+    signal: () => AbortSignal.any([goes.signal, menuQuit.signal]),
+    inFront: () => isInFront() && !locked && !saver,
     service: () => (started ? updates : null),
-    show: (options) => dialog.showMessageBoxSync(options),
+    async show(options) {
+      if (quitting || endingSession || options.signal?.aborted) return options.cancelId ?? 0;
+      const over = window && !window.isDestroyed() && !putAway ? window : null;
+      if (over?.isVisible() && !over.isMinimized())
+        return (await dialog.showMessageBox(over, options)).response;
+      // On macOS an unparented message box blocks even with the promise API, and ignores
+      // cancellation. Give the sheet a temporary native parent without opening a page.
+      const parent = new BaseWindow({
+        frame: false,
+        transparent: true,
+        hasShadow: false,
+        width: 1,
+        height: 1,
+        show: false,
+      });
+      try {
+        parent.showInactive();
+        return (await dialog.showMessageBox(parent, options)).response;
+      } finally {
+        if (!parent.isDestroyed()) parent.destroy();
+      }
+    },
     open: openExternally,
     question: updateQuestion,
     send(id) {
+      if (!window || window.isDestroyed()) return "closed";
       const page = appWindow();
       page?.webContents.send("clawtrate:update:warning", id);
       return !!page;
@@ -1767,9 +1796,7 @@ async function startInterface(): Promise<void> {
   }
   // At launch and every hour, by itself: nothing downloads unless background downloads are on.
   updates.checkHourly();
-  let saver = false;
   if (process.platform === "darwin") {
-    let locked = false;
     powerMonitor.on("lock-screen", () => (locked = true));
     powerMonitor.on("unlock-screen", () => (locked = false));
     const saverOn = systemPreferences.subscribeNotification(
@@ -2665,10 +2692,12 @@ const SAVE_CLEANUP_MS = 500;
 /** The longest a quit waits for a machine's forward to close. */
 const MACHINES_CLOSE_MS = 5_000;
 app.on("before-quit", (event) => {
+  menuQuit.abort();
   if (!quitting) {
     const choice = confirmQuit();
     if (choice === "keep" || choice === "cancel") {
       event.preventDefault();
+      menuQuit = new AbortController();
       stayOpen(choice);
       return;
     }

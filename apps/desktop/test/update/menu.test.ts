@@ -3,7 +3,7 @@ import type {
   DesktopUpdateSnapshot,
   DesktopUpdateState,
 } from "@clawtrate/core";
-import type { MessageBoxSyncOptions } from "electron";
+import type { MessageBoxOptions } from "electron";
 import { expect, it, vi } from "vitest";
 import { menuUpdates } from "../../src/main/update/menu.ts";
 
@@ -45,15 +45,30 @@ function setup(state: DesktopUpdateState = { kind: "not-checked" }) {
       current = reply.snapshot;
       return reply;
     }),
-    askRestart: vi.fn(async () => accepted({ kind: "handed-to-system", ...offer })),
+    askRestart: vi.fn(async (_id: unknown, _seen: unknown, question: () => unknown) => {
+      question();
+      return accepted({ kind: "handed-to-system", ...offer });
+    }),
   };
-  const show = vi.fn((options: MessageBoxSyncOptions) => options.defaultId ?? 0);
+  const show = vi.fn(async (options: MessageBoxOptions) => options.defaultId ?? 0);
+  const exit = new AbortController();
+  const inFront = vi.fn(() => true);
   const open = vi.fn();
   const send = vi.fn((_id: number) => false);
-  const guard = vi.fn(() => "cancel" as const);
-  const menu = menuUpdates({ service: () => service, show, open, send, question: () => guard });
+  const guard = vi.fn((): "cancel" | undefined => undefined);
+  const menu = menuUpdates({
+    signal: () => exit.signal,
+    inFront,
+    service: () => service,
+    show,
+    open,
+    send,
+    question: () => guard,
+  });
   return {
     ...service,
+    exit,
+    inFront,
     checkSource: service.check,
     initial,
     accepted,
@@ -81,7 +96,7 @@ it("#8174: the menu checks the selected track and shows the running version with
 it("#8174: Download leads to a separate restart choice and Later leaves the download alone", async () => {
   const m = setup();
   m.checkSource.mockResolvedValue(m.accepted(offered));
-  m.show.mockReturnValueOnce(0);
+  m.show.mockResolvedValueOnce(0);
   await m.check();
   expect(m.show.mock.calls[0]![0]).toMatchObject({
     message: expect.stringContaining("1.2.4"),
@@ -102,7 +117,7 @@ it("#8174: when the page cannot answer, the person can still restart with the us
   m.send.mockImplementation(() => {
     throw new Error("page gone");
   });
-  m.show.mockReturnValue(0);
+  m.show.mockResolvedValue(0);
   await m.check();
   expect(m.checkSource).not.toHaveBeenCalled();
   expect(m.show.mock.calls[0]![0]).toMatchObject({
@@ -110,7 +125,8 @@ it("#8174: when the page cannot answer, the person can still restart with the us
     defaultId: 1,
   });
   expect(m.show.mock.calls[0]![0].detail).toContain("1.2.4");
-  expect(m.askRestart).toHaveBeenCalledExactlyOnceWith("release", 12, m.guard);
+  expect(m.askRestart).toHaveBeenCalledExactlyOnceWith("release", 12, expect.any(Function));
+  expect(m.guard).toHaveBeenCalledOnce();
 });
 
 it("#8174: a frozen page times out and only a fresh answer can describe messages before restart", async () => {
@@ -174,7 +190,7 @@ it("#8174: a failed check explains why and opens the website only on request", a
     detail: expect.stringContaining("too long"),
     buttons: ["Open Website", "Later"],
   });
-  m.show.mockReturnValueOnce(0);
+  m.show.mockResolvedValueOnce(0);
   await m.check();
   expect(m.open).toHaveBeenCalledExactlyOnceWith("https://clawtrate.dev/");
 });
@@ -205,11 +221,144 @@ it("#8174: an administrator password is explained before a manual restart", asyn
 it("#8174: an offer withdrawn while waiting for the page cannot restart", async () => {
   const m = setup(verified);
   m.send.mockReturnValue(true);
-  m.show.mockReturnValue(0);
+  m.show.mockResolvedValue(0);
   const waiting = m.check();
   m.initial.install = { kind: "unavailable-in-this-build", reason: "artifact-changed" };
   m.answered(m.send.mock.calls[0]![0], "");
   await waiting;
   expect(m.askRestart).not.toHaveBeenCalled();
   expect(m.show.mock.calls[0]![0].message).toContain("Check again");
+});
+
+it.each(["check", "download"] as const)(
+  "#8174: quitting during a %s suppresses its answer and all later actions",
+  async (phase) => {
+    const m = setup();
+    const held = Promise.withResolvers<DesktopUpdateReply>();
+    m.show.mockResolvedValue(0);
+    if (phase === "check") m.checkSource.mockReturnValueOnce(held.promise);
+    else {
+      m.checkSource.mockResolvedValueOnce(m.accepted(offered));
+      m.download.mockReturnValueOnce(held.promise);
+    }
+    const run = m.check();
+    if (phase === "download") await vi.waitFor(() => expect(m.download).toHaveBeenCalledOnce());
+    m.exit.abort();
+    held.resolve(m.accepted(phase === "check" ? offered : verified));
+    await run;
+    await m.check();
+    expect(m.checkSource).toHaveBeenCalledOnce();
+    expect(m.show).toHaveBeenCalledTimes(phase === "check" ? 0 : 1);
+    expect(m.send).not.toHaveBeenCalled();
+    expect(m.askRestart).not.toHaveBeenCalled();
+  },
+);
+
+it("#8174: quitting dismisses the open sheet and even a late Download answer starts nothing", async () => {
+  const m = setup();
+  const box = Promise.withResolvers<number>();
+  m.checkSource.mockResolvedValueOnce(m.accepted(offered));
+  m.show.mockReturnValueOnce(box.promise);
+  const run = m.check();
+  await vi.waitFor(() => expect(m.show).toHaveBeenCalledOnce());
+  m.exit.abort();
+  expect(m.show.mock.calls[0]![0].signal?.aborted).toBe(true);
+  box.resolve(0);
+  await run;
+  expect(m.download).not.toHaveBeenCalled();
+});
+
+it.each(["away", "slow"])(
+  "#8174: after a download while %s, Restart waits for a fresh press",
+  async (reason) => {
+    const m = setup();
+    const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+    try {
+      m.checkSource.mockResolvedValueOnce(m.accepted(offered));
+      m.show.mockResolvedValueOnce(0);
+      const download = m.download.getMockImplementation()!;
+      m.download.mockImplementationOnce(async () => {
+        if (reason === "slow") now.mockReturnValue(62000);
+        else m.inFront.mockReturnValue(false);
+        return download();
+      });
+      await m.check();
+      expect(m.show).toHaveBeenCalledOnce();
+      expect(m.send).not.toHaveBeenCalled();
+      m.inFront.mockReturnValue(true);
+      await m.check();
+      expect(m.show.mock.calls[1]![0].buttons).toEqual(["Restart to Update", "Later"]);
+      expect(m.checkSource).toHaveBeenCalledOnce();
+    } finally {
+      now.mockRestore();
+    }
+  },
+);
+
+it.each([false, true])(
+  "#8174: a refused pause explains the engine did not answer unless the person cancelled (%s)",
+  async (cancel) => {
+    const m = setup(verified);
+    m.show.mockResolvedValueOnce(0);
+    m.guard.mockReturnValue("cancel");
+    m.askRestart.mockImplementationOnce(async (_id, _seen, question) => {
+      if (cancel) question();
+      return m.accepted(verified);
+    });
+    await m.check();
+    expect(m.show).toHaveBeenCalledTimes(cancel ? 1 : 2);
+    if (!cancel)
+      expect(m.show.mock.calls[1]![0]).toMatchObject({
+        detail: expect.stringContaining("didn't answer"),
+        buttons: ["Open Website", "Later"],
+        defaultId: 1,
+        cancelId: 1,
+      });
+  },
+);
+
+it("#8174: a second press reports the current download percentage without starting another download or stacking sheets", async () => {
+  const m = setup();
+  const held = Promise.withResolvers<DesktopUpdateReply>();
+  const progress = Promise.withResolvers<number>();
+  m.checkSource.mockResolvedValueOnce(m.accepted(offered));
+  m.show.mockResolvedValueOnce(0).mockReturnValueOnce(progress.promise);
+  m.download.mockImplementationOnce(() => {
+    m.initial.state = { kind: "downloading", version: offer.version, received: 23, expected: 50 };
+    return held.promise;
+  });
+  const run = m.check();
+  await vi.waitFor(() => expect(m.download).toHaveBeenCalledOnce());
+  const second = m.check();
+  await m.check();
+  expect(m.show).toHaveBeenCalledTimes(2);
+  expect(m.show.mock.calls[1]![0].message).toMatch(/downloading.*46%/i);
+  expect(m.download).toHaveBeenCalledOnce();
+  expect(m.checkSource).toHaveBeenCalledOnce();
+  progress.resolve(0);
+  await second;
+  held.resolve(m.accepted(verified));
+  await run;
+});
+
+it("#8174: an error from the update source and a busy updater have different answers", async () => {
+  const m = setup();
+  m.checkSource
+    .mockResolvedValueOnce(m.accepted({ kind: "failed", stage: "check", reason: "http-status" }))
+    .mockResolvedValueOnce({ outcome: "busy", snapshot: m.initial });
+  await m.check();
+  await m.check();
+  expect(m.show.mock.calls[0]![0].detail).toContain("answered with an error");
+  expect(m.show.mock.calls[1]![0].message).toContain("in progress");
+});
+
+it("#8174: a restart error names the restart and a staged update explains the next quit", async () => {
+  const m = setup(verified);
+  m.show.mockResolvedValueOnce(0);
+  m.askRestart.mockRejectedValueOnce(new Error("no answer"));
+  await m.check();
+  expect(m.show.mock.calls[1]![0].message).toContain("restart");
+  m.initial.state = { kind: "handed-to-system", ...offer };
+  await m.check();
+  expect(m.show.mock.calls[2]![0].message).toContain("when you quit");
 });
