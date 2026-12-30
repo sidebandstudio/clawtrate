@@ -83,6 +83,7 @@ vi.mock("react-native", async () => {
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
+    FlatList: (await import("./flat-list-native.ts")).FlatList,
     Pressable: "Pressable",
     Modal: "Modal",
     StyleSheet: { absoluteFill: {} },

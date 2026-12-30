@@ -106,6 +106,7 @@ import {
   type SettleCircle as CircleState,
   type TaskSheet,
 } from "../presentation/task-actions.ts";
+import { useCurrent } from "../presentation/kept.ts";
 import type { MenuActions } from "../presentation/chat-menu.ts";
 import { useRuntime } from "../runtime.ts";
 import type { PhoneClient } from "../engine.ts";
@@ -980,6 +981,9 @@ export function useHostedTaskActions({
     }
   };
 
+  // A kept row acts on the offer it showed, with the list's current visit and callbacks.
+  const latestActions = useCurrent({ choose, tapCircle })!;
+
   /** A listed task's row: held, its sheet; with VoiceOver, the same choices as actions. */
   const row = (task: Task, unread: boolean): HeldRow => {
     const actions = heldTaskActions(task, writes, liveWrite, tasks, engine);
@@ -1008,7 +1012,7 @@ export function useHostedTaskActions({
           if (offer !== at.target || !action) return;
           const why = notHere(at, action !== "copy" && action !== "beside");
           if (why) return tell({ text: why, tone: "danger" });
-          choose(action, held, unread, pinned, at);
+          latestActions.choose(action, held, unread, pinned, at);
         },
       },
       accessibilityActions: spokenActions.map((action) => ({
@@ -1017,7 +1021,7 @@ export function useHostedTaskActions({
       })),
       onAccessibilityAction: ({ nativeEvent }) => {
         const action = spokenActions.find((each) => each === nativeEvent.actionName);
-        if (action) choose(action, held, unread, pinned, at);
+        if (action) latestActions.choose(action, held, unread, pinned, at);
       },
     };
   };
@@ -1037,7 +1041,13 @@ export function useHostedTaskActions({
             tone: "accent",
             onPress: () => {
               done();
-              choose("archive", heldListed(task), false, task.pinned === true, opened);
+              latestActions.choose(
+                "archive",
+                heldListed(task),
+                false,
+                task.pinned === true,
+                opened,
+              );
             },
           },
         ]
@@ -1067,13 +1077,31 @@ export function useHostedTaskActions({
             checked.has(task.key),
           )
         : null;
-    return state && { key: task.key, title: task.title, state, onPress: () => tapCircle(task) };
+    return (
+      state && {
+        key: task.key,
+        title: task.title,
+        state,
+        onPress: () => latestActions.tapCircle(task),
+      }
+    );
   };
 
   return {
     row,
     swipe,
     circle,
+    rowInputs: (task: Task) => [
+      opened,
+      here,
+      writes,
+      liveWrite,
+      engine,
+      !!onOpenBeside,
+      checked.has(task.key),
+      // The main conversation can have a row before the engine lists it for Copy link.
+      task.isMain && linkOffered(task, tasks),
+    ],
     /** The title a row shows: a rename sent from here at once. */
     title: (task: Task) => shownTitle(task, renames),
     busy: (key: string) => busy.has(key),

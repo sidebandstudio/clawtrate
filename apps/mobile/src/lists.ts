@@ -290,21 +290,30 @@ export function taskRows(
   unreadSeen: SeenMap = seen,
   engine = false,
 ): TaskRow[] {
-  return tasks.map((task) => {
-    const shown = rowTask(task, current, engine);
-    const state = taskState(shown, seen, null);
-    const unread = isUnread(task, unreadSeen);
-    const time = task.updatedAt === null ? "" : taskTime(shown, now);
-    const spoken = taskLabel(task, state, unread);
-    return {
-      task,
-      title: task.title,
-      time,
-      state,
-      unread,
-      spoken: time ? `${spoken}, ${time}` : spoken,
-    };
-  });
+  return tasks.map((task) => taskRow(task, seen, now, current, unreadSeen, engine));
+}
+
+export function taskRow(
+  task: Task,
+  seen: SeenMap,
+  now: number,
+  current: boolean,
+  unreadSeen: SeenMap,
+  engine = false,
+): TaskRow {
+  const shown = rowTask(task, current, engine);
+  const state = taskState(shown, seen, null);
+  const unread = isUnread(task, unreadSeen);
+  const time = task.updatedAt === null ? "" : taskTime(shown, now);
+  const spoken = taskLabel(task, state, unread);
+  return {
+    task,
+    title: task.title,
+    time,
+    state,
+    unread,
+    spoken: time ? `${spoken}, ${time}` : spoken,
+  };
 }
 
 export type WorkRow = {

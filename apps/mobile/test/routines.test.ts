@@ -68,6 +68,7 @@ vi.mock("react-native", async () => ({
   Text: "Text",
   TextInput: "TextInput",
   ScrollView: "ScrollView",
+  FlatList: (await import("./flat-list-native.ts")).FlatList,
   Pressable: "Pressable",
   useWindowDimensions: () => ({ fontScale: 3.2 }),
 }));

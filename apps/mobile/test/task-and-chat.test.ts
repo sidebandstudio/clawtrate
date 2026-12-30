@@ -6,7 +6,7 @@
 // The two panes share the system's one sheet (`system-sheet.ts`): a newer sheet takes the older's
 // place, and putting one away never closes the other's.
 
-import "./row-gestures.ts";
+import { swipeRow } from "./row-gestures.ts";
 import {
   AttachmentStore,
   gatewayStamp,
@@ -40,7 +40,7 @@ import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
-import { TaskTitleRow } from "../src/components/PriorityRow.tsx";
+import * as priority from "../src/components/PriorityRow.tsx";
 import { Name, Txt } from "../src/components/ui.tsx";
 import { createDrafts, draftKey } from "../src/drafts.ts";
 import type { Picked, Pickers } from "../src/host/pickers.ts";
@@ -81,6 +81,7 @@ vi.mock("react-native", async () => {
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
+    FlatList: (await import("./flat-list-native.ts")).FlatList,
     Pressable: "Pressable",
     Modal: "Modal",
     PanResponder: { create: (panHandlers: object) => ({ panHandlers }) },
@@ -468,6 +469,33 @@ async function draw(
 const all = (drawn: Drawn, id: string) =>
   drawn.renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
 
+it("#8289: a list of 500 tasks draws a window and no rows again when another bot changes", async () => {
+  const { client } = await phone();
+  const tasks = Array.from({ length: 500 }, (_, i) =>
+    task({ botId: "otto", key: `errand-${i}`, title: `Errand ${i}` }),
+  );
+  client.store.update((state) => ({
+    ...state,
+    tasksByBot: { otto: tasks, main: [task({ botId: "main", key: HIDDEN })] },
+  }));
+  const titles = vi.spyOn(priority, "TaskTitleRow");
+  try {
+    const drawn = await draw(client);
+    expect(one(drawn, "bot-tasks-otto").props.data).toHaveLength(500);
+    expect(titles).toHaveBeenCalledTimes(12);
+    await swipeRow(drawn.renderer, "task-errand-0", 120);
+    titles.mockClear();
+    await act(async () => client.task("main", HIDDEN, (row) => ({ ...row, title: "Changed" })));
+    expect(titles).not.toHaveBeenCalled();
+    expect(all(drawn, "swipe-settle-errand-0")).toHaveLength(1);
+    await act(async () => client.task("otto", "errand-1", (row) => ({ ...row, title: "Changed" })));
+    expect(titles).toHaveBeenCalledTimes(1);
+    expect(one(drawn, "task-errand-1").props.accessibilityLabel).toBe("Changed");
+  } finally {
+    titles.mockRestore();
+  }
+});
+
 it("#6366: even with current history the chat waits for its open to succeed before reading", async () => {
   const opened = deferred<void>();
   const { client, sent } = await phone({ opened: opened.promise });
@@ -599,7 +627,7 @@ it("F-553: names and centers the empty chat pane in both appearances", async () 
 
 it("F-667: a task row gives its timestamp room and truncates the title at the end", async () => {
   const renderer = await mount(
-    createElement(TaskTitleRow, {
+    createElement(priority.TaskTitleRow, {
       name: createElement(Txt, { testID: "name" }, "A long task title"),
       time: createElement(Txt, { testID: "time" }, "2:13 PM"),
       gap: 8,
@@ -615,7 +643,7 @@ it("F-667: a task row gives its timestamp room and truncates the title at the en
 it("#5635: at the largest text size a task row keeps its whole title and puts the time under it", async () => {
   native.fontScale = 3.1;
   const renderer = await mount(
-    createElement(TaskTitleRow, {
+    createElement(priority.TaskTitleRow, {
       name: createElement(Name, { testID: "name", children: "Old check 5" }),
       time: createElement(Txt, { testID: "time" }, "8:57 AM"),
       gap: 8,
