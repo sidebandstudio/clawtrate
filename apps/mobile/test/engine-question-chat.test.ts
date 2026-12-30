@@ -10,12 +10,13 @@ import { bot, stamp } from "../../../packages/engine-client/test/engine.ts";
 import * as core from "@clawtrate/core";
 import { toBase64, UNSURE_MS, type ConnectionState, type Task } from "@clawtrate/core";
 import { notificationAsync } from "expo-haptics";
-import { cloneElement, type ReactElement } from "react";
+import { cloneElement, type ContextType, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { heldMenu } from "./fixtures/held-menu.ts";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
+import type { AppFieldContext } from "../src/file-links.ts";
 import { createAttached } from "../src/attached.ts";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import { SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
@@ -35,6 +36,8 @@ const native = vi.hoisted(() => ({
   alert: vi.fn(),
   announced: [] as string[],
   sheets: [] as Sheet[],
+  visible: false,
+  appField: null as ContextType<typeof AppFieldContext>,
   keyboard: new Set<{ event: string; run: (event: unknown) => void }>(),
   opened: [] as string[],
 }));
@@ -62,6 +65,7 @@ vi.mock("react-native", async () => {
         return { remove: () => native.keyboard.delete(heard) };
       },
       metrics: () => undefined,
+      isVisible: () => native.visible,
       dismiss: () => {},
     },
     Linking: { openURL: async (url: string) => void native.opened.push(url) },
@@ -86,9 +90,17 @@ vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
   SafeAreaView: "SafeAreaView",
 }));
-vi.mock("@legendapp/list/keyboard", async () =>
-  (await import("./legend-list-native.ts")).legendListKeyboard(),
-);
+vi.mock("@legendapp/list/keyboard", async () => {
+  const { useContext } = await import("react");
+  const { AppFieldContext } = await import("../src/file-links.ts");
+  const list = (await import("./legend-list-native.ts")).legendListKeyboard();
+  return {
+    KeyboardAwareLegendList(props: Parameters<typeof list.KeyboardAwareLegendList>[0]) {
+      native.appField = useContext(AppFieldContext);
+      return list.KeyboardAwareLegendList(props);
+    },
+  };
+});
 vi.mock("react-native-keyboard-controller", async () =>
   (await import("./legend-list-native.ts")).keyboardController(),
 );
@@ -135,6 +147,7 @@ const AFTER: ScriptStep[] = [{ type: "say", pieces: ["Noted."] }];
 
 beforeEach(() => {
   listHeight = 700;
+  native.visible = false;
   vi.mocked(notificationAsync).mockClear();
   native.sheets = [];
   native.opened = [];
@@ -1187,6 +1200,47 @@ describe("a bot's question card in a chat on the engine", () => {
   }
   /** Where each scroll since `scrollTo` was cleared went. */
   const scrolledTo = () => scrollTo.mock.calls.map(([options]) => (options as { y: number }).y);
+
+  it("#8311: the keyboard reveals an app's field and its next field, then gives back the reading place unless the reader dragged", async () => {
+    const { renderer } = await asked();
+    const { scrolled, keyboard } = await laidOut(renderer, 450);
+    let pageY = 300;
+    const page = {
+      current: { measureInWindow: (done: (...at: number[]) => void) => done(0, pageY, 390, 380) },
+    };
+    const focus = (top: number) =>
+      act(async () => native.appField!({ page, top, bottom: top + 48 }));
+    await scrolled(50);
+    scrollTo.mockClear();
+    await focus(130);
+    expect(scrolledTo()).toEqual([]);
+    await keyboard("keyboardWillShow");
+    expect(scrolledTo()).toEqual([]);
+    native.visible = true;
+    await keyboard("keyboardDidShow");
+    const first = scrolledTo()[0]!;
+    pageY -= first - 50;
+    expect(pageY + 130 + 48).toBeLessThanOrEqual(700 - 336);
+    await scrolled(first, 336);
+    scrollTo.mockClear();
+    await focus(350);
+    expect(scrolledTo()).toEqual([]);
+    await focus(250);
+    expect(scrolledTo()[0]).toBeGreaterThan(first);
+    await keyboard("keyboardWillHide");
+    await keyboard("keyboardDidHide");
+    expect(scrolledTo().at(-1)).toBe(50);
+
+    pageY = 300;
+    await scrolled(50);
+    await focus(130);
+    await keyboard("keyboardWillShow");
+    await act(async () => one(renderer, "transcript").props.onScrollBeginDrag());
+    scrollTo.mockClear();
+    await keyboard("keyboardWillHide");
+    await keyboard("keyboardDidHide");
+    expect(scrolledTo()).toEqual([]);
+  });
 
   it("#6442: with the keyboard already up, Own answer and Answer bring the question's top into view from the end", async () => {
     const { renderer } = await asked();

@@ -14,6 +14,8 @@ import {
   type PageValues,
 } from "@clawtrate/core";
 import {
+  useCallback,
+  useContext,
   useId,
   useLayoutEffect,
   useEffect,
@@ -21,6 +23,7 @@ import {
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type ComponentRef,
 } from "react";
 import {
   AccessibilityInfo,
@@ -34,6 +37,7 @@ import { useKeyboardState } from "react-native-keyboard-controller";
 import type WebView from "react-native-webview";
 import type { WebViewMessageEvent } from "react-native-webview";
 import { reviewLines } from "../../../../packages/ui/src/apps/words.ts";
+import { AppFieldContext } from "../file-links.ts";
 import type { OpenApp } from "../open-apps.ts";
 import { APPS_WORDS as W } from "../presentation/apps.ts";
 import { useRuntime } from "../runtime.ts";
@@ -287,6 +291,13 @@ function Page({
     app.keep(kept);
     frame.current?.receive({ kept });
   };
+  const page = useRef<ComponentRef<typeof View>>(null);
+  const focus = useContext(AppFieldContext);
+  const blur = useCallback(
+    () => focus?.((field) => (field?.page === page ? null : field)),
+    [focus],
+  );
+  useLayoutEffect(() => blur, [blur, version, trouble]);
   // Only this shape comes back from the host document; the session checks what the page wrote.
   const message = ({ nativeEvent }: WebViewMessageEvent) => {
     if (nativeEvent.url === "about:srcdoc") return;
@@ -298,6 +309,20 @@ function Page({
     }
     if (data.ready === true) return setReady(true);
     if (data.version !== version) return;
+    if (inline && data.field !== undefined) {
+      if (data.field === null) return blur();
+      if (!Array.isArray(data.field) || data.field.length !== 2) return;
+      const [top, bottom] = data.field;
+      if (
+        Number.isFinite(top) &&
+        Number.isFinite(bottom) &&
+        top >= 0 &&
+        top < bottom &&
+        bottom <= 16000
+      )
+        focus?.({ page, top, bottom });
+      return;
+    }
     const kept = pageValuesOf(data.kept);
     // A message sent before Back can cross it on the way from WebKit.
     const beforeBack = typeof data.sent === "number" && data.sent < parkedAt.current;
@@ -460,6 +485,7 @@ function Page({
           )}
           {!visible && trouble === null && <Loading />}
           <View
+            ref={page}
             testID="app-page"
             style={[
               inline

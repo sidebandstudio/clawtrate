@@ -406,6 +406,25 @@
     cancelAnimationFrame(painted);
     painted = requestAnimationFrame(measure);
   }
+  // A worker can focus a node. Only a real click in a focused field starts following it.
+  const editable = (field) =>
+    field?.matches("input,textarea") &&
+    !field.readOnly &&
+    /^(text|search|number|textarea)$/.test(field.type);
+  let activeField = null;
+  const tellField = () => {
+    if (!activeField) return;
+    const field = document.activeElement;
+    if (!document.hasFocus() || !editable(field)) {
+      activeField = null;
+      tell({ field: null });
+      return;
+    }
+    const { top, bottom } = field.getBoundingClientRect();
+    if (activeField[0] === top && activeField[1] === bottom) return;
+    activeField = [top, bottom];
+    tell({ field: activeField });
+  };
   let lastHeight = 0;
   let sentBoxes = "";
   let lastWide = false;
@@ -436,6 +455,7 @@
       lastControls = controls;
       tell({ height, wide, controls });
     }
+    tellField();
     // Every element's box, so the page can ask where anything is, whether it takes the pointer,
     // and the z-index of each layer it sits in. Sent only when one changed. Nodes come parent
     // first.
@@ -795,6 +815,13 @@
         ) {
           if (type !== "focusin" && type !== "focusout") synced = false;
           edit(type);
+          if (!fills && event.isTrusted) {
+            if (type === "click" && target === document.activeElement && editable(target))
+              activeField = [];
+            // Next blurs the old field before focusing the new one.
+            if (activeField && /^(click|focusin|focusout)$/.test(type))
+              requestAnimationFrame(tellField);
+          }
         }
         if (!id) return;
         const props = {};
