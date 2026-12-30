@@ -217,8 +217,10 @@ const named = (value: unknown): string | null =>
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /** The id of what is said of a message once: the same each time, also after a restart. */
-const fixedId = (what: "card" | "last" | "new chat", { eventId, linkId }: Sign): string =>
-  createHash("sha256").update(`${what} ${linkId} ${eventId}`).digest("hex");
+const fixedId = (
+  what: "card" | "last" | "new chat" | "result",
+  { eventId, linkId }: Sign,
+): string => createHash("sha256").update(`${what} ${linkId} ${eventId}`).digest("hex");
 const addressOf = ({ eventId, linkId, reply, threadId }: Sign) => ({
   linkId,
   threadId,
@@ -271,6 +273,8 @@ export class ChatServices {
   readonly #tokens = new Map<number, ReplyToken>();
   /** The addresses each card was shown at after "See it". Never written down either. */
   readonly #copies = new Map<number, ReplyToken[]>();
+  readonly #results = new Set<string>();
+  readonly #recovering = new Set<string>();
   #copyOver = (): void => {};
   /** What forgets the next address whose time is over. */
   #addressOver = (): void => {};
@@ -364,6 +368,12 @@ export class ChatServices {
         ...(row.reply_until !== null && { alone: true }),
         ...(row.unsure !== null && { unsure: Number(row.unsure) }),
       });
+    for (const { card } of db
+      .prepare(
+        "SELECT card FROM chat_offers JOIN chat_cards USING (seq) WHERE gone = 0 AND line = 'post'",
+      )
+      .all())
+      this.#recovering.add(String(card));
     this.chat = new Chat({
       record,
       db,
@@ -411,6 +421,7 @@ export class ChatServices {
   }
 
   #ready({ at, ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
+    this.#results.clear();
     this.#ahead = at - this.#options.clock.now();
     this.chat.setRight();
     this.#canRead = reads === true;
@@ -620,6 +631,12 @@ export class ChatServices {
       this.#faces.set(id, name);
       this.#socket.call({ kind: "face", linkId: id, face: { name, picture: null } }, (result) => {
         if (typeof result === "string" || !result.ok) this.#faces.delete(id);
+        // The service hands outstanding presses over just after ready, before it answers
+        // the first call. Until then a post interrupted by a restart may still go.
+        if (this.#recovering.size && this.#socket.reachable) {
+          this.#recovering.clear();
+          this.#takeCards();
+        }
       });
     }
   }
@@ -685,6 +702,7 @@ export class ChatServices {
         if (what.press === "new-chat")
           return this.#pressed(eventId, linkId, place, sentAt, what.card, reply);
         if (what.press === "see") return this.#see(linkId, place, what.card, reply);
+        this.#recovering.delete(eventId);
         const taken = this.chat.press(place, linkId, what.card, what.press === "post", eventId);
         this.#settle();
         return taken;
@@ -977,7 +995,7 @@ export class ChatServices {
     const [db, now] = [this.#db, clock.now()];
     const over = db
       .prepare(
-        `SELECT c.seq, e.link_id, e.thread_id, e.answer_digest, e.state, l.service
+        `SELECT c.seq, e.link_id, e.thread_id, e.answer_digest, e.state, l.service, l.held
          FROM chat_cards c JOIN chat_events e ON e.seq = c.seq
          LEFT JOIN chat_service_links l ON l.id = e.link_id
          WHERE c.gone = 0 AND (e.state <> 'asking' OR c.until <= ?)`,
@@ -985,16 +1003,25 @@ export class ChatServices {
       .all(now);
     for (const row of over) {
       const seq = Number(row.seq);
+      if (row.held !== 1) {
+        db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
+        continue;
+      }
       const eventId = this.chat.pressed(seq);
       const missed = eventId === undefined ? undefined : this.#out.missed(seq);
       // A refusal ends the post at the first gap, even while the claim is still open.
       const outcome = this.chat.outcome(seq) ?? (missed?.why ? "failed" : undefined);
       if (eventId !== undefined && outcome === undefined) continue;
-      db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
       const no = row.state === "asking" || outcome === "ended" || outcome === "expired";
       const gone = { as: "card-gone", card: String(row.answer_digest), posted: !no } as const;
+      const to = {
+        linkId: String(row.link_id),
+        threadId: String(row.thread_id ?? ""),
+        ...(eventId !== undefined && { eventId }),
+      };
       let privateCard: ChatSend["what"] = gone;
       if (eventId !== undefined && !no && outcome !== undefined) {
+        if (this.#recovering.has(eventId) || this.#results.has(eventId)) continue;
         const { title, line } = chatPostWords(
           outcome,
           SERVICE_NAMES[row.service as ChatService],
@@ -1002,14 +1029,27 @@ export class ChatServices {
           missed,
         );
         privateCard = { ...gone, text: line === null ? title : `${title}. ${line}` };
+        if (row.service === "slack") {
+          // Once per connection, under the same id and age even after a restart.
+          this.#results.add(eventId);
+          const at = Number(
+            db.prepare("SELECT at FROM chat_offers WHERE card = ?").get(eventId)!.at,
+          );
+          this.#socket.call(
+            { kind: "send", ...to, what: privateCard, sendId: fixedId("result", to), at },
+            (sent) => {
+              if (typeof sent === "string") return;
+              this.#results.delete(eventId);
+              if (this.chat.pressed(seq) === eventId)
+                db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
+            },
+          );
+          continue;
+        }
       }
-      const to = {
-        linkId: String(row.link_id),
-        threadId: String(row.thread_id ?? ""),
-        ...(eventId !== undefined && { eventId }),
-      };
+      db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
       const reply = this.#tokens.get(seq)?.token;
-      const card = row.service === "slack" || reply !== undefined ? privateCard : gone;
+      const card = reply !== undefined ? privateCard : gone;
       void this.#send({ ...to, ...(reply !== undefined && { reply }) }, card).then((sent) => {
         if (this.#closed || sent === "unsent" || sent.outcome !== "posted") return;
         if (this.chat.outcome(seq) !== undefined) this.#forget(seq);

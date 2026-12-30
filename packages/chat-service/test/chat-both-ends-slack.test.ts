@@ -427,6 +427,30 @@ describe("Post on a private Slack card", () => {
     expect(posts()).toHaveLength(2);
   });
 
+  it("#6459: the result lost on the way to the service replaces the buttons once even if its confirmation is lost too", async () => {
+    const { ends, person, posts, result, slack, thread } = await asked();
+    const release = slack.hold(thread);
+    onTestFinished(release);
+    await person.presses("Post", "channel");
+    await soon(() => expect(posts()).toHaveLength(1));
+    ends.sticks("out");
+    release();
+    await soon(() => expect(ends.engine.links()?.waiting).toEqual([]));
+    expect(person.sees("channel").join()).toContain("[Post]");
+    const confirm = slack.hold("respond");
+    onTestFinished(confirm);
+    await ends.blinks();
+    await soon(() => expect(slack.of("respond")).toHaveLength(1));
+    ends.sticks("in");
+    confirm();
+    await result(posted);
+    await ends.blinks();
+    await ends.quiet();
+    expect(person.sees("channel").filter((line) => line.includes(posted))).toHaveLength(1);
+    expect(slack.of("respond")).toHaveLength(1);
+    expect(posts()).toHaveLength(1);
+  });
+
   it("#6459: an engine restart during the post leaves a private warning even if Slack later accepts it", async () => {
     const { ends, person, posts, result, slack, thread } = await asked();
     const release = slack.hold(thread);

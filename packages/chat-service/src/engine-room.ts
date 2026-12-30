@@ -1745,22 +1745,18 @@ export class EngineRoom implements EnginePort {
       throw new Refused("refused");
     const under = this.#sending.get(sendId);
     if (under) return under;
-    // It names its card, so said again it changes nothing. Any other one could: a "done" said late
-    // would end the next question of its thread.
+    // Taking a card down twice changes nothing. Its result can be a new private message
+    // after a restart, so it needs the same protection as a post.
     const { as, status, posted, text } = record(frame.what)!;
-    const keep = as !== "card-gone";
+    const keep = as !== "card-gone" || (posted === true && typeof text === "string");
     // Refused, a "Working on it" or a card would stand there for hours.
-    const ends = !keep || (as === "status" && ENDED_AS.has(status));
-    // On reconnect the engine can report an interrupted post before it gets the press again.
-    // While the press is still open here, none of that post reached us.
+    const ends = as === "card-gone" || (as === "status" && ENDED_AS.has(status));
     const name = `${linkId} ${eventId}`;
-    if (!keep && posted === true && text && this.#open.get(name)?.press)
-      return { outcome: "failed", why: "too-late" };
     // Its `got` was lost with the connection before, and this says as much.
     this.#heardOf(name, "running");
     const late = typeof eventId === "string" && kept.get(`late:${name}`);
     // Of a press, as nothing of a question's names a card that goes.
-    if (late && !keep) return { outcome: "failed", why: "too-late" };
+    if (late && as === "card-gone") return { outcome: "failed", why: "too-late" };
     let send = frame as unknown as ChatSend;
     const isIts = (run: Run) => run.linkId === linkId && run.eventId === eventId;
     // The engine never heard that all of it was posted.
