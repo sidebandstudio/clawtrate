@@ -4,6 +4,7 @@
 import {
   enforceState,
   initialState,
+  MAX_KEPT_MACHINES,
   type BotHome,
   type ClawtrateState,
   type ClawtrateBridge,
@@ -36,6 +37,7 @@ import {
   type Machine,
   type Refused,
 } from "../src/setup/MachinesSection.tsx";
+import { writeDraft } from "../src/kept-drafts.ts";
 import { joinedWith } from "../src/ThisMacPhone.tsx";
 
 vi.mock("react", async (importOriginal) => {
@@ -226,6 +228,29 @@ it("#5505: only this Mac shows which bots may start a session without asking", (
   expect(draw({ ...mac, scopes: ["manage"] })).not.toContain("Computer use");
   expect(draw({ ...mac, onlyReads: true })).not.toContain("Computer use");
   expect(page(mac, machine(mac), undefined, bots, "win32")).not.toContain("Computer use");
+});
+
+it("#7046: this Mac's page counts the tasks allowed on their own, in Computer use's words", () => {
+  const mac = { ...base, macComputer: true, macTaskAccess: true, scopes: ["owner", "manage"] };
+  const old = (key: string) => ({ key, title: key, createdAt: 1_000 });
+  const pip = { id: "pip", name: "Pip", canUseMac: false, settledMac: [old("a")] };
+  const otto = { id: "otto", name: "Otto", canUseMac: false };
+  const draw = (bots: object[], connection: ConnectionState = mac) =>
+    page(connection, machine(connection), undefined, bots as ClawtrateState["bots"]);
+  expect(draw([pip, otto])).toContain("Asks, except in 1 task<");
+  expect(draw([pip, { ...otto, settledMac: [old("b"), old("c")] }])).toContain(
+    "Asks, except in 3 tasks",
+  );
+  // A bot that goes ahead everywhere has no exception: only the others' tasks are named beside it.
+  expect(draw([pip, { ...otto, canUseMac: true }])).toContain(
+    "1 bot and 1 task can start a session without asking.",
+  );
+  expect(draw([{ ...pip, canUseMac: true }, otto])).toContain(
+    "1 bot can start a session without asking.",
+  );
+  expect(draw([otto])).toContain("Ask every time");
+  // An engine that says nothing of tasks: as before.
+  expect(draw([otto], { ...mac, macTaskAccess: false })).toContain("Ask every time");
 });
 
 describe("a machine's state row", () => {
@@ -593,6 +618,22 @@ const sshHome = (id: string, name: string, connected = true): BotHome => ({
   bots: [],
   tasksByBot: {},
 });
+it("#7437: a temporary computer says when it will disappear and offers to save again", () => {
+  const home: BotHome = { ...sshHome("one", "Studio"), kind: "code" };
+  const machine: Machine = {
+    kind: "code",
+    name: home.name,
+    homeId: home.id,
+    current: false,
+    how: null,
+    state: "connected",
+  };
+  const temporary = page(base, machine, [{ ...home, unsavedPairing: true }]);
+  expect(temporary).toContain("until you quit");
+  expect(temporary).toContain(">Save again<");
+  expect(page(base, machine, [home])).not.toContain(">Save again<");
+});
+
 const hereHome: BotHome = { ...sshHome("here", "this Mac"), kind: "here", current: true };
 
 describe("#3973: several computers over SSH", () => {
@@ -962,38 +1003,53 @@ describe("#3973: several computers over SSH", () => {
     expect(page(base, shown)).not.toContain("undefined");
   });
 
-  it("#3991: 66 machines over SSH are all listed; the two the window's list leaves out say no way", () => {
-    const names = Array.from({ length: 66 }, (_, i) => `box-${String(i + 1).padStart(2, "0")}`);
-    const list = names.map((name) => ({
+  /** What the window gets with `count` computers kept over SSH, the second's session ended there. */
+  const manyOver = (count: number) => {
+    const names = Array.from({ length: count }, (_, i) => `box-${String(i + 1).padStart(3, "0")}`);
+    const list = names.map((name, i) => ({
       id: name,
       target: name,
       name,
       current: false,
-      revoked: false,
+      revoked: i === 1,
       removal: null,
     }));
-    const homes = [hereHome, ...names.map((name, i) => sshHome(name, name, i !== 1))];
-    // As the window gets it: the newest 64 of the machines' list, every home.
+    const homes = names.map((name, i) => ({
+      ...sshHome(name, name, i !== 1),
+      ownName: name,
+      ...(i === 1 && { ended: true as const }),
+    }));
     const state = enforceState({
       ...initialState,
       connection: { ...base, machine: { kept: list[0]!, list, run: null } },
-      botHomes: homes,
+      botHomes: [hereHome, ...homes],
     });
-    expect(state.connection.machine?.list).toHaveLength(64);
-    const rows = machinesOf(state.connection, [], "darwin", state.botHomes);
-    const ssh = rows.filter((row) => row.kind === "ssh");
+    const first = { name: names[0]!, names: [names[0]!], from: ["tailscale" as const] };
+    const found: FoundMachine[] = [{ ...first, windows: false, online: true }];
+    const rows = machinesOf(state.connection, found, "darwin", state.botHomes);
+    return { names, state, ssh: rows.filter((row) => row.kind === "ssh") };
+  };
+  const saysAll = ({ names, ssh }: ReturnType<typeof manyOver>) => {
     expect(ssh.map((row) => row.name)).toEqual(names);
-    // The earliest two have no list entry: no name `ssh` reaches them by, so no way is said.
-    expect(ssh.slice(0, 2).map(({ target, how }) => [target, how])).toEqual([
-      [undefined, null],
-      [undefined, null],
-    ]);
-    // Their bots don't stop with this app, as this computer's do.
-    expect(hereOffOf(ssh[0]!, state.connection)).toBe("Bots here work while box-01 is awake");
-    expect(ssh.slice(2).every((row) => row.target !== undefined && row.how === "ssh")).toBe(true);
-    // The second's session there ended: it reads Offline.
+    expect(ssh.map((row) => row.how)).toEqual(names.map((_, i) => (i === 0 ? "tailscale" : "ssh")));
     expect(ssh.map((row) => row.state)).toEqual(
-      names.map((_, i) => (i === 1 ? "offline" : "connected")),
+      names.map((_, i) => (i === 1 ? "ended" : "connected")),
+    );
+    expect(stateOf(ssh[1]!, null)?.word).toBe("Not connected");
+  };
+
+  it("#3991: with 66 computers over SSH each says how it is reached, an ended session says Not connected, and none loses its details", () => {
+    const many = manyOver(66);
+    saysAll(many);
+    expect(many.state.connection.machine?.list?.map((each) => each.id)).toEqual(many.names);
+  });
+
+  it("#3991: past the most the window's list holds, each still says how it is reached and that its session ended", () => {
+    const many = manyOver(MAX_KEPT_MACHINES + 2);
+    saysAll(many);
+    // Their bots don't stop with this app, as this computer's do.
+    expect(hereOffOf(many.ssh[0]!, many.state.connection)).toBe(
+      "Bots here work while box-001 is awake",
     );
   });
 });
@@ -1058,6 +1114,38 @@ describe("#4082: removing any computer", () => {
     expect(sheet(null, { current: true }, { joining })).not.toContain(back);
   });
 
+  it("#7086: with a message typed there and not sent, Remove says it goes too, for each kind of computer, and never otherwise", () => {
+    const goes = "Messages you haven't sent there go too, with their files.";
+    const homes = ["e-studio", "e-other"].map((gatewayId) => ({ id: gatewayId, gatewayId }));
+    const state = { botHomes: homes as unknown as NonNullable<ClawtrateState["botHomes"]> };
+    const kinds: Partial<Machine>[] = [
+      { kind: "ssh" },
+      { kind: "code" },
+      { kind: "code", thisMac: true },
+    ];
+    const says = (home: string) =>
+      kinds.map((each) => sheet(null, { ...each, homeId: home }, state).includes(goes));
+    expect(says("e-studio")).toEqual([false, false, false]);
+    writeDraft("engine:e-studio|t1", "Water the beds");
+    try {
+      expect(says("e-studio")).toEqual([true, true, true]);
+      expect(says("e-other")).toEqual([false, false, false]);
+      // After one that failed, Only remove it from here takes them along as well.
+      const failed = sheet(
+        { state: "remove-failed", at: "reach" } as MachineResult,
+        { homeId: "e-studio" },
+        state,
+      );
+      expect(failed).toContain("Only remove it from this Mac");
+      expect(failed).toContain(goes);
+      // The same engine added twice: its other entry keeps them.
+      const twice = [...homes, { id: "again", gatewayId: "e-studio" }] as unknown as BotHome[];
+      expect(sheet(null, { homeId: "e-studio" }, { botHomes: twice })).not.toContain(goes);
+    } finally {
+      writeDraft("engine:e-studio|t1", "");
+    }
+  });
+
   it("#5163: this Mac is small in the question, and has its capital where it begins a sentence", () => {
     const app = { state: "open", app: "on" } as const;
     const own = { kind: "here", name: "this Mac", state: "connected", current: true } as const;
@@ -1082,6 +1170,13 @@ describe("#4082: removing any computer", () => {
     );
     expect(old).toContain("Remove this old Mac from this app?");
     expect(old).toContain("this old Mac is still on it.");
+  });
+
+  it("#7436: an installation that could not be matched offers only local removal", () => {
+    const drawn = sheet({ state: "installation-unverified" });
+    expect(drawn).toContain("the same installation");
+    expect(drawn).toContain("Only remove it from this Mac");
+    expect(drawn).not.toContain(">Try again<");
   });
 
   it("#4082: a removal whose write here failed says the computer is still listed, with Try again only", () => {

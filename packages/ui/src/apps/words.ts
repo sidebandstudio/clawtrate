@@ -1,4 +1,12 @@
-import type { AppChange, AppFieldType, AppValue } from "@clawtrate/core";
+import type {
+  AppActor,
+  AppChange,
+  AppCollection,
+  AppFieldType,
+  AppSessionState,
+  AppValue,
+  AppValues,
+} from "@clawtrate/core";
 import { clockTime, clockWithSeconds, listDay } from "../format.ts";
 
 export const APPS_EMPTY = {
@@ -15,6 +23,7 @@ export const APP_WORDS = {
   discard: "Discard",
   previewing: "Trying the new design on a copy. Nothing you do here is kept.",
   stopPreview: "Back to yours",
+  botDeleted: "The bot that made this app was deleted.",
   edit: "Edit with bot",
   openChat: "Open its chat",
   rename: "Rename",
@@ -72,6 +81,10 @@ export const deleteBody = (entries: number | "page" | null) =>
             : `Its ${entries.toLocaleString("en-US")} entries go`
   } for good after 30 days.`;
 
+export const who = (actor: AppActor) =>
+  actor.kind === "bot" ? actor.name : actor.you ? "You" : (actor.name ?? "Someone");
+export const verb = { add: "Added", update: "Changed", remove: "Removed" };
+
 export function activityValue(type: AppFieldType, value: AppValue, other?: AppValue): string {
   if (value === null || value === "") return "Empty";
   if (type === "yesno") return value ? "Yes" : "No";
@@ -97,4 +110,40 @@ export function entryFacts(fields: AppChange["fields"]): string {
       return (i ? " · " : "") + fact;
     })
     .join("");
+}
+
+/** Identify the record here even when a filter hides it in the app itself. */
+export function reviewLines(
+  collections: AppCollection[],
+  items: NonNullable<AppSessionState["review"]>["items"],
+): string[] {
+  return items.map(({ op, now }) => {
+    const key = op.op === "add" ? op.collection : now?.collection;
+    const collection = collections.find((each) => each.key === key);
+    const label = collection?.label ?? key ?? "Entry";
+    const title =
+      op.op === "add" ? `Add to ${label}` : op.op === "remove" ? `Delete from ${label}` : label;
+    const values: AppValues =
+      op.op === "add" ? op.values : (now?.values ?? (op.op === "update" ? op.was : {}));
+    const set: AppValues = op.op === "update" ? op.set : {};
+    const fields = Object.keys({ ...values, ...set }).map((name) => {
+      const field = collection?.fields.find((each) => each.key === name);
+      const format = (value: AppValue, other: AppValue) => {
+        // A refused value may itself have the wrong type.
+        const type = field?.type ?? "text";
+        if (type === "date" && value && !Number.isFinite(Date.parse(`${value}T12:00:00`)))
+          return String(value);
+        if (type === "time" && value && !Number.isFinite(new Date(Number(value)).getTime()))
+          return String(value);
+        if (type === "yesno" && value !== null && typeof value !== "boolean") return String(value);
+        return activityValue(type, value, other);
+      };
+      const was = values[name] ?? null;
+      const next = set[name] ?? null;
+      const value = format(was, next);
+      const change = Object.hasOwn(set, name) ? ` → ${format(next, was)}` : "";
+      return `${field?.label ?? name} ${value}${change}`;
+    });
+    return [title, ...fields].join(" · ");
+  });
 }

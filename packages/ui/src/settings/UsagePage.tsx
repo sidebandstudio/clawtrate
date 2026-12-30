@@ -13,6 +13,7 @@ import {
   type BotWeek,
   type GatewayAccount,
   type LimitWindow,
+  type Task,
   type UsageGrouping,
   type UsageHistory,
   type UsageRange,
@@ -1433,7 +1434,10 @@ function WhatUsed({
   }, [bridge, key]);
   const held = answer?.key === key ? answer : null;
   const known = state.accounts.accounts;
-  const tasks = Object.values(state.tasksByBot).flat();
+  // By its key, so that naming each of the bot's tasks doesn't go through all of them again.
+  const tasks = new Map<string, Task>();
+  for (const task of Object.values(state.tasksByBot).flat())
+    if (task && !tasks.has(task.key)) tasks.set(task.key, task);
   const cards =
     held?.counts &&
     planCards(
@@ -1450,7 +1454,7 @@ function WhatUsed({
         bot: () => bot.name,
         routine: (id) => state.routines.routines.find((each) => each.id === id)?.name ?? null,
         task: (id) => {
-          const task = tasks.find((each) => each?.key === id);
+          const task = tasks.get(id);
           return task ? railTaskTitle(task) : null;
         },
         machine: (id) => state.workMachines?.find((each) => each.id === id)?.name ?? null,
@@ -1550,6 +1554,8 @@ export function useUsagePage({
   const [figure, setFigure] = useState<UsageFigureKind>("total");
   const [grouping, setGrouping] = useState<UsageGrouping>("account");
   const [accounts, setAccounts] = useState<string[] | null>(null);
+  // The removed ones named so far: only the runs of a range say what one was called (#6921).
+  const [named, setNamed] = useState<ReadonlyMap<string, Account>>(new Map());
   const [bot, setBot] = useState<string | null>(null);
   if (!active && !away && bot !== null) setBot(null);
   const [answered, setAnswered] = useState<typeof asked>(null);
@@ -1590,8 +1596,16 @@ export function useUsagePage({
   const all = new Map<string, Account>(
     known.map((each) => [each.id, { key: each.id, agent: each.provider }]),
   );
-  for (const each of report?.tokens.accounts ?? []) if (!all.has(each.key)) all.set(each.key, each);
-  for (const key of accounts ?? []) if (!all.has(key)) all.set(key, { key, agent: "" });
+  const removed = (report?.tokens.accounts ?? []).filter((each) => !all.has(each.key));
+  for (const each of removed) all.set(each.key, each);
+  const fresh = removed.filter(({ key, name }) => {
+    const was = named.get(key);
+    return !was || (name !== undefined && name !== was.name);
+  });
+  if (fresh.length > 0)
+    setNamed(new Map([...named, ...fresh.map((each) => [each.key, each] as const)]));
+  for (const key of accounts ?? [])
+    if (!all.has(key)) all.set(key, named.get(key) ?? { key, agent: "" });
   // The only one there is, is all of them: nothing more to show.
   const some = all.size > 1 ? accounts : null;
   const byAccount = grouping === "account" || bot !== null;

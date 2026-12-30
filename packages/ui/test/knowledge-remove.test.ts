@@ -7,12 +7,14 @@ import { createElement } from "react";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { bot, engine, peer } from "../../engine-client/test/engine.ts";
 import { KnowledgePage } from "../src/bots/BotKnowledge.tsx";
+import { SkillPage } from "../src/bots/BotSkills.tsx";
 import {
   MEMORY_NOT_REMOVED,
   MEMORY_REMOVED,
   OPTIONS,
   REMOVE,
   REMOVE_MEMORY,
+  REMOVE_STEPS,
 } from "../src/bots/knowledge-words.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { act, bridgeFor, create, setUpRailWorld, type Instance } from "./rail-harness.ts";
@@ -30,11 +32,23 @@ function words(node: Instance | string): string {
 }
 
 /** The page of a bot that remembers the plan from a passage given here, and has a note of its own. */
-async function page() {
+async function page(steps: "knowledge" | "skill" | null = null) {
   const { address, home } = await engine([]);
   const me = await peer(address);
   const botId = await bot(me, "Ada", "Helps with the garden.");
   const at = join(home, "bots", botId, "MEMORY.md");
+  const skill = join(home, "bots", botId, "skills", "weekly", "SKILL.md");
+  if (steps) {
+    await me.apply({
+      type: "addBotSkill",
+      botId,
+      name: "weekly",
+      description: "Once a week.",
+      text: "Check the garden.",
+      from: { kind: "passage" },
+      stamp: gatewayStamp(me.client.state.connection),
+    });
+  }
   await me.apply({
     type: "addMemoryItem",
     botId,
@@ -49,6 +63,20 @@ async function page() {
   const nothing = () => {};
   function Page({ activity }: { activity: string }) {
     const { connection } = useClawtrateState();
+    if (steps === "skill") {
+      return createElement(SkillPage, {
+        botId,
+        name: "Ada",
+        agent: "Codex",
+        admin: true,
+        unused: false,
+        skill: "weekly",
+        connection,
+        announce: (line: string) => said.push(line),
+        onBack: nothing,
+        onRemoved: nothing,
+      });
+    }
     return createElement(KnowledgePage, {
       ...{ botId, name: "Ada", usesProfile: true, visible: true, admin: true, connection },
       ...{ activity, show: null, changes: { by: () => null, gone: () => [] } },
@@ -87,6 +115,8 @@ async function page() {
     press,
     button,
     text: () => words(tree.root),
+    skill,
+    instructions: () => tree.root.findAll((node) => node.type === "textarea")[0],
     file: () => readFileSync(at, "utf8"),
     write: (text: string) => writeFileSync(at, text),
     /** The page lists what the bot has again, as after its next turn. */
@@ -132,6 +162,8 @@ describe("#6390: Remove on a memory in Knowledge", () => {
     expect(e.file()).toBe(MOVED + OTHER);
     expect(e.said).toEqual([MEMORY_NOT_REMOVED]);
     await e.until(() => !e.button(REMOVE_MEMORY));
+    // Said on the page too, in the memory's own row.
+    expect(e.text()).toContain(MEMORY_NOT_REMOVED);
   });
 
   it("#6390: a list read again with nothing changed leaves the card, and it removes the memory", async () => {
@@ -142,4 +174,36 @@ describe("#6390: Remove on a memory in Knowledge", () => {
     await e.until(() => e.said.includes(MEMORY_REMOVED));
     expect(e.file()).toBe(OTHER);
   });
+});
+
+it("#7149: a bot's skill page keeps the draft beside the new steps after Remove is refused", async () => {
+  const e = await page("skill");
+  const field = await e.until(e.instructions);
+  const change = field.props.onChange as (event: { target: { value: string } }) => void;
+  const value = "Check the shed.";
+  await act(async () => change({ target: { value } }));
+  const next = readFileSync(e.skill, "utf8").replace("the garden", "the orchard");
+  writeFileSync(e.skill, next);
+  await e.press("Remove");
+  await e.until(() => e.text().includes("the orchard") || e.said.length > 0);
+  expect(e.said).toEqual([]);
+  expect(e.text()).toContain("the orchard");
+  expect(e.instructions()?.props.value).toBe(value);
+  expect(readFileSync(e.skill, "utf8")).toBe(next);
+});
+
+it("#7149: Remove in Knowledge leaves steps changed after the question opened", async () => {
+  const e = await page("knowledge");
+  await e.press(OPTIONS("weekly"));
+  await e.press(REMOVE);
+  const next = readFileSync(e.skill, "utf8").replace("the garden", "the orchard");
+  writeFileSync(e.skill, next);
+  await e.press(REMOVE_STEPS);
+  await e.until(() => e.said.length > 0);
+  expect(readFileSync(e.skill, "utf8")).toBe(next);
+  expect(e.said).toEqual(["Those steps changed, so they weren't removed."]);
+  expect(e.button(REMOVE_STEPS)).toBeUndefined();
+  await e.press(REMOVE);
+  await e.press(REMOVE_STEPS);
+  await e.until(() => !e.button(OPTIONS("weekly")));
 });

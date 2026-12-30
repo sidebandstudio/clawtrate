@@ -3,6 +3,7 @@ import {
   type BridgeCommand,
   randomId,
   type ReplyQuote,
+  type RetryTarget,
   takenBackSend,
   unansweredSend,
   unsureSend,
@@ -60,6 +61,7 @@ function send(
   queue = false,
   past?: true,
   app?: string,
+  retryOn?: RetryTarget,
 ): Promise<string> {
   const reply = replyTo === undefined ? {} : { replyTo };
   const shown = {
@@ -83,6 +85,7 @@ function send(
       ...(quotes?.length && { quotes }),
       ...(queue && !outgoing.now && { queue: true as const }),
       ...(past && { pastWeekLimit: true as const }),
+      ...(retryOn && { retryOn }),
     };
     const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
@@ -280,6 +283,8 @@ export const TASK_COMMANDS = {
         isMessageSendId(id) ? id : undefined,
         false,
         past,
+        undefined,
+        command.retryOn,
       ),
     });
     if (id === undefined) return go();
@@ -395,11 +400,12 @@ export const TASK_COMMANDS = {
       ...(settling && message.createdAt !== undefined && { at: message.createdAt }),
       ...(message.files.length > 0 && sendId !== undefined && { sendId }),
     };
-    if (command.look) return back;
     const { editId } = command;
-    // Under an id it always goes as from an app that keeps quotes: one that doesn't is told before.
-    if (editId !== undefined && message.quotes?.length && !command.replyQuotes)
+    // Under an id it always goes as from an app that keeps quotes: one that doesn't is told before,
+    // and before it keeps a copy without them (`look`), which `findSent` would take it out by.
+    if ((command.look || editId !== undefined) && message.quotes?.length && !command.replyQuotes)
       throw new Error(QUOTES_KEPT);
+    if (command.look) return back;
     if (editId === undefined)
       await client.command("queued.take-back", {
         messageId: message.id,
@@ -467,10 +473,33 @@ export const TASK_COMMANDS = {
   async resolveApproval(command, { client, mine }) {
     const request = requestOf(client, mine(command.key), command.approvalId, "approval");
     const permission = request.action?.computer;
-    // A no to the use of the Mac is a skip, whether or not its card lists a no of its own.
-    if (permission === "consent" && command.decision === "deny") {
+    // A no skips both consent and Mac setup. Setup lists only Open System Settings.
+    if (permission !== undefined && command.decision === "deny") {
       if (command.installClawtrate !== undefined) throw new Error(NO_SUCH_DECISION);
       await client.command("request.skip", { turnId: request.turnId, requestId: request.id });
+      return;
+    }
+    const { readScope } = command;
+    if (readScope !== undefined) {
+      const action = request.action;
+      const offered = action?.readScope;
+      if (
+        command.decision !== "allow-always" ||
+        action?.kind !== "tool" ||
+        action.tool !== "Read" ||
+        !offered ||
+        offered === "once" ||
+        offered.kind !== readScope.kind ||
+        offered.path !== readScope.path ||
+        optionFor(request, "allow-once") !== "allow_once"
+      )
+        throw new Error(NO_SUCH_DECISION);
+      await client.command("request.answer", {
+        turnId: request.turnId,
+        requestId: request.id,
+        // A previous engine understands just this one use. Never send it an unscoped "always".
+        answer: { optionId: "allow_once", readScope },
+      });
       return;
     }
     const optionId = optionFor(request, command.decision);

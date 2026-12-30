@@ -147,6 +147,8 @@ export function stopAndSettleQuestion(
   };
 }
 
+/** First in that question where it is asked again, as it said another number of apps. */
+export const APPS_CHANGED = "The apps made here have changed since you looked.";
 /** The question before deleting a task (F-278); `active` when its run is stopped first. */
 export function deleteQuestion(
   title: string,
@@ -158,16 +160,24 @@ export function deleteQuestion(
   unsavedApps = 0,
   /** It is another person's chat, whose apps were theirs to save. */
   theirs = false,
+  recording = false,
 ): TaskQuestion {
   const apps =
     unsavedApps === 1
-      ? `An app made here that ${theirs ? "hasn't been saved" : "you haven't saved"} goes too, with everything kept in it.`
-      : `Apps made here that ${theirs ? "haven't been saved" : "you haven't saved"} go too, with everything kept in them.`;
+      ? `1 app made here that ${theirs ? "hasn't been saved" : "you haven't saved"} goes too, with everything kept in it.`
+      : `${unsavedApps} apps made here that ${theirs ? "haven't been saved" : "you haven't saved"} go too, with everything kept in them.`;
+  // The engine keeps copies of a chat's files, and the bot's notes on it: both go at once. The files
+  // they are copies of stay where they are, which "Clawtrate's copies" says.
+  const goes =
+    on === undefined
+      ? `This removes the task and its conversation from the gateway. It can't be undone. What ${botName} saved to memory during it stays.`
+      : `This removes the task, its conversation and ${botName}'s notes on it from ${on}, with Clawtrate's copies of the files sent in it. It can't be undone. Anything else ${botName} saved to its memory or folder stays.`;
   return {
     title: `Delete “${title}”?`,
     body: [
-      `This removes the task and its conversation from ${on ?? "the gateway"}. It can't be undone. What ${botName} saved to memory during it stays.`,
-      ...(unsavedApps > 0 ? [apps] : []),
+      goes,
+      ...(unsavedApps > 0 ? [`${apps} Saved apps stay in Apps.`] : []),
+      ...(recording ? ["Your Dictate recording in this task goes too."] : []),
       ...(active ? ["Its run is stopped first."] : []),
     ],
     confirm: "Delete",

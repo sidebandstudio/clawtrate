@@ -1096,7 +1096,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             if (!done && (asking || ruleAsked || must)) {
               unheld = false;
               unasked = !ruleAsked && !must && tool.allowed?.(input, call) === true;
-              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked);
+              if (!unasked) {
+                // No await between confirmation and the synchronous write of a schedule.
+                const confirm = await askPerson(tool, input, call, held, ruleAsked);
+                approved = confirm();
+              }
             }
           }
           heldToTeam();
@@ -1257,6 +1261,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         ({ method, params }) =>
           method === "tools/call" && params?._meta?.progressToken !== undefined,
       );
+    if (streams && !response.shouldKeepAlive) {
+      // The transport explicitly asks for keep-alive on progress streams. Set a header so
+      // Node merges writeHead through setHeader, and keep this reply's connection policy.
+      response.setHeader("Connection", "close");
+      const setHeader = response.setHeader.bind(response);
+      response.setHeader = (name, value) =>
+        setHeader(name, name.toLowerCase() === "connection" ? "close" : value);
+    }
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: !streams });
     response.once("close", () => void server.close().catch(() => {}));
     await server.connect(transport);

@@ -305,6 +305,20 @@ describe("#3873: a bot removes its own skill when the person asks", () => {
     expect(lines(await e.now())).toEqual([REMOVED]);
   });
 
+  it("#7432: one an installer put where its program looks goes too, and Undo puts it in the bot's skills", async () => {
+    const e = await engineWith();
+    const at = join(e.folder, ".claude", "skills", "notes");
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, "SKILL.md"), "---\ndescription: Takes notes\n---\n\nWrite.\n");
+    e.plays[REMOVE] = [remove("notes")];
+    expect(await e.told(REMOVE)).toContain("notes");
+    expect(e.has("notes")).toBe(false);
+    expect(e.has()).toBe(true);
+    expect(await e.undo()).toMatchObject({ ok: true });
+    expect(e.has("notes")).toBe(true);
+    expect(readFileSync(join(e.folder, "skills/notes/SKILL.md"), "utf8")).toContain("Takes notes");
+  });
+
   it("#5249: of two skills whose names differ in a space at the end, the one it names goes and comes back", async () => {
     // No folder's name ends in a space there.
     if (process.platform === "win32") return;
@@ -348,7 +362,10 @@ describe("#3873: a bot removes its own skill when the person asks", () => {
     expect(has()).toEqual(["tide-table"]);
   });
 
-  it("#3873: a skill the person shares with it is theirs to turn off, and stays", async () => {
+  it("#3873, #7434: a skill the person shares with it is theirs to turn off, where the bot says, and stays", async () => {
+    expect(W.shared("invoices")).toBe(
+      "invoices is a shared skill. The person turns it off for you in Settings › Skills. Nothing was changed.",
+    );
     const e = await engineWith();
     await e.call("library.share", {
       ...{ name: "invoices", description: "How to bill.", text: "Bill.", botIds: [e.botId] },

@@ -87,7 +87,8 @@ const shownIn = (viewer: Viewer, key: string, id: string) =>
   exchangedFile(viewer.client, key, id)?.taskId === key ? key : viewer.mine(key);
 
 /**
- * Only incoming files this client opened successfully. Keep their metadata, never their bytes.
+ * Only incoming files this client opened successfully, or found too large to show (#6565). Keep
+ * their metadata, never their bytes.
  * The oldest read goes first. The engine decides every read again, including Save.
  */
 const readHere = new WeakMap<EngineClient, Map<string, ShownFile>>();
@@ -195,9 +196,18 @@ async function allHanded(client: EngineClient, key: string): Promise<HandedFile[
   return all;
 }
 
+/** A file a person gave with a message of the task: only a save asks for one, never a read here. */
+const givenFile = (client: EngineClient, taskId: string, id: string) =>
+  client
+    .record(taskId)
+    ?.messages.filter((message) => message.role === "person" && !message.fromBot)
+    .flatMap((message) => message.files)
+    .find((file) => file.id === id);
+
 /**
- * A file the task's conversation shows from a bot, for the host to save: its name as the conversation
- * shows it, its size as the engine gave it, and its bytes from the first, a `task.file` read at a time.
+ * A file the task's conversation shows, a bot's or one a person gave, for the host to save: its name
+ * as the conversation shows it, its size as the engine gave it, and its bytes from the first, a
+ * `task.file` read at a time.
  * The task must be one this client follows, or one an exchange read here gave the file of, and every
  * read is held to the engine `stamp` names: once another engine or none is connected, the next read
  * throws, as do a refused read, a piece that isn't where the last one ended and one that isn't
@@ -217,7 +227,8 @@ export function handedForSave(
     listed
       .get(client)
       ?.get(taskId)
-      ?.find((each) => each.id === fileId);
+      ?.find((each) => each.id === fileId) ??
+    givenFile(client, taskId, fileId);
   if (file === undefined) throw new Error(FILE_FAILED);
   if (shown?.gone) throw new Error(FILE_GONE);
   const from = shown?.taskId ?? taskId;
@@ -302,7 +313,10 @@ export const HANDED_COMMANDS = {
     // An email's file the engine no longer keeps, as its card ended without the email going.
     const gone = { status: "failed", message: FILE_GONE, gone: true } as const;
     if (shown?.gone) return gone;
-    if (file.size > MAX_CHAT_FILE_BYTES) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
+    if (file.size > MAX_CHAT_FILE_BYTES) {
+      if (shown?.incoming) keepRead(viewer.client, command.stamp, key, shown);
+      return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
+    }
     let bytes: Uint8Array | null;
     try {
       bytes = await readWhole(viewer.client, shown?.taskId ?? key, file.id, file.size);

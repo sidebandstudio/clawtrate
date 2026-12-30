@@ -9,6 +9,7 @@ import {
   type Task,
   type Transcript,
 } from "@clawtrate/core";
+import { FOLDER, isFolder } from "./file-refusals.ts";
 import { changeKept, keepsFilesAway, keptFilesOf, limitPreviews } from "./kept-files.ts";
 import type { Attached } from "./kept-files.ts";
 import { drawable } from "./picture-preview.ts";
@@ -29,27 +30,41 @@ export const attachedOf = (list: Iterable<File>, beside: boolean): Attached[] =>
     drawing: drawable(file) ? file : null,
     picture: null,
     ...(beside && { besideSecret: true as const }),
+    ...(isFolder(file) && { file: null, error: FOLDER }),
   }));
+
+/** Whether `file` is the one of this key that could not be read, and still waits for another choice. */
+const isUnread = (file: Attached, key: string) => file.key === key && file.unreadable === true;
 
 /**
  * `files` with `added`, or null where that is more than one message carries. A file added again
- * replaces one missing file of the same name, only if the whole batch fits.
+ * replaces one missing file of the same name, only if the whole batch fits. One chosen again for the
+ * file `insteadOf` that could not be read takes that one's place, and no other's (#6648).
  */
 export function withAdded(
   files: readonly Attached[],
   added: readonly Attached[],
   limit: number,
+  insteadOf?: string,
 ): Attached[] | null {
-  const names = added.map((file) => file.name);
-  const left = files.filter((file) => {
-    const at = file.missing ? names.indexOf(file.name) : -1;
-    if (at !== -1) names.splice(at, 1);
-    return at === -1;
+  if (insteadOf !== undefined) {
+    const [chosen] = added;
+    return files.map((file) =>
+      chosen && isUnread(file, insteadOf)
+        ? { ...chosen, ...(file.besideSecret && { besideSecret: true as const }) }
+        : file,
+    );
+  }
+  const extra = [...added];
+  const restored = files.map((file) => {
+    if (!file.missing) return file;
+    const at = extra.findIndex((pick) => pick.name === file.name);
+    return at === -1 ? file : extra.splice(at, 1)[0]!;
   });
   // Messages that came back can hold more than one carries: what is added in place of a file
   // of theirs that is missing doesn't make it more.
-  const most = Math.max(limit, names.length < added.length ? files.length : 0);
-  return left.length + added.length > most ? null : [...left, ...added];
+  const most = Math.max(limit, extra.length < added.length ? files.length : 0);
+  return restored.length + extra.length > most ? null : [...restored, ...extra];
 }
 
 /**
@@ -94,22 +109,32 @@ export type LateFiles = { text: string; tone: "info" | "danger" };
  * Adds `list` to the draft kept at `key`, of the chat with `bot` that `chat` found now (`lateChat`),
  * and says what became of it. `secret`: the chat asks for a secret, or did since the picker was opened.
  * The files may be part of that, and a draft that isn't on screen can't show that they won't be kept:
- * none is, and what is said names neither.
+ * none is, and what is said names neither. `insteadOf`: the file they were chosen again for (#6648).
  */
 export function addLateFiles(
   key: string,
   list: ArrayLike<File> & Iterable<File>,
-  to: { bot: string; limit: number; secret: boolean; chat: ReturnType<typeof lateChat> },
+  to: {
+    bot: string;
+    limit: number;
+    secret: boolean;
+    chat: ReturnType<typeof lateChat>;
+    insteadOf?: string | undefined;
+  },
 ): LateFiles {
-  const { bot, limit } = to;
+  const { bot, limit, insteadOf } = to;
   const at = key.indexOf("|");
   const [scope, task] = [key.slice(0, at), key.slice(at + 1)];
   const one = list.length === 1;
   const them = one ? "it" : "them";
   const chat = keepsFilesAway(scope) && reachable(key) ? to.chat : null;
   const gone = `The chat you chose ${them} for isn't listed any more.`;
-  if (to.secret) {
-    const what = one ? "The file wasn't" : "The files weren't";
+  const what = one ? "The file wasn't" : "The files weren't";
+  const unread =
+    insteadOf === undefined
+      ? null
+      : keptFilesOf(scope, task).find((file) => isUnread(file, insteadOf));
+  if (to.secret || unread?.besideSecret) {
     const why = chat === null ? gone : `Choose ${them} again in the chat with ${bot}.`;
     return { text: `${what} added. ${why}`, tone: "danger" };
   }
@@ -119,11 +144,18 @@ export function addLateFiles(
     tone: "danger",
   });
   if (chat === null) return notAdded(gone);
+  // Taken off, it no longer says whether it was beside a secret: neither is named.
+  if (unread === undefined) {
+    const why = `The one to replace isn't in your message to ${bot} any more.`;
+    return { text: `${what} added. ${why}`, tone: "danger" };
+  }
   // Never a copy of an oversized list.
   const added = list.length > limit ? null : attachedOf(list, false);
-  if (added === null || withAdded(keptFilesOf(scope, task), added, limit) === null)
+  if (added === null || withAdded(keptFilesOf(scope, task), added, limit, insteadOf) === null)
     return notAdded(`One message to ${bot} takes up to ${limit} files.`);
-  changeKept(key, (files) => limitPreviews(scope, task, withAdded(files, added, limit) ?? files));
+  changeKept(key, (now) =>
+    limitPreviews(scope, task, withAdded(now, added, limit, insteadOf) ?? now),
+  );
   const place = chat.title === null ? bot : `${bot} in “${chat.title}”`;
   return { text: `${which} ${one ? "is" : "are"} in your message to ${place}.`, tone: "info" };
 }

@@ -21,6 +21,8 @@ import { useBridgeIfAny } from "../bridge.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
+import { decidesItself } from "../bots/decides-itself.ts";
+import { BringAsks, askingOf, asksOf, choiceOf, hasLimits, type AskChoice } from "./AskFirst.tsx";
 import { FolderNote } from "./BringParts.tsx";
 export { BringNotice, BringOverRow, FolderNote, type StartNotices } from "./BringParts.tsx";
 import {
@@ -51,22 +53,44 @@ import {
   shownHome,
   type ChosenNote,
 } from "./run.ts";
-import { BRING_WORDS as W, countsWords, homeName, leftGroups, notReadOf } from "./words.ts";
+import {
+  BRING_WORDS as W,
+  countsWords,
+  homeName,
+  leftGroups,
+  limitsLine,
+  notReadOf,
+} from "./words.ts";
 import "../setup/first-run.css";
 import "./bring.css";
 
+/** Whether a bot of `bots` other than `own` has `name`, in any case, so a name alone doesn't tell. */
+const hasNamesake = (own: Bot, name: string, bots: readonly Bot[]) =>
+  bots.some((each) => each.id !== own.id && each.name.toLowerCase() === name.toLowerCase());
+
+/** While another bot has a listed one's name: how the bot it was brought over to is known here. */
+function hereAs(bot: ImportBotPreview, bots: readonly Bot[]): string | undefined {
+  const own = bot.before ? bots.find((each) => each.id === bot.botId) : undefined;
+  const name = bot.name.trim();
+  if (own === undefined || !hasNamesake(own, name, bots)) return undefined;
+  if (own.theme) return `${own.name} · ${own.theme}`;
+  return own.name === name ? undefined : own.name;
+}
+
 /**
  * A bot's line in the list: what it holds, or, brought over before, what is new since; then what of
- * it can't be read, on every look until it can.
+ * it can't be read, on every look until it can. `as`: how the bot it was brought over to is known.
  */
-export function chooseLine(bot: ImportBotPreview, anyBefore: boolean): string {
+export function chooseLine(bot: ImportBotPreview, anyBefore: boolean, as?: string): string {
   const unread = bot.left.filesUnreadable ?? 0;
   const parts = bot.before
     ? [
-        W.alreadyHere,
+        as === undefined ? W.alreadyHere : W.alreadyHereAs(as),
         tickedAtFirst(bot)
           ? bot.new !== undefined && bot.new.chats > 0 && W.newChats(bot.new.chats)
-          : unread === 0 && W.nothingNew,
+          : bot.chats > 0
+            ? W.checkMessages
+            : unread === 0 && W.nothingNew,
         bot.unfinished && W.mayBeIncomplete,
       ]
     : [
@@ -409,6 +433,8 @@ function Choose({
   where,
   toggled,
   only,
+  asks,
+  onAsks,
   onSetUp,
   onBring,
 }: {
@@ -422,8 +448,11 @@ function Choose({
   toggled: readonly string[];
   /** The one bot to tick, where the person chooses again for it alone. */
   only: string | undefined;
+  /** Whether the run's new bots ask before changes, as chosen so far. */
+  asks: AskChoice | undefined;
+  onAsks: (asks: AskChoice) => void;
   onSetUp: ((agent: EngineAgentKind | null, toggled: string[]) => void) | undefined;
-  onBring: (bots: BringRun["bots"]) => void;
+  onBring: (bots: BringRun["bots"], choice: AskChoice) => void;
 }) {
   // The shell draws the sheet again on each state, as `found` comes from it.
   const state = useBridgeIfAny()?.getState() ?? null;
@@ -497,6 +526,15 @@ function Choose({
           : near?.freeModels === "offered"
             ? W.freeModelsOff(nearName, where)
             : W.signedOut(nearName, where);
+  const asking = askingOf(
+    chosen.flatMap((bot) => {
+      const agent = bot.before || standing(bot) === null ? undefined : held[bot.source]?.agent;
+      return agent === undefined ? [] : { bot, agent };
+    }),
+    state,
+    asks,
+    where,
+  );
   const toggle = (source: string) =>
     setTicked((was) => {
       const next = new Set(was);
@@ -514,6 +552,14 @@ function Choose({
       <ul className="fr-card">
         {home.bots.map((bot) => {
           const on = ticked.has(bot.source);
+          const limits = hasLimits(bot) ? bot.limits : undefined;
+          const describedBy = [
+            bot.namesakeLabel && `${bot.source}-separate`,
+            limits && `${bot.source}-limits`,
+            limits && "bring-limits-stay",
+          ]
+            .filter(Boolean)
+            .join(" ");
           const mine = held[bot.source];
           const stands = standing(bot);
           const keeps = keepsOn(bot, state);
@@ -549,12 +595,13 @@ function Choose({
                   className="bring-tick"
                   checked={on}
                   aria-label={bot.name}
+                  aria-describedby={describedBy || undefined}
                   onChange={() => toggle(bot.source)}
                 />
                 <Face listed={bot} bot={bots.find((each) => each.id === bot.botId)} />
                 <span className="fr-grow">
                   <span className="fr-name">{bot.name}</span>
-                  <span className="fr-line">{chooseLine(bot, anyBefore)}</span>
+                  <span className="fr-line">{chooseLine(bot, anyBefore, hereAs(bot, bots))}</span>
                 </span>
                 {on && picks ? (
                   <span className="bring-pick" onClick={(event) => event.preventDefault()}>
@@ -592,11 +639,31 @@ function Choose({
                           : W.freeOff}
                   </span>
                 ) : null}
+                {bot.namesakeLabel && (
+                  <span
+                    id={`${bot.source}-separate`}
+                    className="fr-line bring-separate"
+                    data-testid="bring-separate"
+                  >
+                    {W.willBeSeparate(bot.name, bot.namesakeLabel)}
+                  </span>
+                )}
+                {limits && (
+                  <span id={`${bot.source}-limits`} className="fr-line bring-separate">
+                    {limitsLine(bot.name, limits)}
+                  </span>
+                )}
               </label>
             </li>
           );
         })}
       </ul>
+      {home.bots.some(hasLimits) && (
+        <p className="other-fine bring-fine" id="bring-limits-stay">
+          {W.limitsStay}
+        </p>
+      )}
+      <BringAsks asking={asking} onAsks={(value) => onAsks(choiceOf(value, chosen))} />
       {anyBefore ? (
         <p className="other-fine bring-fine">{W.keptHere}</p>
       ) : (
@@ -638,6 +705,11 @@ function Choose({
           />
         </div>
       )}
+      {asking.free !== null && (
+        <p className="other-fine bring-fine bring-say" data-testid="bring-works-free">
+          {asking.free}
+        </p>
+      )}
       {next !== null && (
         <p className="other-fine bring-fine bring-say" role="status" data-testid="bring-next-step">
           {next}
@@ -666,7 +738,7 @@ function Choose({
           type="button"
           className="button"
           data-variant="primary"
-          disabled={chosen.length === 0 || next !== null}
+          disabled={chosen.length === 0 || next !== null || asking.waits}
           onClick={() =>
             // Each with what its agent starts a bot on as this sheet shows it.
             onBring(
@@ -674,8 +746,14 @@ function Choose({
                 const keeps = keepsOn(bot, state);
                 if (keeps !== undefined) return { ...bot, agent: keeps };
                 const { agent } = held[bot.source]!;
-                return { ...bot, ...choices.find((each) => each.agent === agent)! };
+                const choice = choices.find((each) => each.agent === agent)!;
+                const permissions = decidesItself(agents, agent) ? "full" : asking.asks;
+                return {
+                  ...{ ...bot, ...choice },
+                  ...(choice.starts && { starts: { ...choice.starts, permissions } }),
+                };
               }),
+              choiceOf(asking.asks, chosen),
             )
           }
         >
@@ -692,10 +770,22 @@ function cameLine(run: BringRun, source: string, bot: ImportBotPreview): string 
   if (result === undefined)
     return countsWords({ chats: bot.chats, routines: bot.schedules, skills: bot.skills });
   const { came, paused } = result;
-  return countsWords(
+  const counts = countsWords(
     { chats: came.chats ?? 0, routines: came.schedules ?? 0, skills: came.skills ?? 0 },
     paused,
   );
+  // The preview counts chats without reading them. Only the result knows how many
+  // messages an existing chat gained, including a check that brought none.
+  if (
+    bot.before &&
+    bot.chats > 0 &&
+    !came.chats &&
+    !result.unfinished &&
+    (came.messages || !tickedAtFirst(bot))
+  ) {
+    return [counts, W.newMessages(came.messages ?? 0)].filter(Boolean).join(" · ");
+  }
+  return counts;
 }
 
 /** Panel 4: each bot as it lands; Close leaves it running, Stop keeps what landed. */
@@ -918,6 +1008,12 @@ function Landed({
           })}
           {rows.map((bot) => {
             const botId = ids.get(bot.source);
+            const own = bots.find((each) => each.id === (botId ?? bot.botId));
+            const separate = own && hasNamesake(own, own.name, bots) && (
+              <p className="fr-line" data-testid="bring-separate">
+                {W.isSeparate(own.name, own.theme)}
+              </p>
+            );
             if (botId === undefined)
               return (
                 <li
@@ -926,10 +1022,11 @@ function Landed({
                   data-next=""
                   data-testid="bring-missing"
                 >
-                  <Face listed={bot} bot={bots.find((each) => each.id === bot.botId)} />
+                  <Face listed={bot} bot={own} />
                   <div className="fr-grow">
                     <p className="fr-name">{bot.name}</p>
                     <p className="fr-line">{missing(bot)}</p>
+                    {own?.theme && separate}
                   </div>
                 </li>
               );
@@ -944,7 +1041,7 @@ function Landed({
                 data-not-read={unread > 0 && !owesUndo(run) ? "" : undefined}
                 data-testid="bring-here"
               >
-                <Face listed={bot} bot={bots.find((each) => each.id === botId)} landed />
+                <Face listed={bot} bot={own} landed />
                 <div className="fr-grow">
                   <p className="fr-name">{bot.name}</p>
                   <p className="fr-line">
@@ -956,6 +1053,7 @@ function Landed({
                         ? W.incomplete(cameLine(run, bot.source, bot))
                         : cameLine(run, bot.source, bot)}
                   </p>
+                  {!unconfirmed && separate}
                   {unread > 0 && !owesUndo(run) && <p className="fr-line">{W.notRead(unread)}</p>}
                 </div>
                 {unread > 0 && !owesUndo(run) && (
@@ -1186,6 +1284,8 @@ export function BringBotsOver({
   const [removed, setRemoved] = useState(initial.at === "sources" ? initial.removed : undefined);
   const { run } = over;
   const bridge = useBridgeIfAny();
+  // The run's own choice, kept for the same bots chosen again; a home chosen anew starts afresh.
+  const [asks, setAsks] = useState<AskChoice | undefined>(() => asksOf(run));
   const recovery = view.at === "again" ? view.recovery : undefined;
   const sameEngine = () =>
     recovery?.engine == null || recovery.engine === bridge?.getState().connection.gatewayId;
@@ -1199,7 +1299,10 @@ export function BringBotsOver({
   const choosing = waits ? undefined : named;
   const showHome = (home: string) => {
     if (waits && home === from?.home && sameEngine()) onAgain();
-    else setView({ at: "choose", home });
+    else {
+      setAsks(undefined);
+      setView({ at: "choose", home });
+    }
   };
   // A run under way, or ended and not closed, is what the sheet shows.
   const ended = run !== null && runEnded(run);
@@ -1319,8 +1422,10 @@ export function BringBotsOver({
         where={where}
         toggled={toggled?.home === choosing.id ? toggled.bots : []}
         only={view.at === "choose" ? view.only : undefined}
+        asks={asks}
+        onAsks={setAsks}
         onSetUp={onSetUp && ((agent, bots) => onSetUp(agent, { home: choosing.id, bots }))}
-        onBring={(chosen) => {
+        onBring={(chosen, choice) => {
           if (recovery && bridge) {
             const state = bridge.getState();
             const now = state.connection;
@@ -1336,7 +1441,10 @@ export function BringBotsOver({
             )
               return;
           }
-          if (sameEngine()) over.start(choosing.id, choosing.product, chosen, choosing.path);
+          if (sameEngine()) {
+            setAsks(choice);
+            over.start(choosing.id, choosing.product, chosen, choosing.path);
+          }
         }}
       />
     );

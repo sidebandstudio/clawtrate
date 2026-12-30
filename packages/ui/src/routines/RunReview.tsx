@@ -4,8 +4,9 @@
 import { isRoutineRunGuard, type ConnectionState, type Routine, type Task } from "@clawtrate/core";
 import { type FocusEvent, type ReactNode, useLayoutEffect, useRef } from "react";
 import { useBridge } from "../bridge.tsx";
+import { machineName } from "../format.ts";
 import { useKeyedRead } from "./read.ts";
-import { ROUTINE_FILES, RUN_REVIEW as W } from "./words.ts";
+import { isOver, ROUTINE_FILES, RUN_REVIEW as W } from "./words.ts";
 
 export type RunReview =
   | { status: "checking" }
@@ -57,7 +58,9 @@ export function useRunReview(
   if (!offered(routine)) return blocked(W.notNow);
   if (routine.files?.some((file) => file.lost)) return blocked(ROUTINE_FILES.lost(routine.files));
   if (routine.textCut) return blocked(W.tooLong);
-  if (!isRoutineRunGuard(routine.runGuard)) return blocked(W.noGuard);
+  // An engine that keeps routines' files gives guards too: both came in one release.
+  if (!isRoutineRunGuard(routine.runGuard))
+    return blocked(connection.routineFiles ? W.noGuard : W.older(machineName(connection)));
   return [{ status: "ready", routine, runGuard: routine.runGuard }, again];
 }
 
@@ -74,6 +77,7 @@ function runsIn(routine: Routine, tasks: readonly Task[], here: string | null, b
 
 export function RunReviewCard({
   review,
+  now,
   tasks,
   taskKey,
   bot,
@@ -83,6 +87,7 @@ export function RunReviewCard({
   onAgain,
 }: {
   review: RunReview;
+  now: number;
   /**
    * What is said in place of the routine until the person asks to see it: another instruction than
    * the one they had, or a press that ran nothing. A press meant for what stood here before finds
@@ -184,7 +189,7 @@ export function RunReviewCard({
         </p>
       )}
       <p data-testid="run-review-where">{runsIn(routine, tasks, taskKey, bot)}</p>
-      <p className="run-review-said">{W.once(routine.enabled)}</p>
+      <p className="run-review-said">{W.once(routine.enabled || isOver(routine, now))}</p>
       {button}
     </div>
   );

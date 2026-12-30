@@ -41,6 +41,28 @@ export const tryAgain = (asked: readonly Asked[]): boolean =>
   asked.some(siteDown) &&
   asked.every((each) => siteDown(each) || ["installed", "busy"].includes(each.answer));
 
+/** A look at an agent or a start of a program, by one engine: when, and what came of it. */
+export interface Step {
+  readonly what: string;
+  readonly began: number;
+  /** Both left out while it runs. */
+  ended?: number;
+  says?: string;
+}
+
+/** What an engine did from `since` on, and what still ran then, each with its times after `since`. */
+export const timeline = (steps: readonly Step[], since: number): string =>
+  steps
+    .filter(({ ended }) => ended === undefined || ended >= since)
+    .toSorted((a, b) => a.began - b.began)
+    .map(({ what, began, ended, says }) => {
+      const from = `${what}, from ${began - since} ms`;
+      return ended === undefined
+        ? `${from}: still runs`
+        : `${from} to ${ended - since} ms: ${says}`;
+    })
+    .join("; ") || "nothing";
+
 /**
  * How often one install is asked for, how long between, and how many further tries a whole run has.
  * The job takes about 5 of its 15 minutes: six waits add 3, and leave room for six slow answers.

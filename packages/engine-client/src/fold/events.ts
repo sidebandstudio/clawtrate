@@ -269,8 +269,11 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
   };
 }
 
-/** The word for what a turn runs on (`Turn.runsOn`), when the engine gives it. */
-const runsOnOf = ({ runsOn }: Payload) => (typeof runsOn === "string" ? { runsOn } : {});
+/** The word for what a turn runs on (`Turn.runsOn`) and its speed, when the engine gives them. */
+const runsOnOf = ({ runsOn, fast }: Payload) => ({
+  ...(typeof runsOn === "string" && { runsOn }),
+  ...(typeof fast === "boolean" && { fast }),
+});
 
 /** A waiting turn that no longer asks where to go. */
 function asksNoMore({ meantFor: _, ...turn }: Turn): Turn {
@@ -323,7 +326,7 @@ function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId
   const messages = change(
     record.messages,
     (message) => message.id === messageId && (forwarded || message.status === "steered"),
-    ({ callsBefore: _, handed: _handed, ...message }) => ({
+    ({ callsBefore: _, handed: _handed, handedAt: _at, toldAt: _told, ...message }) => ({
       ...message,
       status: "sent",
       turnId: null,
@@ -361,6 +364,37 @@ const retryNow = (record: TaskRecord, { payload }: StoredEvent, now: Partial<Tur
 
 const deliveryIn = ({ payload }: StoredEvent) =>
   payload.delivery as NonNullable<AgentRequest["delivery"]>;
+
+/** The record without the message. What was passed over above it now stands above the one after it. */
+function withoutMessage(record: TaskRecord, messageId: string): TaskRecord {
+  const at = record.messages.findIndex(({ id }) => id === messageId);
+  if (at === -1) return record;
+  const messages = record.messages.filter(({ id }) => id !== messageId);
+  const above = record.skipped?.find(({ below }) => below === messageId);
+  const next = messages[at]?.id;
+  if (above === undefined || next === undefined) return { ...record, messages };
+  // With something passed over above that one too, the two are one place, from the older on.
+  const tooLarge = record.skipped!.some(
+    (each) => each.tooLarge && (each === above || each.below === next),
+  );
+  const skipped = record.skipped!.flatMap((each) => {
+    if (each !== above) return each.below === next ? [] : [each];
+    const { tooLarge: _, ...from } = above;
+    return [{ ...from, below: next, ...(tooLarge && { tooLarge: true as const }) }];
+  });
+  return { ...record, messages, skipped };
+}
+
+/**
+ * The record with the message at the place it took as it went to its bot, if it took one (#6307).
+ * What was passed over above it stays where it was.
+ */
+function placed(record: TaskRecord, id: string | undefined, ordinal: unknown): TaskRecord {
+  const message = record.messages.find((each) => each.id === id);
+  if (typeof ordinal !== "number" || message === undefined) return record;
+  const left = withoutMessage(record, message.id);
+  return { ...left, messages: [...left.messages, { ...message, ordinal }].sort(byOrdinal) };
+}
 
 const editRequest = (
   record: TaskRecord,
@@ -446,6 +480,7 @@ export const PROJECT: Record<string, Projector> = {
       ...(payload.status === "steered" ? { handed: false } : {}),
       fromBot: typeof payload.fromBot === "string" ? payload.fromBot : null,
       ...(typeof payload.fromTask === "string" ? { fromTask: payload.fromTask } : {}),
+      ...(startedId(payload.fromMessage) ? { fromMessage: payload.fromMessage } : {}),
       file: null,
       files: Array.isArray(payload.files) ? (payload.files as Message["files"]) : [],
       links: Array.isArray(payload.links) ? (payload.links as Message["links"]) : [],
@@ -793,20 +828,20 @@ export const PROJECT: Record<string, Projector> = {
     }),
   "turns.woken": (record, event) =>
     (event.payload.turnIds as string[]).reduce((now, id) => editTurn(now, id, asksNoMore), record),
-  "turn.began": (record, event) =>
-    editTurn(
-      record,
-      text(event.payload, "turnId"),
-      ({ subscriptionId: _subscription, ...turn }) => ({
-        ...attempt(asksNoMore(turn), event.payload),
-        ...runsOnOf(event.payload),
-        status: "running",
-        startedAt: event.occurredAt,
-        canSteer: event.payload.canSteer === true,
-        ...ranOn(event.payload, turn),
-        handed: handedBy(event.payload, turn),
-      }),
-    ),
+  "turn.began"(record, event) {
+    const turnId = text(event.payload, "turnId");
+    const began = editTurn(record, turnId, ({ subscriptionId: _subscription, ...turn }) => ({
+      ...attempt(asksNoMore(turn), event.payload),
+      ...runsOnOf(event.payload),
+      status: "running",
+      startedAt: event.occurredAt,
+      canSteer: event.payload.canSteer === true,
+      ...ranOn(event.payload, turn),
+      handed: handedBy(event.payload, turn),
+    }));
+    const own = record.turns.find((turn) => turn.id === turnId)?.messageId;
+    return placed(began, own, event.payload.ordinal);
+  },
   // Begun on a machine whose link went before its message was given: it waits for that machine
   // again, as a message sent while it was away does, and nothing of it ran.
   "turn.requeued": (record, event) =>
@@ -906,7 +941,13 @@ export const PROJECT: Record<string, Projector> = {
   "turn.ended"(record, event) {
     const { payload } = event;
     const turnId = text(payload, "turnId");
-    const over = ({ ranModel: _model, ranEffort: _effort, runsOn: _on, ...turn }: Turn) => turn;
+    const over = ({
+      ranModel: _model,
+      ranEffort: _effort,
+      runsOn: _on,
+      fast: _fast,
+      ...turn
+    }: Turn) => turn;
     const ended = editTurn(record, turnId, (turn) => ({
       ...over(asksNoMore(turn)),
       status: payload.status as Turn["status"],
@@ -922,7 +963,11 @@ export const PROJECT: Record<string, Projector> = {
         ? { failureDetail: payload.failureDetail }
         : {}),
       ...ranOn(payload, turn),
-      ...runReport(payload.ranModel, payload.ranEffort),
+      ...runReport(
+        payload.ranModel,
+        payload.ranEffort,
+        ranOn(payload, turn).subscriptionId !== undefined,
+      ),
       handed: handedBy(payload, turn),
       stopReason: payload.stopReason === "limit" ? "limit" : null,
       ...recoveryBy(payload, turn),
@@ -975,7 +1020,11 @@ export const PROJECT: Record<string, Projector> = {
         state: "scheduled",
       },
     })),
-  "turn.retry.queued": (record, event) => retryNow(record, event, { state: "queued" }),
+  "turn.retry.queued": (record, event) =>
+    retryNow(record, event, {
+      state: "queued",
+      ...(typeof event.payload.triedAt === "number" && { triedAt: event.payload.triedAt }),
+    }),
   "turn.retry.cancelled": (record, event) =>
     retryNow(record, event, {
       state: "cancelled",
@@ -1000,26 +1049,24 @@ export const PROJECT: Record<string, Projector> = {
             const { answeredAt: _, answeredBy: __, ...open } = request;
             return { ...open, status: "open", answer: null };
           });
-    return {
-      ...reopened,
-      turns,
-      messages: record.messages.filter((message) => message.id !== messageId),
-    };
+    return { ...withoutMessage(reopened, messageId), turns };
   },
   "message.steered"(record, event) {
     const { payload } = event;
     const messageId = text(payload, "messageId");
+    const told = placed(record, messageId, payload.ordinal);
     return {
-      ...record,
+      ...told,
       turns: record.turns.filter((turn) => turn.id !== text(payload, "queuedTurnId")),
       messages: change(
-        record.messages,
+        told.messages,
         (message) => message.id === messageId,
-        (message) => ({
+        ({ handedAt: _, ...message }) => ({
           ...message,
           status: "steered",
           turnId: text(payload, "turnId"),
           handed: false,
+          toldAt: event.occurredAt,
           ...callsBeforeOf(payload.callsBefore),
         }),
       ),
@@ -1031,7 +1078,7 @@ export const PROJECT: Record<string, Projector> = {
     const messages = change(
       record.messages,
       (message) => message.id === messageId && message.status === "steered" && !message.handed,
-      (message) => ({ ...message, handed: true }),
+      ({ toldAt: _, ...message }) => ({ ...message, handed: true, handedAt: event.occurredAt }),
     );
     return messages === record.messages ? record : { ...record, messages };
   },
@@ -1232,6 +1279,7 @@ export const PROJECT: Record<string, Projector> = {
         ...(typeof payload.text === "string" ? { text: payload.text } : {}),
         ...(payload.textCut === true ? { textCut: true as const } : {}),
         ...(payload.secret === true ? { secret: true as const } : {}),
+        ...(payload.optionsOnly === true ? { optionsOnly: true as const } : {}),
         ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
         ...(payload.byOwner === true ? { byOwner: true as const } : {}),
         ...(payload.t3Code === "send" || payload.t3Code === "start"

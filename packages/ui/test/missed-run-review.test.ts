@@ -53,6 +53,7 @@ const connection = {
   ...initialState.connection,
   ...{ status: "connected" as const, engine: true as const, computer: "this Mac" },
   ...{ canOperate: true, canManage: true, gatewayId: "engine-a", target: 1, connectedAt: 10 },
+  routineFiles: true,
 };
 type Detail = { [K in keyof Routine]?: Routine[K] | undefined } & { runGuard?: unknown };
 type Sent = BridgeCommand & Record<string, unknown>;
@@ -341,22 +342,18 @@ it.each([
   [
     "a routine given without a guard",
     { runGuard: undefined },
-    "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
+    "Check the routine and its chat in Routines.",
   ],
   [
     "a guard in capitals",
     { runGuard: "A".repeat(64) },
-    "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
+    "Check the routine and its chat in Routines.",
   ],
-  [
-    "a short guard",
-    { runGuard: "a".repeat(63) },
-    "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
-  ],
+  ["a short guard", { runGuard: "a".repeat(63) }, "Check the routine and its chat in Routines."],
   [
     "a guard with a line after it",
     { runGuard: `${A}\n` },
-    "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
+    "Check the routine and its chat in Routines.",
   ],
   ["a cut instruction", { textCut: true }, "too long to show in full"],
   ["no routine read", null, "couldn't be read. Look for it in Routines, or check again."],
@@ -372,6 +369,24 @@ it.each([
     expect(view.status()).toBe("blocked");
     expect(view.all()).toContain(words);
     expect(view.all()).not.toContain("Count blue pots only.");
+    expect(view.button("Run now")).toBeUndefined();
+    expect(view.runs).toHaveLength(0);
+  },
+);
+
+it.each([
+  ["Studio", "Studio"],
+  [undefined, "your computer"],
+])(
+  "#7061: an engine from before reviews (%s) says to update that computer and where it still runs",
+  async (computer, named) => {
+    const older = { ...connection, computer, routineFiles: false };
+    const view = await drawn({ connection: older } as Partial<ClawtrateState>);
+    await view.detail({ runGuard: undefined });
+    expect(view.all()).toContain(
+      `Update Clawtrate on ${named} to run it from here. You can still run it in Routines.`,
+    );
+    expect(view.all()).not.toContain("Check the routine and its chat");
     expect(view.button("Run now")).toBeUndefined();
     expect(view.runs).toHaveLength(0);
   },
