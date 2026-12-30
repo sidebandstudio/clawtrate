@@ -68,7 +68,7 @@
       - listitem
       - listitem: "for row in csv.reader(open(\"costs.csv\")):"
       - listitem: print(row[0], float(row[1]) * RATES[row[2]])
-  - paragraph: Use it for every bot, and Juniper follows Marlow's from its next run, with the changed script.
+  - paragraph: Use it for every bot, and Juniper follows Marlow's, with the changed script, from the next run that starts on its own.
   - button "Use the shared one"
   - button "Use for every bot"
   - status

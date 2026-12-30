@@ -53,8 +53,13 @@ function searching(state = at()) {
     refuse: (error: Error) => void;
   }> = [];
   const search = createSearch({
-    ask: (query, botId) =>
-      new Promise((answer, refuse) => asked.push({ query, botId, answer, refuse })),
+    send: (command) => {
+      if (command.type === "searchMessages")
+        return new Promise<MessageSearch>((answer, refuse) =>
+          asked.push({ query: command.query, botId: command.botId, answer, refuse }),
+        ) as never;
+      throw new Error(`Unexpected ${command.type}`);
+    },
     read: () => now.state,
   });
   return { search, asked, now };

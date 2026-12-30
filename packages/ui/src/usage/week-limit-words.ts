@@ -8,6 +8,7 @@ import {
   type BotWeek,
   type UsageHistory,
   type WeekLimit,
+  type WeekLimitAsked,
   type WeekLimitRefused,
 } from "@clawtrate/core";
 import { clockTime } from "../format.ts";
@@ -55,6 +56,18 @@ export const WEEK_LIMIT_WORDS = {
     `${bot} has used its ${fullCount(tokens)} tokens this week ${WEEK_LIMIT_WORDS.across}. New work can start on ${weekEnds(until)}.`,
   hadReached: (bot: string) => `${bot} had reached its weekly limit`,
 } as const;
+
+/** A limit as a person would set it again; null for none. */
+export const askedOf = (limit: WeekLimit | null): WeekLimitAsked | null =>
+  limit && { tokens: limit.tokens, pause: limit.pause, once: limit.until !== undefined };
+
+export const sameLimit = (a: WeekLimitAsked | null, b: WeekLimitAsked | null) =>
+  a === b ||
+  (a !== null && b !== null && a.tokens === b.tokens && a.pause === b.pause && a.once === b.once);
+
+/** The same limit as the engine keeps it: one week's is another once set again in the next. */
+export const sameKeptLimit = (a: WeekLimit | null, b: WeekLimit | null) =>
+  sameLimit(askedOf(a), askedOf(b)) && a?.until === b?.until;
 
 /** Where no number is set or typed yet. */
 const choose = (name: string) =>

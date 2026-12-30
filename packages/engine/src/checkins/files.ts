@@ -2,7 +2,8 @@
 // so a run is given that copy whatever becomes of the chat it came from. A file is only ever named
 // by its id, never by a path, and never replaced by another of the same name.
 import type { DatabaseSync } from "node:sqlite";
-import { statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { createReadStream, statSync } from "node:fs";
 import { shownName } from "../bots/index.ts";
 import { googleStartRefused, passGoogleRead } from "../connections/google-models.ts";
 import { isTheirs, routinePerson, writesIn } from "../devices/writes.ts";
@@ -267,18 +268,36 @@ export function lostLine(files: readonly RoutineFile[]): string {
 
 /**
  * The ids of the routine's files whose bytes are no longer in the store, of those not known to be
- * gone yet. One that can't be looked at isn't called gone: its run fails at its start instead.
+ * gone yet. An interrupted check returns nothing. An inaccessible file fails at the turn's start.
  */
-export function newlyLost(files: readonly KeptFile[], path: (hash: string) => string): string[] {
-  const gone = ({ hash, size }: KeptFile): boolean => {
+export async function newlyLost(
+  files: readonly KeptFile[],
+  path: (hash: string) => string,
+  signal: AbortSignal,
+): Promise<string[] | undefined> {
+  const gone = async ({ hash, size }: KeptFile): Promise<boolean> => {
     try {
-      const found = statSync(path(hash), { throwIfNoEntry: false });
-      return found === undefined || !found.isFile() || found.size !== size;
-    } catch {
-      return false;
+      const source = path(hash);
+      const found = statSync(source, { throwIfNoEntry: false });
+      if (!found?.isFile() || found.size !== size) return true;
+      const digest = createHash("sha256");
+      for await (const chunk of createReadStream(source, { signal, end: size }))
+        digest.update(chunk as Buffer);
+      return digest.digest("hex") !== hash;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT";
     }
   };
-  return files.filter((file) => !file.lost && gone(file)).map((file) => file.id);
+  // Different names can share one copy. Check it once for this start alone.
+  const checked = new Map<string, boolean>();
+  const lost: string[] = [];
+  for (const file of files) {
+    if (signal.aborted) return;
+    if (file.lost) continue;
+    if (!checked.has(file.hash)) checked.set(file.hash, await gone(file));
+    if (checked.get(file.hash)) lost.push(file.id);
+  }
+  return signal.aborted ? undefined : lost;
 }
 
 /**
