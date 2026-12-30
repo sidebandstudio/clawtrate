@@ -205,7 +205,7 @@ async function host(
   options: {
     file?: string | null;
     /** In place of `file`: each read of it. */
-    read?: () => Promise<string | null>;
+    read?: ReturnType<typeof notificationFileAt>["read"];
     /** The first read doesn't end in time. */
     late?: boolean;
     write?: (text: string) => Promise<void>;
@@ -218,6 +218,7 @@ async function host(
     system?: SystemNotifier;
     homes?: Parameters<typeof startNotifications>[0]["homes"];
     ownEngine?: string;
+    joined?: boolean;
     openedWith?: string;
     initial?: NoticeState;
   } = {},
@@ -255,6 +256,7 @@ async function host(
     current: () => now,
     ...(options.homes && { homes: options.homes }),
     ...(options.ownEngine && { ownEngine: options.ownEngine }),
+    ...(options.joined && { joined: true }),
     ...(options.openedWith && { openedWith: options.openedWith }),
     now: () => clock.at,
     setTimer: (run, ms) => {
@@ -493,6 +495,206 @@ describe("a notification clicked while its computer reconnects", () => {
       expect(away.unreached).toEqual(["there"]);
     }
   });
+});
+
+it("#7391: a return to the older app reads both bot switches and pauses under their original ids", () => {
+  const home = "a".repeat(32) + ":";
+  const away = "b".repeat(32) + ":";
+  const until = CLOCK + 60 * 60 * 1000;
+  const file = fileOf([home + "marlow@10", away + "pip"], {
+    offSavedAt: CLOCK,
+    forAWhile: {
+      device: null,
+      tasks: [],
+      bots: [
+        { id: home + "pip@20", until },
+        { id: away + "marlow", until },
+      ],
+    },
+  });
+  // Only these fields reach a bot in the released reader. An @ in either id loses that choice.
+  const { off, offFor } = JSON.parse(file);
+  expect(off).toEqual([home + "marlow", away + "pip"]);
+  expect(offFor).toEqual([
+    { bot: home + "pip", until },
+    { bot: away + "marlow", until },
+  ]);
+  expect(readNotificationFile(file)).toMatchObject({
+    off: [home + "marlow@10", away + "pip"],
+    offSavedAt: CLOCK,
+    forAWhile: {
+      bots: [
+        { id: home + "pip@20", until },
+        { id: away + "marlow", until },
+      ],
+    },
+  });
+  // A write by the old app leaves the original choices for adoption on the next list.
+  const rewritten = readNotificationFile(JSON.stringify({ off, offFor }));
+  expect(rewritten.off).toEqual(off);
+  expect(rewritten.forAWhile?.bots).toEqual([
+    { id: home + "pip", until },
+    { id: away + "marlow", until },
+  ]);
+});
+
+it("#7391: a new bot starts with notifications on even if its old id was muted", async () => {
+  const key = "agent:marlow:a";
+  const home = "a".repeat(32);
+  const listed = (createdAt: number, chat = task(key)) => {
+    const read = state([chat]);
+    return { ...read, botHomeId: home, bots: read.bots.map((bot) => ({ ...bot, createdAt })) };
+  };
+  const client = { state: listed(10), handlingEvent: () => true };
+  const homes = { homeClients: () => new Map([[home, client]]), useBotHome: () => true };
+  const app = await host({ homes });
+  app.notifications.update(client.state, false);
+  await app.notifications.setBot("marlow", false, home);
+  await app.notifications.setOffFor({ botId: "pip" }, "hour", home);
+
+  const file = app.written.at(-1)!;
+  const again = await host({ homes, file });
+  again.notifications.update(client.state, false);
+  expect(again.notifications.offIn(home)).toEqual([
+    { id: "marlow", until: null },
+    { id: "pip", until: CLOCK + 60 * 60 * 1000 },
+  ]);
+
+  // The engine can replace both bots between reads, without ever showing an empty list.
+  client.state = listed(20);
+  again.notifications.update(client.state, false);
+  expect(again.changes.at(-1)?.off).toEqual([]);
+  expect(again.changes.at(-1)?.forAWhile).toBeUndefined();
+  expect(again.notifications.offIn(home)).toEqual([]);
+  client.state = listed(20, asking(key));
+  again.notifications.update(client.state, true);
+  expect(again.shown).toHaveLength(1);
+
+  const reopened = await host({ homes, file });
+  reopened.notifications.update(client.state, false);
+  expect((await reopened.notifications.get()).off).toEqual([]);
+  expect(await reopened.notifications.setBotIn(home, "marlow", false)).toMatchObject({
+    off: ["marlow"],
+  });
+  expect(readOff(reopened.written.at(-1)!)).toHaveLength(1);
+  expect((await reopened.notifications.setBot("marlow", true, home)).off).toEqual([]);
+});
+
+it("#7391: an older mute and pause survive a bot computer five minutes ahead", async () => {
+  const home = "a".repeat(32);
+  const createdAt = CLOCK + 5 * 60_000;
+  const until = CLOCK + 60 * 60_000;
+  const read = state([]);
+  const listed = {
+    ...read,
+    botHomeId: home,
+    bots: read.bots.map((bot) => ({ ...bot, createdAt })),
+  };
+  const client = { state: listed, handlingEvent: () => false };
+  const homes = { homeClients: () => new Map([[home, client]]), useBotHome: () => true };
+  const app = await host({
+    homes,
+    read: async (modified) => {
+      modified?.(CLOCK);
+      return fileOf([home + ":marlow"], {
+        forAWhile: { device: null, tasks: [], bots: [{ id: home + ":pip", until }] },
+      });
+    },
+  });
+  app.notifications.update(listed, false);
+  await app.notifications.setEnabled(false);
+  const again = await host({ homes, file: app.written.at(-1)! });
+  again.notifications.update(listed, false);
+  expect(again.notifications.offIn(home)).toEqual([
+    { id: "marlow", until: null },
+    { id: "pip", until },
+  ]);
+});
+
+it("#7391: the one-day allowance for older mutes and pauses stays fixed while a computer is away", async () => {
+  const path = join(tempDir("clawtrate-notify-"), "notifications.json");
+  const home = "a".repeat(32);
+  const other = "b".repeat(32);
+  const until = CLOCK + 60 * 60 * 1000;
+  const file = notificationFileAt(path);
+  await file.write(
+    fileOf([home + ":marlow", other + ":marlow"], {
+      forAWhile: {
+        device: null,
+        tasks: [],
+        bots: [
+          { id: home + ":pip", until },
+          { id: other + ":pip", until },
+        ],
+      },
+    }),
+  );
+  const saved = Math.floor((await lstat(path)).mtimeMs);
+  const listed = (id: string, createdAt: number) => {
+    const read = state([]);
+    return { ...read, botHomeId: id, bots: read.bots.map((bot) => ({ ...bot, createdAt })) };
+  };
+  const cutoff = saved + 24 * 60 * 60_000;
+  const here = { state: listed(home, cutoff), handlingEvent: () => false };
+  const clients = new Map([[home, here]]);
+  const homes = { homeClients: () => clients, useBotHome: () => true };
+  const app = await host({ homes, read: file.read });
+  app.notifications.update(here.state, false);
+  expect(app.notifications.offIn(home)).toEqual([
+    { id: "marlow", until: null },
+    { id: "pip", until },
+  ]);
+  // A write for one computer must not move the cutoff for a computer still away.
+  await app.notifications.setEnabled(false);
+  const kept = app.written.at(-1)!;
+  expect(readOff(kept)).toContain(home + ":marlow@" + cutoff);
+  expect(readNotificationFile(kept).forAWhile?.bots).toContainEqual({
+    id: home + ":pip@" + cutoff,
+    until,
+  });
+
+  const there = { state: listed(other, cutoff + 1), handlingEvent: () => false };
+  clients.set(other, there);
+  const again = await host({
+    homes,
+    read: async (modified) => {
+      modified?.(saved + 1000);
+      return kept;
+    },
+  });
+  again.notifications.update(here.state, false);
+  expect(again.notifications.offIn(home)).toEqual(app.notifications.offIn(home));
+  expect(again.notifications.offIn(other)).toEqual([]);
+  here.state = listed(home, cutoff + 1);
+  again.notifications.update(here.state, false);
+  expect(again.notifications.offIn(home)).toEqual([]);
+});
+
+it("#7391: a switch from before separate homes follows the bot on each computer", async () => {
+  const homes = ["a".repeat(32), "b".repeat(32)];
+  const clients = new Map(
+    homes.map((id, index) => {
+      const read = state([]);
+      return [
+        id,
+        {
+          state: {
+            ...read,
+            botHomeId: id,
+            bots: read.bots.map((bot) => ({ ...bot, createdAt: 10 + index })),
+          },
+          handlingEvent: () => false,
+        },
+      ] as const;
+    }),
+  );
+  const app = await host({
+    homes: { homeClients: () => clients, useBotHome: () => true },
+    file: fileOf(["marlow"]),
+  });
+  app.notifications.update(clients.get(homes[0]!)!.state, false);
+  await app.notifications.setEnabled(true);
+  expect(readOff(app.written.at(-1)!)).toEqual([homes[0] + ":marlow@10", homes[1] + ":marlow@11"]);
 });
 
 it("#3721: a bot's notification switch follows its home across a restart with matching bot IDs", async () => {
@@ -1953,7 +2155,10 @@ describe("#1414: the saved notification choices after a read of them failed", ()
     expect(await readFile(path, "utf8")).toBe(notificationFileText(SAVED));
     const expected = { ...SAVED, off: ["marlow", "pip"] };
     expect(await notifications.setBot("pip", false)).toMatchObject(expected);
-    expect(choicesIn(await readFile(path, "utf8"))).toEqual(expected);
+    expect(choicesIn(await readFile(path, "utf8"))).toEqual({
+      ...expected,
+      offSavedAt: expect.any(Number),
+    });
   });
 });
 
@@ -2797,6 +3002,53 @@ describe("notifications across launches on macOS", () => {
     return { ...base, connection: { ...base.connection, status: "connecting" } } as NoticeState;
   };
 
+  it("#7244: Quit removes only the question that needed the stopped bot, in either order in one chat", async () => {
+    for (const first of ["hidden", "ordinary"]) {
+      const center = notificationCenter();
+      const app = await launch(center, { ownEngine: GATEWAY });
+      const askOne = (id: string) => {
+        const row = askingFor(A, id);
+        app.notifications.update(
+          state([
+            {
+              ...row,
+              liveHiddenQuestion: true,
+              asking: {
+                ...row.asking!,
+                live: true,
+                ...(id === "hidden" && { endsWithRun: true as const }),
+              },
+            },
+          ]),
+          true,
+        );
+      };
+      app.notifications.update(state([task(A)]), false);
+      askOne(first);
+      askOne(first === "hidden" ? "ordinary" : "hidden");
+      expect(center.ids()).toHaveLength(2);
+      const ordinary = center.ids()[first === "ordinary" ? 0 : 1];
+      expect(app.notifications.stop()).toEqual([ordinary]);
+      center.end(app.notifications.stop());
+      expect(center.ids()).toEqual([ordinary]);
+    }
+  });
+
+  it("#7244: a question needing its bot stays when the engine keeps running after Quit", async () => {
+    for (const options of [{ ownEngine: GATEWAY, joined: true }, { ownEngine: "another" }, {}]) {
+      const center = notificationCenter();
+      const app = await launch(center, options);
+      const row = askingFor(A, "q");
+      app.notifications.update(state([task(A)]), false);
+      app.notifications.update(
+        state([{ ...row, asking: { ...row.asking!, endsWithRun: true } }]),
+        true,
+      );
+      center.end(app.notifications.stop());
+      expect(center.bodies()).toEqual([QUESTION]);
+    }
+  });
+
   it("#3938: a quit leaves a waiting question's notification; an approval's on the engine that stops with the app, and every other, closes", async () => {
     const center = notificationCenter();
     const app = await launch(center, { ownEngine: GATEWAY });
@@ -2867,6 +3119,87 @@ describe("notifications across launches on macOS", () => {
     expect(center.bodies()).toEqual([QUESTION, APPROVAL]);
   });
 
+  it("#7278: a Mac history read that ends after removing a computer clears only its earlier notification", async () => {
+    const center = notificationCenter();
+    const clients = new Map(
+      ["here", "there"].map((id) => [
+        id,
+        { state: { ...state([task(A)]), botHomeId: id }, handlingEvent: () => true },
+      ]),
+    );
+    const homes = { homeClients: () => clients, useBotHome: () => true };
+    const first = await launch(center, { homes });
+    const here = clients.get("here")!;
+    first.notifications.update(here.state, false);
+    for (const [id, client] of clients)
+      client.state = { ...state([askingFor(A, "same")]), botHomeId: id };
+    first.notifications.update(here.state, true);
+    center.end(first.notifications.stop());
+    const [kept] = center.ids();
+    expect(center.ids()).toHaveLength(2);
+
+    const system = electronNotifier(center.launch(), center.asked);
+    const history = await system.delivered!();
+    let deliver!: () => void;
+    const next = await host({
+      homes,
+      system: {
+        ...system,
+        delivered: () =>
+          new Promise((resolve) => {
+            deliver = () => resolve(history);
+          }),
+      },
+    });
+    next.notifications.update(here.state, false);
+    clients.delete("there");
+    next.notifications.update(here.state, false);
+    expect(center.ids()).toHaveLength(2);
+    deliver();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(center.ids()).toEqual([kept]);
+  });
+
+  it.each(["darwin", "win32"])(
+    "#7278: only a confirmed removal closes the computer's notices, including one still being delivered (%s)",
+    async (platform) => {
+      const clients = new Map(
+        ["here", "there"].map((id) => [
+          id,
+          { state: { ...state([task(A), task(B)]), botHomeId: id }, handlingEvent: () => true },
+        ]),
+      );
+      const app = await host({
+        platform,
+        homes: { homeClients: () => clients, useBotHome: () => true },
+      });
+      const list = (ids: string[]) => {
+        const current = { ...clients.get("here")!.state, botHomes: ids.map((id) => ({ id })) };
+        app.notifications.update(current, false);
+      };
+      list(["here", "there"]);
+      clients.get("here")!.state = { ...state([askingFor(A, "a")]), botHomeId: "here" };
+      clients.get("there")!.state = {
+        ...state([askingFor(A, "a"), askingFor(B, "b")]),
+        botHomeId: "there",
+      };
+      list(["here", "there"]);
+      const [here, there, arriving] = app.shown;
+      here!.events.shown();
+      there!.events.shown();
+      // A client can disappear before the saved computer is actually removed.
+      clients.delete("there");
+      list(["here", "there"]);
+      expect(app.shown.map((one) => one.closed)).toEqual([false, false, false]);
+      list(["here"]);
+      expect(app.shown.map((one) => one.closed)).toEqual([false, true, false]);
+      arriving!.events.shown();
+      expect(app.shown.map((one) => one.closed)).toEqual([false, true, true]);
+      there!.events.chosen();
+      expect(app.chosen()).toBe(0);
+    },
+  );
+
   it("#3938: a quit closes the notification of a computer the app has forgotten, and leaves one it can't reach now", async () => {
     const center = notificationCenter();
     const clients = new Map(
@@ -2888,6 +3221,7 @@ describe("notifications across launches on macOS", () => {
     clients.get("kept")!.state = { ...unread(), botHomeId: "kept" } as never;
     clients.delete("forgotten");
     now();
+    expect(center.ids()).toEqual([kept]);
     center.end(app.notifications.stop());
     expect(center.ids()).toEqual([kept]);
   });

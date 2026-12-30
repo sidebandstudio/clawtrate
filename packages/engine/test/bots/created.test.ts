@@ -39,7 +39,10 @@ describe("bot.created, a read", () => {
     const [wren] = send(record, "wren", "bot.create", { ...ROBIN, name: "Wren" }).made;
     settle(record, wren!, { ok: false, failure: "unavailable" });
     expect(created(record, "wren")).toEqual({
-      value: { state: "refused", refused: "The bot was not made (unavailable)." },
+      value: {
+        state: "refused",
+        refused: "Its folder couldn't be made. Try again.",
+      },
     });
   });
 

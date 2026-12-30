@@ -7,6 +7,7 @@ import {
   type MenuRow,
   type TranscriptItem,
 } from "@clawtrate/core";
+import { needsRecipient, storage } from "./kept-drafts.ts";
 import type { MenuAt } from "./menu-rows.ts";
 
 /** The bot a message goes to instead of the task's own, and the mention it was chosen as. */
@@ -35,10 +36,15 @@ const draftHandTo = new Map<string, HandTo | null>();
 const keptAt = (key: string) => `clawtrate.draft-hand-to.${key}`;
 
 export function readDraftHandTo(key: string): HandTo | null {
+  if (needsRecipient(key)) return null;
   const here = draftHandTo.get(key);
-  if (here !== undefined) return here;
+  return here !== undefined ? here : keptHandTo(key);
+}
+
+/** The bot chosen with the words in storage, even after this window cleared its own choice. */
+export function keptHandTo(key: string): HandTo | null {
   try {
-    const kept = JSON.parse(localStorage.getItem(keptAt(key)) ?? "null") as HandTo | null;
+    const kept = JSON.parse(storage().getItem(keptAt(key)) ?? "null") as HandTo | null;
     const whole = [kept?.botId, kept?.name, kept?.insert].every((each) => typeof each === "string");
     return whole ? kept : null;
   } catch {
@@ -46,11 +52,12 @@ export function readDraftHandTo(key: string): HandTo | null {
   }
 }
 
-export function writeDraftHandTo(key: string, handTo: HandTo | null): void {
+export function writeDraftHandTo(key: string, handTo: HandTo | null, picked = false): void {
+  if (!picked && needsRecipient(key)) return;
   draftHandTo.set(key, handTo);
   try {
-    if (handTo) localStorage.setItem(keptAt(key), JSON.stringify(handTo));
-    else localStorage.removeItem(keptAt(key));
+    if (handTo) storage().setItem(keptAt(key), JSON.stringify(handTo));
+    else storage().removeItem(keptAt(key));
   } catch {
     // Storage may be unavailable; the draft still lives for this page.
   }
@@ -91,6 +98,7 @@ export function linkPieces(text: string): (string | LinkedThread)[] {
 }
 
 export const HAND_TO_WORDS = {
+  choose: "These words come from two drafts. Choose who gets them.",
   line: (to: string, bot: string) =>
     `Only this message goes to ${to}. ${bot} reads it on its next run.`,
   instead: (bot: string) => `Send to ${bot} instead`,

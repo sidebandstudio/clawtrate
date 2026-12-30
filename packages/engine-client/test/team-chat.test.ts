@@ -8,6 +8,7 @@ import type { BridgeResultFor, TeamEntry } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import type { EngineClient } from "../src/client.ts";
 import { exchangedFile, holdShown, MAX_SHOWN_FILES } from "../src/commands/exchange.ts";
+import { handedForSave } from "../src/commands/handed.ts";
 import { NotAvailable } from "../src/index.ts";
 import { bot, engine, peer, SECRET, stamp, until, type Peer } from "./engine.ts";
 
@@ -167,6 +168,15 @@ describe("a bot team's open chat in the app", () => {
       stamp: stamp(me.client),
     });
     expect(file.status).toBe("content");
+    // From the chat that shows it, the one open here, it is read and saved all the same (#7158).
+    expect([...me.session.openTasks()]).toEqual([key]);
+    const { artifactId } = answer.files[0]!;
+    const here = { key, artifactId: artifactId!, stamp: stamp(me.client) };
+    expect((await me.apply({ type: "readChatFile", ...here })).status).toBe("content");
+    const saved: Uint8Array[] = [];
+    const whole = handedForSave(me.client, here.stamp, key, here.artifactId);
+    for await (const piece of whole.pieces()) saved.push(piece);
+    expect(Buffer.concat(saved).toString()).toBe("street,price\n");
 
     expect((await stands(me, key)).map(({ botId, state }) => [botId, state])).toEqual([
       [june, "answered"],

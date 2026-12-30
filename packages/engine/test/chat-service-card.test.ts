@@ -47,6 +47,7 @@ it("#4187: nothing goes to a channel before its person posts it, and then exactl
       as: "card-gone",
       card,
       posted: true,
+      text: "Posted in this channel.",
     }),
   );
   expect(await engine.waiting()).toEqual([]);
@@ -120,6 +121,7 @@ it("#4187: once Post was pressed no other press changes what becomes of the answ
       as: "card-gone",
       card,
       posted: true,
+      text: "Posted in this channel.",
     }),
   );
   expect(await engine.waiting()).toEqual([]);
@@ -346,6 +348,7 @@ describe("a press its person read won't run", () => {
       releaseNext();
       await soon(() => expect(service.texts()).toEqual(["The light is on."]));
       await soon(() => expect(waits()).toEqual([]));
+      await soon(() => expect(service.posted.at(-1)?.what.as).toBe("card-gone"));
       const named = service.posted.filter(({ what }) => what.as !== "card" && what.as !== "status");
       expect(named.map(({ eventId, what }) => [what.as, eventId])).toEqual(
         expect.arrayContaining([
@@ -358,13 +361,13 @@ describe("a press its person read won't run", () => {
   };
 
   it("#5427: is named by all that comes of it", async () => {
-    const { first, service } = await pressed();
+    const { first, release, service } = await pressed();
     await soon(() => expect(service.sends.at(-1)?.what.as).toBe("post"));
-    const { sends } = service;
-    expect(sends.filter(({ eventId }) => eventId === first).map(({ what }) => what.as)).toEqual([
-      "card-gone",
-      "post",
-    ]);
+    release();
+    await soon(() => expect(service.sends.at(-1)?.what.as).toBe("card-gone"));
+    expect(
+      service.sends.filter(({ eventId }) => eventId === first).map(({ what }) => what.as),
+    ).toEqual(["post", "card-gone"]);
   });
 
   it.each(["post", "dont"] as const)(
@@ -469,7 +472,7 @@ describe("a press its person read won't run", () => {
 it("#5427: the same press handed over again is taken once, and its card goes again", async () => {
   const { card, linkId, service } = await asked();
   const eventId = press(service, linkId, card, "post");
-  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+  await soon(() => expect(service.posted.at(-1)?.what.as).toBe("card-gone"));
   press(service, linkId, card, "post", { eventId });
   await soon(() => expect(service.gots.filter((got) => got.eventId === eventId)).toHaveLength(2));
   expect(service.gots.at(-1)).toMatchObject({ result: "running" });

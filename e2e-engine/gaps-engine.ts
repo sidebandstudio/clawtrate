@@ -49,6 +49,20 @@ export const SPRINKLER = {
   exact: true,
 } as const satisfies RequestAction;
 
+/**
+ * The folders "read notes in <folder>" reads notes.txt in, as an agent's program reports each: where
+ * it is, and the identity of it and of each folder above it, nearest first. "May again" is another
+ * folder put where May was.
+ */
+const FOLDERS: Record<string, { path: string; ids: string[] }> = {
+  May: { path: "/work/May", ids: ["1:3", "1:2", "1:1"] },
+  drafts: { path: "/work/May/drafts", ids: ["1:9", "1:3", "1:2", "1:1"] },
+  June: { path: "/work/June", ids: ["1:4", "1:2", "1:1"] },
+  "May again": { path: "/work/May", ids: ["1:8", "1:2", "1:1"] },
+};
+/** What the bot ends that turn with, whether it was let to read or not. */
+export const doneWith = (folder: string) => `That is all for ${folder}.`;
+
 /** The job the made bot is given, as the person chose it. */
 export const MADE_JOB = "Keeps the allotment's watering log.";
 /** The link a call of the coder's tool returns. */
@@ -139,6 +153,27 @@ export function gapScript(text: string): ScriptStep[] {
         SPRINKLER,
       ),
       say("The sprinkler ran."),
+    ];
+  const reads = /\bread notes in (.+)$/i.exec(text)?.[1];
+  const folder = reads === undefined ? undefined : FOLDERS[reads];
+  if (reads !== undefined && folder !== undefined)
+    return [
+      approval(
+        "notes",
+        `Read: ${folder.path}/notes.txt`,
+        [
+          { id: "allow_once", label: "Allow" },
+          { id: "decline", label: "Decline" },
+        ],
+        {
+          kind: "tool",
+          tool: "Read",
+          place: { name: "notes.txt", folder: folder.path, asGiven: true },
+          readScope: { kind: "read_folder", path: folder.path },
+          readFolders: folder.ids,
+        },
+      ),
+      say(doneWith(reads)),
     ];
   if (/\bpick a trail\b/i.test(text))
     return [
@@ -408,6 +443,7 @@ async function startRelay(returned: (token: string, call: RelayedCall) => void) 
     }
   };
   const server = createServer((request, response) => {
+    response.shouldKeepAlive = false;
     relay(request, response).catch(() => {
       if (!response.headersSent) response.writeHead(502);
       response.end();

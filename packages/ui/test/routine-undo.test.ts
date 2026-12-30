@@ -69,6 +69,24 @@ async function actionsWith(answer: (command: BridgeCommand) => unknown) {
 const saved = (command: BridgeCommand) => ({ status: "saved", routine: { ...tides, command } });
 
 describe("a pause or resume, with Undo", () => {
+  it.each([true, false])(
+    "#7495: when another device already set enabled to %s there is no Undo",
+    async (enabled) => {
+      const view = await actionsWith(() => ({
+        status: "saved",
+        routine: { ...tides, enabled },
+        change: null,
+      }));
+      await act(
+        async () =>
+          void (await view.actions().setEnabled({ ...tides, enabled: !enabled }, enabled)),
+      );
+      expect(view.notices).toHaveLength(1);
+      expect(view.notices[0]!.action).toBeUndefined();
+      expect(view.notices[0]!.text).toContain(enabled ? "already on" : "already paused");
+    },
+  );
+
   it("a pause is said in the notice with Undo; Undo resumes it, and only then is it felt as put back", async () => {
     const view = await actionsWith(saved);
     await act(async () => void (await view.actions().setEnabled(tides, false)));

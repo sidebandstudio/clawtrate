@@ -95,7 +95,7 @@
       - button "Knowledge"
     - region "Permissions":
       - heading "Permissions" [level=3]
-      - text: Ask before changes Otto can change or delete files and run commands without checking with you.
+      - text: Ask before changes Otto can change or delete files and run commands without checking with you. A change here applies from the next run. To end a run, open its chat and press Stop.
       - switch "Ask before changes"
       - button "Rules None"
     - region "Where it works":
@@ -116,8 +116,7 @@
     - paragraph: No skills yet.
     - button "Add skill"
     - heading "Manage" [level=3]
-    - button "Duplicate…" [disabled]
-    - button "About Duplicate"
+    - button "Duplicate…"
     - button "Export…"
     - button "Delete bot…"
   - status: Otto works on MacBook Air from your next message

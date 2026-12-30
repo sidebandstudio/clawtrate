@@ -221,6 +221,8 @@ export interface DesktopUpdateSnapshot {
    * goes by: the switches above, that nothing asks for a password, and that it wasn't tried before.
    */
   installsByItself?: true;
+  /** macOS asks for an administrator's password to install here: no update installs by itself then. */
+  asksPassword?: true;
   whatsNew?: {
     /** Builds newer than the running one, up to the one offered, newest first. */
     readonly coming: ReadonlyArray<{ readonly version: string; readonly items: readonly string[] }>;

@@ -1,6 +1,14 @@
 // The Files tab on the engine: the files a bot changed in a task and its own folder, listed and
 // read through the session, against a real engine in this process.
-import { chmodSync, mkdirSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  truncateSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { ChangedFile, ScriptStep } from "@clawtrate/agents";
 import { CHANGED_WHILE_CHOOSING, type ClawtrateState, type FileRead } from "@clawtrate/core";
@@ -305,6 +313,72 @@ describe("the bot's own folder, on the engine", () => {
     for await (const piece of save.pieces()) got.push(piece);
     return Buffer.concat(got).toString();
   };
+
+  it.each(["preview", "save"])(
+    "#7321: %s stops when a replacement has the same size and modification time",
+    async (how) => {
+      const started = await engine([]);
+      let target = "";
+      let pieces = 0;
+      const me = await peer(started.address, {
+        rewrite(frame) {
+          if (frame.kind !== "bot.workspace.file") return;
+          // Save asks for one byte before streaming the first full piece.
+          if (++pieces === (how === "save" ? 3 : 2)) renameSync(target + ".next", target);
+        },
+      });
+      const botId = await bot(me);
+      const path = "draft.txt";
+      target = join(started.home, "bots", botId, path);
+      for (const name of [target, target + ".next"]) {
+        writeFileSync(name, Buffer.alloc(600_000, name === target ? 65 : 66));
+        utimesSync(name, 1700000000, 1700000000);
+      }
+      const message = "The file changed while it was read. Try again.";
+      if (how === "save") {
+        const save = await workFileForSave(me.client, stamp(me.client), {
+          kind: "workspace",
+          botId,
+          path,
+        });
+        await expect(all(save)).rejects.toThrow(message);
+      } else {
+        const read = await me.apply({
+          type: "readWorkspaceFile",
+          botId,
+          path,
+          size: null,
+          key: null,
+        });
+        expect(read).toMatchObject({ status: "failed", message });
+      }
+    },
+  );
+
+  it("#7321: preview and Save still read every piece from an older engine", async () => {
+    const started = await engine([]);
+    const me = await peer(started.address);
+    // A large answer arrives in parts. Omit the version after the client has joined them,
+    // both for the one-byte probe before Save and for every full piece.
+    const original = me.client.read.bind(me.client);
+    me.client.read = async (kind, payload) => {
+      const value = await original(kind, payload);
+      if (kind === "bot.workspace.file") delete (value as { version?: string }).version;
+      return value;
+    };
+    const botId = await bot(me);
+    const path = "draft.txt";
+    const contents = "a".repeat(600_000);
+    writeFileSync(join(started.home, "bots", botId, path), contents);
+    const read = await me.apply({ type: "readWorkspaceFile", botId, path, size: null, key: null });
+    expect(read).toMatchObject({ status: "content", bytes: contents.length });
+    const save = await workFileForSave(me.client, stamp(me.client), {
+      kind: "workspace",
+      botId,
+      path,
+    });
+    expect(await all(save)).toBe(contents);
+  });
 
   it("#6742: a file too large to show saves whole, as it is now, from the workspace and from the task", async () => {
     const { me, botId, write } = await botWith([

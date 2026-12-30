@@ -14,6 +14,7 @@ import { answeredAs, answerRow } from "./answers.ts";
 import { briefWords } from "./brief-words.ts";
 import {
   CODER_LINK,
+  doneWith,
   MADE_JOB,
   SPRINKLER,
   startGapsEngine,
@@ -235,6 +236,74 @@ test.describe("approvals", () => {
     }
   });
 
+  test("#5718: Always allow on a file read covers its folder alone: the bot reads on in there and in its subfolders, and asks again for another folder, for a folder put in its place, and once the permission is removed", async ({
+    page,
+  }) => {
+    const botId = await seedBot(own.url, "Pratincole");
+    const { viewer, key } = await watching(botId);
+    const allowedOf = () => viewer.state().bots.find((bot) => bot.id === botId)?.allowed;
+    const cards = transcript(page).getByTestId("approval-card");
+    const read = (folder: string) => send(page, `Read notes in ${folder}`);
+    /** The newest card asks for the folder, with the turn held for the answer, and is answered no. */
+    const denied = async (count: number, path: string, folder: string) => {
+      await expect(cards).toHaveCount(count);
+      const card = cards.last();
+      await expect(card.locator(".request-asked")).toHaveText(path);
+      await expect(said(page, doneWith(folder))).toHaveCount(0);
+      await card.getByRole("button", { name: "Don't allow" }).click();
+      await expect(card.locator(".tag")).toHaveText("Denied");
+      await expect(said(page, doneWith(folder))).toHaveCount(1);
+    };
+    try {
+      await openMain(page, "Pratincole");
+      await read("May");
+      await expect(cards.getByRole("heading")).toHaveText("Pratincole wants to read notes.txt");
+      await expect(cards.locator(".request-asked")).toHaveText("/work/May");
+      await expect(cards.locator('.request-actions[data-row="main"] button')).toHaveText([
+        "Allow once",
+        "Always allow in “May”",
+        "Don't allow",
+      ]);
+      await cards.getByRole("button", { name: "Always allow in “May”" }).click();
+      const line = transcript(page).getByRole("status").filter({ hasText: "was allowed to" });
+      await expect(line).toHaveText(
+        "Pratincole was allowed to read files in /work/May and its subfolders without asking. Rules",
+      );
+      await expect(said(page, doneWith("May"))).toHaveCount(1);
+      await expect.poll(allowedOf).toMatchObject([{ kind: "read_folder", path: "/work/May" }]);
+
+      // In May again, and in a folder inside it: read with no new card.
+      await read("May");
+      await expect(said(page, doneWith("May"))).toHaveCount(2);
+      await read("drafts");
+      await expect(said(page, doneWith("drafts"))).toHaveCount(1);
+      await expect(cards).toHaveCount(1);
+
+      // The folder beside it, and another folder at May's own path: each asks.
+      await read("June");
+      await denied(2, "/work/June", "June");
+      await read("May again");
+      await denied(3, "/work/May", "May again");
+      await expect
+        .poll(() => folded(viewer, key)?.approvals.map((card) => card.decision))
+        .toEqual(["allow-always", "deny", "deny"]);
+
+      // Rules names the one folder; Remove has the bot ask there too.
+      await line.getByRole("button", { name: "Rules" }).click();
+      const allowed = page.getByTestId("bot-allowed");
+      const title = "Read files in this folder and its subfolders";
+      await expect(allowed.getByRole("listitem")).toHaveCount(1);
+      await expect(allowed.getByRole("listitem")).toContainText(title);
+      await expect(allowed.locator(".b-allowed-call")).toHaveText("/work/May");
+      await allowed.getByRole("button", { name: `Remove ${title}: /work/May` }).click();
+      await expect.poll(allowedOf).toBeUndefined();
+      await read("drafts");
+      await expect(cards).toHaveCount(4);
+    } finally {
+      viewer.close();
+    }
+  });
+
   test("F-163 F-168: decided from another window: the card shows how it ended and offers nothing", async ({
     page,
   }) => {
@@ -281,6 +350,7 @@ test.describe("questions", () => {
       await expect(question.getByRole("radio")).toHaveText([/Lake loop/, /Ridge trail/]);
       const typed = question.getByPlaceholder("Type your own answer");
       await typed.fill("Coast path");
+      await expect(question.getByRole("button", { name: "Send this answer" })).toBeEnabled();
       await typed.press("Enter");
       const reply = said(page, "Mapped the trail you chose.");
       await expect(reply).toHaveCount(1);

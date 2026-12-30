@@ -76,6 +76,7 @@ export const SAVED_ANSWERS_MIGRATION = 128;
 export const APPS_MIGRATION = 129;
 /** The files a routine keeps (`checkins/files.ts`). Its number is given here alone. */
 export const ROUTINE_FILES_MIGRATION = 131;
+export const ROUTINE_SKIP_MIGRATION = 132;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2716,6 +2717,38 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE files ADD COLUMN for_routine INTEGER;
     `,
   },
+  {
+    version: ROUTINE_SKIP_MIGRATION,
+    // The time a person chose to skip must survive a restart, even after the event is pruned.
+    sql: `ALTER TABLE check_ins ADD COLUMN skip_at INTEGER;
+          ALTER TABLE check_ins ADD COLUMN skip_through INTEGER;
+          ALTER TABLE check_ins ADD COLUMN moved_through INTEGER;`,
+  },
+  {
+    version: 133,
+    sql: `
+      CREATE TABLE widgets (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL REFERENCES bots (id) ON DELETE CASCADE,
+        task_id TEXT NOT NULL,
+        design_json TEXT NOT NULL,
+        data_json TEXT NOT NULL,
+        summary_json TEXT NOT NULL,
+        as_of INTEGER NOT NULL,
+        made_at INTEGER NOT NULL,
+        changed_at INTEGER NOT NULL
+      );
+      CREATE INDEX widgets_by_bot ON widgets (bot_id);
+      ALTER TABLE devices ADD COLUMN shows_widgets INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 134,
+    sql: `
+      ALTER TABLE widgets ADD COLUMN app_json TEXT;
+      CREATE INDEX app_records_by_collection ON app_records (app_id, collection, created_at, id);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
@@ -2749,6 +2782,20 @@ export class RecordTooNewError extends Error {
     this.found = found;
   }
 }
+
+/** SQLite's own codes for a database that can't be written now: busy, locked, out of memory,
+ * read-only, a failed read or write, a full disk, a file that can't be opened. */
+const NOT_NOW: ReadonlySet<number> = new Set([5, 6, 7, 8, 10, 13, 14]);
+
+/**
+ * Whether `error` is SQLite refusing a write that may go through later, as on a full disk. An error
+ * of the write itself, or of a closed database, is none: it would only come again.
+ */
+export const isRefusedWrite = (error: unknown): boolean => {
+  const { errcode } = (error ?? {}) as { errcode?: unknown };
+  // The low byte is the code; the rest of it says more.
+  return typeof errcode === "number" && NOT_NOW.has(errcode & 0xff);
+};
 
 /** Runs `fn` in one transaction, a write one unless told; anything it throws rolls the whole of it back. */
 export function transaction<T>(

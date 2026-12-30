@@ -2,7 +2,7 @@ import type { AppSummary, Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { clockWithSeconds, listDay } from "../src/format.ts";
 import { appTask, keptApps, railApps } from "../src/apps/nav.ts";
-import { activityValue, deleteBody, entryFacts } from "../src/apps/words.ts";
+import { activityValue, deleteBody, entryFacts, reviewLines } from "../src/apps/words.ts";
 
 const app = (name: string, rest: Partial<AppSummary> = {}): AppSummary => ({
   id: name,
@@ -102,4 +102,30 @@ it("#6634: changed times show seconds only when the day and minute would look th
   for (const other of [start + 60_000, start + 86_400_000, null]) {
     expect(activityValue("time", start, other)).toBe(activityValue("time", start));
   }
+});
+
+it("#7302: the bar names a filtered entry and shows the current and proposed values", () => {
+  expect(
+    reviewLines(
+      [
+        {
+          key: "sets",
+          label: "Sets",
+          one: "set",
+          fields: [
+            { key: "day", label: "Day", type: "text" },
+            { key: "reps", label: "Reps", type: "number" },
+          ],
+        },
+      ],
+      {
+        items: [
+          {
+            op: { op: "update", id: "b", was: { reps: 2 }, set: { reps: 4 } },
+            now: { collection: "sets", values: { day: "Tuesday", reps: 6 } },
+          },
+        ],
+      },
+    ),
+  ).toEqual(["Sets · Day Tuesday · Reps 6 → 4"]);
 });
