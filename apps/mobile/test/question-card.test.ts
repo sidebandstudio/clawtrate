@@ -1041,6 +1041,23 @@ describe("opening a task on the engine that waits for an answer", () => {
 });
 
 describe("an engine's question at the largest text size and in dark", () => {
+  it("#8431: the choices are drawn anew when the text size changes, so none keeps its old width", async () => {
+    native.window = { width: CHAT_MIN, height: 844, fontScale: 3.12, scale: 3 };
+    const { chat, transcript, draw } = await askedOnEngine();
+    const drawn = await draw();
+    const before = option(drawn, "A");
+    native.window = { width: CHAT_MIN, height: 844, fontScale: 1, scale: 3 };
+    const questions = transcript().questions.map((question) => ({ ...question }));
+    await act(async () => {
+      chat.me.client.store.update((state) => ({
+        ...state,
+        transcripts: { ...state.transcripts, [chat.key]: { ...transcript(), questions } },
+      }));
+    });
+    expect(() => before.props).toThrow();
+    expect(option(drawn, "A").props.style({ pressed: false }).flexDirection).toBe("row");
+  });
+
   it("#4519: each choice uses the full line below its letter and grows with its text at the largest size", async () => {
     native.window = { width: CHAT_MIN, height: 844, fontScale: 3.12, scale: 3 };
     const drawn = await (await askedOnEngine()).draw();

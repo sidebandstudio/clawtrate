@@ -35,6 +35,7 @@ import { Apps } from "../src/screens/Apps.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
+const text = vi.hoisted(() => ({ scale: 1 }));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   Platform: { OS: "ios" },
@@ -55,7 +56,7 @@ vi.mock("react-native", async () => ({
   },
   AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
   Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
-  useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
+  useWindowDimensions: () => ({ fontScale: text.scale, width: 390, height: 844 }),
 }));
 vi.mock("react-native-keyboard-controller", async () =>
   (await import("./legend-list-native.ts")).keyboardController(),
@@ -816,6 +817,18 @@ it("#6634: a live app in a chat can be saved, then opened from that message", as
   expect(byId("app-card-save")).toHaveLength(0);
   act(() => byId("app-card-open")[0]!.props.onPress({ nativeEvent: {} }));
   expect(open).toHaveBeenCalledWith("sets");
+});
+
+it("#8431: at the largest text sizes an app's name has the line and its button goes under it", async () => {
+  text.scale = 3.12;
+  onTestFinished(() => void (text.scale = 1));
+  const { card } = appCard();
+  await draw(withApps([app("sets")]), card());
+  const head = byId("app-card-head")[0]!;
+  expect(head.props.style).toMatchObject({ flexWrap: "wrap" });
+  expect(head.findAll(ofType("Text"))[0]!.props.style).toContainEqual(
+    expect.objectContaining({ flexBasis: "70%" }),
+  );
 });
 
 it("#6999: a later card opens the same app and says Removed after deletion", async () => {
