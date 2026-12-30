@@ -2511,6 +2511,47 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(read).toHaveProperty("refused");
   });
 
+  it("#8361: a bot sent to another computer and the preview at home name no file it lacks there", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Hi."] }]);
+    const at = await machineAndHome(agent);
+    const given = { botId: at.botId, name: "trip.txt", text: "Train at 9." };
+    expect(await ask(at.me, "call", "bot.reference.add", given)).toEqual({ value: {} });
+    const preview = await ask(at.me, "read", "task.context", {
+      botId: at.botId,
+      taskId: at.taskId,
+    });
+    expect(preview.value).toHaveProperty("parts");
+    expect(JSON.stringify(preview.value)).not.toContain("trip.txt");
+    await at.send("Hello.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const { instructions } = agent.opened[0]!;
+    expect(instructions).toContain("The files you were given aren't on this computer.");
+    expect(instructions).not.toMatch(/trip\.txt|Train at 9|given you no files/);
+  });
+
+  it("#8361: a computer refuses a session with a bad list of given files", async () => {
+    const agent = scripted();
+    const at = await machineAndFakeHome(agent);
+    const file = { name: "trip.txt", size: 10, addedAt: 1, hash: "a".repeat(64) };
+    for (const references of [
+      file,
+      [null],
+      [file, file],
+      Array.from({ length: 51 }, (_, i) => ({ ...file, name: String(i) })),
+      ...[
+        { name: "../trip.txt" },
+        { size: -1 },
+        { size: 1048577 },
+        { addedAt: 1.2 },
+        { hash: "z".repeat(64) },
+        { imported: "yes" },
+      ].map((change) => [{ ...file, ...change }]),
+    ]) {
+      expect(await at.open("s1", { references })()).toMatchObject({ ok: false });
+    }
+    expect(agent.opened).toEqual([]);
+  });
+
   it("#3867: a file it reads there is never taken for the one of that name given at home", async () => {
     const opened: string[] = [];
     const agent: AgentAdapter = {
