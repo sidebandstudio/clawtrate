@@ -293,6 +293,8 @@ export type EngineClientOptions = {
   showsDrafts?: boolean;
   /** Setup can show a signed-in program that needs a paid plan. */
   showsNeedsPlan?: boolean;
+  /** Its app draws the widgets bots make: on the iPhone, only then can a bot make one. */
+  showsWidgets?: boolean;
   /**
    * The app reads which of a bot's words were on the way to its answer (`TranscriptItem.progress`),
    * as a call does to leave them out of what it reads aloud. An app says so for itself: without it
@@ -537,6 +539,7 @@ export interface EngineClient extends HostClient {
    * offers is listed, made a bot or set up here. Before its first shell, the released ones.
    */
   offers(value: unknown): value is BotAgent;
+  widgetVersion(): { startedAt: number; revision: number } | undefined;
   /** Called after each shell is folded in; what it returns stops that. */
   onShell(listener: () => void): () => void;
   /**
@@ -645,6 +648,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsT3Code = false,
     showsDrafts = false,
     showsNeedsPlan = false,
+    showsWidgets = false,
     readsProgress = false,
     showsServiceWaits = false,
     showsWorkspaces = false,
@@ -741,6 +745,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let offered: (value: unknown) => value is BotAgent = isOffered;
   /** The sequence of the latest shell, and commands waiting for the shell to reach theirs. */
   let shellSequence = 0;
+  let widgetVersion: { startedAt: number; revision: number } | undefined;
   const shellListeners = new Set<() => void>();
   const pairedListeners = new Set<(paired: DevicePaired) => void>();
   const purgedListeners = new Set<(purged: BotPurged) => void>();
@@ -1133,6 +1138,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           ...(frame.botTeams && { botTeams: true as const }),
           ...(frame.apps && { apps: true as const }),
           ...(frame.appsStay && { appsStay: true as const }),
+          ...(frame.widgets && showsWidgets && { widgets: true as const }),
           ...(frame.shellChanges && { changes: true as const }),
         };
         send(shellFollow);
@@ -1184,12 +1190,16 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const as = pair !== null ? "pairing" : device ? "device" : "owner";
         // Its code is right, and it said why no wait for a yes starts.
         const nobody = pair !== null && frame.nobody === true;
-        connection({
-          status: "error",
-          error: refusal(frame.reason, as, frame.removed === true),
-          retryAt: null,
-          ...(nobody && { join: { expiresAt: clock.now(), ended: "nobody" as const } }),
-        });
+        update(({ widgets: _widgets, ...state }) => ({
+          ...state,
+          connection: {
+            ...state.connection,
+            status: "error",
+            error: refusal(frame.reason, as, frame.removed === true),
+            retryAt: null,
+            ...(nobody && { join: { expiresAt: clock.now(), ended: "nobody" as const } }),
+          },
+        }));
         return failAll();
       }
       case "result":
@@ -1217,6 +1227,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         subscriptions = frame.subscriptions;
         offered = offeredBy(frame);
         shellSequence = frame.sequence;
+        widgetVersion = frame.widgetVersion;
         for (const wait of reaching) {
           if (wait.sequence > frame.sequence) continue;
           reaching.delete(wait);
@@ -1706,6 +1717,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     modelsOn.forget();
     subscriptions = null;
     shellSequence = 0;
+    widgetVersion = undefined;
     update((state) => ({
       ...initialState,
       transcripts: openTranscripts(),
@@ -1990,6 +2002,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         modelsOn.forget();
         subscriptions = null;
         shellSequence = 0;
+        widgetVersion = undefined;
         // What waits is sent only to the engine it was meant for: another one forgets it.
         if (reconnect) engineId = null;
       }
@@ -2048,6 +2061,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       modelsOn.forget();
       subscriptions = null;
       shellSequence = 0;
+      widgetVersion = undefined;
       engineId = null;
       const { target } = store.get().connection;
       update(() => ({
@@ -2556,6 +2570,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     subscriptions: () => subscriptions,
     toldLimits: () => toldLimits(bots),
     offers: (value): value is BotAgent => offered(value),
+    widgetVersion: () => widgetVersion,
     onShell(listener) {
       shellListeners.add(listener);
       return () => shellListeners.delete(listener);

@@ -1,10 +1,7 @@
 // The sender, free of any one host: a fetch-style handler over a store and an APNs client.
-// `POST /register` turns a phone's APNs token into a push address; `POST /` takes the engine's
-// body for an address and sends the alert. It logs fixed lines and statuses alone: never a body, a
-// token or an address.
 import { CUT_OFF_NOTICE, NOTICE_WORDS } from "@clawtrate/core";
 import type { Apns } from "./apns.ts";
-import type { ApnsEnvironment, Store } from "./store.ts";
+import type { Store } from "./store.ts";
 
 /**
  * Option A's fixed words: the desktop's four sentences, the routine's own, and a run whose machine
@@ -17,7 +14,7 @@ export const PUSH_WORDS = {
 } as const;
 export type PushKind = keyof typeof PUSH_WORDS;
 
-/** The largest body either route reads. */
+const MAX_SEALED_CHARS = (48 * 1024 * 4) / 3;
 export const MAX_BODY_BYTES = 4096;
 /** The longest id the engine's body may carry, for each of `engineId`, `botId` and `taskId`. */
 export const MAX_ID_CHARS = 256;
@@ -69,20 +66,19 @@ function windowLimit(max: number, windowMs: number, now: () => number, maxKeys =
   };
 }
 
-/** The body as JSON when it is an object within MAX_BODY_BYTES, else undefined. */
-async function readJson(request: Request): Promise<Record<string, unknown> | undefined> {
+async function readJson(request: Request, max = MAX_BODY_BYTES) {
   if (request.body === null) return undefined;
   const pieces: Uint8Array[] = [];
   let size = 0;
   for await (const piece of request.body as AsyncIterable<Uint8Array>) {
     size += piece.byteLength;
-    if (size > MAX_BODY_BYTES) return undefined;
+    if (size > max) return undefined;
     pieces.push(piece);
   }
   try {
     const value: unknown = JSON.parse(Buffer.concat(pieces).toString("utf8"));
     return typeof value === "object" && value !== null && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
+      ? { body: value as Record<string, unknown>, size }
       : undefined;
   } catch {
     return undefined;
@@ -134,71 +130,189 @@ export function apnsPayload(moment: {
 
 export function createHandler(options: HandlerOptions): Handler {
   const { store, apns, now = Date.now, log = () => {} } = options;
+  const clientReads = windowLimit(20, PUSH_WINDOW_MS, now, 10_000);
+  const reads = windowLimit(10, PUSH_WINDOW_MS, now);
+  const refreshes = windowLimit(4, PUSH_WINDOW_MS, now);
+  const starts = windowLimit(10, REGISTER_WINDOW_MS, now);
+  const urgent = windowLimit(10, REGISTER_WINDOW_MS, now);
   const pushLimit = windowLimit(PUSHES_PER_ADDRESS, PUSH_WINDOW_MS, now);
-  // No more clients in a window than registrations all of them may make, so a flood from many
-  // clients can't grow the per-client count without end.
-  const clientLimit = windowLimit(
-    REGISTERS_PER_CLIENT,
-    REGISTER_WINDOW_MS,
-    now,
-    REGISTERS_PER_WINDOW,
-  );
-  const allLimit = windowLimit(REGISTERS_PER_WINDOW, REGISTER_WINDOW_MS, now);
+  const registrations = () => {
+    const perClient = windowLimit(
+      REGISTERS_PER_CLIENT,
+      REGISTER_WINDOW_MS,
+      now,
+      REGISTERS_PER_WINDOW,
+    );
+    const total = windowLimit(REGISTERS_PER_WINDOW, REGISTER_WINDOW_MS, now);
+    return (client: string) => perClient(client) && total("");
+  };
+  const alerts = registrations();
+  const screens = registrations();
 
   const register = async (request: Request, client: string): Promise<Response> => {
-    // The client's own count first: what it refuses spends nothing of every phone's shared count.
-    if (!clientLimit(client) || !allLimit("")) return answer(429);
-    const body = await readJson(request);
-    const { apnsToken, environment, address } = body ?? {};
+    const {
+      apnsToken,
+      environment,
+      address,
+      for: purpose = "alerts",
+    } = (await readJson(request))?.body ?? {};
+    const allowed = purpose === "alerts" ? alerts : screens;
+    if (!allowed(client)) return answer(429);
     if (
       typeof apnsToken !== "string" ||
       !TOKEN.test(apnsToken) ||
+      apnsToken.length % 2 !== 0 ||
+      (purpose !== "alerts" &&
+        purpose !== "widgets" &&
+        purpose !== "activity-start" &&
+        purpose !== "activity") ||
       (environment !== "development" && environment !== "production") ||
       (address !== undefined && !printable(address, MAX_ADDRESS_CHARS))
     ) {
       return answer(400);
     }
-    const device = { token: apnsToken.toLowerCase(), environment: environment as ApnsEnvironment };
-    return answer(200, { address: store.register(device, address) });
+    const kept = store.register({ token: apnsToken.toLowerCase(), environment, purpose }, address);
+    return kept === undefined ? answer(429) : answer(200, { address: kept });
+  };
+
+  const widgets = async (request: Request, client: string): Promise<Response> => {
+    if (!clientReads(client)) return answer(429);
+    const body = (await readJson(request))?.body;
+    if (!body || !printable(body.address, MAX_ADDRESS_CHARS) || Object.keys(body).length !== 1)
+      return answer(400);
+    const { address } = body;
+    if (store.find(address)?.purpose !== "widgets") return answer(410);
+    if (!reads(address)) return answer(429);
+    const sealed = store.widgets(address);
+    return sealed.length === 0 ? answer(204) : answer(200, { sealed });
   };
 
   const push = async (request: Request): Promise<Response> => {
-    const body = await readJson(request);
-    const { address, kind, engineId, botId, taskId, brief, turnId, requestId } = body ?? {};
-    const approval = turnId !== undefined || requestId !== undefined;
-    if (
-      !printable(address, MAX_ADDRESS_CHARS) ||
-      typeof kind !== "string" ||
-      !Object.hasOwn(PUSH_WORDS, kind) ||
-      !printable(engineId, MAX_ID_CHARS) ||
-      !printable(botId, MAX_ID_CHARS) ||
-      !printable(taskId, MAX_ID_CHARS) ||
-      (brief !== undefined &&
-        (typeof brief !== "string" ||
-          brief.length > MAX_BRIEF_CHARS ||
-          !/^[A-Za-z0-9_-]+$/.test(brief))) ||
-      (approval &&
-        (kind !== "approval" ||
-          !printable(turnId, MAX_ID_CHARS) ||
-          !printable(requestId, MAX_ID_CHARS)))
-    ) {
-      return answer(400);
-    }
+    const parsed = await readJson(request, MAX_SEALED_CHARS + MAX_BODY_BYTES);
+    if (!parsed) return answer(400);
+    const { body, size } = parsed;
+    const { address, kind, engineId, botId, taskId, brief, turnId, requestId } = body;
+    if (!printable(address, MAX_ADDRESS_CHARS)) return answer(400);
     const device = store.find(address);
     if (device === undefined) return answer(410);
-    if (!pushLimit(address)) return answer(429);
-    const sent = await apns.send(
-      device.token,
-      device.environment,
-      apnsPayload({
-        kind: kind as PushKind,
-        engineId,
-        botId,
-        taskId,
-        ...(brief !== undefined && { brief }),
-        ...(approval && { approval: { turnId: turnId as string, requestId: requestId as string } }),
-      }),
-    );
+    const { token, environment, purpose } = device;
+    if (size > MAX_BODY_BYTES && purpose !== "widgets") return answer(400);
+    let sent;
+    if (purpose === "widgets") {
+      const { sealed, startedAt, revision } = body;
+      let version;
+      if (startedAt !== undefined || revision !== undefined) {
+        if (
+          typeof startedAt !== "number" ||
+          !Number.isSafeInteger(startedAt) ||
+          startedAt < 0 ||
+          typeof revision !== "number" ||
+          !Number.isSafeInteger(revision) ||
+          revision < 0
+        )
+          return answer(400);
+        version = { startedAt, revision };
+      }
+      if (
+        Object.keys(body).some(
+          (key) => !["address", "engineId", "sealed", "startedAt", "revision"].includes(key),
+        ) ||
+        !printable(engineId, MAX_ID_CHARS) ||
+        (sealed !== undefined &&
+          (typeof sealed !== "string" ||
+            !sealed.length ||
+            sealed.length > MAX_SEALED_CHARS ||
+            Buffer.from(sealed, "base64url").toString("base64url") !== sealed))
+      )
+        return answer(400);
+      if (!refreshes(address)) return answer(429);
+      if (sealed !== undefined) store.keep(address, engineId, sealed, version);
+      sent = await apns.send(
+        token,
+        environment,
+        { aps: { "content-changed": true } },
+        "widgets",
+        5,
+      );
+    } else {
+      if (purpose === "alerts") {
+        if (
+          !printable(engineId, MAX_ID_CHARS) ||
+          !printable(botId, MAX_ID_CHARS) ||
+          !printable(taskId, MAX_ID_CHARS)
+        )
+          return answer(400);
+        const approval = turnId !== undefined || requestId !== undefined;
+        if (
+          typeof kind !== "string" ||
+          !Object.hasOwn(PUSH_WORDS, kind) ||
+          (brief !== undefined &&
+            (typeof brief !== "string" ||
+              brief.length > MAX_BRIEF_CHARS ||
+              !/^[A-Za-z0-9_-]+$/.test(brief))) ||
+          (approval &&
+            (kind !== "approval" ||
+              !printable(turnId, MAX_ID_CHARS) ||
+              !printable(requestId, MAX_ID_CHARS)))
+        ) {
+          return answer(400);
+        }
+        if (!pushLimit(address)) return answer(429);
+        sent = await apns.send(
+          token,
+          environment,
+          apnsPayload({
+            kind: kind as PushKind,
+            engineId,
+            botId,
+            taskId,
+            ...(brief !== undefined && { brief }),
+            ...(approval && {
+              approval: { turnId: turnId as string, requestId: requestId as string },
+            }),
+          }),
+          "alert",
+          10,
+        );
+      } else {
+        const { event, state, since, route } = body;
+        const start = event === "start";
+        const waiting = state === "needsYou";
+        if (
+          Object.keys(body).length !== 5 ||
+          typeof route !== "string" ||
+          route.length > MAX_BRIEF_CHARS ||
+          !/^[A-Za-z0-9_-]+$/.test(route) ||
+          (purpose === "activity-start" ? !start : event !== "update" && event !== "end") ||
+          (event === "end"
+            ? state !== "done" && state !== "stopped" && state !== "failed"
+            : !waiting && state !== "working") ||
+          typeof since !== "number" ||
+          !Number.isFinite(since) ||
+          since < 0 ||
+          since > 253402300799
+        )
+          return answer(400);
+        if (!(start ? starts(address) : pushLimit(address)) || (waiting && !urgent(address)))
+          return answer(429);
+        const timestamp = Math.floor(now() / 1000);
+        const aps = {
+          timestamp,
+          ...(event !== "end" && { "stale-date": timestamp + 3600 }),
+          event,
+          "content-state": { state, since },
+          ...(start && {
+            "attributes-type": "BotActivity",
+            attributes: { route },
+            "input-push-token": 1,
+          }),
+          ...((start || waiting) && {
+            alert: { title: "Clawtrate", body: waiting ? "Needs you" : "Working" },
+          }),
+        };
+        sent = await apns.send(token, environment, { aps }, "liveactivity", waiting ? 10 : 5);
+      }
+    }
     if (sent.status === 200) return answer(200);
     if (sent.status === 410 || (sent.status === 400 && sent.reason === "BadDeviceToken")) {
       // Not dropped when the phone registered a new token meanwhile: the engine's retry gets it.
@@ -206,16 +320,31 @@ export function createHandler(options: HandlerOptions): Handler {
       log(GONE_LINE);
       return answer(410);
     }
-    const reason = /^[A-Za-z]{1,64}$/.test(sent.reason ?? "") ? ` ${sent.reason}` : "";
+    const reason =
+      sent.reason &&
+      [
+        "BadTopic",
+        "ServiceUnavailable",
+        "InternalServerError",
+        "TooManyRequests",
+        "TopicDisallowed",
+        "ExpiredProviderToken",
+        "InvalidProviderToken",
+      ].includes(sent.reason)
+        ? ` ${sent.reason}`
+        : "";
     log(`${UNDELIVERED_LINE}: ${sent.status ?? "no answer"}${reason}.`);
-    // The engine tries a 5xx once more.
+    // A start with no answer may already be on the Lock Screen.
+    if (purpose === "activity-start" && (sent.status === 429 || sent.status === 503))
+      return answer(sent.status);
     return answer(502);
   };
 
   return async (request, client) => {
     const { pathname } = new URL(request.url);
-    if (pathname !== "/" && pathname !== "/register") return answer(404);
+    if (pathname !== "/" && pathname !== "/register" && pathname !== "/widgets") return answer(404);
     if (request.method !== "POST") return answer(405);
+    if (pathname === "/widgets") return widgets(request, client);
     return pathname === "/register" ? register(request, client) : push(request);
   };
 }

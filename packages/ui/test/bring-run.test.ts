@@ -5,6 +5,7 @@
 import {
   HostReplyLost,
   type ClawtrateBridge,
+  type ClawtrateState,
   type EngineImport,
   type ImportHome,
   type ImportResult,
@@ -13,6 +14,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { CHOSEN_LINK, CHOSEN_MISSING, CHOSEN_REFUSED } from "../../engine/src/import/record.ts";
+import { isHeld, openedHere, type OpenChat } from "../src/gone-chat.ts";
 import { BringNotice } from "../src/import/BringBotsOver.tsx";
 import {
   addedChats,
@@ -771,6 +773,8 @@ describe("where a bringing over is shown, and what it says it did", () => {
       listed: null as string[] | null,
       /** The connection the bot list was read on, when not the one live now. */
       listedAt: undefined as number | undefined,
+      /** The chats its list holds, by bot. */
+      chats: {} as Record<string, string[]>,
       /** Whether this connection may manage the engine. */
       canManage: true,
     };
@@ -786,7 +790,9 @@ describe("where a bringing over is shown, and what it says it did", () => {
       };
       return {
         connection: now,
-        tasksByBot: {},
+        tasksByBot: Object.fromEntries(
+          Object.entries(on.chats).map(([bot, keys]) => [bot, keys.map((key) => ({ key }))]),
+        ),
         bots: (on.listed ?? []).map((id) => ({ id })),
         discovery: {
           botsRead:
@@ -830,6 +836,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
     return {
       on,
       calls,
+      state,
       move,
       get hold() {
         return hold;
@@ -1087,6 +1094,38 @@ describe("where a bringing over is shown, and what it says it did", () => {
     });
     expect(await run.hold.undo()).toEqual({ kept: 2, changed: 1 });
     expect(sent).toEqual([[BOT.source], [SCOUT.source], [SCOUT.source]]);
+  });
+
+  it("#7829: Undo takes only the chats it brought to a bot already here, never another one that is open", async () => {
+    openedHere("machine-1", ["pebble", "brought", "own"]);
+    const answer = held<object>();
+    const run = bridged((step) => {
+      if (step.type === "importResult")
+        return Promise.resolve({
+          ...doneAs("import-1"),
+          bots: [{ ...doneAs("import-1").bots[0]!, added: 1, addedKeys: ["brought"] }],
+        });
+      return step.type === "importUndo" ? answer.promise : undefined;
+    });
+    run.on.listed = ["pebble"];
+    run.on.chats = { pebble: ["brought", "own"] };
+    run.hold.start("home", "openclaw", [{ ...BOT, before: true }]);
+    await settle();
+    const undone = run.hold.undo();
+    // Another device settles the bot's own chat, and the brought one goes, before the answer comes.
+    run.on.chats = { pebble: [] };
+    const stays = (key: string) => {
+      const open = {
+        ...{ gatewayId: "machine-1", bot: { id: "pebble" }, task: { key } },
+        ...{ listed: true, on: 1, read: true },
+      } as OpenChat;
+      return isHeld(open, run.state() as unknown as ClawtrateState);
+    };
+    expect(stays("brought")).toBe(false);
+    expect(stays("own")).toBe(true);
+    answer.give({ removed: 1, notRemoved: 0 });
+    expect(await undone).toEqual({ kept: 0, changed: 0 });
+    openedHere("machine-1", ["brought"]);
   });
 
   it.each([

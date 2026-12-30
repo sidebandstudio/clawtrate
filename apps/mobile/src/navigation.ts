@@ -39,7 +39,11 @@ export type RoutinesRoute = {
 };
 
 /** The list of apps, or one of them (`id`), on an engine that keeps them. */
-export type AppsRoute = GatewayStamp & { name: "apps"; id: string | null };
+export type AppsRoute = GatewayStamp & {
+  name: "apps";
+  id: string | null;
+  fromChat?: TaskConversationRoute;
+};
 
 export type WorkList = "home" | "all";
 
@@ -123,7 +127,7 @@ export const shortcutId = ({ id, createdAt, botSequence }: Bot) =>
  */
 export function tappedRoute(
   tap: Tap | Shortcut,
-  state: Pick<ClawtrateState, "connection" | "discovery" | "tasksByBot" | "bots">,
+  state: Pick<ClawtrateState, "connection" | "discovery" | "tasksByBot" | "bots" | "apps">,
 ): Route | null {
   const { connection, discovery } = state;
   if (connection.status !== "connected" || connection.gatewayId === null) return null;
@@ -143,11 +147,27 @@ export function tappedRoute(
   // By the task alone: a newer engine names the bot by a code or the task's id (#6376).
   const tasks = Object.values(state.tasksByBot).flat();
   const task = tasks.find((task) => task.key === tap.taskId);
-  if (!task) return HOME;
   // The notification names only the task, so open its oldest waiting card.
-  const wait = openServiceWaits(task)[0];
-  if (wait) return { ...conversationRoute(state, task), service: serviceWaitId(wait.seq) };
-  return conversationRoute(state, teamSource(tasks, task) ?? task);
+  const wait = task && openServiceWaits(task)[0];
+  const chat =
+    task &&
+    (wait
+      ? { ...conversationRoute(state, task), service: serviceWaitId(wait.seq) }
+      : conversationRoute(state, teamSource(tasks, task) ?? task));
+  if (
+    tap.appId &&
+    !tap.say &&
+    connection.apps &&
+    state.apps?.some((app) => app.id === tap.appId && app.saved)
+  )
+    return {
+      name: "apps",
+      id: tap.appId,
+      target: connection.target,
+      gatewayId: connection.gatewayId,
+      ...(chat && { fromChat: chat }),
+    };
+  return chat ?? HOME;
 }
 
 /** A main conversation can be opened before the gateway lists its session. */
@@ -181,7 +201,7 @@ export function back(route: Route): Route {
       if (route.id !== null) return { ...route, id: null };
       return route.botId === null ? HOME : (route.profile ?? { name: "bot", botId: route.botId });
     case "apps":
-      return route.id === null ? HOME : { ...route, id: null };
+      return route.fromChat ?? (route.id === null ? HOME : { ...route, id: null });
     case "new":
       if (route.from) return { name: route.from };
       return { name: "bot", botId: route.botId };
