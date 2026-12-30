@@ -3,11 +3,11 @@
   - button "Back to Skills": Skills
   - heading "trip-costs" [level=3]
   - group "What just changed":
-    - text: Juniper follows Marlow's from its next run.
+    - text: Juniper follows Marlow's from the next run that starts on its own.
     - button "Undo"
   - group "On these bots":
     - heading "On these bots" [level=4]
-    - text: Juniper From its next run
+    - text: Juniper Used from the next run that starts on its own.
     - switch "Juniper" [checked]
     - text: Marlow editing
     - switch "Marlow" [checked]
@@ -46,5 +46,5 @@
     - paragraph: Say what you left out, and why, in one line each.
     - paragraph: scripts/convert.py, a script it can run
   - button "Delete skill"
-  - status: Juniper follows Marlow's from its next run.
+  - status: Juniper follows Marlow's from the next run that starts on its own.
 - status

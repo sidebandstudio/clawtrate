@@ -1,6 +1,6 @@
 import { initialState, type ClawtrateState, type ExchangeMessage } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { backTo, exchangeSignal, withNewest } from "../src/cards/exchange.ts";
+import { backTo, exchangeSignal, withNewest } from "../src/cards/exchange-pages.ts";
 
 const message = (id: string): ExchangeMessage => ({
   id,

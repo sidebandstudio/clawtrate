@@ -1931,6 +1931,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       showsT3Code: true,
       showsDrafts: true,
       showsNeedsPlan: true,
+      showsWidgets: true,
       readsProgress: true,
       showsServiceWaits: true,
       showsWorkspaces: true,

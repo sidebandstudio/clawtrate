@@ -32,6 +32,16 @@ const tellAll = () => {
   for (const listener of [...listeners]) listener();
 };
 
+// Entries refused before they could wait have no disk copy. Count them once per app,
+// however many places show its form.
+const refused = new Map<string, number>();
+export function holdRefused(app: string, count: number) {
+  if ((refused.get(app) ?? 0) === count) return;
+  if (count) refused.set(app, count);
+  else refused.delete(app);
+  tellAll();
+}
+
 /**
  * A composer's files not yet sent, and how many of them a restart loses; zero when it is cleared or
  * leaves the screen. An update that installs by itself waits for all of them.
@@ -256,7 +266,7 @@ export function followUnsent(
     const unkept = unkeptHere().flatMap(([key, at]) => (reachable(key) ? [at] : []));
     const since = Math.max(typed?.since() ?? 0, ...words.values(), ...pages.values(), ...unkept);
     const lost = lostHere();
-    const entries = atRisk();
+    const entries = atRisk() + [...refused.values()].reduce((sum, count) => sum + count, 0);
     const unsent =
       entries > 0 || holdsAny() || since === Infinity || (since > 0 && since - (since % HOUR_MS));
     if (unsent === told && toldLost === lost.join("\n") && toldEntries === entries) return;

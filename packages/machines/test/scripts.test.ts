@@ -16,12 +16,21 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { readLines } from "../src/look.ts";
+import { ENGINE_PROGRAM, readLines } from "../src/look.ts";
 import {
+  ENGINE_KEY_SCRIPT,
+  CHECKED_PAIR,
+  CHECKED_TUNNEL_OFF,
+  CHECKED_UNINSTALL,
+  CHECKED_REMOVE,
+  REMOVAL_STATUS_SCRIPT,
+  UNVERIFIED,
+  UNSETTLED,
   INSTALL_LOCK_STALE_MINUTES,
   INSTALL_SCRIPT,
   REMOVE_SCRIPT,
@@ -31,6 +40,7 @@ import {
   TUNNEL_RECORD_LIMIT,
   VERSION_ANSWER_LIMIT,
 } from "../src/scripts.ts";
+import { ENGINE_ID } from "./fixtures.ts";
 
 const TOOLS = [
   "sh",
@@ -418,6 +428,75 @@ function linuxScratch(): Scratch {
   return s;
 }
 
+describe("identifying a stopped installation over SSH", () => {
+  const saved = "0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f";
+  const other = "12345678-9abc-def0-1234-56789abcdef0";
+
+  function stopped() {
+    const s = scratch();
+    const home = join(s.home, ".clawtrate-engine");
+    const current = join(program(s), "current");
+    mkdirSync(join(current, "bin"), { recursive: true });
+    mkdirSync(join(current, "lib"));
+    symlinkSync(process.execPath, join(current, "lib", "node"));
+    standIn(
+      join(current, "bin"),
+      "clawtrate-engine",
+      [
+        `if [ "$1" = status ]; then echo '{"running":false}'; exit 1; fi`,
+        'echo "$*" >> "$HOME/changed"',
+      ].join("\n"),
+    );
+    const file = join(home, "record.sqlite");
+    const db = new DatabaseSync(file);
+    db.exec("PRAGMA journal_mode=WAL; CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)");
+    db.prepare("INSERT INTO meta VALUES (?, ?)").run("engine_id", saved);
+    db.close();
+    const call = (script: string, ...args: string[]) =>
+      spawnSync("/bin/sh", ["-c", scriptCommand(script, args)], {
+        env: { HOME: s.home, PATH: s.bin },
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+    return { home, file, call, changed: join(s.home, "changed"), folder: program(s) };
+  }
+
+  it("#7862: an old stopped program is recognised without starting it or writing SQLite files", () => {
+    const { home, file, call, changed } = stopped();
+    const before = readFileSync(file);
+    const read = call(REMOVAL_STATUS_SCRIPT);
+    expect(JSON.parse(read.stdout)).toEqual({ running: false, engineId: saved });
+    expect(readdirSync(home).sort()).toEqual(["program", "record.sqlite"]);
+    expect(readFileSync(file)).toEqual(before);
+    expect(existsSync(changed)).toBe(false);
+    expect(call(CHECKED_UNINSTALL, saved, "stopped").status).toBe(0);
+    expect(readFileSync(changed, "utf8")).toBe("service uninstall --json\n");
+  });
+
+  it("#7862: each command checks the computer that actually receives it after the name changes", () => {
+    const { call, changed, folder } = stopped();
+    for (const step of [CHECKED_PAIR, CHECKED_TUNNEL_OFF, CHECKED_UNINSTALL, CHECKED_REMOVE]) {
+      expect(call(step, other, "stopped").status).toBe(UNVERIFIED);
+    }
+    expect(existsSync(changed)).toBe(false);
+    expect(existsSync(folder)).toBe(true);
+  });
+
+  it("#7862: a missing, linked or unsettled record cannot authorise an uninstall", () => {
+    const { call, file, changed } = stopped();
+    writeFileSync(file + "-wal", "unsettled");
+    expect(call(REMOVAL_STATUS_SCRIPT).status).toBe(UNSETTLED);
+    expect(call(CHECKED_UNINSTALL, saved, "stopped").status).toBe(UNVERIFIED);
+    rmSync(file + "-wal");
+    writeFileSync(file + ".copy", readFileSync(file));
+    rmSync(file);
+    expect(call(CHECKED_UNINSTALL, saved, "stopped").status).toBe(UNVERIFIED);
+    symlinkSync(file + ".copy", file);
+    expect(call(CHECKED_UNINSTALL, saved, "stopped").status).toBe(UNVERIFIED);
+    expect(existsSync(changed)).toBe(false);
+  });
+});
+
 describe("the remove script", () => {
   it("removes the program and its link, and leaves the bots' data", () => {
     const s = scratch();
@@ -505,6 +584,29 @@ describe("the scripts", () => {
     for (const script of SCRIPTS) {
       expect(script).not.toMatch(/['\n\r!]/);
       expect(script).not.toContain("\\\\");
+    }
+  });
+
+  it("#7445: renewal names the kept engine and passes no output back over SSH", () => {
+    const s = scratch();
+    const at = dirname(join(s.home, ENGINE_PROGRAM));
+    mkdirSync(at, { recursive: true });
+    const asked = join(s.root, "asked");
+    const program = (code: number) =>
+      standIn(
+        at,
+        "clawtrate-engine",
+        `echo "$@" >"${asked}"; echo "Code: MADEUPCODEABCDEFGHIJ"; echo "why" >&2; exit ${code}`,
+      );
+    for (const code of [0, 1]) {
+      program(code);
+      const { status, stdout, stderr } = spawnSync(
+        "/bin/sh",
+        ["-c", scriptCommand(ENGINE_KEY_SCRIPT, [ENGINE_ID])],
+        { env: { HOME: s.home, PATH: s.bin }, encoding: "utf8", timeout: 30_000 },
+      );
+      expect({ status, stdout, stderr }).toEqual({ status: code, stdout: "", stderr: "why\n" });
+      expect(readFileSync(asked, "utf8")).toBe(`pair --renew-for ${ENGINE_ID}\n`);
     }
   });
 

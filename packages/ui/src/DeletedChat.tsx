@@ -2,13 +2,22 @@
 // what became of it, and what the person had not sent. Nothing of that goes into another chat by
 // itself. Copy takes the words and leaves them here; only Discard lets go of them.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Dialog } from "./bots/Dialog.tsx";
+import { useAnnouncer } from "./bots/parts.tsx";
 import { onDraftWritten } from "./Composer.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { GONE_WORDS as W, type GoneChat } from "./gone-chat.ts";
 import { BackIcon } from "./icons.tsx";
 import { onFilesChanged } from "./kept-files.ts";
 import { onQuotes } from "./quotes.ts";
-import { boxOf, discard, letGoSecret, unsentOf, type Unsent } from "./unsent-message.ts";
+import {
+  boxOf,
+  discard,
+  letGoSecret,
+  unsentOf,
+  type Place,
+  type Unsent,
+} from "./unsent-message.ts";
 
 const lineOf = ({ bot, botToo, movedTo, unsure }: GoneChat): string =>
   movedTo !== undefined
@@ -25,7 +34,8 @@ export function DeletedChat({
   onBack,
   onAnnounce,
 }: {
-  gone: GoneChat;
+  /** A draft found at startup may be all that is left of the chat. */
+  gone: GoneChat | Place;
   /** Something lies over it. */
   inert?: boolean;
   /** To the list, in one pane. */
@@ -34,14 +44,17 @@ export function DeletedChat({
 }) {
   const { gatewayId, task } = gone;
   const key = boxOf(gone);
-  const line = lineOf(gone);
+  const line = "bot" in gone ? lineOf(gone) : null;
   // Read before it is first drawn, once what may never be shown is let go.
   const [shown, setShown] = useState<Unsent | null>(null);
   const section = useRef<HTMLElement>(null);
   const { copied, copy } = useCopied();
+  // The shell's live region is inert while the recovered message is open in a dialog.
+  const [announcer, sayHere] = useAnnouncer();
+  const announce = line === null ? sayHere : onAnnounce;
   const read = useCallback(() => setShown(unsentOf({ gatewayId, task })), [gatewayId, task]);
   useLayoutEffect(() => {
-    letGoSecret(key);
+    if (line !== null) letGoSecret(key);
     read();
     // Also what comes back later: a message on its way that the engine refused, words still heard,
     // and what another window writes.
@@ -56,7 +69,7 @@ export function DeletedChat({
       window.removeEventListener("storage", read);
       for (const stop of stops) stop();
     };
-  }, [key, read]);
+  }, [key, read, line]);
   // The keyboard was in what this took the place of: it is on the line that says so, in no box.
   const onLine = () => section.current?.querySelector("h1")?.focus({ preventScroll: true });
   useEffect(() => {
@@ -64,6 +77,82 @@ export function DeletedChat({
   }, []);
   const { text, files } = shown ?? { text: "", files: [] };
   const unsent = text !== "" || files.length > 0;
+  const message = (
+    <div className="empty">
+      <div>
+        <div role="status">
+          {line !== null ? (
+            <h1 tabIndex={-1}>{line}</h1>
+          ) : (
+            <h1 id="unsent-title" tabIndex={-1}>
+              {W.label}
+            </h1>
+          )}
+          {line === null ? <p>This chat was deleted.</p> : unsent && <p>{W.unsent}</p>}
+        </div>
+        {text !== "" && (
+          <section className="empty-job" aria-label={W.label}>
+            {/* Never cut: a long one scrolls in its box, reached by keyboard too. */}
+            <p tabIndex={0} data-testid="unsent-words">
+              {text}
+            </p>
+          </section>
+        )}
+        {files.length > 0 && (
+          <section className="empty-job" aria-label={W.files}>
+            <h2>{W.files}</h2>
+            <p>{files.map(({ name }) => name).join(", ")}</p>
+            <h2>{text === "" ? W.onlyFiles : W.filesNote}</h2>
+          </section>
+        )}
+        {shown && (unsent || line === null) && (
+          <div className="empty-actions">
+            {text !== "" && (
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                onClick={() =>
+                  void copy(text).then((result) =>
+                    announce(result === "copied" ? W.copied : W.notCopied),
+                  )
+                }
+              >
+                <CopyFace copied={copied}>{W.copy}</CopyFace>
+              </button>
+            )}
+            {line === null && (
+              <button type="button" className="button" onClick={onBack}>
+                Close
+              </button>
+            )}
+            {unsent && (
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  discard(gone, shown);
+                  read();
+                  // Its button can go with the press.
+                  if (line === null) onBack();
+                  else onLine();
+                }}
+              >
+                {W.discard}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+  if (line === null)
+    return (
+      <Dialog kind="confirm" labelledBy="unsent-title" onClose={onBack}>
+        {message}
+        {announcer}
+      </Dialog>
+    );
   return (
     <section
       ref={section}
@@ -86,61 +175,7 @@ export function DeletedChat({
         </div>
       </header>
       <div className="transcript-wrap">
-        <div className="transcript">
-          <div className="empty">
-            <div>
-              <div role="status">
-                <h1 tabIndex={-1}>{line}</h1>
-                {unsent && <p>{W.unsent}</p>}
-              </div>
-              {text !== "" && (
-                <section className="empty-job" aria-label={W.label}>
-                  {/* Never cut: a long one scrolls in its box, reached by keyboard too. */}
-                  <p tabIndex={0} data-testid="unsent-words">
-                    {text}
-                  </p>
-                </section>
-              )}
-              {files.length > 0 && (
-                <section className="empty-job" aria-label={W.files}>
-                  <h2>{W.files}</h2>
-                  <p>{files.map(({ name }) => name).join(", ")}</p>
-                  <h2>{text === "" ? W.onlyFiles : W.filesNote}</h2>
-                </section>
-              )}
-              {shown && unsent && (
-                <div className="empty-actions">
-                  {text !== "" && (
-                    <button
-                      type="button"
-                      className="button"
-                      data-variant="primary"
-                      onClick={() =>
-                        void copy(text).then((result) =>
-                          onAnnounce(result === "copied" ? W.copied : W.notCopied),
-                        )
-                      }
-                    >
-                      <CopyFace copied={copied}>{W.copy}</CopyFace>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="button"
-                    onClick={() => {
-                      discard(gone, shown);
-                      read();
-                      // Its button can go with the press.
-                      onLine();
-                    }}
-                  >
-                    {W.discard}
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        <div className="transcript">{message}</div>
       </div>
     </section>
   );

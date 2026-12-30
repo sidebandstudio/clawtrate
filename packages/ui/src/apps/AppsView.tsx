@@ -65,6 +65,8 @@ export function AppsView({
   onRequest,
   state,
   nav: visit,
+  resting = false,
+  onEdited,
   covered = false,
   onNav,
   onClose,
@@ -81,6 +83,8 @@ export function AppsView({
   onRequest: SetAppRequest;
   state: ClawtrateState;
   nav: AppsNav | null;
+  resting?: boolean;
+  onEdited?: (holds: boolean) => void;
   /** Settings or the sidebar covers the pane while this visit stays open. */
   covered?: boolean;
   onNav: (nav: AppsNav) => void;
@@ -363,6 +367,8 @@ export function AppsView({
     <AppPages
       key="pages"
       all={all}
+      resting={resting}
+      onEdited={onEdited}
       connection={state.connection}
       current={covered ? null : app}
       heading={nav.chat ? undefined : heading}
@@ -559,9 +565,11 @@ export function AppsView({
   );
 }
 
-/** The two most recently opened apps. Changing their DOM order would reload a moved iframe. */
+/** Keep unfinished forms and the two most recent other apps. Moving an iframe would reload it. */
 function AppPages({
   all,
+  resting,
+  onEdited,
   connection,
   current,
   heading,
@@ -569,6 +577,8 @@ function AppPages({
   onUnsaved,
 }: {
   all: readonly AppSummary[];
+  resting: boolean;
+  onEdited: ((holds: boolean) => void) | undefined;
   connection: ClawtrateState["connection"];
   current: AppSummary | null;
   heading: RefObject<HTMLHeadingElement | null> | undefined;
@@ -577,16 +587,22 @@ function AppPages({
 }) {
   const [recent, setRecent] = useState<AppSummary[]>([]);
   const [edited, setEdited] = useState<string[]>([]);
-  const pages = recent.flatMap((old) => {
+  const [resets, setResets] = useState(new Map<string, number>());
+  const candidates = recent.flatMap((old) => {
     const app = all.find(({ id }) => id === old.id);
     if (!app || app.id === current?.id || (app.version !== old.version && !edited.includes(app.id)))
       return [];
     return [app];
   });
   // A preview must not reopen the hidden app after its access was reduced.
-  if (current && (!preview || recent.some(({ id }) => id === current.id))) pages.unshift(current);
-  pages.length = Math.min(2, pages.length);
+  if (current && (!preview || recent.some(({ id }) => id === current.id)))
+    candidates.unshift(current);
+  const unedited = resting ? [] : candidates.filter(({ id }) => !edited.includes(id)).slice(0, 2);
+  const pages = candidates.filter((app) => edited.includes(app.id) || unedited.includes(app));
   if (pages.length !== recent.length || pages.some((app, i) => app !== recent[i])) setRecent(pages);
+  const holds = pages.some(({ id }) => edited.includes(id));
+  const report = useEffectEvent(() => onEdited?.(holds));
+  useLayoutEffect(() => report(), [holds, all, connection]);
   return pages
     .toSorted((a, b) => a.id.localeCompare(b.id))
     .map((app) => {
@@ -597,11 +613,16 @@ function AppPages({
           <WatchAccess
             app={app}
             connection={connection}
-            onReduced={() => {
+            resting={resting}
+            onReduced={(returning) => {
               if (hidden) setRecent((list) => list.filter(({ id }) => id !== app.id));
+              // It may have been opened again while the read on return was in flight.
+              else if (returning)
+                setResets((old) => new Map(old).set(app.id, (old.get(app.id) ?? 0) + 1));
             }}
           />
           <AppSurface
+            key={resets.get(app.id)}
             app={app}
             resting={hidden}
             fallbackFocus={heading}
@@ -623,23 +644,32 @@ function AppPages({
 function WatchAccess({
   app: { id, updatedAt, changed },
   connection: { gatewayId, target, status },
+  resting,
   onReduced,
 }: {
   app: AppSummary;
   connection: ClawtrateState["connection"];
-  onReduced: () => void;
+  resting: boolean;
+  onReduced: (returning: boolean) => void;
 }) {
   const bridge = useBridge();
   const reduced = useEffectEvent(onReduced);
+  const recheck = useRef(false);
   const last = useRef<Pick<AppDetail, "updatedAt" | "changed" | "access"> | null>(null);
   useEffect(() => {
-    if (status !== "connected") return;
+    if (status !== "connected") {
+      // Removing a bot can remove its grant without changing the app's own timestamp.
+      if (resting) recheck.current = true;
+      return;
+    }
     const before = last.current;
-    if (before?.updatedAt === updatedAt && before.changed === changed) return;
+    if (!recheck.current && before?.updatedAt === updatedAt && before.changed === changed) return;
     let live = true;
     bridge.invoke({ type: "readApp", appId: id, stamp: { gatewayId, target } }).then(
       ({ access }) => {
         if (!live) return;
+        const returning = recheck.current;
+        recheck.current = false;
         last.current = { updatedAt, changed, access };
         if (
           before?.access.some(({ botId, level }) => {
@@ -647,12 +677,12 @@ function WatchAccess({
             return !now || (level === "change" && now.level === "read");
           })
         )
-          reduced();
+          reduced(returning);
       },
       () => {},
     );
     return () => void (live = false);
-  }, [bridge, id, updatedAt, changed, gatewayId, target, status]);
+  }, [bridge, id, updatedAt, changed, gatewayId, target, status, resting]);
   return null;
 }
 

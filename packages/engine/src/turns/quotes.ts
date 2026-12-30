@@ -129,10 +129,14 @@ export function messageQuotes(
   return quotes;
 }
 
-export function withQuotes(text: string, quotes: Message["quotes"]): string {
+export function withQuotes(
+  text: string,
+  quotes: Message["quotes"],
+  omitPassage?: (messageId: string) => boolean,
+): string {
   if (!quotes) return text;
-  const parts = quotes.flatMap(({ from, text, comment }) => [
-    "> Quoting " + from + ":\n> " + text.replaceAll("\n", "\n> "),
+  const parts = quotes.flatMap(({ from, text, comment, messageId }) => [
+    omitPassage?.(messageId) ? "" : "> Quoting " + from + ":\n> " + text.replaceAll("\n", "\n> "),
     comment,
   ]);
   return [...parts, text].filter(Boolean).join("\n\n");

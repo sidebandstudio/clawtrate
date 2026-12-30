@@ -4,7 +4,7 @@
   - heading "This Mac" [level=3]
   - text: Bots here work while Clawtrate is open and this Mac is awake. Connected
   - button "Switch to this Mac": Switch
-  - heading "Bots" [level=4]
+  - heading "Bots Last reported" [level=4]
   - list "Bots":
     - listitem: main dev-1
     - listitem: Juniper dev-1

@@ -11,6 +11,7 @@ import {
   type ChatLinkDelivery,
   type ClawtrateBridge,
   type ClawtrateState,
+  type EngineUpdateState,
   type Task,
 } from "@clawtrate/core";
 import { createElement, useState, type ReactNode } from "react";
@@ -1211,6 +1212,52 @@ describe("This computer's name in the sidebar", () => {
     const line = given.tree.root.findAllByProps({ className: "rail-offline" })[0]!;
     expect(textOf(line)).toContain("this old Mac offline");
   });
+});
+
+describe("A computer that restarts on its update, in the list of bots", () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => {
+    vi.useRealTimers();
+    stopListening();
+  });
+
+  /** Studio away with its bots still listed, in use or not. */
+  const away = (current: boolean, engineUpdate: EngineUpdateState): ClawtrateState => {
+    const state = windowOn(current ? "studio" : "here", "connected");
+    return {
+      ...state,
+      engineUpdate,
+      ...(current && {
+        connection: {
+          ...state.connection,
+          engine: true,
+          status: "reconnecting" as const,
+          computer: "Studio",
+          otherComputer: { name: "Studio", host: "studio", current: true, here: "this PC" },
+        },
+      }),
+      botHomes: state.botHomes!.map((home) =>
+        home.id === "studio" ? { ...home, connected: false, engineUpdate } : home,
+      ),
+    };
+  };
+
+  it.each([true, false])(
+    "#6441: it and its bots say that it restarts, with no Retry, until that wait is over (in use: %s)",
+    async (current) => {
+      const app = await launch(away(current, { phase: "restarting" }));
+      const line = () => app.tree.root.findAllByProps({ className: "rail-offline" })[0]!;
+      const under = () =>
+        app.tree.root.findAllByProps({ className: "bot-machine" }).map((node) => textOf(node));
+      expect(textOf(line())).toBe("Restarting Clawtrate on Studio…");
+      expect(line().findAll((node) => node.type === "button")).toEqual([]);
+      expect(under()).toContain("Studio · Restarting…");
+      expect(under().join()).not.toContain("Offline");
+      await app.step(away(current, { phase: "failed", reason: "not-running", asked: true }));
+      expect(textOf(line())).toBe("Studio offlineRetry");
+      expect(under()).toContain("Studio · Offline");
+    },
+  );
 });
 
 describe("A press on a computer listed beside this Mac's own bots", () => {

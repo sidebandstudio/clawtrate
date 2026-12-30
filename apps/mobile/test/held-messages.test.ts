@@ -300,6 +300,7 @@ const itemOf = (chat: EngineChat, role: "user" | "assistant") =>
 async function drawEngine(
   chat: EngineChat,
   screen: Screen & {
+    onOpenTask?: (target: { key: string }) => void;
     refuse?: (command: BridgeCommand) => Error | null;
     answer?: (command: BridgeCommand) => Promise<unknown> | null;
     storage?: ReturnType<typeof memoryStorage>;
@@ -327,6 +328,7 @@ async function drawEngine(
     return createElement(Chat, {
       state: shape ? shape(live) : live,
       bot: chat.bot(),
+      ...(screen.onOpenTask && { onOpenTask: screen.onOpenTask }),
       task: task ?? live.tasksByBot[chat.botId]!.find((each) => each.key === chat.key)!,
       now: 0,
       onBack: () => {},
@@ -1681,4 +1683,63 @@ describe("#5961: making a routine from your own message on iPhone", () => {
     expect(chat.task().status).toBe("done");
     expect(sentOn(chat)).toHaveLength(sends);
   });
+});
+
+it("#8156: Message actions starts a task at the selected reply and leaves word selection and the original draft alone", async () => {
+  const chat = await onEngine();
+  const open = vi.fn();
+  const drawn = await drawEngine(chat, { onOpenTask: open });
+  await type(drawn, "A draft");
+  expect(all(drawn, "selectable-reply").length).toBeGreaterThan(0);
+  expect(heldMenu(yours(drawn))?.titles).not.toContain("New task from here");
+  await hold(drawn, theirs(drawn));
+  expect(sheet().choices).toContain("New task from here");
+  await choose("New task from here");
+  await settle(() => open.mock.calls.length === 1);
+  expect(drawn.commands).toContainEqual({
+    type: "branchTask",
+    key: chat.key,
+    messageId: itemOf(chat, "assistant").messageId,
+  });
+  expect(open).toHaveBeenCalledWith(
+    expect.objectContaining({
+      botId: chat.botId,
+      compose: true,
+      key: expect.not.stringMatching(chat.key),
+    }),
+  );
+  expect(field(drawn).props.value).toBe("A draft");
+  const { key } = open.mock.calls[0]![0] as { key: string };
+  const messageId = itemOf(chat, "assistant").messageId;
+  await act(async () => {
+    await chat.session.apply({ type: "openSession", key });
+  });
+  await settle(() => chat.me.client.state.transcripts[key]?.status === "ready");
+  const task = chat.me.client.state.tasksByBot[chat.botId]!.find((each) => each.key === key)!;
+  await drawn.update({ task });
+  const line = one(drawn, "engine-line");
+  const link = line.find(
+    (node) => typeof node.type === "string" && node.props.accessibilityRole === "link",
+  );
+  await press(link);
+  expect(open).toHaveBeenLastCalledWith(
+    expect.objectContaining({ botId: chat.botId, key: chat.key, messageId }),
+  );
+});
+
+it("#8156: repeated Message actions while waiting start just one task on iPhone", async () => {
+  const chat = await onEngine();
+  const open = vi.fn();
+  const pending = deferred<{ key: string }>();
+  const drawn = await drawEngine(chat, {
+    onOpenTask: open,
+    answer: (command) => (command.type === "branchTask" ? pending.promise : null),
+  });
+  await hold(drawn, theirs(drawn));
+  await choose("New task from here");
+  await hold(drawn, theirs(drawn));
+  await choose("New task from here");
+  expect(drawn.commands.filter((c) => c.type === "branchTask")).toHaveLength(1);
+  await act(async () => pending.resolve({ key: "made" }));
+  expect(open).toHaveBeenCalledTimes(1);
 });
