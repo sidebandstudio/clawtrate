@@ -33,6 +33,7 @@ import {
 } from "../wire/frames.ts";
 import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
+import { TASK_ONLY } from "../turns/task-result.ts";
 import { titlePerson } from "../turns/speaker.ts";
 import { HIDDEN_QUESTION, STILL_ASKS } from "../turns/still-asks.ts";
 import { dropHeldIn, GIVEN_UP, ITEMS, toItem, toldOf } from "../turns/state.ts";
@@ -321,27 +322,42 @@ function openRequests(db: DatabaseSync): {
   return { asks, open, hidden, approvals };
 }
 
-/** How the last run of a task with these open requests ended (`ShellTask.lastRun`). */
+/**
+ * Whether a turn only handed its work on to a task it started, as SQL on the handoffs row: the
+ * start that ended it (`delegation`).
+ */
+const HANDED_ON = `handoffs.tool = 'start_task' AND handoffs.reply_back IN (1, ${TASK_ONLY})
+  AND handoffs.turn_id IS NOT NULL`;
+
+/**
+ * How the last run of a task with these open requests ended (`ShellTask.lastRun`). One the time limit
+ * stopped is `failed` there, as nobody asked for that; one a person stopped leaves none.
+ */
 function lastRunOf(
   db: DatabaseSync,
   taskId: string,
   open: readonly ShellOpenRequest[],
-): Pick<ShellTask, "lastRun" | "cutOff"> | undefined {
+): Pick<ShellTask, "lastRun" | "cutOff" | "endedAs"> | undefined {
   if (open.length === 0) return undefined;
   const last = stmt(
     db,
-    `SELECT turns.id, turns.status, turns.failure_kind FROM turns
+    `SELECT turns.id, turns.status, turns.stop_reason, turns.failure_kind,
+       EXISTS (SELECT 1 FROM handoffs
+         WHERE handoffs.source_turn_id = turns.id AND ${HANDED_ON}) AS handed_on FROM turns
        JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
      WHERE turns.task_id = ? AND turns.status IN ('finished', 'failed', 'stopped')
      ORDER BY turns.rowid DESC LIMIT 1`,
   ).get(taskId);
-  if (last === undefined || last.status === "stopped") return undefined;
+  const limited = last?.status === "stopped" && last.stop_reason === "limit";
+  if (last === undefined || (last.status === "stopped" && !limited)) return undefined;
   const turnId = String(last.id);
-  const status = last.status === "failed" ? "failed" : "finished";
+  const status = last.status === "failed" || limited ? "failed" : "finished";
   const asks = open.some((each) => each.turnId === turnId);
   return {
     lastRun: { turnId, status, ...(asks && { asks }) },
     ...(last.failure_kind === "machine-away" && { cutOff: true }),
+    ...(limited && { endedAs: "time-limit" }),
+    ...(status === "finished" && last.handed_on === 1 && { endedAs: "handed-on" }),
   };
 }
 
@@ -493,7 +509,8 @@ function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
            AND (turns.message_id = ran.message_id OR (asked.role = 'person'
              AND asked.check_in_id IS NULL AND asked.from_bot IS NULL))
          ORDER BY turns.rowid DESC LIMIT 1)
-     WHERE ended.message_id = ran.message_id AND ended.status IN ('finished', 'failed')
+     WHERE ended.message_id = ran.message_id
+       AND (ended.status IN ('finished', 'failed') OR ended.stop_reason = 'limit')
        AND ended.failure_kind IS NOT 'machine-away'
      ORDER BY ended.ended_at`,
   ).all();
@@ -503,7 +520,7 @@ function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
       {
         id: String(row.check_in_id),
         endedAt: Number(row.ended_at),
-        ...(row.status === "failed" && { failed: true as const }),
+        ...(row.status !== "finished" && { failed: true as const }),
         ...(row.purpose === "brief" && { brief: true as const }),
       },
     ]),
@@ -530,6 +547,15 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
              JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
            WHERE turns.task_id = tasks.id AND turns.status IN ('finished', 'failed', 'stopped')
            ORDER BY turns.rowid DESC LIMIT 1) END AS last_failure,
+         CASE tasks.status
+           WHEN 'stopped' THEN (SELECT IIF(turns.stop_reason = 'limit', 'time-limit', NULL)
+             FROM turns WHERE turns.task_id = tasks.id AND turns.status = 'stopped'
+             ORDER BY turns.rowid DESC LIMIT 1)
+           WHEN 'done' THEN (SELECT 'handed-on' FROM handoffs WHERE ${HANDED_ON}
+             AND handoffs.source_turn_id = (SELECT turns.id FROM turns
+               WHERE turns.task_id = tasks.id AND turns.status = 'finished'
+               ORDER BY turns.rowid DESC LIMIT 1) LIMIT 1)
+         END AS ended_as,
          (tasks.status = 'failed' AND EXISTS (SELECT 1 FROM retries
            WHERE retries.task_id = tasks.id AND retries.state = 'scheduled'
              AND retries.turn_id = (SELECT turns.id FROM turns WHERE turns.task_id = tasks.id
@@ -577,6 +603,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(hidden.has(String(row.id)) && { liveHiddenQuestion: true as const }),
       ...(approvals.has(String(row.id)) && { liveApproval: true as const }),
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
+      ...(row.ended_as != null && { endedAs: row.ended_as as NonNullable<ShellTask["endedAs"]> }),
       ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
       ...(row.not_tried_json != null && { notTriedAgain: notTriedOf(row.not_tried_json) }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),

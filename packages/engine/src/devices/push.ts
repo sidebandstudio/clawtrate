@@ -117,7 +117,8 @@ export function pushBody(
 
 /**
  * The kind of notification `event` is the moment of, or none: an open request is a question or an
- * approval card, and a turn's end is `finished` or `failed`. A stopped turn sends nothing. A
+ * approval card, and a turn's end is `finished` or `failed`. A stopped turn sends nothing, but for
+ * one the engine stopped at the turn limit, which nobody asked for: it is `failed`. A
  * routine's own run that finished is `routine` when it left a reply, and nothing when it did not,
  * nor for a brief routine whose delivery leaves out the phone, nor for a brief's run whose routine
  * is no longer a brief. Nor does one that ended with a question of its own unanswered, which was
@@ -136,6 +137,7 @@ export function pushKindOf(event: StoredEvent, state: StateView): PushKind | und
     if (payload.late === true) return undefined;
     return payload.failureKind === "machine-away" ? "disconnected" : "failed";
   }
+  if (payload.status === "stopped" && payload.stopReason === "limit") return "failed";
   if (payload.status !== "finished") return undefined;
   // The handoff itself only started the work. Its task will notify when the work is done.
   if (typeof payload.delegatedTaskId === "string") return undefined;
