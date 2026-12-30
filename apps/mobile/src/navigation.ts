@@ -14,6 +14,7 @@ import {
 import type { Attachment } from "./task-files.ts";
 import type { Tap } from "./host/push.ts";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
+import { teamSource } from "./presentation/bot-teams.ts";
 import { screenFor } from "../../../packages/ui/src/screen.ts";
 
 export type ProfileRoute = GatewayStamp & {
@@ -137,10 +138,9 @@ export function tappedRoute(
     return { ...mainRoute(state, bot.id), ...(tap.write && { write: true }) };
   }
   // By the task alone: a newer engine names the bot by a code or the task's id (#6376).
-  const bot = Object.entries(state.tasksByBot).find(([, tasks]) =>
-    tasks.some((task) => task.key === tap.taskId),
-  );
-  return bot ? conversationRoute(state, { botId: bot[0], key: tap.taskId }) : HOME;
+  const tasks = Object.values(state.tasksByBot).flat();
+  const task = tasks.find((task) => task.key === tap.taskId);
+  return task ? conversationRoute(state, teamSource(tasks, task) ?? task) : HOME;
 }
 
 /** A main conversation can be opened before the gateway lists its session. */

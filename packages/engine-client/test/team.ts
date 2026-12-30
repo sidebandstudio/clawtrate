@@ -76,3 +76,9 @@ export const row = (state: ClawtrateState, key: string) =>
   Object.values(state.tasksByBot)
     .flat()
     .find((task) => task.key === key);
+
+/** The engine is paused after the first request, so the newer ones can stay queued. */
+export async function fillTeamHistory(client: Peer["client"], taskId: string, botId: string) {
+  for (let i = 0; i < 101; i++)
+    await client.command("task.handTo", { taskId, botId, text: "Next " + i });
+}

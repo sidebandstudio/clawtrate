@@ -156,6 +156,17 @@ async function start(first = "e1", answer: () => Promise<unknown> = async () => 
   return {
     sent,
     openApps,
+    async search() {
+      await press((props) => props["aria-label"] === "Search");
+      return find(
+        (props) => props.role === "combobox" && props["aria-label"] === "Search",
+        "input",
+      )!;
+    },
+    async findAppResult() {
+      const result = find((props) => props["data-kind"] === "app", "div")!;
+      await act(async () => (result.props.onClick as () => void)());
+    },
     settings: (open: boolean) =>
       act(async () => tree.update(draw(open ? createElement("section") : null))),
     needsYou: () =>
@@ -379,6 +390,22 @@ const sample = (id: string): AppSummary => ({
   proposed: null,
   changed: 0,
   updatedAt: 1,
+});
+
+it("#8130: Search keeps the words that found an app only on its own computer", async () => {
+  const window = await start("studio");
+  await window.switchHome("studio", [sample("garden")]);
+  const field = await window.search();
+  await act(async () =>
+    (field.props.onChange as (event: object) => void)({ target: { value: "garden" } }),
+  );
+  await window.findAppResult();
+  await window.connection("reconnecting");
+  await window.connection("connected");
+  expect((await window.search()).props.value).toBe("garden");
+  await window.findAppResult();
+  await window.switchHome("desk", []);
+  expect((await window.search()).props.value).toBe("");
 });
 
 it.each(["removed", "ended", "replaced"] as const)(

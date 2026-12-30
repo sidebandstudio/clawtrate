@@ -79,7 +79,8 @@ async function sheet(
     cant = {},
     old = false,
     refuse = false,
-  }: { cant?: Record<string, object>; old?: boolean; refuse?: boolean } = {},
+    tells = false,
+  }: { cant?: Record<string, object>; old?: boolean; refuse?: boolean; tells?: boolean } = {},
 ) {
   const starts: Extract<BridgeCommand, { type: "importStart" }>[] = [];
   const state = {
@@ -106,9 +107,11 @@ async function sheet(
         starts.push(command);
         return { importId: String(starts.length) };
       }
-      // The second bot is refused or the run stops before it.
+      // The second bot is refused or the run stops before it, which an older engine leaves out:
+      // only one that `tells` of it is offered Finish.
       const { bots: sources } = starts.at(-1)!;
-      const ended = sources.map((source, at) => ({
+      const reached = refuse || tells ? sources : sources.slice(0, 1);
+      const ended = reached.map((source, at) => ({
         ...{ source, botId: at === 0 ? source : null, came: {}, left: {} },
         ...(at > 0 &&
           (refuse ? { refused: "Choose again.", left: { botsRefused: 1 } } : { unfinished: true })),
@@ -412,6 +415,15 @@ it.each(["Try again", "Check again"])(
     expect(at.sent()).toEqual(["ask"]);
   },
 );
+
+it("#6444: Finish brings the bot that didn't come as the run had it, asking first", async () => {
+  const fern = bot("Fern", { limits: ["folderOnly"] });
+  const at = await sheet([fern, bot("Scout")], [CLAUDE], { tells: true });
+  await at.click(/^Bring 2/);
+  await at.click(/^Finish$/);
+  expect(at.starts).toHaveLength(2);
+  expect(at.sent()).toEqual(["ask"]);
+});
 
 it("#7882: the page distinguishes possible limits from known ones and describes a sandbox for some chats", async () => {
   const at = await sheet([bot("Fern", { limits: ["included"] })]);

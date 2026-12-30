@@ -6,6 +6,7 @@
 import { useContext, useState } from "react";
 import { flushSync } from "react-dom";
 import type { AddDraft } from "./Composer.tsx";
+import { answerPress } from "./draft-answers.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { discardStale, retireStale, staleDrafts, type StaleDraft } from "./legacy-drafts.ts";
 import { ThreadChipFace, ThreadLinksContext, useThreadChip } from "./ThreadLink.tsx";
@@ -74,7 +75,7 @@ export function OldDrafts({
                     data-size="sm"
                     onClick={() => {
                       const add = addDraft.current;
-                      if (!add) return;
+                      if (!add || answerPress(`${scope}|${taskKey}`)) return;
                       // The composer keeps its linked tasks as it renders: the copy goes only once
                       // its draft is kept whole.
                       flushSync(() => add(copy.words, copy.linked));

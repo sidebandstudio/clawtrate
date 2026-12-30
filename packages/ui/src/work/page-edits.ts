@@ -242,7 +242,7 @@ const subscribe = (listener: () => void) => {
  * the earliest version this window has met. An earlier one no longer loaded still counts, so its
  * notes are still found, and so does one never loaded here that the engine names.
  */
-function pageOf(version: string): string {
+export function pageOf(version: string): string {
   let at = version;
   const seen = new Set<string>();
   for (;;) {

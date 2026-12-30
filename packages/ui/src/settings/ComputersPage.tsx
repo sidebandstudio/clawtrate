@@ -18,6 +18,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { homeInside } from "../computer-title.ts";
 import { ChevronIcon, PhoneIcon, PlusIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { restarts } from "../engine-update.ts";
 import { loadingWord, machineView, OTHER_WORDS, useWait } from "../OtherComputer.tsx";
 import { Code } from "../setup/FirstRun.tsx";
 import { MACHINES_WORDS as W } from "../setup/machine-words.ts";
@@ -358,6 +359,7 @@ export function ComputersList({
                         {machine.state === "offline" &&
                           homeId &&
                           !machine.connecting &&
+                          !restarts(machine) &&
                           !machine.keyFound && (
                             <button
                               type="button"

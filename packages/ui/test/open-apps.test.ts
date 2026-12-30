@@ -76,7 +76,7 @@ const bridge = {
       return { outcome: "unknown" };
     }
     sent.push(command);
-    if (command.type === "writeApp") onWrite?.();
+    if (command.type === "writeApp" || command.type === "setAppValues") onWrite?.();
     switch (command.type) {
       case "readAppSource":
         return { n: command.n!, source: `v${command.n}`, collections: [] } satisfies AppSource;
@@ -933,6 +933,94 @@ describe("the entries an earlier start left waiting", () => {
       expect(restarted.session.state.pending).toBe(0);
       expect(kept.size).toBe(0);
       restarted.stop();
+    },
+  );
+
+  it.each(["full", "read-only"])(
+    "#8163: Discard only lets go of a retry when %s storage keeps its receipt",
+    async (storage) => {
+      go(false);
+      values = [["note", "a".repeat(1000)]];
+      const key = `clawtrate.app-writes.eng.${id}:one`;
+      const change = { before: [], values: [["note", "mine"]] };
+      const entry = { id: "one", attempt: "retry", order: 1, change, refused: null, pairing };
+      const raw = JSON.stringify(entry);
+      kept.set(key, raw);
+      const app = await open();
+      const limited = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+        if (storage === "read-only" || value.length > raw.length) throw new Error("Full");
+        kept.set(key, value);
+      });
+      app.session.discard();
+      limited.mockRestore();
+      if (storage === "read-only") {
+        expect(kept.get(key)).toBe(raw);
+        expect(app.session.values()).toEqual(change.values);
+        expect(app.session.state).toMatchObject({ pending: 1, unsaved: 1 });
+        expect(app.session.state.why).toContain("discard");
+        app.session.discard();
+      }
+      expect(JSON.parse(kept.get(key)!)).toEqual({ ...entry, change: { discarded: true } });
+      expect(app.session.state).toMatchObject({ pending: 0, unsaved: 0, why: null });
+      expect(app.session.values()).toEqual(values);
+      app.stop();
+    },
+  );
+
+  it.each(["restart", "other window", "already saved", "already refused", "lost reply"])(
+    "#8163: Discard offline restores the saved page while the retry settles (%s)",
+    async (when) => {
+      const apple: [string, string][] = [["fruit", "Apple"]];
+      const plum: [string, string][] = [["fruit", "Plum"]];
+      values = apple;
+      go(false);
+      const key = `clawtrate.app-writes.eng.${id}:one`;
+      const change = { before: apple, values: plum };
+      kept.set(
+        key,
+        JSON.stringify({ id: "one", attempt: "retry", pairing, change, refused: null }),
+      );
+      const other = when === "other window" ? await open() : null;
+      vi.resetModules();
+      const tab = await import("../src/apps/open-apps.ts");
+      const app = await tab.openApp(bridge, engine, id, 1, false);
+      const refresh = vi.fn();
+      app.session.open(() => {}, refresh);
+      expect(app.session.values()).toEqual(plum);
+      app.session.discard();
+      expect(app.session.values()).toEqual(apple);
+      expect(refresh).toHaveBeenCalledWith(null);
+      expect(app.session.state).toMatchObject({ pending: 0, unsaved: 0 });
+      expect(app.session.state.review).toBeUndefined();
+      app.stop();
+      expect(tab.pendingAppWrites(engine, id)).toBe(0);
+      const back = other ?? (await open());
+      if (!other) {
+        expect(back.session.values()).toEqual(apple);
+        expect(back.session.state).toMatchObject({ pending: 0, unsaved: 0 });
+      }
+      refuse = when === "already refused";
+      if (when === "already saved") onWrite = () => void (values = plum);
+      if (when === "lost reply")
+        onWrite = () => {
+          throw new Error("No reply");
+        };
+      go(true);
+      await settled();
+      if (when === "lost reply") {
+        expect(back.session.state).toMatchObject({ status: "failed", pending: 0, unsaved: 0 });
+        onWrite = undefined;
+        back.session.retry();
+        await settled();
+      }
+      const writes = sent.filter(({ type }) => type === "setAppValues");
+      expect(writes).toHaveLength(when === "lost reply" ? 3 : 1);
+      for (const write of writes)
+        expect(write).toMatchObject({ writeId: "retry", was: [], set: [] });
+      expect(back.session.values()).toEqual(when === "already saved" ? plum : apple);
+      expect(back.session.state).toMatchObject({ pending: 0, unsaved: 0 });
+      expect(kept.size).toBe(0);
+      back.stop();
     },
   );
 

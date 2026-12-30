@@ -810,9 +810,13 @@ export function botHome(
   kind: NonNullable<BotHome["kind"]>,
   current: boolean,
   state: ClawtrateState,
+  gaveUp = false,
 ): BotHome {
   const { connection, discovery, engineUpdate, bots, cantMakeBots, tasksByBot, sidebar } = state;
   const connected = connection.status === "connected" && connection.gatewayId !== null;
+  // A restart no try waits for any more isn't said: the computer is offline, with Retry.
+  const unawaited =
+    engineUpdate?.phase === "restarting" && (gaveUp || connection.status === "error");
   const { tasksRead } = discovery;
   const read =
     tasksRead?.gatewayId === connection.gatewayId &&
@@ -826,7 +830,7 @@ export function botHome(
     gatewayId: connection.gatewayId,
     ...(connected && read && { tasksRead: true as const }),
     ...(connected && connection.serverVersion && { engineVersion: connection.serverVersion }),
-    ...(engineUpdate && { engineUpdate }),
+    ...(engineUpdate && !unawaited && { engineUpdate }),
     ...(sidebar && { sidebar }),
     ...(cantMakeBots && { cantMakeBots }),
     bots: connected ? bots : bots.map(savedBot),
@@ -1510,6 +1514,7 @@ export async function withOtherComputer(
           "code",
           remote === focused,
           own,
+          remote.wait?.gaveUp !== undefined,
         ),
         ownName: ownName(remote.kept),
         ...(own.connection.gatewayId === null && engineId !== undefined && { engineId }),
@@ -2222,8 +2227,7 @@ export async function withOtherComputer(
         apply(command) {
           if (command.type === "openSession") {
             if (command.preview !== true) held.reading = command.key;
-            // Left, and kept only for the way back.
-            else if (command.spare && held.reading === command.key) held.reading = null;
+            else if (held.reading === command.key) held.reading = null;
           } else if (command.type === "closeSession" && held.reading === command.key)
             held.reading = null;
           return held.inner.apply(command);

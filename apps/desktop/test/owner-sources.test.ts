@@ -64,7 +64,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/waiting-files.ts:store>full":
     "local to one call: those of its ids, at most MAX_PENDING_ATTACHMENTS, that found the disk full",
   "apps/desktop/src/main/unsent-words.ts:unsentWords>drafts":
-    "one entry per part of an unsent message in the page's storage, one storage's worth at most",
+    "one entry per part of an unsent message or a theme in the page's storage, one storage's worth at most",
   "apps/desktop/src/main/unsent-words.ts:unsentWords>only":
     "one receipt per app entry kept only on disk, removed with the entry or when browser storage takes it",
   // Static: built once from constants, never grown.
@@ -226,6 +226,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/pictures.ts:SIGNATURES.image/gif": "static, two byte signatures",
   "packages/core/src/pictures.ts:SIGNATURES.image/webp": "static, one byte signature",
   "packages/core/src/files.ts:PICTURE_EXTENSIONS": "static, nine extensions",
+  "packages/core/src/draft-copy.ts:THEMES": "static, the eight entries a choice of theme writes",
   "packages/core/src/files.ts:AUDIO_EXTENSIONS": "static, nine extensions",
   "packages/core/src/files.ts:VIDEO_EXTENSIONS": "static, six extensions",
   "packages/core/src/files.ts:SCRIPT_EXTENSIONS": "static, four extensions",
@@ -378,8 +379,8 @@ const ALLOWED: Record<string, string> = {
     "renderer; commands awaiting an answer, each answered by the host or rejected when the socket closes",
   "packages/core/src/remote-bridge.ts:createRemoteBridge>wanted":
     "renderer; the tasks the host accepted as open, at most `MAX_VIEWER_OPEN_TASKS`, plus opens in flight",
-  "packages/core/src/remote-bridge.ts:createRemoteBridge>reopenRefusals":
-    "renderer; one per listener for refused reopens, removed by its unsubscribe",
+  "packages/core/src/remote-bridge.ts:createRemoteBridge>reopens":
+    "renderer; one per listener for reopen results, removed by its unsubscribe",
   // Hosts.
   "apps/desktop/src/main/index.ts:<anonymous>>agreed":
     "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",

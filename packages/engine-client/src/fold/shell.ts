@@ -369,6 +369,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
     ...(task.activityAt !== undefined &&
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
+    ...(task.teamPreviewBy && { teamPreviewBy: task.teamPreviewBy }),
+    ...(task.askedFromChat && { askedFromChat: task.askedFromChat }),
     ...(task.teamChat && { teamChat: teamChatOf(task.teamChat) }),
     ...routineOf(task),
     ...routineRunOf(task),
@@ -480,6 +482,7 @@ const machineOf = (
   }),
   ...(machine.bringing === true && { bringing: true }),
   ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),
+  ...(machine.canDuplicate === true && { canDuplicate: true }),
   ...(machine.twoConnected === true && { twoConnected: true }),
   ...(models && { models }),
 });
@@ -635,6 +638,7 @@ export function foldShell(
   const ownersDevice = shell.ownersDevice === true;
   const savedAnswers = typeof shell.savedAnswers === "number" ? shell.savedAnswers : undefined;
   const makesNone = shell.cantMakeBots === true;
+  const runsHeld = shell.runsHeld === true;
   const reviews = shell.reviewsStarts === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
@@ -683,6 +687,7 @@ export function foldShell(
     sameMachines &&
     elsewhere === (state.botsElsewhere === true) &&
     makesNone === (state.cantMakeBots === true) &&
+    runsHeld === (state.runsHeld === true) &&
     reviews === (state.reviewsStarts === true) &&
     sameWork &&
     sameJoining
@@ -696,6 +701,7 @@ export function foldShell(
     botsElsewhere: _elsewhere,
     cantMakeBots: _none,
     reviewsStarts: _reviews,
+    runsHeld: _held,
     ...known
   } = others;
   const {
@@ -726,6 +732,7 @@ export function foldShell(
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     ...(elsewhere && { botsElsewhere: true as const }),
     ...(makesNone && { cantMakeBots: true as const }),
+    ...(runsHeld && { runsHeld: true as const }),
     ...(reviews && { reviewsStarts: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,

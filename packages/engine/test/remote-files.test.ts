@@ -68,6 +68,7 @@ import {
   startWork,
   type WorkClock,
 } from "../src/work.ts";
+import { addPerson } from "./helpers.ts";
 import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 /** The room a full disk says it has, while one is. */
@@ -1245,6 +1246,33 @@ describe("a file a bot moved to another computer sends", { timeout: 60_000 }, ()
     if (changes) return refusedAs(at, CHANGED);
     await at.ends({ status: "finished" });
     expect(await at.sent()).toMatchObject([{ name: "report.pdf" }]);
+  });
+
+  it("#5965: a key on another computer waits for the owner's yes before a team gets it", async () => {
+    const path = "out/harbour.key";
+    const at = await sender(undefined, [sendFile(path)], [sendFile(path)]);
+    writeFileSync(join(at.folder, path), "inert sample");
+    await at.restartHome((home) => {
+      const db = new DatabaseSync(join(home, RECORD));
+      addPerson(db);
+      db.close();
+    });
+    await at.connected();
+    for (const optionId of ["decline", "allow_once"]) {
+      await at.send("Send it.");
+      const card = await settle(async () => {
+        const { requests } = (await at.task()) as unknown as { requests: Frame[] };
+        const open = requests.find(({ status }) => status === "open");
+        expect(open).toMatchObject({ ownerOnly: true });
+        expect(open!.prompt).toContain('"harbour.key" (1 KB)');
+        return open!;
+      });
+      await nothingCame(at);
+      const { turnId, id: requestId } = card;
+      await done(at.me, "command", "request.answer", { turnId, requestId, answer: { optionId } });
+      await settle(async () => expect((await at.task()).turns.at(-1)!.status).toBe("finished"));
+    }
+    expect(await at.sent()).toMatchObject([{ name: "harbour.key" }]);
   });
 
   it("#2531: a bot whose rules leave it out sends nothing, and nothing is asked for; a rule made half way holds too", async () => {
