@@ -2110,6 +2110,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     );
     const seen = (turns: Turn[], requests: AgentRequest[]) =>
       heldFor({ turns, messages: [], requests }, connection);
+    const viewer = viewerOf(connection);
+    const canAnswer = (turnId: string) =>
+      record.view(
+        (state) =>
+          !state.team() ||
+          state
+            .requestsOf(turnId)
+            .some(
+              (request) =>
+                request.status === "open" &&
+                request.kind === "question" &&
+                !request.secret &&
+                takenFrom(state, request, viewer).answer,
+            ),
+      );
     return {
       ...value,
       ...(entries && {
@@ -2122,6 +2137,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(asked && {
         asked: asked.map((each) => ({
           ...each,
+          ...(each.openQuestion && each.run && { openQuestion: canAnswer(each.run.id) }),
           ...(each.state === "waiting" &&
             !theirs.has(each.run?.id) && { state: "working" as const }),
           run: each.run && seen([each.run], []).turns[0]!,

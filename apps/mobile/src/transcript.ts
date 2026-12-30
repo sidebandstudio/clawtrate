@@ -27,8 +27,6 @@ import { shownLineOf } from "./presentation/memory.ts";
 import {
   activeRun,
   type OpenChat,
-  takesAnswer,
-  teamAsks,
   type TeamItem,
   type TeamPart,
   callFromBlock,
@@ -742,7 +740,7 @@ const itemRows = createKept<TranscriptItem, ChatRow[]>();
  * gateway the chat was opened on), and the bots, to name the other bots' runs a stop stopped.
  */
 export type Ends = {
-  team?: { chat: OpenChat; read: Parameters<typeof teamAsks>[1] } | undefined;
+  team?: OpenChat | undefined;
   showThinking?: boolean;
   writes?: boolean;
   bots?: readonly Pick<Bot, "id" | "name">[];
@@ -777,7 +775,7 @@ export function chatRows(
   ends: Ends = {},
 ): ChatRow[] {
   const rows: ChatRow[] = [];
-  const chat = ends.team?.chat;
+  const chat = ends.team;
   const nameOf = (id: string) => ends.bots?.find((bot) => bot.id === id)?.name ?? "A removed bot";
   const changes = [...(ends.modelChanges ?? [])];
   const changesBefore = (at: number) => {
@@ -1003,27 +1001,6 @@ export function chatRows(
     // The reply's message the live row draws: a steer that joined after its first words stays
     // after it.
     if (item.id === reply?.itemId && liveAt === null) liveAt = rows.length;
-  }
-  // Stop ends the run. An ordinary question it left open can still take an answer.
-  if (ends.team) {
-    const waiting = new Set(
-      ends.team.read.entries.flatMap((entry) =>
-        entry.kind === "question" &&
-        entry.card.status === "pending" &&
-        takesAnswer(entry.card) &&
-        !entry.card.questions.some((q) => q.secret)
-          ? [entry.taskKey]
-          : [],
-      ),
-    );
-    if (waiting.size)
-      for (const ask of teamAsks(transcript, ends.team.read).values())
-        if (waiting.has(ask.taskKey) && ask.stand?.state === "stopped")
-          rows.push({
-            kind: "team-request",
-            id: "team-needs:" + ask.taskKey,
-            part: { kind: "needs", ask },
-          });
   }
   rows.push(...ended(places.before.get(null)));
   // What a run has written, before it lands in history: the run going on, and each run that

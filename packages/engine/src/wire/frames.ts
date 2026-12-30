@@ -1034,6 +1034,8 @@ export interface BotTeamAsked {
   taskId: string;
   botId: string;
   asked: BotTeamAskedBy;
+  /** A question this person can still answer after the run ended. Absent on older engines. */
+  openQuestion?: boolean;
   state: BotTeamAskedState;
   /** How many things its run did so far, its thinking left out. */
   actions: number;

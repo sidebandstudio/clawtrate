@@ -15,6 +15,7 @@ import { LAST_SAID } from "../tasks/shown.ts";
 import { cancelled } from "../turns/retry.ts";
 import { allowedNow, speakerFrom, stoppedBy, type Speaker } from "../turns/speaker.ts";
 import { isChatNote, latestAttempt, toTurn, TURNS } from "../turns/state.ts";
+import { STILL_ASKS } from "../turns/still-asks.ts";
 import { REPLY_GIVEN, unknownSince } from "../turns/task-result.ts";
 import type {
   ChatNote,
@@ -167,10 +168,18 @@ export const ASKED_AT = `coalesce((SELECT created_at FROM messages WHERE id = h.
         WHERE turn_id = h.source_turn_id AND started_task_id = h.task_id), 0)`;
 
 /** ?1 the chat, ?2 how many. A question left open by a run that ended is no run's wait. */
-export const ASKED_IN_CHAT = `SELECT h.task_id, h.bot_id, h.source_turn_id, h.source_message_id, h.stop,
+export const ASKED_IN_CHAT = `WITH pending AS (
+    SELECT old.rowid AS n FROM handoffs old
+      CROSS JOIN requests ON requests.task_id = old.task_id AND requests.status = 'open'
+      JOIN turns active ON active.id = requests.turn_id
+    WHERE old.source_task_id = ?1 AND old.tool IN ('message_bot', 'person')
+      AND requests.turn_id = ${latestAttempt("old")}
+      AND (active.status = 'running' OR (requests.kind = 'question' AND ${STILL_ASKS}))
+  )
+  SELECT h.task_id, h.bot_id, h.source_turn_id, h.source_message_id, h.stop,
     t.id IS NULL AS gone, run.id AS turn_id,
     ${ASKED_AT} AS asked_at,
-    EXISTS (SELECT 1 FROM requests r WHERE r.turn_id = run.id AND r.status = 'open') AS waits,
+    h.rowid IN pending AS waits,
     EXISTS (SELECT 1 FROM messages m WHERE m.task_id = h.task_id AND m.turn_id = run.id AND m.role = 'bot'
       AND (trim(m.text) <> '' OR m.file_json IS NOT NULL)) AS spoke,
     (SELECT count(*) FROM items i WHERE i.turn_id = run.id AND i.kind <> 'thinking') AS actions
@@ -180,13 +189,7 @@ export const ASKED_IN_CHAT = `SELECT h.task_id, h.bot_id, h.source_turn_id, h.so
     SELECT n FROM (SELECT rowid AS n FROM handoffs WHERE source_task_id = ?1
       AND tool IN ('message_bot', 'person') ORDER BY rowid DESC LIMIT ?2)
     UNION
-    SELECT old.rowid FROM turns live INDEXED BY turns_under_way
-      CROSS JOIN handoffs old ON old.task_id = live.task_id
-      WHERE live.ended_at IS NULL AND live.status = 'running'
-        AND old.source_task_id = ?1 AND old.tool IN ('message_bot', 'person')
-        AND live.id = ${latestAttempt("old")}
-        AND EXISTS (SELECT 1 FROM requests r WHERE r.task_id = live.task_id
-          AND r.turn_id = live.id AND r.status = 'open')
+    SELECT n FROM pending
   ) ORDER BY h.rowid DESC`;
 
 const stateOf = (row: Record<string, unknown>, run: Turn | undefined): BotTeamAskedState => {
@@ -226,6 +229,7 @@ function askedIn(db: DatabaseSync, chatId: string, limit: number): BotTeamAsked[
         botId: String(row.bot_id),
         asked: askedBy(row),
         state: stateOf(row, turn),
+        openQuestion: row.waits === 1 && turn?.status !== "running",
         actions: Number(row.actions),
         run: turn ?? null,
       };

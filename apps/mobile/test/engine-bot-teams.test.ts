@@ -115,13 +115,13 @@ async function paired(
       attachmentIds: [],
       ...(direct && { handTo: helper }),
     });
-  const rows = async () => {
+  const rows = async (withoutEntries = false) => {
     const at = { key, stamp: stamp(client) };
     const page = await session.apply({ type: "readTeamEntries", ...at });
     const list = await session.apply({ type: "readTeamAsked", ...at });
     if (page.status !== "page" || list.status !== "read") throw new Error("Expected team history");
     const { bots, transcripts } = client.state;
-    const read = { entries: page.entries, asked: list.asked };
+    const read = { entries: withoutEntries ? [] : page.entries, asked: list.asked };
     return chatRows(
       task(),
       transcripts[key]!,
@@ -129,7 +129,7 @@ async function paired(
       0,
       { connected: true, closed: false, engine: true },
       undefined,
-      { bots, team: { chat: openChat(transcripts[key]!, lead, read), read } },
+      { bots, team: openChat(transcripts[key]!, lead, read) },
     );
   };
   return { client, session, key, helper, lead, task, rows, send, pauseRuns };
@@ -340,6 +340,38 @@ it("#8155: the phone keeps a waiting question in the team beyond the newest hund
   expect((await rows()).find((row) => row.kind === "team-request")).toMatchObject({
     part: { kind: "needs", ask: { botId: helper } },
   });
+});
+
+it("#8155: a stopped helper's open question survives both team history limits", async () => {
+  const { pauseRuns, client, session, key, helper, rows, send } = await paired();
+  await send(true);
+  const child = await until(client, (s) =>
+    s.tasksByBot[helper]?.find((t) => t.waitingFor === "question"),
+  );
+  await session.apply({ type: "openSession", key: child.key });
+  const card = await until(client, (s) => s.transcripts[child.key]?.questions[0]);
+  pauseRuns!(true, true);
+  await fillTeamHistory(client, key, helper);
+  await session.apply({ type: "stopRun", key: child.key, runId: card.runId! });
+  await until(client, (s) =>
+    s.tasksByBot[helper]?.find((t) => t.key === child.key && t.asking && !t.asking.live),
+  );
+  for (const withoutEntries of [false, true]) {
+    const needs = (await rows(withoutEntries)).filter((row) => row.kind === "team-request");
+    expect
+      .soft(needs)
+      .toMatchObject([
+        { part: { kind: "needs", ask: { taskKey: child.key, stand: { state: "stopped" } } } },
+      ]);
+  }
+  await session.apply({
+    type: "answerQuestion",
+    key: child.key,
+    stamp: stamp(client),
+    questionId: card.id,
+    answers: { [card.questions[0]!.id]: ["Blue"] },
+  });
+  expect((await rows(true)).some((row) => row.kind === "team-request")).toBe(false);
 });
 
 it("#8155: Search opens the team for a helper answer even after a separate conversation starts", async () => {

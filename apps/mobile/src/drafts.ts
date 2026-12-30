@@ -167,16 +167,76 @@ export type KeptEdit = {
  * before, an ordinary draft that comes back once the answer is done with (#5923). Emptied, an
  * answer keeps only what it set aside.
  */
-type Answering = { answer: string; secret?: true; aside?: string; chooseBot?: true };
-/** A secret stays in memory. A draft behind it still needs its recipient on return. */
-const parked = ({ answer, aside, chooseBot }: Answering) =>
-  aside ? { answer, aside, ...(chooseBot && { chooseBot }) } : null;
+type Answering = {
+  answer: string;
+  secret?: true;
+  aside?: string;
+  chooseBot?: true;
+  /** Saved answers to other questions, behind one typed while storage was opening. */
+  earlier?: { answer: string; text: string }[];
+};
+/** A secret never goes to storage. Keep the same draft as after clearing its answer. */
+function withoutAnswer({
+  answer,
+  aside,
+  chooseBot,
+  earlier = [],
+}: Answering): [string, DraftQuestion] {
+  const previous = earlier.at(-1);
+  const message = aside ? { aside, ...(chooseBot && { chooseBot }) } : null;
+  if (!previous) return ["", message && { answer, ...message }];
+  return [previous.text, { answer: previous.answer, ...message, earlier: earlier.slice(0, -1) }];
+}
 // Closing the preview is a choice about one question, even before the first word.
 type DraftQuestion = string | Answering | { separateFor: string } | null;
 const answerOf = (saved: DraftQuestion | undefined): Answering | null =>
   typeof saved === "string" ? { answer: saved } : saved && "answer" in saved ? saved : null;
 /** Words set aside together, each on lines of its own. */
 const lines = (...parts: (string | undefined)[]) => parts.filter((part) => part?.trim()).join("\n");
+
+type Draft = { text: string; chip: MenuRow | null; question: DraftQuestion; app: string | null };
+
+/** Merge by destination before combining any words. Only answers to the same question go together. */
+function combine(parts: readonly Draft[], field = parts.at(-1)!): Draft {
+  const answering =
+    answerOf(field.question) ??
+    answerOf(parts.findLast((part) => part.text && answerOf(part.question))?.question);
+  if (answering) {
+    const earlier: NonNullable<Answering["earlier"]> = [];
+    const replies: string[] = [];
+    const aside: string[] = [];
+    let chooseBot = false;
+    for (const part of parts) {
+      const to = answerOf(part.question);
+      if (!to) {
+        aside.push(bodyOf(part.chip, part.text));
+        if (part.chip?.kind === "bot") chooseBot = true;
+        continue;
+      }
+      if (to.aside) aside.push(to.aside);
+      if (to.chooseBot) chooseBot = true;
+      if (to.earlier) earlier.push(...to.earlier);
+      if (to.answer === answering.answer) replies.push(part.text);
+      else if (part.text && !to.secret) earlier.push({ answer: to.answer, text: part.text });
+    }
+    const question: Answering = {
+      answer: answering.answer,
+      ...(answering.secret && { secret: true }),
+      ...(aside.length && { aside: lines(...aside) }),
+      ...(chooseBot && { chooseBot: true }),
+      ...(earlier.length && { earlier }),
+    };
+    return { text: replies.filter(Boolean).join("\n"), chip: null, question, app: null };
+  }
+  const back = parts.slice(0, -1).map(({ text, chip, question, app }) => {
+    const to = answerOf(question);
+    return { words: to?.aside ?? text, chip: to?.chooseBot ? CHOOSE_BOT : chip, app };
+  });
+  const message = returnedDraft(parts.at(-1)!, back);
+  const closed = parts.findLast(({ question }) => question && !answerOf(question));
+  return { ...message, question: closed?.question ?? null, app: message.app ?? null };
+}
+
 export type DraftPreview = { text: string; at: number };
 
 export type Drafts = {
@@ -434,6 +494,13 @@ function parse(value: string | null): Kept {
           if (record(question) && words(question.separateFor))
             return [key, text, { separateFor: question.separateFor }];
           if (record(question) && words(question.answer)) {
+            const earlier = Array.isArray(question.earlier)
+              ? question.earlier.flatMap((each) =>
+                  record(each) && words(each.answer) && words(each.text)
+                    ? [{ answer: each.answer, text: each.text }]
+                    : [],
+                )
+              : [];
             const aside = words(question.aside)
               ? {
                   aside: question.aside,
@@ -442,7 +509,11 @@ function parse(value: string | null): Kept {
               : {};
             // Kept by a build that kept words typed for a secret: those go, as at any launch.
             if (question.secret === true) return [key, "", { answer: question.answer, ...aside }];
-            return [key, text, { answer: question.answer, ...aside }];
+            return [
+              key,
+              text,
+              { answer: question.answer, ...aside, ...(earlier.length && { earlier }) },
+            ];
           }
           return [key, text, words(question) ? question : null];
         }),
@@ -552,11 +623,6 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     const saved = answers.get(key);
     return typeof saved === "object" ? saved : null;
   };
-  /** The answer what comes back to a draft is set aside for: a secret's, or one that set words aside. */
-  const asideFor = (key: string) => {
-    const answering = answerOf(answers.get(key));
-    return answering?.secret || answering?.aside ? answering : null;
-  };
   const local = new Map<string, string>();
   const returned = new Set<string>();
   /** Drafts whose files went with a message iOS ended the app on: their files weren't kept. */
@@ -638,7 +704,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       [...order].map((key): [string, [string, DraftQuestion]] => {
         const answering = answerOf(answers.get(key));
         if (!answering?.secret) return [key, [get(key), answers.get(key) ?? null]];
-        return [key, ["", parked(answering)]];
+        return [key, withoutAnswer(answering)];
       }),
     );
     const apps = [...kept].flatMap(([key, [text]]) =>
@@ -759,8 +825,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       return;
     }
     const emptied = text ? null : answerOf(question);
-    const kept = emptied ? parked(emptied) : question;
-    if (kept) answers.set(key, kept);
+    if (emptied) [text, question] = withoutAnswer(emptied);
+    if (question) answers.set(key, question);
     else answers.delete(key);
     drafts.delete(key);
     if (text !== "") drafts.set(key, { text, app });
@@ -823,6 +889,18 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     put(key, text, question, app);
   };
 
+  const draftAt = (key: string): Draft => ({
+    text: get(key),
+    chip: chips.get(key) ?? null,
+    question: answers.get(key) ?? null,
+    app: appOf(key),
+  });
+  const restore = (key: string, sends: readonly Draft[]) => {
+    const draft = combine([...sends, draftAt(key)]);
+    assign(key, draft.text, draft.question, draft.app);
+    assignChip(key, draft.chip);
+  };
+
   let activeField: string | null = null;
   // A switch into a bot with a draft keeps the field separately, including across an
   // interruption. Only leaving New task combines the two, never sending or switching away.
@@ -870,8 +948,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   const load = () =>
     store.get(item).then((value) => {
       const kept = parse(forgotten ? null : value);
-      // A kept draft changed here before this read keeps what was kept, first, with its chip, then
-      // what changed (`returnedDraft`), and both their tasks. Only Delete takes it away.
+      // Someone may have started typing before storage answered. Only Delete drops the older draft.
       const keptChips = new Map(kept.chips);
       const keptTasks = new Map(kept.taskKeys);
       for (const [key, text, question] of kept.drafts) {
@@ -881,40 +958,18 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         const prefill =
           taskOf(key).startsWith("app:") && typed?.text === COMPOSER_WORDS.newAppStart;
         const chip = keptChips.get(key) ?? null;
-        if (text || chip) {
-          const both = returnedDraft(
+        if (text || chip || answerOf(question)?.aside) {
+          const both = combine([
+            { text, chip, question, app: words(app) ? app : null },
             {
               text: prefill ? "" : (typed?.text ?? ""),
               chip: earlyChips.get(key) ?? null,
+              question: typed?.question ?? null,
               app: typed?.app ?? null,
             },
-            [{ words: text, chip, app: words(app) ? app : null }],
-          );
-          early.set(key, {
-            text: both.text,
-            question: typed?.question ?? question,
-            app: both.app ?? null,
-          });
+          ]);
+          early.set(key, both);
           earlyChips.set(key, both.chip);
-        }
-        const now = early.get(key);
-        const { aside, chooseBot } = answerOf(question) ?? {};
-        if (now && aside && now.question !== question) {
-          const answering = answerOf(now.question);
-          if (chooseBot && !answering) earlyChips.set(key, CHOOSE_BOT);
-          early.set(
-            key,
-            answering
-              ? {
-                  ...now,
-                  question: {
-                    ...answering,
-                    aside: lines(aside, answering.aside),
-                    ...(chooseBot && { chooseBot }),
-                  },
-                }
-              : { ...now, text: lines(aside, now.text) },
-          );
         }
         earlyTasks.set(key, [
           ...new Set([...(keptTasks.get(key) ?? []), ...(earlyTasks.get(key) ?? [])]),
@@ -954,41 +1009,19 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       earlyChips.clear();
       earlyTasks.clear();
       dropped.clear();
+      read = true;
       // Sent before iOS ended the app and not known to have gone: back ahead of the draft, in
       // the order they were sent, the first with its chip (`returnedDraft`), and their files
       // said to be gone.
-      const back = new Map<
-        string,
-        Array<{ words: string; chip: MenuRow | null; taskKeys: string[]; app: string | null }>
-      >();
+      const back = new Map<string, Array<Draft & { taskKeys: string[] }>>();
       // Each one, the same words sent twice included: equal words aren't the same send.
       for (const [key, text, files, chip, taskKeys, line, app] of kept.held) {
         if (files > 0 || line) loseFiles(key);
         if (text !== "" || chip || taskKeys.length > 0)
-          back.set(key, [...(back.get(key) ?? []), { words: text, chip, taskKeys, app }]);
+          back.set(key, [...(back.get(key) ?? []), { text, chip, taskKeys, app, question: null }]);
       }
       for (const [key, sends] of back) {
-        const answering = asideFor(key);
-        if (answering) {
-          const aside = lines(
-            ...sends.map((each) => bodyOf(each.chip, each.words)),
-            answering.aside,
-          );
-          const direct = sends.some((each) => each.chip?.kind === "bot");
-          put(
-            key,
-            get(key),
-            { ...answering, aside, ...(direct && { chooseBot: true }) },
-            appOf(key),
-          );
-        } else {
-          const draft = returnedDraft(
-            { text: get(key), chip: chips.get(key) ?? null, app: appOf(key) },
-            sends,
-          );
-          put(key, draft.text, answerOf(answers.get(key)) ? null : separate(key), draft.app);
-          putChip(key, draft.chip);
-        }
+        restore(key, sends);
         putTasks(key, [
           ...new Set([...sends.flatMap((each) => each.taskKeys), ...getTaskKeys(key)]),
         ]);
@@ -997,7 +1030,6 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       // The app may have ended with the bot strip still open.
       for (const key of [...order]) if (mergeNew(key)) again = true;
       early.clear();
-      read = true;
       if (protectAnswers() || again || kept.held.length > 0) void write();
       notify();
     });
@@ -1013,31 +1045,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   };
   const ready = reload().catch(() => {});
 
-  /**
-   * Held words back in the draft `key`, first in the field, with their chip (`returnedDraft`). Over
-   * words typed for a secret, or for an answer that set words aside, they go first in what it set
-   * aside instead (#5923).
-   */
   const bringBack = (
     each: Pick<Holding, "text" | "chip" | "taskKeys" | "drafted"> & { app?: string | null },
     key: string,
   ) => {
-    const answering = asideFor(key);
-    if (answering) {
-      const aside = lines(bodyOf(each.chip, each.text), answering.aside);
-      assign(key, get(key), {
-        ...answering,
-        aside,
-        ...(each.chip?.kind === "bot" && { chooseBot: true }),
-      });
-    } else {
-      const now = { text: get(key), chip: chips.get(key) ?? null, app: appOf(key) };
-      const draft = returnedDraft(now, [
-        { words: each.text, chip: each.chip, app: each.app ?? null },
-      ]);
-      assign(key, draft.text, separate(key), draft.app ?? null);
-      assignChip(key, draft.chip);
-    }
+    restore(key, [{ text: each.text, chip: each.chip, question: null, app: each.app ?? null }]);
     if (each.taskKeys.length === 0) return;
     const rank = (task: string) => {
       const at = each.drafted.indexOf(task);
@@ -1071,10 +1083,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       changed = true;
       if (!key.startsWith(mine)) continue;
       const named = draftKey(connection, taskOf(key));
-      const now = get(named);
-      const answering = asideFor(named);
-      if (answering) assign(named, now, { ...answering, aside: lines(answering.aside, text) });
-      else assign(named, lines(now, text), separate(named));
+      const saved = draftAt(named);
+      const draft = combine([saved, { text, chip: null, question: null, app: saved.app }], saved);
+      assign(named, draft.text, draft.question, draft.app);
+      assignChip(named, draft.chip);
     }
     for (const each of held) {
       if (!each.key.startsWith(mine) || connection.gatewayId === null) continue;
@@ -1198,7 +1210,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     secret: (key) => answerOf(answers.get(key))?.secret === true,
     aside: (key) => answerOf(answers.get(key))?.aside ?? "",
     setAside: (key) =>
-      asideFor(key) !== null && (get(key) !== "" || !(tasks.has(key) || files.has(key))),
+      answerOf(answers.get(key)) !== null &&
+      (get(key) !== "" || !(tasks.has(key) || files.has(key))),
     // Left out, the question keeps a closed preview, and an answer that is a secret or holds
     // words set aside: neither goes into a message unasked.
     set: (key, text, chip, taskKeys, question = separate(key), app = appOf(key)) => {

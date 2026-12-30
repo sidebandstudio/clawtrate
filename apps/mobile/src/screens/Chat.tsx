@@ -1747,7 +1747,6 @@ export function Chat({
   const [lastShownRows] = useState(() => createLast<ReturnType<typeof withQuestions>>());
   const shownRows = lastShownRows(
     [
-      teamRead,
       teamHistory,
       transcript,
       task,
@@ -1776,7 +1775,7 @@ export function Chat({
             withTeam(
               withOutgoing(
                 chatRows(task, transcript, bot.name, now, fresh, redact, {
-                  team: teamHistory ? { chat: teamHistory, read: teamRead } : undefined,
+                  team: teamHistory ?? undefined,
                   showThinking: thinkingHere,
                   writes: sends,
                   bots: state.bots,

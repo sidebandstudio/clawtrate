@@ -145,7 +145,8 @@ export const BOT_TEAM_CHAT_READERS: Record<string, Reader> = {
     const value: BotTeamAskedList = {
       route: chat.open ? "open" : "lead",
       asked: asked.filter(
-        (each, i) => each.state === "waiting" || i >= asked.length - BOT_TEAM_ASKED_MAX,
+        (each, i) =>
+          each.state === "waiting" || each.openQuestion || i >= asked.length - BOT_TEAM_ASKED_MAX,
       ),
       ...(asked.length > BOT_TEAM_ASKED_MAX && { more: true }),
     };
