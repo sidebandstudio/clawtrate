@@ -71,7 +71,6 @@ import {
   OTHER_WORDS,
   SavePairing,
   ownCheck,
-  passphraseWords,
   THIS_WINDOW,
   useBusyLine,
   useCheckLine,
@@ -104,6 +103,7 @@ import {
   KEY_FOUND,
   MACHINE_WORDS,
   MACHINES_WORDS as W,
+  passphraseWords,
   removeFailed,
   type StopWords,
 } from "./machine-words.ts";
@@ -137,7 +137,7 @@ export type Machine = {
   replaced?: true;
   /** Not connected: its engine didn't show its key (`BotHome.keyFound`). */
   keyFound?: KeyFound;
-  /** Windows needs this computer's SSH key unlocked. */
+  /** SSH needs this computer's key unlocked. */
   passphrase?: true;
   /** Not connected yet, and still tried after its setup code (`BotHome.connecting`). */
   connecting?: true;
@@ -462,6 +462,7 @@ export const howLine = (machine: Machine) =>
  */
 function AwayCard({
   machine,
+  here,
   connection,
   check,
   again,
@@ -472,6 +473,7 @@ function AwayCard({
   nameRow,
 }: {
   machine: Machine;
+  here: string;
   connection: ConnectionState;
   check: MachineCheck | null;
   again: Again;
@@ -505,11 +507,11 @@ function AwayCard({
       : null;
   const locked =
     machine.state === "offline" && machine.passphrase && !again.connecting && !checked
-      ? passphraseWords(homeInside(machine))
+      ? passphraseWords(homeInside(machine), here)
       : null;
-  const problem = failed ?? locked;
+  const problem: StopWords | null = failed ?? locked;
   const command = problem?.code;
-  const keyWords: Pick<StopWords, "title" | "others" | "newKey"> | null = failed ?? keyed;
+  const keyWords: Pick<StopWords, "title" | "others" | "newKey"> | null = problem ?? keyed;
   // This Mac's background side, beside the app's own: what its bots do (#4124).
   const line = machine.thisMac
     ? `${W.keepsWorking}.`
@@ -551,7 +553,7 @@ function AwayCard({
         : machine.state === "offline" && machine.homeId
           ? !restarts(machine) &&
             button(
-              locked ? OTHER_WORDS.tryAgain : "Retry",
+              locked ? MACHINE_WORDS.checkAgain : "Retry",
               () => void bridge.send({ type: "retryBotHome", homeId: machine.homeId! }),
             )
           : switchable
@@ -624,7 +626,7 @@ function AwayCard({
             !again.connecting &&
             !checked &&
             button(KEY_WORDS.make, onNewKey)}
-          {failed?.checkSsh && <SshChoices target={failed.checkSsh} />}
+          {(problem?.checkSsh || problem?.byCode) && <SshChoices target={problem.checkSsh} />}
           {main}
         </div>
       )}
@@ -1069,6 +1071,7 @@ export function MachinePage({
   const state = !machine.current ? (
     <AwayCard
       machine={machine}
+      here={here}
       connection={connection}
       check={entry?.check ?? null}
       again={again}

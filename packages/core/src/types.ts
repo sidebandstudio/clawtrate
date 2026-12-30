@@ -2678,7 +2678,7 @@ export type BotHome = {
   replaced?: true;
   /** Not `connected`: its engine didn't show its key (`WaitGaveUp`). Its bots stay listed. */
   keyFound?: KeyFound;
-  /** On Windows, SSH couldn't open this computer's key without its passphrase. */
+  /** SSH couldn't open this computer's key without its passphrase. */
   passphrase?: true;
   /**
    * Not `connected` yet, and nothing for the person to do: a setup code just made its session, and

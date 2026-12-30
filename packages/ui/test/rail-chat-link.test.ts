@@ -886,6 +886,19 @@ describe("A chat link taken while another computer connects", () => {
     expect(app.state().botHomeId).toBe("studio");
   });
 
+  it("#7423: a row of another computer held under the pointer still opens there when pressed", async () => {
+    const app = await launch(onStudio(windowOn("here", "connected")));
+    const list = app.tree.root.findAllByProps({ "data-testid": "bot-list" })[0]!;
+    await act(async () =>
+      (list.props.onPointerMove as (event: object) => void)({ pointerType: "mouse" }),
+    );
+    // Answered elsewhere: Studio sends its chats anew, and the row stays for a moment.
+    await app.step(windowOn("here", "connected"));
+    expect(needs(app)).toHaveLength(1);
+    await act(async () => (needs(app)[0]!.props.onClick as () => void)());
+    expect(app.state().botHomeId).toBe("studio");
+  });
+
   it("#6432: one request shows the list and a late computer adds its own row with the same id", async () => {
     const app = await launch(asking(windowOn("here", "connecting")));
     await app.link(1, OPEN_LINK);

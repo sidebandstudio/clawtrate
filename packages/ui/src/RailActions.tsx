@@ -19,7 +19,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
-import { focusUnmoved } from "./chat-focus.ts";
+import { focusNextFrame, focusUnmoved } from "./chat-focus.ts";
 import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, RestoreIcon } from "./icons.tsx";
@@ -240,7 +240,7 @@ export function RenameField({
   onDone,
 }: {
   task: Task;
-  onCommit: (label: string) => Promise<void>;
+  onCommit: (label: string, seen: string) => Promise<void>;
   /** `back`: the row takes the keyboard, which nobody moved elsewhere meanwhile. */
   onDone: (back: boolean) => void;
 }) {
@@ -248,6 +248,7 @@ export function RenameField({
   // The name the field opened with: `task.title` can be another by now, given from elsewhere (#7285).
   const [opened] = useState(task.title);
   const [value, setValue] = useState(opened);
+  const [seen, setSeen] = useState(opened);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const settled = useRef(false);
@@ -265,11 +266,20 @@ export function RenameField({
       onDone(!leaving);
       return;
     }
+    if (seen !== task.title) {
+      setSeen(task.title);
+      setError(
+        `The name changed to “${task.title}”. Press Return to use your name or Escape to cancel.`,
+      );
+      // Only while nothing else has it: a click may be on its way to the message box (#7422).
+      focusNextFrame(() => ref.current);
+      return;
+    }
     const unmoved = focusUnmoved();
     setBusy(true);
     setError(null);
     try {
-      await onCommit(label);
+      await onCommit(label, seen);
       settled.current = true;
       onDone(unmoved());
     } catch (failure) {
@@ -301,7 +311,7 @@ export function RenameField({
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter") {
             event.preventDefault();
-            void commit();
+            if (!event.repeat) void commit();
           } else if (event.key === "Escape") {
             event.preventDefault();
             settled.current = true;
