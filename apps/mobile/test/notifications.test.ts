@@ -44,6 +44,8 @@ const host = vi.hoisted(() => ({
   asks: 0,
   /** While set, registering with the sender waits for it. */
   registering: null as Promise<void> | null,
+  /** While set, reading a file a message carries waits for it. */
+  reading: null as Promise<void> | null,
   /** While set, the engine can't be reached. */
   unreachable: false,
   /** While set, what the engine sends waits here, in order, until `release`. */
@@ -97,7 +99,16 @@ vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {}
 vi.mock("../src/host/index.ts", () => {
   const iosHost: Partial<IosHost> = {
     // A joined session's drafts keep their files' copies in a folder: none here.
-    pickers: { kept: () => [], keptFolders: () => {} } as Partial<Pickers> as Pickers,
+    pickers: {
+      kept: () => [],
+      keptFolders: () => {},
+      keep: (uri) => uri,
+      remove: () => {},
+      read: async () => {
+        await host.reading;
+        return Buffer.from("hi").toString("base64");
+      },
+    } as Partial<Pickers> as Pickers,
     forgetOpened: async () => {},
     createWebSocket: (url) => {
       host.opened.push(url);
@@ -334,6 +345,7 @@ afterEach(async () => {
     answer: "granted",
     asks: 0,
     registering: null,
+    reading: null,
     unreachable: false,
     held: null,
     holdFrom: null,
@@ -936,6 +948,49 @@ describe("a message sent just before the app goes to the background", () => {
     await settle();
     expect(sentAs(runtime, key, "And the roses?")).toBe(1);
   }, 20_000);
+
+  /** Sends a message with a file, as the chat does. */
+  const sendFile = (runtime: Runtime, key: string) => {
+    const draft = runtime.drafts.place(runtime.client.state.connection, key).key;
+    const file = { uri: "file:///leak.txt", name: "leak.txt", mimeType: "text/plain", bytes: 2 };
+    runtime.attached.add(draft, [file]);
+    const sending = runtime.attached.send(draft, (attachmentIds) =>
+      runtime.send({ type: "sendMessage", key, text: "The leak", mode: "auto", attachmentIds }),
+    );
+    sending.catch(() => {});
+    return sending;
+  };
+
+  it("#8487: with its file still going up when iOS stops the app, is sent once when it comes back", async () => {
+    const { AWAY_MS } = await import("../src/runtime.ts");
+    const { runtime, key } = await ready();
+    host.holdFrom = "file.put.piece";
+    const sending = sendFile(runtime, key);
+    await vi.waitFor(() => expect(host.held).not.toBeNull());
+    runtime.away!(true);
+    // iOS stops the app's timers with it: the time passes, and nothing here runs.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + AWAY_MS);
+    runtime.away!(false);
+    clock.mockRestore();
+    host.held = null;
+    await expect(sending).resolves.toMatchObject({ messageId: expect.any(String) });
+    await settle();
+    expect(sentAs(runtime, key, "The leak")).toBe(1);
+  });
+
+  it("#8487: with its file still being read, goes before the app closes its connection", async () => {
+    const { runtime, key } = await ready();
+    let read!: () => void;
+    host.reading = new Promise((resolve) => (read = resolve));
+    const sending = sendFile(runtime, key);
+    runtime.away!(true);
+    await settle();
+    expect(runtime.client.state.connection.status).toBe("connected");
+    read();
+    await expect(sending).resolves.toMatchObject({ messageId: expect.any(String) });
+    await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
+  });
 });
 
 describe("the sender a build names", () => {

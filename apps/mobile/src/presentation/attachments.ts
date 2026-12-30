@@ -9,10 +9,10 @@ import { ENGINE_ATTACHMENTS } from "@clawtrate/engine-client";
 import type { Chip } from "../attached.ts";
 import { TOUCH } from "../theme/tokens.ts";
 import {
+  attachedSize,
   DEFAULT_LIMITS,
   messageRefusal,
   refusalFor,
-  size,
 } from "../../../../packages/ui/src/file-limits.ts";
 
 export const ATTACH_WORDS = {
@@ -138,7 +138,9 @@ export function attachedView(
     return {
       key: chip.key,
       name: chip.name,
-      line: refusal ?? (chip.unkept ? ATTACH_WORDS.notKeptIfClosed(chip.unkept) : size(chip.bytes)),
+      line:
+        refusal ??
+        (chip.unkept ? ATTACH_WORDS.notKeptIfClosed(chip.unkept) : attachedSize(chip.bytes)),
       refused: refusal !== null,
       // One the engine keeps has no copy here to show.
       picture: !chip.gone && !chip.engine && isImageType(chip.mimeType),

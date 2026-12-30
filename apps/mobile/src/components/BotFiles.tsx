@@ -28,7 +28,7 @@ import {
   samePreviewConnection,
   thumbnailKey,
 } from "../presentation/document-previews.ts";
-import { fileSize } from "../presentation/sent-files.ts";
+import { attachedSize } from "../../../../packages/ui/src/file-limits.ts";
 import { stampTime } from "../../../../packages/ui/src/format.ts";
 import { readFailedTitle } from "../../../../packages/ui/src/bots/knowledge-words.ts";
 import { watchMachine } from "../engine.ts";
@@ -193,7 +193,7 @@ export function BotFile({
     open: openFile,
   } = usePreview(taskKey, drawnOn, onOpen);
   const view = botFileView(file, phase, canLoad, engine);
-  const size = file.sizeBytes === null ? "" : fileSize(file.sizeBytes);
+  const size = file.sizeBytes === null ? "" : attachedSize(file.sizeBytes);
   const detail = [place, size].filter(Boolean).join(" · ");
   const name = [file.name, place].filter(Boolean).join(", ");
 

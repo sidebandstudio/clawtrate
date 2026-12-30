@@ -147,7 +147,7 @@ import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/
 import type { ColorToken } from "../theme/tokens.ts";
 import { Forgotten, type Chip } from "../attached.ts";
 import { CLOSED_SECRET, questionKey } from "../question-drafts.ts";
-import { bodyOf, named, type Drafts } from "../drafts.ts";
+import { bodyOf, named, type DraftNotice, type Drafts } from "../drafts.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
@@ -304,13 +304,7 @@ const reasonBack = (drafts: Drafts, key: string, plain: string | null, unsure = 
   !drafts.setAside(key) ? plain : unsure ? `${W.mayHaveArrived} ${W.afterAnswer}` : W.afterAnswer;
 
 /** What the composer says above its field of a send or a Stop that didn't go as asked. */
-export type ComposerNotice = {
-  title: string;
-  reason: string | null;
-  answer?: { id: string; words: string };
-  /** Of the person's own doing (`takenBackSend`): a plain note, not an error. */
-  quiet?: true;
-};
+export type ComposerNotice = DraftNotice & { answer?: { id: string; words: string } };
 
 export type AppEdit = { id: string; remove: () => void };
 
@@ -476,8 +470,11 @@ export function Composer({
     () => answer && questions.get(entryKey).sending,
   );
   const [focused, setFocused] = useState(false);
-  const [notice, setNotice] = useState(kept);
-  useEffect(() => onNotice?.(notice), [onNotice, notice]);
+  const [own, setNotice] = useState(kept);
+  // A message that came back says why with its draft, also after the chat was left (`Drafts.notice`).
+  const cameBack = useSyncExternalStore(drafts.subscribe, () => drafts.notice(draftKey));
+  const notice: ComposerNotice | null = own ?? cameBack;
+  useEffect(() => onNotice?.(own), [onNotice, own]);
   // Edit's too: the field takes the focus with nothing in it, so VoiceOver hears why.
   const asideSaid = useRef(asideAt);
   useEffect(() => {
@@ -860,7 +857,10 @@ export function Composer({
       : []),
   ];
   const dismiss = (shown: readonly Notice[]) => {
-    if (shown.some((each) => each.stop === undefined)) setNotice(null);
+    if (shown.some((each) => each.stop === undefined)) {
+      setNotice(null);
+      if (!own) drafts.setNotice(draftKey, null);
+    }
     const stops = shown.filter((each) => each.stop !== undefined);
     if (stops.length > 0)
       setDismissedStops(
@@ -1324,18 +1324,18 @@ export function Composer({
         // The words come back first in the field, with their chip, in the same store change; their
         // passages and reply with them.
         settleQuotes(false);
-        held.back();
+        const back = held.back();
         if (replyTo && chosen) latest.current.onReply?.(replyTo, chosen);
         // Behind one that came back, they follow its words, and its notice says why.
         if (!(error instanceof CameBack)) {
           const quiet = takenBackSend(error);
           if (mounted.current && !quiet)
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-          setNotice({
+          drafts.setNotice(back, {
             title: backTitle(error, taskKey ? W.notSent : W.notStarted),
             reason: reasonBack(
               drafts,
-              where,
+              back,
               refusalWords(error, redact) || null,
               unsureSend(error),
             ),
@@ -1459,13 +1459,13 @@ export function Composer({
       }
       // Not asked of the gateway: back first in the field. Refused, they already are.
       else if (!held.tracked()) {
-        held.back();
+        const back = held.back();
         const quiet = takenBackSend(error);
         if (mounted.current && !quiet)
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-        setNotice({
+        drafts.setNotice(back, {
           title: backTitle(error, M.notStarted),
-          reason: reasonBack(drafts, where, refusalWords(error, redact) || null, unsureSend(error)),
+          reason: reasonBack(drafts, back, refusalWords(error, redact) || null, unsureSend(error)),
           ...(quiet && { quiet }),
         });
       } else {

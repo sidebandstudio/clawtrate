@@ -43,6 +43,8 @@ import { LIGHT } from "../src/theme/tokens.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import { engineChat, type EngineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
 import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
+import { attachedSize } from "../../../packages/ui/src/file-limits.ts";
+import { addQuote, dropQuotes } from "../../../packages/ui/src/quotes.ts";
 
 type Sheet = {
   options: { options: string[]; cancelButtonIndex?: number };
@@ -1307,7 +1309,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
       files(chosen(drawn.pickers, "lease.pdf", "application/pdf", 3 * MIB)),
     );
     expect(chips(drawn)).toEqual([
-      "file: shot.png, 1 KB",
+      "file: shot.png, 387 B",
       "file: notes.txt, 2 KB",
       "file: lease.pdf, 3.0 MB",
     ]);
@@ -1321,7 +1323,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
       "Remove lease.pdf",
     ]);
     await press(removes[1]!);
-    expect(chips(drawn)).toEqual(["file: shot.png, 1 KB", "file: lease.pdf, 3.0 MB"]);
+    expect(chips(drawn)).toEqual(["file: shot.png, 387 B", "file: lease.pdf, 3.0 MB"]);
     expect(drawn.pickers.removed).toEqual(["file:///cache/DocumentPicker/notes.txt"]);
     // Files and no words: Send is there.
     expect(one(drawn, "send").props.accessibilityState).toBeUndefined();
@@ -1357,7 +1359,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     );
     // The engine's limit, named for an image as core and the desktop name it for any image/ type.
     expect(chips(drawn)).toEqual([
-      "file: scan.heic, 1 KB",
+      "file: scan.heic, 12 B",
       "refused: large.heic, 33.0 MB. Images can be up to 32 MB.",
     ]);
     await press(all(drawn, "attached-remove")[1]!);
@@ -1393,7 +1395,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     expect(texts(drawn, "attach-line")).toEqual(["Couldn't open Files."]);
     await choose(drawn, "files", files(chosen(drawn.pickers, "a.txt", "text/plain", 5)));
     expect(all(drawn, "attach-line")).toHaveLength(0);
-    expect(chips(drawn)).toEqual(["file: a.txt, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: a.txt, 5 B"]);
   });
 
   it('F-708 F-284: a new task\'s composer has "+", and Send makes the task and sends the files into it', async () => {
@@ -1430,7 +1432,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     await choose(drawn, "files", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
     await press(one(drawn, "send"));
     await settle(() => one(drawn, "composer-field").props.value === "Here is the disk report");
-    expect(chips(drawn)).toEqual(["file: shot.png, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: shot.png, 387 B"]);
     await press(one(drawn, "send"));
     const sent = () =>
       drawn.commands.filter(
@@ -1458,7 +1460,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     expect(sent()).toMatchObject([
       { text: "Here is the disk report", files: [expect.any(String)] },
     ]);
-    expect(chips(drawn)).toEqual(["file: notes.txt, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: notes.txt, 18 B"]);
   });
 
   it("F-708 F-284: Send again after a refused first message goes into the task already made, with its file taken off or after New task is opened again", async () => {
@@ -1589,7 +1591,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     await settle(() => all(drawn, "composer-notice").length === 1);
     expect(texts(drawn, "composer-notice")).toEqual([`Couldn't start this task.${atLimit}`]);
     expect(one(drawn, "composer-field").props.value).toBe("Here is the disk report");
-    expect(chips(drawn)).toEqual(["file: shot.png, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: shot.png, 387 B"]);
     // A delete sent by itself could go again after a reconnect, once someone wrote in that chat.
     expect(drawn.commands.filter((each) => each.type === "deleteTask")).toEqual([]);
     expect(tasks()).toHaveLength(before.length + 1);
@@ -1707,7 +1709,7 @@ describe("images pasted into a task's composer on the engine (#3221)", () => {
     await type(drawn, "Why is the disk full?");
     await focus(drawn, true);
     await paste(drawn, chosen(drawn.pickers, "Pasted image.png", "image/png", SHOT));
-    expect(chips(drawn)).toEqual(["file: Pasted image.png, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: Pasted image.png, 387 B"]);
     expect(one(drawn, "composer-field").props.value).toBe("Why is the disk full?");
     expect(all(drawn, "attach-line")).toHaveLength(0);
     expect(drawn.pickers.reads).toEqual([]);
@@ -1727,12 +1729,12 @@ describe("images pasted into a task's composer on the engine (#3221)", () => {
       chosen(drawn.pickers, "Pasted image 2.jpg", "image/jpeg", 2 * MIB),
     );
     expect(chips(drawn)).toEqual([
-      "file: lease.pdf, 1 KB",
-      "file: Pasted image.png, 1 KB",
+      "file: lease.pdf, 10 B",
+      "file: Pasted image.png, 387 B",
       "file: Pasted image 2.jpg, 2.0 MB",
     ]);
     await press(all(drawn, "attached-remove")[2]!);
-    expect(chips(drawn)).toEqual(["file: lease.pdf, 1 KB", "file: Pasted image.png, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: lease.pdf, 10 B", "file: Pasted image.png, 387 B"]);
     expect(sent()).toEqual([]);
   });
 
@@ -1913,7 +1915,7 @@ describe("a file the engine won't take (F-285)", () => {
     await choose(drawn, "files", files(...many.slice(0, 3)));
     await choose(drawn, "files", files(...many.slice(3)));
     expect(chips(drawn)).toHaveLength(10);
-    expect(chips(drawn).at(-1)).toBe("file: n9.txt, 1 KB");
+    expect(chips(drawn).at(-1)).toBe("file: n9.txt, 10 B");
     expect(texts(drawn, "attach-line")).toEqual([
       "2 files weren't added. A message can carry up to 10 files.",
     ]);
@@ -1976,7 +1978,7 @@ describe("a message with files on its way to the engine (F-286)", () => {
       "files",
       files(chosen(drawn.pickers, `${SECRET}.txt`, "text/plain", NOTES)),
     );
-    expect(chips(drawn)).toEqual([`file: ${REDACTED}.txt, 1 KB`]);
+    expect(chips(drawn)).toEqual([`file: ${REDACTED}.txt, 18 B`]);
     expect(all(drawn, "attached-remove")[0]!.props.accessibilityLabel).toBe(
       `Remove ${REDACTED}.txt`,
     );
@@ -2027,7 +2029,7 @@ describe("a message with files that doesn't go, on the engine", () => {
     await press(one(drawn, "send"));
     await settle(() => all(drawn, "composer-notice").length === 1);
     expect(chat.sent("message.send")).toEqual([]);
-    expect(chips(drawn)).toEqual(["file: first.txt, 1 KB", "file: second.txt, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: first.txt, 18 B", "file: second.txt, 18 B"]);
     await press(one(drawn, "send"));
     await settle(() => filesShown(drawn).length === 1 && all(drawn, "outgoing").length === 0);
     expect(filesShown(drawn)).toEqual([["first.txt", "second.txt"]]);
@@ -2051,7 +2053,7 @@ describe("a message with files that doesn't go, on the engine", () => {
     expect(outbox()).toEqual([]);
     expect(all(drawn, "outgoing")).toHaveLength(0);
     expect(one(drawn, "composer-field").props.value).toBe("Check the disk");
-    expect(chips(drawn)).toEqual(["file: notes.txt, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: notes.txt, 18 B"]);
     chat.held.rewrite = null;
     await press(one(drawn, "send"));
     await settle(() => kept().length === 1);
@@ -2078,10 +2080,10 @@ describe("a message with files that doesn't go, on the engine", () => {
     await press(one(drawn, "send"));
     expect(all(drawn, "attached")).toHaveLength(0);
     await choose(drawn, "files", files(chosen(drawn.pickers, "b.txt", "text/plain", NOTES)));
-    expect(chips(drawn)).toEqual(["file: b.txt, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: b.txt, 18 B"]);
     await act(async () => reading.resolve());
     await settle(() => all(drawn, "composer-notice").length === 1);
-    expect(chips(drawn)).toEqual(["file: a.txt, 1 KB", "file: b.txt, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: a.txt, 18 B", "file: b.txt, 18 B"]);
     expect(one(drawn, "composer-field").props.value).toBe("Two files");
     expect(textOf(one(drawn, "composer-notice"))).toBe(
       "Couldn't send this message.Files of earlier messages are still waiting to go out; send or delete some of them first.",
@@ -2101,7 +2103,7 @@ describe("a message with files that doesn't go, on the engine", () => {
     await press(one(drawn, "send"));
     await settle(() => all(drawn, "composer-notice").length === 1);
     expect(chips(drawn)).toEqual([
-      "file: ok.txt, 1 KB",
+      "file: ok.txt, 18 B",
       "refused: gone.txt, Couldn't be read. Remove it and add it again.",
     ]);
     expect(textOf(one(drawn, "composer-notice"))).toBe(
@@ -2145,7 +2147,7 @@ describe("files follow their draft, on the engine", () => {
     await drawn.update({ task: task(other) });
     expect(chips(drawn)).toEqual([]);
     await drawn.update({ task: task(chat.key) });
-    expect(chips(drawn)).toEqual(["file: a.txt, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: a.txt, 18 B"]);
     expect(sent()).toEqual([]);
   });
 
@@ -2170,7 +2172,7 @@ describe("files follow their draft, on the engine", () => {
     );
     expect(chips(drawn)).toEqual([]);
     await drawn.update({ task: task(chat.key) });
-    expect(chips(drawn)).toEqual(["file: a.txt, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: a.txt, 18 B"]);
   });
 });
 
@@ -2506,7 +2508,7 @@ describe("files and the end of the app, on the engine", () => {
     expect(view.rows.map((row) => row.line)).toEqual([
       "Wasn't kept. Add it again.",
       "Already sent. Add it again to send it twice.",
-      "1 KB",
+      "18 B",
     ]);
     expect(await again.attached.send(A, async (ids) => ids)).toEqual(["new"]);
   });
@@ -2595,7 +2597,7 @@ describe("files and the end of the app, on the engine", () => {
     const view = attachedView(first.attached.get(A), { taskKey: A, text: "", steer: false }, null);
     expect(view.rows.map((row) => [row.line, row.refused])).toEqual([
       ["Wasn't kept. Add it again.", true],
-      ["1 KB", false],
+      ["10 B", false],
     ]);
     expect(view.sendReason).toBeNull();
     await sleep(10);
@@ -2786,5 +2788,105 @@ describe("files and the end of the app, on the engine", () => {
     expect(again.lostFiles(B)).toBe(true);
     again.hold(B, "Typed under it", undefined, 0);
     expect(again.lostFiles(B)).toBe(false);
+  });
+
+  it("#8488: a draft of files or quotes alone has its Draft row, named by what is in it, also after a restart", async () => {
+    const storage = memoryStorage();
+    const { drafts, attached, pickers } = await launch(storage);
+    const engineId = A.slice(0, A.indexOf("|"));
+    const row = (of = drafts) => of.list(engineId).get(A.slice(engineId.length + 1));
+    let told = 0;
+    drafts.subscribe(() => (told += 1));
+    attached.add(A, [chosen(pickers, "leak.jpg", "image/jpeg", SHOT)]);
+    expect(row()).toEqual({ text: "leak.jpg", at: expect.any(Number) });
+    expect(row()!.at).toBeGreaterThan(0);
+    expect(told).toBeGreaterThan(0);
+    attached.add(A, [chosen(pickers, "notes.txt", "text/plain", NOTES)]);
+    expect(row()!.text).toBe("2 files");
+    drafts.set(A, "The leak");
+    expect(row()!.text).toBe("The leak");
+    drafts.set(A, "");
+    await drafts.saveBeforePairing();
+    const again = await launch(storage);
+    expect(row(again.drafts)!.text).toBe("2 files");
+    for (const { key } of attached.get(A)) attached.remove(A, key);
+    expect(row()).toBeUndefined();
+
+    const place = { gatewayId: engineId, taskKey: "agent:otto:backups" };
+    const quote = { title: "Disk space", text: "Got it", comment: "", where: null, cut: false };
+    const before = told;
+    addQuote(place, quote);
+    expect(drafts.list(engineId).get(place.taskKey)?.text).toBe("Quote");
+    addQuote(place, { ...quote, text: "it" });
+    expect(drafts.list(engineId).get(place.taskKey)?.text).toBe("2 quotes");
+    expect(told).toBeGreaterThan(before);
+    dropQuotes(place.gatewayId, place.taskKey);
+    expect(drafts.list(engineId).size).toBe(0);
+  });
+
+  it("#8488: files alone that were on their way when iOS ended the app are back, with the line that they may have gone", async () => {
+    const storage = memoryStorage();
+    const first = await launch(storage);
+    first.attached.add(A, [chosen(first.pickers, "leak.jpg", "image/jpeg", SHOT)]);
+    first.drafts.hold(A, "", undefined, 0);
+    void first.attached.send(A, () => new Promise(() => {}));
+    await first.drafts.saveBeforePairing();
+    const again = await launch(storage);
+    expect(again.attached.get(A).map((chip) => chip.name)).toEqual(["leak.jpg"]);
+    expect(again.drafts.returned(A)).toBe(true);
+    again.attached.remove(A, again.attached.get(A)[0]!.key);
+    expect(again.drafts.returned(A)).toBe(false);
+  });
+
+  it("#8488: the chat still says why a message came back after it was left and after a restart, until it is changed", async () => {
+    const storage = memoryStorage();
+    const { drawn, mine } = await onEngine(
+      {},
+      {
+        drafts: async (chat) => {
+          const drafts = createDrafts(storage, chat.me.client.store);
+          await drafts.ready;
+          return drafts;
+        },
+        keep: true,
+        refuse: (command) =>
+          command.type === "sendMessage" ? new Error("leak.jpg stopped part way.") : null,
+      },
+    );
+    const said = ["Couldn't send this message.leak.jpg stopped part way."];
+    const fails = async () => {
+      await press(one(drawn, "send"));
+      await settle(() => all(drawn, "composer-notice").length === 1);
+      expect(texts(drawn, "composer-notice")).toEqual(said);
+    };
+    await choose(drawn, "photos", files(chosen(drawn.pickers, "leak.jpg", "image/jpeg", SHOT)));
+    await fails();
+    await drawn.update({ newTask: true });
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+    await drawn.update({});
+    expect(texts(drawn, "composer-notice")).toEqual(said);
+    await drawn.drafts.saveBeforePairing();
+    const again = await launch(memoryStorage({ [DRAFTS_KEY]: storage.data.get(DRAFTS_KEY)! }));
+    expect(again.drafts.notice(mine())).toEqual({
+      title: "Couldn't send this message.",
+      reason: "leak.jpg stopped part way.",
+    });
+    await type(drawn, "The leak");
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+    await fails();
+    await press(one(drawn, "attached-remove"));
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+    await fails();
+    await press(one(drawn, "notice-dismiss"));
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+    expect(drawn.drafts.notice(mine())).toBeNull();
+  });
+
+  it("#8488: an empty file is 0 B, as on the Mac", async () => {
+    const { attached, pickers } = await launch(memoryStorage());
+    attached.add(A, [chosen(pickers, "empty.txt", "text/plain", 0)]);
+    const message = { taskKey: A, text: "", steer: false };
+    expect(attachedView(attached.get(A), message, null).rows[0]!.line).toBe(attachedSize(0));
+    expect(attachedSize(0)).toBe("0 B");
   });
 });

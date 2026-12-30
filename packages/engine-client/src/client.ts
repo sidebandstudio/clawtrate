@@ -461,6 +461,12 @@ export interface EngineClient extends HostClient {
    * tasks say it.
    */
   computersBeside(names: readonly string[]): void;
+  /**
+   * For a message whose files `pause` cut off before it went: resolves once it may go again, by the
+   * rules of one whose answer was lost (`sending`), its time running from the pause, or rejects with
+   * why it comes back. Null when no pause cut it off: then it comes back as after any drop.
+   */
+  goesAgain(id: string): Promise<unknown> | null;
   /** A message of the task still on its way, by its row's id, as it shows. */
   going(taskId: string, rowId: string): Shown | undefined;
   /**
@@ -799,6 +805,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let shown = shownComputer;
   let socket: EngineSocket | null = null;
   let ready = false;
+  /** `pause` ended the last connection, and no engine has welcomed this client since. */
+  let paused = false;
   let attempt = 0;
   let cancelRetry: (() => void) | null = null;
   /** Whether an engine has welcomed this client since it was first connected: dials are bounded after it. */
@@ -1124,6 +1132,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           options.onPaired({ ...frame.device });
         }
         ready = true;
+        paused = false;
         attempt = 0;
         verified = true;
         watch(socket!);
@@ -1881,7 +1890,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
    * undefined when it may, else its answer, read in its task, or a throw with why it comes back.
    * Its task is read first, so nothing goes behind something newer, or twice. It isn't there yet,
    * but may still be on its way there: it only comes back with its id closed. `refused`: the engine
-   * refused it when it went again, which doesn't say that it never took it, or never will.
+   * refused it when it went again, which doesn't say that it never took it, or never will. One that
+   * never went, its files cut off by a pause, has nothing to be looked for: it only waits its turn.
    */
   const lookAgain = async (
     kind: string,
@@ -1890,6 +1900,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     going: Going | null,
     refused: unknown,
   ): Promise<Committed | undefined> => {
+    const never = sent.went.sends === 0;
+    const since = never ? clock.now() : sent.at;
+    const cancelOld = never
+      ? clock.after(SENDS_ITSELF_MS, () => sent.end(new GivenBack(BACK.old)))
+      : () => {};
     if (going !== null && going.row.carried === undefined) {
       going.row = { ...going.row, carried: "waiting" };
       show(going.taskId);
@@ -1922,9 +1937,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       sent.over,
     ]).finally(() => {
       stop();
+      cancelOld();
       if (taskId !== undefined) client.unfollow(taskId, true);
     });
-    const old = clock.now() - sent.at >= SENDS_ITSELF_MS;
+    const old = clock.now() - since >= SENDS_ITSELF_MS;
     const repeats = canRepeat({ frame: { kind, payload } }, store.get().connection);
     if (record === null || going === null) {
       if (refused !== undefined || old || !repeats) throw unsure();
@@ -1953,12 +1969,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       );
     // Where it was pressed isn't in what was read: never told by the time, as two clocks may differ.
     const placed = going.read && (going.after === undefined ? !record.earlier : from >= 0);
-    if (!namesCommands) throw unsure();
+    if (!namesCommands && !never) throw unsure();
     // Then it may be further up, or something newer be there: it never goes again.
     const inPart = !placed && (record.earlier || newer);
     const lost = inPart || cameBack || !repeats;
     const why = old ? BACK.old : lost ? BACK.lost : newer ? BACK.newer : null;
     if (why === null && refused === undefined) return undefined;
+    if (never) throw new GivenBack(why ?? BACK.lost);
     let taken: string | false | null;
     try {
       taken = await Promise.race([settleSend(going.taskId, sent.went.id), sent.over]);
@@ -2081,11 +2098,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       connection({ status: "disconnected", retryAt: null });
     },
     pause() {
+      paused = true;
       drop();
       connection({ status: "disconnected", retryAt: null });
     },
     idle: () =>
-      waiting === 0 ? Promise.resolve() : new Promise((resolve) => idleWaiters.add(resolve)),
+      new Promise((resolve) => {
+        idleWaiters.add(resolve);
+        if (waiting === 0) clock.after(0, wake);
+      }),
     retry() {
       if (address === null || socket !== null) return;
       cancelRetry?.();
@@ -2455,6 +2476,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const whole = !earlier || messages.some((message) => message.id === after);
       // No task: it is gone, or this device may not see it, which looks the same.
       return namesCommands && whole && record.task !== null ? false : null;
+    },
+    goesAgain(id) {
+      const going = sendings.get(id);
+      return paused && going ? lookAgain("message.send", {}, going, going, undefined) : null;
     },
     going(taskId, rowId) {
       const going = sendings.get(rowId);

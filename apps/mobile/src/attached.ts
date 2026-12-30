@@ -92,6 +92,8 @@ export type Attached = {
     draft: string,
     deliver: (ids: string[], engineFiles: AttachmentInfo[]) => Promise<T>,
   ): Promise<T>;
+  /** Resolves once each send under way has read its files and gone on to `deliver`, or ended. */
+  handedOver(): Promise<unknown>;
   /** A waiting message's files the engine keeps, taken back: ahead of any the draft has. */
   putBack(draft: string, files: readonly AttachmentInfo[]): void;
   /**
@@ -169,9 +171,12 @@ export function createAttached(
    * `device`.
    */
   options?:
-    | { drafts: Pick<Drafts, "bindFiles"> }
+    | { drafts: Pick<Drafts, "bindFiles" | "setNotice"> }
     | {
-        drafts: Pick<Drafts, "files" | "setFiles" | "subscribe" | "bindFiles" | "whenStored">;
+        drafts: Pick<
+          Drafts,
+          "files" | "setFiles" | "subscribe" | "bindFiles" | "whenStored" | "setNotice"
+        >;
         pickers: Pick<Pickers, "keep" | "kept">;
         folder: string;
         device: Device;
@@ -180,7 +185,7 @@ export function createAttached(
   const keeping = options && "folder" in options ? options : undefined;
   const drafts = new Map<string, readonly Chip[]>();
   /** Each send's files, by draft, until the engine has them or they are back in the box. */
-  const going = new Set<{ draft: string; chips: readonly Chip[] }>();
+  const going = new Set<{ draft: string; chips: readonly Chip[]; read: Promise<void> }>();
   // Nothing is saved until the kept drafts are read, and what they kept is back (`restore`).
   let restored = false;
   const listeners = new Set<() => void>();
@@ -355,6 +360,7 @@ export function createAttached(
       for (const file of fresh.slice(kept.length)) pickers.remove(file.uri);
       if (kept.length === 0) return live ? fresh.length : 0;
       put(draft, [...get(draft), ...kept.map((file) => chipOf(own(file)))]);
+      options?.drafts.setNotice(draft, null);
       return fresh.length - kept.length;
     },
     remove: (draft, key) => {
@@ -366,11 +372,14 @@ export function createAttached(
         draft,
         chips.filter((each) => each !== gone),
       );
+      options?.drafts.setNotice(draft, null);
     },
     send: async (draft, deliver) => {
       const at = generation;
       const taken = get(draft);
-      const sending = { draft, chips: taken };
+      let handOver = () => {};
+      const read = new Promise<void>((resolve) => (handOver = resolve));
+      const sending = { draft, chips: taken, read };
       going.add(sending);
       if (taken.length > 0) put(draft, NONE);
       const local = new Map<Chip, string>();
@@ -403,12 +412,15 @@ export function createAttached(
         }
         if (ended(draft, at)) throw new Forgotten();
         const onEngine = taken.flatMap((chip) => (chip.engine && !chip.gone ? [chip.engine] : []));
-        const result = await deliver(sent, onEngine);
+        const delivered = deliver(sent, onEngine);
+        handOver();
+        const result = await delivered;
         for (const chip of taken) pickers.remove(chip.uri);
         going.delete(sending);
         if (taken.length > 0) save(draft);
         return result;
       } catch (error) {
+        handOver();
         going.delete(sending);
         // The message took nothing: what the store holds for it is let go.
         store.release([...local.values()]);
@@ -441,6 +453,7 @@ export function createAttached(
         throw error;
       }
     },
+    handedOver: () => Promise.all([...going].map((each) => each.read)),
     putBack: (draft, files) => {
       if (files.length === 0) return;
       ahead -= files.length;
