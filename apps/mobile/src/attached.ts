@@ -25,6 +25,8 @@
 // all of them or none, so a draft still holds no file's content and a failed write loses none.
 
 import {
+  NAME_NOT_SENT,
+  refusedFiles,
   validateAttachmentMeta,
   type AttachmentInfo,
   type AttachmentStore,
@@ -33,7 +35,7 @@ import {
 import type { PickedFile, Pickers } from "./host/pickers.ts";
 import { ATTACH_WORDS } from "./presentation/attachments.ts";
 
-import { gatewayOf, type Drafts } from "./drafts.ts";
+import { gatewayOf, type Drafts, type KeptFile } from "./drafts.ts";
 
 /** One chosen file in the composer. */
 export type Chip = {
@@ -48,7 +50,7 @@ export type Chip = {
   /** When it was kept with its draft across launches (`keeping`). */
   keptAt?: number;
   /** Nothing is left of it to send: it goes without it. */
-  gone?: true;
+  gone?: NonNullable<KeptFile["gone"]>;
   /**
    * Its copy couldn't be kept: it is lost if the app closes. The device, when that was because it
    * is full.
@@ -215,6 +217,7 @@ export function createAttached(
                   bytes: chip.bytes,
                   at: keptAt,
                   ...(chip.engine && { engine: true as const }),
+                  ...(chip.gone && { gone: chip.gone }),
                 },
               ],
         ),
@@ -231,12 +234,25 @@ export function createAttached(
     let error: string | null = null;
     try {
       validateAttachmentMeta(file.name, file.mimeType);
-    } catch {
-      error = ATTACH_WORDS.cannotName;
+    } catch (cause) {
+      error =
+        cause instanceof Error && cause.message === NAME_NOT_SENT
+          ? NAME_NOT_SENT
+          : ATTACH_WORDS.cannotName;
     }
     next += 1;
     return { key: `file-${next}`, ...file, error };
   };
+  const engineChip = (info: AttachmentInfo, key: string): Chip => ({
+    key,
+    name: info.fileName,
+    mimeType: info.mimeType,
+    bytes: info.sizeBytes,
+    uri: "",
+    error: null,
+    engine: info,
+    ...(keeping && { keptAt: Date.now() }),
+  });
   /** A copy to keep with its draft, moved to the session's folder. */
   const own = (file: PickedFile): PickedFile & Pick<Chip, "keptAt" | "unkept"> => {
     if (!keeping) return file;
@@ -260,7 +276,7 @@ export function createAttached(
       // files longer. Count them on coming back to the front too if that matters.
       const ends = Date.now() - KEPT_MS;
       const back = [...kept].flatMap(([draft, files]) =>
-        files.map((file) => ({ draft, file, ended: file.at < ends })),
+        files.map((file) => ({ draft, file, ended: file.gone || file.at < ends })),
       );
       const live = back.filter((each) => !each.ended && !each.file.engine);
       const uris = keeping.pickers.kept(keeping.folder, [
@@ -279,7 +295,7 @@ export function createAttached(
           const chip: Chip = {
             ...chipOf({ uri: "", name, mimeType, bytes, keptAt }),
             engine: { id: copy, fileName: name, mimeType, sizeBytes: bytes },
-            ...(each.ended && { gone: true as const }),
+            ...(each.ended && { gone: each.ended }),
           };
           drafts.set(each.draft, [...get(each.draft), chip]);
           continue;
@@ -301,7 +317,9 @@ export function createAttached(
     generation: () => generation,
     add: (draft, files, since) => {
       const live = !since || !ended(draft, since.generation);
-      const room = live ? Math.max(0, (since?.most ?? Infinity) - get(draft).length) : 0;
+      const room = live
+        ? Math.max(0, (since?.most ?? Infinity) - get(draft).filter((chip) => !chip.gone).length)
+        : 0;
       const kept = files.slice(0, room);
       for (const file of files.slice(kept.length)) pickers.remove(file.uri);
       if (kept.length === 0) return live ? files.length : 0;
@@ -324,7 +342,7 @@ export function createAttached(
       const sending = { draft, chips: taken };
       going.add(sending);
       if (taken.length > 0) put(draft, NONE);
-      const ids: string[] = [];
+      const local = new Map<Chip, string>();
       // In the order chosen: core's store's ids, and the engine's own.
       const sent: string[] = [];
       try {
@@ -349,7 +367,7 @@ export function createAttached(
           }
           const read = content;
           const id = room.commit(() => read).id;
-          ids.push(id);
+          local.set(chip, id);
           sent.push(id);
         }
         if (ended(draft, at)) throw new Forgotten();
@@ -362,18 +380,26 @@ export function createAttached(
       } catch (error) {
         going.delete(sending);
         // The message took nothing: what the store holds for it is let go.
-        store.release(ids);
+        store.release([...local.values()]);
         if (ended(draft, at)) {
           for (const chip of taken) pickers.remove(chip.uri);
           if (taken.length > 0) save(draft);
           throw new Forgotten();
         }
         if (taken.length > 0) {
-          const back = taken.map((chip) =>
-            error instanceof Unread && error.chip === chip.key
-              ? { ...chip, error: ATTACH_WORDS.unread }
-              : chip,
-          );
+          const became = refusedFiles(error);
+          const back = taken.map((chip): Chip => {
+            if (error instanceof Unread && error.chip === chip.key)
+              return { ...chip, error: ATTACH_WORDS.unread };
+            const id = chip.engine?.id ?? local.get(chip);
+            const kept = became?.kept.find((each) => each.id === id);
+            if (kept) {
+              pickers.remove(chip.uri);
+              return engineChip(kept.file, chip.key);
+            }
+            const missing = became?.missing.find((each) => each.id === id);
+            return missing ? { ...chip, gone: missing.why === "sent" ? "sent" : true } : chip;
+          });
           // Each comes back to its place in the order the files were chosen (`next`).
           put(
             draft,
@@ -386,16 +412,7 @@ export function createAttached(
     putBack: (draft, files) => {
       if (files.length === 0) return;
       ahead -= files.length;
-      const chips = files.map((info, index): Chip => ({
-        key: `file-${ahead + index}`,
-        name: info.fileName,
-        mimeType: info.mimeType,
-        bytes: info.sizeBytes,
-        uri: "",
-        error: null,
-        engine: info,
-        ...(keeping && { keptAt: Date.now() }),
-      }));
+      const chips = files.map((info, index) => engineChip(info, `file-${ahead + index}`));
       put(draft, [...chips, ...get(draft)]);
     },
     copy: async (files) => {
