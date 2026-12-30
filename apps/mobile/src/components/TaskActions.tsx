@@ -48,6 +48,7 @@ import {
   AppState,
   Modal,
   Pressable,
+  ScrollView,
   TextInput,
   useWindowDimensions,
   View,
@@ -112,7 +113,7 @@ import { useRuntime } from "../runtime.ts";
 import type { PhoneClient } from "../engine.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { putEditBack, takeOut } from "../take-out.ts";
-import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
 import { ChevronIcon, SettleIcon } from "./icons.tsx";
 import { TaskTitleRow } from "./PriorityRow.tsx";
@@ -1140,15 +1141,29 @@ export function useTaskActions({
 /** The line under a list after an action: its words, Undo when it has one, and Dismiss. */
 export function TaskNotice({
   notice,
+  pinned = false,
   undo,
   onDismiss,
 }: {
   notice: Pick<Notice, "text" | "tone" | "retry">;
+  /** It stands over a screen, not in a list: its words scroll, so its buttons stay in reach. */
+  pinned?: boolean;
   undo?: { spoken: string; onPress: () => void } | undefined;
   onDismiss: () => void;
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
+  const { fontScale, height } = useWindowDimensions();
+  const words = (
+    <Txt
+      testID="task-notice-text"
+      size={S["text-sm"]}
+      color={notice.tone === "danger" ? "danger" : "text"}
+      style={pinned ? undefined : { flexGrow: 1, flexShrink: 1, flexBasis: 160 }}
+    >
+      {notice.text}
+    </Txt>
+  );
   return (
     <View
       testID="task-notice"
@@ -1164,14 +1179,22 @@ export function TaskNotice({
         backgroundColor: c["bg-bubble"],
       }}
     >
-      <Txt
-        testID="task-notice-text"
-        size={S["text-sm"]}
-        color={notice.tone === "danger" ? "danger" : "text"}
-        style={{ flexGrow: 1, flexShrink: 1, flexBasis: 160 }}
-      >
-        {notice.text}
-      </Txt>
+      {pinned ? (
+        <ScrollView
+          testID="task-notice-words"
+          alwaysBounceVertical={false}
+          style={{
+            flexGrow: 1,
+            flexShrink: 1,
+            flexBasis: accessibilitySize(fontScale) ? "100%" : 160,
+            maxHeight: height / 3,
+          }}
+        >
+          {words}
+        </ScrollView>
+      ) : (
+        words
+      )}
       {notice.retry && (
         <Button
           testID="task-notice-retry"
