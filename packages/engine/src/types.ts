@@ -1,6 +1,7 @@
 import type { RequestAnswer, UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
 import type { KeptModel } from "./agents/models.ts";
+import type { widgetView } from "./widgets.ts";
 import type { AppView } from "./apps/apps.ts";
 import type { ChangesView } from "./bots/changes.ts";
 import type { DeletedView } from "./bots/deleted.ts";
@@ -205,6 +206,7 @@ export interface StateView
     BotTeamView,
     BotTeamChatView,
     AppView,
+    ReturnType<typeof widgetView>,
     CheckInView,
     ChangesView,
     DeletedView,
@@ -397,7 +399,8 @@ export interface StateView
    * marked it so themselves, else null.
    */
   unreadOf(person: string): ReadonlyMap<string, number | null>;
-  /** A new message or request can leave an unread chat's manual mark unchanged. */
+  failedRoutineRun(turnId: string): boolean;
+  /** A new message, request or routine failure can leave an unread chat's manual mark unchanged. */
   newsAfter(taskId: string, sequence: number): boolean;
   /** Oldest live Slack or Discord choice by task, when the engine offers those services. */
   serviceChoices?: () => ReadonlyMap<string, "start" | "post">;

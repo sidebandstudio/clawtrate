@@ -75,6 +75,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "app.save-page": "manage",
   "app.rename": "manage",
   "app.remove": "manage",
+  "widget.remove": "manage",
   "app.restore": "manage",
   "app.purge": "manage",
   "app.version.use": "manage",
@@ -93,6 +94,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   // It lets a program run on a folder again: the owner's own press, never a paired device's.
   "subscription.home.confirm": "owner",
   "checkin.create": "manage",
+  "checkin.team.create": "manage",
   "checkin.update": "manage",
   "checkin.enable": "manage",
   "checkin.confirmTeam": "manage",
@@ -179,6 +181,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.get": "read",
   "checkin.created": "manage",
   "checkin.files": "manage",
+  "checkin.team": "manage",
   // What became of a bot.create or a bot.duplicate, by its command's exact id.
   "bot.created": "manage",
   "checkin.removed": "read",
@@ -417,6 +420,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bots.move": "manage",
   // A device's own push address, set or cleared by that device's socket alone.
   "device.push.set": "read",
+  "device.activity.set": "read",
   "device.push.clear": "read",
   // It turns every device out, and only the owner's own app can let one in again.
   "sharing.off": "owner",
@@ -430,6 +434,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "lan.off": "owner",
   // It makes a new key for the engine, which no device paired before knows: as for the network.
   "key.renew": "owner",
+  // Whether the bots of a copied engine work here (`copied.ts`).
+  "copied.answer": "manage",
   // The engine's own update from its signed feed, which names nothing else: a paired app, a phone
   // among them, may ask for it, as it may install an agent's program. Only the update itself runs
   // anything, and it stops the bots' running turns only when asked to (`now`). Only while the

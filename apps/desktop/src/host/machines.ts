@@ -161,10 +161,7 @@ const SESSION_ENDED: ConnectionError = {
   hint: null,
 };
 
-/**
- * A removal that failed after `ssh` couldn't reach the machine to revoke this device either: said
- * as not reached. `no-answer` stays the package's: the machine answered, the uninstall didn't.
- */
+/** The check before removal could not reach the machine. */
 const UNREACHED: MachineResult & { at: string } = { state: "remove-failed", at: "reach" };
 const NO_ANSWER: MachineResult & { at: string } = { state: "remove-failed", at: "no-answer" };
 /** What a removal that couldn't reach it adds when an earlier one got no answer (`removalUnsure`). */
@@ -1228,6 +1225,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           home.gatewayId !== last.gatewayId ||
           home.engineId !== last.engineId ||
           home.tasksRead !== last.tasksRead ||
+          home.canOperate !== last.canOperate ||
           home.engineVersion !== last.engineVersion ||
           home.engineUpdate !== last.engineUpdate ||
           home.ended !== last.ended ||
@@ -1661,6 +1659,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       showsT3Code: true,
       showsDrafts: true,
       showsNeedsPlan: true,
+      showsWidgets: true,
       readsProgress: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
@@ -1965,16 +1964,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const made = await connect(transport, name, {
       signal,
       onCheck: watching.onCheck,
-      ...(given && { code: false }),
+      ...(why === "remove" && { removing: machine.kept?.engineId ?? engineOf(machine) }),
+      ...((given || (why === "remove" && machine.kept?.key !== undefined)) && { code: false }),
       ...(expectedEngineId !== undefined && { expectedEngineId }),
     });
     if (made.state !== "connected") return made;
     // Nothing kept refers to `made`, which holds the code: only these.
     const { engineId, ended, pair } = made;
-    if (why === "remove" && (machine.kept?.engineId ?? engineOf(machine)) !== engineId) {
-      await made.close();
-      return { state: "installation-unverified" };
-    }
     const way = wayIn(made, watching);
     const url = loopbackEngineUrl(made.enginePort);
     const openMs = pair === undefined ? joinWaitMs : FORWARD_TIMEOUT_MS;
@@ -2160,6 +2156,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         showsT3Code: true,
         showsDrafts: true,
         showsNeedsPlan: true,
+        showsWidgets: true,
         readsProgress: true,
         showsServiceWaits: true,
         showsWorkspaces: true,
@@ -3153,34 +3150,38 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const expected = machine.kept!;
       const engineId = expected.engineId ?? engineOf(machine);
       // Revoking needs this device let in there, with no pairing: skipped once it was let go.
-      let unreached: MachineResult | null = null;
-      if (!machine.revoked && machine.client?.state.connection.status !== "connected")
-        unreached = await connectOver(machine, signal, "remove");
-      // This check also covers a session that ended and a stale, still connected client.
-      if (unreached?.state === "installation-unverified") {
-        machine.removal = unreached;
-        refresh();
-        return unreached;
+      if (!machine.revoked && machine.client?.state.connection.status !== "connected") {
+        const attempt = await connectOver(machine, signal, "remove");
+        if (attempt?.state === "installation-unverified") {
+          machine.removal = attempt;
+          refresh();
+          return attempt;
+        }
       }
+      // This check also covers a session that ended and a stale, still connected client.
+      let running = false;
       const watching = watch(machine, Date.now(), signal);
       try {
         const there = await connect(transport, name, {
           signal,
           code: false,
+          removing: engineId,
           onCheck: watching.onCheck,
         });
-        // A stopped service can still be uninstalled. A running engine must identify itself.
+        running = there.state === "connected";
         const canRemove =
-          there.state === "not-running" ||
+          (there.state === "not-running" && there.engineId === engineId) ||
           (there.state === "connected" &&
             (await checkInstallation(there, watching, engineId, expected.key)) === "same");
-        if (!canRemove || signal.aborted) {
+        if (engineId === null || !canRemove || signal.aborted) {
           machine.removal =
             there.state === "connect-failed"
               ? machine.unsure
                 ? { ...UNREACHED, ...UNSURE }
                 : UNREACHED
-              : { state: "installation-unverified" };
+              : there.state === "installation-unverified"
+                ? there
+                : { state: "installation-unverified" };
           refresh();
           return machine.removal;
         }
@@ -3202,13 +3203,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       else follow(machine);
       if (was !== null && (await letGo(was, device.id, held))) endPairing(machine);
       else await held?.close();
-      const result = await remove(transport, name, { signal });
+      const result = await remove(transport, name, { engineId, running, signal });
       if (result.state === "removed") return removedThere(machine, { ...result });
-      // It stays here. A box `ssh` couldn't reach to revoke and then to remove is said as that.
-      const at = (unreached as { at?: unknown } | null)?.at;
-      const unreachable =
-        unreached?.state === "connect-failed" && (at === "status" || at === "forward");
-      const ended = unreachable ? UNREACHED : { ...result };
+      // The reconnect may have failed before SSH got through. Only the removal says how far it got.
+      const ended = { ...result };
       const stop = removalStop(ended);
       // Said with a try that couldn't reach it too; one that did shows that Clawtrate is there.
       machine.unsure = stop === "unknown" || (stop === "reach" && machine.unsure);

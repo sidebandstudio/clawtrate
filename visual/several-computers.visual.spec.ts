@@ -1159,11 +1159,10 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("passphrase-list"));
         await row(settings, "mini").locator(".mh-open").click();
         const card = settings.getByTestId("machine-away");
-        await expect(card).toContainText("Your SSH key for mini needs its passphrase.");
-        await expect(card).toContainText("Then run ssh-add in a normal PowerShell window");
-        await expect(card.getByRole("button", { name: "Copy command" })).toBeVisible();
+        await expect(card).toContainText("Your SSH key for mini is locked");
+        await expect(card.locator(".command code")).toBeHidden();
         await picture(page, name("passphrase-away"));
-        await card.getByRole("button", { name: "Try again" }).click();
+        await card.getByRole("button", { name: "Check again" }).click();
         expect(await calls(page)).toEqual([{ type: "retryBotHome", homeId: "home-mini" }]);
       });
 

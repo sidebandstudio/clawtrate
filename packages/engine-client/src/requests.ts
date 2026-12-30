@@ -80,6 +80,7 @@ export class EngineRefusal extends Error {
 const kindOf = (kind: unknown): RefusalKind | undefined =>
   kind === "active-run" ||
   kind === "new-messages" ||
+  kind === "bot-kept" ||
   kind === "undo-blocked" ||
   kind === "undo-unfinished" ||
   kind === "undo-unknown" ||
@@ -161,6 +162,9 @@ export function canRepeat(
   },
   now: Support,
 ): boolean {
+  // Sent again, any of these would also end a run that started since.
+  if (kind === "botTeam.stop" || kind === "bot.make.undo") return false;
+  if (kind === "task.archive" && payload.stop === true) return false;
   if (payload.copySource !== undefined && now.copySource !== true) return false;
   // A message asked to wait would steer on an engine that ignores `queue`.
   if (kind === "message.send" && payload.queue === true && now.queueSends !== true) return false;

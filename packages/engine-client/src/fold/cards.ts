@@ -67,7 +67,7 @@ export function questionCard(request: AgentRequest): QuestionCard {
         options: request.options.map((option, index) => ({
           index,
           label: option.label,
-          description: null,
+          description: option.description ?? null,
           value: option.id,
         })),
         optionsOmitted: 0,

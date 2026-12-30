@@ -10,6 +10,7 @@ import {
   MAX_QUOTED_DRAFTS,
   MAX_QUOTES,
   splitQuotes,
+  trimTyped,
   type Quote,
   type ReplyQuote,
 } from "@clawtrate/core";
@@ -295,13 +296,22 @@ export const quotesKeptAt = (gatewayId: string | null, taskKey: string): boolean
   return entryAt(key) !== undefined;
 };
 
+export function quoteCopy(gatewayId: string | null, from: string, to: string) {
+  const key = keyOf({ gatewayId, taskKey: from });
+  if (!key || sending.has(key)) return [];
+  const target = `${gatewayId}\n${to}`;
+  stayed.delete(target);
+  const { quotes } = storedAt(key);
+  return quotes.length ? [[keptAt(target), JSON.stringify({ quotes })] as const] : [];
+}
+
 /**
  * A draft that follows its conversation to another key (`followDraft`): the passages waiting at
  * `from` go to `to`, after any that wait there, for whatever session `to` turns out to be, unless a
  * send of them is on its way. When storage has no room for that they stay kept at `from`, until the
  * next start. A composer reads them at its own key as it draws.
  */
-export function moveQuotes(gatewayId: string | null, from: string, to: string): void {
+export function moveQuotes(gatewayId: string | null, from: string, to: string, stay = false): void {
   const fromKey = keyOf({ gatewayId, taskKey: from });
   const toKey = keyOf({ gatewayId, taskKey: to });
   if (!fromKey || !toKey) return;
@@ -309,8 +319,9 @@ export function moveQuotes(gatewayId: string | null, from: string, to: string): 
   if (!entry || sending.has(fromKey)) return;
   const before = there?.quotes ?? NONE;
   const added = entry.quotes.filter(({ id }) => !before.some((each) => each.id === id));
-  held.delete(fromKey);
   held.set(toKey, { session: there?.session, quotes: [...before, ...added] });
+  if (stay && !unkept.has(fromKey)) return void stayed.set(toKey, fromKey);
+  held.delete(fromKey);
   const [name, kept] = [keptAt(fromKey), unkept.has(fromKey) ? null : storedAt(fromKey)];
   // Taken away first: a full store has room for them once, not twice.
   keep(fromKey, entry.quotes);
@@ -446,7 +457,7 @@ export function recalled(text: string): { words: string; quotes: Quote[] } {
   const { command, quotes, words } = splitQuotes(text);
   if (quotes.length === 0) return { words: text, quotes: [] };
   // The command keeps its own line, so the message sent again is the same message.
-  return { words: [command, words.trim()].filter(Boolean).join("\n"), quotes };
+  return { words: [command, trimTyped(words)].filter(Boolean).join("\n"), quotes };
 }
 
 /** A recalled message's passages as a draft holds them, those of replies first. */

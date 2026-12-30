@@ -72,6 +72,16 @@ export const GONE_WORDS = {
   onlyFiles: "Attach them again where you send them. Discard removes them from here.",
 } as const;
 
+/** What became of a chat that is no more, in a line. */
+export const goneLine = ({ bot, botToo, movedTo, unsure }: GoneChat): string =>
+  movedTo !== undefined
+    ? GONE_WORDS.botMoved(bot.name, movedTo)
+    : !botToo
+      ? GONE_WORDS.deleted
+      : unsure
+        ? GONE_WORDS.botGone(bot.name)
+        : GONE_WORDS.botDeleted(bot.name);
+
 /** What a press here is settling or deleting, chats and bots, by their engine. */
 const leaving = new Set<string>();
 const at = (gatewayId: string | null, id: string) => JSON.stringify([gatewayId, id]);
@@ -99,9 +109,16 @@ function holdsUnsent(gatewayId: string, taskKey: string): boolean {
 }
 /** The bots a press here is moving to another computer. */
 const moving = new Set<string>();
-/** Said as the move starts. Its answer says that it did, not that a bot has gone. */
-export function movesHere(gatewayId: string | null, botIds: readonly string[]): void {
-  for (const id of botIds) moving.add(at(gatewayId, id));
+/**
+ * Said as the move starts. Its answer says that it did, not that a bot has gone. Call what this
+ * returns when it was refused; a bot that an earlier press is moving stays marked.
+ */
+export function movesHere(gatewayId: string | null, botIds: readonly string[]): () => void {
+  const added = botIds.map((id) => at(gatewayId, id)).filter((key) => !moving.has(key));
+  for (const key of added) moving.add(key);
+  return () => {
+    for (const key of added) moving.delete(key);
+  };
 }
 /**
  * The open chat's bot went by a move started here. With nothing unsent in the chat that goes on as

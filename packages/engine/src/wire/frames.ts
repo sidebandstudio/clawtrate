@@ -29,6 +29,7 @@ import type {
   ReadScope,
   RuleStatuses,
 } from "@clawtrate/agents/rules";
+import type { WidgetSummary } from "@clawtrate/core";
 import type { AppRecord, AppSummary } from "./apps.ts";
 import type { ServiceCall } from "./service-call.ts";
 import { AGENT_NAMES } from "./subscription-name.ts";
@@ -306,6 +307,11 @@ export interface Message {
   reactedBy?: MessageReactions[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
+  /**
+   * On the bot's first words after its program took a message a person sent into the running turn
+   * as a reply: what that message replies to, so these words belong in the same thread.
+   */
+  thread?: MessageReply;
   /** On a person's message written from an app (`message.send`'s `app`): that app, by its id. */
   app?: string;
   quotes?: MessageQuote[];
@@ -2535,7 +2541,8 @@ export interface AgentRequest {
   taskId: string;
   kind: "question" | "approval";
   prompt: string;
-  options: { id: string; label: string }[];
+  /** `description`: what the bot's program says of a question's choice. */
+  options: { id: string; label: string; description?: string }[];
   /** open, answered, skipped, or closed when its turn ended first (an approval; a question stays open). */
   status: string;
   /**
@@ -3002,15 +3009,11 @@ export const ROOM_THEN_AGAIN = "Make some room there, then try again.";
 export const FAULT_LINE = "Clawtrate couldn't do this. Try again.";
 /** The same where the engine can't tell whether it was done. */
 export const FAULT_UNKNOWN = "It isn't known whether this was done. Check before you try again.";
-/**
- * Why a bot was not made: its folder could not be. A new bot stays listed then and has its name
- * (`listed`), so it is deleted first; a copy leaves none.
- */
-export const botNotMadeLine = (failure: unknown, listed: boolean): string =>
+/** Why a bot was not made: its folder could not be. Its name is free for the next try. */
+export const botNotMadeLine = (failure: unknown): string =>
   [
     failure === "disk-full" ? `${fullDiskLine(false)} Make some room there.` : "",
-    "Its folder couldn't be made.",
-    listed ? "Delete the bot, then make it again." : "Try again.",
+    "Its folder couldn't be made. Try again.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -4078,6 +4081,15 @@ export interface ShellTask extends Task {
    * by this name. Absent while none runs, and from an engine before it.
    */
   runsOn?: { id: string; removed?: { agent: BotAgent; name: string } };
+  /** The turn of it that runs, also while it waits on someone. Absent from an engine before it. */
+  running?: { turnId: string; startedAt: number };
+  /**
+   * While a turn of it runs: a message this connection sends now waits for a run of its own
+   * (`message.send`). Its bot's or its own computer, subscription, model, effort or speed was changed
+   * since that turn began, or the turn holds words that aren't this person's alone, which is said
+   * only to who may write in the task. Absent while one can join, and from an engine before it.
+   */
+  sendsApart?: true;
   /**
    * While a run of it is in progress, one a request holds included: the machine bots work on it runs
    * on, by its session's id, whatever its bot moved to since; null for this engine's own computer.
@@ -4708,6 +4720,8 @@ export interface ShellMachine extends DeviceSummary {
   }[];
   /** As it last said, also while it is away; absent for none, and from older engines. */
   asksNotYet?: AsksNotYetThere;
+  /** This connection and the most bots it may bring now. Older engines omit this. */
+  moveLink?: { id: string; bots?: number };
   /** It brings its own engine's bots here now (`MachineHub.bringing`); absent from older engines. */
   bringing?: true;
   /**
@@ -4771,6 +4785,9 @@ export interface Shell {
   /** The apps, in the order they were made, to a client that follows the shell with `apps`. */
   apps?: AppSummary[];
   removedAppsWithoutBot?: true;
+  /** In a changed shell, omitted when unchanged and empty when the device loses access. */
+  widgets?: WidgetSummary[];
+  widgetVersion?: { startedAt: number; revision: number };
   /** The running import's counts, while one runs. */
   import?: ShellImport;
   /** Every subscription, the defaults first, with the limits each last reported. */
@@ -4841,6 +4858,18 @@ export interface Shell {
   /** The devices waiting for a yes, to a connection with `manage`; absent while none would wait. */
   joining?: ShellJoining;
   /**
+   * While this engine is a copy of one from another computer whose bots don't work here
+   * (`copied.answer`): it is open to read, runs nothing and refuses what would change it.
+   */
+  copied?: CopiedState;
+  /**
+   * To the app that started this engine alone, once it is such a copy, whatever the answer: the id of
+   * the engine it was copied from. That app was copied with it and kept what was typed under that id.
+   */
+  copiedFrom?: string;
+  /** With it: a phone was connected to the first engine, and still is. */
+  copiedPhones?: true;
+  /**
    * While an update an app asked for waits for turns to end before it restarts the engine
    * (`engine.update`); absent otherwise, and from an engine from before it. It goes once the wait
    * ends, the restart next, or once the update ends.
@@ -4878,6 +4907,12 @@ export interface Shell {
    */
   ownersAlone?: true;
 }
+
+/**
+ * A copied engine whose bots don't work on its computer: `asking` until the person has said whether
+ * they do, and `not-here` once they said no, which `copied.answer` can still change.
+ */
+export type CopiedState = "asking" | "not-here";
 
 /** The devices waiting for a yes, as connected devices are shown them. Any of them may say no. */
 export interface ShellJoining {
@@ -5267,7 +5302,7 @@ export type ClientFrame =
   | { t: "call"; id: string; kind: string; payload: Payload }
   /**
    * `after` is a sequence the client already holds, of a task stream; the shell is sent whole. A
-   * task's snapshot has its newest `limit` messages, `FOLLOW_PAGE` at most and when none is asked,
+   * task's snapshot has up to `limit` newest messages (`FOLLOW_PAGE` by default and at most),
    * and always its turns at work and its open requests.
    */
   /**
@@ -5277,7 +5312,15 @@ export type ClientFrame =
    * whole and each later one has only the tasks that changed (`ShellChanges`). A follow sent again
    * starts with a whole one.
    */
-  | { t: "follow"; stream: "shell"; botTeams?: true; apps?: true; appsStay?: true; changes?: true }
+  | {
+      t: "follow";
+      stream: "shell";
+      botTeams?: true;
+      apps?: true;
+      appsStay?: true;
+      widgets?: true;
+      changes?: true;
+    }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
@@ -5311,6 +5354,8 @@ export type RefusalKind =
   | "active-run"
   // A delete whose `seen` is older than a message there: nothing was deleted, and its app asks again.
   | "new-messages"
+  // A removed bot whose purge would take apps its question didn't tell of: it goes back on the list.
+  | "bot-kept"
   | "undo-blocked"
   | "undo-unfinished"
   | "undo-unknown"
@@ -5347,6 +5392,12 @@ export type ServerFrame =
        * disconnected (`connection.disconnect.ask`). Absent from an engine from before it.
        */
       google?: GoogleOffer;
+      /**
+       * The last event this record had when private answers were changed to "Answered". Absent
+       * where none were. An app that keeps chats of an engine lets go of them once this is
+       * another number than it was.
+       */
+      wordsRemoved?: number;
       replyQuotes?: true;
       /** A quote may say `tags`: an app counts the old way for an engine without it. */
       quoteTags?: true;
@@ -5357,6 +5408,10 @@ export type ServerFrame =
       pushOffUntil?: true;
       /** And `botCode`: an engine without it refuses the whole set too. */
       pushBotCode?: true;
+      /** Can read and push the device's widgets. */
+      pushWidgets?: true;
+      /** Accepts activityStart on device.push.set, and device.activity.set. */
+      pushActivities?: true;
       /**
        * A deleted routine is kept for an hour and `checkin.restore` puts it back: an app deletes at
        * once with Undo. An engine without it deletes for good, and an app confirms first.
@@ -5366,6 +5421,8 @@ export type ServerFrame =
       sendsAtReset?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
+      /** A person can schedule a message in a bot team's own chat (`checkin.team.create`). */
+      teamRoutines?: true;
       routineSkip?: true;
       /** A bot here has `check_bot`, so one can be asked to fix what Get help found. */
       checksBots?: true;
@@ -5431,6 +5488,8 @@ export type ServerFrame =
       copySource?: true;
       /** A message sent with retryOn runs only on the named computer and subscription. */
       retryTargets?: true;
+      /** Protected, individually cancellable skill questions on agent.ask. */
+      skillSamples?: true;
       /**
        * A person's message that waits for a run goes on the computer, subscription and model its bot
        * had as it was sent, or asks (`Turn.meantFor`, answered with `queued.send-with`). An engine
@@ -5457,6 +5516,7 @@ export type ServerFrame =
       apps?: true;
       /** Deleting a bot keeps its saved apps. */
       appsStay?: true;
+      widgets?: true;
       pageEdits?: true;
       /** It sends a client that asks (`follow` with `changes`) only the tasks that changed. */
       shellChanges?: true;
@@ -5583,7 +5643,7 @@ export type ServerFrame =
   /**
    * `connectionId`: with `already-connected`, the id of the account row already kept. `botIds`: with
    * `own-skill`, the bots that have one. `oldest`: with `ANSWER_TOO_LARGE` for a page of
-   * `task.history`, the id of its oldest message, which the page before it is read from.
+   * `task.history`, the id of its newest message, too large alone: the page before is read from it.
    */
   | {
       t: "answer";
@@ -5717,6 +5777,7 @@ export function decodeClientFrame(text: string): ClientFrame {
           ...(frame.botTeams === true && { botTeams: true as const }),
           ...(frame.apps === true && { apps: true as const }),
           ...(frame.appsStay === true && { appsStay: true as const }),
+          ...(frame.widgets === true && { widgets: true as const }),
           ...(frame.changes === true && { changes: true as const }),
         };
         exactKeys(frame, ["t", "stream", ...Object.keys(asks)]);

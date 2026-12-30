@@ -758,7 +758,7 @@ test("F-426: a bot row shows the most urgent state of its tasks; opening a done-
   await expect(otto.locator(".presence")).toHaveAttribute("data-state", "working");
   await expect(backup).not.toHaveAttribute("data-state");
   // Leaving it keeps it cleared.
-  await tasks.getByRole("button", { name: /^Show \d+ more$/ }).click();
+  await tasks.getByRole("button", { name: /^Show \d+ more/ }).click();
   await tasks.getByText("Router firmware").click();
   await expect(otto).toHaveAccessibleName(/^Otto, working,/);
 });
@@ -933,7 +933,8 @@ test("F-558: the sidebar, open conversation and open dialogs follow renamed, new
   await expect(page.locator(".title-pill-name")).toHaveText("Juniper");
   await expect(deleted).toHaveCount(0);
 
-  // When every bot is gone it says so of the open one, and a bot can still be added.
+  // When every bot is gone, the conversation says so of the open one and offers to set up the first
+  // one again.
   await page.evaluate(() => {
     const fixture = (
       window as unknown as {
@@ -944,7 +945,7 @@ test("F-558: the sidebar, open conversation and open dialogs follow renamed, new
     ).clawtrateFixture;
     fixture.setState((state) => ({ ...state, bots: [], tasksByBot: {} }));
   });
-  await expect(deleted.getByRole("status")).toContainText("Juniper");
-  await expect(page.getByTestId("bot")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Add a bot" })).toBeVisible();
+  await expect(page.getByText("Set up your first bot")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Conversation" })).toContainText("Juniper");
+  await expect(deleted).toHaveCount(0);
 });

@@ -295,13 +295,26 @@ describe("the bot a person makes from a suggestion", () => {
     expect(s.record.view((state) => state.bot("maple"))?.status).toBe("failed");
     expect(s.cards()[0]!.line.receipt).toMatchObject({ botId: "maple", failed: true });
     s.disk.full = false;
-    // The bot that failed is still listed, and has its name until it is removed.
-    expect(s.refused("bot.create", s.create(card))).toBe("Another bot is already called Maple.");
     s.ok("bot.create", s.create(card, { name: "Willow" }));
     await s.worker.drain();
     expect(s.cards()[0]!.line.receipt).toMatchObject({ botId: "willow", name: "Willow" });
     expect(s.cards()[0]!.line.receipt).not.toHaveProperty("failed");
     expect(s.refused("bot.create", s.create(card, { name: "Fern" }))).toBe(BOT_PROPOSAL_ANSWERED);
+  });
+
+  it("#7095: a suggested bot whose folder couldn't be made is made from its card under the same name once there is room", async () => {
+    const s = await setUp();
+    const card = s.suggested();
+    s.disk.full = true;
+    s.ok("bot.create", s.create(card));
+    await s.worker.drain();
+    s.disk.full = false;
+    s.ok("bot.create", s.create(card));
+    await s.worker.drain();
+    expect(s.names()).toEqual(["Bot", "Ada", "Bo", "Maple"]);
+    expect(s.record.view((state) => state.bot("maple"))?.status).toBe("ready");
+    expect(s.cards()[0]!.line.receipt).toMatchObject({ botId: "maple", name: "Maple" });
+    expect(s.cards()[0]!.line.receipt).not.toHaveProperty("failed");
   });
 
   it("#5686: a later bot with the id of one deleted for good changes nothing on that one's card", async () => {

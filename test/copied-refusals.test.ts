@@ -96,7 +96,7 @@ const COPIES: ReadonlyArray<readonly [copy: At, engine: At]> = [
     ],
   ],
   [
-    [`${UI}/settings/UsagePage.tsx`, "USAGE_REFUSED"],
+    [`${UI}/settings/usage-chart.ts`, "USAGE_REFUSED"],
     [`${ENGINE}/devices/roles.ts`, "USAGE_REFUSED"],
   ],
   [
@@ -112,19 +112,19 @@ const COPIES: ReadonlyArray<readonly [copy: At, engine: At]> = [
     [`${ENGINE}/tasks/asking.ts`, "ASK_STOPPED"],
   ],
   [
-    [`${HOST}/host/paired-devices.ts`, /"([^"]+)": "name",/],
+    [`${CLIENT}/paired-devices.ts`, /"([^"]+)": "name",/],
     [
       `${ENGINE}/devices/devices.ts`,
       /isDeviceName\(payload\.name\)\) return \{ refused: "([^"]+)"/,
     ],
   ],
   [
-    [`${HOST}/host/paired-devices.ts`, "NOT_ALLOWED"],
+    [`${CLIENT}/paired-devices.ts`, "NOT_ALLOWED"],
     [`${ENGINE}/devices/roles.ts`, /BARE\.has\(kind\) \? "([^"]+)"/],
   ],
   // Said by the app's own client and main process, and copied by the page.
   [
-    [`${UI}/memory/NotPutBack.tsx`, "FILE_CHANGED"],
+    [`${UI}/memory/memory-edits.ts`, "FILE_CHANGED"],
     [`${CLIENT}/bots.ts`, "CHANGED_SINCE_READ"],
   ],
   [

@@ -74,7 +74,7 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - alert:
+    - group:
       - paragraph: Otto's turn reached the time limit
       - button "Dismiss this error"
       - paragraph: Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off.

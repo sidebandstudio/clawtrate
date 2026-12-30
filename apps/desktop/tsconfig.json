@@ -9,6 +9,7 @@
     "src/renderer/**/*.ts",
     "src/renderer/**/*.tsx",
     "src/fixture/**/*.ts",
-    "src/fixture/**/*.tsx"
+    "src/fixture/**/*.tsx",
+    "test/task-prefetch.test.ts"
   ]
 }

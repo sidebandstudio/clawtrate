@@ -32,6 +32,18 @@ export const STEPS_NAME = "Name";
 export const STEPS_WHEN = "When to use it";
 export const STEPS_WHEN_PLACEHOLDER = "What these steps are for";
 export const KEEP_IN = "Keep it in";
+export const CLEAR_CHANGES = {
+  title: "Clear this file?",
+  text: "You’ll lose your changes to this file.",
+  action: "Clear file",
+  cancel: "Keep editing",
+};
+export const REPLACE_DRAFT = {
+  title: "Replace this draft?",
+  text: "The new file will replace your unsaved changes.",
+  action: "Replace",
+  cancel: "Keep editing",
+};
 export const clearFile = (name: string) => `Clear ${name}`;
 /** The two scopes a person keeps a reference in, by their Memory page's names. */
 export const scopeChoices = (bot: string) =>
@@ -102,6 +114,7 @@ export const CANCEL = "Cancel";
 export const removeTitle = (name: string) => `Remove ${name}?`;
 export const REMOVE_FILE = "Remove file";
 export const REMOVE_MEMORY = "Remove memory";
+export const STEPS_EDITED = "Save or cancel your change in Skills before removing these steps.";
 export const STEPS_NOT_REMOVED = "Those steps changed, so they weren't removed.";
 export const STEPS_UNCHECKED =
   "Update Clawtrate on your bots' machine to check these steps before removing them.";
@@ -119,8 +132,12 @@ export function removeFileLine(bot: string, remembered: number): string {
   return `${bot} stops getting this file. ${kept}`;
 }
 /** What removing a memory does, and that the file it came from stays. */
-export const removeMemoryLine = (bot: string, file: string | null) =>
-  `${bot} stops getting this.${file === null ? "" : ` ${file} stays in ${bot}'s files.`}`;
+export function removeMemoryLine(bot: string, file: string | null, personal: boolean) {
+  const line = personal
+    ? "This removes the memory for every bot that uses your profile."
+    : `${bot} stops getting this.`;
+  return file === null ? line : `${line} ${file} stays in ${bot}'s files.`;
+}
 /** What removing a file the bot no longer has does: it only leaves the list. */
 export const removeMissingLine = (bot: string) =>
   `This takes it off the list. Nothing in ${bot}'s files changes.`;

@@ -135,6 +135,13 @@ import {
   type UnsentDraft,
 } from "./first-request-window.ts";
 import { AgentUpdate, isReady } from "../setup/FirstRun.tsx";
+import {
+  forgetStarters,
+  keepStarters,
+  starterId,
+  starterLeft,
+  type StarterPlan,
+} from "./starter-recovery.ts";
 import { FirstRequestField } from "./FirstRequestField.tsx";
 import { asksNotYetFact } from "@clawtrate/engine/ask-words";
 import { AskFirstChoice } from "./AskFirstChoice.tsx";
@@ -190,6 +197,7 @@ type Draft = {
   homeId: string | undefined;
   chosenOn: ReadStamp | null;
   name: string;
+  typedName?: boolean;
   /** What the person says the bot is for, kept as their text: required in New bot, optional first. */
   job: string;
   jobs?: JobDrafts | undefined;
@@ -266,6 +274,7 @@ type FirstDraft = {
   url: string | null;
   gatewayId: string | null;
   name: string;
+  typedName?: boolean;
   job?: string;
   jobs?: JobDrafts | undefined;
   picture?: PictureDraft | null;
@@ -368,6 +377,7 @@ export function NewBot({
           ...freshDraft(botHomeId),
           ...idOf(firstDraftFor(connection)),
           name: firstDraftFor(connection)?.name ?? FIRST_BOT_NAME,
+          typedName: firstDraftFor(connection)?.typedName === true,
           picture: firstDraftFor(connection)?.picture ?? null,
           job: firstDraftFor(connection)?.job ?? "",
           jobs: firstDraftFor(connection)?.jobs,
@@ -498,6 +508,7 @@ export function NewBot({
   const starterPictures = useRef<Partial<Record<StarterBotId, string | null>>>({});
   const starterUse = useRef<Required<StarterUse> | null>(null);
   /** What Create sent, which each starter is made on too. */
+  const plan = useRef<StarterPlan | null>(null);
   const starterSent = useRef<CreateChoices | null>(null);
   const rows$ = useRef<Partial<Record<StarterBotId, StarterRow>>>({});
   // Layout effects, so the guard changes as the dialog is committed, before a Create can resume.
@@ -542,11 +553,10 @@ export function NewBot({
     <Wait>{engineWaitLine(why, connection.computer, systemName(globalThis.navigator))}</Wait>
   );
   const cantMake = connection.status === "connected" && !admin ? "no-manage" : "reconnecting";
-  const [now] = useState(() => Date.now());
   const clock = useUsedUpClock(accounts.accounts);
   const keepFirstDraft = (
     typed: Pick<Draft, "id" | "name" | "job" | "jobs" | "picture" | "request" | "permissions"> &
-      Pick<Draft, "picked" | "named">,
+      Pick<Draft, "picked" | "named" | "typedName">,
     account: string | null,
     starters = ticked,
   ) => {
@@ -557,6 +567,7 @@ export function NewBot({
       url: gateway,
       gatewayId: openedOn,
       name,
+      ...(typed.typedName && { typedName: true }),
       ...(job ? { job } : {}),
       ...(jobs ? { jobs } : {}),
       ...(picture ? { picture } : {}),
@@ -662,12 +673,14 @@ export function NewBot({
     }
     // Closed while the starters are added, or before the first bot was opened: its request and
     // its unsent words still go to it.
-    if (madeFirst)
+    if (madeFirst) {
+      forgetStarters(plan.current);
       madeAway.give({
         bot: { on: openedOn, botId: madeFirst.botId, made: madeAt.current },
         ask: madeSetup.current,
         draft: madeUnsent.current,
       });
+    }
     onClose();
   };
   // What was changed of a suggestion goes as this closes, so it asks first. A Create that waits keeps
@@ -834,7 +847,8 @@ export function NewBot({
   }, [asks, bridge, openedOn, first, announce]);
   // The engine said after this opened that a Create of an earlier start made no bot: its form is back,
   // whole, while nothing is typed in this one. Before paint, and never over words of the person's.
-  const takesForm = !held && !preparing && isBlank(draft);
+  const untouched = isBlank(first ? { ...draft, account: signedIn, starters: ticked } : draft);
+  const takesForm = !held && !preparing && untouched;
   useLayoutEffect(() => {
     const form = takesForm ? takeForm(openedOn) : null;
     if (form === null) return;
@@ -848,7 +862,8 @@ export function NewBot({
     remember(firstDraft(openedOn), back);
     const { id, name, job = "", jobs, request = "", picked, picture = null, account } = back;
     const own = { id, name, job, jobs, request, picked, picture, ...choiceOf(back) };
-    setDraftState({ ...freshDraft(homeId), ...own, named: back.named });
+    const typedName = back.typedName === true;
+    setDraftState({ ...freshDraft(homeId), ...own, typedName, named: back.named });
     setSignedIn(account);
     setStartShown(back.start ?? null);
     setTicked(back.starters ?? []);
@@ -919,7 +934,7 @@ export function NewBot({
     first &&
     ready &&
     signedIn === null &&
-    !isBlank(draft) &&
+    !untouched &&
     suggestions.accounts.some((each) => each.id === startShown);
   const { candidates, starting, firstPick, firstChoice } = firstBotStart(
     first && ready ? (signedIn === null ? suggestions : accounts) : null,
@@ -940,7 +955,7 @@ export function NewBot({
   if (ready && !held && !preparing && called !== undefined && called !== draft.named)
     setDraftState((was) => ({ ...was, named: called }));
   // Kept beside the person's words also when it was first shown, or renamed, after they were typed.
-  const keepsStart = first && !held && !preparing && madeFirst === null && !isBlank(draft);
+  const keepsStart = first && !held && !preparing && madeFirst === null && !untouched;
   useEffect(() => {
     const kept = recall<FirstDraft>(firstDraft(openedOn));
     if (!keepsStart || ((kept?.start ?? null) === startShown && kept?.named === draft.named))
@@ -1454,7 +1469,10 @@ export function NewBot({
             connectionKey(connection),
             draft.id,
           );
-    if (tried) setLoaded(tried.id);
+    if (tried) {
+      setLoaded(tried.id);
+      if (first) plan.current = keepStarters(tried);
+    }
     // The form as it is now, with what its press chose, until it is known what became of this
     // Create: its request goes to its bot, or it comes back here whole, should the app end first. A
     // card keeps its own words, but not a question of the person's.
@@ -1607,7 +1625,7 @@ export function NewBot({
     setStartersBusy(true);
     announce(`Created ${botName}. Adding the starter bots`);
   };
-  const makeOne = async (starter: StarterBot): Promise<StarterRow> => {
+  const makeOne = async (starter: StarterBot, retry = false): Promise<StarterRow> => {
     const use = starterUse.current;
     if (!use) return { at: "failed", reason: "Nothing was sent." };
     const pressed = starterSent.current;
@@ -1622,7 +1640,13 @@ export function NewBot({
       starterPictures.current[starter.id] = avatar;
     }
     if (!avatar) return { at: "failed", reason: PICTURE_NOT_DRAWN };
-    return makeStarter(bridge, starter, use, avatar);
+    if (!plan.current) return makeStarter(bridge, starter, use, avatar);
+    const id = retry
+      ? await starterLeft(bridge, use.stamp, plan.current, starter.id)
+      : starterId(plan.current, starter.id);
+    if (id === null) return { at: "added" };
+    if (!id || !stands()) return { at: "failed", reason: NOT_CONFIRMED };
+    return makeStarter(bridge, starter, use, avatar, id);
   };
   const setRow = (id: StarterBotId, row: StarterRow) => {
     rows$.current = { ...rows$.current, [id]: row };
@@ -1636,8 +1660,10 @@ export function NewBot({
     rows$.current = settleCutShort(ticked, rows$.current);
     setStarterRows(rows$.current);
     if (!stands()) return;
-    if (allAdded) opensChat(botId);
-    else announce("Some starter bots weren’t added");
+    if (allAdded) {
+      forgetStarters(plan.current);
+      opensChat(botId);
+    } else announce("Some starter bots weren’t added");
   };
   const retryStarter = async (id: StarterBotId) => {
     if (!madeFirst || pending.current || !stands()) return;
@@ -1648,7 +1674,7 @@ export function NewBot({
     const before = starterRows[id];
     try {
       await tryStarterAgain(id, before, {
-        make: makeOne,
+        make: (starter) => makeOne(starter, true),
         finish: (botId) => finishStarter(bridge, botId, use.stamp),
         report: setRow,
       });
@@ -1900,14 +1926,15 @@ export function NewBot({
         data-size="lg"
         disabled={startersBusy || !canSubmitHere}
         onClick={() => {
-          if (stands())
-            onCreated(
-              madeFirst.botId,
-              undefined,
-              madeSetup.current,
-              madeUnsent.current,
-              madeAt.current,
-            );
+          if (!stands()) return;
+          forgetStarters(plan.current);
+          onCreated(
+            madeFirst.botId,
+            undefined,
+            madeSetup.current,
+            madeUnsent.current,
+            madeAt.current,
+          );
         }}
         data-testid="create"
       >
@@ -1954,7 +1981,9 @@ export function NewBot({
                   placeholder={FIRST_BOT_NAME}
                   value={draft.name}
                   disabled={preparing || held}
-                  onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
+                  onChange={(event) =>
+                    setDraft((was) => ({ ...was, name: event.target.value, typedName: true }))
+                  }
                 />
               </label>
               <div className="b-field">
@@ -1977,8 +2006,8 @@ export function NewBot({
                 onChoose={chooseFirstAccount}
                 disabled={preparing || (held && !stuck)}
                 gatewayLine=""
-                now={now}
-                engine={{ computer, onSetUp, installs }}
+                now={clock}
+                engine={{ computer, onSetUp, installs, showUsedUp: true }}
               />
             </div>
             <div className="b-create-review">
@@ -2130,7 +2159,7 @@ export function NewBot({
           data-refused={nameRefused ? "" : undefined}
           aria-describedby={nameRefused ? "b-name-error" : undefined}
           onChange={(event) => {
-            setDraft((was) => ({ ...was, name: event.target.value }));
+            setDraft((was) => ({ ...was, name: event.target.value, typedName: true }));
             setNameRefused(null);
           }}
           onKeyDown={(event) => {
@@ -2310,8 +2339,8 @@ export function NewBot({
           onChoose={choose}
           disabled={!admin || (holding && !stuck)}
           gatewayLine=""
-          now={now}
-          engine={{ computer, onSetUp, installs }}
+          now={clock}
+          engine={{ computer, onSetUp, installs, showUsedUp: true }}
         />
       </div>
     );

@@ -671,7 +671,7 @@ export function Reader({
                 {office.shown && <WideButton wide={whole} onWide={onWide} />}
               </>
             )}
-            {text !== null && (
+            {text ? (
               <button
                 type="button"
                 className="icon-button"
@@ -684,7 +684,7 @@ export function Reader({
                   <CopyIcon />
                 </CopyFace>
               </button>
-            )}
+            ) : null}
           </div>
           <p className="reader-meta">
             {[
@@ -830,6 +830,9 @@ export function Reader({
           role="region"
           aria-labelledby={nameId}
         >
+          {current === "source" && shown.encoding && (
+            <p className="reader-why artifact-cut">{ARTIFACT_WORDS.encoding(shown.encoding)}</p>
+          )}
           {current === "changes" && source.kind === "task" ? (
             <ChangesView
               bridge={bridge}

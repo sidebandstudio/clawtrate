@@ -32,6 +32,7 @@ it("#3227: the page's document runs only the runtime's scripts, in a sandboxed f
   const own = host.replace(JSON.stringify(frame), "").replace(JSON.stringify(worker), "");
   expect(own.match(/tell\(\{[^}]*\}\)/g)).toEqual([
     "tell({ opened: true, version: page.version })",
+    "tell({ field, tapped: data.tapped === true, version: page.version })",
     "tell({ editing: data.editing, version: page.version })",
     "tell({ edited: data.edited, version: page.version })",
     "tell({ appWrite: data.appWrite, sent: Date.now(), version: page.version })",
@@ -224,4 +225,35 @@ it("#6634: a fold fits the app once the pane settles, skipping the taller displa
   settle();
   expect(frames[0]!.style.height).toBe("640px");
   expect(frames).toHaveLength(1);
+});
+
+it("#8311: only an inline app's own frame can report two bounded field edges or a blur", async () => {
+  const { page, open, say, told } = await host();
+  open("plain");
+  say({ field: [20, 68] });
+  const input = { app: {}, source: btoa("<input>"), version: "list" };
+  page.open({ ...input, fills: true });
+  say({ field: [20, 68] });
+  page.open({ ...input, fills: false });
+  for (const field of [
+    [-1, 48],
+    [1, 1],
+    [50, 30],
+    [1, Infinity],
+    [NaN, 30],
+    ["1", 30],
+    [1, 16001],
+    [1, 2, 3],
+    {},
+  ])
+    say({ field });
+  say({ field: [20, 68], tapped: true, value: "private" });
+  say({ field: [21, 69], tapped: "true" });
+  say({ field: null });
+  expect(told).toEqual([
+    { ready: true },
+    { version: "list", field: [20, 68], tapped: true },
+    { version: "list", field: [21, 69], tapped: false },
+    { version: "list", field: null, tapped: false },
+  ]);
 });

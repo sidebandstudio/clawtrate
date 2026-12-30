@@ -540,7 +540,8 @@ describe("#4325: when one file can't go, neither do the others nor the message",
     const [id = ""] = relative(taskFiles, path).split(sep);
     const state = {
       storedFile: () => ({ id, taskId: e.taskId, messageId: "m", name: "budget.xlsx" }),
-      message: () => ({ role: "person", fromBot: null }),
+      message: () => ({ id: "m", role: "person", fromBot: null }),
+      leadOnlyInChat: () => false,
       fileHash: () => createHash("sha256").update("sheet").digest("hex"),
     };
     const context = {

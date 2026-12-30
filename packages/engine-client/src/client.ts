@@ -41,9 +41,11 @@ import {
   type DevicePaired,
   type MachineModels,
   type Payload,
+  type ServiceLink,
   type ShellBot,
   type ShellSubscription,
   type ShellTask,
+  type TaskLink,
 } from "@clawtrate/engine/wire";
 import {
   monotonic,
@@ -293,6 +295,8 @@ export type EngineClientOptions = {
   showsDrafts?: boolean;
   /** Setup can show a signed-in program that needs a paid plan. */
   showsNeedsPlan?: boolean;
+  /** Its app draws the widgets bots make: on the iPhone, only then can a bot make one. */
+  showsWidgets?: boolean;
   /**
    * The app reads which of a bot's words were on the way to its answer (`TranscriptItem.progress`),
    * as a call does to leave them out of what it reads aloud. An app says so for itself: without it
@@ -526,6 +530,11 @@ export interface EngineClient extends HostClient {
   canDuplicateOn(machineId: string | undefined): boolean;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
   subscriptions(): readonly ShellSubscription[] | null;
+  /**
+   * The links to Slack and Discord as the engine's latest shell has them, also past those the state
+   * holds (`MAX_SERVICE_LINKS`). They go with the connection, as the state's do.
+   */
+  serviceLinks(): readonly ServiceLink[];
   /** The engine's own key, as its welcome on this connection named it; null when it named none. */
   readonly engineKey: string | null;
   /** The local network as the welcome on this connection said it; undefined when it said none. */
@@ -537,6 +546,7 @@ export interface EngineClient extends HostClient {
    * offers is listed, made a bot or set up here. Before its first shell, the released ones.
    */
   offers(value: unknown): value is BotAgent;
+  widgetVersion(): { startedAt: number; revision: number } | undefined;
   /** Called after each shell is folded in; what it returns stops that. */
   onShell(listener: () => void): () => void;
   /**
@@ -645,6 +655,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsT3Code = false,
     showsDrafts = false,
     showsNeedsPlan = false,
+    showsWidgets = false,
     readsProgress = false,
     showsServiceWaits = false,
     showsWorkspaces = false,
@@ -716,7 +727,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const cacheRecord = (taskId: string, record: TaskRecord) => {
     if (cacheClosedTasks <= 0 || record.task === null) return;
     // Empty chats already render without a loading view (#3220); tasks with extra loaded pages or
-    // thread links (whose archived/deleted state is only refreshed on snapshot) reload fresh.
+    // thread links reload fresh.
     if (
       record.messages.length === 0 ||
       record.messages.length > MAX_CACHED_MESSAGES ||
@@ -739,8 +750,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let bots: readonly ShellBot[] = [];
   let subscriptions: readonly ShellSubscription[] | null = null;
   let offered: (value: unknown) => value is BotAgent = isOffered;
+  let serviceLinks: readonly ServiceLink[] = [];
   /** The sequence of the latest shell, and commands waiting for the shell to reach theirs. */
   let shellSequence = 0;
+  let widgetVersion: { startedAt: number; revision: number } | undefined;
   const shellListeners = new Set<() => void>();
   const pairedListeners = new Set<(paired: DevicePaired) => void>();
   const purgedListeners = new Set<(purged: BotPurged) => void>();
@@ -886,12 +899,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const update = (change: (state: ClawtrateState) => ClawtrateState) =>
     store.update((state) => {
       const next = change(state);
-      if (
-        state.connection.status !== "connected" ||
-        next.connection.status === "connected" ||
-        (next.connections === undefined && next.serviceLinks === undefined)
-      )
+      if (state.connection.status !== "connected" || next.connection.status === "connected")
         return next;
+      serviceLinks = [];
+      if (next.connections === undefined && next.serviceLinks === undefined) return next;
       const { connections: _leftAccounts, serviceLinks: _leftLinks, ...rest } = next;
       return rest;
     });
@@ -1011,6 +1022,45 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     if (record.task === null) earlierPages.delete(taskId);
     records.set(taskId, record);
     show(taskId);
+  };
+
+  // Deleting another task leaves no event in this chat. An archived task and a deleted one
+  // are both absent from the shell, even after a restore and delete while we were away.
+  const checkArchivedLinks = async (on: EngineSocket) => {
+    const ids = new Set<string>();
+    for (const { messages } of records.values()) {
+      for (const { line, links } of messages) {
+        if (line?.kind === "branched-from" && line.state === "archived") ids.add(line.taskId);
+        for (const link of links) if (link.state === "archived") ids.add(link.taskId);
+      }
+    }
+    const keys = [...ids];
+    const gone = new Set<string>();
+    for (let i = 0; i < keys.length; i += 100) {
+      const taskIds = keys.slice(i, i + 100);
+      const asked = client.readNow("tasks.missing", { taskIds });
+      if (asked === null) return;
+      const answer = (await asked.catch(() => null)) as { missing: unknown } | null;
+      if (socket !== on || !Array.isArray(answer?.missing)) return;
+      for (const id of taskIds) if (answer.missing.includes(id)) gone.add(id);
+    }
+    if (gone.size === 0) return;
+    const deleted = (link: Pick<TaskLink, "state" | "taskId">) =>
+      link.state === "archived" && gone.has(link.taskId);
+    for (const [taskId, record] of records) {
+      const messages = record.messages.map((message) => {
+        const { line, links } = message;
+        if (line?.kind === "branched-from" && deleted(line))
+          return { ...message, line: { ...line, state: "gone" as const } };
+        if (!links.some(deleted)) return message;
+        return {
+          ...message,
+          links: links.map((link) => (deleted(link) ? { ...link, state: "gone" as const } : link)),
+        };
+      });
+      if (messages.some((message, i) => message !== record.messages[i]))
+        setRecord(taskId, { ...record, messages });
+    }
   };
 
   /** A frame's change, folded as news. */
@@ -1133,6 +1183,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           ...(frame.botTeams && { botTeams: true as const }),
           ...(frame.apps && { apps: true as const }),
           ...(frame.appsStay && { appsStay: true as const }),
+          ...(frame.widgets && showsWidgets && { widgets: true as const }),
           ...(frame.shellChanges && { changes: true as const }),
         };
         send(shellFollow);
@@ -1184,12 +1235,16 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const as = pair !== null ? "pairing" : device ? "device" : "owner";
         // Its code is right, and it said why no wait for a yes starts.
         const nobody = pair !== null && frame.nobody === true;
-        connection({
-          status: "error",
-          error: refusal(frame.reason, as, frame.removed === true),
-          retryAt: null,
-          ...(nobody && { join: { expiresAt: clock.now(), ended: "nobody" as const } }),
-        });
+        update(({ widgets: _widgets, ...state }) => ({
+          ...state,
+          connection: {
+            ...state.connection,
+            status: "error",
+            error: refusal(frame.reason, as, frame.removed === true),
+            retryAt: null,
+            ...(nobody && { join: { expiresAt: clock.now(), ended: "nobody" as const } }),
+          },
+        }));
         return failAll();
       }
       case "result":
@@ -1216,7 +1271,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const previousSubscriptions = subscriptions;
         subscriptions = frame.subscriptions;
         offered = offeredBy(frame);
+        serviceLinks = frame.serviceLinks?.links ?? [];
         shellSequence = frame.sequence;
+        widgetVersion = frame.widgetVersion;
         for (const wait of reaching) {
           if (wait.sequence > frame.sequence) continue;
           reaching.delete(wait);
@@ -1278,6 +1335,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (shellRead) {
           shellRead = false;
           fold();
+          void checkArchivedLinks(on);
         } else asNews(fold);
         if (device) {
           const known = anothers;
@@ -1706,6 +1764,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     modelsOn.forget();
     subscriptions = null;
     shellSequence = 0;
+    widgetVersion = undefined;
     update((state) => ({
       ...initialState,
       transcripts: openTranscripts(),
@@ -1990,6 +2049,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         modelsOn.forget();
         subscriptions = null;
         shellSequence = 0;
+        widgetVersion = undefined;
         // What waits is sent only to the engine it was meant for: another one forgets it.
         if (reconnect) engineId = null;
       }
@@ -2048,6 +2108,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       modelsOn.forget();
       subscriptions = null;
       shellSequence = 0;
+      widgetVersion = undefined;
       engineId = null;
       const { target } = store.get().connection;
       update(() => ({
@@ -2554,8 +2615,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         store.get().workMachines?.some((each) => each.id === machineId && each.canDuplicate) ===
           true),
     subscriptions: () => subscriptions,
+    serviceLinks: () => serviceLinks,
     toldLimits: () => toldLimits(bots),
     offers: (value): value is BotAgent => offered(value),
+    widgetVersion: () => widgetVersion,
     onShell(listener) {
       shellListeners.add(listener);
       return () => shellListeners.delete(listener);

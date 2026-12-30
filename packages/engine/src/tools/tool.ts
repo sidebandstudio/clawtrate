@@ -89,6 +89,8 @@ export interface ToolContext {
   readonly elsewhere?: true;
   /** For such a session: the file this call names on that machine, as it offers it (`offer.ts`). */
   readonly offered?: OfferedFile;
+  /** Whether the other computer can give files to its bot as sent by another bot. */
+  takesBotFiles?(machineId: string): boolean;
   /** The session is one for real work from a person's private chat (`tools/work.ts`). */
   readonly work?: true;
   /**
@@ -610,6 +612,8 @@ export type ToolResult =
       readonly text: string;
       readonly startedTaskId?: string;
       readonly png?: string;
+      /** A Mac action that couldn't finish, even when the bot gets a normal reply. */
+      readonly forPerson?: string;
       readonly title?: string;
       /** It made nothing: what it was to make was there already, or was only suggested. */
       readonly existed?: true;

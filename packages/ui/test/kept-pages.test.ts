@@ -46,7 +46,7 @@ const now = (connection: object = {}, more: object = {}) =>
       { id: "here", gatewayId: "e1" },
       { id: "studio", gatewayId: "e2" },
     ],
-    apps: [{ id: "garden" }],
+    apps: [{ id: "garden", botId: "otto" }],
     ...more,
     connection: {
       ...initialState.connection,
@@ -177,6 +177,22 @@ it.each<[string, string[][], TypedField[], boolean]>([
   expect(store.left(placeOf("t1"))).toEqual(listed ? typed : undefined);
 });
 
+it("#8196: a page tells its place whether a new start drops what was typed, also as it comes back", () => {
+  const onTyped = vi.fn();
+  const page = open(placeOf("t1"), "1", { onTyped });
+  const rain: TypedField[] = [["Rain", "On", true]];
+  store.typed(page, rain, rain);
+  expect(onTyped).toHaveBeenLastCalledWith(rain, rain);
+  store.edited(page, true);
+  store.detach(page);
+  const back = vi.fn();
+  expect(open(placeOf("t1"), "1", { onTyped: back })).toBe(page);
+  expect(back).toHaveBeenLastCalledWith(rain, rain);
+  store.typed(page, []);
+  expect(back).toHaveBeenLastCalledWith([], []);
+  expect(onTyped).toHaveBeenCalledTimes(1);
+});
+
 it("#7990: saved out of sight, or given up, a page leaves nothing", () => {
   const page = type(placeOf("t1"), "beans");
   store.detach(page);
@@ -259,4 +275,133 @@ it("#7990: a quit asks about what was typed, shown, put away or left, and says i
   store.typed(open(placeOf("t1"), "2"), [["Rain", "On", true]]);
   expect(lost).toEqual([]);
   stop();
+});
+
+it("#7993: a refused entry warns once through a reset and a changed page", () => {
+  const place = placeOf("t1");
+  const app = JSON.stringify(["here", "e1", "p1", "", "", "garden"]);
+  let count = 0;
+  const stop = followUnsent((_, lost, entries) => {
+    count = lost.length + entries;
+  });
+  const page = type(place, "beans");
+  const fields = page.typed!;
+  store.entry(app, fields)("Too many entries are waiting to be saved.");
+  expect(count).toBe(1);
+  store.typed(page, []);
+  store.edited(page, false);
+  store.detach(page);
+  expect(count).toBe(1);
+  open(place, "2", { app: { values: () => [["note", "newer"]] } });
+  expect(store.refused(app)?.[0]?.fields).toEqual(fields);
+  for (const other of ["here", "e1", "p1", "garden"])
+    expect(store.refused(app.replace(other, "different"))).toBeUndefined();
+  store.entry(app, [["Choice", "beans", true]])(undefined);
+  expect(count).toBe(1);
+  store.entry(app, [["Idea", "peas", false]])(undefined);
+  expect(count).toBe(1);
+  store.entry(app, fields)(undefined);
+  expect(count).toBe(0);
+  expect(store.refused(app)).toBeUndefined();
+  store.entry(app, fields)("Not saved.");
+  store.follow(now({ pairingId: "p2" }));
+  expect(store.refused(app)).toBeUndefined();
+  expect(count).toBe(0);
+  stop();
+});
+
+it("#7993: copies survive another refusal, and a late success only clears its own copy", () => {
+  const app = JSON.stringify(["here", "e1", "p1", "", "", "garden"]);
+  const first: TypedField[] = [["Idea", "beans", false]];
+  const next: TypedField[] = [["Code", "peas", false, true]];
+  store.entry(app, first)("Not saved.");
+  const answer = store.entry(app, first);
+  store.entry(app, next)("Not saved.");
+  answer(undefined);
+  expect(store.refused(app)?.[0]?.fields).toEqual(next);
+  store.dismiss(app);
+  expect(store.refused(app)).toBeUndefined();
+});
+
+const garden = JSON.stringify(["here", "e1", "p1", "", "", "garden"]);
+const note = (words: string): TypedField[] => [["Note", words, false]];
+
+it("#7993: editing one form replaces its copy and a late save leaves its next refusal alone", () => {
+  const frame = Symbol();
+  const submit = (words: string, form = 1) => store.entry(garden, note(words), { frame, form });
+  let count = 0;
+  const stop = followUnsent((_, _lost, entries) => {
+    count = entries;
+  });
+  submit("pea")("First");
+  const late = submit("peas");
+  submit("pease")("Second");
+  submit("pease pudding")("Third");
+  late(undefined);
+  expect(count).toBe(1);
+  expect(store.refused(garden)?.[0]?.fields).toEqual(note("pease pudding"));
+  submit("peas")(undefined);
+  expect(count).toBe(0);
+  submit("same")("First");
+  submit("same", 2)("Second");
+  expect(count).toBe(2);
+  submit("same", 3)(undefined);
+  expect(count).toBe(2);
+  stop();
+});
+
+it("#7993: a note the app prefixes on each edit counts once until the next edit", () => {
+  const page = type(placeOf("t1"), "peas");
+  let count = 0;
+  const stop = followUnsent((_, lost, entries) => {
+    count = lost.length + entries;
+  });
+  store.entry(
+    garden,
+    [["", "Plan: peas", false, true]],
+    { frame: Symbol(), form: 1 },
+    page.typed![0],
+  )("Full");
+  expect(count).toBe(1);
+  store.typed(page, note("newer"));
+  expect(count).toBe(2);
+  stop();
+});
+
+it("#7993: a trimmed save matches a copy across designs regardless of a choice, never by the choice alone", () => {
+  store.entry(garden, [...note("beans "), ["Area", "Legs", true]])("Full");
+  store.entry(garden, [["Area", "Legs", true]])(undefined);
+  expect(store.refused(garden)).toHaveLength(1);
+  store.entry(garden, [...note("beans"), ["Area", "legs", true]])(undefined);
+  expect(store.refused(garden)).toBeUndefined();
+});
+
+it("#7993: the copy limit keeps the oldest and newest entries whole and says it is full", () => {
+  for (let i = 0; i < 100; i++) store.entry(garden, note(String(i)))("Full");
+  expect(store.full(garden)).toBe(true);
+  store.entry(garden, note("one too many"))("Full");
+  expect(store.refused(garden)?.[0]?.fields).toEqual(note("0"));
+  expect(store.refused(garden)).toHaveLength(100);
+  expect(store.refused(garden)?.at(-1)?.fields).toEqual(note("99"));
+  expect(store.full(garden)).toBe(true);
+  store.dismiss(garden);
+  expect(store.full(garden)).toBe(false);
+  const last = "x".repeat(999996);
+  store.entry(garden, note(last))("Long");
+  expect(store.full(garden)).toBe(true);
+  store.dismiss(garden);
+  const big = "x".repeat(600000);
+  store.entry(garden, note(big))("Long");
+  store.entry(garden, note(big + "!"))("Long");
+  expect(store.refused(garden)).toHaveLength(1);
+  expect(store.refused(garden)?.[0]?.fields).toEqual(note(big));
+  expect(store.full(garden)).toBe(true);
+});
+
+it("#7993: deleting the bot leaves the copy with its saved app until the app is removed", () => {
+  store.entry(garden, note("before"))("Full");
+  store.follow(now({}, { apps: [{ id: "garden", botId: "", saved: true }] }));
+  expect(store.refused(garden)?.[0]?.fields).toEqual(note("before"));
+  store.follow(now({}, { apps: [] }));
+  expect(store.refused(garden)).toBeUndefined();
 });

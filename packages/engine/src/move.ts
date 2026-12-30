@@ -1405,7 +1405,7 @@ export function moveLander(options: {
             source: taskSource(task.from),
             title: task.title,
             createdAt: task.createdAt,
-            ...(task.main === true && { main: true }),
+            ...(task.main === true && { main: true, moving: true }),
           });
           if (task.googleRead !== undefined) {
             taken("move.google-read", { id: taskOf(task.from), read: task.googleRead });

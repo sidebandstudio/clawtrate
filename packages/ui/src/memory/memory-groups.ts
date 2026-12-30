@@ -12,6 +12,13 @@ import { daysAgo, listDay, rowTime } from "../format.ts";
 
 export const ABOUT_YOU = "About you";
 export const ABOUT_YOU_LINE = "Shared with every bot that uses your profile.";
+export const ABOUT_YOU_ROW_LINE = "What your bots remember across chats.";
+export const factsWord = (count: number) =>
+  count === 0 ? "None yet" : count === 1 ? "1 fact" : `${count} facts`;
+export const ABOUT_YOU_FOOT = "A detail meant for just one bot belongs in its own memory.";
+export const ABOUT_YOU_CHANGED = "This changed while you were editing. Your text is kept here.";
+export const ADD_FACT = "Add fact";
+export const NOTHING_SAVED = "Nothing saved yet.";
 export const remembersGroup = (bot: string) => `${bot} remembers`;
 export const botGroupLine = (bot: string) => `Only ${bot} sees these.`;
 export const THIS_CONVERSATION = "This conversation";

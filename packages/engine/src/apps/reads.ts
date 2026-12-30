@@ -293,6 +293,7 @@ export function readApp(
         removedAt: Number(row.removed_at),
         purgedAt: Number(row.removed_at) + APP_KEEP_DAYS * 86_400_000,
         recordCount: Number(row.record_count),
+        ...(row.file_id !== null && { page: true }),
         ...(row.file_id &&
         row.page_task_id &&
         state.task(String(row.page_task_id)) &&

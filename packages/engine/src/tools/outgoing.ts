@@ -12,6 +12,7 @@ import {
   MAX_SENT_FILE_BYTES,
   type FilesRefused,
 } from "../wire/frames.ts";
+import { MAX_CARRY_BYTES } from "../carry.ts";
 import { safeName } from "../turns/files.ts";
 import { MAX_MAIL_FILE_BYTES, nameRefusal } from "./put.ts";
 import { typeOf } from "./send-file.ts";
@@ -35,6 +36,7 @@ export interface Carrier {
 }
 
 const MESSAGE: Carrier = { a: "a", noun: "message", most: MAX_MESSAGE_FILE_BYTES };
+export const MESSAGE_THERE: Carrier = { ...MESSAGE, most: MAX_CARRY_BYTES };
 /** The files of an email: at most 25 MB together. */
 export const EMAIL: Carrier = { a: "an", noun: "email", most: MAX_MAIL_FILE_BYTES };
 
@@ -48,7 +50,7 @@ const notSent = (
   name?: string,
   carrier: Carrier = MESSAGE,
 ): never =>
-  carrier === MESSAGE
+  carrier !== EMAIL
     ? refuse(`${words} Nothing was sent.`, {
         why,
         ...(name !== undefined && { name: name.slice(0, MAX_FILE_NAME_BYTES) }),
@@ -68,7 +70,7 @@ function givenAt(context: ToolContext, path: string) {
     const given = message?.fromBot === null || message?.checkInId != null;
     if (message?.role !== "person" || !given) return undefined;
     if (parts.length !== 2 || copy !== safeName(file.name)) return undefined;
-    return { id, copy, name: file.name, hash: state.fileHash(id) };
+    return { id, copy, name: file.name, hash: state.fileHash(id), messageId: message.id };
   });
 }
 
@@ -147,7 +149,7 @@ export async function readOutgoing(
   const { a, noun, most } = carrier;
   if (context.elsewhere) return notSent(FILES_ELSEWHERE, "from-elsewhere", undefined, carrier);
   // An email's card is the engine's own, whatever the bot's program asks itself.
-  if (context.ownAsk && carrier === MESSAGE) return notSent(OWN_ASK, "own-asks");
+  if (context.ownAsk && carrier !== EMAIL) return notSent(OWN_ASK, "own-asks");
   if (paths.length > MAX_MESSAGE_FILES) {
     const words = `${a === "a" ? "A" : "An"} ${noun} carries at most ${MAX_MESSAGE_FILES} files.`;
     return notSent(words, "too-many", undefined, carrier);
@@ -162,14 +164,21 @@ export async function readOutgoing(
     const shown = shownName(name);
     if (paths.indexOf(path) !== at)
       return notSent(`${shown} is named twice.`, "named-twice", name, carrier);
-    if (carrier !== MESSAGE && names.has(name.normalize("NFC")))
+    if (carrier === EMAIL && names.has(name.normalize("NFC")))
       return notSent(`Two of the files are named ${shown}.`, "named-twice", name, carrier);
     names.add(name.normalize("NFC"));
     // An email's card shows each name whole: none with a character that doesn't show.
-    const hidden = carrier !== MESSAGE && /[\p{Default_Ignorable_Code_Point}\u2800]/u.test(name);
+    const hidden = carrier === EMAIL && /[\p{Default_Ignorable_Code_Point}\u2800]/u.test(name);
     const badName = hidden ? HIDDEN_IN_NAME : nameRefusal(name);
     if (badName !== undefined) {
       return notSent(`${shown} can't go with ${a} ${noun}. ${badName}`, "bad-name", name, carrier);
+    }
+    if (
+      given &&
+      carrier !== EMAIL &&
+      context.record.view((state) => state.leadOnlyInChat(context.taskId, given.messageId))
+    ) {
+      return refuse(`${shown} was given to the lead while the team was removed. Nothing was sent.`);
     }
     const bytes = given ? givenBytes(context, given, carrier) : ownBytes(context, path, carrier);
     total += bytes.byteLength;
@@ -203,6 +212,7 @@ const OWN_ASK = "Files can't go with a message from this bot yet.";
 export async function takeOutgoing(
   context: ToolContext,
   paths: readonly string[],
+  carrier: Carrier = MESSAGE,
 ): Promise<{ files: OutgoingFile[]; release: () => void }> {
   const held: string[] = [];
   const release = (): void => {
@@ -211,9 +221,14 @@ export async function takeOutgoing(
     if (held.length > 0) context.sweepFiles();
   };
   try {
-    const files = await readOutgoing(context, paths, (bytes) => {
-      held.push(context.files.hold(bytes));
-    });
+    const files = await readOutgoing(
+      context,
+      paths,
+      (bytes) => {
+        held.push(context.files.hold(bytes));
+      },
+      carrier,
+    );
     const changed = files.find((file, at) => {
       const seen = context.approved?.[at];
       return seen !== undefined && (seen.hash !== file.hash || seen.name !== file.name);

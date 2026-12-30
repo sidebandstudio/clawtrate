@@ -16,7 +16,9 @@ import { SETTING_CHANGE_PROJECTORS, settingChangeView } from "./setting-changes.
 import { askedUpdateView } from "./asked-update.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView, saidWithoutOf } from "./bots/record.ts";
+import { forgetLeadOnly } from "./bots/lead-only.ts";
 import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
+import { WIDGET_PROJECTORS, widgetView } from "./widgets.ts";
 import { APP_PROJECTORS, appView } from "./apps/apps.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { anewFrom } from "./import/anew.ts";
@@ -64,6 +66,7 @@ import {
   startsOn,
   steerSentFor,
   isChatNote,
+  HANDED_REPLY,
   latestAttempt,
   queueTurn,
   refreshTask,
@@ -184,9 +187,7 @@ const HANDED_ENDS_SQL = `SELECT h.task_id, latest.id AS latest_id, CASE
     WHEN latest.status = 'stopped' THEN 'stopped'
     WHEN latest.status = 'failed' AND latest.failure_kind = 'usage-limit' THEN 'limit'
     WHEN latest.status = 'failed' THEN 'failed'
-    WHEN latest.status = 'finished' AND NOT EXISTS (SELECT 1 FROM messages
-      WHERE messages.task_id = h.source_task_id AND messages.from_task = h.task_id)
-      THEN 'no-reply' END AS ended
+    WHEN latest.status = 'finished' AND NOT ${HANDED_REPLY} THEN 'no-reply' END AS ended
   FROM handoffs h LEFT JOIN turns first ON first.id = h.turn_id
   LEFT JOIN turns latest ON latest.id = (SELECT attempt.id FROM turns attempt
     WHERE attempt.task_id = first.task_id AND attempt.message_id = first.message_id
@@ -430,7 +431,9 @@ const toMessage = (
     : { quotes: JSON.parse(String(row.quotes_json)) as NonNullable<Message["quotes"]> }),
   ...(row.reply_json == null
     ? {}
-    : { replyTo: JSON.parse(String(row.reply_json)) as MessageReply }),
+    : row.role === "bot"
+      ? { thread: JSON.parse(String(row.reply_json)) as MessageReply }
+      : { replyTo: JSON.parse(String(row.reply_json)) as MessageReply }),
   ...(row.app_id == null ? {} : { app: String(row.app_id) }),
   ...(row.answers_json == null
     ? {}
@@ -503,6 +506,10 @@ const SQL_HELD_FILE = `SELECT files.* FROM files
              JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
 const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
+// A routine can fail before a reply. Other turns in the same chat aren't its runs.
+const SQL_FAILED_ROUTINE_RUN = `SELECT 1 FROM turns JOIN messages ON messages.id = turns.message_id
+  WHERE turns.status = 'failed' AND turns.failure_kind IS NOT 'machine-away'
+    AND messages.check_in_id IS NOT NULL`;
 // The task's first message says what the task is, so it moves only when the next is a person's too.
 const SQL_OVERTAKEN = `SELECT 1 FROM messages AS own
   WHERE own.id = ? AND ${ownWords("own")}
@@ -960,11 +967,16 @@ export function stateView(
     },
     askingFrom: (taskId, takes) => askingFrom(db, taskId, takes),
     unreadOf: (person) => unreadOf(db, person),
+    failedRoutineRun: (turnId) =>
+      stmt(db, `${SQL_FAILED_ROUTINE_RUN} AND turns.id = ?`).get(turnId) !== undefined,
     newsAfter: (taskId, sequence) =>
       stmt(
         db,
         `SELECT 1 FROM events WHERE task_id = ? AND sequence > ?
-           AND kind IN ('bot.message', 'message.sent', 'file.sent', 'request.changed') LIMIT 1`,
+           AND (kind IN ('bot.message', 'message.sent', 'file.sent', 'request.changed')
+             OR (kind = 'turn.ended' AND EXISTS (
+               ${SQL_FAILED_ROUTINE_RUN} AND turns.id = json_extract(events.payload_json, '$.turnId')
+             ))) LIMIT 1`,
       ).get(taskId, sequence) !== undefined,
     atRest: (taskIds, now) => atRest(db, taskIds, now),
     saidAfter: (sequence, where) => saidAfter(db, sequence, where),
@@ -1103,6 +1115,7 @@ export function stateView(
     ...botTeamView(db),
     ...botTeamChatView(db),
     ...appView(db),
+    ...widgetView(db),
     ...importView(db),
     ...toolView(db),
     ...putView(db),
@@ -1217,6 +1230,8 @@ function keepTeamOrigins(db: DatabaseSync, tasks: string, id: string): void {
     `DELETE FROM meta WHERE key IN (
        SELECT ? || id FROM messages WHERE task_id IN (${tasks}) AND from_task IS NOT NULL)`,
   ).run(DETACHED_WRITE, id);
+  for (const row of db.prepare(`SELECT id FROM tasks WHERE id IN (${tasks})`).all(id))
+    forgetLeadOnly(db, String(row.id));
   db.prepare(
     `DELETE FROM meta WHERE key IN (SELECT ? || id FROM tasks WHERE id IN (${tasks}))`,
   ).run(DETACHED_TEAM, id);
@@ -1468,6 +1483,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BOT_TEAM_PROJECTORS,
   ...BOT_TEAM_CHAT_PROJECTORS,
   ...APP_PROJECTORS,
+  ...WIDGET_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...MOVE_PROJECTORS,
   ...TOOL_PROJECTORS,

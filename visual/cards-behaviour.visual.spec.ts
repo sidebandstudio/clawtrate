@@ -4,7 +4,19 @@
 // These checks are the cards themselves, Raw included: they open with "Show commands" on
 // (docs/design/conversation.md, 7.11); visual/quiet.visual.spec.ts checks the cards without it.
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, NOW, openFixture, repeatsAlone, settle, SIZES } from "./fixture.ts";
+import {
+  bareButtons,
+  contextFor,
+  hold,
+  holdClock,
+  NOW,
+  openFixture,
+  passes,
+  release,
+  repeatsAlone,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 
 /** The gateway's id for the fixture's question: run `run_7f3a91c2`, call `call_ask` (`askUserQuestionId`). */
@@ -173,6 +185,98 @@ test.describe("approval cards", () => {
     await expect(card.locator(".request-inset")).toBeHidden();
   });
 
+  async function twoApprovals(page: Page) {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await openFixture(page, "commands=show&scene=approval-pending", "light");
+    await recordCommands(page);
+    const above = (answered: boolean) =>
+      page.evaluate((answered) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => {
+          const key = "agent:otto:transcode-cache";
+          const chat = state.transcripts[key]!;
+          const first = chat.approvals[0]!;
+          const next = { ...first, id: "later", stepId: null, toolCallId: null };
+          const approvals = [
+            answered ? { ...first, status: "denied" as const, decision: "deny" as const } : first,
+            next,
+          ];
+          return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, approvals } } };
+        });
+      }, answered);
+    await above(false);
+    const buttons = approvalCard(page).getByRole("button", { name: "Allow once" });
+    await expect(buttons).toHaveCount(2);
+    await expect(buttons.first()).toBeEnabled();
+    await expect(buttons.last()).toBeEnabled();
+    await holdClock(page);
+    await expect(approvalCard(page).last()).toHaveAttribute("id", "card-approval-later");
+    return { above, buttons };
+  }
+
+  test("#7286: double-clicking Back cannot approve the next request when it slides into place", async ({
+    page,
+  }) => {
+    await twoApprovals(page);
+    const first = approvalCard(page).first();
+    const later = approvalCard(page).last().getByRole("button", { name: "Allow once" });
+    const spot = (await later.boundingBox())!;
+    const point = { x: spot.x + spot.width / 2, y: spot.y + spot.height / 2 };
+    await first.getByRole("button", { name: "Always allow…" }).click();
+    const back = first.getByRole("button", { name: "Back" });
+    // Align Back with the place Allow returns to when the form folds, regardless of font metrics.
+    await back.evaluate((button, { x, y }) => {
+      const box = button.getBoundingClientRect();
+      button.style.transform = `translate(${x - box.x - box.width / 2}px, ${y - box.y - box.height / 2}px)`;
+    }, point);
+    await passes(page, 501);
+    await expect(later).toBeEnabled();
+    await later.evaluate((button) => {
+      button.addEventListener("click", () => button.setAttribute("data-hit", ""), { once: true });
+    });
+    await page.mouse.dblclick(point.x, point.y);
+    await expect(back).toBeHidden();
+    expect(await sent(page)).toEqual([]);
+    await expect(later).toHaveAttribute("data-hit", "");
+    await expect(later).toBeDisabled();
+    await expect(later).toHaveAttribute("data-arriving", "");
+    await expect(first.getByRole("button", { name: "Allow once" })).toBeEnabled();
+    await passes(page, 501);
+    await expect(later).toBeEnabled();
+    await later.click();
+    expect((await sent(page)).map((command) => command.decision)).toEqual(["allow-once"]);
+  });
+
+  test("#7286: when the approval above is answered elsewhere, its replacement ignores the first click", async ({
+    page,
+  }) => {
+    const { above, buttons } = await twoApprovals(page);
+    const spot = (await buttons.first().boundingBox())!;
+    await above(true);
+    await expect(buttons).toHaveCount(1);
+    // Place the surviving button exactly under the pointer, independent of the folded line's height.
+    await buttons.evaluate((button, top) => {
+      button.style.transform = `translateY(${top - button.getBoundingClientRect().top}px)`;
+    }, spot.y);
+    const point = { x: spot.x + spot.width / 2, y: spot.y + spot.height / 2 };
+    expect(
+      await buttons.evaluate(
+        (button, { x, y }) => button.contains(document.elementFromPoint(x, y)),
+        point,
+      ),
+    ).toBe(true);
+    await page.mouse.click(point.x, point.y);
+    await expect(buttons).toBeDisabled();
+    await expect(buttons).toHaveAttribute("data-arriving", "");
+    expect(await bareButtons(approvalCard(page).last(), "Moving approval")).toEqual([]);
+    expect(await sent(page)).toEqual([]);
+    await passes(page, 501);
+    await expect(buttons).toBeEnabled();
+    await buttons.click();
+    await expect(approvalCard(page).last()).toHaveAttribute("data-state", "allowed");
+    expect((await sent(page)).map((command) => command.decision)).toEqual(["allow-once"]);
+  });
+
   test("F-163 F-325: Allow once goes through the engine: Sending…, then Allowed once, with focus on the resolved line", async ({
     page,
   }) => {
@@ -336,6 +440,8 @@ test.describe("approval cards", () => {
   test("F-167: a routine's grant takes whole days from 1 to 3650", async ({ page }) => {
     await openFixture(page, "commands=show&scene=approval-routine", "light");
     await recordCommands(page);
+    // Opening the form and correcting the days must not start a new wait for the pointer.
+    await holdClock(page);
     const card = approvalCard(page);
     await card.getByRole("button", { name: "Always allow…" }).click();
     const form = card.getByRole("group", { name: "Always allow" });
@@ -402,6 +508,7 @@ test.describe("approval cards", () => {
     page,
   }) => {
     await openFixture(page, "commands=show&scene=approval-refused", "light");
+    await recordCommands(page);
     const card = approvalCard(page);
     // Opened already refused: the reason, and the choices beside it.
     await expect(card.getByRole("alert")).toHaveText(
@@ -416,6 +523,10 @@ test.describe("approval cards", () => {
       card.getByRole("group", { name: "Always allow" }).locator(".request-actions button"),
     ).toHaveText(["Try again", "Allow once instead", "Back", "Deny"]);
     await card.getByRole("button", { name: "Allow once instead" }).click();
+    expect((await sent(page)).map((command) => command.decision)).toEqual([
+      "allow-always",
+      "allow-once",
+    ]);
     await expect(card.getByRole("alert")).toContainText("refused");
   });
 
@@ -649,7 +760,7 @@ test.describe("approval cards", () => {
     // A question answered here: the same, with the answer as sent.
     await openFixture(page, "gateway=on&commands=show&scene=question-single", "light");
     card = questionCard(page);
-    await card.getByRole("radio", { name: /A week/ }).click();
+    await card.getByRole("button", { name: /A week/ }).click();
     await expect(card).toHaveAttribute("data-state", "answered");
     await card.getByRole("button", { name: "Raw" }).click();
     panel = card.getByRole("region", { name: "What the gateway sent" });
@@ -752,11 +863,28 @@ test.describe("question cards", () => {
       name: "Otto asks: How long should I keep the cache in /srv/scratch before deleting it?",
     });
     await expect(card.getByRole("button", { name: "Dismiss Otto's question" })).toBeVisible();
-    const options = card.getByRole("radio");
+    const options = card.getByRole("group").getByRole("button");
     await expect(options.locator(".option-key")).toHaveText(["A", "B", "C", "D"]);
     await expect(options.nth(0)).toContainText("A weekDelete it next Monday");
     await expect(options.nth(1).locator(".option-sub")).toHaveCount(0);
     await expect(card.getByPlaceholder("Type your own answer")).toBeVisible();
+  });
+
+  test("#8426: choices that send are buttons under the question and arrows only move focus", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=question-single", "light");
+    const card = questionCard(page);
+    const choices = card.getByRole("group", { name: /How long should I keep/ }).getByRole("button");
+    await expect(choices).toHaveCount(4);
+    await choices.first().press("ArrowDown");
+    await expect(choices.nth(1)).toBeFocused();
+    await expect(choices.nth(1)).toBeEnabled();
+    await hold(page);
+    await page.keyboard.press("a");
+    await expect(choices.first()).toHaveAttribute("aria-pressed", "true");
+    await release(page);
+    await expect(card.locator(".answer")).toHaveText("AA week");
   });
 
   test("F-113: choosing an option answers at once; the card keeps the title and shrinks to the answer with a check", async ({
@@ -765,7 +893,7 @@ test.describe("question cards", () => {
     await openFixture(page, "commands=show&scene=question-single", "light");
     await recordCommands(page);
     const card = questionCard(page);
-    await card.getByRole("radio", { name: /A week/ }).click();
+    await card.getByRole("button", { name: /A week/ }).click();
     await expect(card).toHaveAttribute("data-state", "answered");
     await expect(card.locator(".request-title")).toHaveText(
       "How long should I keep the cache in /srv/scratch before deleting it?",
@@ -789,7 +917,7 @@ test.describe("question cards", () => {
   }) => {
     await openFixture(page, "commands=show&scene=question-single", "light");
     const card = questionCard(page);
-    await card.getByRole("radio", { name: /A week/ }).click();
+    await card.getByRole("button", { name: /A week/ }).click();
     await expect(card).toHaveAttribute("data-state", "answered");
     // History then holds the ask_user call and the bot's next reply, as the gateway records them.
     await page.evaluate(() => {
@@ -936,7 +1064,7 @@ test.describe("question cards", () => {
 
     await openFixture(page, "commands=show&scene=question-single", "light");
     await recordCommands(page);
-    await questionCard(page).getByRole("radio").first().focus();
+    await questionCard(page).getByRole("group").getByRole("button").first().focus();
     await page.keyboard.press("Escape");
     await expect(questionCard(page).locator(".answer")).toHaveText(["Dismissed"]);
   });
@@ -1078,7 +1206,7 @@ test.describe("question cards", () => {
     await recordCommands(page);
     const answers = async () =>
       (await sent(page)).filter((command) => command.type === "answerQuestion");
-    await questionCard(page).getByRole("radio").first().focus();
+    await questionCard(page).getByRole("group").getByRole("button").first().focus();
     for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
     const field = questionCard(page).getByPlaceholder("Type your own answer");
     await field.fill("Two weeks");
@@ -1099,7 +1227,7 @@ test.describe("question cards", () => {
     const answers = async () =>
       (await sent(page)).filter((command) => command.type === "answerLateQuestion");
     const card = page.getByTestId("late-question-card");
-    await card.getByRole("radio").first().focus();
+    await card.getByRole("group").getByRole("button").first().focus();
     for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
     const field = card.getByPlaceholder("Type your own answer");
     await field.fill("Ten days");

@@ -34,6 +34,13 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import {
+  clearEarlierAnswers,
+  finishEarlierAnswers,
+  NOT_ANEW_LINE,
+  REMOVED_THROUGH,
+  removalSeam,
+} from "./earlier-answers.ts";
 import { openHomeRecord } from "./home.ts";
 import {
   CopyGoneError,
@@ -53,6 +60,7 @@ import {
 } from "./record-copy.ts";
 import { HomeInUseError } from "./home.ts";
 import {
+  EARLIER_ANSWERS_MIGRATION,
   flushToDrive,
   readMeta,
   RecordTooNewError,
@@ -69,6 +77,8 @@ import {
  * opened to apps since; one whose mark is its schema, or higher, has.
  */
 export const OPENED_KEY = "opened_for_schema";
+/** Whether a start changed private answers. Only an explicit zero lets it keep copies from before 135. */
+export const EARLIER_ANSWERS_FOUND = "earlier-answers-found";
 
 /** The schema the record `db` holds was last opened to apps at; 0 when it never was, by this mark. */
 export function openedFor(db: DatabaseSync): number {
@@ -87,6 +97,10 @@ export function markOpened(db: DatabaseSync, schema: number): void {
 export const CLOSED_MS = 5_000;
 /** A version whose start failed this many times in a row stops migrating and holds the record closed. */
 export const MAX_FAILED_STARTS = 3;
+
+/** How often the safety copy is tried again after a rewrite of the file that broke off, and how soon. */
+const COPY_AGAIN = 4;
+const COPY_AGAIN_MS = 500;
 
 /** The start of a version that migrated and has not committed, in the home. */
 export const ATTEMPT_FILE = "engine-start.json";
@@ -180,7 +194,7 @@ export const clearAttempt = (home: string): void =>
  * A switch to a version that migrates, written in its home by the update before it points
  * `current` at the new version, and retired once its outcome is durable: by the new version when
  * it commits, by the version it came from after a verified restore, or when it finds the switch
- * abandoned before anything changed. While it is there no copy and no record set aside is removed.
+ * abandoned before anything changed. While it is there the expiry check waits.
  */
 export interface PendingSwitch {
   from: string;
@@ -453,8 +467,7 @@ export function isNeeded(home: string, name: string): boolean {
  * `removeExpired` in a home whose engine is not open, under the home's lock the caller holds, so no
  * start changes its note, its copy or the list of copies meanwhile. The copy a start not finished
  * may still put back stays past its date, a start held included. That ends when an engine opens
- * here: from then on no copy is ever put back, and the open engine removes by date alone, whatever
- * is left of a note.
+ * here. After the mark a remaining note no longer protects a copy from expiry.
  */
 export function removeUnneeded(home: string, now: number, _lock: HomeLock): void {
   removeExpired(home, now, neededIn(home));
@@ -486,6 +499,8 @@ export interface StartOpen {
   reads?: number;
   /** Where the packaged program's version folders are, for pointing `current` at a newer one. */
   root?: string;
+  /** Told a fixed line when the record could not be written anew, which ends no start. */
+  log?: (line: string) => void;
 }
 
 /** Opens a record no engine holds, and holds it: its exclusive lock, kept while it is open. */
@@ -605,6 +620,22 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       ...(copyGone && { copyGone }),
     };
   };
+  let brokeOff = false;
+  const notAnew = (begun: boolean) => {
+    brokeOff = begun;
+    options.log?.(NOT_ANEW_LINE);
+  };
+  /** The safety copy. The disk can give the room of a rewrite that broke off back a moment late. */
+  const copyOf = (record: DatabaseSync) => {
+    for (let again = brokeOff ? COPY_AGAIN : 0; ; again--) {
+      try {
+        return copyWith(record, home, now);
+      } catch (error) {
+        if (again === 0 || !isFull(error)) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, COPY_AGAIN_MS);
+      }
+    }
+  };
   let attempt: Attempt | undefined;
   let db: DatabaseSync;
   try {
@@ -612,14 +643,22 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       if (mine !== undefined && mine.failures >= MAX_FAILED_STARTS) {
         throw new HeldStart("failing", mine.reason ?? "");
       }
+      // Prepare the live record before making a new copy. An inherited one stays as it is
+      // until the open mark.
+      try {
+        clearEarlierAnswers(record, recordPath, notAnew);
+      } catch (error) {
+        throw noCopy(error, home, "the record could not be made ready to copy");
+      }
       // A start that repeats reuses the copy from before the first migration, never a newer one.
       let copy = mine !== undefined && ownCopy(home, mine) ? mine.copy : undefined;
       let copyLink = copy === undefined ? undefined : mine!.copyLink;
       if (copy === undefined) {
         try {
-          const made = copyWith(record, home, now);
+          const made = copyOf(record);
           copy = made.name;
           copyLink = made.link;
+          removalSeam.after?.("copied");
         } catch (error) {
           throw noCopy(error, home, "the copy could not be written");
         }
@@ -642,6 +681,14 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       } catch (error) {
         throw noCopy(error, home, "the note of the start could not be written");
       }
+      // Persist the result before migration. An interrupted attempt may already have blanked the
+      // rows, so count its durable change mark too, even when this pass found nothing more to do.
+      if (schema < EARLIER_ANSWERS_MIGRATION)
+        writeMeta(
+          record,
+          EARLIER_ANSWERS_FOUND,
+          readMeta(record, REMOVED_THROUGH) === undefined ? 0 : 1,
+        );
     });
   } catch (error) {
     if (error instanceof HeldStart) return held(error.why, error.message, error.room);
@@ -658,6 +705,9 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   if (attempt !== undefined) return { mode: "closed", db, attempt };
   let carriesOn = false;
   try {
+    // An earlier start had no room for it, or it failed there: once at each start, before any app.
+    // Not at the restart of an update that doesn't migrate, which waits a minute at most for it.
+    if (readSwitch(home)?.migrates !== false) finishEarlierAnswers(db, recordPath, notAnew);
     const schema = schemaOf(db);
     if (mine !== undefined && openedFor(db) < schema && mine.to === schema) {
       // An earlier start of this version migrated it and ended before it committed.

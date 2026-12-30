@@ -251,6 +251,7 @@ async function answers(page: Page, given: Record<string, unknown>) {
       const host = window as unknown as {
         clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
         importAnswers?: Record<string, unknown>;
+        importSent?: unknown;
         later?: (answer: unknown) => void;
         chosenPaths?: string[];
       };
@@ -258,6 +259,7 @@ async function answers(page: Page, given: Record<string, unknown>) {
         const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
         host.importAnswers = {};
         host.clawtrateFixture.invoke = (command) => {
+          if (command.type === "importStart") host.importSent = command;
           const table = host.importAnswers!;
           // A chosen folder's own answer: "refused" as the engine refuses it.
           const path = (command as { path?: string }).path;
@@ -367,6 +369,7 @@ async function firstRun(
   theme: Theme,
   options: {
     bots?: ImportBotPreview[];
+    routineWarning?: ImportResult["routineWarning"];
     hermes?: boolean;
     readable?: boolean;
     two?: boolean;
@@ -386,7 +389,11 @@ async function firstRun(
       options.homes ??
       homes(options.hermes ?? true, options.readable ?? true, options.two ?? false, options.why),
     importPreview: {
-      [OC]: { product: "openclaw", bots: options.bots ?? FOUR },
+      [OC]: {
+        product: "openclaw",
+        bots: options.bots ?? FOUR,
+        routineWarning: options.routineWarning,
+      },
       [OC_CLAWTRATE]: { product: "openclaw", bots: HERMES_BOTS },
       [HERMES]: { product: "hermes", bots: HERMES_BOTS },
     },
@@ -602,6 +609,38 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("in-the-way"));
       });
 
+      test("#7102: after Back, Bring sends only the bot and agent chosen before", async ({
+        page,
+      }) => {
+        const opened = await choose(page, theme, FOUR.slice(0, 2));
+        await page.evaluate(
+          (engineAgents) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state) => ({ ...state, engineAgents }));
+          },
+          [agent("claude", "ready"), agent("codex", "ready")],
+        );
+        await opened.getByRole("checkbox", { name: "Juniper" }).uncheck();
+        await opened.getByRole("button", { name: /^Runs on, Otto/ }).click();
+        await page.getByRole("menuitemradio", { name: "Codex" }).click();
+        await opened.getByRole("button", { name: "Back" }).click();
+        await opened.getByRole("button", { name: "Bring over", exact: true }).click();
+        await expect(opened.getByRole("checkbox", { name: "Juniper" })).not.toBeChecked();
+        await expect(opened.getByRole("button", { name: "Runs on, Otto: Codex" })).toBeVisible();
+        await opened.getByRole("button", { name: "Bring 1 bot over" }).click();
+        await expect
+          .poll(() =>
+            page.evaluate(() => (window as unknown as { importSent?: unknown }).importSent),
+          )
+          .toMatchObject({
+            home: OC,
+            bots: [FOUR[0]!.source],
+            agent: {
+              [FOUR[0]!.source]: { agent: "codex", subscription: "codex", permissions: "full" },
+            },
+          });
+      });
+
       test("F-750: every bot ticked, its counts, what it runs on, one press; a press on a row toggles it", async ({
         page,
       }) => {
@@ -738,7 +777,15 @@ for (const theme of ["dark", "light"] as const) {
       });
 
       test("9: again later, only what is new", async ({ page }) => {
-        const opened = await choose(page, theme, AGAIN);
+        const opened = await sheet(page, theme, {
+          bots: AGAIN,
+          hermes: false,
+          routineWarning: "unchecked",
+        });
+        await opened.getByRole("button", { name: "Bring over" }).click();
+        await expect(
+          opened.getByText("Clawtrate couldn't check for routines, so none will come over."),
+        ).toBeVisible();
         await expect(opened.getByTestId("bring-bot")).toHaveText([
           /Already here · 6 new chats/,
           /Already here · nothing new/,
@@ -763,7 +810,10 @@ for (const theme of ["dark", "light"] as const) {
       });
 
       test("5: what came, Open each, Undo, and what stayed behind", async ({ page }) => {
-        const opened = await landed(page, theme);
+        const opened = await landed(page, theme, { ...DONE, routineWarning: { withoutBot: 2 } });
+        await expect(
+          opened.getByText("2 routines stay in OpenClaw because their bots aren't there any more."),
+        ).toBeVisible();
         await expect(opened.getByTestId("bring-here").first()).toContainText(
           "112 chats · 3 routines, paused · 5 skills",
         );

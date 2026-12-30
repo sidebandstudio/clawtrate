@@ -601,6 +601,81 @@ describe("memory edge cases", () => {
 describe("the archive of what a bot forgot", () => {
   const READER: MemorySource = { by: "bot", botId: "planner", taskId: TASK, turnId: "turn-2" };
 
+  it.each(["bot", "personal"] as const)(
+    "#8071: Forget and Undo keep a link and its lines in a %s file with a byte order mark",
+    (scope) => {
+      const { place, botsRoot, id } = setUp();
+      const by = { ...READER, botId: id };
+      mkdirSync(place.profile, { recursive: true });
+      const file =
+        scope === "bot" ? join(botsRoot, id, "MEMORY.md") : join(place.profile, "USER.md");
+      const note = "* [Hall](https://example.com/a)\r\n  upstairs.\r\n";
+      const original = `\uFEFF- First.\r\n${note}- Last.\r\n`;
+      writeFileSync(file, original);
+      const gone = forget(place, id, TASK, scope, "Hall upstairs.", by, 2000)!;
+      const left = readFileSync(file, "utf8");
+      restore(place, id, "turn-2", "Hall upstairs.");
+      expect(readFileSync(file, "utf8")).toBe(original);
+      expect(left).toBe(original.replace(note, ""));
+      expect(gone.text).toBe("Hall\nupstairs.");
+    },
+  );
+
+  it.each(["remember", "replace", "forget", "archive"])(
+    "#8072: a bot leaves unreadable bytes intact on %s",
+    (action) => {
+      const { place, botsRoot, id } = setUp();
+      const by = { ...READER, botId: id };
+      const file = join(botsRoot, id, "MEMORY.md");
+      const archive = join(botsRoot, id, "archive/memory.md");
+      mkdirSync(join(botsRoot, id, "archive"), { recursive: true });
+      const unreadable = Buffer.from("- Caf\xe9\n- Tea.\n", "latin1");
+      writeFileSync(file, action === "archive" ? "- Tea.\n" : unreadable);
+      if (action === "archive") writeFileSync(archive, unreadable);
+      const before = readFileSync(file);
+      const save = () => {
+        if (action === "remember") return remember(place, id, TASK, "bot", "Water.", by, 2000);
+        if (action === "replace")
+          return replace(place, id, TASK, "bot", "Tea.", "Water.", by, 2000);
+        return forget(place, id, TASK, "bot", "Tea.", by, 2000);
+      };
+      expect(save).toThrow(/characters that can't be read/);
+      expect(readFileSync(file)).toEqual(before);
+      if (action === "archive") expect(readFileSync(archive)).toEqual(unreadable);
+    },
+  );
+
+  it("#8072: Undo leaves a forgotten note and its entry alone when the archive cannot be rewritten", () => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    const archive = join(botsRoot, id, "archive/memory.md");
+    const original = "- [Hall](https://example.com/a)\n";
+    writeFileSync(file, original);
+    forget(place, id, TASK, "bot", "Hall", { ...READER, botId: id }, 2000);
+    const kept = readFileSync(archive);
+    const damaged = Buffer.concat([kept, Buffer.from([0xe9, 0x0a])]);
+    writeFileSync(archive, damaged);
+    const undo = () => restore(place, id, "turn-2", "Hall");
+    expect(undo).toThrow(/archive.*can't be changed/);
+    expect(readFileSync(file, "utf8")).toBe("");
+    expect(readFileSync(archive)).toEqual(damaged);
+
+    writeFileSync(archive, Buffer.concat([kept, Buffer.from("\uFFFD\n")]));
+    expect(undo()).toBe("Hall");
+    expect(readFileSync(file, "utf8")).toBe(original);
+    changeItem(place, id, listMemory(place, id).items[0]!.id, null, 3000);
+    expect(undo).toThrow(/no longer in the archive/);
+    expect(readFileSync(file, "utf8")).toBe("");
+  });
+
+  it("#8072: a genuine replacement character remains readable when a bot saves a note", () => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    writeFileSync(file, "- The symbol is \uFFFD.\n");
+    remember(place, id, TASK, "bot", "Tea.", { ...READER, botId: id }, 2000);
+    expect(readFileSync(file, "utf8")).toBe("- The symbol is \uFFFD.\n\n- Tea.\n");
+  });
+
   it("#6429: Undo restores the exact block in its place with its original writer and time", () => {
     const { place, botsRoot, id } = setUp();
     const file = join(botsRoot, id, "USER.md");
@@ -1519,6 +1594,75 @@ describe("Undo of a correction holds to the change its receipt shows", () => {
     expect(() => remember(place, id, TASK, "bot", next, bot, 5000)).toThrow("that was corrected");
     expect(readFileSync(join(botsRoot, id, "MEMORY.md"), "utf8")).toBe("");
     expect(remember(place, id, TASK, "bot", old, bot, 6000).existed).toBe(false);
+  });
+
+  it.each(["bot", "task", "personal"] as const)(
+    "#8083: after Undo a chat follows a later edit and removal of the restored %s note",
+    (scope) => {
+      const { place, botsRoot, id } = setUp();
+      addItem(place, id, scope, "Thursday.", TASK, 1000);
+      const receipt = correct(place, id, scope, "Thursday.", "Friday.", "turn-2", 2000);
+      undo(place, id, receipt, 3000);
+      const now = () => read(place, id, receipt);
+      const listed = () => listMemory(place, id).items[0]!;
+      expect(now()).toMatchObject({ state: "undone", current: "Thursday." });
+      changeItem(place, id, listed().id, "Saturday.", 4000);
+      expect(now()).toMatchObject({ state: "changed", current: "Saturday.", reaches: true });
+      expect(turnText(botsRoot, id, { taskId: TASK, profile: place.profile })).toContain(
+        "Saturday.",
+      );
+      expect(() => undo(place, id, receipt, 5000)).toThrow("already back");
+      changeItem(place, id, listed().id, null, 6000);
+      expect(now()).toMatchObject({ state: "gone", current: null, reaches: false });
+      addItem(place, id, scope, "Thursday.", TASK, 7000);
+      expect(now()).toMatchObject({ state: "gone", current: null, reaches: false });
+    },
+  );
+
+  it("#8083: when Thursday was saved again before Undo, the chat follows the copy Undo kept", () => {
+    const { place, id } = setUp();
+    addItem(place, id, "bot", "Thursday.", undefined, 1000);
+    const receipt = correct(place, id, "bot", "Thursday.", "Friday.", "turn-2", 2000);
+    addItem(place, id, "bot", "Thursday.", undefined, 2500);
+    undo(place, id, receipt, 3000);
+    expect(texts(place, id)).toEqual(["Thursday."]);
+    expect(read(place, id, receipt)).toMatchObject({
+      state: "undone",
+      current: "Thursday.",
+      reaches: true,
+      was: { updatedAt: 1000 },
+    });
+    const kept = listMemory(place, id).items[0]!;
+    expect(kept.updatedAt).toBe(2500);
+    changeItem(place, id, kept.id, "Saturday.", 4000);
+    expect(read(place, id, receipt)).toMatchObject({ state: "changed", current: "Saturday." });
+  });
+
+  it("#8083: an older Undo without the surviving note's id still reports what it put back", () => {
+    const { place, botsRoot, id } = setUp();
+    addItem(place, id, "bot", "Thursday.", undefined, 1000);
+    const receipt = correct(place, id, "bot", "Thursday.", "Friday.", "turn-2", 2000);
+    addItem(place, id, "bot", "Thursday.", undefined, 2500);
+    undo(place, id, receipt, 3000);
+    const archive = join(botsRoot, id, "archive/memory.md");
+    writeFileSync(archive, readFileSync(archive, "utf8").replace(/,"restoredId":"[^"]+"/, ""));
+    changeItem(place, id, listMemory(place, id).items[0]!.id, "Saturday.", 4000);
+    expect(read(place, id, receipt)).toMatchObject({ state: "undone", current: "Thursday." });
+  });
+
+  it("#8083: after undoing a merge the chat follows the restored link, not its neighbour", () => {
+    const { place, id } = setUp();
+    addItem(place, id, "bot", "[Plan](https://example.com/a)", undefined, 1000);
+    addItem(place, id, "bot", "Trip.", undefined, 1200);
+    const receipt = correct(place, id, "bot", "Plan", "Trip.", "turn-2", 2000);
+    undo(place, id, receipt, 3000);
+    expect(read(place, id, receipt)).toMatchObject({ state: "undone", current: "Plan" });
+    const note = listMemory(place, id).items[0]!;
+    editItem(place, id, note.id, "[Plan](https://example.com/b)", 4000, {
+      revision: note.revision!,
+    });
+    expect(read(place, id, receipt)).toMatchObject({ state: "changed", current: "Plan" });
+    expect(texts(place, id)).toEqual(["Plan", "Trip."]);
   });
 
   it("#3736: a correction to words another item already holds leaves that item be, and Undo puts back only the one it took", () => {

@@ -212,7 +212,7 @@ describe("a page still starting past its time, where it can't be seen", () => {
 
 describe("what was set on a page whose frame was removed", () => {
   /** A frame with the page of `result`, and what the app has said to it. */
-  async function open(result: string, onEdited = (_edited: boolean) => {}) {
+  async function open(result: string, onEdited = (_edited: boolean) => {}, more: object = {}) {
     loads.failing = 0;
     const { PageSurface } = await import("../src/work/InteractivePage.tsx");
     const told: { source?: string; kept?: unknown }[] = [];
@@ -226,6 +226,7 @@ describe("what was set on a page whose frame was removed", () => {
           onEdited,
           onClose: () => {},
           onHeight: () => {},
+          ...more,
         }),
         { createNodeMock: () => ({ contentWindow: frame }) },
       );
@@ -366,6 +367,38 @@ describe("what was set on a page whose frame was removed", () => {
       stop();
       await act(async () => prompt.unmount());
     }
+  });
+
+  it("#8196: a new start drops what was typed until the page itself has stored it", async () => {
+    let elsewhere: [string, string][] = [["music", "on"]];
+    const app = {
+      ...{ keepsValues: true, state: { connected: true }, values: () => elsewhere },
+      open: () => ({ receive() {}, close() {} }),
+    };
+    let drops: boolean | undefined;
+    const onTyped = (_typed: unknown, unstored: readonly unknown[] | null) =>
+      void (drops = unstored === null || unstored.length > 0);
+    const page = await open("", undefined, { result: undefined, app, onTyped });
+    expect(drops).toBe(false);
+    await page.say({ typed: [["Rain", "On", true]] });
+    expect(drops).toBe(true);
+    // The same choice made on another device isn't this page's own.
+    elsewhere = [...elsewhere, ["sun", "on"]];
+    await page.say({ typed: [["Rain", "On", true]] });
+    expect(drops).toBe(true);
+    await page.say({
+      kept: [
+        ["music", "on"],
+        ["rain", "on"],
+      ],
+    });
+    expect(drops).toBe(false);
+    await page.say({ typed: [["Note", "beans", false]] });
+    expect(drops).toBe(true);
+    await page.say({ typed: [] });
+    expect(drops).toBe(false);
+    await page.say({ typed: "more than can be told" });
+    expect(drops).toBe(true);
   });
 
   it("#3925 is given back when the page is met again, and the old frame never writes over it", async () => {
@@ -511,6 +544,46 @@ const textField = (id: string, value = "") => ({
   getAttribute: (): string | null => null,
 });
 
+it.each([false, true])(
+  "#7993: typing 4,001 letters without a redraw keeps the title readable, password present %s",
+  (password) => {
+    const script = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
+    const tracking = script.slice(
+      script.indexOf("  const originalFields ="),
+      script.indexOf("  function draw("),
+    );
+    const { observeField, editField, entryOf } = runInNewContext(
+      tracking + "\ncopyLimit = 1000000; ({ observeField, editField, entryOf })",
+      {
+        tell() {},
+        getComputedStyle: (field: { id: string }) => ({
+          webkitTextSecurity: field.id === "Code" ? "disc" : "none",
+        }),
+      },
+    ) as {
+      observeField(field: object): void;
+      editField(event: object): void;
+      entryOf(ops: object[]): { fields: unknown[] };
+    };
+    const type = (label: string, text: string) => {
+      const field = { ...textField(label), getAttribute: () => label };
+      observeField(field);
+      for (const letter of text) {
+        field.value += letter;
+        editField({ type: "input", isTrusted: true, target: field });
+      }
+      return field.value;
+    };
+    const title = type("Title", "Work");
+    const secret = password ? { code: type("Code", "covered") } : {};
+    const note = type("Note", "a".repeat(4001));
+    const { fields } = entryOf([{ op: "add", values: { title, ...secret, note } }]);
+    expect(fields[0]).toEqual(["Title", "Work", false]);
+    if (password) expect(fields[1]).toEqual(["Code", "covered", false, true]);
+    expect(fields.at(-1)).toEqual(["Note", note, false]);
+  },
+);
+
 function pageFields(...fields: object[]) {
   const display = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
   const runtime = readFileSync(new URL("../../engine/pages/worker.js", import.meta.url), "utf8");
@@ -575,6 +648,7 @@ function pageFields(...fields: object[]) {
     ].join("\n"),
     {
       asApp: true,
+      fills: true,
       synced: false,
       edit() {},
       sendGiven() {},

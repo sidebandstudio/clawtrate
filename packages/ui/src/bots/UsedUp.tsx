@@ -210,7 +210,7 @@ export function UsedUp({
   // One write: the Runs on sheet's move, the bot's model kept.
   const move = async () => {
     if (other === undefined || moving) return;
-    if (leftOut(accounts, other, binding) === "ask") return setAsking(other);
+    if (leftOut(accounts, other, binding) !== undefined) return setAsking(other);
     setMoving(true);
     setError(null);
     const state = bridge.getState();

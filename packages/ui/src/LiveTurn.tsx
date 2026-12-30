@@ -31,6 +31,7 @@ import { type AtReset, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { useWeekOutlasts, WeekStopped } from "./usage/WeekRetry.tsx";
 import { WEEK_LIMIT_WORDS } from "./usage/week-limit-words.ts";
+import { updateForRun } from "./setup/agent-update.ts";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AgentUpdate, FirstRun } from "./setup/FirstRun.tsx";
 import {
@@ -125,6 +126,7 @@ import { clockTime } from "./format.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { arrivesWhole, seenWriting } from "./whole-reply.ts";
 import { isElses, takesChats } from "./whose.ts";
+import { useStoppedWord } from "./work/live-computer.ts";
 import { transcriptInSync } from "./live-flags.ts";
 
 const NOT_SENT_AGAIN = "Couldn't send it again.";
@@ -495,6 +497,7 @@ export function ResumedNote({ run, bot }: { run: Run; bot: Pick<Bot, "name"> }) 
  * started recorded, those runs once beside it: its reply or its card stay as they are.
  */
 export const RunEnding = memo(function RunEnding(props: {
+  history?: boolean;
   run: Run;
   bot: Bot;
   transcript: Transcript;
@@ -613,6 +616,7 @@ function WeekOutlasts({
  * note, a finish that beat Stop, a time limit, or a failed turn's card.
  */
 function RunEndingCard({
+  history,
   run,
   bot,
   transcript,
@@ -620,6 +624,7 @@ function RunEndingCard({
   runNow,
   weekHolds = false,
 }: {
+  history?: boolean;
   run: Run;
   bot: Bot;
   transcript: Transcript;
@@ -790,7 +795,9 @@ function RunEndingCard({
     setDismissed(next);
   };
   const ending = endingOf(run, transcript);
-  if (!ending) return null;
+  // Its row on the Mac says "Stopped" for a moment, in this line's place.
+  const saysStopped = useStoppedWord(run.id);
+  if (!ending || saysStopped) return null;
   // With a team, a message is sent again only by the one who sent it, in a chat of theirs, to a bot
   // that takes theirs.
   const elses = othersChat || isElses(transcript, run.anchorItemId) || !takesChats(bot);
@@ -1638,12 +1645,8 @@ function RunEndingCard({
   );
   // On the engine, its program there is too old for this bot, as the record says now: no run of it
   // starts until that is updated, which the last run's card offers.
-  const old = programs.engineAgents?.find((each) => each.agent === binding?.provider)?.programNeeds;
-  const updates =
-    run.error?.kind === "other" &&
-    bot.worksOn == null &&
-    (old === "runs" || (old === "asks" && bot.permissions === "ask")) &&
-    transcript.runs.at(-1)?.id === run.id;
+  const program = programs.engineAgents?.find((each) => each.agent === binding?.provider);
+  const updates = updateForRun(program, bot, run, transcript.runs.at(-1));
   const requestId = run.requestId ?? null;
   // The engine keeps a failed turn's sentence, never its program's raw output: no Raw there.
   const raw = connection?.engine === true ? undefined : run.error?.raw;
@@ -1671,7 +1674,7 @@ function RunEndingCard({
   return (
     <div
       className="card turn-error"
-      role="alert"
+      role={history ? "group" : "alert"}
       data-testid="turn-error"
       data-run={run.id}
       {...(notRun

@@ -646,7 +646,7 @@ export function useProvidersSection({
         if (!stillEditing(editing)) return;
         // The field stays open with what was typed; Done again renames over the name it has now.
         const now = bridge.getState().accounts.accounts.find((each) => each.id === account.id);
-        change({ ...editing, was: now?.label ?? editing.was });
+        if (now) change({ ...editing, was: now.label ?? editing.was });
         failed(failure);
       } finally {
         setPending((current) => (current === editing ? null : current));

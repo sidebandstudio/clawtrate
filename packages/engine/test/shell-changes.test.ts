@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EngineRecord, ShellTask } from "../src/index.ts";
 import { decodeClientFrame } from "../src/wire/frames.ts";
+import { appSetUp } from "./app-record.ts";
 import { createTask, taskIdOf, testRecord } from "./helpers.ts";
 import { owner, serve, type Frame, type Peer } from "./socket.ts";
 
@@ -26,6 +27,48 @@ async function shells(peer: Peer): Promise<Frame[]> {
 const ids = (shell: Frame) => (shell.tasks as ShellTask[]).map(({ id }) => id);
 
 describe("a shell with only what changed", () => {
+  it("#7457: an older owner connection cannot take the widget version out of another owner's shell", async () => {
+    const record = testRecord();
+    const { port } = await serve(record);
+    const older = await owner(port);
+    const current = await owner(port);
+    older.send({ ...FOLLOW, changes: true });
+    current.send({ ...FOLLOW, changes: true, widgets: true });
+    await shells(older);
+    await shells(current);
+    chats(record, 1);
+    expect((await shells(older))[0]).not.toHaveProperty("widgetVersion");
+    const [change] = await shells(current);
+    expect(change).not.toHaveProperty("widgets");
+    expect(change?.widgetVersion).toBeDefined();
+  });
+
+  it("#7457: removing or restoring a bot sends a new widget list only if it had widgets", async () => {
+    const s = await appSetUp();
+    const design = { name: "Next", sizes: { small: { type: "text", text: "Garden" } } };
+    const id = s.ok("widget.make", {
+      botId: "pip",
+      taskId: s.taskId,
+      design,
+      data: { values: {} },
+    });
+    const peer = await owner((await serve(s.record())).port);
+    peer.send({ ...FOLLOW, widgets: true, changes: true });
+    const lists = async () =>
+      (await shells(peer)).flatMap((frame) => (frame.widgets ? [frame.widgets] : []));
+    expect(await lists()).toMatchObject([[{ id }]]);
+    const main = s.record().view((state) => state.mainTask("pip")!.id);
+    s.ok("task.delete", { taskId: s.taskId });
+    expect(await lists()).toMatchObject([[{ id, taskId: main }]]);
+    expect(s.record().view((state) => state.widgetsFor("pip")[0]?.taskId)).toBe(main);
+    await s.settled("bot.remove", { botId: "june" });
+    expect(await lists()).toEqual([]);
+    await s.settled("bot.remove", { botId: "pip" });
+    expect(await lists()).toEqual([[]]);
+    await s.settled("bot.restore", { botId: "pip" });
+    expect(await lists()).toMatchObject([[{ id }]]);
+  });
+
   it("#5332: is offered in the welcome and asked for with `true` or not at all", async () => {
     const { port } = await serve(testRecord());
     expect((await owner(port, null)).texts.join("")).toContain('"shellChanges":true');

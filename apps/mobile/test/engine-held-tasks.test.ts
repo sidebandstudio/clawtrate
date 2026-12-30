@@ -83,6 +83,7 @@ vi.mock("react-native", async () => {
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
+    FlatList: (await import("./flat-list-native.ts")).FlatList,
     Pressable: "Pressable",
     Modal: "Modal",
     StyleSheet: { absoluteFill: {} },
@@ -347,6 +348,36 @@ describe("Rename on the engine (F-056)", () => {
     expect(notice(leaky.renderer)).toBe(`Couldn't rename Disk space. rejected for ${REDACTED}`);
   });
 
+  it("#8274: Done sends the last chat name typed before redraw and keeps it on refusal", async () => {
+    const { chat, renderer } = await listed();
+    refuseNextRename(chat);
+    await rename(renderer, chat.key);
+    const field = () => one(renderer, "rename-field").props;
+    await act(async () => field().onChangeText("Disk"));
+    const draft = "Disk  report ";
+    await act(async () => {
+      field().onChangeText(draft);
+      field().onSubmitEditing({ nativeEvent: { text: draft } });
+    });
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    expect(chat.sent("task.rename")).toMatchObject([{ title: "Disk report" }]);
+    await rename(renderer, chat.key);
+    expect(field().value).toBe(draft);
+  });
+
+  it("#8274: Rename offers the refused chat name again until it is discarded", async () => {
+    const { chat, renderer } = await listed();
+    refuseNextRename(chat);
+    const draft = "Disk  report ";
+    await rename(renderer, chat.key, draft);
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    await rename(renderer, chat.key);
+    expect(one(renderer, "rename-field").props.value).toBe(draft);
+    await press(one(renderer, "rename-cancel"));
+    await rename(renderer, chat.key);
+    expect(one(renderer, "rename-field").props.value).toBe("Disk space");
+  });
+
   it("F-056: a rename sent while an earlier one is on its way keeps its name when the earlier one is refused", async () => {
     const { chat, renderer, title } = await listed();
     const key = chat.key;
@@ -537,7 +568,7 @@ describe("Archive and Restore on the engine (F-277)", () => {
     const sheet = await hold(renderer, chat.key);
     expect(sheet.titles).toContain("Stop and settle…");
     // Under it, the desktop's note: settling ends the run.
-    expect(sheet.menu.rows.find((row) => row.id === "task:archive")?.subtitle).toBe(
+    expect(sheet.menu.rows.find((row) => row.id === "task:stop-archive")?.subtitle).toBe(
       "Ends anything running in this task.",
     );
     await choose(sheet, "Stop and settle…");
@@ -888,6 +919,24 @@ describe("#6319: Stop and settle puts your waiting messages back in the box", ()
     expect(all(renderer, "task-notice-text").map(textOf)).not.toContainEqual(
       expect.stringContaining("Couldn't"),
     );
+  });
+
+  it("#8366: Stop and settle whose answer is lost goes once, keeps the messages once, asks nothing more and doesn't say it failed", async () => {
+    const { chat, renderer, box } = await waiting("First of all", "And this");
+    await stopAndSettle(renderer, chat.key);
+    chat.held.hold((frame) => frame.t === "result" && chat.sent("task.archive").length > 0);
+    await answer("Stop and settle");
+    await settle(() => chat.held.waiting().length === 1);
+    chat.held.drop();
+    chat.me.sockets.at(-1)!.socket.terminate();
+    await settle(() => chat.me.client.state.connection.status === "reconnecting");
+    await reconnected(chat);
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    expect(notice(renderer)).toMatch(/^Couldn't confirm the change\. Showing what .+ has\.$/);
+    expect(chat.sent("task.archive")).toHaveLength(1);
+    expect(all(renderer, `task-${chat.key}`)).toHaveLength(0);
+    expect(box().text).toBe("First of all\nAnd this\nTyped since");
+    expect(native.alerts).toHaveLength(1);
   });
 
   it("#6319: over an emptied answer they go, in the order sent, in front of the words it set aside, and none is its answer", async () => {

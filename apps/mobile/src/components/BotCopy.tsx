@@ -37,7 +37,8 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Image, Modal, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Image, Modal, Pressable, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import {
   addNotYetLine,
   asksNotYetFact,
@@ -347,7 +348,9 @@ function Sheet({
         }}
         action={{ testID: `${id}-send`, busy, ...action }}
       />
-      <ScrollView
+      <KeyboardAwareScrollView
+        enabled={id === "import"}
+        bottomOffset={S["space-3"]}
         testID={`${id}-body`}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
@@ -357,7 +360,7 @@ function Sheet({
         }}
       >
         {children}
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </ScreenFrame>
   );
   if (onStack) return body;

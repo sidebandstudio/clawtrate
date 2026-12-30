@@ -18,6 +18,7 @@ import {
   type ImportHome,
   type ImportProduct,
   type ImportResult,
+  type ImportRoutineWarning,
   type ImportStamp,
   type ReadStamp,
   type ReviewedStart,
@@ -58,6 +59,7 @@ export function listedPictures(sources: readonly string[]): Record<string, strin
 
 /** A home the engine found, with its bots once read; `bots` is null for one it couldn't read. */
 export type FoundHome = {
+  routineWarning?: ImportRoutineWarning;
   id: string;
   product: ImportProduct;
   /** Its folder's name, which names a home that isn't its product's default. */
@@ -340,7 +342,11 @@ async function previewed(
     const preview = await inTime(
       bridge.invoke({ type: "importPreview", home: id, ...(path === undefined ? {} : { path }) }),
     );
-    return { ...at, bots: preview.bots };
+    return {
+      ...at,
+      bots: preview.bots,
+      ...(preview.routineWarning && { routineWarning: preview.routineWarning }),
+    };
   } catch {
     unanswered?.(id);
     return { ...at, bots: null };
@@ -668,7 +674,7 @@ export function noticeOf(run: BringRun | null): { text: string; partway: boolean
   }
   if (results.some((bot) => bot.refused !== undefined))
     return { text: BRING_WORDS.noticeRefused(here, run.bots.length), partway: true };
-  const { total } = leftGroups(leftOf(results), run.product);
+  const { total } = leftGroups(leftOf(results), run.product, run.result.routineWarning);
   return { text: BRING_WORDS.noticeDone(here, run.product, total), partway: false };
 }
 
@@ -1307,8 +1313,10 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
             changed?: number;
           }
         | undefined;
-      // Its chats leave by this press, and so does the bot where this brought it.
-      const chats = bridge.getState().tasksByBot[bot.botId]?.map(({ key }) => key) ?? [];
+      // The bot leaves by this press with its chats; of one already here, only the chats brought to it.
+      const chats = before
+        ? (bot.addedKeys ?? [])
+        : (bridge.getState().tasksByBot[bot.botId]?.map(({ key }) => key) ?? []);
       const stays = leavesHere(at.gatewayId, before ? chats : [bot.botId, ...chats]);
       try {
         out = await bridge.invoke({
@@ -1384,7 +1392,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     [bridge, start, clear],
   );
   // Try again brings only what's missing: the same bots, the engine adding only what isn't here;
-  // the ones already here are no longer this run's to undo. Only on the engine the run was on.
+  // the ones already here are no longer this run's to undo. Only on the engine the run was on. An
+  // older engine would make one again that was deleted since: there the sheet opens on the run, which
+  // offers what is safe.
   const retry = useCallback(() => {
     const was = held.current;
     const on = engineOf(bridge.getState().connection);
@@ -1393,10 +1403,10 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     const here = new Set(
       was.result?.bots.filter((bot) => bot.botId !== null).map((bot) => bot.source),
     );
-    startAgain({
-      ...was,
-      bots: was.bots.map((bot) => (here.has(bot.source) ? { ...bot, before: true } : bot)),
-    });
+    const bots = was.bots.map((bot) => (here.has(bot.source) ? { ...bot, before: true } : bot));
+    if (was.result && !was.result.leavesRemoved && bots.some((bot) => bot.before))
+      requestBringOver();
+    else startAgain({ ...was, bots });
   }, [bridge, startAgain]);
   /**
    * Brings the bots a stopped run left unfinished, as a new run. False, with nothing started, when

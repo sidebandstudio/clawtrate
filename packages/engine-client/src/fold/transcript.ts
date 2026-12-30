@@ -15,6 +15,7 @@ import {
   cleanLine,
   cutText,
   emptyActivity,
+  guessKind,
   type EngineLine,
   type InterSessionMessage,
   isDrawnPictureSize,
@@ -87,19 +88,31 @@ const ROLES: Record<string, TranscriptItem["role"]> = {
   system: "system",
 };
 
+export const ownDocument = (message: Message, file: TaskFile) =>
+  message.role === "person" &&
+  senderOf(message) === null &&
+  (!message.from || message.from.you) &&
+  !message.writerUnknown &&
+  !message.cantChange &&
+  message.handed !== false &&
+  !isShownPictureType(file.type) &&
+  file.type !== "application/vnd.clawtrate.page" &&
+  (file.type === "application/pdf" ||
+    !["audio", "video", "picture"].includes(guessKind(file.name)));
+
 /** The files a person sent with a message, as a screen draws them. */
-const attachmentsOf = (message: Message) =>
+const attachmentsOf = (message: Message, delivered: boolean) =>
   message.files.map((file) => ({
     fileName: file.name,
     mimeType: file.type,
     sizeBytes: file.size,
-    // Only for a picture drawn from a smaller copy: any other is held whole as it is drawn.
-    ...(isShownPictureType(file.type) && isReducedPictureSize(file.size) && { fileId: file.id }),
+    ...(((delivered && ownDocument(message, file)) ||
+      (isShownPictureType(file.type) && isReducedPictureSize(file.size))) && { fileId: file.id }),
   }));
 
 /**
- * The threads a person linked in a message, each as the engine served it: a message folded from
- * a live event keeps the state it was sent with until the task is opened again.
+ * The threads a person linked in a message, each as the engine served it: one said to be archived
+ * or gone opens again once its task is listed (`staticFoldOf`).
  */
 const linksOf = (message: Message): SentThreadLink[] =>
   message.links.map(({ taskId, name, state }) => ({
@@ -854,7 +867,7 @@ function itemOf(
     ...(message.directInstruction === true && { directInstruction: true as const }),
     ...(branchable && { branchable: true }),
     ...(brief ? { brief: true as const } : {}),
-    ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
+    ...(message.files.length > 0 ? { attachments: attachmentsOf(message, sender === null) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
     ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
@@ -1182,7 +1195,7 @@ function outgoing(
     leftAt: message.createdAt,
     createdAt: message.createdAt,
     error: null,
-    attachments: attachmentsOf(message),
+    attachments: attachmentsOf(message, false),
     ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
     ...(message.replyTo && {
@@ -1662,13 +1675,13 @@ function staticFoldOf(
         answerOf(turnIndexes.requestByKey, message),
         handed.get(message.id),
         wentTo(message, startedAt.get(message.id), shown.at(-1)),
-        message.role === "bot" &&
-          !message.progress &&
-          message.turnId !== null &&
-          message.text.trim() !== "" &&
-          ended.has(message.turnId)
-          ? threadByTurn.get(message.turnId)
-          : undefined,
+        message.role !== "bot" || message.turnId === null || message.text.trim() === ""
+          ? undefined
+          : // Said right after the question, it stays there, whatever the run does next.
+            (message.thread?.messageId ??
+              (!message.progress && ended.has(message.turnId)
+                ? threadByTurn.get(message.turnId)
+                : undefined)),
         message.role === "bot" &&
           message.status === "whole" &&
           !message.file &&
@@ -1683,6 +1696,14 @@ function staticFoldOf(
         const source = tasks[record.task.botId]?.find((each) => each.key === line.taskId);
         const state = source ? "open" : line.state === "open" ? "unlisted" : line.state;
         shown.push({ ...item, engineLine: { ...line, state, title: source?.title ?? line.title } });
+      } else if (item.links?.some((link) => link.state === "archived" || link.state === "gone")) {
+        const links = item.links.map((link) =>
+          (link.state === "archived" || link.state === "gone") &&
+          listedIndex.ownerByTask.has(link.key)
+            ? { ...link, state: "open" as const }
+            : link,
+        );
+        shown.push({ ...item, links });
       } else shown.push(item);
       drawn.add(item.id);
     }
