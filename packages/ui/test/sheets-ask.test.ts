@@ -889,7 +889,9 @@ describe("a bot team's sheet", () => {
     expect(choice()).toBeUndefined();
     await page.type(NAME, "");
     expect(choice()).toBeDefined();
-    expect(page.all(({ props }) => props.type === "checkbox" && props.checked)).toHaveLength(0);
+    expect(
+      page.all(({ props }) => props.type === "checkbox" && props.checked === true),
+    ).toHaveLength(0);
     await page.escape();
     expect(page.asks()).toBe(false);
     expect(page.sent).toEqual([]);
