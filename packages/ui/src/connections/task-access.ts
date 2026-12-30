@@ -18,14 +18,15 @@ const SHOWN_MS = 5000;
 function listNow(
   state: ClawtrateState,
   job: Job,
+  reads: boolean,
   accountId: string,
   bot: Pick<Bot, "id" | "name">,
 ) {
   if (state.bots.find(({ id }) => id === bot.id)?.google?.access !== undefined) return null;
   const offer = state.connection.google;
   const account = state.connections?.accounts.find(({ id }) => id === accountId);
-  return account && fits(account, job, offer)
-    ? shortOf(missingFor(account, bot, job, offer))
+  return account && fits(account, job, offer, reads)
+    ? shortOf(missingFor(account, bot, job, offer, reads))
     : null;
 }
 
@@ -39,6 +40,7 @@ export async function turnOn(
   bridge: Pick<ClawtrateBridge, "invoke" | "getState" | "subscribe">,
   {
     job,
+    reads,
     accountId,
     bot,
     missing,
@@ -46,6 +48,8 @@ export async function turnOn(
     stamp,
   }: {
     job: Job;
+    /** Reading was chosen with it. */
+    reads: boolean;
     accountId: string;
     bot: Pick<Bot, "id" | "name">;
     missing: readonly Missing[];
@@ -71,10 +75,10 @@ export async function turnOn(
     const left = missing.slice(at + 1);
     if (left.length === 0) return null;
     const before = shortOf(missing.slice(at));
-    const state = await until(bridge, (now) => listNow(now, job, accountId, bot) !== before);
+    const state = await until(bridge, (now) => listNow(now, job, reads, accountId, bot) !== before);
     // The connection dropped, or the change never showed.
     if (!state?.connections) return ACCESS_WORDS.unknown;
-    if (listNow(state, job, accountId, bot) !== shortOf(left)) return TASK_WORDS.changed;
+    if (listNow(state, job, reads, accountId, bot) !== shortOf(left)) return TASK_WORDS.changed;
     reviewed = state.connections.reviewed;
   }
   return null;

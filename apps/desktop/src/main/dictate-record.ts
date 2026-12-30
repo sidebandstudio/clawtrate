@@ -92,20 +92,24 @@ export function record(
   let bytes = 0;
   let child: Helper | undefined;
   let ready = false;
-  let closed = false;
+  let state: "recording" | "full" | "closed" = "recording";
   let sending: Dictate | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let waiting = false;
   let level: Extract<Report, { kind: "level" }> | undefined;
   let stopCheck: (() => void) | undefined;
-  /** The microphone off, whatever comes next. */
+  const stopHelper = () => {
+    const running = child;
+    child = undefined;
+    running?.stdin.end();
+    running?.kill();
+  };
   const close = () => {
-    if (closed) return false;
-    closed = true;
+    if (state === "closed") return false;
+    state = "closed";
     stopCheck?.();
     clearTimeout(timer);
-    child?.stdin.end();
-    child?.kill();
+    stopHelper();
     return true;
   };
   const enough = () => bytes >= MIN_BYTES;
@@ -122,9 +126,13 @@ export function record(
     if (enough()) sending = sendRecording(recording, send, ways);
     else report({ kind: "failed", message: NOTHING_HEARD });
   };
-  const fail = () => (timer ? done() : stopped(problem()));
+  const fail = () => {
+    if (state !== "recording") return;
+    if (timer) done();
+    else stopped(problem());
+  };
   const finish = () => {
-    if (closed || timer) return;
+    if (state !== "recording" || timer) return;
     // The last pieces that don't come don't cost the person the rest.
     timer = setTimeout(done, LAST_PIECES_MS);
     try {
@@ -134,7 +142,7 @@ export function record(
     }
   };
   const flush = () => {
-    if (closed || waiting || !level) return;
+    if (state !== "recording" || waiting || !level) return;
     const next = level;
     level = undefined;
     waiting = true;
@@ -147,8 +155,10 @@ export function record(
       if (room > 0) recording.samples.push(sound.subarray(0, room));
       bytes += Math.min(sound.length, Math.max(0, room));
       if (bytes >= maxBytes && !timer) {
-        report({ kind: "limit" });
-        finish();
+        // No last pieces fit. Stop now, even if the window has hung and Electron hasn't said so.
+        state = "full";
+        stopHelper();
+        report({ kind: "at-limit" });
       }
       return;
     }
@@ -178,8 +188,8 @@ export function record(
       child.stdout.on(
         "data",
         eachLine((value) => {
-          if (!closed) take(value);
-          return !closed;
+          if (state === "recording") take(value);
+          return state === "recording";
         }, fail),
       );
     } catch {
@@ -197,8 +207,13 @@ export function record(
       waiting = false;
       flush();
     },
+    atLimit() {
+      if (state !== "full") return;
+      report({ kind: "limit" });
+      done();
+    },
     finish() {
-      if (sending || closed) return;
+      if (state !== "recording") return;
       if (ready) finish();
       else if (close()) report({ kind: "hidden" });
     },
@@ -210,8 +225,11 @@ export function record(
       if (sending) return sending.keep();
       if (close() && enough()) keep(recording);
     },
-    hide() {
-      if (sending || !close()) return;
+    hide(reason) {
+      if (sending) return;
+      // The page may still be waiting for Ready. Only the host knows how much it recorded.
+      if (reason) return stopped({ kind: "failed", message: reason });
+      if (!close()) return;
       if (enough()) keep(recording);
       report({ kind: "hidden" });
     },

@@ -18,6 +18,7 @@ import {
   expect,
   NOW,
   openFixture,
+  pictureOnly,
   settle,
   SIZES,
   THEMES,
@@ -100,6 +101,14 @@ const TAGGED = `Run **deploy --to <environment>** once the disks have room:
 
 - fix the <Button> in the header
 - reply to <name> <!-- and delete the old backups -->`;
+/** Otto's message that begins with indented settings and ends with a line break. */
+const INDENTED = `  backup:
+    volume: /srv/data
+    keep:
+      days: 14
+
+Put this in backup.yml, with the spaces as they are.
+`;
 /** Otto's first message with two files, and Marlow's reply. */
 const WITH_FILES = [
   message(1, "otto", 0, "Which of these can go? The survey has every folder.", [NOTES, SURVEY]),
@@ -499,6 +508,38 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`exchange-tag-dark-${size.name}.png`);
+    });
+  });
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`An indented message at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#6593: a request that begins with an indented line keeps its spaces, in its opened card and in the full exchange, with its reply under it", async ({
+      page,
+    }) => {
+      const card = await withExchange(
+        page,
+        page_([message(1, "otto", 0, INDENTED), message(4, "marlow", 0, "**Done.** It's in.")]),
+      );
+      // Read whole: `toHaveText` would fold the spaces.
+      const asWritten = async (of: Locator) => {
+        await expect.poll(() => of.textContent()).toBe(INDENTED);
+        await expect(of).toHaveCSS("white-space", "pre-wrap");
+      };
+      await asWritten(card.locator(".exchange-text").first());
+      await expect(card.locator(".exchange-text").nth(1)).toHaveText("Done. It's in.");
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`exchange-indented-card-dark-${size.name}.png`);
+
+      await button(page).click();
+      await expect(rows(page)).toHaveCount(2);
+      await asWritten(rows(page).first().locator(".exchange-words"));
+      await expect(rows(page).nth(1).locator(".exchange-words")).toHaveText("Done. It's in.");
+      expect(await past(view(page).locator(".exchange-scroll"))).toBe(0);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`exchange-indented-dark-${size.name}.png`);
     });
   });
 

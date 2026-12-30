@@ -5,22 +5,28 @@
 
 import {
   changedFields,
+  sameSchedule,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   utf8Bytes,
+  type ConnectionState,
   type Routine,
   type RoutineFields,
+  type RoutineFile,
   type RoutineSchedule,
 } from "@clawtrate/core";
+import { nextRun } from "@clawtrate/engine/schedule";
 import { Cron } from "croner";
 import {
   occurrences,
   parseCron,
   scheduleWords,
   viewerZone,
+  yourTime,
   zoneCity,
   zonedTime,
   type Cron as ParsedCron,
 } from "./schedule.ts";
+import { PAUSED } from "./words.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -28,6 +34,14 @@ const DAY = 24 * HOUR;
 /** Clawtrate's floor (F-195); the gateway itself takes a one-second interval. */
 export const MIN_GAP_MINUTES = 5;
 export const MAX_NAME_CHARS = 80;
+
+/** Only the owner can replace a skip, and only the version the schedule preview showed. */
+export function skipGuard(connection: ConnectionState, routine: Routine) {
+  if (routine.skipAction !== "undo" || routine.skipAt === undefined || !routine.change) return;
+  if (!connection.routineSkip || !connection.routineGuards) return;
+  if (connection.scopes.includes("owner") || connection.ownersDevice)
+    return { clearSkipAt: routine.skipAt };
+}
 
 export type WhenKind = "daily" | "weekdays" | "weekly" | "days" | "every" | "once";
 
@@ -121,6 +135,10 @@ export type Draft = {
    * a new name never moves a saved time.
    */
   from: { key: string; schedule: RoutineSchedule } | null;
+  /** The files the person confirmed, and those the routine has; absent for none yet. */
+  files?: RoutineFile[];
+  /** Names the instruction has that the person left out, in lower case. */
+  without?: string[];
 };
 
 const scheduleKey = (draft: Draft) =>
@@ -174,7 +192,7 @@ const sorted = (days: Iterable<number>) =>
   [...new Set([...days].map((day) => day % 7))].sort((a, b) => a - b);
 
 /** Whether `tz` names a time zone this device knows (an IANA name such as "Europe/London"). */
-function knownZone(tz: string): boolean {
+export function knownZone(tz: string): boolean {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
     return true;
@@ -200,16 +218,21 @@ export function usualZone(routines: Routine[], botId: string, complete = true): 
   return leaders.length === 1 ? leaders[0]![0] : null;
 }
 
-/** The draft moved to another bot: an untouched zone follows the bot (F-196); a chosen one stays. */
+/**
+ * The draft moved to another bot: an untouched zone follows the bot (F-196); a chosen one stays. Its
+ * files are of the bot it leaves, so they go.
+ */
 export function forBot(draft: Draft, botId: string, routines: Routine[], complete = true): Draft {
+  const { files: _files, without: _without, ...rest } = draft;
   return {
-    ...draft,
+    ...(botId === draft.botId ? draft : rest),
     botId,
     ...(draft.tzChosen ? {} : { tz: usualZone(routines, botId, complete) ?? "auto" }),
   };
 }
 
 export function newDraft(botId: string, routines: Routine[], now: number, complete = true): Draft {
+  const today = Date.parse(`${wall(now, viewerZone()).date}T00:00:00Z`);
   return {
     botId,
     name: "",
@@ -219,7 +242,8 @@ export function newDraft(botId: string, routines: Routine[], now: number, comple
     days: [1],
     count: "30",
     unit: "minutes",
-    date: wall(now + DAY, viewerZone()).date,
+    // Tomorrow by the calendar: a day the clocks change isn't 24 hours.
+    date: new Date(today + DAY).toISOString().slice(0, 10),
     tz: usualZone(routines, botId, complete) ?? "auto",
     tzChosen: false,
     cron: "",
@@ -245,6 +269,7 @@ function readDraft(routine: Routine, now: number): Draft {
     delivery: routine.delivery,
     tz: routine.schedule.tz ?? "auto",
     tzChosen: true,
+    ...(routine.files === undefined ? {} : { files: routine.files }),
   };
   const { schedule } = routine;
   if (routine.gated) return { ...base, locked: schedule };
@@ -365,6 +390,7 @@ export function fieldsOfDraft(draft: Draft): RoutineFields {
     schedule: scheduleOf(draft),
     target: draft.target,
     delivery: draft.delivery,
+    ...(draft.files === undefined ? {} : { files: draft.files }),
   };
 }
 
@@ -429,7 +455,7 @@ export function shortestGap(expr: string, tz: string, now: number): number | nul
   return gap;
 }
 
-export type Problems = Partial<Record<"name" | "text" | "when" | "cron", string>>;
+export type Problems = Partial<Record<"name" | "text" | "files" | "when" | "cron", string>>;
 
 const FLOOR = "Routines run at least 5 minutes apart.";
 const NEVER = "This never runs in the next eight years.";
@@ -447,8 +473,8 @@ function validDate(date: string): boolean {
   );
 }
 
-/** What stops a save, before any request is made (section 9). */
-export function problems(draft: Draft, now: number): Problems {
+/** What stops a save, before any request is made (section 9). `engine` as for `nextRuns`. */
+export function problems(draft: Draft, now: number, engine = false): Problems {
   const out: Problems = {};
   if (!draft.name.trim()) out.name = "Give it a name.";
   else if (draft.name.trim().length > MAX_NAME_CHARS)
@@ -461,7 +487,7 @@ export function problems(draft: Draft, now: number): Problems {
     try {
       if ((shortestGap(draft.cron, zoneOf(draft), now) ?? Infinity) < MIN_GAP_MINUTES)
         out.cron = FLOOR;
-      else if (nextRuns(draft, now).length === 0) out.cron = NEVER;
+      else if (nextRuns(draft, now, engine).length === 0) out.cron = NEVER;
     } catch {
       out.cron = "This schedule can't be read. Try five parts, like 0 9 * * 1.";
     }
@@ -490,19 +516,14 @@ export function problems(draft: Draft, now: number): Problems {
   return out;
 }
 
-/** The next three runs of what the draft writes, for the preview. */
-export function nextRuns(draft: Draft, now: number): number[] {
+/** Only an edit can keep a recorded run. Creates and receipt checks calculate it independently. */
+export type PreviewEdit = { original: RoutineFields; current: Routine };
+
+/** The next three runs of what the draft writes, using the connected scheduler's clock rules. */
+export function nextRuns(draft: Draft, now: number, engine = false, edit?: PreviewEdit): number[] {
   const schedule = scheduleOf(draft);
   if (schedule.kind === "cron") {
     try {
-      const cron = new Cron(schedule.expr!, {
-        catch: false,
-        paused: true,
-        ...(schedule.tz ? { timezone: schedule.tz } : {}),
-      });
-      // The bulk iterator can revisit an instant during a daylight-saving gap.
-      // Croner moves a wall time the clocks skip past the gap; the gateway
-      // runs only at an instant that matches the pattern, so it skips that day.
       const tz = schedule.tz ?? viewerZone();
       const endDate = new Date(Date.parse(`${wall(now, tz).date}T00:00:00Z`) + WINDOW_DAYS * DAY);
       const end = zonedTime(
@@ -513,7 +534,35 @@ export function nextRuns(draft: Draft, now: number): number[] {
         0,
         tz,
       );
-      const runs = [];
+      const runs: number[] = [];
+      if (engine) {
+        const timed = { kind: "cron", expression: schedule.expr!, timeZone: tz } as const;
+        // A save sends only fields changed from the original. Searching again after a clock
+        // change can skip a run the engine already scheduled for later today.
+        const current =
+          edit && sameSchedule(edit.original.schedule, schedule) ? edit.current : null;
+        let at =
+          current?.enabled &&
+          !current.gated &&
+          current.nextRunAt !== null &&
+          current.nextRunAt >= now &&
+          sameSchedule(current.schedule, schedule)
+            ? current.nextRunAt
+            : nextRun(timed, now);
+        while (at !== null && at < end && runs.length < 3) {
+          runs.push(at);
+          at = nextRun(timed, at);
+        }
+        return runs;
+      }
+      const cron = new Cron(schedule.expr!, {
+        catch: false,
+        paused: true,
+        ...(schedule.tz ? { timezone: schedule.tz } : {}),
+      });
+      // The bulk iterator can revisit an instant during a daylight-saving gap.
+      // Croner moves a wall time the clocks skip past the gap; the gateway
+      // runs only at an instant that matches the pattern, so it skips that day.
       while (runs.length < 3) {
         const next = cron.nextRun(new Date(now));
         if (!next || next.getTime() <= now || next.getTime() >= end) break;
@@ -556,6 +605,23 @@ export function mineOver(theirs: Draft, mine: { draft: Draft; base: RoutineField
       ? { when, time, days, count, unit, date, tz, cron, locked }
       : {}),
     ...(changed.includes("delivery") ? { delivery: mine.draft.delivery } : {}),
+    ...(changed.includes("files") ? { files: mine.draft.files ?? [] } : {}),
+  };
+}
+
+/**
+ * The person's version kept through another change: what they had, with what they changed since on
+ * the version they were shown put over it. Each field counts as theirs against the base it was
+ * edited from, so neither edit is lost.
+ */
+export function mineSince(
+  kept: { draft: Draft; base: RoutineFields },
+  shown: { draft: Draft; base: RoutineFields },
+): { draft: Draft; base: RoutineFields } {
+  const since = changedFields(shown.base, fieldsOfDraft(shown.draft));
+  return {
+    draft: mineOver(kept.draft, shown),
+    base: { ...kept.base, ...Object.fromEntries(since.map((key) => [key, shown.base[key]])) },
   };
 }
 
@@ -564,11 +630,13 @@ export function schedulePreview(
   draft: Draft,
   now: number,
   on: string,
+  engine = false,
+  edit?: PreviewEdit,
 ): { text: string; hasNext: boolean } {
   const tz = zoneOf(draft);
   const viewer = viewerZone();
   const schedule = scheduleOf(draft);
-  const next = nextRuns(draft, now);
+  const next = nextRuns(draft, now, engine, edit);
   const day = (ms: number) =>
     new Intl.DateTimeFormat("en-US", {
       timeZone: schedule.kind === "every" ? viewer : tz,
@@ -591,7 +659,7 @@ export function schedulePreview(
   const zone = schedule.kind === "every" ? viewer : tz;
   const firstDay = day(next[0]!);
   const firstClock = clock(next[0]!, zone);
-  const first = `${firstDay}, ${firstClock}${zone !== viewer ? ` (${clock(next[0]!, viewer)} your time)` : ""}`;
+  const first = `${firstDay}, ${firstClock}${zone !== viewer ? ` (${yourTime(next[0]!, tz)})` : ""}`;
   let prevDay = firstDay;
   let prevClock = firstClock;
   const rest = next
@@ -613,19 +681,23 @@ export function schedulePreview(
 
 /**
  * The desktop editor's line under the schedule: its next run, short ("Next run · Tue Nov 17 at
- * 8:00 AM"), with the time here beside it when the routine keeps another zone. With no next run,
- * what it does in words, as `schedulePreview` says it.
+ * 8:00 AM"), with the viewer's time, and day where it differs, beside it when the routine keeps
+ * another zone. With no next run, what it does in words, as `schedulePreview` says it. `engine` as
+ * for `nextRuns`. A paused routine (`edit`) stays paused when it is saved, so it is promised none.
  */
 export function nextRunLine(
   draft: Draft,
   now: number,
   on: string,
+  engine = false,
+  edit?: PreviewEdit,
+  next = nextRuns(draft, now, engine, edit)[0],
 ): { text: string; hasNext: boolean } {
   const tz = zoneOf(draft);
   const viewer = viewerZone();
   const schedule = scheduleOf(draft);
-  const [next] = nextRuns(draft, now);
-  if (next === undefined) return schedulePreview(draft, now, on);
+  if (next === undefined) return schedulePreview(draft, now, on, engine, edit);
+  if (edit && !edit.current.enabled) return { text: PAUSED, hasNext: true };
   const zone = schedule.kind === "every" ? viewer : tz;
   const day = new Intl.DateTimeFormat("en-US", {
     timeZone: zone,
@@ -635,12 +707,11 @@ export function nextRunLine(
   })
     .format(next)
     .replace(",", "");
-  const clock = (place: string) =>
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: place,
-      hour: "numeric",
-      minute: "2-digit",
-    }).format(next);
-  const here = zone !== viewer ? ` (${clock(viewer)} your time)` : "";
-  return { text: `Next run · ${day} at ${clock(zone)}${here}`, hasNext: true };
+  const clock = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(next);
+  const here = zone !== viewer ? ` (${yourTime(next, zone)})` : "";
+  return { text: `Next run · ${day} at ${clock}${here}`, hasNext: true };
 }

@@ -82,6 +82,9 @@ describe("a workspace or agent folder the settings point at", () => {
       what: "2 files",
       where: outside,
       why: "not brought over",
+      left: "filesBeside",
+      count: 2,
+      bot: "main",
     });
     await nothingFrom(result);
   });

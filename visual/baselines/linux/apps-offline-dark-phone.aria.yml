@@ -1,0 +1,12 @@
+- status
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Edit with bot"
+  - button "More for Workouts"
+  - iframe
+  - group "1 entry waiting":
+    - status: 1 entry waiting Saves when you’re back online
+    - button "Discard"
+  - status
+- status

@@ -241,6 +241,12 @@ describe("F-689: an excerpt the engine cut, with this device's own token", () =>
   /** Made up, a device token's length: 43 characters. */
   const OWN = "qX7pZm-test-token-0000-made-up-ABCDEFGHIJKL";
 
+  it("#6512: a long saved answer keeps its spacing around hidden text at both edges", () => {
+    const gap = "\t".repeat(16_384);
+    const page = ` …${OWN.slice(-9)}A${gap}B${OWN.slice(0, 9)}… \n`;
+    expect(excerptWithoutOwn(page, OWN)).toBe(` …${HELD_MARK}A${gap}B${HELD_MARK}… \n`);
+  });
+
   it("F-689: hides a piece of it where the excerpt starts or ends in it", () => {
     const ends = excerptWithoutOwn(`Saved to ${OWN.slice(0, 20)}…`, OWN);
     expect(ends === `Saved to ${HELD_MARK}…`).toBe(true);

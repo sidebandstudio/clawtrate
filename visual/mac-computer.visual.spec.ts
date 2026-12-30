@@ -543,6 +543,71 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       await panel.getByRole("button", { name: "Back" }).click();
       await expect(open).toBeFocused();
     });
+    for (const paired of [false, true]) {
+      const mac = paired ? "Studio Mac" : "this Mac";
+      test(`#3348: a Mac without Screen Recording says so in its view${paired ? " on a paired device" : ""}, and Back keeps the task and its draft`, async ({
+        page,
+      }) => {
+        await computer(page, "&mac-permissions=");
+        if (paired) await pairedMac(page);
+        await page.evaluate(() => {
+          const { clawtrateFixture: fixture } = window as unknown as {
+            clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
+          };
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) =>
+            command.type === "viewMac" && !document.body.hasAttribute("data-recording")
+              ? { status: "recording", working: false, control: false }
+              : invoke(command);
+        });
+        const draft = page.getByLabel("Message Otto", { exact: true });
+        // At phone width the work panel covers the chat and closes from its own bar.
+        const chat = () =>
+          (size.phone
+            ? page.getByTestId("work-chrome").getByRole("button", { name: "Close work panel" })
+            : page.getByRole("button", { name: "Hide work panel" })
+          ).click();
+        await chat();
+        await draft.fill("Which window is in front?");
+        await page.getByRole("button", { name: "Show work panel" }).click();
+        const task = page.url();
+        const open = page.getByRole("button", { name: `Open ${mac}, Needs Screen Recording` });
+        await open.click();
+        const panel = page.getByRole("dialog", { name: mac });
+        await expect(
+          panel.getByRole("heading", { name: `Clawtrate needs Screen Recording on ${mac}` }),
+        ).toBeVisible();
+        // Seeing the screen and using it are two permissions, and this is only the first.
+        await expect(panel.getByText("Clicking and typing need Accessibility too")).toBeVisible();
+        const settings = panel.getByRole("button", { name: "Open System Settings" });
+        const opened = () =>
+          page.evaluate(
+            () => (window as unknown as { clawtratePanesOpened: string[] }).clawtratePanesOpened,
+          );
+        // Looking opens nothing, and only the Mac's own app can open its settings.
+        expect(await opened()).toEqual([]);
+        await picture(panel, `mac-${paired ? "paired-" : ""}view-recording-dark-${size.name}.png`);
+        if (paired) await expect(settings).toHaveCount(0);
+        else {
+          await settings.click();
+          expect(await opened()).toEqual(["recording"]);
+        }
+        await panel.getByRole("button", { name: "Back" }).click();
+        await expect(panel).not.toBeVisible();
+        await expect(open).toBeFocused();
+        await chat();
+        await expect(draft).toBeVisible();
+        await expect(draft).toHaveValue("Which window is in front?");
+        expect(page.url()).toBe(task);
+        expect(await changes(page)).toEqual([]);
+        // Once it is given, the same view shows the screen.
+        await page.getByRole("button", { name: "Show work panel" }).click();
+        await open.click();
+        await page.evaluate(() => document.body.setAttribute("data-recording", ""));
+        await expect(panel.getByRole("img", { name: "Mac desktop" })).toBeVisible();
+        await expect(panel.getByRole("heading")).toHaveCount(0);
+      });
+    }
     test("F-142 a live thumbnail opens to Watching and the person controls the handback", async ({
       page,
     }) => {

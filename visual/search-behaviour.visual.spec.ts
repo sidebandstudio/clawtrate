@@ -151,6 +151,71 @@ test("F-033: Cmd/Ctrl+K opens the palette from anywhere, the rail's Search butto
   await expect(settingsPage(page).first()).toBeVisible();
 });
 
+test("#6766: after a reply found by Search, Settings opens on General, and each search there starts empty", async ({
+  page,
+}) => {
+  const title = settingsPage(page).locator("#b-section-title");
+  const find = page.getByRole("button", { name: "Search settings" });
+  await search(page, "clear the transcode");
+  await options(page, "messages").filter({ hasText: "· You to Otto" }).click();
+  await expect(palette(page)).toHaveCount(0);
+  // Over the chat, Search still goes back to what found it.
+  await page.keyboard.press("ControlOrMeta+K");
+  await expect(field(page)).toHaveValue("clear the transcode");
+  await options(page, "messages").filter({ hasText: "· You to Otto" }).click();
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(title).toHaveText("General");
+  await find.click();
+  await expect(field(page)).toHaveValue("");
+  // A setting found goes straight to it, and leaves no words behind; nor does a search given up.
+  await page.keyboard.type("commands");
+  await page.getByRole("option", { name: /^Setting Advanced/ }).click();
+  await expect(title).toHaveText("Advanced");
+  await find.click();
+  await expect(field(page)).toHaveValue("");
+  await page.keyboard.type("theme");
+  await page.keyboard.press("Escape");
+  await expect(palette(page)).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+K");
+  await expect(field(page)).toHaveValue("");
+});
+
+for (const size of [WIDE, PHONE])
+  test.describe(`zoom ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#6766: text size and zoom each find the shortcuts that zoom, and closing them goes back to Settings", async ({
+      page,
+    }) => {
+      await openFixture(page, BASE, "dark");
+      await page.keyboard.press("ControlOrMeta+,");
+      const find = page.getByRole("button", { name: "Search settings" });
+      const list = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+      for (const term of ["text size", "zoom"]) {
+        await find.click();
+        await expect(field(page)).toHaveValue("");
+        await page.keyboard.type(term);
+        const found = page.getByRole("option", { name: "Setting Text size and zoom", exact: true });
+        await expect(found).toHaveAttribute("aria-selected", "true");
+        await page.keyboard.press("Enter");
+        await expect(palette(page)).toHaveCount(0);
+        await expect(list).toBeFocused();
+        for (const [keys, does] of [
+          ["⌘=", "Zoom in, for larger text"],
+          ["⌘-", "Zoom out, for smaller text"],
+          ["⌘0", "Actual size"],
+        ] as const) {
+          const row = list.locator("dl > div", { hasText: does });
+          await expect(row).toHaveText(`${keys}${does}`);
+          await expect(row).toBeInViewport({ ratio: 1 });
+        }
+        await page.keyboard.press("Escape");
+        await expect(list).toHaveCount(0);
+        await expect(find).toBeFocused();
+      }
+    });
+  });
+
 test("F-033: one query searches bots, tasks, messages, files, links, routines and settings, and only the groups that found something are drawn", async ({
   page,
 }) => {
@@ -173,7 +238,7 @@ test("F-033: one query searches bots, tasks, messages, files, links, routines an
   // A group is its heading and its results: no line says how search works.
   await expect(palette(page).locator(".s-group-lines")).toHaveCount(0);
   for (const words of [
-    "Titles in this device's task list, which keeps up to 500 tasks",
+    "Titles in this device's task list",
     "Showing the 25 matches the gateway returned, newest first. More indexed messages match.",
     "Only from the",
     "this device has loaded",
@@ -911,7 +976,7 @@ test("F-033: a message that can't be shown in place says why, and the palette st
   const unlisted = options(page, "messages").filter({ hasText: "Old transcode queue" });
   await unlisted.click();
   await expect(group(page, "messages")).toContainText(
-    "This task isn't in this device's task list, which keeps up to 500 tasks.",
+    "This task isn't in this device's task list.",
   );
   await expect(palette(page)).toBeVisible();
   await expect(latest).toHaveCount(0);
@@ -1023,14 +1088,20 @@ test("F-033: routines load a page at a time, and a list that changed between pag
   await expect(options(page, "routines").filter({ hasText: /more routines/ })).toHaveCount(0);
 });
 
-test("F-033: files are searched per bot, names only, and only a refusal has a line, with its retry", async ({
+test("F-033: file names are searched per bot, a partial search has a line and only a refusal offers retry", async ({
   page,
 }) => {
   await search(page, "md", `${BASE}&src=filesfail,filescap`);
   const files = group(page, "files");
-  await expect(files.locator(".s-group-lines")).toHaveText(
+  const lines = files.locator(".s-group-lines .s-line");
+  const partial = "Not all of Otto's files were searched.";
+  await expect(lines).toHaveText([
+    partial,
     "Pip: the gateway refused the search: permission denied.",
-  );
+  ]);
+  await expect(options(page, "files").filter({ hasText: "Try again" })).toHaveText([
+    "Try again for Pip",
+  ]);
   for (const words of [
     "Names the gateway returned from the workspaces of",
     "Some folders may be skipped.",
@@ -1048,7 +1119,7 @@ test("F-033: files are searched per bot, names only, and only a refusal has a li
   );
   await expect(palette(page)).toBeVisible();
   await options(page, "files").filter({ hasText: "Try again for Pip" }).click();
-  await expect(files).not.toContainText("Pip: the gateway refused");
+  await expect(lines).toHaveText([partial]);
   await options(page, "files")
     .filter({ hasText: /^Show all \d+ files$/ })
     .click();

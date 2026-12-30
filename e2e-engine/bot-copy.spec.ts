@@ -60,6 +60,35 @@ test("F-048: the copy has the source's picture, label, model, effort and files, 
   expect(botFile(sourceId, "AGENTS.md")).toBe(AGENTS);
 });
 
+test("#7097: Duplicate keeps Tab and Escape in its dialog, then gives focus back to the Work drawer", async ({
+  page,
+}) => {
+  await seedBot(URL, "Ochrewood");
+  await page.goto(URL);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Ochrewood(,|$)/ })
+    .click();
+  await page.setViewportSize({ width: 1100, height: 700 });
+  const work = page.getByTestId("work-panel");
+  if (!(await work.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
+  await expect(work).toHaveAttribute("role", "dialog");
+  await openBotSettings(page);
+  const duplicate = work.getByRole("button", { name: "Duplicate…", exact: true });
+  await duplicate.click();
+  const dialog = page.getByTestId("duplicate-bot");
+  const name = dialog.getByTestId("copy-name");
+  await expect(name).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(name).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(work).toBeVisible();
+  await expect(duplicate).toBeFocused();
+});
+
 test("#4243: a given file that can't be read stops the copy and is named, and once it is removed on the Knowledge page the copy is made without it", async ({
   page,
 }) => {

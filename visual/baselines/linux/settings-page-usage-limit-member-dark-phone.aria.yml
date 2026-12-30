@@ -18,7 +18,7 @@
   - button "View data"
   - group "Limits for Otto":
     - heading "Limits for Otto" [level=4]
-    - text: New work paused 1.64M of 1.5M tokens · Pause new work Current week Resets Mon, Nov 23, 12:00 AM 1,640,000 tokens
+    - text: New work paused 1.64M of 1.5M tokens across all its subscriptions · Pause new work Current week Across all its subscriptions · Resets Mon, Nov 23, 12:00 AM 1,640,000 tokens
     - paragraph: Only an Owner or a Manager can change a bot's limit.
   - group "What it went to":
     - heading "What it went to" [level=4]

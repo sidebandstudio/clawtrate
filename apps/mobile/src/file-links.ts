@@ -43,3 +43,6 @@ export const FileLinksContext = createContext<FileLinks | null>(null);
 
 /** Brings the chat to the page that begins with `page`, where its revisions are drawn. */
 export const ShowPageContext = createContext<((page: string, title: string) => void) | null>(null);
+
+/** Opens a saved app over the chat it was made in. */
+export const OpenAppContext = createContext<((appId: string) => void) | null>(null);

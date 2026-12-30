@@ -8,7 +8,7 @@ import {
   useEffect,
   type ReactNode,
 } from "react";
-import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import {
   parseThreadLink,
   MAX_COPY_BUILD_MS,
@@ -36,7 +36,7 @@ import {
   ReplyFileLink,
   unhandedFileLink,
 } from "./ReplyFiles.tsx";
-import { replyMarkup, replyPageOf } from "./reply-markup.ts";
+import { drawLines, LINES, replyMarkup, replyPageOf, typedMarkup } from "./reply-markup.ts";
 import { nestingOf } from "./work/artifact.ts";
 
 // A diagram's reader, loaded only when a document has one (F-639).
@@ -54,6 +54,7 @@ type Node = {
     dataAfter?: unknown;
     dataFootnoteRef?: unknown;
     dataFootnoteBackref?: unknown;
+    dataReplyTag?: unknown;
   };
   data?: { meta?: string };
   children?: Node[];
@@ -75,6 +76,26 @@ export function numberDiagrams() {
     visit(tree);
   };
 }
+
+/** A hard break brings a line end of its own, which would be a second line where lines are drawn. */
+export function breakOnce() {
+  const visit = ({ children }: Node) =>
+    children?.forEach((kid, at, all) => {
+      visit(kid);
+      if (kid.tagName !== "br") return;
+      if (all[at + 1]?.value === "\n") all.splice(at + 1, 1);
+      // "<br>" at a line's end has the line's own end after it too.
+      const next = all[at + 1];
+      if (next?.value) next.value = next.value.replace(/^[ \t]*(?:\r\n|\r|\n)/, "");
+    });
+  return (tree: Node) => {
+    for (const node of tree.children ?? []) {
+      const classes = node.properties?.className;
+      if (Array.isArray(classes) && classes.includes(LINES)) visit(node);
+    }
+  };
+}
+
 /** Opening marks that touch a code span before it, and closing marks after it: a few at most. */
 const OPENING = /["'([{«‹“‘「『（［｛【〔〈《]{1,3}$/u;
 const CLOSING = /^["'.,;:!?)\]}»›”’…。，、；：！？）］｝】〕〉》」』]{1,4}/u;
@@ -164,6 +185,20 @@ export class DiagramBoundary extends Component<
 const textOf = (node: Node): string =>
   node.type === "text" ? (node.value ?? "") : (node.children ?? []).map(textOf).join("");
 
+// Chromium can put a table's scroll container in the tab order. Name it when it overflows,
+// whether the window narrows or the table grows as a reply arrives.
+function nameTableScroller(box: HTMLDivElement | null) {
+  if (!box) return;
+  const watch = new ResizeObserver(() => {
+    const scrolls = box.scrollWidth > box.clientWidth;
+    box.role = scrolls ? "group" : null;
+    box.ariaLabel = scrolls ? "Scrollable table" : null;
+  });
+  watch.observe(box);
+  if (box.firstElementChild) watch.observe(box.firstElementChild);
+  return () => watch.disconnect();
+}
+
 const componentsFor = (reply: boolean): Components => ({
   // A thread's link is the thread (`ThreadLink.tsx`). Other links leave the app; hosts open them
   // in the system browser.
@@ -174,7 +209,10 @@ const componentsFor = (reply: boolean): Components => ({
       return <span data-generated="">{children}</span>;
     const link = href ? parseThreadLink(href) : null;
     const label = node ? textOf(node as Node) : "";
-    if (link) return <ThreadLinkChip link={link} title={label} />;
+    if (link) {
+      const chip = <ThreadLinkChip link={link} title={label} />;
+      return reply ? <span data-counted={label}>{chip}</span> : chip;
+    }
     if (!href) return <>{children}</>;
     const after =
       typeof (node as Node | undefined)?.properties?.dataAfter === "string"
@@ -195,7 +233,8 @@ const componentsFor = (reply: boolean): Components => ({
       const shownLabel = label.replace(/^mailto:/i, "");
       return address && address !== shownLabel ? (
         <>
-          {children} ({address})
+          {children}
+          <span data-counted=""> ({address})</span>
         </>
       ) : (
         <>{children}</>
@@ -206,7 +245,7 @@ const componentsFor = (reply: boolean): Components => ({
   // A table may be wider than the bubble's text: it takes the room beside the
   // message, and scrolls inside itself when even that is not enough.
   table: ({ children }) => (
-    <div className="table-wrap">
+    <div className="table-wrap" ref={nameTableScroller}>
       <table>{children}</table>
     </div>
   ),
@@ -214,7 +253,8 @@ const componentsFor = (reply: boolean): Components => ({
   // numbered, cut when long, with Copy (#1370). Markdown's Preview is drawn as a reply is.
   pre: ({ node, children }) => {
     const code = (node as Node | undefined)?.children?.find((child) => child.type === "element");
-    if (code?.tagName !== "code") return <pre>{children}</pre>;
+    // A block of tags in a person's own message (`typedMarkup`).
+    if (code?.tagName !== "code") return <pre className="md-plain">{children}</pre>;
     const classes = code.properties?.className;
     const named = Array.isArray(classes)
       ? classes.find(
@@ -245,10 +285,13 @@ const componentsFor = (reply: boolean): Components => ({
     const page = reply
       ? replyPageOf(language, text.endsWith("\n") ? text.slice(0, -1) : text, code.data?.meta)
       : undefined;
-    return <ReplyCodeBlock text={text} language={language} preview={previewOf} page={page} />;
+    const tags = code.properties?.dataReplyTag !== undefined;
+    return (
+      <ReplyCodeBlock text={text} language={language} preview={previewOf} page={page} tags={tags} />
+    );
   },
   // Transcripts are untrusted; never load remote images from them.
-  img: ({ alt }) => <span>{alt ? `[image: ${alt}]` : "[image]"}</span>,
+  img: ({ alt }) => <span data-counted="">{alt ? `[image: ${alt}]` : "[image]"}</span>,
 });
 
 const plainComponents = componentsFor(false);
@@ -395,8 +438,13 @@ function parsedAlready(this: { parser?: unknown }, tree: Root) {
 }
 
 const PLAIN_REMARK_PLUGINS = [remarkGfm];
-const REPLY_REMARK_PLUGINS = [remarkGfm, replyMarkup];
-const REHYPE_PLUGINS = [numberDiagrams, keepCodeWhole];
+const TYPED_REMARK_PLUGINS: Options["remarkPlugins"] = [
+  remarkGfm,
+  typedMarkup,
+  [drawLines, { typed: true }],
+];
+const REPLY_REMARK_PLUGINS = [remarkGfm, replyMarkup, drawLines];
+const REHYPE_PLUGINS = [numberDiagrams, breakOnce, keepCodeWhole];
 
 // Keep recent replies for a return to the same chat. Never keep the rendered
 // components: links, file cards and previews belong to the task drawing them.
@@ -435,15 +483,18 @@ export const ReplyCache = createContext<ReturnType<typeof createReplyCache> | nu
 /**
  * Model output rendered as GitHub-flavored markdown. Raw HTML is not rendered. With `tree`, the
  * text's own Markdown parsed off the page's thread (`markdown-preview.ts`), it is drawn from that
- * tree and the text is not parsed again.
+ * tree and the text is not parsed again. The lines of a reply, and of a person's own message
+ * (`typed`), are drawn as lines; a file's wrap.
  */
 export const Markdown = memo(function Markdown({
   text,
   tree,
   reply = false,
+  typed = false,
 }: {
   text: string;
   reply?: boolean;
+  typed?: boolean;
   tree?: Root | undefined;
 }) {
   useCleanCopy();
@@ -467,7 +518,9 @@ export const Markdown = memo(function Markdown({
             ? [[parsedAlready, parsed]]
             : reply
               ? (cache?.plugins ?? REPLY_REMARK_PLUGINS)
-              : PLAIN_REMARK_PLUGINS
+              : typed
+                ? TYPED_REMARK_PLUGINS
+                : PLAIN_REMARK_PLUGINS
         }
         rehypePlugins={REHYPE_PLUGINS}
         components={reply ? replyComponents : plainComponents}

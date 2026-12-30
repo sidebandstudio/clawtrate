@@ -37,8 +37,42 @@ const areHere = (n: number) =>
 const keysStay = (kept: string) =>
   `The sign-ins and keys that ${kept} keeps stay behind. A key saved in a chat, note, routine or skill can come along.`;
 
+const limitWords = new Map([
+  ["read", "could only read files"],
+  ["allowed", "could only use certain tools"],
+  ["denied", "couldn't use some tools"],
+  ["sandbox", "ran in a sandbox"],
+  ["someChats", "ran some chats in a sandbox"],
+  ["folderOnly", "could only use files in its folder"],
+  ["included", "may have had limits that Clawtrate couldn't read"],
+  ["readOnly", "couldn't change files in its folder"],
+  ["noWorkspace", "couldn't reach its folder"],
+  ["ask", "asked before commands"],
+  ["askSome", "asked before some commands"],
+  ["commands", "could only run certain commands"],
+  ["noCommands", "couldn't run commands"],
+]);
+
+export function limitsLine(name: string, limits: string[]): string {
+  const parts = new Set(
+    limits.map((kind) => limitWords.get(kind) ?? "had limits that Clawtrate couldn't read"),
+  );
+  return `${name} ${new Intl.ListFormat("en").format(parts)}.`;
+}
+
 export const BRING_WORDS = {
+  limitsStay: "These limits don't come along.",
+  chosenFor: (names: string[], possible: boolean) =>
+    `Chosen because ${new Intl.ListFormat("en").format(names)} ${possible ? "may have had" : "had"} limits.`,
   title: "Bring your bots over",
+  /** What Search finds it by, each from its first letters on. */
+  foundBy: [
+    "Bring your bots over",
+    "Bring bots over",
+    "Bring over",
+    "Import bots",
+    PRODUCT_NAMES.openclaw,
+  ],
   lede: "Bringing bots over copies them here. Nothing changes where they are now.",
   bringOver: "Bring over",
   bringThemOver: "Bring them over",
@@ -48,6 +82,42 @@ export const BRING_WORDS = {
   keys: keysStay(`${PRODUCT_NAMES.openclaw} or ${PRODUCT_NAMES.hermes}`),
   from: (product: ImportProduct) => `From ${PRODUCT_NAMES[product]}`,
   runsOn: "Runs on",
+  agentLost: "Clawtrate couldn't confirm what these bots would run on. Choose again.",
+  /** What a bot runs on, before anything is chosen for it. */
+  choose: "Choose",
+  /** Beside an agent that has only its own free models. */
+  freeModels: "Free models",
+  /** While a bot can be put on them, and once one is: `name` is the agent whose models they are. */
+  freeModelsRisk: (name: string) =>
+    `The companies behind ${name}'s free models may use a bot's chats and memory to improve them. Don't choose them for a bot that knows anything private.`,
+  /** The model OpenCode starts new bots on, by its name and with its own note where it has one. */
+  startsOn: (model: string, note?: string) => (note === undefined ? model : `${model} · ${note}`),
+  startsLine: (model: string, note: string) =>
+    `OpenCode's model for new bots: ${model} · ${note.replace(/\.?$/u, ".")}`,
+  startsRisk:
+    "A bot's memory comes with it, so don't choose this for one that knows anything private.",
+  /** A paid one: `id` is OpenCode's, whose first part is the provider the messages go to. */
+  startsPaid: (model: string, id: string) => {
+    const to = id.slice(0, Math.max(id.indexOf("/"), 0));
+    return `OpenCode's model for new bots: ${model}. Messages go to ${to === "" || to === "opencode" ? "OpenCode" : to}. Its plan or usage rates apply.`;
+  },
+  /** While free models are off on the computer: at a bot's row, then above the owner's button. */
+  freeOff: "Free models off",
+  freeStartOff: (where: string) => `Free models are off on ${where}.`,
+  freeStartNext:
+    "No other agent is ready. Bring your bots over once free models are on, or set up another agent.",
+  /** Ticked bots with nothing to run on: what holds the press. */
+  chooseFor: (names: readonly string[]) =>
+    names.length === 1
+      ? `Choose what ${names[0]} runs on.`
+      : `Choose what ${names.length} bots run on.`,
+  /** Then, with no agent there to choose: the one that is a step away, or none. */
+  freeModelsOff: (name: string, where: string) =>
+    `${name} isn't set up on ${where} yet. Choose its free models or connect a provider, then bring your bots over.`,
+  signedOut: (name: string, where: string) =>
+    `${name} isn't signed in on ${where}. Sign in, then bring your bots over.`,
+  noAgent: (where: string) =>
+    `No agent is ready on ${where} yet. Set one up, then bring your bots over.`,
   footnote: (product: ImportProduct) =>
     `${
       product === "hermes"
@@ -56,7 +126,7 @@ export const BRING_WORDS = {
     } Routines arrive paused. ${keysStay(PRODUCT_NAMES[product])}`,
   /** Behind the "i" after the footnote. */
   footnoteMore: (where: string) =>
-    `A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agent signed in on ${where}.`,
+    `A bot's instructions, picture, memory and skills with their files come with it. Its other files, such as a CSV or PDF, stay where they are. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agents on ${where}.`,
   bring: (n: number) => `Bring ${many(n, "bot")} over`,
   bringNew: "Bring over what's new",
   bringing: (n: number) => `Bringing ${many(n, "bot")} over`,
@@ -71,6 +141,15 @@ export const BRING_WORDS = {
     left > 0
       ? "Open what stayed behind to see why, then bring them over again."
       : "Bring them over again to try once more.",
+  /** An import that ended before every bot was finished: its title, and each such bot's line. */
+  stoppedPartway: "Stopped partway",
+  incomplete: (came: string) => (came === "" ? "May be incomplete" : `${came} · may be incomplete`),
+  notBrought: "Not brought over yet",
+  notUpdated: "Not updated yet",
+  notConfirmed: (before: boolean) => `Couldn't confirm it ${before ? "was updated" : "came over"}`,
+  /** Under those: what looking at the same source again does. */
+  finishFrom: (product: ImportProduct) =>
+    `Check ${PRODUCT_NAMES[product]} again to see what's left and bring it over. Nothing already here is copied twice.`,
   open: "Open",
   undo: "Undo",
   done: "Done",
@@ -83,8 +162,24 @@ export const BRING_WORDS = {
   /** Past what the engine lists in one run: counted, not listed. */
   notListed: (n: number) => (n === 1 ? "1 more isn't listed." : `${n} more aren't listed.`),
   alreadyHere: "Already here",
+  /** The same while another bot here has its name: by the name and label it has here. */
+  alreadyHereAs: (name: string) => `Already here as ${name}`,
   nothingNew: "nothing new",
+  checkMessages: "Check for new messages",
+  newMessages: (n: number) => (n === 0 ? "No new messages came over" : many(n, "new message")),
+  /** In the list, while a bot's note or file is there and can't be opened. */
+  cantBeRead: (n: number) => `${many(n, "file")} can't be read`,
+  /** At a bot that is here without them, beside Try again. */
+  notRead: (n: number) =>
+    `${many(n, "file")} couldn't be read. Check that your user can open ${n === 1 ? "it" : "them"}, then press Try again.`,
+  /** Before the press, at a bot whose name another bot here has: `label` is the one it gets. */
+  willBeSeparate: (name: string, label: string) =>
+    `You already have a bot named ${name}. This one stays separate, labeled ${label}.`,
+  /** The same once it is here, with the label it has now, if any. */
+  isSeparate: (name: string, label: string | null) =>
+    `Separate from your other ${name}${label === null ? "" : `, labeled ${label}`}.`,
   newChats: (n: number) => many(n, "new chat"),
+  mayBeIncomplete: "may be incomplete",
   isNew: "New",
   keptHere: "Changes you made to a bot here are kept.",
   /** A source in the way: why, when the engine says (`folder`, `settings`), else the plain one. */
@@ -164,8 +259,19 @@ export const BRING_WORDS = {
   /** The notice when a run ends with the sheet closed. */
   noticeDone: (n: number, product: ImportProduct, left: number) =>
     `${areHere(n)} from ${PRODUCT_NAMES[product]}.${left > 0 ? ` ${many(left, "thing")} stayed behind.` : ""}`,
-  noticePartway: (here: number, total: number) =>
-    `Bringing bots over stopped partway. ${here} of ${total} are here.`,
+  noticePartway: (here: number, total: number, incomplete = 0) =>
+    `Bringing bots over stopped partway. ${here} of ${total} are here.${incomplete > 0 ? ` ${incomplete} may be incomplete.` : ""}`,
+  /** The same where an older engine lost count of some of them. */
+  noticeUnsure: "Bringing bots over stopped partway. We couldn't confirm which bots came over.",
+  /** Some bots are here, and each other one says on its own row why it isn't. */
+  noticeRefused: (here: number, total: number) =>
+    `${here} of ${total} bots are here. Choose again what the rest run on.`,
+  /** A start the engine refused: `said` is what changed, or it can't hold a bot to what was shown. */
+  startChanged: (said: string) => `No bots came over. ${said}`,
+  startNeedsUpdate:
+    "No bots came over. Update Clawtrate on your bots' machine to bring them over on OpenCode, or choose another agent.",
+  /** A bot that wasn't made, in the engine's words, and its own way to choose again. */
+  notMade: (said: string) => (said === "" ? "It couldn't be made." : said),
   show: "Show",
   /** The row on a machine's page, its grey line when nothing is found. */
   noneYet: (name: string) => `None found on ${name} yet`,
@@ -243,8 +349,13 @@ export const LEFT_GROUPS: readonly {
   },
   {
     title: "Pictures and files inside messages",
-    line: "The messages came over without them.",
+    line: "Only the words come over. Messages with just pictures or files stay behind.",
     codes: ["messagePictures", "messageFiles"],
+  },
+  {
+    title: "Other files in a bot's folder",
+    line: "They stay where they are. Copy the ones your bot needs by hand.",
+    codes: ["filesBeside"],
   },
   {
     title: "Links to files kept elsewhere",
@@ -274,7 +385,7 @@ export const LEFT_GROUPS: readonly {
   },
   {
     title: "Skills with a name already used",
-    line: "Your bot has a skill whose name differs only in capitals.",
+    line: "Your bot already has a different skill with this name.",
     codes: ["skillNameTaken"],
   },
   {
@@ -286,6 +397,21 @@ export const LEFT_GROUPS: readonly {
     title: "Files not found",
     line: "Clawtrate couldn't find or read the workspace folder.",
     codes: ["workspacesNotFound"],
+  },
+  {
+    title: "Files Clawtrate couldn't save here",
+    line: "Check that you can save files here, then bring your bots over again.",
+    codes: ["filesUnwritten", "skillFilesUnwritten"],
+  },
+  {
+    title: "Files over the size limit",
+    line: "They stay where they are. Copy the ones your bot needs by hand.",
+    codes: ["filesTooLarge", "skillFilesTooLarge", "pictureTooLarge"],
+  },
+  {
+    title: "Routines with a time zone Clawtrate can't use",
+    line: (product) => `They stay as they are in ${PRODUCT_NAMES[product]}.`,
+    codes: ["scheduleZones"],
   },
 ];
 
@@ -374,8 +500,18 @@ const unreadGroup = (product: ImportProduct) => ({
   line: `They stay as they are in ${PRODUCT_NAMES[product]}.`,
 });
 
-/** Codes that are changes made here, kept, a correction among them: never counted as left behind. */
-const KEPT = new Set(["filesKept", "schedulesRemoved", "memoryCorrected"]);
+/**
+ * Codes that are changes made here, kept, a correction and a bot deleted meanwhile among them: never
+ * counted as left behind.
+ */
+const KEPT = new Set(["filesKept", "schedulesRemoved", "memoryCorrected", "botRemoved"]);
+
+/** A bot's own notes and files that were there and didn't come: trying again may bring them. */
+export const notReadOf = (left: Readonly<Record<string, number>>): number =>
+  ["filesUnreadable", "filesVanished", "filesChanged"].reduce(
+    (total, code) => total + (left[code] ?? 0),
+    0,
+  );
 
 /** The groups with a count, in order, zeros left out, each with the codes it holds; then the total. */
 export function leftGroups(left: Readonly<Record<string, number>>, product: ImportProduct) {

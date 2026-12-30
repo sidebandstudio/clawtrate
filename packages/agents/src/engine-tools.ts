@@ -115,6 +115,16 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "read_task",
   // Lists the bot's own tasks; it changes nothing.
   "list_tasks",
+  // Read the apps the bot may use; they change nothing but the words of its chat.
+  "list_apps",
+  "read_app",
+  "read_app_records",
+  // Changes entries of an app the bot made or a person lets it change, each change there to undo.
+  "change_app_records",
+  // Makes an app in the bot's own chat, or proposes a version of one, which a person's own takes only
+  // when they say so.
+  "make_app",
+  "revise_app",
   // Hands the running turn what the person's brief may be written from; it changes nothing else.
   "start_brief",
   // Writes the person's brief as the bot's own reply in its own task.
@@ -343,6 +353,8 @@ export function engineToolPrompt(
     readonly timeZone?: string;
     readonly asks?: boolean;
     readonly from?: string;
+    /** With `message_bot`: how much of the chat it is sent from goes with it; absent for none. */
+    readonly chat?: "whole" | "part";
   } = {},
 ): string {
   const kept = quoted(known.routineName);
@@ -361,7 +373,13 @@ export function engineToolPrompt(
     case "message_bot": {
       const to = named(known.botName) ?? quoted(input.bot) ?? "a bot";
       const files = Array.isArray(input.files) ? input.files.length : 0;
-      const sent = files === 0 ? "" : ` with ${files} file${files === 1 ? "" : "s"}`;
+      const goes = [
+        ...(files === 0 ? [] : [`${files} file${files === 1 ? "" : "s"}`]),
+        ...(known.chat === undefined
+          ? []
+          : [`${known.chat === "part" ? "part of " : ""}the conversation so far`]),
+      ];
+      const sent = goes.length === 0 ? "" : ` with ${goes.join(" and ")}`;
       return joined(`Message ${to}${sent}`, firstWords(input.message));
     }
     case "make_bot": {
@@ -509,7 +527,7 @@ const trimmed = (value: unknown) => (typeof value === "string" ? value.trim() : 
 /**
  * What a card for `tool` shows the first words of (`engineToolPrompt`), with all the task is told
  * for one that starts it: its title, a blank line, then its message. None for a name only. A
- * message is sent without the blanks at its ends.
+ * message to another bot is sent as given, and one to a task without the blanks at its ends.
  */
 function wholeOf(tool: string, input: Record<string, unknown>): unknown {
   switch (tool) {
@@ -520,6 +538,7 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
       return typeof message === "string" ? `${String(title)}\n\n${message}` : title;
     }
     case "message_bot":
+      return trimmed(input.message) === "" ? undefined : input.message;
     case "message_task":
       return trimmed(input.message);
     // Sent exactly as it is given.

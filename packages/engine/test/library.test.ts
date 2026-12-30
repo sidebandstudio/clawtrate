@@ -456,7 +456,7 @@ describe("shared skills", () => {
     );
     const event = { kind: "bot.purged", payload: { botId: "bot-1" }, occurredAt: 5 };
     db.exec("BEGIN");
-    PROJECTORS["bot.purged"]!(db, event as unknown as StoredEvent);
+    PROJECTORS["bot.purged"]!(db, event as unknown as StoredEvent, {});
     db.exec("COMMIT");
     db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
       VALUES ('bot-1', 'New', 'null', 'codex', 'full', 9, 'ready')`);
@@ -708,7 +708,8 @@ describe("shared skills", () => {
       "This skill isn't up to date for this bot.",
     );
     expect(inShort(libraryCopyBlocked("skills/tide"))).toBe("This skill couldn't be removed.");
-    for (const why of [LIBRARY_COPY_DISK_FULL, LIBRARY_COPY_TAKEN]) expect(inShort(why)).toBe(why);
+    expect(inShort(LIBRARY_COPY_DISK_FULL)).toBe(LIBRARY_COPY_DISK_FULL);
+    expect(inShort(LIBRARY_COPY_TAKEN)).toBe("This bot has its own skill with this name.");
   });
 
   it("#2112: a device that may only read is told it isn't allowed a skill's files, and still reads the list and a skill's text", async () => {

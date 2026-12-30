@@ -294,6 +294,21 @@ describe("#3548: a bot's rules in words", () => {
     });
   });
 
+  it("#5718: Rules distinguishes every file from one file and all reads below a folder", () => {
+    expect(allowedRow({ kind: "tool", tool: "Read" })).toEqual({
+      title: "Read any file",
+      detail: "Every file.",
+    });
+    expect(allowedRow({ kind: "read_folder", path: "/work/May" })).toEqual({
+      title: "Read files in this folder and its subfolders",
+      detail: "/work/May",
+    });
+    expect(allowedRow({ kind: "read_file", path: "/work/notes.txt" })).toEqual({
+      title: "Read this file only",
+      detail: "/work/notes.txt",
+    });
+  });
+
   it("#3548: offers Rules only on an agent the engine can hold a rule on, or to a bot that has rules", () => {
     expect([...RULES_AGENTS].sort()).toEqual(Object.keys(RULES_ENFORCED).sort());
     expect(rulesOffered({}, "claude")).toBe(true);
@@ -374,6 +389,27 @@ describe("#4315: what a bot does without asking, in words", () => {
       );
       expect(allowedRemoved("Pip", asks, "kiro")).toBe("Removed");
     }
+  });
+
+  it("#6492: with a rule to ask, no line says the bot never asks or surely asks again", () => {
+    const off = "Ask before changes is off for Pip. A rule can still make it ask.";
+    expect(allowedLead("Pip", false, undefined, true)).toBe(
+      `You answered Always allow for these. ${off}`,
+    );
+    expect(allowedRemoved("Pip", false, undefined, true)).toBe(`Removed. ${off}`);
+    // Asking first, or on an agent that decides that, the rule changes no words.
+    for (const [asks, decides] of [
+      [true, undefined],
+      [false, "kiro"],
+    ] as const) {
+      expect(allowedLead("Pip", asks, decides, true)).toBe(allowedLead("Pip", asks, decides));
+      expect(allowedRemoved("Pip", asks, decides, true)).toBe(allowedRemoved("Pip", asks, decides));
+    }
+    const { named, between, after } = neverAskWords(["Pip", "Otto"], true);
+    expect(named).toBe(2);
+    expect(`${between[0]}Pip${between[1]}Otto${after}`).toBe(
+      "Ask before changes is off for Pip and Otto. A rule can still make them ask.",
+    );
   });
 
   it("#4315: names the bots that never ask, and counts the rest past three", () => {

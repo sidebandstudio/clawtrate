@@ -158,6 +158,168 @@ async function engine() {
   };
 }
 
+it("#6512: saved answers exclude running, stopped and progress messages and bound large previews", async () => {
+  const e = await engine();
+  const { me } = e.peers;
+  const taskId = e.chat(FROM.me);
+  const save = (messageId: string) => me.call("message.save", { messageId, saved: true });
+  const stopped = e.running(taskId, FROM.me);
+  const partial = randomUUID();
+  e.done("turn.message", { turnId: stopped, messageId: partial, text: "Still", whole: false });
+  expect(await save(partial)).toMatchObject({ ok: false });
+  const whole = e.say(stopped);
+  expect(await save(whole)).toMatchObject({ ok: false });
+  e.done("turn.end", { turnId: stopped, status: "stopped" });
+  for (const id of [whole, partial]) expect(await save(id)).toMatchObject({ ok: false });
+
+  const turnId = e.running(taskId, FROM.me);
+  const note = e.say(turnId);
+  e.done("turn.progress", { turnId, messageIds: [note], progress: true });
+  const messageId = randomUUID();
+  const text = "A\u0000B" + "x".repeat(196) + "𐐀" + "\t".repeat(32567) + "𐐀Last line.";
+  e.done("turn.message", { turnId, messageId, text, whole: true });
+  e.end(turnId);
+  expect(await save(note)).toMatchObject({ ok: false });
+  expect(await save(messageId)).toMatchObject({ ok: true });
+  const read = (payload: Frame) => request(me, "messages.saved", payload, "read");
+  const preview = text.slice(0, 201);
+  expect(await read({ limit: 200 })).toMatchObject({
+    value: { answers: [{ messageId, text: preview, nextOffset: Buffer.byteLength(preview) }] },
+  });
+  const first = text.slice(0, -10);
+  const offset = Buffer.byteLength(first);
+  expect(await read({ messageId })).toMatchObject({
+    value: { answers: [{ messageId, text: first, nextOffset: offset }] },
+  });
+  const rest = await read({ messageId, offset });
+  expect(rest).toMatchObject({ value: { answers: [{ messageId, text: "Last line." }] } });
+  expect(rest).not.toHaveProperty("value.answers.0.nextOffset");
+  for (const offset of [-1, 0.5, null, "1"]) {
+    expect(await read({ messageId, offset })).toMatchObject({ ok: false });
+  }
+  expect(await read({ offset: 1 })).toMatchObject({ ok: false });
+  expect(await read({ messageId: note })).toMatchObject({ value: { answers: [] } });
+  expect(Object.keys(e.db.prepare("SELECT * FROM saved_answers").get()!)).toEqual([
+    "person_id",
+    "message_id",
+    "saved_at",
+    "save_id",
+  ]);
+});
+
+it("#6512: a saved answer can't be read from inside a character", async () => {
+  const e = await engine();
+  const { me } = e.peers;
+  const turnId = e.running(e.chat(FROM.me), FROM.me);
+  const messageId = randomUUID();
+  e.done("turn.message", { turnId, messageId, text: "𐐀Here.", whole: true });
+  e.end(turnId);
+  expect(await me.call("message.save", { messageId, saved: true })).toMatchObject({ ok: true });
+  const read = (offset: number) => request(me, "messages.saved", { messageId, offset }, "read");
+  for (const offset of [1, 2, 3]) expect(await read(offset)).toMatchObject({ ok: false });
+  expect(await read(4)).toMatchObject({ value: { answers: [{ text: "Here." }] } });
+  expect(await read(9)).toMatchObject({ value: { answers: [{ text: "" }] } });
+});
+
+it("#6512: a bot missing its folder still has readable answers to save and read", async () => {
+  const e = await engine();
+  const { taskId, messageId } = e.answered(FROM.me);
+  const { me } = e.peers;
+  e.done("bot.folder", { botId: "ada", missing: true });
+  expect(e.record.shell().bots.find((bot) => bot.id === "ada")).toMatchObject({ status: "failed" });
+  expect((await open(me, taskId)).messages).toContainEqual(
+    expect.objectContaining({ id: messageId }),
+  );
+  expect(await me.call("message.save", { messageId, saved: true })).toMatchObject({ ok: true });
+  for (const payload of [{}, { messageId }])
+    expect(await request(me, "messages.saved", payload, "read")).toMatchObject({
+      value: { answers: [{ messageId, text: "Here." }] },
+    });
+});
+
+it("#6512: saved answers stay available when the task is settled without reopening it", async () => {
+  const e = await engine();
+  const { taskId, messageId } = e.answered(FROM.me);
+  const { me } = e.peers;
+  expect(await me.call("message.save", { messageId, saved: true })).toMatchObject({ ok: true });
+  e.done("task.rename", { taskId, title: "Seed order" }, FROM.me);
+  e.done("task.archive", { taskId }, FROM.me);
+  for (const payload of [{}, { messageId }])
+    expect(await request(me, "messages.saved", payload, "read")).toMatchObject({
+      value: { answers: [{ archivedTitle: "Seed order", messageId, text: "Here." }] },
+    });
+  expect((await chatsOf(me)).some((task) => task.id === taskId)).toBe(false);
+});
+
+it("#6512: saved answers can only be removed by the save the reader saw, including within a clock tick", async () => {
+  const e = await engine();
+  const { messageId } = e.answered(FROM.me);
+  const kinds = new Set(["codex"]);
+  const save = () => e.record.saveAnswer(null, kinds, { messageId, saved: true }, 100);
+  const remove = (saveId?: string) =>
+    e.record.saveAnswer(null, kinds, { messageId, saved: false, saveId }, 100);
+  const selected = () => e.record.savedAnswers(null, kinds, { messageId }).value!.answers[0]!;
+  save();
+  const first = selected();
+  expect(first.saveId).toEqual(expect.any(String));
+  save();
+  expect(selected()).toEqual(first);
+  expect(remove()).toHaveProperty("refused");
+  expect(remove(first.saveId)).toHaveProperty("value");
+  save();
+  const again = selected();
+  expect(again.saveId).not.toBe(first.saveId);
+  expect(remove(first.saveId)).toHaveProperty("refused");
+  expect(selected()).toEqual(again);
+});
+
+it("#6512: saved answers are private to one person and disappear when access ends", async () => {
+  const e = await engine();
+  e.team();
+  const { me, marked, kit, sam, nobody } = e.peers;
+  const { taskId, messageId } = e.answered(FROM.me);
+  const list = (peer: Peer) => request(peer, "messages.saved", { personId: "sam" }, "read");
+  const save = (peer: Peer, saved: boolean) =>
+    peer.call("message.save", { messageId, saved, saveId: "foreign", personId: "sam" });
+  const empty = { ok: true, value: { answers: [], next: null } };
+  const kept = { ok: true, value: { answers: [{ taskId, messageId, text: "Here." }] } };
+  e.unreadForAll(taskId);
+  const before = await e.unreadFor(taskId);
+  const sequence = e.record.shell().sequence;
+  expect(await save(sam, true)).toMatchObject({ ok: true });
+  expect(await list(sam)).toMatchObject(kept);
+  expect(await list(me)).toMatchObject(empty);
+  expect(await list(kit)).toMatchObject(empty);
+  expect(
+    await request(kit, "messages.saved", { messageId, personId: "sam" }, "read"),
+  ).toMatchObject(empty);
+  expect(await list(nobody)).toMatchObject({ ok: false });
+  expect(await save(kit, false)).toMatchObject({ ok: true });
+  expect(await list(sam)).toMatchObject(kept);
+  expect(await save(me, true)).toMatchObject({ ok: true });
+  expect(await list(marked)).toMatchObject(kept);
+  expect(await e.unreadFor(taskId)).toEqual(before);
+  expect(e.record.eventsAfter(sequence)).toEqual([]);
+
+  expect(await sam.call("connection.understands", { agents: ["claude"] })).toMatchObject({
+    ok: true,
+  });
+  expect(await list(sam)).toMatchObject(empty);
+  expect(await sam.call("connection.understands", { agents: ["codex"] })).toMatchObject({
+    ok: true,
+  });
+  e.db.exec("UPDATE bots SET status = 'removed' WHERE id = 'ada'");
+  expect(await list(sam)).toMatchObject(empty);
+  expect(await save(kit, true)).toMatchObject({ ok: false });
+  e.db.exec("UPDATE bots SET status = 'ready' WHERE id = 'ada'");
+  expect(await list(sam)).toMatchObject(kept);
+  expect(await request(me, "person.remove", { personId: "sam" })).toMatchObject({ ok: true });
+  expect(await until(sam, (each) => each.t === "refused")).toMatchObject({ reason: "revoked" });
+  expect(e.db.prepare("SELECT * FROM saved_answers WHERE person_id = 'sam'").all()).toEqual([]);
+  expect(await list(me)).toMatchObject(kept);
+  expect(await list(kit)).toMatchObject(empty);
+});
+
 describe("#3617: each person has their own read marks", () => {
   it("#6366: the task list distinguishes a partial reply from its end at the same time", async () => {
     const e = await engine();

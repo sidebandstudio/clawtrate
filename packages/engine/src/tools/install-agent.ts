@@ -103,11 +103,10 @@ export const installAgent = defineTool({
         : String(events[0]!.payload.text);
     };
     const signIn = () => agentRow(programs, agent)?.state;
-    /** Why it failed, by what the look after it could tell. */
-    const why = (reason: keyof typeof failed) => {
+    /** Whether it ended well and the look after it couldn't tell whether the program is there. */
+    const unchecked = () => {
       const seen = agentRow(programs, agent);
-      const looked = seen?.state === "not-found" && seen.checkFailed === undefined;
-      return reason === "still-not-found" && !looked ? "unchecked" : reason;
+      return seen?.state === "unchecked" && seen.checkFailed !== "could-not-look";
     };
     // Watched before it begins, so no Stop falls between.
     const stop = new AbortController();
@@ -134,14 +133,16 @@ export const installAgent = defineTool({
       // One that ends with the engine, or whose task is gone by then, has nowhere to say it.
       void installing
         .then((ended) => {
-          if (ended.result === "installed") say({ signIn: signIn() });
-          else if (ended.result === "failed") say({ failed: why(ended.reason) });
+          if (ended.result === "installed")
+            say(unchecked() ? { failed: "unchecked" } : { signIn: signIn() });
+          else if (ended.result === "failed") say({ failed: ended.reason });
         })
         .catch(() => undefined);
       return refuse(INSTALL_TOOL_WORDS.leftGoing(program));
     }
     if (answer.result === "already") return already();
-    if (answer.result === "failed") return refuse(failed[why(answer.reason)](program));
+    if (answer.result === "failed") return refuse(failed[answer.reason](program));
+    if (unchecked()) return refuse(failed.unchecked(program));
     const said = say({ signIn: signIn() });
     context.checks?.repaired(context, (bot) => bot.agent === agent);
     return `${said} The task shows a line saying so.${signInNext(context, programs, agent)}`;

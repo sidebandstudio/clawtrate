@@ -11,6 +11,7 @@ import {
 } from "./fixture.ts";
 
 type Fixture = {
+  clawtrateChatOnScreen(): string | null;
   clawtrateFixture: {
     sent: BridgeCommand[];
     hold(): void;
@@ -103,6 +104,9 @@ test("#6366: Unread opens only the chosen folded task, keeping each draft and le
         /^Plan the weekPip · /,
       ]);
       await expect(menu.getByRole("option", { selected: true })).toHaveCount(0);
+      expect(
+        await page.evaluate(() => (window as unknown as Fixture).clawtrateChatOnScreen()),
+      ).toBeNull();
       await page.keyboard.press("Enter");
       await expect(menu).toBeVisible();
       await page.keyboard.press("Escape");
@@ -131,8 +135,10 @@ test("#6366: Unread opens only the chosen folded task, keeping each draft and le
   await expect(waiting).toContainText("Change the draft?");
   const sent = await page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.sent);
   const opens = sent.filter((command) => command.type === "openSession");
-  expect(opens.filter((c) => c.preview).map((c) => c.key)).toEqual([home, ...keys]);
-  expect(opens.filter((c) => !c.preview).map((c) => c.key)).toEqual([...keys, keys.at(-1)]);
+  expect(opens.map((c) => c.key)).toEqual(keys);
+  expect(await page.evaluate(() => (window as unknown as Fixture).clawtrateChatOnScreen())).toBe(
+    keys.at(-1),
+  );
   expect(sent.filter((c) => c.type === "closeSession").map((c) => c.key)).toEqual([
     home,
     ...keys.slice(0, -1),
@@ -170,6 +176,61 @@ test("#6366: Unread follows hidden bots on this device until the shared sidebar 
     }));
   });
   await expect(options).toHaveText([/Otto/, /Juniper/]);
+});
+
+test("#6366: Unread keeps matching task keys on different computers apart and drops a removed bot", async ({
+  page,
+}) => {
+  await openFixture(
+    page,
+    "scene=rail-write&bot=quartermaster&task=agent:quartermaster:school-supplies&panel=closed",
+  );
+  await page.evaluate(() => {
+    (window as unknown as Fixture).clawtrateFixture.setState((state) => {
+      const bot = state.bots.find((bot) => bot.id === "pip")!;
+      const task = state.tasksByBot.pip!.find((task) => task.key === "agent:pip:week")!;
+      const other = {
+        id: "studio",
+        name: "Studio",
+        current: false,
+        connected: true,
+        tasksRead: true as const,
+        gatewayId: "studio",
+        bots: [bot],
+        tasksByBot: { pip: [task] },
+      };
+      return {
+        ...state,
+        botHomeId: "here",
+        botHomes: [
+          {
+            ...other,
+            id: "here",
+            current: true,
+            name: "This Mac",
+            gatewayId: state.connection.gatewayId,
+            bots: state.bots,
+            tasksByBot: state.tasksByBot,
+          },
+          other,
+          { ...other, id: "away", name: "Away", connected: false },
+        ],
+      };
+    });
+  });
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("button", { name: "Unread", exact: true }).click();
+  const plans = page.getByRole("option", { name: /Plan the week/ });
+  await expect(plans).toHaveCount(2);
+  await expect(plans.filter({ hasText: "Studio" })).toHaveCount(1);
+  await page.evaluate(() => {
+    (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+      ...state,
+      botHomes: state.botHomes!.map((home) => (home.current ? home : { ...home, bots: [] })),
+    }));
+  });
+  await expect(plans).toHaveCount(1);
+  await expect(plans).toContainText("This Mac");
 });
 
 test("#6366: two routine runs with the same name show when each ran", async ({ page }) => {

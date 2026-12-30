@@ -648,6 +648,8 @@ describe("another person's chat on a shared engine", () => {
       return [...html.matchAll(/<button[^>]*>([^<]+)/g)].map(([, name]) => name);
     };
     expect(buttons({})).toEqual(["Answer", "1 source"]);
+    expect(buttons({ openRequests: ["turn-1:ask-1"] })).toEqual(["Answer", "1 source"]);
+    expect(buttons({ openRequests: ["turn-2:ask-1"] })).toEqual(["Open task", "1 source"]);
     expect(buttons({ cantWrite: true, whose: { name: "Sam" } })).toEqual(["Open task", "1 source"]);
   });
 
@@ -732,6 +734,34 @@ describe("another person's chat on a shared engine", () => {
     const nobodys = card({}, { canManage: false, onlyReads: true, computer: "studio" });
     expect([nobodys.includes(ROLES), nobodys.includes(UNMARKED)]).toEqual([false, true]);
     expect(nobodys).not.toContain('data-testid="review-team"');
+  });
+
+  it("#7496: a newer change in Routines takes Undo off the bot's pause in chat", () => {
+    const pause: EngineLine = {
+      kind: "routine-changed",
+      checkInId: "r1",
+      messageId: "n0",
+      name: "Tides",
+      change: "paused",
+      changeId: "pause",
+      undone: false,
+    };
+    const offered = (change?: string, listedOn = engine.hello, line = pause) =>
+      withItems({}, [{ engineLine: line }], {
+        routines: {
+          ...initialState.routines,
+          status: "loaded",
+          listedOn,
+          routines: [{ id: "r1", name: "Tides", change } as Routine],
+        },
+      }).includes('aria-label="Undo: ');
+    expect(offered("pause")).toBe(true);
+    expect(offered("resume")).toBe(false);
+    expect(offered()).toBe(true);
+    expect(offered("resume", engine.hello - 1)).toBe(true);
+    const older = { ...pause };
+    delete older.changeId;
+    expect(offered("resume", engine.hello, older)).toBe(true);
   });
 
   it("#3617: a routine's line has no Undo that would put back another person's words, and still its Undo of a time or a pause", () => {

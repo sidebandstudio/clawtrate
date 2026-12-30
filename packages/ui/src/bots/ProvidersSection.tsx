@@ -17,6 +17,7 @@ import type {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { composing } from "../held-keys.ts";
 import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
@@ -31,7 +32,8 @@ import type { SectionView } from "./AccountsSection.tsx";
 import { Confirm } from "./Dialog.tsx";
 import { PROVIDERS_NAME, USAGE_NAME } from "../settings-meta.ts";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
-import { PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
+import { useUsedUpClock } from "./used-up-clock.ts";
+import { FreeModelChoice, PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
 import {
   BackTo,
   PAGE_TITLE,
@@ -44,7 +46,9 @@ import {
   addRefusedWords,
   botNames,
   botsOn,
+  endsTriesLine,
   isAgentsOwn,
+  jobsThere,
   movesTo,
   nameProblem,
   planWord,
@@ -90,7 +94,7 @@ export function useProvidersSection({
   const bridge = useBridge();
   const now = useUsedUpClock(accounts.accounts);
   // Each time Providers is shown on the engine, each added subscription is looked at on its own
-  // folder, so its row says its own sign-in. No other screen asks for those looks. Once for each
+  // folder, so its row says its own sign-in. Only New bot asks for those looks too. Once for each
   // opening: asked when the connection is there, and only then counted, so an opening that began
   // while it was away asks once it is back; whatever the connection does after, nothing more.
   const looked = useRef(false);
@@ -104,7 +108,7 @@ export function useProvidersSection({
     void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
   }, [open, connection.engine, connection.status, bridge]);
   // The engine's agent rows: first run's page opens only at an agent the record has a row for.
-  const { engineAgents, usage, botHomes } = useClawtrateState();
+  const { engineAgents, usage, botHomes, tasksByBot } = useClawtrateState();
   const [shown, setShown] = useState<string | null>(initialShown);
   // The ask this page was last opened for, once; its way back holds until the page is left.
   const [answered, setAnswered] = useState<typeof asked>(null);
@@ -317,6 +321,23 @@ export function useProvidersSection({
   const computer = connection.computer ?? "this computer";
   const missing = (agent: AddAgent) =>
     engineAgents?.find((each) => each.agent === agent)?.state === "not-found";
+  // An agent with its Set up, which opens first run's page at that agent.
+  const setUpRow = (agent: AddAgent, line: string) => (
+    <SettingsRow key={agent} agent={agent} title={ENGINE_AGENT_NAMES[agent]} line={line}>
+      <button
+        type="button"
+        className="button"
+        data-page="agents"
+        data-agent={agent}
+        aria-label={`${FIRST_RUN_WORDS.setUp} ${ENGINE_AGENT_NAMES[agent]}`}
+        onClick={() => {
+          if (requestAgentsPage(agent, "providers")) onClose();
+        }}
+      >
+        {FIRST_RUN_WORDS.setUp}
+      </button>
+    </SettingsRow>
+  );
 
   const account = shown === null ? undefined : accounts.accounts.find((each) => each.id === shown);
   if (account) return subscriptionPage(account);
@@ -358,35 +379,28 @@ export function useProvidersSection({
             each.homeChanged ? confirmButton(each) : signInButton(each, each.id === firstSignIn)
           }
           onUsage={onUsage && (() => onUsage())}
+          missing={
+            // The agent's own row, which the list leaves out where its program isn't there.
+            admin &&
+            SET_UP_AGENTS.filter((agent) =>
+              accounts.accounts.some(
+                (each) =>
+                  each.provider === agent && isAgentsOwn(each) && each.status === "not-found",
+              ),
+            ).map((agent) => setUpRow(agent, toSetUp(agent, computer)))
+          }
         />
-      ) : // None at all: each agent with its Set up, which opens first run's page at that agent.
+      ) : // None at all: each agent with its Set up.
       admin ? (
         <SettingsPage>
           <SettingsGroup heading={PROVIDERS_WORDS.subscriptions}>
             <SettingsCard testId="no-subscriptions">
-              {SET_UP_AGENTS.map((agent) => (
-                <SettingsRow
-                  key={agent}
-                  agent={agent}
-                  title={ENGINE_AGENT_NAMES[agent]}
-                  line={toSetUp(agent, missing(agent) ? computer : undefined)}
-                >
-                  <button
-                    type="button"
-                    className="button"
-                    data-page="agents"
-                    data-agent={agent}
-                    aria-label={`${FIRST_RUN_WORDS.setUp} ${ENGINE_AGENT_NAMES[agent]}`}
-                    onClick={() => {
-                      if (requestAgentsPage(agent, "providers")) onClose();
-                    }}
-                  >
-                    {FIRST_RUN_WORDS.setUp}
-                  </button>
-                </SettingsRow>
-              ))}
+              {SET_UP_AGENTS.map((agent) =>
+                setUpRow(agent, toSetUp(agent, missing(agent) ? computer : undefined)),
+              )}
             </SettingsCard>
           </SettingsGroup>
+          <FreeModelChoice key={connection.target} announce={announce} />
         </SettingsPage>
       ) : (
         <p className="b-hint" data-testid="no-subscriptions">
@@ -512,6 +526,7 @@ export function useProvidersSection({
                   setError(null);
                 }}
                 onKeyDown={(event) => {
+                  if (composing(event)) return;
                   if (event.key === "Enter") void add();
                 }}
               />
@@ -591,6 +606,31 @@ export function useProvidersSection({
     };
     // Its bots move where new bots start, named before the press, in the same write as the removal.
     const to = on.length === 0 ? undefined : movesTo(account, accounts.accounts);
+    // The jobs that began on it finish there, also of a bot that has moved off it since.
+    const running = bots.flatMap((bot) => {
+      const there = bot.jobsOn?.find((each) => each.id === account.subscription);
+      const tasks = jobsThere(tasksByBot[bot.id] ?? [], there);
+      return tasks.length === 0
+        ? []
+        : W.keepsRunning(bot.name, tasks, providerName(account, accounts.accounts));
+    });
+    const moves =
+      to && (running.length > 0 ? W.newWorkTo : W.movesTo)(on, providerName(to, accounts.accounts));
+    const isOut =
+      to !== undefined &&
+      (signedOut(to) ||
+        (to.ownSignIn === "not-signed-in" && to.ownSignedOutBecause !== "unreachable"));
+    const waits =
+      isOut &&
+      W.waitsForSignIn(providerName(to, accounts.accounts), running.length > 0 || on.length === 1);
+    // With nowhere to move they stay as they are, their messages waiting.
+    const ends = to && endsTriesLine(tasksByBot, botsOn(account, accounts.bindings));
+    const becomes = [
+      ...running,
+      ...(moves ? [moves] : []),
+      ...(waits ? [waits] : []),
+      ...(ends ? [ends] : []),
+    ];
     const remove = async () => {
       const shownOn = accounts.readOn ?? shownStamp(connection);
       const mine = (removals.current += 1);
@@ -654,6 +694,7 @@ export function useProvidersSection({
               autoFocus
               onChange={(event) => setName(event.target.value)}
               onKeyDown={(event) => {
+                if (composing(event)) return;
                 if (event.key === "Enter") void rename();
                 if (event.key === "Escape") {
                   event.preventDefault();
@@ -777,7 +818,10 @@ export function useProvidersSection({
               (each) => each.provider === account.provider && each.id !== account.id,
             ) && (
               <div className="b-row">
-                <dt id="b-starts-here-label">{W.startsHere}</dt>
+                <dt className="b-row-main">
+                  <span id="b-starts-here-label">{W.startsHere}</span>
+                  {account.startsHere && <small id="b-starts-here-line">{W.startsElsewhere}</small>}
+                </dt>
                 <dd>
                   <button
                     type="button"
@@ -785,6 +829,7 @@ export function useProvidersSection({
                     role="switch"
                     aria-checked={account.startsHere === true}
                     aria-labelledby="b-starts-here-label"
+                    aria-describedby={account.startsHere ? "b-starts-here-line" : undefined}
                     data-bs="starts-here"
                     disabled={!admin || busy || account.startsHere === true}
                     onClick={() => void startHere()}
@@ -819,7 +864,7 @@ export function useProvidersSection({
             <div className="settings-card-row">
               <span className="settings-card-text">
                 <small id="b-subscription-moves" className="b-subscription-moves">
-                  {W.movesTo(on, providerName(to, accounts.accounts))}
+                  {becomes.join(" ")}
                 </small>
               </span>
               {removeButton("b-subscription-moves")}
@@ -829,11 +874,11 @@ export function useProvidersSection({
         {asking && (
           <Confirm
             title={W.removeTitle(providerName(account, accounts.accounts))}
-            text={
-              to === undefined
-                ? W.keepsFolders(where)
-                : `${W.movesTo(on, providerName(to, accounts.accounts))} ${W.keepsFolders(where)}`
-            }
+            text={[
+              ...becomes,
+              ...(connection.waitsAsSent === true ? [W.waitingAsks] : []),
+              W.keepsFolders(where),
+            ].join(" ")}
             action={W.remove}
             busy={busy}
             fallbackFocus={PAGE_TITLE}
@@ -878,7 +923,7 @@ export function useProvidersSection({
 
 /** The agents a named subscription can be added for: those whose program takes a folder of its own. */
 type AddAgent = "claude" | "codex";
-/** The agents Providers offers to set up while there is no subscription at all. */
+/** The agents Providers offers to set up: both with no subscription at all, else the missing one. */
 const SET_UP_AGENTS: readonly AddAgent[] = ["claude", "codex"];
 
 /** The page's heading takes the keyboard when it was left nowhere. */
@@ -900,25 +945,3 @@ const samePlace = (a: Place, b: Place) =>
 
 /** A removal's answer: its folder, the machine's name when it was pressed, and its engine. */
 type Removal = { folder: FolderRemoval; machine: string; place: Place };
-
-/**
- * The time the rows' used-up marks are judged at: now, and again the moment the nearest of their
- * resets comes, so each mark ends on its own clock. Nothing is written when one does.
- */
-function useUsedUpClock(accounts: readonly GatewayAccount[]): number {
-  const [now, setNow] = useState(() => Date.now());
-  const next = Math.min(
-    ...accounts.flatMap((each) =>
-      each.out?.until !== undefined && each.out.until !== null && each.out.until > now
-        ? [each.out.until]
-        : [],
-    ),
-  );
-  useEffect(() => {
-    if (next === Infinity) return;
-    // No longer than a timer can hold: a far reset is waited for in steps.
-    const timer = setTimeout(() => setNow(Date.now()), Math.min(next - Date.now(), 2 ** 31 - 1));
-    return () => clearTimeout(timer);
-  }, [next, now]);
-  return now;
-}

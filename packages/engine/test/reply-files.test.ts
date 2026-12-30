@@ -1,6 +1,6 @@
 // A bot's whole reply that links files by their path in its own folder: the engine hands each file
-// once, the link points at it in the task, a file the bot already handed is that one, and a path
-// it can't hand stays as written. Every name and text is invented.
+// once, the link points at it in the task, a file already handed from the same path with the same
+// bytes is that one, and a path it can't hand stays as written. Every name and text is invented.
 import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, writeFileSync, ftruncateSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ import {
 } from "../src/index.ts";
 import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createReplyFiles, insideBot, MAX_LINKED_FILES } from "../src/tools/reply-files.ts";
-import { MAX_SENT_FILE_BYTES } from "../src/wire/frames.ts";
+import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
@@ -25,7 +25,8 @@ const DOCX = Buffer.from("PK the essay in Word");
 
 /** Ada's engine: her folder, the file store, and a runner whose turn says `reply`. */
 async function engine(reply: (folder: string) => string) {
-  const record = testRecord(recordPath(), { newId: randomUUID });
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
   const root = tempDir("bots-");
   const files = createFileStore(tempDir("engine-home-"));
   const clock = manualClock();
@@ -34,7 +35,7 @@ async function engine(reply: (folder: string) => string) {
   // The reply's words, set once the folder holds what it links.
   const pieces: string[] = [];
   const say = [{ type: "say", pieces }] as const;
-  const agent = new ScriptedAgent({ turns: [say, say] });
+  const agent = new ScriptedAgent({ turns: [say, say, say] });
   const runner = createTurnRunner({
     record,
     agents: new Map([["codex", agent]]),
@@ -76,13 +77,20 @@ async function engine(reply: (folder: string) => string) {
     files.release(hash);
     return String((sent.events[0]?.payload.file as { id: string }).id);
   };
-  const run = async () => {
-    pieces[0] = reply(folder);
+  /** The next turn, its reply `words` or else what `reply` gives. */
+  const run = async (words = reply(folder)) => {
+    pieces[0] = words;
     commit("message.send", { taskId, text: "Show me the before and after" });
     await worker.drain();
     return record.snapshot(taskId);
   };
-  return { record, folder, taskId, handPdf, run };
+  /** The task as an engine started again on the same record reads it. */
+  const reopened = () => {
+    const again = testRecord(path);
+    onTestFinished(() => again.close());
+    return again.snapshot(taskId);
+  };
+  return { record, files, folder, taskId, commit, handPdf, run, reopened };
 }
 
 const link = (engineId: string, taskId: string, fileId: string | undefined) =>
@@ -137,22 +145,172 @@ describe("files a bot's reply links in its own folder", () => {
     expect(messages[2]?.text).toContain(link(e.record.engineId, e.taskId, files[1]?.id));
   });
 
-  it("remembers a path whose first link reused another file's delivery", async () => {
-    const e = await engine(() => "[Copy](drafts/copy.pdf)");
+  it("#6737: hands a file at another path as its own, though its bytes are a file's already handed", async () => {
+    const e = await engine(() => "[Copy](drafts/copy.pdf) · [Essay](drafts/essay.pdf)");
     const original = e.handPdf();
-    const copy = join(e.folder, "drafts", "copy.pdf");
-    writeFileSync(copy, PDF);
+    writeFileSync(join(e.folder, "drafts", "copy.pdf"), PDF);
     const first = await e.run();
-    const originalFiles = first.messages.flatMap((message) => message.file ?? []);
-    expect(originalFiles).toHaveLength(1);
-    expect(originalFiles[0]).not.toHaveProperty("paths");
-    expect(first.messages.at(-1)?.text).toContain(link(e.record.engineId, e.taskId, original));
-    writeFileSync(copy, "%PDF-1.7 revised copy");
+    const [essay, copy, ...more] = first.messages.flatMap((message) => message.file ?? []);
+    expect(more).toEqual([]);
+    expect(essay).toMatchObject({ id: original, name: "essay.pdf" });
+    expect(copy).toMatchObject({ name: "copy.pdf", size: PDF.byteLength });
+    expect(copy).not.toHaveProperty("updates");
+    expect(copy).not.toHaveProperty("paths");
+    const { engineId } = e.record;
+    expect(
+      first.messages.find((message) => message.text !== "" && message.role === "bot")?.text,
+    ).toBe(
+      `[Copy](${link(engineId, e.taskId, copy?.id)}) · ` +
+        `[Essay](${link(engineId, e.taskId, original)})`,
+    );
+    // Each path keeps its own history: a revised copy updates the copy, never the essay.
+    writeFileSync(join(e.folder, "drafts", "copy.pdf"), "%PDF-1.7 revised copy");
     const second = await e.run();
     const files = second.messages.flatMap((message) => message.file ?? []);
-    expect(files).toHaveLength(2);
-    expect(files[0]).toEqual(originalFiles[0]);
-    expect(files[1]).toMatchObject({ name: "copy.pdf", updates: original });
+    expect(files).toHaveLength(3);
+    expect(files.slice(0, 2)).toEqual([essay, copy]);
+    expect(files[2]).toMatchObject({ name: "copy.pdf", updates: copy?.id });
+  });
+
+  it("#6737: a file updated to another's bytes is linked by its own name, in the reply that links it", async () => {
+    const OLD = "# Packing list\n\nTent, stove\n";
+    const NEW = "# Packing list\n\nTent, stove, map\n";
+    const steps: [name: string, words: string][] = [
+      ["packing-list.md", OLD],
+      ["packing-list-revised.md", NEW],
+      ["packing-list.md", NEW],
+    ];
+    const e = await engine((folder) => {
+      const [name, words] = steps.shift()!;
+      writeFileSync(join(folder, name), words);
+      return `Here is [the list](${name}).`;
+    });
+    await e.run();
+    await e.run();
+    const { messages } = await e.run();
+    const replies = messages.filter((message) => message.role === "bot" && message.file === null);
+    const cards = messages.filter((message) => message.file !== null);
+    expect(cards.map(({ file }) => [file?.name, file?.size, file?.updates])).toEqual([
+      ["packing-list.md", OLD.length, undefined],
+      ["packing-list-revised.md", NEW.length, undefined],
+      ["packing-list.md", NEW.length, cards[0]?.file?.id],
+    ]);
+    // Each link names the file its own reply handed, so what it opens is in that reply's run.
+    expect(replies.map((message) => message.text)).toEqual(
+      cards.map(
+        ({ file }) => `Here is [the list](${link(e.record.engineId, e.taskId, file?.id)}).`,
+      ),
+    );
+    expect(cards.map((message) => message.turnId)).toEqual(replies.map(({ turnId }) => turnId));
+    expect(new Set(replies.map(({ turnId }) => turnId)).size).toBe(3);
+    // Each opens the bytes it was handed with, the first card's from before the update too.
+    const opened = cards.map(({ file, turnId }) => {
+      const handed = e.record.view((state) => state.filesHandedIn(e.taskId, turnId!));
+      const { hash } = handed.find((each) => each.id === file?.id)!;
+      return Buffer.from(e.files.read(hash, 0, file!.size)).toString();
+    });
+    expect(opened).toEqual([OLD, NEW, NEW]);
+    expect(e.reopened().messages).toEqual(messages);
+  });
+
+  it("#7025: a full chat says once, after the reply, which linked files it didn't take", async () => {
+    const both = "[PDF](drafts/essay.pdf) · [Word](drafts/essay.docx) · [Gone](drafts/none.pdf)";
+    const e = await engine(() => both);
+    const { taskId } = e;
+    // Made-up files fill the chat, all but its last byte.
+    const file = { taskId, name: "big.bin", type: "application/octet-stream" };
+    const size = MAX_TASK_FILE_BYTES - 1;
+    expect(e.commit("file.send", { ...file, size, hash: "a".repeat(64) }).receipt.error).toBeNull();
+    const last = (messages: Awaited<ReturnType<typeof e.run>>["messages"]) =>
+      messages.slice(-2).map(({ role, text }) => [role, text]);
+    const line =
+      "essay.pdf and essay.docx weren't added. This chat can't take more files. " +
+      "Ask for them in a new task.";
+    expect(last((await e.run()).messages)).toEqual([
+      ["bot", both],
+      ["system", line],
+    ]);
+    // The same reply stored again, as when its turn runs again after a restart, says nothing more.
+    const names = ["essay.pdf", "essay.docx"];
+    expect(e.commit("files.unhanded", { taskId, names }).events).toEqual([]);
+    expect(e.reopened().messages.filter(({ role }) => role === "system")).toHaveLength(1);
+    // A later reply says it of its own.
+    expect(last((await e.run("[PDF](drafts/essay.pdf)")).messages)).toEqual([
+      ["bot", "[PDF](drafts/essay.pdf)"],
+      [
+        "system",
+        "essay.pdf wasn't added. This chat can't take more files. Ask for it in a new task.",
+      ],
+    ]);
+  });
+
+  it("#6737: files with one name and the same bytes in two folders are two files, each its own", async () => {
+    const reply = "[Draft](drafts/essay.pdf) · [Final](final/essay.pdf)";
+    const e = await engine(() => reply);
+    mkdirSync(join(e.folder, "final"));
+    writeFileSync(join(e.folder, "final", "essay.pdf"), PDF);
+    const first = await e.run();
+    const [draft, final, ...more] = first.messages.flatMap((message) => message.file ?? []);
+    expect(more).toEqual([]);
+    const linked = (text: string | undefined) => [...text!.matchAll(/([^/]+)\)/g)].map((m) => m[1]);
+    const words = (messages: typeof first.messages) =>
+      messages.filter((message) => message.role === "bot" && message.file === null).at(-1)?.text;
+    expect(linked(words(first.messages))).toEqual([draft?.id, final?.id]);
+    expect(draft?.id).not.toBe(final?.id);
+    // Linked again unchanged, each is still its own, with no new card.
+    const second = await e.run();
+    expect(second.messages.filter((message) => message.file !== null)).toHaveLength(2);
+    expect(linked(words(second.messages))).toEqual([draft?.id, final?.id]);
+  });
+
+  it.each(["drafts/copy.pdf", "final/essay.pdf"])(
+    "#6737: a path an earlier version recorded with another file is handed as its own file (%s)",
+    async (path) => {
+      const e = await engine(() => `[Copy](${path})`);
+      const essay = e.handPdf();
+      mkdirSync(join(e.folder, "final"));
+      writeFileSync(join(e.folder, path), PDF);
+      e.commit("file.link", { taskId: e.taskId, fileId: essay, path });
+      const { messages } = await e.run();
+      const copy = messages.at(-1)?.file;
+      expect(copy).toMatchObject({ name: path.split("/").at(-1), size: PDF.byteLength });
+      // The other file's card is no earlier version of it.
+      expect(copy).not.toHaveProperty("updates");
+      expect(messages.at(-2)?.text).toBe(`[Copy](${link(e.record.engineId, e.taskId, copy?.id)})`);
+      // Changed after that, each updates its own: the other file's card, linked at both paths, is
+      // still the earlier version of its own file.
+      writeFileSync(join(e.folder, path), "%PDF-1.7 revised copy");
+      const revised = (await e.run()).messages.at(-1)?.file;
+      expect(revised).toMatchObject({ name: copy?.name, updates: copy?.id });
+      writeFileSync(join(e.folder, "drafts", "essay.pdf"), "%PDF-1.7 revised essay");
+      const again = (await e.run("[Essay](drafts/essay.pdf)")).messages.at(-1)?.file;
+      expect(again).toMatchObject({ name: "essay.pdf", updates: essay });
+    },
+  );
+
+  it("#6737: a file handed twice unchanged is linked where it was handed last", async () => {
+    const e = await engine(() => "[Essay](drafts/essay.pdf)");
+    e.handPdf();
+    const last = e.handPdf();
+    const { messages } = await e.run();
+    expect(messages.filter((message) => message.file !== null)).toHaveLength(2);
+    expect(messages.at(-1)?.text).toBe(`[Essay](${link(e.record.engineId, e.taskId, last)})`);
+  });
+
+  it("#6737: a file put back as it was is linked as it was first handed, and the next change updates that", async () => {
+    const e = await engine(() => "[Essay](drafts/essay.pdf)");
+    const essay = join(e.folder, "drafts", "essay.pdf");
+    const original = e.handPdf();
+    writeFileSync(essay, "%PDF-1.7 revised");
+    await e.run();
+    writeFileSync(essay, PDF);
+    const back = await e.run();
+    expect(back.messages.at(-1)?.text).toBe(
+      `[Essay](${link(e.record.engineId, e.taskId, original)})`,
+    );
+    writeFileSync(essay, "%PDF-1.7 revised again");
+    const { messages } = await e.run();
+    expect(messages.at(-1)?.file).toMatchObject({ name: "essay.pdf", updates: original });
   });
 
   it("hands nothing past the hand-off's limit, through a link, or outside the folder", async () => {

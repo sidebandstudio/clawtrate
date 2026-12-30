@@ -35,6 +35,8 @@ export const CopyIcon = (props: IconProps) => <SystemIcon name="doc.on.doc" {...
 export const FileIcon = (props: IconProps) => <SystemIcon name="doc" {...props} />;
 export const FolderIcon = (props: IconProps) => <SystemIcon name="folder" {...props} />;
 export const ArrowUpIcon = (props: IconProps) => <SystemIcon name="arrow.up" {...props} />;
+export const AppsIcon = (props: IconProps) => <SystemIcon name="square.grid.2x2" {...props} />;
+export const ClockIcon = (props: IconProps) => <SystemIcon name="clock" {...props} />;
 export const HouseIcon = (props: IconProps) => <SystemIcon name="house" {...props} />;
 export const SortIcon = (props: IconProps) => (
   <SystemIcon name="line.3.horizontal.decrease" {...props} />

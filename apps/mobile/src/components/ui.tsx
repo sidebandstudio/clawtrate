@@ -169,6 +169,7 @@ export function Button({
   labelColor,
   hint,
   testID,
+  ref,
   style,
   fill = "button-fill",
 }: {
@@ -191,6 +192,7 @@ export function Button({
   labelColor?: ColorToken;
   hint?: string;
   testID?: string;
+  ref?: Ref<ComponentRef<typeof Pressable>> | undefined;
   style?: StyleProp<ViewStyle>;
 }) {
   const { c } = useTheme();
@@ -208,6 +210,7 @@ export function Button({
       : (labelColor ?? (variant === "quiet" ? "text-muted" : "text"));
   return (
     <Pressable
+      ref={ref}
       accessibilityRole={checked === undefined ? "button" : "radio"}
       accessibilityLabel={spoken}
       accessibilityHint={hint}

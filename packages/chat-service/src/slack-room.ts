@@ -137,14 +137,20 @@ export class SlackRoom extends InstallationRoom {
   /** The lines about links that just ended, until each was said or given up. */
   #saying: Promise<void> = Promise.resolve();
   /** In memory too: of a card whose link is gone, and of "Ask" with no bot, nothing is kept. */
-  readonly #unkept: (user: string) => boolean;
-  readonly #unkeptToday: (user: string) => boolean;
+  readonly #unkept: ReturnType<typeof minuteLimit>;
+  readonly #unkeptToday: ReturnType<typeof minuteLimit>;
 
   constructor(id: string, parts: Parts, host: RoomHost) {
     super(id, parts, host);
     this.#slack = createSlack(parts.fetch);
     this.#unkept = minuteLimit(UNKEPT_A_MINUTE, parts.now);
     this.#unkeptToday = minuteLimit(EVENTS_A_DAY, parts.now, DAY);
+  }
+
+  expire(): void {
+    const now = this.parts.now();
+    this.#unkept.expire(now);
+    this.#unkeptToday.expire(now);
   }
 
   // --- The sign-in ---------------------------------------------------------------------------
@@ -214,6 +220,7 @@ export class SlackRoom extends InstallationRoom {
     );
   }
   override async wake(): Promise<void> {
+    this.expire();
     await this.#wasAway();
     await super.wake();
     for (const [name, tell] of this.host.kept.list<Tell>("tell:"))
@@ -462,7 +469,15 @@ export class SlackRoom extends InstallationRoom {
     const link = this.host.kept
       .list<Link>("link:")
       .map(([, one]) => one)
-      .find((one) => one.audience === "private" && one.channelId === channel);
+      .find(
+        (one) =>
+          one.audience === "private" &&
+          (one.channelId === channel ||
+            // The first message there brings the channel. Until then its person alone tells.
+            (one.channelId === undefined &&
+              event.channel_type === "im" &&
+              before?.user === one.senderId)),
+      );
     // The app's own lines go there too.
     if (!link || !ts || (before && before.user !== link.senderId)) return;
     const question = { sentAt: Number(ts) * 1000 };
@@ -655,11 +670,20 @@ export class SlackRoom extends InstallationRoom {
     // Whatever the engine sends for it waits for the sign, however quick it is: shown after a "done"
     // the sign would never end. The sign itself waits for nothing, a reset's for the lines it takes away.
     const show = async () => {
+      // A deleted reset ends no question, so the line of one that waits there stays. Which it is may
+      // come only after the sign.
+      const replaces = async (result: Delivered) => {
+        if (reset && result !== "taken-back")
+          await this.#clearLine(link, thread, undefined, "question");
+      };
       const quick = await soon;
-      if (reset) await this.#clearLine(link, thread, undefined, "question");
-      return quick === null || quick === "running" || quick === "held"
-        ? this.#showWorking(link, spot, thread, what.eventId)
-        : null;
+      if (quick !== null) await replaces(quick);
+      const sign =
+        quick === null || quick === "running" || quick === "held"
+          ? await this.#showWorking(link, spot, thread, what.eventId)
+          : null;
+      if (quick === null && reset) await replaces(await answer);
+      return sign;
     };
     const sign = works ? (reset ? this.turn(lane, show) : this.join(lane, show())) : null;
     const quick = await soon;
@@ -669,7 +693,11 @@ export class SlackRoom extends InstallationRoom {
     const shown = await sign;
     if (shown === "status") await this.#status(link, spot.channel, thread, "active");
     // A repeat had its sign the first time.
-    if (isOver(result) && works) return this.#clearLine(link, thread, what.eventId, "question");
+    if (isOver(result) && works) {
+      // A deleted one leaves the line of the others that wait there.
+      const only = result === "taken-back" ? "working" : "question";
+      return this.#clearLine(link, thread, what.eventId, only);
+    }
     if (shown === "working") await this.#clearLine(link, thread, what.eventId, "working");
     if (result === "not-linked") {
       this.drop(link);

@@ -18,7 +18,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import type * as React from "react";
-import { createElement } from "react";
+import { cloneElement, createElement } from "react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { foldShell } from "../../engine-client/src/fold/shell.ts";
@@ -248,11 +248,113 @@ it("#3617: Connections isn't listed for T3 Code's row alone where only the engin
   });
   // With one person the row says why, as on a phone nobody marked, and its page stays listed.
   expect(seen.one).toEqual({ list: ["Connections"], says: true });
-  for (const who of ["second", "manager", "member"] as const)
+  for (const who of ["second", "manager"] as const)
     expect(seen[who], who).toEqual({ list: [], says: true });
+  // A Member's is listed all the same: it says who connects an account.
+  expect(seen.member).toEqual({ list: ["Connections"], says: true });
   const state = stateFor("one");
   await mount(state, settings(state, "access"), look());
   expect(listed(["Connections"])).toEqual(["Connections"]);
+});
+
+/** App.tsx gives Settings a way to open a bot's chat, for a person in any role. */
+const inApp = (state: ClawtrateState, section: SettingsSection, onOpenBot: (id: string) => void) =>
+  cloneElement(settings(state, section), { onOpenBot });
+const OTHER_APP = "Looking for another app?";
+
+it("#6561: beside T3 Code a Member isn't sent to a bot's chat they can't write in, and others are", async () => {
+  const look = { lookT3Code: { found: true, why: T3_WHY } };
+  const seen = await byPerson(async (who) => {
+    const state = stateFor(who);
+    const opened: string[] = [];
+    await mount(
+      state,
+      inApp(state, "access", (id) => opened.push(id)),
+      look,
+    );
+    const offered = offers([OTHER_APP]).length === 1;
+    if (offered) await press(OTHER_APP);
+    return { offered, opened, t3: text().includes(T3_WHY) };
+  });
+  const sent = { offered: true, opened: ["pip"], t3: true };
+  expect(seen.member).toEqual({ offered: false, opened: [], t3: true });
+  for (const who of ["one", "second", "manager"] as const) expect(seen[who], who).toEqual(sent);
+});
+
+const ASK_OWNER = (bot: string) =>
+  `Ask the owner to connect an account, such as Gmail, and choose what ${bot} can do with it.`;
+
+it("#6561: a Member finds in Settings and on a bot's page who connects an account, with nothing to turn on", async () => {
+  const look = { lookT3Code: { found: false } };
+  const ofT3 = { lookT3Code: { found: true, why: T3_WHY } };
+  const seen = await byPerson(async (who) => {
+    const state = stateFor(who);
+    await mount(state, settings(state, "access"), look);
+    const list = listed(["Connections"]).length === 1;
+    const says = text().includes(ASK_OWNER("each bot"));
+    const adds = offers(["Add an app", "Add app", "Set up a task"]);
+    await mount(state, settings(state, "access"), ofT3);
+    const besideT3 = text().includes(ASK_OWNER("each bot"));
+    await mount(
+      state,
+      createElement(BotSettings, {
+        ...{ bot: state.bots[0]!, accounts: state.accounts, bots: state.bots },
+        ...{ tasks: [], transcripts: {}, connection: state.connection },
+        ...{ visible: true, announce: () => {} },
+      }),
+    );
+    const onBot = parts("bot-owner-connects").map(textOf);
+    return { list, says, adds, besideT3, onBot };
+  });
+  const none = { list: false, says: false, adds: [], besideT3: false, onBot: [] };
+  expect(seen).toEqual({
+    ...{ one: none, second: none, manager: none, nobody: none },
+    member: {
+      ...{ list: true, says: true, adds: [], besideT3: true },
+      onBot: [`Connections${ASK_OWNER("Pip")}`],
+    },
+  });
+});
+
+/** Whether search offers Connections for `value`, where T3 Code isn't installed. */
+const find = async (state: ClawtrateState, value: string) => {
+  await mount(
+    state,
+    createElement(SearchPalette, { state, mac: true, onOpen: () => {}, onClose: () => {} }),
+    { lookT3Code: { found: false } },
+  );
+  const field = shown!.root.findAll((node) => node.type === "input")[0]!;
+  await act(() => (field.props.onChange as (event: object) => void)({ target: { value } }));
+  return shown!.root
+    .findAll((node) => typeof node.type === "string" && node.props.role === "option")
+    .some((row) => textOf(row as Drawn).startsWith("Connections"));
+};
+
+it("#6561: search finds Connections on this Mac's background bots while Settings lists it to say why it has no accounts", async () => {
+  const { connection, ...rest } = stateFor("one");
+  const { otherComputer: _, ...here } = connection;
+  for (const googleAccounts of [false, true]) {
+    const state = {
+      ...rest,
+      connection: { ...here, googleAccounts, backgroundEngine: { state: "open", app: "on" } },
+    } as unknown as ClawtrateState;
+    await mount(state, settings(state, "general"), { lookT3Code: { found: false } });
+    expect(listed(["Connections"]).length === 1).toBe(!googleAccounts);
+    expect(await find(state, "Connections")).toBe(!googleAccounts);
+    expect(await find(state, "Gmail")).toBe(!googleAccounts);
+  }
+});
+
+it("#6561: Settings' search finds Connections by Gmail, email and Google Calendar where it is listed", async () => {
+  const words = ["Connections", "Gmail", "email", "Google Calendar"];
+  const owner = stateFor("one");
+  const google = { groups: ["mail", "calendar"], disconnect: true };
+  const offered = { ...owner, connection: { ...owner.connection, google } } as ClawtrateState;
+  for (const word of words) {
+    expect(await find(stateFor("member"), word), `member: ${word}`).toBe(true);
+    expect(await find(offered, word), `owner: ${word}`).toBe(true);
+    expect(await find(stateFor("manager"), word), `manager: ${word}`).toBe(false);
+  }
 });
 
 it("#3617: Settings' search finds the way to connect a phone for who may let one in", async () => {
@@ -306,6 +408,18 @@ it("#3617: Providers says what the bots run on to everyone, and adds, signs in, 
     ...{ one: whole, second: whole },
     ...{ manager: told, member: told, nobody: told },
   });
+});
+
+it("#7456: where new bots start, a switch that can't be turned off says where to start them elsewhere", async () => {
+  const says = async (account: string) => {
+    const state = stateFor("one");
+    await mount(state, createElement(Providers, { state, account }));
+    const [toggle] = shown!.root.findAll((node) => node.props["data-bs"] === "starts-here");
+    const line = text().includes("To start them on another subscription, turn this on there.");
+    return { on: toggle?.props["aria-checked"], disabled: toggle?.props.disabled, line };
+  };
+  expect(await says("codex:codex")).toEqual({ on: true, disabled: true, line: true });
+  expect(await says("codex:side")).toEqual({ on: false, disabled: false, line: false });
 });
 
 it("#3617: with no subscription Providers offers to set an agent up to who may, and says there is none to the rest", async () => {
@@ -668,7 +782,7 @@ it("#3617: a run its agent couldn't start says why to everyone, with Sign in for
       "r1",
       {
         ...{ state: "failed", origin: "user", endedAt: 5 },
-        error: { kind: "not-signed-in", message: "Signed out." } as never,
+        error: { kind: "not-signed-in", message: "Signed out.", subscription: "codex" } as never,
       } as never,
       5,
     );

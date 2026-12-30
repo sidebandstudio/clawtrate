@@ -37,6 +37,26 @@ const earlier = (me: Peer) => ({
 });
 
 describe("OpenCode's free models, on the engine", () => {
+  it("#6461: the computer remembers a choice and can be asked again only from a screen of that computer", async () => {
+    const { me } = await task();
+    await expect(me.apply({ type: "useFreeModels", stamp: earlier(me) })).rejects.toThrow(
+      CHANGED_WHILE_CHOOSING,
+    );
+    expect(frames(me, "settings.set")).toHaveLength(0);
+    await me.apply({ type: "useFreeModels", stamp: stamp(me.client) });
+    await until(me.client, (state) => state.freeModelChoice === "chosen");
+    await expect(me.apply({ type: "resetFreeModels", stamp: earlier(me) })).rejects.toThrow(
+      CHANGED_WHILE_CHOOSING,
+    );
+    expect(frames(me, "settings.set")).toHaveLength(1);
+    await me.apply({ type: "resetFreeModels", stamp: stamp(me.client) });
+    await until(me.client, (state) => state.freeModelChoice === undefined);
+    expect(frames(me, "settings.set").map((frame) => frame.payload)).toEqual([
+      { freeModels: true },
+      { resetFreeModels: true },
+    ]);
+  });
+
   it("#5467: choosing them is the engine's setting, and then its agents are looked at afresh", async () => {
     const { me } = await task();
     const before = frames(me, "agents.look").length;
@@ -221,10 +241,36 @@ describe("a step's raw output, on the engine", () => {
       );
       expect(step.argsText).toBeNull();
       // Raw names what Readable reads the command from.
-      if (kind === "command" && read?.status === "available")
-        expect(callArgs(read.raw) ?? {}).toEqual(step.args);
+      if (kind === "command" && read?.status === "available") {
+        // What the engine says the command does stands beside it, and never in Raw.
+        const { does, ...given } = step.args as Record<string, unknown>;
+        expect(callArgs(read.raw) ?? {}).toEqual(given);
+        expect(does).toEqual(title === "cat AGENTS.md" ? { reads: title } : undefined);
+      }
     },
   );
+
+  it("#6966: a refused app's step says what went wrong, and only Raw what the bot was told to do", async () => {
+    const told = "Give exactly one of jsx, html, path or edits.";
+    const input = { name: "Water" };
+    const { me, key } = await task([{ type: "tool", id: "make", tool: "make_app", input }, ...SAY]);
+    const step = await until(me.client, (state) =>
+      state.transcripts[key]?.runs
+        .flatMap((run) => run.steps)
+        .find(({ status }) => status === "failed"),
+    );
+    expect(step).toMatchObject({
+      engineTool: "make_app",
+      result: {
+        text: "The bot left out something the app needs, or gave something that doesn't fit.",
+      },
+    });
+    expect(JSON.stringify([me.client.record(key), me.client.state])).not.toContain(told);
+    const read = await me.apply({ type: "readStepRaw", key, stepId: step.id });
+    expect(read).toMatchObject({
+      ...{ status: "available", raw: { call: { input }, result: told } },
+    });
+  });
 
   it("#5760: reads the call of the run named, when two runs use one id; without a run, the first", async () => {
     const long = (word: string) => `${word} `.repeat(5_000).trim();

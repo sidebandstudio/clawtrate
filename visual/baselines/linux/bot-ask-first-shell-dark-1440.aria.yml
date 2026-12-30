@@ -168,6 +168,7 @@
       - menuitemradio "Can't use" [checked]: Can't use It's turned off for this bot.
       - menuitemradio "Ask first": Ask first You're asked before each use.
     - button "Add"
+    - status: This rule can't be checked against past actions.
     - heading "Only these files" [level=4]
     - paragraph: "A folder covers what's in it. Nothing chosen: no file changes."
     - list "Files Otto may change":

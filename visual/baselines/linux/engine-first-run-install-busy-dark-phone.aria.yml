@@ -25,5 +25,5 @@
         - listitem:
           - paragraph: Sign in
   - button "Skip for now"
-  - button "Start" [disabled]
+  - button "Set up your first bot" [disabled]
 - status

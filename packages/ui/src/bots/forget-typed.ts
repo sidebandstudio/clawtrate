@@ -1,8 +1,16 @@
 // What was typed for a bot or a computer and not sent or saved goes with it: the message drafts of its
-// tasks, its answers and notes, and what was typed on the pages of its Settings.
-import { mainTaskKey, type Bot, type BotHome } from "@clawtrate/core";
-import { draftKeys, forgetWords, readDraft, unkeptDrafts, writeDraft } from "../kept-drafts.ts";
-import { forgetInstructions, forgetInstructionsOf } from "./Instructions.tsx";
+// tasks, its answers and notes, what was typed on the pages of its Settings, and a computer's app entries.
+import { mainTaskKey, MAX_BOTS, type Bot, type BotHome } from "@clawtrate/core";
+import {
+  draftKeys,
+  forgetAppWrites,
+  forgetWords,
+  readDraft,
+  unkeptDrafts,
+  writeDraft,
+} from "../kept-drafts.ts";
+import { forgetBotSheets, forgetSheets } from "../kept-sheets.ts";
+import { adoptInstructions, forgetInstructions, forgetInstructionsOf } from "./Instructions.tsx";
 import { botsTypedFor, forgetPageDrafts } from "./page-drafts.ts";
 
 /** The bot was deleted, with those tasks. */
@@ -11,6 +19,7 @@ export function forgetBot(
   botId: string,
   taskKeys: readonly string[],
 ): void {
+  if (engineId !== null) forgetBotSheets(engineId, botId);
   forgetInstructions(engineId, botId);
   forgetPageDrafts(engineId, botId);
   // With what was typed before its main conversation had arrived.
@@ -54,9 +63,17 @@ const read = new Set<string>();
 /**
  * An engine's bots, first read in this start: what was typed for one that isn't there any more
  * goes, also for one deleted on another device. Only then: later, Undo may still bring one back.
+ * `whole`: a bot that isn't among them is gone (`allBotsListed`).
  */
-export function endGone(engineId: string, bots: readonly Pick<Bot, "id">[]): void {
+export function endGone(
+  engineId: string,
+  bots: readonly Pick<Bot, "id" | "createdAt">[],
+  whole = bots.length < MAX_BOTS,
+): void {
   if (read.has(engineId)) return;
+  adoptInstructions(engineId, bots);
+  // One that isn't whole can identify those it includes, but says nothing about the rest.
+  if (!whole) return;
   read.add(engineId);
   const there = (botId: string) => bots.some((bot) => bot.id === botId);
   const start = goneAt(engineId);
@@ -94,4 +111,6 @@ export function forgetComputer(engineId: string | null): void {
   if (engineId === null) return;
   forgetWords(engineId);
   forgetInstructionsOf(engineId);
+  forgetAppWrites(engineId);
+  forgetSheets(engineId);
 }

@@ -21,6 +21,7 @@ import { createArrangements, type Arrangements } from "./arrangements.ts";
 import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
+import { createOpenApps, type OpenApps } from "./open-apps.ts";
 import { engineClient, noEngine, type PhoneClient } from "./engine.ts";
 import { engineCodes, forgetEngine, type EngineJoin, type SetupCodes } from "./engine-join.ts";
 import {
@@ -83,7 +84,7 @@ export type Runtime = {
     host: string;
     name: string;
     engineId?: string;
-    forget(replacement?: EngineSession): Promise<void>;
+    forget(replacement?: EngineSession, saved?: () => void): Promise<void>;
   };
   machines?: Store<readonly Runtime[]>;
   send: <C extends BridgeCommand>(
@@ -106,6 +107,8 @@ export type Runtime = {
   saves: SwitchSaves;
   /** Unsent drafts, per task on each gateway, kept across launches (`drafts.ts`). */
   drafts: Drafts;
+  /** The apps open here, and what waits in them (`open-apps.ts`). */
+  openApps: OpenApps;
   /** The system's pickers for "+" (`host/pickers.ts`). */
   pickers: Pickers;
   prepareScan: IosHost["prepareScan"];
@@ -282,6 +285,8 @@ function createRuntime(
   // Unsent drafts are kept in the Keychain only for an engine session this phone joined, each under
   // its own item; the Simulator's engine and the app before any engine keep them while it runs.
   const scope = joined ? sessionScope(joined) : undefined;
+  // A session can end during a failed replacement while its drafts still belong to this scope.
+  let kept = joined?.kept ?? (joined && { id: joined.id, legacy: !joined.engineId });
   const drafts = createDrafts(joined ? ios.keychain : NOTHING_KEPT, client.store, scope);
   // Files chosen for a draft go with it: kept with it across launches where it is, their copies in
   // a folder of this session's own.
@@ -316,8 +321,8 @@ function createRuntime(
     ended = true;
     if (engine && dials && joined)
       // A computer that wasn't told would keep sending this phone's alerts.
-      return forgetEngine(engine, joined.id, drop, dials, () => push?.renew())
-        .catch(async (error: unknown) => {
+      return forgetEngine(engine, joined.id, drop, dials, () => push?.renew()).catch(
+        async (error: unknown) => {
           // One that failed let go of nothing: the session's own end still clears it then.
           if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {
             ended = false;
@@ -329,11 +334,8 @@ function createRuntime(
           dials(0);
           await drop();
           engine.stop();
-        })
-        .then(() => {
-          void drafts.forget().catch(() => {});
-          attached.forget();
-        });
+        },
+      );
     await drop();
     client.stop();
   };
@@ -343,12 +345,23 @@ function createRuntime(
       if (ended || client.state.connection.error?.code !== DEVICE_SESSION_ENDED) return;
       ended = true;
       dials(0);
-      keepMachine(READS_STORE, scope!, null);
-      void ios.engineSessions.forget(joined).catch(() => {});
+      // A session the Keychain kept stays listed: its ended screen's Forget deletes it again, and
+      // says so if that fails too. Its name stays until then, for a relaunch to call it by.
+      void ios.engineSessions
+        .forget(joined)
+        .then(() => {
+          keepMachine(READS_STORE, scope!, null);
+          if (machines.get().length > 1) removeMachine(ios, shown);
+        })
+        .catch(() => {
+          // The list's own subscription below skips an ended machine.
+          if (machines.get().includes(shown)) machines.set([...machines.get()]);
+        });
+      kept = null;
       void drafts.forget().catch(() => {});
+      void openApps.forget().catch(() => {});
       attached.forget();
       forgetKept(client.state.connection.gatewayId ?? joined.engineId ?? null);
-      if (machines.get().length > 1) removeMachine(ios, shown);
     });
   // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`), and
   // a Wi-Fi session's way there with each welcome (`keepWay`).
@@ -372,7 +385,7 @@ function createRuntime(
     deviceModel: ios.deviceModel,
     loopback: ios.simulator,
     learn: (code) => secrets.learn(ENGINE_CODE, code),
-    joined: async (at, device, name, engineId, pin) => {
+    joined: async (at, device, name, engineId, pin, saved) => {
       const next = {
         host: at,
         id: device.id,
@@ -387,8 +400,9 @@ function createRuntime(
           (each) =>
             (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) === engineId,
         );
-      if (previous) return previous.engineSession!.forget(next);
+      if (previous) return previous.engineSession!.forget(next, saved);
       await ios.engineSessions.save(next);
+      saved();
       addMachine(ios, next, ended ? shown : undefined);
     },
   };
@@ -420,6 +434,7 @@ function createRuntime(
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
     return result;
   };
+  const openApps = createOpenApps(joined ? ios.keychain : NOTHING_KEPT, client, send, scope);
   const questions = createQuestionDrafts(client.store);
 
   const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
@@ -443,8 +458,9 @@ function createRuntime(
   const away = (background: boolean) => {
     if (!background) {
       leaving?.();
-      // The Keychain refuses drafts while the phone is locked; what it refused then goes again.
+      // The Keychain refuses writes while the phone is locked; what it refused then goes again.
       void drafts.reload().catch(() => {});
+      void openApps.reload().catch(() => {});
       // A socket opened again tells the engine on its own (`push.connected`).
       push?.foreground(!suspended);
       if (suspended) engine!.retry();
@@ -510,15 +526,27 @@ function createRuntime(
           },
           name: joined.name,
           // The next runtime is shown once let go of, so a throw in showing it can't undo that.
-          forget: async (replacement) => {
+          forget: async (replacement, saved) => {
             const engineId = joined.engineId ?? client.state.connection.gatewayId;
-            await letGo(() =>
-              replacement
-                ? ios.engineSessions.save(replacement, joined)
-                : ios.engineSessions.forget(joined),
-            );
+            if (replacement) {
+              if (!engineId || replacement.engineId !== engineId)
+                throw new Error("This is another computer.");
+              const next = kept ? { ...replacement, kept } : replacement;
+              await letGo(async () => {
+                if (next.kept)
+                  await Promise.all([drafts.saveBeforePairing(), openApps.saveBeforePairing()]);
+                await ios.engineSessions.save(next, joined);
+                saved?.();
+              });
+              // A late answer on the old connection must not overwrite the new session's work.
+              await Promise.all([drafts.handOver(), openApps.handOver()]);
+              return addMachine(ios, next, shown);
+            }
+            await letGo(() => ios.engineSessions.forget(joined));
+            void drafts.forget().catch(() => {});
+            void openApps.forget().catch(() => {});
+            attached.forget();
             keepMachine(READS_STORE, scope!, null);
-            if (replacement) return addMachine(ios, replacement, shown);
             forgetKept(engineId);
             documentThumbnails.clear();
             removeMachine(ios, shown);
@@ -534,6 +562,7 @@ function createRuntime(
     previews,
     saves: createSwitchSaves(send, secrets.redact),
     drafts,
+    openApps,
     pickers,
     prepareScan,
     taps,
@@ -549,12 +578,16 @@ function createRuntime(
     reads: phoneReads,
   };
   if (joined) {
+    const refresh = () => {
+      if (machines.get().includes(shown)) machines.set([...machines.get()]);
+    };
+    push?.waiting.subscribe(refresh);
     let before = client.state.connection;
     client.store.subscribe(() => {
       const after = client.state.connection;
       if (after === before || ended) return;
       before = after;
-      if (machines.get().includes(shown)) machines.set([...machines.get()]);
+      refresh();
     });
   }
   if (engineAt) void client.connect({ url: engineAt });

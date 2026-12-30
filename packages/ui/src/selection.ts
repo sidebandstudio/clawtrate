@@ -13,10 +13,18 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useMemo, useState, type SetStateAction } from "react";
-import { taskInSync } from "./live-flags.ts";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+  type SetStateAction,
+} from "react";
+import { isHeld, openedHere, type OpenChat } from "./gone-chat.ts";
 import { readIdSet, readPreference, writeIdSet, writePreference } from "./preferences.ts";
-import { rosterScope } from "./arrangement.ts";
+import { rosterScope } from "./roster.ts";
 import { isUnread, markSeen, unreadSeenOf, unseen, type SeenMap } from "./unread.ts";
 
 export { unreadSeenOf };
@@ -68,7 +76,7 @@ export type BotSummary = {
 export function taskState(task: Task, seen: SeenMap, onScreenKey: string | null): RunState | null {
   // A run that failed after the one that asks: the question still counts for its bot and Needs you.
   if (task.status === "waiting" && !task.asking?.live && task.lastRun?.status === "failed")
-    if (!task.cutOff) return "failed";
+    if (!task.cutOff && task.endedAs !== "time-limit") return "failed";
   if (waitsForPerson(task)) return "waiting";
   // Its computer disconnected first: how the run went isn't known, so it isn't marked as failed.
   if (task.status === "failed" && task.cutOff)
@@ -286,14 +294,15 @@ type OnGateway = { id: string; gatewayId: string | null; target: number };
  * gateway accepts or refuses. Then the dot and the badge are what the gateway
  * reports (`unreadSeen` is empty) and nothing this viewer does locally clears
  * them; a read-only connection, whose reads the gateway never hears, keeps its
- * own memory of what it read.
+ * own memory of what it read. `visit` is the task open on screen, with the unread
+ * mark it had when it was opened.
  */
 export function useSelection(
   state: ClawtrateState,
   gatewayOwnsUnread = false,
-  conversationVisible = true,
-  heldKey: string | null = null,
-  routinesOpen = false,
+  visit?: RefObject<{ key: string; marker: number | null } | null>,
+  /** `state` leaves out the lists, as another screen stands in for them: nothing is gone by that. */
+  covered = false,
 ) {
   const home = state.botHomeId ?? "";
   const [openingHome, setOpeningHome] = useState<string | null>(null);
@@ -361,6 +370,10 @@ export function useSelection(
   const onScreenHere = here(onScreen);
   const shownByRule = (each: Bot) => !gatewayBotHidden(each, state.bots, showGatewayBot);
   const chosen = state.bots.find((b) => b.id === botId);
+  // The open chat stays, with its bot, though the lists hold it no more, until the person opens
+  // something themselves (`gone-chat.ts`): a change from elsewhere never puts another in its place.
+  const [open, setOpen] = useHomeValue<OpenChat | null>(home, () => null);
+  const held = !covered && isHeld(open, state) ? open : null;
   // On screen and still listed because it waits, though the rule now leaves it out (the switch
   // was turned off): the person's choice, kept.
   const stays =
@@ -375,12 +388,14 @@ export function useSelection(
     kept === null
       ? byRule
       : listedBots({ bots: state.bots, tasksByBot: state.tasksByBot, showGatewayBot }, kept);
+  const heldBot = held && (state.bots.find((each) => each.id === held.bot.id) ?? held.bot);
   const bot =
-    chosen && (kept === chosen.id || (shownByRule(chosen) && listed.includes(chosen)))
+    heldBot ??
+    (chosen && (kept === chosen.id || (shownByRule(chosen) && listed.includes(chosen)))
       ? chosen
-      : (listed.find(shownByRule) ?? listed[0]);
+      : (listed.find(shownByRule) ?? listed[0]));
   // A saved bot out of view gives way, and the bot opened in its place becomes the saved one.
-  if (chosen && bot && bot !== chosen) {
+  if (!held && chosen && bot && bot !== chosen) {
     setBotId(bot.id);
     writePreference(botKey, bot.id);
   }
@@ -458,7 +473,7 @@ export function useSelection(
   // none for yet. Kept while the list is the same, so the open task is one object across renders.
   const main = useMemo(() => (bot ? botMainConversation(bot.id, tasks) : null), [bot, tasks]);
   // What the bot last had open, else its main conversation (docs/design/bot-opens-main.md).
-  const task = main
+  const shown = main
     ? shownConversation(
         tasks,
         remembered,
@@ -469,6 +484,37 @@ export function useSelection(
           : null,
       )
     : null;
+  const task = held?.task ?? shown;
+  // What `isHeld` goes by once the lists hold it no more.
+  if (bot && task && gatewayId !== null && state.connection.engine === true) {
+    const same =
+      open?.gatewayId === gatewayId && open.bot.id === bot.id && open.task.key === task.key;
+    const isListed = held === null && tasks.includes(task);
+    const isRead = state.transcripts[task.key]?.status === "ready";
+    const next: OpenChat = {
+      ...{ gatewayId, bot, task },
+      listed: isListed || (same && open.listed),
+      on: isListed ? state.connection.connectedAt : same ? open.on : null,
+      read: isRead || (same && open.read),
+    };
+    if (
+      !same ||
+      open.listed !== next.listed ||
+      open.on !== next.on ||
+      open.read !== next.read ||
+      (held === null && (open.bot.name !== bot.name || open.task.title !== task.title))
+    )
+      setOpen(next);
+  }
+  // What a press here was taking away is over once another chat is shown.
+  const openKey = open?.task.key;
+  const openBot = open?.bot.id;
+  useEffect(() => {
+    if (openKey === undefined || openBot === undefined) return;
+    const over = () => openedHere(gatewayId, [openKey, openBot]);
+    over();
+    return over;
+  }, [gatewayId, openKey, openBot]);
 
   // Under each bot, the tasks opened last, newest first: the one just left stays in view until
   // another takes its place (#3011).
@@ -479,49 +525,20 @@ export function useSelection(
     setOpened(new Map(opened).set(openedUnder, [task.key, ...before].slice(0, MAX_OPENED)));
   }
 
-  // Both local and engine reads belong to the mark we opened. A temporary cover
-  // pauses the visit, but coming back from Routines opens the chat again.
-  const [visit, setVisit] = useState<{
-    home: string;
-    key: string;
-    marker: number | null;
-  } | null>(null);
-  const key = routinesOpen || openingHome === home ? undefined : task?.key;
-  if (visit && (visit.home !== home || visit.key !== key)) setVisit(null);
-  if (
-    !visit &&
-    key &&
-    conversationVisible &&
-    connection.status === "connected" &&
-    !connection.saved
-  )
-    setVisit({ home, key, marker: task?.unreadMarker ?? null });
-
-  // An engine can refuse a chat or still be loading it when the person moves on.
-  const readingChat =
-    conversationVisible &&
-    (!connection.engine ||
-      (connection.status === "connected" && task?.key === heldKey && taskInSync(state, heldKey)));
+  // Leaving a task marks it read as of its latest activity, so its dot only
+  // returns for activity that happens after this viewer saw it. A mark another
+  // device made during the visit is not read: only the one it was opened with is.
   const markRead = useCallback(() => {
-    if (!readingChat || !task || !visit || keptUnread.has(task.key)) return;
-    if (task.unreadMarker != null && task.unreadMarker !== visit.marker) return;
+    if (!task || openingHome === home || keptUnread.has(task.key)) return;
+    const last = visit?.current;
+    if (visit && last?.key !== task.key) return;
+    if (last && task.unreadMarker != null && task.unreadMarker !== last.marker) return;
     setSeen((current) => {
       const next = markSeen(current, task);
       if (next !== current) writePreference(seenKey, JSON.stringify(next));
       return next;
     });
-  }, [task, keptUnread, readingChat, setSeen, seenKey, visit]);
-  // Search can cover the chat before the next selection, when it is too late to record a read.
-  useEffect(() => {
-    if (connection.status !== "connected" || connection.saved || !task) return;
-    if (
-      (!gatewayOwnsUnread && task.unread) ||
-      task.status === "stopped" ||
-      task.status === "done-with-failures" ||
-      (task.status === "failed" && task.cutOff)
-    )
-      markRead();
-  }, [gatewayOwnsUnread, task, connection.status, connection.saved, markRead]);
+  }, [task, keptUnread, setSeen, seenKey, openingHome, home, visit]);
 
   /**
    * A read the gateway refused or that failed: this viewer forgets having read
@@ -613,13 +630,17 @@ export function useSelection(
     [scopeOf, folds, scope, bot, setFolded],
   );
 
+  // A choice made while a task settles takes precedence over the suggested neighbour.
+  // Losing a row can change the displayed task by itself, without a new choice.
+  const choice = useRef(0);
+  const [reopened, setReopened] = useState(0);
   // Choosing the same chat again starts a visit even though the host still holds it.
   const beginVisit = useCallback(
     (key: string) => {
       releaseUnread(key);
-      setVisit(null);
+      if (key === task?.key) setReopened((n) => n + 1);
     },
-    [releaseUnread],
+    [releaseUnread, task?.key],
   );
 
   /**
@@ -628,6 +649,8 @@ export function useSelection(
    */
   const selectBot = useCallback(
     (id: string) => {
+      choice.current++;
+      setOpen(null);
       const opening = botOpening(id, state.tasksByBot[id], {
         botId: bot?.id ?? null,
         key: task?.key ?? null,
@@ -656,6 +679,7 @@ export function useSelection(
     [
       bot,
       task,
+      setOpen,
       markRead,
       keepIfLeftOut,
       state.tasksByBot,
@@ -671,6 +695,8 @@ export function useSelection(
   /** Open a task under any bot: one operation for the bot, the task and what is read. */
   const selectTask = useCallback(
     (id: string, key: string, linkedTask: Task | null = null, sessionId: string | null = null) => {
+      choice.current++;
+      setOpen(null);
       setFolded(null);
       setOpenedAs(sessionId === null ? null : { botId: id, key, sessionId });
       const linkedTo = linkTarget(state.tasksByBot[id], id, key, linkedTask);
@@ -696,6 +722,7 @@ export function useSelection(
       task,
       remembered,
       gatewayId,
+      setOpen,
       markRead,
       state.tasksByBot,
       keepIfLeftOut,
@@ -739,14 +766,17 @@ export function useSelection(
       kept,
       tasks,
       task,
-      visit,
-      readingChat,
+      /** The open chat, while it stays though the lists hold it no more. */
+      held,
+      reopened,
+      markRead,
       seen,
       unreadSeen,
       showAll,
       opened,
       isOpen,
       foldAll,
+      choice,
       selectBot,
       selectTask,
       toggleShowAll,
@@ -765,8 +795,9 @@ export function useSelection(
       kept,
       tasks,
       task,
-      visit,
-      readingChat,
+      held,
+      reopened,
+      markRead,
       seen,
       unreadSeen,
       showAll,

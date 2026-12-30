@@ -1,6 +1,16 @@
-import { emptyActivity, initialState, type Task, type Transcript } from "@clawtrate/core";
+import { createRequire } from "node:module";
+import { emptyActivity, initialState, type Transcript, type Bot, type Task } from "@clawtrate/core";
+import { createElement } from "react";
 import { describe, expect, it } from "vitest";
+import { useSelection } from "../src/selection.ts";
 import { badgeCount, isUnread, markSeen, unreadReplies } from "../src/unread.ts";
+
+const { create, act } = createRequire(import.meta.url)(
+  "../../../apps/mobile/node_modules/react-test-renderer",
+) as {
+  create(element: unknown): { update(element: unknown): void };
+  act(work: () => Promise<void> | void): Promise<void>;
+};
 
 const task = (updatedAt: number, unread = true): Task => ({
   key: "agent:otto:backup-check",
@@ -125,6 +135,55 @@ describe("unread dots (C7)", () => {
     expect(markSeen(seen, marked)).toBe(seen);
     expect(isUnread(task(101), seen)).toBe(true);
   });
+
+  it.each([
+    {
+      name: "another device marks it unread",
+      opened: null,
+      now: { unreadMarker: 120 },
+      left: true,
+    },
+    { name: "it is marked again", opened: 90, now: { unreadMarker: 120 }, left: true },
+    { name: "its mark stays", opened: 90, now: { unreadMarker: 90 }, left: false },
+    { name: "a reply comes", opened: null, now: { updatedAt: 140 }, left: false },
+    {
+      name: "a reply comes under its mark",
+      opened: 90,
+      now: { updatedAt: 140, unreadMarker: 90 },
+      left: false,
+    },
+  ])(
+    "#6366: a read-only viewer leaves a chat after $name while open (unread: $left)",
+    async ({ opened, now, left }) => {
+      const key = "agent:otto:backup-check";
+      const other = { ...task(50, false), key: "agent:otto:disk-space" };
+      const visit = { current: { key, marker: opened } };
+      let selection!: ReturnType<typeof useSelection>;
+      function View({ row }: { row: Task }) {
+        const state = {
+          ...initialState,
+          bots: [{ id: "otto", name: "Otto" } as Bot],
+          tasksByBot: { otto: [row, other] },
+        };
+        selection = useSelection(state, false, visit);
+        return null;
+      }
+      const row = { ...task(100), unreadMarker: opened };
+      let tree!: ReturnType<typeof create>;
+      await act(() => void (tree = create(createElement(View, { row }))));
+      await act(() => selection.selectTask("otto", key));
+      const changed = { ...row, ...now };
+      await act(() => tree.update(createElement(View, { row: changed })));
+      await act(() => selection.selectTask("otto", other.key));
+      expect(selection.task?.key).toBe(other.key);
+      expect(isUnread(changed, selection.unreadSeen)).toBe(left);
+      // Opened again, it is read with the mark it has now.
+      visit.current = { key, marker: changed.unreadMarker };
+      await act(() => selection.selectTask("otto", key));
+      await act(() => selection.selectTask("otto", other.key));
+      expect(isUnread(changed, selection.unreadSeen)).toBe(false);
+    },
+  );
 
   it("never shows a dot the gateway does not report", () => {
     expect(isUnread(task(100, false), {})).toBe(false);

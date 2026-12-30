@@ -66,6 +66,8 @@ function inMarkdown(text: string, person: boolean): string[] {
   return words.startsWith("> Quoting ") ? [] : [words];
 }
 
+export const tooDeep = (words: string) => nestingOf(words) > MAX_MARKDOWN_NESTING;
+
 /**
  * A message's words: as `children` draw them, or, when that fails or they nest past what is drawn,
  * the text as it was written, in the message's own bubble, and a line that says so.
@@ -83,8 +85,7 @@ export function MessageWords({
   children: ReactNode;
 }) {
   const plain = () => <PlainMessage text={text} bubble={bubble} />;
-  if (inMarkdown(text, person).some((words) => nestingOf(words) > MAX_MARKDOWN_NESTING))
-    return plain();
+  if (inMarkdown(text, person).some(tooDeep)) return plain();
   return (
     <MessageBoundary shows={text} instead={plain}>
       {children}

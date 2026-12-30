@@ -64,6 +64,18 @@ async function briefIn(
   return made.routine;
 }
 
+/** The brief renamed and moved to 9:00 in another app. A card shows its time, never its name. */
+async function changedElsewhere(routine: Routine) {
+  const saved = await seedCommand<RoutineWrite>(url(), (stamp) => ({
+    type: "updateBriefRoutine",
+    id: routine.id,
+    ifChange: routine.change,
+    stamp,
+    edit: { name: "Renamed brief", schedule: { ...routine.schedule, expr: "0 9 * * 1-5" } },
+  }));
+  expect(saved.status).toBe("saved");
+}
+
 test("#3807: a proposal the brief already matches is still a card to check, and saves nothing until pressed", async ({
   page,
 }) => {
@@ -104,26 +116,78 @@ test("#3807: an edit of the brief from elsewhere never stands as the card's rece
   const proposal = page.getByTestId("transcript").getByTestId("proposal");
   const card = proposal.getByTestId("repeat-card");
   await expect(card.getByLabel("Time", { exact: true })).toHaveValue("08:30");
-  // Renamed in another app: the card stays as it was, and says nothing was changed by it.
-  const renamed = await seedCommand<RoutineWrite>(url(), (stamp) => ({
-    type: "updateBriefRoutine",
-    id: routine.id,
-    ifChange: routine.change,
-    stamp,
-    edit: { name: "Renamed brief" },
-  }));
-  expect(renamed.status).toBe("saved");
-  await expect.poll(async () => (await routinesOf(botId))[0]?.name).toBe("Renamed brief");
+  // Changed in another app: the card says what the brief is now, keeps its own proposal, and says
+  // nothing was changed by it. Save is held to the brief the card shows, so it waits for this one.
+  await changedElsewhere(routine);
+  await expect(card.getByTestId("proposal-now")).toContainText(
+    "Yellowhammer sends this brief weekdays at 9:00 AM New York.",
+  );
   await expect(card.getByRole("heading", { name: "Change this brief" })).toBeVisible();
   await expect(card.getByLabel("Time", { exact: true })).toHaveValue("08:30");
   await expect(proposal.getByTestId("proposal-changed")).toHaveCount(0);
-  // The card's own press saves its change over the rename, and its receipt is that write.
+  // The card's own press saves its change and leaves the new name, and its receipt is that write.
   await card.getByRole("button", { name: "Save change" }).click();
   await expect(proposal.getByTestId("proposal-changed")).toHaveText(
     "Changed to weekdays at 8:30 AM New York.",
   );
   expect(await routinesOf(botId)).toMatchObject([
     { id: routine.id, name: "Renamed brief", schedule: { expr: "30 8 * * 1-5" } },
+  ]);
+});
+
+test("#3807: Save change before the card knows of an edit elsewhere is refused and keeps what was typed, and saves once the card shows that edit", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Linnet");
+  const chat = await seedTask(url(), botId, "Mornings");
+  const routine = await briefIn(botId, chat);
+  // While `holding`, no answer to the card's own reads of the brief reaches the page.
+  let holding = false;
+  const reads = new Set<string>();
+  const held: Array<() => void> = [];
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const request = JSON.parse(String(message)) as BridgeClientMessage;
+      if (request.command.type === "readRoutine") reads.add(request.id);
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const answer = JSON.parse(String(message)) as BridgeServerMessage;
+      if (holding && answer.type === "result" && reads.has(answer.id))
+        held.push(() => ws.send(message));
+      else ws.send(message);
+    });
+  });
+  await openTask(page, url(), "Linnet", "Mornings");
+  await send(page, PROPOSE_AGAIN);
+  const proposal = page.getByTestId("transcript").getByTestId("proposal");
+  const card = proposal.getByTestId("repeat-card");
+  const now = card.getByTestId("proposal-now");
+  const time = card.getByLabel("Time", { exact: true });
+  await expect(now).toContainText("Linnet sends this brief weekdays at 8:00 AM New York.");
+  await time.fill("08:45");
+  holding = true;
+  await changedElsewhere(routine);
+  await card.getByRole("button", { name: "Save change" }).click();
+  await expect(card.getByRole("alert")).toHaveText("Couldn't save: it changed meanwhile.");
+  await expect(now).toContainText("Linnet sends this brief weekdays at 8:00 AM New York.");
+  await expect(time).toHaveValue("08:45");
+  await expect(proposal.getByTestId("proposal-changed")).toHaveCount(0);
+  expect(await routinesOf(botId)).toMatchObject([
+    { id: routine.id, name: "Renamed brief", schedule: { expr: "0 9 * * 1-5" } },
+  ]);
+  // The card reads the brief again: what was typed is still there, and Save goes through.
+  holding = false;
+  for (const go of held.splice(0)) go();
+  await expect(now).toContainText("Linnet sends this brief weekdays at 9:00 AM New York.");
+  await expect(time).toHaveValue("08:45");
+  await card.getByRole("button", { name: "Save change" }).click();
+  await expect(proposal.getByTestId("proposal-changed")).toHaveText(
+    "Changed to weekdays at 8:45 AM New York.",
+  );
+  expect(await routinesOf(botId)).toMatchObject([
+    { id: routine.id, name: "Renamed brief", schedule: { expr: "45 8 * * 1-5" } },
   ]);
 });
 

@@ -39,15 +39,18 @@ function phone(briefs: Briefs | null = null) {
     set: settings.set.bind(settings),
   };
   /** A computer this phone is paired with, as each machine's runtime makes its push. */
-  const computer = (engineId: string) => {
+  const computer = (engineId: string, pushOffUntil = true) => {
+    const cleared = vi.fn();
     const taken: Record<string, unknown>[] = [];
     const asked: Record<string, unknown>[] = [];
     let refusals = 0;
     const store = createStore({
-      connection: { gatewayId: engineId, pushKinds: true },
+      connection: { gatewayId: engineId, pushKinds: true, pushOffUntil, status: "connected" },
+      tasksByBot: {},
       bots: [{ id: "bot-otto", name: "Otto" }],
     } as unknown as ClawtrateState);
     const call = async (kind: string, payload: Record<string, unknown>) => {
+      if (kind === "device.push.clear") cleared();
       if (kind !== "device.push.set") return null;
       asked.push(payload);
       if (refusals > 0) {
@@ -58,10 +61,77 @@ function phone(briefs: Briefs | null = null) {
       return null;
     };
     const push = createPush(host, { call, store, onShell: () => () => {} }, kept, engineId);
-    return { push, taken, asked, refuse: (times: number) => void (refusals = times) };
+    return {
+      push,
+      taken,
+      asked,
+      cleared,
+      store,
+      refuse: (times: number) => void (refusals = times),
+    };
   };
   return { sender, computer };
 }
+
+it("#7632: every computer gets this phone’s end, each gets only its bots and older engines get neither", async () => {
+  const { computer, sender } = phone();
+  const one = computer("one");
+  const two = computer("two");
+  one.push.connected();
+  two.push.connected();
+  await vi.waitFor(() => expect(two.taken).toHaveLength(1));
+  const device = Date.now() + 60_000;
+  const until = device + 60_000;
+  one.push.setBot("bot-otto", until);
+  one.push.setDevice(device);
+  const old = computer("old", false);
+  old.push.setKind("failed", false);
+  old.push.connected();
+  await vi.waitFor(() => {
+    expect(one.taken.at(-1)?.offUntil).toEqual({ device, bots: [{ id: "bot-otto", until }] });
+    expect(two.taken.at(-1)?.offUntil).toEqual({ device, bots: [] });
+    expect(old.taken.at(-1)).toEqual({ address: sender.live, offKinds: ["failed"] });
+  });
+  expect(old.asked.every((set) => !("offUntil" in set))).toBe(true);
+  two.push.setDevice(false);
+  await vi.waitFor(() => expect(old.cleared).toHaveBeenCalledOnce());
+  two.push.setDevice(true);
+  one.push.setBot("bot-otto", false);
+  await vi.waitFor(() => {
+    expect(one.taken.at(-1)).toEqual({ address: sender.live, off: ["bot-otto"] });
+    expect(two.taken.at(-1)).toEqual({ address: sender.live });
+    expect(old.taken).toHaveLength(2);
+  });
+});
+
+it("#7632: a computer offline at the choice waits for its own successful set", async () => {
+  const { computer } = phone();
+  const one = computer("one");
+  const two = computer("two");
+  one.push.connected();
+  two.push.connected();
+  await vi.waitFor(() => expect(two.taken).toHaveLength(1));
+  const status = (status: "connected" | "disconnected") =>
+    two.store.update((state) => ({ ...state, connection: { ...state.connection, status } }));
+  status("disconnected");
+  const end = Date.now() + 60_000;
+  one.push.setDevice(end);
+  await vi.waitFor(() => expect(one.taken.at(-1)?.offUntil).toMatchObject({ device: end }));
+  expect(two.taken).toHaveLength(1);
+  expect(two.push.waiting.get()).toBe(true);
+  // Also after the app was closed; a computer that took the end already doesn't wait.
+  expect(computer("two").push.waiting.get()).toBe(true);
+  expect(computer("one").push.waiting.get()).toBe(false);
+  status("connected");
+  two.refuse(1);
+  two.push.connected();
+  await vi.waitFor(() => expect(two.asked).toHaveLength(2));
+  expect(two.push.waiting.get()).toBe(true);
+  two.push.connected();
+  await vi.waitFor(() => expect(two.push.waiting.get()).toBe(false));
+  expect(two.taken.at(-1)?.offUntil).toMatchObject({ device: end });
+  expect(computer("two").push.waiting.get()).toBe(false);
+});
 
 describe("#5925: notifications on an iPhone paired with two computers", () => {
   it("#5925: every computer is given the one address the sender keeps for this phone", async () => {

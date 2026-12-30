@@ -32,8 +32,13 @@
 .u-page {
   container: u-page / inline-size;
 }
+/* The periods go under a name too long to stand beside them, never off the page. */
+.sp-title-action:has(> .u-top) {
+  min-width: 0;
+}
 .u-top {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: 9px;
@@ -156,6 +161,12 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Its own space before it is the gap. */
+.u-scope > .u-scope-mark {
+  flex: none;
+  margin-left: -10px;
+  white-space: pre;
 }
 .u-scope svg {
   width: 14px;

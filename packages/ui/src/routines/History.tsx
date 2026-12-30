@@ -7,6 +7,7 @@ import {
   type Bot,
   type RoutineHistory,
   type RoutineHistoryRun,
+  type RoutineRun,
 } from "@clawtrate/core";
 import { useState } from "react";
 import { Avatar } from "../Avatar.tsx";
@@ -14,7 +15,8 @@ import { awayWait } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ChevronIcon, ClockIcon } from "../icons.tsx";
 import { useKeyedRead } from "./read.ts";
-import { runKey, runOutcome, ENGINE_RUN, viewerZone } from "./schedule.ts";
+import { runTime } from "./runHistory.ts";
+import { runKey, runOutcome, ENGINE_RUN, viewerZone, when } from "./schedule.ts";
 import { dayHeading } from "./Schedule.tsx";
 
 const clock = (ms: number) =>
@@ -24,10 +26,14 @@ const clock = (ms: number) =>
     minute: "2-digit",
   }).format(ms);
 
-/** How a run went, in a few words, and the tone it takes. */
-function outcomeOf(
-  run: RoutineHistoryRun,
+/** Where a run is named: that a person's Run now started it, or tried to. */
+export const STARTED_BY_HAND = "Started by hand";
+
+/** How a run went, in a few words, and the tone it takes; once it went well, `reply` if given. */
+export function outcomeOf(
+  run: RoutineRun,
   wait: string | undefined,
+  reply: string | null = null,
 ): { text: string; tone?: "warn" | "danger" } {
   if (run.waiting) return { text: "Waiting for you", tone: "warn" };
   if (run.status !== "ok") {
@@ -35,8 +41,10 @@ function outcomeOf(
     return { text, ...(mark === "failed" ? { tone: "danger" as const } : {}) };
   }
   if (run.turn === "running") return { text: wait ?? ENGINE_RUN.running };
-  // A run's reply, as its bot began it; else how its turn ended.
-  return { text: run.summary ?? ENGINE_RUN[run.turn ?? "started"] };
+  // Its reply may say otherwise, so what was recorded comes first.
+  if (run.turn === "no-brief" || run.turn === "stopped")
+    return { text: [ENGINE_RUN[run.turn], reply].filter(Boolean).join(" · ") };
+  return { text: reply ?? ENGINE_RUN[run.turn ?? "started"] };
 }
 
 export function History({
@@ -136,15 +144,26 @@ export function History({
             {runs.map((run) => {
               const owner = ownerOf(run.botId);
               const wait = awayWait(workMachines, run);
-              const outcome = outcomeOf(run, wait);
-              const at = clock(run.runAt);
+              // A run's reply, as its bot began it; else how its turn ended.
+              const outcome = outcomeOf(run, wait, run.summary);
+              // Pages follow the time recorded. A miss may have been due on an earlier day.
+              const earlier =
+                run.skip === "missed" &&
+                run.dueAt !== undefined &&
+                dayHeading(run.dueAt, now) !== heading;
+              const { at, text } = runTime(
+                run,
+                earlier ? (ms) => when(ms, now, viewerZone()) : clock,
+              );
+              const time = text[0]!.toUpperCase() + text.slice(1);
+              const label = earlier ? time : `${heading} ${time}`;
               return (
                 <li key={runKey(run.jobId, run.runId, run.runAt)}>
                   <button
                     type="button"
                     className="r-log"
                     data-testid="history-row"
-                    aria-label={`${run.name}, ${owner.name}, ${heading} ${at}, ${outcome.text}`}
+                    aria-label={`${run.name}, ${owner.name}, ${label}${run.manual ? `, ${STARTED_BY_HAND}` : ""}, ${outcome.text}`}
                     onClick={() => onOpen(run)}
                   >
                     <Avatar bot={owner} />
@@ -162,11 +181,15 @@ export function History({
                         )}
                         {run.name}
                       </span>
-                      <span className="r-row-line">
-                        {owner.name} · <span data-tone={outcome.tone}>{outcome.text}</span>
+                      <span
+                        className="r-row-line"
+                        data-waits={(run.turn === "running" && wait !== undefined) || undefined}
+                      >
+                        {owner.name} · {run.manual && `${STARTED_BY_HAND} · `}
+                        <span data-tone={outcome.tone}>{outcome.text}</span>
                       </span>
                     </span>
-                    <time dateTime={new Date(run.runAt).toISOString()}>{at}</time>
+                    <time dateTime={new Date(at).toISOString()}>{time}</time>
                     <ChevronIcon className="icon r-chevron" />
                   </button>
                 </li>

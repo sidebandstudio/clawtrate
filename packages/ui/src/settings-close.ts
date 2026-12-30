@@ -10,6 +10,9 @@ export const CloseSettings = createContext<(() => void) | null>(null);
 /** The bot whose chat is open under Settings, or was open last; null where there is none. */
 export const CoveredBot = createContext<string | null>(null);
 
+/** Whether Settings covers the chat now. What the chat was still opening then opens nothing. */
+export const ChatCovered = createContext(false);
+
 export const OpenSettings = createContext<
   ((section?: SettingsSection, openClaw?: boolean, row?: string | null) => void) | null
 >(null);

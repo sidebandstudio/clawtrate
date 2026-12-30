@@ -133,6 +133,7 @@ describe("F-033: search on the engine leaves routines out", () => {
     expect(groupsOn(true)).toEqual([
       "commands",
       "bots",
+      "apps",
       "tasks",
       "messages",
       "older",

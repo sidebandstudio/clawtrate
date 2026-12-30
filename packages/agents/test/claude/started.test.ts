@@ -8,7 +8,7 @@ import type { RunQuery } from "../../src/claude/launch.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
 import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
 import { ClaudeAdapter, START_ANSWER_MS } from "../../src/index.ts";
-import { claude, saysVersion, Watched } from "./harness.ts";
+import { claude, OWN, saysVersion, Watched } from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -76,7 +76,7 @@ async function opened(
   });
   const watched = new Watched(
     await adapter.openSession({
-      ...{ cwd: claude.dir, instructions: "", env: { PATH: claude.dir } },
+      ...{ ...OWN, instructions: "" },
       ...more,
     }),
   );
