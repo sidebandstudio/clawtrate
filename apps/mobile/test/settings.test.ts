@@ -5,13 +5,13 @@
 
 import {
   createStore,
-  DELETED_BOTS,
   figureOf,
   gatewayStamp,
   initialState,
   longRestartLine,
   MAX_LIMIT_TEXT_CHARS,
   notBackLine,
+  DELETED_BOTS,
   parseLimits,
   QUIET_HOURS_DEFAULT,
   type BridgeCommand,
