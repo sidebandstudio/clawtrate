@@ -840,6 +840,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           ),
         )
         .toMatchObject({ approvalId: "turn-1:reinstall", decision: "deny" });
+      // The fixture resolves Stop after sending it. Let it finish before reusing the request id.
+      await expect(
+        transcript(page).getByText("Computer use stopped.", { exact: true }),
+      ).toBeVisible();
       // #3617: a Manager, whose no the engine takes and whose yes it doesn't.
       await pairedMac(page);
       await show({

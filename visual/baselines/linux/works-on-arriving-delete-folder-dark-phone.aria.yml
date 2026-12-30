@@ -129,7 +129,7 @@
   - heading "This Mac removes" [level=3]
   - list:
     - listitem: Otto, with its settings and its place in your sidebar
-    - listitem: Its tasks
+    - listitem: Its tasks, with the files sent in them
     - listitem: Its routines
     - listitem: Its folder, with its job, instructions, memory, skills and files
   - checkbox "Also remove this bot's folder" [checked]

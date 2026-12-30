@@ -106,7 +106,7 @@ function fieldValues(field: string, max: number): number[] {
 
 /**
  * The shortest gap between two runs of the schedule on the clock, in any year: from its minute and
- * hour fields for a cron (a change of the clock is left to the check at each fire).
+ * hour fields and whether it runs on consecutive dates (a change of the clock is left to the check at each fire).
  */
 export function shortestGap(schedule: Schedule): number | undefined {
   if (schedule.kind === "once") return undefined;
@@ -120,8 +120,11 @@ export function shortestGap(schedule: Schedule): number | undefined {
   for (let index = 1; index < minutes.length; index++) {
     gap = Math.min(gap, (minutes[index] as number) - (minutes[index - 1] as number));
   }
-  // From the last minute of an hour to the first of the next, across midnight too.
-  for (const hour of hours) if (hours.has((hour + 1) % 24)) gap = Math.min(gap, 60 - last + first);
+  const acrossHour = 60 - last + first;
+  for (const hour of hours) if (hours.has(hour + 1)) gap = Math.min(gap, acrossHour);
+  if (acrossHour < gap && hours.has(23) && hours.has(0) && consecutiveDates(schedule.expression)) {
+    gap = acrossHour;
+  }
   return gap === Infinity ? undefined : gap * 60_000;
 }
 
@@ -148,6 +151,26 @@ function plainDays(days: string): number[] | undefined {
     for (let day = from; day <= to; day += Number(range[3] ?? 1)) found.add(day % 7);
   }
   return [...found].sort((a, b) => a - b);
+}
+
+/** Only a run on the very next date can follow the last hour across midnight. */
+function consecutiveDates(expression: string): boolean {
+  const [, , date, month, weekday] = expression.split(" ");
+  if (date === "*" && weekday !== undefined) {
+    const days = plainDays(weekday);
+    if (days !== undefined) return days.some((day) => days.includes((day + 1) % 7));
+  }
+
+  // Let the scheduler combine day-of-month and weekday rules. Between 2000 and 2027
+  // every common and leap calendar occurs. Include the last New Year's boundary.
+  const dates = new Cron(`0 0 ${date} ${month} ${weekday}`, { utcOffset: 0, paused: true });
+  let previous = false;
+  for (let at = Date.UTC(2000, 0, 1); at <= Date.UTC(2028, 0, 1); at += 86_400_000) {
+    const matches = dates.match(new Date(at));
+    if (previous && matches) return true;
+    previous = matches;
+  }
+  return false;
 }
 
 /**

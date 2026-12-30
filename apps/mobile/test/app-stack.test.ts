@@ -28,6 +28,13 @@ import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
 import { App } from "../src/App.tsx";
+import { shortcutId } from "../src/navigation.ts";
+import {
+  followShortcuts,
+  receiveShortcut,
+  shortcutChoices,
+  type Shortcuts,
+} from "../src/shortcuts.ts";
 import { machineLabel } from "../src/machine.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
@@ -320,6 +327,7 @@ vi.mock("../src/screens/TaskInfo.tsx", () => ({ TaskInfo: "TaskInfo" }));
 vi.mock("../src/components/DeleteBotSheet.tsx", () => ({ DeleteBotSheet: "DeleteBotSheet" }));
 vi.mock("../src/screens/Chat.tsx", () => ({
   Chat: ({
+    autoFocus,
     edit,
     task,
     at,
@@ -344,6 +352,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     return createElement(
       "Chat",
       {
+        autoFocus,
         edit,
         name: task.key,
         engineId: current.store.get().connection.gatewayId,
@@ -581,7 +590,12 @@ const pair = (machines: Store<readonly Runtime[]>, generation: number) => {
       computer: "Forge",
       canOperate: true,
     },
-    discovery: { ...initialState.discovery, status: "ready" as const, tasksRead: stamp },
+    discovery: {
+      ...initialState.discovery,
+      status: "ready" as const,
+      tasksRead: stamp,
+      botsRead: stamp,
+    },
     bots: [bot],
     tasksByBot: { [bot.id]: [first, second] },
   };
@@ -613,7 +627,7 @@ const pair = (machines: Store<readonly Runtime[]>, generation: number) => {
         };
       },
     },
-  } as unknown as Runtime;
+  } as unknown as Runtime & { client: { store: Store<ClawtrateState> } };
 };
 
 async function draw() {
@@ -1158,6 +1172,165 @@ it("F-050: Delete bot…'s sheet outlives the profile when the engine drops the 
   await act(async () => shown(root, "DeleteBotSheet").props.onClose());
   expect(host(root, "DeleteBotSheet")).toHaveLength(0);
   expect(shown(root, "Home")).toBeDefined();
+});
+
+describe("#8154: iPhone shortcuts", () => {
+  const request = { engineId: "engine-2", botId: shortcutId(bot) };
+  const key = `engine-2|${mainKey}`;
+  function paired() {
+    const machines = createStore<readonly Runtime[]>([]);
+    const one = pair(machines, 1);
+    const two = pair(machines, 2);
+    machines.set([one, two]);
+    native.base = one;
+    let listener: () => void;
+    const take = vi.fn<Shortcuts["take"]>();
+    const shortcuts: Shortcuts = {
+      read: () => "[]",
+      write: vi.fn(),
+      take,
+      addListener: (_, next) => {
+        listener = next;
+        return { remove: vi.fn() };
+      },
+    };
+    one.shortcuts = two.shortcuts = shortcuts;
+    return {
+      one,
+      two,
+      shortcuts,
+      run: (text?: string) =>
+        act(async () => {
+          take.mockResolvedValueOnce([{ ...request, ...(text !== undefined && { text }) }]);
+          listener();
+        }),
+    };
+  }
+
+  it("#8154: Write appends on the right machine without sending, Open leaves the box alone", async () => {
+    const { one, two, run } = paired();
+    two.drafts.set(key, "First line");
+    const { root } = await draw();
+    await run("Second line");
+    expect(shown(root, "Chat").props).toMatchObject({
+      engineId: "engine-2",
+      name: mainKey,
+      autoFocus: true,
+    });
+    expect(two.drafts.get(key)).toBe("First line\nSecond line");
+    expect(one.drafts.get(`engine-1|${mainKey}`)).toBe("");
+    await run();
+    expect(shown(root, "Chat").props.autoFocus).toBe(false);
+    await run("");
+    expect(shown(root, "Chat").props.autoFocus).toBe(true);
+    expect(two.drafts.get(key)).toBe("First line\nSecond line");
+    expect(
+      native.send.mock.calls.some(
+        ([command]) => "type" in command && command.type === "sendMessage",
+      ),
+    ).toBe(false);
+  });
+
+  it("#8154: shortcut words stay with the draft while the box holds a private answer", async () => {
+    const { two } = paired();
+    await two.drafts.ready;
+    two.drafts.set(key, "Answer", undefined, undefined, {
+      answer: "question",
+      secret: true,
+      aside: "Earlier",
+    });
+    await receiveShortcut(two, { ...request, text: "Later" });
+    expect(two.drafts.get(key)).toBe("Answer");
+    expect(two.drafts.secret(key)).toBe(true);
+    expect(two.drafts.aside(key)).toBe("Earlier\nLater");
+  });
+
+  it("#8154: the picker keeps only names and ids, refreshes names and drops forgotten machines and deleted bots", () => {
+    const { one, two } = paired();
+    const saved = shortcutChoices([one, two], []);
+    expect(saved).toEqual([
+      { ...request, engineId: "engine-1", name: "Spruce", computer: "Forge 1" },
+      { ...request, name: "Spruce", computer: "Forge 2" },
+    ]);
+    two.client.store.set({
+      ...two.client.state,
+      bots: [{ ...bot, name: "Fern", theme: "private" }],
+    });
+    expect(shortcutChoices([two], saved)).toEqual([{ ...request, name: "Fern" }]);
+    two.client.store.set({ ...two.client.state, bots: [] });
+    expect(shortcutChoices([two], saved)).toEqual([]);
+    expect(shortcutChoices([], saved)).toEqual([]);
+  });
+
+  it("#8154: a replacement bot with the same id never gets the draft", async () => {
+    const { two, run } = paired();
+    two.client.store.set({ ...two.client.state, bots: [{ ...bot, botSequence: 42 }] });
+    const { root } = await draw();
+    await run("Private note");
+    expect(Alert.alert).toHaveBeenCalledWith(
+      "This bot is no longer available.",
+      expect.any(String),
+    );
+    expect(host(root, "Chat")).toHaveLength(0);
+    expect(two.drafts.get(key)).toBe("");
+  });
+
+  it("#8154: an offline shortcut survives a relaunch and joins the listed main draft once", async () => {
+    const { two, shortcuts } = paired();
+    const storage = memoryStorage();
+    const online = two.client.state;
+    const main = { ...first, isMain: true };
+    const field = `engine-2|${main.key}`;
+    const saved = shortcutChoices([two], []);
+    two.client.store.set(initialState);
+    expect(shortcutChoices([two], saved)).toEqual(saved);
+    two.drafts = createDrafts(storage);
+    await two.drafts.ready;
+    two.drafts.set(field, "Earlier");
+    await receiveShortcut(two, { ...request, text: "Later" });
+    await two.drafts.saveBeforePairing();
+    two.drafts = createDrafts(storage);
+    const stop = followShortcuts(shortcuts, [two]);
+    two.client.store.set({ ...online, tasksByBot: { [bot.id]: [main] } });
+    await two.drafts.ready;
+    expect(two.drafts.get(field)).toBe("Earlier\nLater");
+    expect(two.drafts.get(key)).toBe("");
+    stop();
+  });
+
+  it("#8154: words for a bot deleted while its computer was away go once the engine lists its bots", async () => {
+    const { two, shortcuts } = paired();
+    const online = two.client.state;
+    await two.drafts.ready;
+    two.client.store.set(initialState);
+    await receiveShortcut(two, { ...request, text: "Private note" });
+    const waits = () => [...two.drafts.list("engine-2").values()].map(({ text }) => text);
+    const stop = followShortcuts(shortcuts, [two]);
+    two.client.store.set({
+      ...online,
+      bots: [],
+      tasksByBot: {},
+      discovery: { ...online.discovery, botsRead: null },
+    });
+    expect(waits()).toEqual(["Private note"]);
+    two.client.store.set({ ...online, bots: [], tasksByBot: {} });
+    expect(waits()).toEqual([]);
+    stop();
+  });
+
+  it("#8154: one shortcut that fails leaves the next one its turn", async () => {
+    const { one, two, shortcuts, run } = paired();
+    const { root } = await draw();
+    vi.spyOn(one.drafts, "reload").mockRejectedValueOnce(new Error("locked"));
+    vi.mocked(shortcuts.take).mockResolvedValueOnce([
+      { ...request, engineId: "engine-1", text: "First" },
+      { ...request, text: "Second" },
+    ]);
+    await run();
+    expect(Alert.alert).toHaveBeenCalledWith("Couldn’t open this shortcut. Try again.");
+    expect(two.drafts.get(key)).toBe("Second");
+    expect(shown(root, "Chat").props.engineId).toBe("engine-2");
+  });
 });
 
 describe("F-207: a tapped notification", () => {

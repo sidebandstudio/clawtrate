@@ -564,6 +564,22 @@ describe("a routine's sheet", () => {
     stop();
   });
 
+  it("#7792: words changed back to what the disk already has aren't asked about after a refused write", async () => {
+    let lost: readonly string[] = [];
+    const stop = followUnsent((_unsent, keys) => (lost = keys), undefined);
+    const page = await editor(EDIT);
+    await page.type("e-text", "Water bed three.");
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation(full);
+    await page.type("e-text", "Water bed four.");
+    expect(lost).not.toEqual([]);
+    await page.type("e-text", "Water bed three.");
+    expect(lost).toEqual([]);
+    write.mockRestore();
+    await restart();
+    expect((await editor(EDIT)).value("e-text")).toBe("Water bed three.");
+    stop();
+  });
+
   it("#7036: only a complete current list removes an unopened edit after a restart", async () => {
     await (await editor(EDIT)).type("e-text", "Water only bed three.");
     await restart();
@@ -740,6 +756,17 @@ describe("a routine's sheet", () => {
     await back.press("Discard");
     await restart();
     expect((await make("beds")).value("e-name")).toBe("");
+  });
+
+  it("#5961: after a restart a form from a message still has the files the message carried", async () => {
+    const from = { ...newDraft("pip", [], 0), text: "Read it.", files: [PLAN] };
+    const target: EditorTarget = { mode: "new", botId: "pip", from, source: { chat: "beds" } };
+    await (await editor(target)).type("e-name", "Beds");
+    await restart();
+    const back = await editor(target);
+    expect(back.value("e-name")).toBe("Beds");
+    expect(back.byId("files").map(textOf).join(" ")).toContain("Uses Beds.txt");
+    expect(back.text()).not.toContain("Choose the files again");
   });
 
   it("#7036: after a restart the form says when a file needs choosing again", async () => {

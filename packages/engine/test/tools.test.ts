@@ -2843,10 +2843,13 @@ if (process.argv[2] === "serve") {
       unanswered();
       expect(landed).toEqual([]);
       // The turn goes on with the same picture.
-      expect((await call("computer", { action: "click", x: 120, y: 20 })).error).toBe(false);
-      expect(mac.focus).toBe("TextEdit");
-      // The click brought TextEdit to the front, so the bot looks before it types there (#7296).
+      expect((await call("computer", { action: "click", x: 120, y: 20 })).text).toContain(
+        "The app there isn't the one in front",
+      );
+      // Once TextEdit is in front, the bot looks before it clicks and types there (#7296).
+      mac.focus = "TextEdit";
       expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      expect((await call("computer", { action: "click", x: 120, y: 20 })).error).toBe(false);
       expect((await call("computer", { action: "type", text: "yes" })).error).toBe(false);
       expect(landed).toEqual([
         ["TextEdit", "click"],
@@ -2893,8 +2896,9 @@ if (process.argv[2] === "serve") {
       unanswered();
       expect(landed).toEqual([]);
       const sent = { t: "answer", ok: true, value: true };
+      // The driver sends nothing to an app that isn't in front.
+      mac.focus = "TextEdit";
       expect(await input({ action: "click", x: 0.8, y })).toEqual(sent);
-      expect(mac.focus).toBe("TextEdit");
       expect(await input({ action: "type", text: "y" })).toEqual(sent);
     },
     15000,
@@ -3998,7 +4002,7 @@ if (process.argv[2] === "serve") {
       taskId,
       nextRunAt: 3_610_000,
     });
-    expect(once.first).toBe("1970-01-01 01:00 (UTC)");
+    expect(once.first).toBe("1970-01-01 01:00:10 (UTC)");
     const every = await scheduled({
       text: "Check the inbox.",
       name: "Inbox",
@@ -4548,6 +4552,40 @@ if (process.argv[2] === "serve") {
     expect(input.instructions).toContain(rule);
     expect(tools.find((tool) => tool.name === "set_bot_picture")?.description).toContain(rule);
   });
+
+  it.each([false, true])(
+    "#7999: a waiting bot can find the end of a long reply when reading is available (blocked: %s)",
+    async (blocked) => {
+      const long = "Details ".repeat(1100) + "Use the blue door.";
+      const e = await engine({ says: long });
+      if (blocked)
+        e.commit("bot.update", { botId: "ada", rules: { deny: ["mcp__clawtrate__read_task"] } });
+      const { token } = await e.working();
+      const { call } = await e.client(token);
+      await vi.waitFor(() => expect(e.held).toHaveLength(1));
+      const answer = call("message_bot", { bot: "Bo", message: "Which door?", wait: true });
+      await vi.waitFor(() => expect(e.held).toHaveLength(2));
+      e.held.pop()!();
+      const { text, error } = await answer;
+      expect(error).toBe(false);
+      expect(text).toContain("Only the beginning of the reply is shown.");
+      expect(text).toContain("Details");
+      expect(text).not.toContain("Use the blue door.");
+      if (blocked) {
+        expect(text).not.toContain("read_task");
+      } else {
+        const task_id = /read_task with task_id "([^"]+)"/.exec(text)?.[1];
+        expect(task_id).toBeTruthy();
+        const read = await call("read_task", { task_id });
+        expect(read.error).toBe(false);
+        expect(JSON.parse(read.text).messages.at(-1).text).toBe(long);
+      }
+      expect(
+        e.record.shell().tasks.filter((task) => task.botId === "bo" && !task.isMain),
+      ).toHaveLength(1);
+      e.release();
+    },
+  );
 
   it("messages another bot, waits for its reply when asked, and stops a loop of bots", async () => {
     const e = await engine();
@@ -5344,6 +5382,10 @@ if (process.argv[2] === "serve") {
     expect(read.messages.at(-1)?.text.startsWith(String(READ_TASK_MESSAGES - 1))).toBe(true);
   });
 
+  // The notice and the reply share the tool's limit. This record gives every task a UUID.
+  const notice = (taskId: string) =>
+    `Only the beginning of the reply is shown. For the full reply, call read_task with task_id "${taskId}".\n`;
+  const room = MAX_TOOL_RESULT_CHARS - notice(randomUUID()).length;
   /** Bo's reply `says`, as `message_bot` hands it to Ada. */
   const replyOf = async (says: string) => {
     const e = await engine({ says });
@@ -5352,7 +5394,8 @@ if (process.argv[2] === "serve") {
     await vi.waitFor(() => expect(e.held).toHaveLength(2));
     // Bo's turn ends; Ada's, which waits for it, runs on.
     e.held.splice(1)[0]!();
-    return reply;
+    const task = e.record.shell().tasks.find((each) => each.botId === "bo" && !each.isMain)!;
+    return { result: await reply, prefix: notice(task.id) };
   };
   const LEFT_OUT = "\n[The rest is left out.]";
 
@@ -5364,19 +5407,23 @@ if (process.argv[2] === "serve") {
     ["a letter with its accents", "xx", "e\u0301\u0323", 4],
     ["emoji that end at the limit", "", "\u{1fab4}", 8],
   ])("#3977: a long tool result ends in whole characters: %s", async (_, before, char, kept) => {
-    // A reply holds at most 8,000 characters, so these are 16 units each: they leave the last 16.
-    const filled = `e${"\u0301".repeat(15)}`.repeat(MAX_TOOL_RESULT_CHARS / 16 - 1) + before;
-    expect(await replyOf(filled + char.repeat(20))).toEqual({
-      text: `${filled}${char.repeat(kept)}${LEFT_OUT}`,
+    // Leave 16 units before adding `before`, with fewer than 8,000 visible characters.
+    const filled =
+      `e${"\u0301".repeat(15)}`.repeat(Math.floor(room / 16) - 1) + "x".repeat(room % 16) + before;
+    // The reply alone must exceed the limit for the notice to be added.
+    const { result, prefix } = await replyOf(filled + char.repeat(100));
+    expect(result).toEqual({
+      text: `${prefix}${filled}${char.repeat(kept)}${LEFT_OUT}`,
       error: false,
     });
   });
 
   it("#3977: a tool result that is one endless character is still cut near the limit, between code points", async () => {
-    const endless = "\u{1f469}\u200d".repeat(30_000);
-    // The limit falls between the two halves of an emoji.
-    expect(await replyOf(endless)).toEqual({
-      text: `${endless.slice(0, MAX_TOOL_RESULT_CHARS - 1)}${LEFT_OUT}`,
+    // Each joined emoji uses three units. Leave one unit for the final emoji at the limit.
+    const endless = "x".repeat((room - 1) % 3) + "\u{1f469}\u200d".repeat(30_000);
+    const { result, prefix } = await replyOf(endless);
+    expect(result).toEqual({
+      text: `${prefix}${endless.slice(0, room - 1)}${LEFT_OUT}`,
       error: false,
     });
   });
