@@ -150,10 +150,10 @@ type LeftTeam = {
   /** The team they were made to: a save is held to it, also once the team changed since. */
   team: BotTeam | null;
   step: Step;
-  ready: ReadyTeam | null;
-  // null uses the starting words. An empty string is a field the person cleared.
-  name: string | null;
-  goal: string | null;
+  name: string;
+  goal: string;
+  ready: (ReadyTeam & { before: string[] | null }) | null;
+  // An empty string keeps an example the person cleared from coming back.
   example: string | null;
   roles: Record<string, string>;
   picked: string[];
@@ -933,11 +933,9 @@ export function BotTeamSheet({
   const [left] = useState(() => keptSheet<LeftTeam>(keptAs));
   const [step, setStep] = useState(left?.step ?? first);
   const [ready, setReady] = useState(left?.ready ?? null);
-  const [ownName, setName] = useState(left?.name ?? start?.name ?? null);
-  const [ownGoal, setGoal] = useState(left?.goal ?? start?.goal ?? null);
+  const [name, setName] = useState(left?.name ?? start?.name ?? "");
+  const [goal, setGoal] = useState(left?.goal ?? start?.goal ?? "");
   const [ownExample, setExample] = useState(left?.example ?? start?.example ?? null);
-  const name = ownName ?? ready?.name ?? "";
-  const goal = ownGoal ?? ready?.goal ?? "";
   const example = ownExample ?? ready?.example ?? "";
   const [roles, setRoles] = useState<Record<string, string>>(
     () =>
@@ -996,7 +994,7 @@ export function BotTeamSheet({
     const roleIn = (of: BotTeam, botId: string) =>
       of.members.find((member) => member.botId === botId)?.role ?? "";
     setName((mine) => (mine === was.name ? team.name : mine));
-    setGoal((mine) => ((mine ?? "") === (was.goal ?? "") ? (team.goal ?? "") : mine));
+    setGoal((mine) => (mine === (was.goal ?? "") ? (team.goal ?? "") : mine));
     setExample((mine) => ((mine ?? "") === (was.example ?? "") ? (team.example ?? "") : mine));
     setLeadId((mine) => (mine === was.leadBotId ? team.leadBotId : mine));
     setRoute((mine) => (mine === was.route ? team.route : mine));
@@ -1035,8 +1033,8 @@ export function BotTeamSheet({
       team,
       step,
       ready,
-      name: ownName,
-      goal: ownGoal,
+      name,
+      goal,
       example: ownExample,
       roles,
       picked,
@@ -1069,6 +1067,7 @@ export function BotTeamSheet({
   };
 
   const pick = (next: string[]) => {
+    if (ready?.before) setReady({ ...ready, before: null });
     setPicked(next);
     if (error?.at === "bots") setError(null);
   };
@@ -1127,8 +1126,41 @@ export function BotTeamSheet({
           ))}
       </p>
     );
+  const startWith = (choice: ReadyTeam) => {
+    const pair = picked.length < BOT_TEAM_MIN_BOTS ? readyPair(bots, picked) : null;
+    setReady({ ...choice, before: pair ? picked : null });
+    if (pair) setPicked(pair);
+    setName(choice.name);
+    setGoal(choice.goal);
+    setError(null);
+    sheet.current?.querySelector<HTMLInputElement>("input.input")?.focus();
+  };
+  // Undo only the suggested picks. Keep the bots if the person chose a lead or wrote a role.
+  const clearStart = () => {
+    if (ready?.before && leadId === null && Object.keys(roles).length === 0)
+      setPicked(ready.before);
+    setReady(null);
+  };
   const nameAndGoal = (
     <>
+      {start === null && bots.length >= BOT_TEAM_MIN_BOTS && name === "" && goal === "" && (
+        <div className="b-field" role="group" aria-labelledby={`${id}-start`}>
+          <span id={`${id}-start`}>Start with</span>
+          <div className="sp-team-examples">
+            {READY_TEAMS.map((choice) => (
+              <button
+                key={choice.name}
+                type="button"
+                className="button"
+                data-size="sm"
+                onClick={() => startWith(choice)}
+              >
+                {choice.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <label className="b-field">
         <span>Team name</span>
         <input
@@ -1148,34 +1180,12 @@ export function BotTeamSheet({
           aria-describedby={error?.at === "name" ? `${id}-name-error` : undefined}
           onChange={(event) => {
             setName(event.target.value);
+            if (event.target.value === "" && goal === "") clearStart();
             if (error?.at === "name") setError(null);
           }}
         />
         {problem("name")}
       </label>
-      {start === null && bots.length >= BOT_TEAM_MIN_BOTS && (
-        <div className="sp-team-examples" role="group" aria-label="Start with a team">
-          {READY_TEAMS.map((choice) => (
-            <button
-              key={choice.name}
-              type="button"
-              className="button"
-              data-size="sm"
-              aria-pressed={ready === choice}
-              onClick={() => {
-                setReady(ready === choice ? null : choice);
-                if (ready !== choice && picked.length < BOT_TEAM_MIN_BOTS) {
-                  const pair = readyPair(bots, picked);
-                  if (pair) pick(pair);
-                }
-                setError(null);
-              }}
-            >
-              {choice.name}
-            </button>
-          ))}
-        </div>
-      )}
       <label className="b-field">
         <span>Shared goal</span>
         <textarea
@@ -1184,7 +1194,10 @@ export function BotTeamSheet({
           value={goal}
           maxLength={BOT_TEAM_GOAL_MAX_CHARS}
           placeholder="What should the team deliver?"
-          onChange={(event) => setGoal(event.target.value)}
+          onChange={(event) => {
+            setGoal(event.target.value);
+            if (event.target.value === "" && name === "") clearStart();
+          }}
         />
       </label>
     </>

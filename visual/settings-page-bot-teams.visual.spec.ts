@@ -158,9 +158,11 @@ for (const [size, theme] of [
       const settings = await open(page, theme, "none");
       await settings.getByTestId("new-team").click();
       const sheet = page.getByTestId("bot-team-sheet");
-      const choices = sheet.getByRole("group", { name: "Start with a team" });
+      const choices = sheet.getByRole("group", { name: "Start with" });
       await expect(choices.getByRole("button")).toHaveCount(3);
+      await shot(page, "start-with");
       await choices.getByRole("button", { name: "Research and write" }).click();
+      await expect(choices).toHaveCount(0);
       await expect(sheet.getByLabel("Team name")).toHaveValue("Research and write");
       await expect(sheet.getByLabel("Shared goal")).toHaveValue(/draft/);
       await expect(sheet.getByLabel("Example task")).toHaveValue(/growing herbs/);
@@ -184,6 +186,10 @@ for (const [size, theme] of [
       await expect(roles.last()).toHaveValue(/Write the draft/);
       await roles.first().fill("Check the dates.");
       await sheet.getByRole("button", { name: "Back" }).click();
+      await sheet.getByLabel("Team name").clear();
+      await expect(choices).toHaveCount(0);
+      await sheet.getByLabel("Shared goal").clear();
+      await expect(sheet.getByLabel("Example task")).toHaveValue("");
       await choices.getByRole("button", { name: "Look after my website" }).click();
       await expect(sheet.getByLabel("Team name")).toHaveValue("Look after my website");
       await sheet.getByRole("button", { name: "Set roles" }).click();

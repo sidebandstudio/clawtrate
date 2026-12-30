@@ -38,9 +38,10 @@ test("#8112: on one plan a ready team keeps edits and answers in its own chat in
       .click();
     await page.getByTestId("new-team").click();
     const sheet = page.getByTestId("bot-team-sheet");
-    await sheet.getByLabel("Team name").fill("Weekend away");
     await sheet.getByRole("button", { name: "Plan a trip" }).press("Enter");
-    await expect(sheet.getByLabel("Team name")).toHaveValue("Weekend away");
+    await expect(sheet.getByLabel("Team name")).toBeFocused();
+    await expect(sheet.getByLabel("Team name")).toHaveValue("Plan a trip");
+    await sheet.getByLabel("Team name").fill("Weekend away");
     await expect(sheet.getByRole("checkbox", { checked: true })).toHaveCount(2);
     await sheet.getByRole("button", { name: "Set roles" }).click();
     const roles = sheet.getByRole("textbox");

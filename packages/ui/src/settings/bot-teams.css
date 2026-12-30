@@ -353,8 +353,8 @@
   margin-top: 12px;
 }
 
-.sp-team-examples .button[aria-pressed="true"] {
-  box-shadow: inset 0 0 0 1px currentColor;
+.b-field > .sp-team-examples {
+  margin-top: 0;
 }
 
 .sp-team-sheet .b-foot > .b-actions {
