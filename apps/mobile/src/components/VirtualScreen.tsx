@@ -140,12 +140,15 @@ function LivePicture({ taskKey, stamp, mode, needs, name }: ScreenProps & { name
         setNotice(sending ? uncertain : "");
         sending = false;
         claimed = true;
+        const asked = Date.now();
         try {
           const held = await send({ type: "controlMac", take, remote, stamp });
           if (gone) return;
           claimed = held;
-          leaseUntil = Date.now() + leaseMs;
-          if (held !== take) setNotice("Couldn’t change control. Check the Mac and try again.");
+          leaseUntil = asked + leaseMs;
+          // An answer this late no longer says who has control.
+          if (Date.now() >= leaseUntil) leave();
+          if (claimed !== take) setNotice("Couldn’t change control. Check the Mac and try again.");
         } catch {
           if (gone) return;
           if (take) leave();

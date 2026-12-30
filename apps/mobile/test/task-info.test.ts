@@ -425,6 +425,21 @@ describe("Task details", () => {
     expect(texts(screen)).not.toContain("You have control. Bot input is paused.");
   });
 
+  it("#3350: a yes that arrives after the lease ended hands control back instead of claiming it", async () => {
+    const { screen, control } = await watch();
+    const late = Promise.withResolvers<boolean>();
+    screen.send.mockReturnValueOnce(late.promise);
+    await press(screen, "Take control");
+    await act(async () => void (await vi.advanceTimersByTimeAsync(4000)));
+    screen.send.mockImplementation(async (command) =>
+      command.type === "controlMac" ? false : new Promise(() => {}),
+    );
+    await act(async () => late.resolve(true));
+    expect(screen.send).toHaveBeenCalledWith({ ...control, take: false });
+    expect(texts(screen)).not.toContain("You have control. Bot input is paused.");
+    expect(texts(screen)).toContain("Couldn’t change control. Check the Mac and try again.");
+  });
+
   it("#3350: losing the Mac capability hands back control and discards the screen", async () => {
     const { screen, take, control } = await watch();
     await take();
