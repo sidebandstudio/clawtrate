@@ -206,7 +206,7 @@ describe("a bot team", () => {
     expect(s.send("botTeam.update", { teamId: "none", revision: 1 }).error).toBe(BOT_TEAM_GONE);
   });
 
-  it("#4322: a removed team comes back whole within the hour, and not after it or beside one of its name", async () => {
+  it("#4322: a removed team comes back whole within the hour, and not after it", async () => {
     const s = await setUp();
     const teamId = s.homes();
     const before = s.teams();
@@ -219,8 +219,7 @@ describe("a bot team", () => {
     expect(s.teams()).toEqual(before);
 
     s.ok("botTeam.remove", { teamId });
-    const other = s.homes({ name: "homes" });
-    expect(s.send("botTeam.restore", { teamId }).error).toBe(BOT_TEAM_NAME_TAKEN);
+    const other = s.homes({ name: "Flats" });
     s.clock.now += BOT_TEAM_KEEP_MS;
     s.ok("botTeam.remove", { teamId: other });
     expect(s.send("botTeam.restore", { teamId }).error).toBe(BOT_TEAM_NOT_KEPT);
@@ -229,6 +228,39 @@ describe("a bot team", () => {
     expect(kept).toEqual([{ team_id: other }]);
     s.clock.now += BOT_TEAM_KEEP_MS;
     expect(s.send("botTeam.restore", { teamId: other }).error).toBe(BOT_TEAM_NOT_KEPT);
+  });
+});
+
+describe("a bot team put back after another took its name", () => {
+  it("#7390: comes back whole with a number after its name, and a sheet open on the old one saves nothing", async () => {
+    const s = await setUp();
+    const teamId = s.homes();
+    const [before] = s.teams();
+    s.ok("botTeam.remove", { teamId });
+    s.homes({ name: "HOMES" });
+    s.homes({ name: "homes 2" });
+    s.ok("botTeam.restore", { teamId });
+    expect(s.teams().find(({ id }) => id === teamId)).toEqual({
+      ...before,
+      name: "Homes 3",
+      revision: before!.revision + 1,
+    });
+    const late = { teamId, revision: before!.revision, goal: "Rent." };
+    expect(s.send("botTeam.update", late).error).toBe(BOT_TEAM_CHANGED);
+    // Removed and put back again with nobody in the way, it keeps the name it has.
+    s.ok("botTeam.remove", { teamId });
+    s.ok("botTeam.restore", { teamId });
+    expect(s.teams().find(({ id }) => id === teamId)?.name).toBe("Homes 3");
+  });
+
+  it("#7390: a number fits a name as long as a team's may be", async () => {
+    const s = await setUp();
+    const name = "a".repeat(80);
+    const teamId = s.homes({ name });
+    s.ok("botTeam.remove", { teamId });
+    s.homes({ name });
+    s.ok("botTeam.restore", { teamId });
+    expect(s.teams().find(({ id }) => id === teamId)?.name).toBe(`${"a".repeat(78)} 2`);
   });
 });
 
@@ -262,7 +294,14 @@ describe("a bot of a bot team", () => {
         .all()
         .map(({ name }) => String(name));
       expect(tables).toEqual(expect.arrayContaining(["bots", "connection_grants", "effects"]));
-      const rows = tables.map((table) => [table, s.db.prepare(`SELECT * FROM "${table}"`).all()]);
+      const rows = tables.map((table) => [
+        table,
+        s.db
+          .prepare(`SELECT * FROM "${table}"`)
+          .all()
+          // Undo records the last team restoration it checked, which grants no bot access.
+          .filter((row) => table !== "meta" || row.key !== "team-lead-only-through"),
+      ]);
       return { rows, files: filesIn(s.botsRoot) };
     };
     const before = everything();

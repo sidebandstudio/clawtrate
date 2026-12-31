@@ -5,11 +5,14 @@ import { answered, callOptions, isVersion, isWhole, noProgram, portOf } from "./
 import { phoneAddressOf } from "./keep.ts";
 import {
   ENGINE_KEY_SCRIPT,
+  CHECKED_PAIR,
   lastJsonObject,
   PAIR_SCRIPT,
   PHONE_PAIR_SCRIPT,
+  REMOVAL_STATUS_SCRIPT,
   scriptCommand,
   STATUS_SCRIPT,
+  UNSETTLED,
 } from "./scripts.ts";
 import {
   SOCKET_PATH_LIMIT,
@@ -76,7 +79,8 @@ export async function saysStopped(
  * `connected` is returned is never handed on, and the code made for it is dropped.
  *
  * `code: false`, for a caller that has a code: none is made. Over streams none is, until the caller
- * asks (`ConnectRoute`).
+ * asks (`ConnectRoute`). For removal check the saved id before even asking for a code or a forward.
+ * The removal status script also looks up a stopped engine's id in its own record.
  */
 export async function connect(
   transport: Transport,
@@ -86,6 +90,7 @@ export async function connect(
     onCheck?: (link: string | null) => void;
     code?: false;
     expectedEngineId?: string;
+    removing?: string | null;
   } = {},
 ): Promise<ConnectResult> {
   const { signal, onCheck } = options;
@@ -94,17 +99,22 @@ export async function connect(
   stopIfAborted(signal);
 
   const status = await box.run(
-    scriptCommand(STATUS_SCRIPT, []),
+    scriptCommand(options.removing !== undefined ? REMOVAL_STATUS_SCRIPT : STATUS_SCRIPT, []),
     callOptions(STATUS_TIMEOUT_MS, signal, onCheck),
   );
   answered(status, onCheck);
   if (noProgram(status)) return { state: "not-installed" };
   if (!isWhole(status) || status.code === 255) return { state: "connect-failed", at: "status" };
   const said = lastJsonObject(status.stdout);
-  if (said === null) return { state: "not-running" };
-  if (said.running !== true) return { state: "not-running" };
+  const engineId = typeof said?.engineId === "string" ? said.engineId : "";
+  if (options.removing !== undefined) {
+    if (status.code === UNSETTLED) return { state: "installation-unverified", at: "unsettled" };
+    if (status.code !== 0 || !ENGINE_ID_PATTERN.test(engineId) || engineId !== options.removing)
+      return { state: "installation-unverified" };
+    if (said?.running === false) return { state: "not-running", engineId };
+  }
+  if (said?.running !== true) return { state: "not-running" };
   const enginePort = typeof said.port === "number" ? portOf(String(said.port)) : null;
-  const engineId = typeof said.engineId === "string" ? said.engineId : "";
   if (enginePort === null || !ENGINE_ID_PATTERN.test(engineId)) {
     return { state: "connect-failed", at: "status" };
   }
@@ -132,7 +142,9 @@ export async function connect(
     // stopped, its code dropped and its rejection handled here.
     const pairing = stopper(signal);
     const running = box.run(
-      scriptCommand(PAIR_SCRIPT, []),
+      options.removing === undefined
+        ? scriptCommand(PAIR_SCRIPT, [])
+        : scriptCommand(CHECKED_PAIR, [engineId, "running"]),
       callOptions(PAIR_TIMEOUT_MS, pairing.signal, onCheck),
     );
     running.catch(() => {});

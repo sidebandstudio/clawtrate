@@ -1,5 +1,8 @@
 import {
   botMainConversationKey,
+  listedBots,
+  gatewayStamp,
+  sameStamp,
   MAX_SHOWN_RUNS,
   withOlderRuns,
   type Bot,
@@ -44,9 +47,18 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { AccessibilityInfo, Alert, useWindowDimensions, View } from "react-native";
-import { DeleteRoutineSheet } from "../components/DeleteRoutineSheet.tsx";
+import type { DeletedRoutine } from "../components/DeleteNotice.tsx";
+import { type RoutineDeleteFailed, useRoutineDelete } from "../components/DeleteRoutineSheet.tsx";
 import { HelpSheet } from "../components/HelpSheet.tsx";
 import { PlusIcon } from "../components/icons.tsx";
 import { RoutineEditor, type RoutineEditorTarget } from "../components/RoutineEditor.tsx";
@@ -116,6 +128,8 @@ export function Routines({
   listBackLabel,
   pane,
   onRoutine,
+  onDeleted,
+  onDeleteFailed: failed,
   onTask,
   backSwipe,
   covered = false,
@@ -129,6 +143,8 @@ export function Routines({
   onBack: () => void;
   listBackLabel?: string;
   onRoutine: (id: string, botId?: string) => void;
+  onDeleted?: (deleted: DeletedRoutine) => void;
+  onDeleteFailed?: RoutineDeleteFailed;
   /** Opens a task's chat; at the run whose turn is `runId`, when given. */
   onTask?: (target: { botId: string; key: string }, runId?: string) => void;
   backSwipe?: SwipeBackProps;
@@ -143,7 +159,7 @@ export function Routines({
   const folded = useFoldedVerticalBar();
   const foldedBar = useFoldedVerticalBar(!covered && !navBar);
   const verticalBar = useVerticalBar(!covered && !navBar);
-  const { client, send, redact, redactExcerpt, engine } = useRuntime();
+  const { client, send, redact, redactExcerpt, engine, drafts } = useRuntime();
   const { connection, routines } = state;
   const scoped = bot !== null && routines.omitted > 0;
   const drawn = shownStamp(connection);
@@ -210,30 +226,45 @@ export function Routines({
       (routines.status === "loaded" && !list.loading && !list.error && !list.omitted));
   const title = detail ? redactExcerpt(detail.name) : "Routines";
   const admin = connection.status === "connected" && connection.canManage;
+  const listed = listedBots(state);
+  const startingBot = bot ?? listed.find((each) => each.isDefault) ?? listed[0];
   const canCreate =
-    bot !== null &&
+    startingBot !== undefined &&
     admin &&
     connection.gatewayId !== null &&
     !stale &&
     routines.status === "loaded" &&
     !notYet;
   const [editor, setEditor] = useState<RoutineEditorTarget | null>(null);
-  const [deleting, setDeleting] = useState<Routine | null>(null);
-  const listKey = `${routines.listedOn}:${connection.target}`;
-  const [openedOn, setOpenedOn] = useState(listKey);
-  if (openedOn !== listKey) {
-    setOpenedOn(listKey);
-    if (deleting) setDeleting(null);
-  }
-  if (!admin && deleting) setDeleting(null);
+  // The delete may finish after Back, or with another page already in front.
+  const front = useRef<string | null | undefined>(undefined);
+  useLayoutEffect(() => {
+    front.current = covered ? undefined : id;
+    return () => {
+      front.current = undefined;
+    };
+  }, [covered, id]);
+  const { remove: openDelete, sheet } = useRoutineDelete(state, now, failed, (removed, undo) => {
+    const { botId, id: removedId, name } = removed;
+    const { gatewayId, pairingId } = connection;
+    drafts.setRoutine({ gatewayId, pairingId, botId, id: removedId }, null);
+    const stamp = gatewayStamp(connection);
+    if (!sameStamp(stamp, client.store.get().connection)) return;
+    if (undo && onDeleted)
+      onDeleted({ ...undo, id: removedId, name, bot: ownerOf(state.bots, botId).name, stamp });
+    else
+      AccessibilityInfo.announceForAccessibilityWithOptions(`Deleted ${redact(name)}`, {
+        queue: true,
+      });
+    if (front.current !== id) return;
+    if (scoped) retryBot();
+    if (id === removedId) onBack();
+  });
   const openNew = () => {
-    if (canCreate) setEditor({ mode: "new", botId: bot.id });
+    if (canCreate) setEditor({ mode: "new", botId: startingBot.id });
   };
   const openEdit = (item: Routine) => {
     if (admin) setEditor({ mode: "edit", routine: item });
-  };
-  const openDelete = (item: Routine) => {
-    if (admin) setDeleting(item);
   };
   const refresh = () => void send({ type: "refreshRoutines" }).catch(() => {});
   // Only the engine's clock can retire Undo. The app's clock ticks every 30 seconds.
@@ -251,8 +282,9 @@ export function Routines({
   }, [send, recheck, id]);
   const openChat = (botId: string) =>
     onTask?.({ botId, key: botMainConversationKey(botId, state.tasksByBot[botId]) });
-  const backToList =
-    listBackLabel ?? (bot ? redact(`Back to ${bot.name}'s tasks`) : "Back to Home");
+  const backLabel =
+    listBackLabel ??
+    (id !== null ? ROUTINES_BACK : bot ? redact(`Back to ${bot.name}'s tasks`) : "Back to Home");
   const barShown = foldedBar || (pane === "detail" && verticalBar);
   const page = (
     id: string | null,
@@ -282,7 +314,7 @@ export function Routines({
       {!preview && barShown && (
         <VerticalBar
           actions={[
-            ...(foldedBar ? [barBack(id === null ? backToList : ROUTINES_BACK, onBack)] : []),
+            ...(foldedBar ? [barBack(backLabel, onBack)] : []),
             ...(!foldedBar && barActions ? barActions : []),
             ...(foldedBar && id === null && canCreate
               ? [barAction("new-routine", "plus", "New routine", "pinned", openNew)]
@@ -301,7 +333,7 @@ export function Routines({
         }}
       >
         {!foldedBar && !navBar && (pane !== "list" || listBackLabel) && (
-          <BackButton label={id === null ? backToList : ROUTINES_BACK} onPress={onBack} />
+          <BackButton label={backLabel} onPress={onBack} />
         )}
         <View style={{ flex: 1 }}>
           {navBar ? null : id === null ? (
@@ -497,30 +529,13 @@ export function Routines({
             );
             if (scoped) retryBot();
             if (created) {
-              if (saved.botId === bot?.id) onRoutine(saved.id);
+              if (!bot || saved.botId === bot.id) onRoutine(saved.id);
               else onRoutine(saved.id, saved.botId);
             }
           }}
         />
       )}
-      {deleting && (
-        <DeleteRoutineSheet
-          state={state}
-          routine={deleting}
-          listedOn={routines.listedOn}
-          now={now}
-          onCancel={() => setDeleting(null)}
-          onDeleted={(removedRoutine) => {
-            setDeleting(null);
-            AccessibilityInfo.announceForAccessibilityWithOptions(
-              `Deleted ${redact(removedRoutine.name)}`,
-              { queue: true },
-            );
-            if (scoped) retryBot();
-            if (id === removedRoutine.id) onBack();
-          }}
-        />
-      )}
+      {sheet}
     </>
   );
   return (
@@ -817,9 +832,14 @@ function RoutineDetail({
     setFinished(ranOnce ? { connection: historyConnection, removal: ranOnce } : null);
   const gone = deleted || ranOnce !== null;
   const waits = gone ? null : words.waits;
-  const readKey = runReadKey(connection, routine);
+  // A wait changes the first page, but only a new run moves the older pages.
+  const pageKey = JSON.stringify([drawn, id, routine.lastRunAt, routine.runningAt]);
+  const readKey =
+    connection.status === "connected" && listed && confirmed && !gone
+      ? runReadKey(connection, routine)
+      : null;
   const [first, retry] = useRoutineRead(
-    connection.status === "connected" && listed && confirmed && !gone ? readKey : null,
+    readKey,
     () => {
       if (!sameRoutineConnection(drawn, client.store.get()))
         return Promise.reject(
@@ -833,28 +853,23 @@ function RoutineDetail({
   );
   const [older, setOlder] = useState<{
     base: RoutineRuns;
-    /** The read the first page was for: another one starts the list over. */
     key: string;
     value: RoutineRuns;
     reading: boolean;
     error: string | null;
   } | null>(null);
-  // The same read again (a run's task ended, `useRunRefresh`) keeps the older runs loaded below it.
-  if (
-    first.status === "ready" &&
-    older &&
-    older.base !== first.value &&
-    older.key === readKey &&
-    !older.reading
-  )
-    setOlder({ ...older, base: first.value, value: withOlderRuns(first.value, older.value) });
-  const page = first.status === "ready" && older?.base === first.value ? older : null;
-  const readHistory = page?.value ?? (first.status === "ready" ? first.value : null);
+  const page = older?.key === pageKey ? older : null;
+  const newest = first.status === "ready" ? first.value : null;
+  const readHistory = useMemo(
+    () => (newest && page ? withOlderRuns(newest, page.value) : newest),
+    [newest, page],
+  );
   const [kept, setKept] = useState<{ connection: string; history: RoutineRuns } | null>(null);
   if (readHistory && (kept?.history !== readHistory || kept.connection !== historyConnection))
     setKept({ connection: historyConnection, history: readHistory });
   const previous = useRunRefresh(engine ? state : undefined, readKey, readHistory, retry);
-  const refreshing = first.status === "loading" && previous !== null;
+  const refreshing =
+    first.status === "loading" && readKey !== null && (previous !== null || page !== null);
   const history =
     readHistory ??
     ((ranOnce || refreshing) && kept?.connection === historyConnection ? kept.history : null);
@@ -870,7 +885,7 @@ function RoutineDetail({
     )
       return;
     const base = first.value;
-    setOlder({ base, key: readKey, value: history, reading: true, error: null });
+    setOlder({ base, key: pageKey, value: history, reading: true, error: null });
     const settle = (value: RoutineRuns, error: string | null) =>
       setOlder((held) => (held?.base === base ? { ...held, value, reading: false, error } : held));
     void send({ type: "readRoutineRuns", id, offset: history.nextOffset }).then(

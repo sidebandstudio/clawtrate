@@ -462,6 +462,28 @@ const notice = (drawn: Drawn) => textOf(one(drawn, "task-notice-text"));
 const draftOf = (made: Phone, key: string) => draftKey(made.chat.me.client.state.connection, key);
 
 describe("touching and holding a task on iPhone", () => {
+  it("#8301: Pin and Mark as unread in an open task menu never undo another device's change", async () => {
+    const made = await phone();
+    const { disk } = made;
+    const drawn = await draw(made);
+    const menu = (await hold(drawn, disk))!;
+    const other = await another(made);
+    await act(async () => {
+      const at = stamp(other.client);
+      await other.apply({ type: "pinTask", key: disk, pinned: true, stamp: at });
+      await other.apply({ type: "markTask", key: disk, unread: true, opened: false, stamp: at });
+    });
+    await settle(() => {
+      const titles = heldMenu(row(drawn, disk))?.titles;
+      return !!titles?.includes("Unpin") && titles.includes("Mark as read");
+    });
+    await choose(menu, "Pin");
+    await choose(menu, "Mark as unread");
+    expect(drawn.commands.filter(({ type }) => type === "pinTask" || type === "markTask")).toEqual(
+      [],
+    );
+  });
+
   it("F-056 F-022 F-277 F-278 F-648 F-715 #3417: the context menu and VoiceOver actions offer Rename, Regenerate name, Pin, Mark as unread, Copy link, Archive and Delete", async () => {
     const made = await phone();
     const drawn = await draw(made, { dark: true });
@@ -473,7 +495,7 @@ describe("touching and holding a task on iPhone", () => {
         { id: "task:rename", title: "Rename", symbol: "pencil" },
         { id: "task:regenerate", title: "Regenerate name", symbol: "arrow.triangle.2.circlepath" },
         { id: "task:pin", title: "Pin", symbol: "pin" },
-        { id: "task:mark", title: "Mark as unread", symbol: "message.badge" },
+        { id: "task:mark-unread", title: "Mark as unread", symbol: "message.badge" },
         { id: "task:copy", title: "Copy link", symbol: "link" },
         {
           id: "task:archive",
@@ -1228,6 +1250,49 @@ describe("settled tasks past the newest 50 (#5574)", () => {
       .findAll((node) => String(node.props.testID).startsWith("archived-task-"))
       .filter((node) => typeof node.type === "string")
       .map((node) => (node.props.testID as string).slice("archived-task-".length));
+
+  it("#8327: Settled keeps both pages in view while it reads again after a deletion on another device", async () => {
+    const made = await phone({ backups: null });
+    const keys = await settledMany(made, 53);
+    const other = await another(made);
+    const drawn = await draw(made);
+    await press(one(drawn, "archived-toggle"));
+    await settle(() => settledRows(drawn).length === 50);
+    await press(one(drawn, "archived-older"));
+    await settle(() => settledRows(drawn).length === 53);
+    const { held } = made.chat;
+    held.hold((frame) => frame.t === "answer");
+    await act(() => other.apply({ type: "deleteTask", key: keys[0]!, stamp: stamp(other.client) }));
+    await settle(() => held.waiting().length > 0);
+    expect(settledRows(drawn)).toEqual(keys);
+    await act(() => held.release());
+    await settle(() => settledRows(drawn).length === 52);
+    expect(settledRows(drawn)).toEqual(keys.slice(1));
+    expect(textOf(one(drawn, "archived-count"))).toBe("52");
+    expect(native.focused).toEqual([`archived-task-${keys[50]}`]);
+  });
+
+  it("#8327: a second page that comes back by itself leaves VoiceOver where it is", async () => {
+    const made = await phone({ backups: null });
+    const keys = await settledMany(made, 51);
+    const other = await another(made);
+    const drawn = await draw(made);
+    await press(one(drawn, "archived-toggle"));
+    await settle(() => settledRows(drawn).length === 50);
+    await press(one(drawn, "archived-older"));
+    await settle(() => settledRows(drawn).length === 51);
+    await act(() => other.apply({ type: "deleteTask", key: keys[0]!, stamp: stamp(other.client) }));
+    await settle(() => settledRows(drawn).length === 50);
+    const { made: ids } = await other.client.command("task.create", {
+      botId: made.chat.botId,
+      title: "Another check",
+    });
+    await act(() =>
+      other.client.command("task.archive", { taskId: (ids as string[])[0]!, stop: false }),
+    );
+    await settle(() => settledRows(drawn).length === 51);
+    expect(native.focused).toEqual([`archived-task-${keys[50]}`]);
+  });
 
   it("#5574: the row at the end says how many come next, and a press puts them under the ones shown, with VoiceOver on the first new one", async () => {
     const made = await phone({ backups: null });

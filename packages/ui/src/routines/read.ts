@@ -49,3 +49,14 @@ export function useKeyedRead<T>(
     () => setAgain((n) => n + 1),
   ];
 }
+
+/**
+ * `read`, or while it is read again the answer it had in the same `scope`: a page that follows a
+ * change made elsewhere keeps its rows, their focus and its place meanwhile. Null keeps nothing.
+ */
+export function useKeptRead<T>(read: Read<T>, scope: string | null): Read<T> {
+  const [kept, setKept] = useState({ scope, read });
+  if (read.status !== "loading" && kept.read !== read) setKept({ scope, read });
+  const stands = scope !== null && kept.scope === scope && kept.read.status === "ready";
+  return read.status === "loading" && stands ? kept.read : read;
+}

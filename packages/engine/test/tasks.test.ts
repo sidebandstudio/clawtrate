@@ -1107,6 +1107,51 @@ describe("text cut short", () => {
     }
   });
 
+  it("#8377: Search finds a phrase whose bold or italic part follows a slash", () => {
+    const answer = found("Please answer yes/**no** today.", "answer yes/no today");
+    expect(answer).toMatchObject({ excerpt: "Please answer yes/no today.", excerptPlain: true });
+    expect(found("Write and/*or* here.", "and/or here")).toBeDefined();
+    expect(found("今天 是/**否** 回答", "是/否 回答")).toBeDefined();
+    const globs = "Look in src/**/a.ts and test/**/b.ts, or lib/*.ts and docs/*.md.";
+    expect(found(globs, "src/**/a.ts and test/**/b.ts, or lib/*.ts and docs/*.md")).toBeDefined();
+    expect(found(globs, "src//a.ts and test//b.ts")).toBeUndefined();
+  });
+
+  it("#8460: Search finds common entities outside code", () => {
+    const text = "Tidal &amp; lunar &lt;&gt;&quot;&#39;&apos;&nbsp;now";
+    expect(found(text, "Tidal & lunar <>\"'' now")?.excerpt).toBe("Tidal & lunar <>\"'' now");
+    expect(found("Go `a &amp; b` **now**", "**a &amp; b** now")).toBeDefined();
+    expect(found("Keep `a &amp; b` literal", "a & b")).toBeUndefined();
+    for (const inner of ["~~~", "````"])
+      expect(found(`~~~~\n${inner}\nA &amp; B\n~~~~`, "A & B")).toBeUndefined();
+  });
+
+  it("#8460: Search finds escaped punctuation outside code", () => {
+    const shown = "Price 5 * 3 and *pear*";
+    expect(found("Price 5 \\* 3 and \\*pear\\*", shown)?.excerpt).toBe(shown);
+    expect(found("Write \\*pear\\* here", "Write pear here")).toBeUndefined();
+    expect(found("Keep `5 \\* 3` literal", "5 * 3")).toBeUndefined();
+  });
+
+  it("#8460: Search never joins parts of a token across a mark", () => {
+    for (const mark of ["&#45;", "\\-", "[-][id]"]) {
+      const text = `Look qX7pZm${mark}test-token-0000-made-up-ABCDEFGHIJKL here.\n\n[id]: /go`;
+      expect(found(text, "Zm-test")).toBeUndefined();
+    }
+    expect(found("_X7pZm&#45;_test_-token-0000-made-up-ABCDEFGHI_", "Zm-test")).toBeUndefined();
+  });
+
+  it("#8460: Search keeps the words after indentation and leaves reference labels alone", () => {
+    expect(found("    code\nTry **pear** today", "Try pear today")).toBeDefined();
+    expect(found("    ```js\n    ```ts\nTry **pear** today", "Try pear today")).toBeDefined();
+    expect(found("Try **pear** today\n[g]: /go", "pear today [g]: /go")).toBeDefined();
+    expect(found("See [green][g] today.\n\n`a\n[g]: /go\nb`", "See green today")).toBeUndefined();
+  });
+
+  it("#8460: Search reads emphasis beside a long id", () => {
+    expect(found(`${"a".repeat(43)} Try _pear_ today.`, "Try pear today")).toBeDefined();
+  });
+
   it("#7024: Search accepts formatted phrases and keeps literal marks and file names searchable", () => {
     const long = `${"Earlier. ".repeat(30)}The final invoice is due.`;
     expect(found(long, "**final**  invoice")?.excerpt).toContain("final invoice");
@@ -1526,6 +1571,90 @@ describe("reads", () => {
     expect(rest).toMatchObject({ stoppedEarly: false });
   });
 
+  it.each(["reply", "steps"])(
+    "#5913: a heavy %s leaves whole older runs for the next page",
+    async (what) => {
+      const record = testRecord();
+      const taskId = newTask(record);
+      const long = "ü".repeat(150 * 1024);
+      for (const n of [1, 2, 3]) {
+        say(record, taskId, `Check ${n}`);
+        const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+        run(record, "turn.begin", { turnId });
+        if (what === "steps")
+          run(record, "turn.item", {
+            turnId,
+            itemId: "step",
+            kind: "command",
+            title: "check",
+            status: "completed",
+            detail: long,
+          });
+        run(record, "turn.message", {
+          turnId,
+          messageId: `reply-${n}`,
+          text: what === "reply" ? long : "Done",
+          whole: true,
+        });
+        run(record, "turn.end", { turnId, status: "finished" });
+      }
+      const all = record.snapshot(taskId);
+      const first = record.snapshot(taskId, FOLLOW_PAGE);
+      expect(first.earlier).toBe(true);
+      expect(first.messages).toEqual(all.messages.slice(-2));
+      expect(first.turns).toEqual(all.turns.slice(-1));
+      expect(first.items).toEqual(all.items.slice(-1));
+      const peer = await owner((await serve(record)).port);
+      const read = await ask(peer, "task.history", { taskId, before: first.messages[0]!.id });
+      expect(read.value).toMatchObject({
+        earlier: false,
+        messages: all.messages.slice(0, -2).map(({ id }) => ({ id })),
+        items: all.items.slice(0, -1).map(({ turnId, detail }) => ({ turnId, detail })),
+      });
+    },
+  );
+
+  it("#5913: a short page keeps a pin, waiting messages and a working run with its question", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    say(record, taskId, "Waiting");
+    const { messageId, startsTurn: turnId } = say(record, taskId, "Now").events[0]!.payload;
+    run(record, "queued.send-now", { messageId });
+    run(record, "turn.begin", { turnId, canSteer: false });
+    run(record, "turn.request", {
+      turnId,
+      requestId: "question",
+      kind: "question",
+      prompt: "Which?",
+      options: [],
+      status: "open",
+    });
+    say(record, taskId, "Next");
+    const after = record.sequence;
+    run(record, "task.pin", { taskId, pinned: true });
+    for (const itemId of ["one", "two"])
+      run(record, "turn.item", {
+        turnId,
+        itemId,
+        kind: "command",
+        title: "check",
+        status: "completed",
+        detail: "x".repeat(600 * 1024),
+      });
+    expect(record.follow({ taskId, after, limit: FOLLOW_PAGE })).toMatchObject({
+      mode: "snapshot",
+      keepsEarlier: true,
+      snapshot: {
+        task: { pinned: true },
+        earlier: true,
+        messages: [{ text: "Next" }],
+        waits: [{ text: "Waiting" }],
+        requests: [{ turnId, status: "open" }],
+        items: [{ id: "one" }, { id: "two" }],
+      },
+    });
+  });
+
   it("follows a task with its newest messages and reads the page before", async () => {
     const record = testRecord();
     const taskId = newTask(record);
@@ -1549,7 +1678,36 @@ describe("reads", () => {
     expect(last.value).toMatchObject({ messages: [{ text: "Message 1" }], earlier: false });
   });
 
-  it("#5905: a page too large names its oldest message, and leaves its runs' steps out when asked", async () => {
+  it.each(["x", "\n"])(
+    "#5913: a history read of 100 gives a smaller page only when the answer is too large (%j)",
+    async (letter) => {
+      const path = recordPath();
+      const record = testRecord(path);
+      const taskId = newTask(record);
+      for (let n = 0; n < 5; n++) say(record, taskId, "Message");
+      const ids = record.snapshot(taskId).messages.map(({ id }) => id);
+      const db = new DatabaseSync(path);
+      onTestFinished(() => db.close());
+      db.prepare("UPDATE messages SET text = ?").run(
+        letter.repeat(letter === "x" ? 1100 * 1024 : 600 * 1024),
+      );
+      const peer = await owner((await serve(record)).port);
+      const read = (limit: number) => ask(peer, "task.history", { taskId, before: ids[4], limit });
+      const partial = await read(100);
+      expect(partial).toMatchObject({ ok: true, value: { earlier: true } });
+      const messages = (partial.value as { messages: { id: string }[] }).messages;
+      expect(messages.length).toBeGreaterThan(0);
+      expect(messages.map(({ id }) => id)).toEqual(ids.slice(4 - messages.length, 4));
+      expect((await read(2)).value).toMatchObject({ messages: [{ id: ids[2] }, { id: ids[3] }] });
+      db.prepare("UPDATE messages SET text = ?").run("x".repeat(200 * 1024));
+      expect((await read(150)).value).toMatchObject({
+        earlier: false,
+        messages: ids.slice(0, 4).map((id) => ({ id })),
+      });
+    },
+  );
+
+  it("#5905: a page too large names the message to read on from, and leaves its runs' steps out when asked", async () => {
     const record = testRecord();
     const taskId = newTask(record);
     const does = (kind: string, payload: Record<string, unknown>) =>
@@ -1569,7 +1727,7 @@ describe("reads", () => {
     const from = { taskId, before: ids[4] };
 
     const refused = await ask(peer, "task.history", { ...from, limit: 3 });
-    expect(refused).toMatchObject({ ok: false, reason: "too large", oldest: ids[1] });
+    expect(refused).toMatchObject({ ok: false, reason: "too large", oldest: ids[3] });
 
     type Read = { messages: { id: string }[]; turns: Record<string, unknown>[]; items: unknown[] };
     const bare = await ask(peer, "task.history", { ...from, limit: 3, steps: false });
@@ -1612,7 +1770,7 @@ describe("reads", () => {
     const from = { taskId, before: ids[4] };
 
     const refused = await ask(peer, "task.history", { ...from, limit: 3 });
-    expect(refused).toMatchObject({ ok: false, reason: "too large", oldest: ids[1] });
+    expect(refused).toMatchObject({ ok: false, reason: "too large", oldest: ids[3] });
     // Then in smaller parts, as an app asks: on the same connection.
     const bare = await ask(peer, "task.history", { ...from, limit: 3, steps: false });
     expect(bare).toMatchObject({ ok: true, value: { items: [] } });
@@ -1622,11 +1780,11 @@ describe("reads", () => {
       value: { messages: [{ id: ids[0] }, { id: ids[1] }] },
     });
 
-    // Messages too large together are refused the same way, without their steps too.
+    // Messages too large together fit separately, without their steps too.
     const words = db.prepare("UPDATE messages SET text = ? WHERE id IN (?, ?)");
     words.run("ü".repeat(1024 * 1024 + 1), ids[0]!, ids[1]!);
     const long = await ask(peer, "task.history", { taskId, before: ids[2], steps: false });
-    expect(long).toMatchObject({ ok: false, reason: "too large", oldest: ids[0] });
+    expect(long).toMatchObject({ ok: true, value: { earlier: true, messages: [{ id: ids[1] }] } });
     const one = await ask(peer, "task.history", { taskId, before: ids[2], limit: 1 });
     expect(one).toMatchObject({ ok: true, value: { messages: [{ id: ids[1] }] } });
   });

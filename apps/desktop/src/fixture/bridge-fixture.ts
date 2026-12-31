@@ -36,6 +36,7 @@ import {
   readbackPending,
   resolveRequest,
   markQuestion,
+  CHANGED_WHILE_CHOOSING,
   GATEWAY_CHANGED_MESSAGE,
   cleanGatewayName,
   handedFileList,
@@ -1145,6 +1146,13 @@ export function createFixtureBridge(
       sent.push(command);
       return teamed;
     }
+    if (command.type === "removeWidget" && state.widgets) {
+      sent.push(command);
+      if (!sameStamp(command.stamp, gatewayStamp(state.connection)))
+        throw new Error(CHANGED_WHILE_CHOOSING);
+      set({ ...state, widgets: state.widgets.filter(({ id }) => id !== command.widgetId) });
+      return;
+    }
     const ofApp = appsCommand(command, () => state, set);
     if (ofApp) {
       sent.push(command);
@@ -1988,8 +1996,12 @@ export function createFixtureBridge(
             let binary = "";
             for (const byte of new Uint8Array(file.data)) binary += String.fromCharCode(byte);
             openedPictures.push({ name: file.name, data: btoa(binary) });
-            return { status: "opened" as const };
+            return {
+              status: "opened" as const,
+              saved: { id: "picture", downloads: true, showLabel: "Show in Finder" },
+            };
           },
+          showPicture: async (id: string) => id === "picture",
         }
       : {}),
     savedFiles,

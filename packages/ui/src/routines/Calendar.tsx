@@ -5,6 +5,7 @@
 // runs more than four times a day is one row on each coming day it runs; its recorded runs are
 // still listed. A day from today on can start a routine that runs once on it.
 
+import { SignInButton } from "../setup/SignInButton.tsx";
 import type { Bot, CalendarRuns, Routine, RoutineRun } from "@clawtrate/core";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar } from "../Avatar.tsx";
@@ -55,6 +56,17 @@ function addDays(ms: number, days: number): number {
   date.setDate(date.getDate() + days);
   // A day whose midnight the clocks skip starts at 1:00, and the day after it at midnight again.
   return startOfDay(date.getTime());
+}
+
+/** Nine on this calendar day, then the next local hour, at most its last whole minute. */
+function suggest(day: number, now: number): Date | null {
+  const at = new Date(day);
+  at.setHours(9, 0, 0, 0);
+  if (at.getTime() > now) return at;
+  const last = addDays(day, 1) - 60_000;
+  if (last <= now) return null;
+  at.setHours(new Date(now).getHours() + 1);
+  return new Date(Math.min(at.getTime(), last));
 }
 
 /** "Today", else the day's whole name. */
@@ -178,7 +190,7 @@ export function Calendar({
   /** A recorded run: that run, never its routine's editor. */
   onOpenRun: (run: RoutineRun) => void;
   /** With admin access: a new routine that runs once on the day, from today on. */
-  onAdd: ((day: number) => void) | null;
+  onAdd: ((wall: Date) => void) | null;
 }) {
   // The day the view is about: the first of three, or the one day, or any day of its week.
   const [cursor, setCursor] = useState(() => startOfDay(now));
@@ -472,13 +484,17 @@ export function Calendar({
                 <h3 id={`${headId}-${dayIndex}`} className="r-cal-dayhead">
                   {dayName(day, now)} <span>{dateName(day)}</span>
                 </h3>
-                {onAdd && day >= today && (
+                {onAdd && suggest(day, now) && (
                   <button
                     type="button"
                     className="icon-button"
                     aria-label={`New routine on ${fullDate(day)}`}
                     title="New routine on this day"
-                    onClick={() => onAdd(day)}
+                    onClick={() => {
+                      // A press can arrive after the last minute, including after sleep.
+                      const wall = suggest(day, Date.now());
+                      if (wall) onAdd(wall);
+                    }}
                   >
                     <PlusIcon />
                   </button>
@@ -579,6 +595,7 @@ export function Calendar({
                         )}
                         <ChevronIcon />
                       </button>
+                      {run?.signIn && <SignInButton subscription={run.signIn} />}
                     </li>
                   );
                 })}

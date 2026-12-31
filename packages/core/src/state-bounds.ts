@@ -552,6 +552,7 @@ export const MAX_STEER_ALIAS_COUNT = 16;
 export const MAX_QUEUE_ALIAS_COUNT = 16;
 /** Bots listed, and tasks listed across bots. */
 export const MAX_BOTS = 32;
+export const MAX_WIDGETS_CHARS = 4 * 1024 * 1024;
 /** Google accounts the owner's Settings lists. */
 export const MAX_GOOGLE_ACCOUNTS = 32;
 /** Slack and Discord links Settings lists, everyone's together. */
@@ -1755,12 +1756,16 @@ const connection = object<ConnectionState>()({
   replyQuotes: FLAG,
   quoteTags: FLAG,
   savedAnswers: NUMBER,
+  profileRev: NUMBER,
   signInAttempts: FLAG,
   pushKinds: FLAG,
   pushOffUntil: FLAG,
   pushBotCode: FLAG,
+  pushWidgets: FLAG,
+  pushActivities: FLAG,
   apps: FLAG,
   appsStay: FLAG,
+  widgets: FLAG,
   pageEdits: FLAG,
   engineStartId: ID,
   botTeams: FLAG,
@@ -1770,6 +1775,7 @@ const connection = object<ConnectionState>()({
   sendsAtReset: FLAG,
   routineGuards: FLAG,
   routineFiles: FLAG,
+  teamRoutines: FLAG,
   routineSkip: FLAG,
   checksBots: FLAG,
   macComputer: FLAG,
@@ -1777,6 +1783,7 @@ const connection = object<ConnectionState>()({
   macTaskAccess: FLAG,
   virtualScreen: FLAG,
   googleAccounts: FLAG,
+  wordsRemoved: NUMBER,
   phoneCodes: FLAG,
   calls: FLAG,
   briefs: FLAG,
@@ -1792,6 +1799,7 @@ const connection = object<ConnectionState>()({
   sendsAsRun: FLAG,
   copySource: FLAG,
   retryTargets: FLAG,
+  skillSamples: FLAG,
   waitsAsSent: FLAG,
   handTo: FLAG,
   branchTask: FLAG,
@@ -1957,6 +1965,7 @@ const bot = flagged<Bot>()({
   usesProfile: FLAG,
   commandsRev: NUMBER,
   instructionsRev: NUMBER,
+  filesRev: NUMBER,
   rules: json(MAX_BOT_RULES_CHARS),
   // At most 64 names, as its rules.
   askFirst: json(MAX_BOT_RULES_CHARS),
@@ -2153,6 +2162,7 @@ const task = flagged<Task>()({
   updatedAt: NUMBER,
   lastInteractionAt: NUMBER,
   runStartedAt: NUMBER,
+  running: object<NonNullable<Task["running"]>>()({ turnId: ID, startedAt: NUMBER }),
   status: ENUM,
   unread: FLAG,
   isMain: FLAG,
@@ -2218,6 +2228,8 @@ const task = flagged<Task>()({
   }),
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
+  sendsApart: FLAG,
+  runningOn: id(MAX_BRIEF_ID_CHARS),
   activityAt: NUMBER,
   askedFromChat: ID,
   teamPreviewBy: object<NonNullable<Task["teamPreviewBy"]>>()({
@@ -2364,6 +2376,7 @@ const listedModel = {
   supportsFast: FLAG,
   today: NAME,
   note: NAME,
+  price: ENUM,
   noGoogle: FLAG,
 };
 // Only an agent's own pick names the model it starts on, and that row's id is `DEFAULT_MODEL`: no
@@ -2852,6 +2865,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         agents: list(8, ENUM),
         limited: FLAG,
       }),
+      moveLink: object<NonNullable<WorkMachine["moveLink"]>>()({ id: ID, bots: NUMBER }),
       bringing: FLAG,
       sendsFiles: FLAG,
       canDuplicate: FLAG,
@@ -2984,6 +2998,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     }),
   ),
   removedAppsWithoutBot: FLAG,
+  widgets: json(MAX_WIDGETS_CHARS),
   apps: list(
     MAX_APPS,
     object<AppSummary>()({
@@ -3002,6 +3017,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       updatedAt: NUMBER,
     }),
   ),
+  lastEndedImportId: ID,
   engineImport: object<EngineImport>()({
     id: ID,
     product: ENUM,
@@ -3048,6 +3064,11 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       installed: FLAG,
       kind: ENUM,
     }),
+  }),
+  engineCopied: object<NonNullable<ClawtrateState["engineCopied"]>>()({
+    state: ENUM,
+    from: ID,
+    phones: FLAG,
   }),
   engineWork: object<EngineWork>()({
     joined: FLAG,

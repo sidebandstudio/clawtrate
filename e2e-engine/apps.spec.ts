@@ -396,7 +396,12 @@ test("#7032: the packing list keeps ten ticks from another device and a draft st
     const first = page.getByTestId("app-card").frameLocator("iframe");
     const second = other.getByTestId("app-card").frameLocator("iframe");
     const note = first.getByRole("textbox");
-    const changed = page.getByText("Another device changed this page.");
+    const stays = page.getByText("Another device changed this page.");
+    const drops = page
+      .getByRole("status")
+      .filter({ hasText: "This page changed on another device." })
+      .getByText("Refreshing drops what you typed here.");
+    const changed = stays.or(drops);
     const refresh = page.getByRole("button", { name: "Refresh", exact: true });
     await note.fill("Still typing");
     for (let i = 0; i < 10; i++) await second.getByRole("checkbox").nth(i).check();
@@ -409,10 +414,7 @@ test("#7032: the packing list keeps ten ticks from another device and a draft st
     const items = async () => JSON.parse((await saved()).get("items")!);
     await expect.poll(items).toEqual([...Array(10).fill(true), false]);
     await expect(note).toHaveValue("Still typing");
-    await expect(changed).toBeVisible();
-    await expect(
-      page.getByText("What you typed and didn't save goes when you refresh."),
-    ).toBeVisible();
+    await expect(drops).toBeVisible();
     await first.getByText("Redraw").click();
     await expect(note).toHaveAttribute("data-redrawn", "yes");
     await expect(note).toHaveValue("Still typing");
@@ -423,6 +425,10 @@ test("#7032: the packing list keeps ten ticks from another device and a draft st
     await expect(second.locator("input:checked")).toHaveCount(11);
     await expect(note).toHaveValue("Still typing");
     await first.getByText("Save note").click();
+    await expect(stays).toBeVisible();
+    await expect(
+      page.getByText("What you typed and didn't save goes when you refresh."),
+    ).toBeVisible();
     await refresh.click();
     await expect(changed).toBeHidden();
     await expect(first.locator("input:checked")).toHaveCount(11);
@@ -431,20 +437,27 @@ test("#7032: the packing list keeps ten ticks from another device and a draft st
     await expect(second.getByRole("textbox")).toHaveValue("Still typing");
     await note.fill("Discard this");
     await second.getByRole("checkbox").first().uncheck();
-    await expect(changed).toBeVisible();
-    await note.clear();
-    await expect(note).toBeFocused();
-    await expect(changed).toBeVisible();
-    await note.blur();
+    await expect(drops).toBeVisible();
     const open = page.getByTestId("app-card").getByRole("button", { name: "Open in Apps" });
-    await open.click();
     const ask = page.getByRole("alertdialog", { name: "Open in Apps?" });
     const apps = page.getByTestId("apps-view");
-    await apps.getByRole("button", { name: "Back to apps" }).click();
-    await apps.getByRole("button", { name: "Back to conversation" }).click();
-    await expect(ask).toBeHidden();
-    await expect(note).toHaveValue("");
-    await expect(changed).toBeVisible();
+    for (const [words, line] of [
+      ["Discard this", drops],
+      ["", stays],
+    ] as const) {
+      if (!words) {
+        await note.clear();
+        await expect(note).toBeFocused();
+        await expect(line).toBeVisible();
+        await note.blur();
+      }
+      await open.click();
+      await apps.getByRole("button", { name: "Back to apps" }).click();
+      await apps.getByRole("button", { name: "Back to conversation" }).click();
+      await expect(ask).toBeHidden();
+      await expect(note).toHaveValue(words);
+      await expect(line).toBeVisible();
+    }
     await refresh.click();
     await expect(changed).toBeHidden();
     await expect(first.locator("input:checked")).toHaveCount(10);

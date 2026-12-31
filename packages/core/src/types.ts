@@ -9,6 +9,7 @@ import type {
   TeamChat,
   TeamStopped,
 } from "./bot-teams.ts";
+import type { ShownWidget } from "./widgets.ts";
 import type { AppSummary } from "./apps.ts";
 import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
@@ -125,6 +126,8 @@ export type ConnectionState = {
   pushOffUntil?: boolean;
   /** And `botCode`, a code for the bot in a notification (its welcome's `pushBotCode`). */
   pushBotCode?: boolean;
+  pushWidgets?: boolean;
+  pushActivities?: boolean;
   /**
    * The engine keeps a deleted routine to put back (its welcome's `routineRestore`): Delete goes at
    * once with Undo. False on a gateway and on an engine from before: Delete asks first.
@@ -139,6 +142,8 @@ export type ConnectionState = {
    * engine from before, which would ignore them: none is offered or sent there.
    */
   routineFiles?: boolean;
+  /** The engine can schedule a message in a bot team's own chat (its welcome's `teamRoutines`). */
+  teamRoutines?: boolean;
   routineSkip?: boolean;
   /** A bot here can find out why another can't answer (its welcome's `checksBots`). */
   checksBots?: boolean;
@@ -147,6 +152,8 @@ export type ConnectionState = {
    * once it said hello without that; absent before.
    */
   googleAccounts?: boolean;
+  /** Refresh saved chats through this event after an answer changed (`wordsRemoved`). */
+  wordsRemoved?: number;
   /** This device can have codes made that a phone can use (its welcome's `phoneCodes`). */
   phoneCodes?: boolean;
   /** This engine lets paired managers use its Mac. Reset on every welcome. */
@@ -216,6 +223,7 @@ export type ConnectionState = {
   apps?: boolean;
   /** Deleting a bot keeps its saved apps on this engine. */
   appsStay?: boolean;
+  widgets?: boolean;
   /** Saved pages compare edits with the values they started from. */
   pageEdits?: boolean;
   engineStartId?: string;
@@ -246,6 +254,8 @@ export type ConnectionState = {
   copySource?: boolean;
   /** The engine checks the destination named by a retry before accepting it and at turn start. */
   retryTargets?: boolean;
+  /** This engine accepts protected skill questions from this viewer. */
+  skillSamples?: boolean;
   /**
    * A message that waits for a run goes on what its bot ran on as it was sent, or asks (its
    * welcome's `waitsAsSent`). False on an engine from before, which runs it on whatever the bot has
@@ -355,6 +365,8 @@ export type ConnectionState = {
   ownersDevice?: true;
   /** For viewers who can save answers: the last task deletion sequence since startup, or zero. */
   savedAnswers?: number;
+  /** `Bot.filesRev` for the person's profile, for whoever may see it. */
+  profileRev?: number;
   /** On an engine with a team: this person's role may not change the turn limit. */
   cantSetTurnLimit?: true;
   /**
@@ -570,10 +582,15 @@ export type Bot = {
   /** On the engine, goes up each time its agent reports a new list of skills and commands. */
   commandsRev?: number;
   /**
-   * On the engine, goes up each time the bot changes its own job or instructions from its chat, or
-   * that change is undone: what shows them reads them again.
+   * On the engine, goes up each time the bot's job or instructions change, by the bot, a person or an
+   * Undo: what shows them reads them again.
    */
   instructionsRev?: number;
+  /**
+   * On the engine, another number once its memory, its skills or the files it was given changed, by
+   * the bot or on any device: an open page of them reads again. Absent until then.
+   */
+  filesRev?: number;
   /**
    * On the engine, what it stops the bot from doing: tools denied by pattern and the only files it
    * may change, with whether its agent's program holds each one now ("enforced", "bypassable" while
@@ -828,6 +845,8 @@ export type Task = {
   lastInteractionAt?: number;
   /** When the gateway says the run named by the session's status began. */
   runStartedAt?: number;
+  /** On the engine, the turn that runs, also while it waits on someone. */
+  running?: { turnId: string; startedAt: number };
   status: TaskStatus;
   unread: boolean;
   /**
@@ -948,6 +967,17 @@ export type Task = {
   lastRun?: { id: string; status: "done" | "failed"; asks?: true };
   /** On the engine, the machine its next queued run is bound to (`WorkMachine.id`): it waits there. */
   waitsFor?: string;
+  /**
+   * On the engine, while a run of it goes on: a message sent from here now waits for a run of its
+   * own, as what the task runs on was changed since that began, or it holds someone else's words.
+   */
+  sendsApart?: true;
+  /**
+   * On the engine, the machine its run in progress is on (`WorkMachine.id`), whatever its bot moved
+   * to since; null for the engine's own computer. Absent with no run in progress, and from an engine
+   * that doesn't say.
+   */
+  runningOn?: string | null;
   /**
    * On the engine, when a message last came that was no routine's run's; null when none ever did.
    * Absent while it is `updatedAt`, and from a gateway or engine that doesn't tell the two apart.
@@ -1198,7 +1228,7 @@ export type SentAttachment = {
   fileName: string;
   mimeType: string | null;
   sizeBytes: number | null;
-  /** Of a picture drawn from a smaller copy, on the engine: what its original is saved by. */
+  /** On the engine, the stored copy of a sent document or the original of a reduced picture. */
   fileId?: string;
 };
 
@@ -1713,7 +1743,7 @@ export type EngineAgent = {
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
   signedOutBecause?: "unreachable";
   /**
-   * With `unknown`: not signed in, and all it can run are its own free models, which the person has
+   * With `unknown`: not signed in, and all it can run are its own models, which the person has
    * `chosen` to use here or not yet (`offered`).
    */
   freeModels?: "offered" | "chosen";
@@ -1896,18 +1926,27 @@ export type ImportBotPreview = {
   unfinished?: true;
 };
 
+/** Once per home, absent on older engines and when there is nothing to report. */
+export type ImportRoutineWarning = "unchecked" | { withoutBot: number };
+
 /** A home's bots, every page of its preview. */
-export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] };
+export type ImportPreview = {
+  product: ImportProduct;
+  bots: ImportBotPreview[];
+  routineWarning?: ImportRoutineWarning;
+};
 
 /**
  * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
  * many of its routines are paused because they came over (`pausedReason: "imported"`), left out
  * when it wasn't read (a run still running, or one that brought no routine over), and for a bot
- * already here, `added`: how many chats the run made for it, which its Undo removes. `unfinished`:
- * the run ended before it finished the bot, which may be missing something, or, with no `botId`,
- * before it began it. An older engine may leave out a bot a restart made it lose count of.
+ * already here, `added`: how many chats the run made for it, which its Undo removes, `addedKeys`:
+ * which they are. `unfinished`: the run ended before it finished the bot, which may be missing
+ * something, or, with no `botId`, before it began it. An older engine may leave out a bot a restart
+ * made it lose count of.
  */
 export type ImportResult = {
+  routineWarning?: ImportRoutineWarning;
   id: string;
   status: "running" | "done" | "failed" | "stopped";
   /** The engine never makes a bot again that `importStart` calls `existing`; an older one may. */
@@ -1921,6 +1960,7 @@ export type ImportResult = {
     items?: ImportLeftItem[];
     paused?: number;
     added?: number;
+    addedKeys?: string[];
     /** The engine confirms this run made the bot, even if the preview said it was here. */
     made?: true;
     /** Why no bot was made for it, in the engine's words. */
@@ -2614,6 +2654,8 @@ export type WorkMachine = {
    * said, also while it is away. `limited`: it doesn't let a bot have full access either.
    */
   asksNotYet?: { agents: string[]; limited?: true };
+  /** This connection and the most bots it may bring now. Older engines omit this. */
+  moveLink?: { id: string; bots?: number };
   /** It brings its own engine's bots to this one now; an older engine never says so. */
   bringing?: true;
   /**
@@ -2663,7 +2705,7 @@ export type BotHome = {
   replaced?: true;
   /** Not `connected`: its engine didn't show its key (`WaitGaveUp`). Its bots stay listed. */
   keyFound?: KeyFound;
-  /** On Windows, SSH couldn't open this computer's key without its passphrase. */
+  /** SSH couldn't open this computer's key without its passphrase. */
   passphrase?: true;
   /**
    * Not `connected` yet, and nothing for the person to do: a setup code just made its session, and
@@ -2676,6 +2718,8 @@ export type BotHome = {
   engineId?: string;
   /** `tasksByBot` is its engine's own list, read since it connected. */
   tasksRead?: true;
+  /** False when the window alone knows which replies were read on this computer. */
+  canOperate?: boolean;
   /** Its engine's version, as that engine says it, while it is connected. */
   engineVersion?: string;
   /** Where that engine's own update stands, as `engineUpdate` says it where the bots live. */
@@ -2692,6 +2736,15 @@ export type BotHome = {
  * not turn it on or off for the bots, in the engine's words. Null from an engine that has none of it.
  */
 export type T3CodeLook = { found: boolean; why?: string } | null;
+
+export interface WidgetSummary {
+  id: string;
+  botId: string;
+  taskId: string;
+  appId?: string;
+  widget: ShownWidget;
+  madeAt: number;
+}
 
 export type ClawtrateState = {
   connection: ConnectionState;
@@ -2774,8 +2827,17 @@ export type ClawtrateState = {
   reviewsStarts?: true;
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
+  /** A hint to read the result when no progress reached this window. */
+  lastEndedImportId?: string;
   /** On an engine that moves this computer's bots to another it joined: whether it has, and the move. */
   engineWork?: EngineWork;
+  /**
+   * On an engine that was copied from another computer (#7319). `state` while its bots don't work
+   * there: `asking` until the person has said whether they do, or `not-here` after a no; it is read
+   * only then. `from`, to this computer's own app: the id of the engine it was copied from, and
+   * whether `phones` were connected to that one.
+   */
+  engineCopied?: { state?: "asking" | "not-here"; from?: string; phones?: true };
   /** To a connection that may change settings, on an engine where a device waits: those waiting. */
   joining?: Joining;
   /**
@@ -2794,6 +2856,7 @@ export type ClawtrateState = {
   /** On an engine that keeps them, the apps this person may see (`apps.ts`), in the order they were made. */
   apps?: AppSummary[];
   removedAppsWithoutBot?: true;
+  widgets?: WidgetSummary[];
   /** On the engine, its own update from the app (`EngineUpdateState`). */
   engineUpdate?: EngineUpdateState;
   /**

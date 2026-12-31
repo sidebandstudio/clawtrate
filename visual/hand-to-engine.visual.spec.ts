@@ -555,7 +555,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card(page)).toContainText(QUESTION);
       await shot(page, `hand-to-question-dark-${size.name}.png`);
       // One question with one choice is sent as it is chosen.
-      await card(page).getByRole("radio", { name: "Only the data disk" }).click();
+      await card(page).getByRole("button", { name: "Only the data disk" }).click();
       await expect
         .poll(() =>
           page.evaluate(() =>

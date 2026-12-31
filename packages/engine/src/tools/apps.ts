@@ -8,13 +8,14 @@ import { z } from "zod";
 import {
   APP_ENTRY_REMOVED,
   APP_NOT_ITS_BOT,
+  APP_PAGE_ENTRIES,
   APP_READ_ONLY,
   APP_SOURCE_BAD,
   writer,
   type KeptApp,
   type KeptRecord,
 } from "../apps/apps.ts";
-import { grown } from "../apps/shape.ts";
+import { FITS, grown } from "../apps/shape.ts";
 import { keptFromBot } from "../connections/google-models.ts";
 import { readIn, readService, turnPerson, wordsCount, wordsMayUse } from "../turns/speaker.ts";
 import { cutAtWord } from "../tasks/commands.ts";
@@ -42,6 +43,7 @@ import { NotLookedAt } from "./page-preview.ts";
 import { compileSource } from "./page.ts";
 import { keysReviewed } from "./key-review.ts";
 import { deliver } from "./send-file.ts";
+import { zonedTime } from "./schedule-check-in.ts";
 import {
   askId,
   botFile,
@@ -90,7 +92,7 @@ const isKept = (state: StateView, app: KeptApp, { botId, taskId, turnId }: ToolC
  * The app as it is now and whose words ask, or a refusal: the only way a tool gets to one. What was
  * read of a Google account in the app counts as read in this chat from here on.
  */
-function reach(
+export function reach(
   context: ToolContext,
   appId: string,
   need: "read" | "change" | "own",
@@ -330,10 +332,36 @@ function entriesOf(
 const compare = (a: AppValue, b: AppValue): number =>
   a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1;
 
+function filterValue(field: AppField, value: AppValue): AppValue {
+  const { key, type } = field;
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (type === "number" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) {
+      const n = Number(text);
+      // Compare significant digits so rounding or underflow can't select a different entry.
+      const digits = text.replace(".", "").match(/[1-9](?:\d*[1-9])?/)?.[0] ?? "0";
+      const kept = Math.abs(n).toExponential().split("e")[0]!.replace(".", "");
+      if (Math.abs(n) <= Number.MAX_SAFE_INTEGER && digits === kept) value = n;
+    }
+    if (type === "yesno" && (text === "true" || text === "false")) value = text === "true";
+    if (type === "time") value = /^-?\d+$/.test(text) ? Number(text) : (zonedTime(text) ?? value);
+  }
+  if (value === null || FITS[type](value, field)) return value;
+  const form = {
+    number: "a number without separators, like 1000",
+    time: "milliseconds since 1970 or a time with a zone, like 2026-12-22T12:00Z",
+    date: "YYYY-MM-DD, like 2026-12-22",
+    yesno: "true or false",
+    text: 'a string, like "Squat"',
+    choice: `one of its choices, like ${JSON.stringify(field.options?.[0])}`,
+  };
+  return refuse(`For ${key} (${type}), use ${form[type]}.`);
+}
+
 export const readAppRecords = defineTool({
   name: "read_app_records",
   description:
-    "Rows with id and revision, newest first. Filter by value or {from,to}, order by field or -field. Page after last id.",
+    "Rows with id and revision, newest first. Filter by value or {from,to}. Order by field or -field. Page with after (last id) and changed.",
   input: {
     app: APP,
     collection: z.string(),
@@ -344,39 +372,64 @@ export const readAppRecords = defineTool({
     order: z.string().optional(),
     limit: z.number().int().min(1).max(ROWS).default(30),
     after: z.string().optional(),
+    changed: z.number().int().optional(),
   },
-  run({ app: appId, collection: key, where = {}, order = "-createdAt", limit, after }, context) {
+  run(
+    { app: appId, collection: key, where = {}, order = "-createdAt", limit, after, changed },
+    context,
+  ) {
     const found = reach(context, appId, "read");
+    const advice = `Read all pages before changing entries. Try ${limit < ROWS ? "a larger limit or " : ""}a filter.`;
+    const restart = `Start over without after or changed. ${advice}`;
+    if (changed !== undefined && changed !== found.app.changed)
+      return refuse(`The app changed. ${restart}`);
     const collection = found.app.collections.find((each) => each.key === key);
     const has = found.app.collections.map((each) => each.key).join(", ");
     if (collection === undefined) return refuse(`The app has no ${key}. It has: ${has}.`);
     const fields = collection.fields.map((field) => field.key);
-    const by = order.replace(/^-/, "");
-    for (const each of [...Object.keys(where), by])
-      if (!fields.includes(each) && each !== "createdAt" && each !== "updatedAt")
-        return refuse(`${collection.label} has no field ${each}. It has: ${fields.join(", ")}.`);
+    const fieldOf = (name: string): AppField => {
+      if (name === "createdAt" || name === "updatedAt")
+        return { key: name, label: name, type: "time" };
+      return (
+        collection.fields.find((field) => field.key === name) ??
+        refuse(`${collection.label} has no field ${name}. It has: ${fields.join(", ")}.`)
+      );
+    };
+    const by = fieldOf(order.replace(/^-/, "")).key;
     const valueOf = (entry: AppRecord, field: string): AppValue =>
       field === "createdAt" || field === "updatedAt" ? entry[field] : (entry.values[field] ?? null);
-    const { seen, leftOut } = entriesOf(context, found, collection);
-    const all = seen.filter((entry) =>
-      Object.entries(where).every(([field, asked]) => {
-        const value = valueOf(entry, field);
-        if (asked === null || typeof asked !== "object") return value === asked;
-        const { from, to } = asked;
+    const filters = Object.entries(where).map(([name, asked]) => {
+      const field = fieldOf(name);
+      if (asked === null || typeof asked !== "object") {
+        const wanted = filterValue(field, asked);
+        return (entry: AppRecord) => valueOf(entry, name) === wanted;
+      }
+      const from = filterValue(field, asked.from ?? null);
+      const to = filterValue(field, asked.to ?? null);
+      return (entry: AppRecord) => {
+        const value = valueOf(entry, name);
         return (
           value !== null &&
-          (from == null || compare(value, from) >= 0) &&
-          (to == null || compare(value, to) <= 0)
+          (from === null || compare(value, from) >= 0) &&
+          (to === null || compare(value, to) <= 0)
         );
-      }),
-    );
+      };
+    });
+    const { seen, leftOut } = entriesOf(context, found, collection);
+    const all = seen.filter((entry) => filters.every((matches) => matches(entry)));
     const sorted = order.startsWith("-") ? all.reverse() : all;
     const way = order.startsWith("-") ? -1 : 1;
     sorted.sort((a, b) => way * compare(valueOf(a, by), valueOf(b, by)));
     const start = after === undefined ? 0 : sorted.findIndex(({ id }) => id === after) + 1;
-    if (after !== undefined && start === 0) return refuse("No entry there has the id in after.");
+    if (after !== undefined && start === 0)
+      return refuse(`No entry there has the id in after. ${restart}`);
     const rows = sorted.slice(start, start + limit);
     return JSON.stringify({
+      changed: found.app.changed,
+      ...(after !== undefined &&
+        changed === undefined && {
+          warning: `Compare changed with the last page. If it differs, start over. ${advice}`,
+        }),
       matching: sorted.length,
       ...(leftOut && { left_out: leftOut }),
       columns: ["id", "revision", ...fields],
@@ -765,6 +818,7 @@ const revised = defineTool({
     const last = drafts.get(key) as (typeof input & Source) | undefined;
     const base = record.view((state) => state.appVersion(app.id, newest(app)))!;
     const { note, adds = [], sample, check } = { ...last, ...input };
+    if (app.fileId !== null && adds.length) return refuseApp(APP_PAGE_ENTRIES);
     // An edit may still match its own replacement after a lost reply.
     const source = input.edits ? undefined : sourceOf(input, last, context, base);
     const same = input.edits
@@ -786,7 +840,10 @@ const revised = defineTool({
     const draft = { note, adds, sample, check, ...version, path };
     try {
       // It takes the place of one that waits, and so brings what that one would add.
-      const waiting = app.proposed === null ? undefined : grown(app.collections, base.adds);
+      const waiting =
+        app.proposed === null || app.fileId !== null
+          ? undefined
+          : grown(app.collections, base.adds);
       if (waiting && "refused" in waiting) return refuseApp(waiting.refused, "fields");
       const there = waiting?.collections ?? app.collections;
       const shape = grown(there, labelled(adds, there));

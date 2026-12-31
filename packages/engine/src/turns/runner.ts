@@ -111,12 +111,13 @@ import { googleRunRefused } from "../connections/google-models.ts";
 import type { lookAt } from "../bots/changes.ts";
 import {
   learnedSkills,
+  withSavedMain,
   skillMarks,
   skillsChanged,
   type SeenSkill,
   type SkillMarks,
 } from "../bots/learned.ts";
-import { givenFilesRead } from "../bots/references.ts";
+import { givenFilesRead, type GivenReference } from "../bots/references.ts";
 import {
   AGENT_NAMES,
   CHOICE_NEEDED_LINE,
@@ -153,6 +154,8 @@ import {
   runsWithoutModel,
   saysNo,
   stoppedUnsaidLine,
+  stopReaches,
+  limitReaches,
   movedSince,
   subscriptionLeft,
   whyNotRunnable,
@@ -196,7 +199,6 @@ import {
   REMOTE_TURNS_OFF,
   RulesNotHeldThereError,
   SENT_TOO_MUCH,
-  NO_FILES_THERE,
   type MachineHub,
 } from "../remote.ts";
 
@@ -463,6 +465,8 @@ export interface BotSetup {
   readonly instructions: string;
   /** That text in its labelled parts, when the resolver gives them. */
   readonly parts?: readonly ContextPart[];
+  /** Checked where the session opens. A change here opens a new session there (`keyOf`). */
+  readonly remoteReferences?: readonly GivenReference[];
   /**
    * On Codex, the bot's `AGENTS.md` where its program loads it itself, not in that text: it does
    * so only as a conversation begins, so the engine reads it too, to tell one of a change.
@@ -479,10 +483,20 @@ export interface BotSetup {
 /** The time and the timers the runner uses; tests pass one they move by hand. */
 export interface TurnClock {
   now(): number;
+  /** Time that cannot go backwards when the wall clock changes. It may pause during sleep. */
+  elapsed?(): number;
   /** Calls `fn` after `ms`; what it returns cancels that. */
   after(ms: number, fn: () => void): () => void;
   /** The time zone, by its name; the system's when unset. */
   readonly timeZone?: string;
+}
+
+/** Count sleep by the wall clock, but never lose working time to a clock set back. Both run from
+ * the start, never from the last look: a clock put right again would count as sleep. */
+function turnAge(clock: TurnClock, startedAt: number) {
+  const elapsed = () => clock.elapsed?.() ?? 0;
+  const before = Math.max(0, clock.now() - startedAt) - elapsed();
+  return () => Math.max(clock.now() - startedAt, before + elapsed());
 }
 
 export interface TurnRunnerOptions {
@@ -714,8 +728,9 @@ export interface TurnRunner {
   save(): void;
   /**
    * A person's Stop (`turn.stop`) the record refused, as on a full disk: the run's bot is stopped
-   * now, and one not begun never begins. The Stop is kept until it is written, ahead of how the run
-   * ended. False when there is nothing to stop, or the engine is closing.
+   * now, and one not begun never begins. So are the runs its `message_bot` calls started. The Stop
+   * is kept until it is written, ahead of how each of them ended. False when there is nothing to
+   * stop, or the engine is closing.
    */
   stopUnsaved(command: Command): boolean;
   /**
@@ -737,10 +752,10 @@ export interface TurnRunner {
    */
   reopen(botId: string): void;
   /**
-   * Has the bot's running turns take its skill `name`, which was moved out of its skills or back into
-   * them, as it is now: none of them made or changed what the move did.
+   * Exclude the app's write from each running turn. A save of SKILL.md alone leaves
+   * changes to the rest of the skill for the turn's Undo.
    */
-  skillMoved(botId: string, name: string): void;
+  skillMoved(botId: string, name: string, main?: string): void;
   /**
    * What the bot gets when its next turn starts in the task, built as a turn builds it, with the
    * setup it runs on: the text its session opens with, in parts, and the note ahead of the turn's
@@ -1397,7 +1412,7 @@ interface Running {
   stirred: boolean;
   /** The requests its calls of the engine's tools wait on an answer to, each with the call's item. */
   readonly waits: Map<string, AskedCall>;
-  /** Since when it has waited on a person, by the runner's clock, while it does. */
+  /** Age at the start of its current wait for a person. */
   waitingSince?: number | undefined;
   /** How long it waited on a person before that: its time limit doesn't count it. */
   waited: number;
@@ -1436,6 +1451,8 @@ interface Running {
   readonly whole: Set<string>;
   /** What of its words is the answer, and what progress on the way. */
   readonly answer: TaskAnswer;
+  /** The person's message its program took last, until the bot says something after it. */
+  took?: string | undefined;
   /** A stream the adapter closed only because its turn ended. */
   unfinished?: true;
   /** A message held unwritten while its words so far repeat the turn's last (`onMessage`). */
@@ -1446,8 +1463,9 @@ interface Running {
   replyBack?: true;
   /** The model it asked its agent for, once known: a refusal of it names it. */
   model?: string | undefined;
-  /** When it first began, by the runner's clock: its time limit counts from then. */
+  /** Wall time of its first start, and elapsed time since that start for the limit. */
   startedAt?: number;
+  age?: () => number;
   /**
    * Which attempt of the turn this is: 1 for its first, one more for each a restart put back. The
    * commands it reports under are its own: `prefix`, the turn's id for the first, a fresh one after.
@@ -1557,6 +1575,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     hasOnlyFree = () => false,
     loading,
   } = options;
+  const elapsed = () => clock.elapsed?.() ?? clock.now();
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
   /** The zone a handoff's times are told in, the situation's: checked once. */
@@ -1592,7 +1611,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     record.view((state) => state.task(taskId) === undefined);
 
   /** A report the record refused, as on a full disk; `key` when a later one can stand for it. */
-  type Unsaved = { command: Command; key: string | undefined; bytes: number };
+  type Unsaved = {
+    command: Command;
+    key: string | undefined;
+    bytes: number;
+    /** Of a Stop in another chat, whose run asked for this one's: what waits there goes first. */
+    from: string | undefined;
+  };
   /** By task: what waits to be written, in order. Nothing of the task is written ahead of it. */
   const unsaved = new Map<string, { list: Unsaved[]; saved: PromiseWithResolvers<void> }>();
   let unsavedBytes = 0;
@@ -1618,6 +1643,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (gone) continue;
       written += 1;
       try {
+        if (next.from !== undefined) saveNow(next.from);
         record.commit(next.command);
       } catch (error) {
         if (!isRefusedWrite(error)) continue; // Never to be written: as any report is dropped.
@@ -1659,7 +1685,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   /** Keeps a refused report until it is written. False: too much waits already, and it is lost. */
-  const keepUnsaved = (taskId: string, command: Command, key: string | undefined): boolean => {
+  const keepUnsaved = (
+    taskId: string,
+    command: Command,
+    key: string | undefined,
+    from?: string,
+  ): boolean => {
     const waiting = unsaved.get(taskId) ?? { list: [], saved: Promise.withResolvers<void>() };
     const { list } = waiting;
     const at = key === undefined ? -1 : list.findIndex((each) => each.key === key);
@@ -1676,11 +1707,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const bytes = Buffer.byteLength(JSON.stringify(next));
     const total = unsavedBytes - (before?.bytes ?? 0) + bytes;
     // How a run ended, and a Stop of it, are always kept: each is small, and one a run.
-    const always = command.kind === "turn.end" || command.kind === "turn.stop";
+    const always =
+      command.kind === "turn.end" || command.kind === "turn.stop" || command.kind === "turn.limit";
     if (total > UNSAVED_MAX_BYTES && !always) return false;
     unsavedBytes = total;
-    if (before === undefined) list.push({ command: next, key, bytes });
-    else list[at] = { command: next, key, bytes };
+    if (before === undefined) list.push({ command: next, key, bytes, from });
+    else list[at] = { command: next, key, bytes, from };
     unsaved.set(taskId, waiting);
     saveLater();
     return true;
@@ -1710,7 +1742,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // The record is closed: this process is ending.
       if (!isRefusedWrite(error)) return undefined;
     }
-    if (now !== true && !keepUnsaved(taskId, command, key)) lost?.();
+    if (kind === "turn.limit") stopUnsaved(command);
+    else if (now !== true && !keepUnsaved(taskId, command, key)) lost?.();
     return undefined;
   };
   /**
@@ -1868,8 +1901,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   /**
    * Tells the turn's task of each skill of its bot's own the turn made or changed, by any tool.
-   * shortcut: a person's edit of a skill while the turn runs, or another task's of the same bot, is
-   * taken as this turn's; upgrade to a look before each write the app makes if that shows up.
+   * The app's changes reset the comparison for that skill. A write outside the app, including
+   * another task's, can still count as this turn's.
    */
   const sayLearned = (turn: Running): void => {
     const before = turn.skillsBefore;
@@ -2009,7 +2042,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       known.write = write;
       return;
     }
-    const due = turn.written.get(id)! + STREAM_WRITE_MS - clock.now();
+    const due = turn.written.get(id)! + STREAM_WRITE_MS - elapsed();
     const later = {
       write,
       cancel: clock.after(due, () => {
@@ -2595,13 +2628,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    */
   const carry = async (turn: Running, held: Held, message: Message) => {
     if (files === undefined || message.files.length === 0) return [];
-    // Files between bots on two computers go nowhere yet (`tools/message-bot.ts`).
-    if (message.fromBot !== null && message.checkInId === null) throw new LineError(NO_FILES_THERE);
+    const fromBot = message.fromBot !== null && message.fromBot !== held.botId;
     const moved = (turn.carrying = new AbortController());
     try {
       const ids = message.files.map((file) => file.id);
       const ends = AbortSignal.any([turn.opening.signal, moved.signal]);
-      return await machines!.carry(held.session, files.stored(turn.taskId, ids), ends);
+      return await machines!.carry(held.session, files.stored(turn.taskId, ids), ends, fromBot);
     } catch (error) {
       if (turn.ended || turn.stopRequested) return undefined;
       if (closing) throw new EngineClosingError();
@@ -2638,10 +2670,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const asks = turn.asking.size + turn.waits.size > 0;
     const waits = asks && !turn.stirred && others <= unknown.length;
     const since = turn.waitingSince;
-    if (waits !== (since !== undefined)) {
-      if (since === undefined) turn.waitingSince = clock.now();
+    if (turn.age && waits !== (since !== undefined)) {
+      if (since === undefined) turn.waitingSince = turn.age();
       else {
-        turn.waited += clock.now() - since;
+        turn.waited += turn.age() - since;
         turn.waitingSince = undefined;
       }
     }
@@ -2672,8 +2704,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const checkLimits = (): void => {
     const limit = record.view((state) => state.settings().turnLimitMinutes) * 60_000;
     for (const turn of [...active.values()]) {
-      if (turn.ended || turn.limitReached || turn.startedAt === undefined) continue;
-      if ((turn.waitingSince ?? clock.now()) - turn.startedAt - turn.waited < limit) continue;
+      if (turn.ended || turn.limitReached || !turn.age) continue;
+      if ((turn.waitingSince ?? turn.age()) - turn.waited < limit) continue;
       turn.limitReached = true;
       commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", {
         turnId: turn.id,
@@ -2796,13 +2828,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       live.publish({ taskId: turn.taskId, turnId: turn.id, messageId, text: event.text });
       // Stored now and then, so the log grows with a reply's duration, not its pieces.
       const last = turn.written.get(messageId);
-      if (last !== undefined && clock.now() - last < STREAM_WRITE_MS)
+      if (last !== undefined && elapsed() - last < STREAM_WRITE_MS)
         return writeLater(turn, messageId, () => store(turn, event, messageId));
     }
     store(turn, event, messageId);
   };
 
   const store = (turn: Running, event: MessageEvent, messageId: string): void => {
+    // The first new words after a person's message was taken.
+    const first = !turn.written.has(messageId) && turn.took !== undefined;
+    const after = first ? { after: turn.took } : {};
+    if (first) delete turn.took;
     // A whole reply's links to files in the bot's folder point at those files, handed in the task
     // after it: its place is kept first, with its words as written.
     // Not from another machine: its links name files in its folder there, not here. Nor from a
@@ -2823,18 +2859,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
                 report(
                   turn,
                   "turn.message",
-                  { messageId, text: event.text, whole: false },
+                  { messageId, text: event.text, whole: false, ...after },
                   { key: messageId },
                 );
             },
             () => noteBlockedFile(record, turn.taskId, turn.id, clock.now()),
           );
     dropUnwritten(turn, messageId);
-    turn.written.set(messageId, clock.now());
+    turn.written.set(messageId, elapsed());
     if (!event.streaming) {
       turn.whole.add(messageId);
     }
-    report(turn, "turn.message", { messageId, text, whole: !event.streaming }, { key: messageId });
+    report(
+      turn,
+      "turn.message",
+      { messageId, text, whole: !event.streaming, ...after },
+      { key: messageId },
+    );
     if (!event.streaming && turn.answer.add(messageId, event))
       markProgress(turn, [messageId], true);
   };
@@ -3203,7 +3244,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         // a reply is: now and then while it goes on, and whole once it ends.
         const thought = kind === "thinking" && status === "running";
         const last = turn.written.get(itemId);
-        const later = thought && last !== undefined && clock.now() - last < STREAM_WRITE_MS;
+        const later = thought && last !== undefined && elapsed() - last < STREAM_WRITE_MS;
         if (kind !== "thinking") markProgress(turn, turn.answer.act(itemId), true);
         // Named in the bot's folder, so no full path is written. A file-change item is titled by
         // those names only, never by what the agent called it. A path the item reported through a
@@ -3270,23 +3311,26 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           turn.unnamed.add(itemId);
         const unnamed = turn.unnamed.has(itemId);
         // A refused call's row says its words for the person; what the bot was told is kept beside.
-        const forPerson = turn.engine.get(itemId)?.forPerson;
+        const call = turn.engine.get(itemId);
+        const forPerson = call?.forPerson;
+        // A normal reply can tell the bot to stop. It doesn't mean the Mac did what was asked.
+        const heldBack = call?.tool === "computer" && forPerson !== undefined;
         const shown: Payload = {
           itemId,
           kind,
-          status,
+          status: heldBack && status === "completed" ? "failed" : status,
           title,
           detail: forPerson ?? (unnamed ? null : (detail ?? null)),
           ...(!unnamed && forPerson !== undefined && { told: detail }),
           ...changed,
           ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
-          ...engineFields(turn.engine.get(itemId)),
+          ...engineFields(call),
           ...(filesRead.length > 0 && { filesRead }),
           ...(status === "completed" && event.onlyReads === true && { onlyReads: true }),
         };
         if (kind === "tool_call") turn.reported.set(itemId, shown);
         const write = () => {
-          if (thought) turn.written.set(itemId, clock.now());
+          if (thought) turn.written.set(itemId, elapsed());
           report(
             turn,
             "turn.item",
@@ -4083,6 +4127,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         botId: task.botId,
         agent: bot.agent,
         subscription: bound,
+        ...(bot.remoteReferences !== undefined && { references: bot.remoteReferences }),
       });
       if (adapter === undefined) return;
       // Its subscription's sign-in is that machine's: nothing of one here goes with it.
@@ -4209,6 +4254,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     active.set(turn.taskId, turn);
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
+    turn.age = turnAge(clock, turn.startedAt);
     watchLimits();
     // A brief routine's run: what it may read is frozen as its turn begins, before its session
     // opens, so nothing that happens while it opens can widen it.
@@ -4725,12 +4771,40 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (turn.sending) interrupt(turn);
   };
 
+  const stopUnsaved = (command: Command): boolean => {
+    const turn = record.view((state) => state.turn(String(command.payload.turnId)));
+    if (closing || (turn?.status !== "queued" && turn?.status !== "running")) return false;
+    const { id: turnId, taskId } = turn;
+    const key = `${command.kind}:${turnId}`;
+    keepUnsaved(taskId, command, key);
+    const running = runningFor({ taskId, turnId });
+    if (running === undefined || running.stopRequested) return true;
+    // Queue the same stop ahead of each helper's reports, including its end.
+    const reached = record.view((state) => {
+      if (turn.stopRequested) return [];
+      if (command.kind === "turn.limit")
+        return limitReaches(state, turn, command).map(({ handoff }) => handoff);
+      return stopReaches(state, turnId).filter((asked) => {
+        const status = asked.turnId === null ? undefined : state.turn(asked.turnId)?.status;
+        return status === "queued" || status === "running";
+      });
+    });
+    for (const asked of reached) keepUnsaved(asked.taskId, command, key, taskId);
+    stopNow(running);
+    for (const asked of reached) {
+      const other = runningFor({ taskId: asked.taskId, turnId: asked.turnId });
+      if (other !== undefined && !other.stopRequested) stopNow(other);
+    }
+    return true;
+  };
+
   const handlers: Record<string, EffectHandler> = {
     "turn.start": startTurn,
 
     async "turn.interrupt"(effect) {
       const turn = runningFor(effect.payload);
-      if (turn !== undefined) stopNow(turn);
+      // Its program was told already when the record refused that Stop (`stopUnsaved`).
+      if (turn !== undefined && !turn.stopRequested) stopNow(turn);
       return undefined;
     },
 
@@ -4795,6 +4869,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
               // The program can take them much later. Meanwhile this effect stays running, so a
               // killed engine finds it, but keeps no place a Stop or an answer needs.
               written: () => rest?.(true),
+              taken: () => {
+                turn.took = messageId;
+              },
             };
             // Written before the program is given the words: from then on the message is given,
             // whatever follows. Under this steer's own id, as the requeue below is: a message sent
@@ -5011,6 +5088,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   });
 
   for (const { id, kind } of atStart()) record.commit({ id, kind, payload: {}, at: clock.now() });
+  record.closeEarlierAnswers(clock.now());
 
   return {
     handlers,
@@ -5025,7 +5103,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     closeBot,
     reopen,
     lookAtHeld,
-    skillMoved(botId, name) {
+    skillMoved(botId, name, main) {
       const turns = [...active.values()].filter((turn) => turn.skillsBefore?.botId === botId);
       if (turns.length === 0) return;
       const seen = readSkills(botId);
@@ -5033,7 +5111,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const now = seen === undefined ? null : seen.get(name);
       for (const turn of turns) {
         const skills = new Map(turn.skillsBefore!.skills);
-        if (now === undefined) skills.delete(name);
+        if (main !== undefined) skills.set(name, withSavedMain(name, skills.get(name), main, now));
+        else if (now === undefined) skills.delete(name);
         else skills.set(name, now);
         turn.skillsBefore = { botId, skills };
       }
@@ -5078,14 +5157,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
       saveAll();
     },
-    stopUnsaved(command) {
-      const turn = record.view((state) => state.turn(String(command.payload.turnId)));
-      if (closing || (turn?.status !== "queued" && turn?.status !== "running")) return false;
-      keepUnsaved(turn.taskId, command, `stop:${turn.id}`);
-      const running = active.get(turn.taskId);
-      if (running?.id === turn.id && !running.ended && !running.stopRequested) stopNow(running);
-      return true;
-    },
+    stopUnsaved,
     async close() {
       closing = true;
       closed.resolve();

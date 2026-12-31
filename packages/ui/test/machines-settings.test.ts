@@ -123,7 +123,7 @@ function page(
       children: createElement(MachinePage, {
         machine: shown,
         connection,
-        here: "this Mac",
+        here: connection.computer === "this PC" ? "this PC" : "this Mac",
         hereState: null,
         other: shown.kind === "here" ? null : (connection.otherComputer ?? null),
         onDetails: null,
@@ -389,17 +389,17 @@ describe("a removal that leaves an address on Tailscale", () => {
       ...more,
     } as MachineResult);
 
-  it("#5139: says plainly that the address may stay, with the command that removes it behind its i", () => {
+  it("#5139: says the address may stay and warns about a different program using it", () => {
     expect(removed({ tailscaleOffCommands: [off(443)] })).toEqual({
-      line: "Removed Clawtrate from homelab. Your bots and their files stay there, and its address on Tailscale may too.",
+      line: "Clawtrate was removed from homelab, but your bots, their files and possibly its Tailscale address remain.",
       lingerOffCommand: null,
       tailscaleOff: {
-        line: "If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run this on homelab: ",
+        line: "Another program on homelab may now use this address. Check before removing it. ",
         commands: [off(443)],
       },
     });
     expect(removed({ tailscaleOffCommands: [off(8443), off(443)] }).tailscaleOff?.line).toBe(
-      "If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run these on homelab: ",
+      "Another program on homelab may now use this address. Check before removing it. ",
     );
   });
 
@@ -411,13 +411,13 @@ describe("a removal that leaves an address on Tailscale", () => {
       tailscaleOffCommands: [off(443)],
     });
     expect(both.lingerOffCommand).toBe(linger);
-    expect(both.tailscaleOff?.line).toMatch(/^If the address is still there, /);
+    expect(both.tailscaleOff?.line).toMatch(/^Another program on homelab/);
     expect(both.tailscaleOff?.commands).toEqual([off(443)]);
   });
 
   it("#5139: says nothing of Tailscale when the removal named no command, or none of the package's", () => {
     const plain = {
-      line: "Removed Clawtrate from homelab. Your bots and their files stay there.",
+      line: "Clawtrate was removed from homelab, but your bots and their files stay there.",
       lingerOffCommand: null,
     };
     for (const more of [
@@ -678,7 +678,7 @@ describe("#3973: several computers over SSH", () => {
     expect(connected).toContain(">Remove Clawtrate from mini…<");
   });
 
-  it("#6053: Settings gives the Windows SSH agent steps only on the affected computer, in use or offline", () => {
+  it("#6053 #7501: Settings says a locked SSH key only on the affected computer, in use or offline, with its commands behind Other ways", () => {
     const wait = {
       since: 1,
       failed: 1,
@@ -691,18 +691,18 @@ describe("#3973: several computers over SSH", () => {
     const rows = machinesOf(base, [], "win32", homes);
     const away = rows.find((each) => each.homeId === "box")!;
     expect(stateOf(away, null)?.word).toBe("Passphrase needed");
-    for (const html of [current, page(base, away, homes)]) {
-      const text = html.replace(/<[^>]+>/g, "");
-      expect(text).toContain("Your SSH key for homelab needs its passphrase.");
-      expect(text).toContain("Run the command below in PowerShell as an administrator.");
-      expect(text).toContain("Then run ssh-add in a normal PowerShell window");
-      expect(text).toContain("Windows' SSH agent has to hold the key");
-      expect(text).toContain(
-        "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
-      );
-      expect(html).toContain('aria-label="Copy command"');
-      expect(html).toContain(">Try again<");
-      expect(html).not.toContain("Terminal");
+    for (const html of [current, page({ ...base, computer: "this PC" }, away, homes)]) {
+      const at = html.indexOf("<details");
+      const end = html.indexOf("</details>", at);
+      const ways = html.slice(at, end).replace(/<[^>]+>/g, "");
+      const main = html.slice(0, at) + html.slice(end);
+      const text = main.replace(/<[^>]+>/g, "");
+      expect(text).toContain("Your SSH key for homelab is locked");
+      expect(text).toContain("It needs its passphrase. Connect with a code instead");
+      expect(text).toMatch(/Connect with a code\s*Check again/);
+      expect(main).not.toMatch(/PowerShell|Terminal|ssh-add|Copy command/);
+      expect(ways).toContain("Then run ssh-add in a normal PowerShell window");
+      expect(ways).toContain("Start-Service ssh-agent");
     }
     const other = page(
       base,
@@ -718,9 +718,11 @@ describe("#3973: several computers over SSH", () => {
         wait: { ...wait, gaveUp: { why: "sign-in-failed" } },
       }),
     );
-    expect(unknown).toContain(
-      "Check that <code>ssh box</code> works in Terminal, then press Try again.",
-    );
+    const [main, ways] = unknown.split("<details");
+    expect(main).toContain("homelab refused the sign-in.");
+    expect(main).toContain("Connect with a code");
+    expect(main).not.toContain("Terminal");
+    expect(ways?.replace(/<[^>]+>/g, "")).toContain("ssh box");
     expect(unknown).not.toMatch(/passphrase|PowerShell/);
   });
 
@@ -924,6 +926,12 @@ describe("#3973: several computers over SSH", () => {
         const html = page(connection, row);
         expect(html).toContain(`${title}<`);
         expect(html).toContain(`${line}<`);
+        if (kind === "ssh" && found === "other") {
+          const retry = { ...kept, failed: { state: "ssh-failed" } };
+          const warning = page({ ...connection, machine: { kept, list: [retry], run: null } }, row);
+          expect(warning).toContain(line);
+          expect(warning).not.toMatch(/Connect with a code|Check name and user/);
+        }
         expect(html).toContain(kind === "code" ? ">Paste a setup code<" : ">Connect again<");
         const command = "clawtrate-engine pair --new-key";
         // Over SSH its key is made from here; else the command stands behind Other ways alone.
@@ -1177,7 +1185,8 @@ describe("#4082: removing any computer", () => {
   });
 
   it("#7086: with a message typed there and not sent, Remove says it goes too, for each kind of computer, and never otherwise", () => {
-    const goes = "Messages you haven't sent there go too, with their files.";
+    const goes = (from: string) =>
+      `Unsent words or files in 1 chat will be deleted from ${from}. To keep any, go back and copy them first.`;
     const homes = ["e-studio", "e-other"].map((gatewayId) => ({ id: gatewayId, gatewayId }));
     const state = { botHomes: homes as unknown as NonNullable<ClawtrateState["botHomes"]> };
     const kinds: Partial<Machine>[] = [
@@ -1186,7 +1195,11 @@ describe("#4082: removing any computer", () => {
       { kind: "code", thisMac: true },
     ];
     const says = (home: string) =>
-      kinds.map((each) => sheet(null, { ...each, homeId: home }, state).includes(goes));
+      kinds.map((each) =>
+        sheet(null, { ...each, homeId: home }, state).includes(
+          goes(each.thisMac ? "this app" : "this Mac"),
+        ),
+      );
     expect(says("e-studio")).toEqual([false, false, false]);
     writeDraft("engine:e-studio|t1", "Water the beds");
     try {
@@ -1199,10 +1212,12 @@ describe("#4082: removing any computer", () => {
         state,
       );
       expect(failed).toContain("Only remove it from this Mac");
-      expect(failed).toContain(goes);
+      expect(failed).toContain(goes("this Mac"));
       // The same engine added twice: its other entry keeps them.
       const twice = [...homes, { id: "again", gatewayId: "e-studio" }] as unknown as BotHome[];
-      expect(sheet(null, { homeId: "e-studio" }, { botHomes: twice })).not.toContain(goes);
+      expect(sheet(null, { homeId: "e-studio" }, { botHomes: twice })).not.toContain(
+        goes("this Mac"),
+      );
     } finally {
       writeDraft("engine:e-studio|t1", "");
     }
@@ -1234,6 +1249,24 @@ describe("#4082: removing any computer", () => {
     expect(old).toContain("this old Mac is still on it.");
   });
 
+  it("#7443: a lost answer offers Try again without promising the program is there", () => {
+    const drawn = sheet({ state: "remove-failed", at: "no-answer" } as MachineResult);
+    expect(drawn).toContain("Couldn't confirm that homelab was removed.");
+    expect(drawn).toContain(">Try again<");
+    expect(drawn).not.toContain("Clawtrate stays on homelab");
+  });
+
+  it("#7862: only an unsettled record before removal offers a restart and local removal", () => {
+    const hint = "If it's the right computer, restart it and sign in there, then try again.";
+    const before = sheet({ state: "installation-unverified", at: "unsettled" } as MachineResult);
+    expect(before).toContain(hint);
+    expect(before).toContain("Only remove it from this Mac");
+    expect(sheet({ state: "installation-unverified" })).not.toContain(hint);
+    const after = sheet({ state: "remove-failed", at: "program" } as MachineResult);
+    expect(after).toContain("Clawtrate was stopped on homelab");
+    expect(after).not.toContain(hint);
+  });
+
   it("#7436: an installation that could not be matched offers only local removal", () => {
     const drawn = sheet({ state: "installation-unverified" });
     expect(drawn).toContain("the same installation");
@@ -1263,8 +1296,13 @@ describe("#4082: removing any computer", () => {
     expect(asked).toContain("Den · 3F9A");
     expect(asked).toContain(own);
     // Read out with the question.
-    expect(asked).toContain('aria-describedby="machine-remove-own machine-remove-line"');
+    const read = (drawn: string) => /aria-describedby="([^"]*)"/.exec(drawn)?.[1];
+    expect(read(asked)).toBe("machine-remove-own machine-remove-line machine-remove-run");
+    expect(asked).toContain('id="machine-remove-run"');
     const failed = sheet({ state: "save-failed" }, names);
+    // With no line about runs, none is named (#6469).
+    expect(read(failed)).toBe("machine-remove-own machine-remove-line");
+    expect(failed).not.toContain('id="machine-remove-run"');
     expect(failed).toContain("Den · 3F9A is still on it.");
     expect(failed).toContain(own);
     // Under its own name there is nothing more to say.
@@ -1351,7 +1389,9 @@ describe("#4178: a name of the person's own for another computer", () => {
     );
     const html = page(connection, ssh(machines));
     expect(html).toContain("Den");
-    expect(html).toContain("<code>ssh homelab</code>");
+    expect(html).toContain("Den refused the sign-in.");
+    expect(html.split("<details")[0]).not.toContain("Terminal");
+    expect(html.replace(/<[^>]+>/g, "")).toContain("ssh homelab");
     expect(html).not.toContain("ssh Den");
   });
 

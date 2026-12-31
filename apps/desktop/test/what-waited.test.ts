@@ -30,13 +30,13 @@ const asks = (key: string, createdAt = 1) =>
   });
 
 type State = NoticeState & { botHomeId: string };
-const state = (home: string, tasks: Task[], read = true, connectedAt = 1) => {
+const state = (home: string, tasks: Task[], read = true, connectedAt = 1, pairingId = "me") => {
   const gatewayId = `g-${home[0]}`;
   const tasksByBot: Record<string, Task[]> = {};
   for (const each of tasks) (tasksByBot[each.botId] ??= []).push(each);
   const stamp = read ? { gatewayId, target: 1, connectedAt } : null;
   return {
-    connection: { status: "connected", gatewayId, target: 1, connectedAt },
+    connection: { status: "connected", gatewayId, target: 1, connectedAt, pairingId },
     discovery: { tasksRead: stamp, botsRead: stamp },
     bots: ["otto", "pip"].map((id) => ({ id, name: id === "otto" ? "Otto" : "Pip" })),
     tasksByBot,
@@ -117,8 +117,8 @@ async function host({
     await settled();
   };
   const connections = new Map(computers.map((id) => [id, 1]));
-  const has = (tasks: Task[], home = HOME) => {
-    homes.get(home)!.state = state(home, tasks, true, connections.get(home));
+  const has = (tasks: Task[], home = HOME, more: Partial<NoticeState> = {}) => {
+    homes.get(home)!.state = { ...state(home, tasks, true, connections.get(home)), ...more };
     notifications.update(homes.get(app.home)!.state, true);
   };
   /** It is reached again, on a new connection, and `tasks` are what its first list has. */
@@ -126,13 +126,18 @@ async function host({
     connections.set(home, connections.get(home)! + 1);
     has(tasks, home);
   };
+  /** Connected again with a code of somebody else's. */
+  const asAnother = (tasks: Task[], home = HOME) => {
+    homes.get(home)!.state = state(home, tasks, true, 9, "somebody else");
+    notifications.update(homes.get(app.home)!.state, true);
+  };
   /** It doesn't answer any more: offline, or not read yet. */
   const away = (home = HOME) => void (homes.get(home)!.state = state(home, [], false));
   await settled();
   has([]);
   if (!read) away();
   return {
-    ...{ app, notifications, has, away, back, shown, until },
+    ...{ app, notifications, has, away, back, asAnother, shown, until },
     said: () => shown.map((each) => each.text),
     /** Asleep until `to`: no timer runs on the way, and those due run on waking. */
     async sleep(to: number) {
@@ -342,6 +347,44 @@ describe("what still waits when notifications come on again by the clock", () =>
     const BACKUP = "agent:otto:backup";
     const failed = ran(BACKUP, "failed", at(3, 30, 24));
     const finished = ran("agent:pip:post", "done", at(6, 0, 24));
+
+    it("#8399: a routine summary waits for both computers to report their own chats read", async () => {
+      const run = await host({ now: at(21), computers: [HOME, OTHER] });
+      await run.notifications.setQuiet(NIGHT);
+      await run.until(at(23));
+      run.has([finished]);
+      run.has([finished], OTHER);
+      await run.until(at(12, 0, 24));
+      expect(run.said()).toEqual(["Clawtrate: 2 routines finished."]);
+      run.away(OTHER);
+      run.has([{ ...finished, unread: false }]);
+      expect(run.shown[0]!.up).toBe(true);
+      run.back([finished], OTHER);
+      expect(run.shown[0]!.up).toBe(true);
+      // A later reply here isn't part of last night's summary.
+      run.has([{ ...finished, updatedAt: at(13, 0, 24) }]);
+      run.has([{ ...finished, unread: false }], OTHER);
+      expect(run.shown[0]!.up).toBe(false);
+    });
+
+    it("#8399: a routine gone from a fresh list no longer holds its summary open", async () => {
+      const run = await morning([finished, failed]);
+      run.has([failed]);
+      expect(run.shown[0]!.up).toBe(true);
+      run.has([{ ...failed, unread: false }]);
+      expect(run.shown[0]!.up).toBe(false);
+    });
+
+    it("#8399: a mixed summary stays until its request is answered and its routine is read, in either order", async () => {
+      for (const readFirst of [true, false]) {
+        const run = await morning([asks(OTTO), failed]);
+        const read = { ...failed, unread: false };
+        run.has(readFirst ? [asks(OTTO), read] : [failed]);
+        expect(run.shown[0]!.up).toBe(true);
+        run.has([read]);
+        expect(run.shown[0]!.up).toBe(false);
+      }
+    });
 
     it("#5276: one that couldn't finish is said when they end, and a press opens its chat", async () => {
       const run = await morning([failed]);
@@ -637,6 +680,41 @@ describe("what still waits when notifications come on again by the clock", () =>
     expect(run.said()).toEqual(["Pip: Disk almost full\nNeeds your approval."]);
   });
 
+  it("#7319: of a copied engine whose bots don't work here nothing is said, after quiet hours, at a start or live", async () => {
+    const ended = task("agent:otto:backup", {
+      ...{ status: "failed", unread: true },
+      routineRun: { id: "backup", endedAt: at(3, 30, 24), failed: true },
+    });
+    for (const copied of ["asking", "not-here"] as const) {
+      const held = { engineCopied: { state: copied } };
+      const night = await host({ now: at(21) });
+      await night.notifications.setQuiet(NIGHT);
+      await night.until(at(23));
+      night.has([asks(OTTO), ended], HOME, held);
+      await night.until(at(12, 0, 24));
+      // Nor once its bots work here: it is what they did on the other Mac.
+      night.has([asks(OTTO), ended]);
+      await night.until(at(20, 0, 24));
+      expect(night.said(), copied).toEqual([]);
+
+      const start = await host({ file: night.app.file, startedAway: true, now: at(9, 0, 25) });
+      start.has([asks(OTTO), ended], HOME, held);
+      await start.until(at(12, 0, 25));
+      start.has([task(OTTO, { status: "running" })], HOME, held);
+      start.has([asks(OTTO)], HOME, held);
+      expect(start.said(), copied).toEqual([]);
+
+      // Another computer's are said, without waiting for this one.
+      const both = await host({ now: at(21), computers: [HOME, OTHER] });
+      await both.notifications.setQuiet(NIGHT);
+      await both.until(at(23));
+      both.has([asks(OTTO), ended], HOME, held);
+      both.has([asks(PIP)], OTHER);
+      await both.until(at(8, 0, 24) + LATER);
+      expect(both.said(), copied).toEqual(["Pip: Disk almost full\nNeeds your approval."]);
+    }
+  });
+
   it("#5081: what ended while the app was closed is said once at a start with no window, and not with one", async () => {
     const first = await host({ now: at(21) });
     await first.notifications.setQuiet(NIGHT);
@@ -663,6 +741,41 @@ describe("what still waits when notifications come on again by the clock", () =>
     run.has([asks(OTTO)]);
     await run.until(at(10, 0, 24));
     expect(run.shown).toHaveLength(1);
+  });
+
+  it("#7235: an alert that is held back belongs to the person and pairing it came for", async () => {
+    const file = Promise.withResolvers<string | null>();
+    const run = await host({ readFile: () => file.promise });
+    run.has([task(OTTO, { status: "running" })]);
+    const failed = task(OTTO, { status: "failed" });
+    run.has([failed]);
+    run.asAnother([{ ...failed, cantWrite: true }]);
+    file.resolve(null);
+    await run.until(run.app.now + LATER);
+    expect(run.said()).toEqual([]);
+  });
+
+  it("#7235: late switches and the end of quiet hours give one summary across computers", async () => {
+    const file = Promise.withResolvers<string | null>();
+    const now = at(9, 0, 24);
+    const run = await host({
+      now,
+      startedAway: true,
+      computers: [HOME, OTHER],
+      readFile: () => file.promise,
+    });
+    await run.until(now + 60_000);
+    for (const home of [HOME, OTHER]) {
+      run.has([task(OTTO, { status: "running" })], home);
+      run.has([asks(OTTO)], home);
+    }
+    expect(run.said()).toEqual([]);
+    file.resolve(JSON.stringify({ enabled: true, quiet: NIGHT, quietSaid: at(21) }));
+    await run.until(now + 60_000);
+    await run.until(now + 120_000);
+    expect(run.said()).toEqual(["Clawtrate: 2 things need you on 2 computers."]);
+    run.shown[0]!.press();
+    expect(run.app.opened).toEqual(["list on a"]);
   });
 
   it("#5081: an end found in a file that was read late is kept as over", async () => {

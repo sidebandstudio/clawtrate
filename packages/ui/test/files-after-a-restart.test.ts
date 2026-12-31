@@ -3,6 +3,7 @@
 // the desktop app keeps them in, on a folder of the test's own; the engine's answers are a stand-in.
 import {
   initialState,
+  newRun,
   sendAgainId,
   type AttachmentInfo,
   type BridgeCommand,
@@ -530,10 +531,10 @@ async function start(
         await act(() => field().onChange({ target }));
         await settled();
       },
-      async press() {
+      async press(key = "Enter") {
         const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange: none };
         const at = { preventDefault: none, stopPropagation: none, currentTarget };
-        await act(async () => field().onKeyDown({ ...at, key: "Enter", nativeEvent: {} }));
+        await act(async () => field().onKeyDown({ ...at, key, nativeEvent: {} }));
         await settled();
       },
       /** Takes the message that waits out of its chat, into the box. */
@@ -608,6 +609,39 @@ const FILES = [
   ["a picture pasted", "image.png", "image/png"],
   ["a file from the disk", "plan.txt", "text/plain"],
 ] as const;
+
+it("#7449: after a fresh start each recalled PDF still holds Send until replaced or removed", async () => {
+  const [engine, dir] = [engineId(), folder()];
+  const first = await start(engine, dir);
+  const at = await first.chat();
+  await at.type("Read these");
+  for (let n = 0; n < 2; n++) await at.add("beds.pdf", "abc", "application/pdf");
+  await at.press();
+  const pdf = { fileName: "beds.pdf", mimeType: "application/pdf", sizeBytes: 3 };
+  const row = {
+    ...items[0],
+    messageId: "m2",
+    blocks: [{ kind: "text", text: "Read these" }],
+    attachments: [pdf, pdf],
+  };
+  await at.ask({ ...QUIET, interSession: [], items: [row] });
+  await at.press("ArrowUp");
+  expect(at.chips()).toHaveLength(2);
+  await first.quit();
+  const later = await start(engine, dir);
+  const back = await later.chat();
+  expect(back.words()).toBe("Read these");
+  expect(back.removes()).toEqual(["Remove beds.pdf, 1 of 2", "Remove beds.pdf, 2 of 2"]);
+  await back.press();
+  await back.takeOff("beds.pdf, 2 of 2");
+  await back.press();
+  expect(later.sent).toEqual([]);
+  await back.addHeld(new File(["new"], "beds.pdf", { type: "application/pdf" }));
+  await waitUntil(() => later.files()[0]?.info != null && back.busy() === 0, "the replacement");
+  await back.press();
+  expect(later.sent).toEqual([{ text: "Read these", files: ["new"] }]);
+  await later.quit();
+});
 
 it.each(FILES)(
   "#6134: %s is in its box again after a restart, once, and goes as it was added",
@@ -1086,6 +1120,150 @@ it("#6134: with no room on the disk the words are there after a restart, and the
   await later.quit();
 });
 
+function unreadablePlan() {
+  const rejected = new File(["new"], "plan.txt", { type: "text/plain" });
+  rejected.arrayBuffer = async () => {
+    throw new Error("Could not read the file.");
+  };
+  return rejected;
+}
+
+it.each([false, true])(
+  "#8090: reopening still names a file that failed to read unless removed (removed: %s)",
+  async (removed) => {
+    const engine = engineId();
+    const first = await start(engine, null);
+    const at = await first.chat();
+    await at.type("Check the plan");
+    await at.addHeld(unreadablePlan());
+    await waitUntil(() => at.busy() === 0, "the read refused");
+    expect(first.files()[0]?.info).toBeNull();
+    if (removed) await at.takeOff("plan.txt");
+    await first.quit();
+
+    const later = await start(engine, null);
+    const back = await later.chat();
+    expect(back.words()).toBe("Check the plan");
+    // A saved unreadable chip can offer Choose again in place of the reminder.
+    const reminders = [back.has("plan.txt wasn't kept."), back.has("Choose again for plan.txt")];
+    expect(reminders.filter(Boolean)).toHaveLength(removed ? 0 : 1);
+    await later.quit();
+  },
+);
+
+it("#8090: a rejected replacement leaves the missing file reminder until a readable file is added", async () => {
+  const engine = engineId();
+  const first = await start(engine, null);
+  const at = await first.chat();
+  await at.type("Check the plan");
+  await at.add("plan.txt");
+  await first.quit();
+
+  const later = await start(engine, null);
+  const back = await later.chat();
+  const note = "plan.txt wasn't kept.";
+  expect(back.has(note)).toBe(true);
+  await back.addHeld(unreadablePlan());
+  await waitUntil(() => back.busy() === 0, "the read refused");
+  expect(later.files()[0]?.info).toBeNull();
+  expect(back.has(note)).toBe(true);
+  await back.takeOff("plan.txt");
+  expect(back.has(note)).toBe(true);
+  await back.close();
+
+  const again = await later.chat();
+  expect(again.has(note)).toBe(true);
+  await again.add("plan.txt");
+  expect(again.has(note)).toBe(false);
+  await later.quit();
+});
+
+it("#8090: a dropped folder leaves the missing file reminder until a readable file is added", async () => {
+  const engine = engineId();
+  const first = await start(engine, null);
+  const at = await first.chat();
+  await at.type("Check the plan");
+  await at.add("plan.txt");
+  await first.quit();
+
+  const later = await start(engine, null);
+  const back = await later.chat();
+  const note = "plan.txt wasn't kept.";
+  expect(back.has(note)).toBe(true);
+  const { droppedFiles, FOLDER } = await import("../src/file-refusals.ts");
+  const rejected = new File([], "plan.txt");
+  const [folder] = droppedFiles({
+    files: [rejected] as unknown as FileList,
+    items: [
+      { kind: "file", webkitGetAsEntry: () => ({ isDirectory: true }) },
+    ] as unknown as DataTransferItemList,
+  });
+  await back.addHeld(folder!);
+  expect(back.has(FOLDER)).toBe(true);
+  await back.takeOff("plan.txt");
+  expect(back.has(note)).toBe(true);
+  await back.close();
+
+  const again = await later.chat();
+  expect(again.has(note)).toBe(true);
+  await again.add("plan.txt");
+  expect(again.has(note)).toBe(false);
+  await later.quit();
+});
+
+it("#7127: only the file added again leaves the note, even after leaving the chat", async () => {
+  const engine = engineId();
+  const first = await start(engine, null);
+  const at = await first.chat();
+  await at.type("Compare these");
+  await at.add("plan.txt");
+  await at.add("costs.txt");
+  await first.quit();
+
+  const later = await start(engine, null);
+  const back = await later.chat();
+  const both = "plan.txt and costs.txt weren't kept.";
+  const one = "costs.txt wasn't kept.";
+  expect(back.has(both)).toBe(true);
+  await back.add("other.txt");
+  expect(back.has(both)).toBe(true);
+  await back.add("plan.txt");
+  expect(back.has(one)).toBe(true);
+  await back.close();
+
+  const again = await later.chat();
+  expect(again.has(one)).toBe(true);
+  await again.press();
+  expect(later.sent).toHaveLength(1);
+  expect(again.has(one)).toBe(false);
+  await later.quit();
+});
+
+it("#7127: a replacement counts once among namesakes and clearing the draft clears the note", async () => {
+  const engine = engineId();
+  const first = await start(engine, null);
+  const at = await first.chat();
+  await at.type("Compare these");
+  await at.add("plan.txt", "First");
+  await at.add("plan.txt", "Second");
+  await first.quit();
+
+  const later = await start(engine, folder());
+  const back = await later.chat();
+  const one = "plan.txt wasn't kept.";
+  await back.add("plan.txt", "First");
+  expect(back.has(one)).toBe(true);
+  await back.close();
+  const again = await later.chat();
+  expect(again.has(one)).toBe(true);
+  await again.takeOff("plan.txt");
+  await again.type("");
+  expect(again.has(one)).toBe(false);
+  await again.type("New draft");
+  expect(again.has(one)).toBe(false);
+  await later.quit();
+});
+
 it("#6134: a file that is gone from the disk says so on its chip, and its words are there", async () => {
   const [engine, dir] = [engineId(), folder()];
   const first = await start(engine, dir);
@@ -1536,6 +1714,64 @@ describe("#6804: a file added beside a secret, left in a message that is sent", 
     text: "Water the beds",
     files: ["Rows five to nine", "made-up-gate-key", "Rows one to four"],
   };
+
+  it.each(["pending", "finished"])(
+    "#7449: Up leaves a private picture for manual reattachment when its message is %s",
+    async (phase) => {
+      const [engine, dir] = [engineId(), folder()];
+      const ever = everKept(dir);
+      const app = await start(engine, dir);
+      const at = await app.chat("t1", asking(true));
+      const photo = { fileName: "made-up-door.png", mimeType: "image/png", sizeBytes: 3 };
+      await at.type("made-up-answer");
+      await at.add(photo.fileName, "abc", photo.mimeType, false);
+      await at.ask(QUIET);
+      await at.type("");
+      await at.type("Look");
+      if (phase === "pending") app.answer = () => new Promise(none);
+      await at.press();
+      const sendId = sends(app)[0]!.sendId!;
+      const row = {
+        ...items[0],
+        id: "m2",
+        messageId: "m2",
+        attachments: [photo],
+        blocks: [{ kind: "text", text: "Look" }],
+      };
+      const waiting = {
+        ...(WAITS as { outbox: object[] }).outbox[0],
+        id: sendId,
+        text: "Look",
+        status: "sending",
+        attachments: [photo],
+      };
+      const run = newRun("run", { state: "completed", origin: "local", anchorItemId: "m2" }, 1);
+      const now = phase === "pending" ? { outbox: [waiting] } : { items: [row], runs: [run] };
+      await at.ask({ ...QUIET, interSession: [], ...now });
+      if (phase === "finished")
+        expect([...kept.keys()].join()).not.toContain("draft-private-files");
+      await at.press("ArrowUp");
+      expect(at.chips()[0]).toContain(photo.fileName);
+      expect(at.chips()[0]).toContain("Add it again");
+      await at.press();
+      expect(sends(app)).toHaveLength(1);
+      expect(
+        app.commands.some(({ type }) => type === "readSentPicture" || type === "storeAttachments"),
+      ).toBe(false);
+      expect(app.attached).toHaveLength(1);
+      expect(ever()).not.toMatch(PRIVATE);
+      await app.quit();
+      if (phase === "finished") {
+        const later = await start(engine, dir);
+        const back = await later.chat("t1", { ...QUIET, interSession: [], ...now });
+        expect(back.chips()[0]).toContain(photo.fileName);
+        await back.press();
+        expect(sends(later)).toHaveLength(0);
+        expect(ever()).not.toMatch(PRIVATE);
+        await later.quit();
+      }
+    },
+  );
 
   it.each([
     ["in its box", false, false],

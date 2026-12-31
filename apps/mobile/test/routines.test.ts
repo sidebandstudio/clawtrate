@@ -19,7 +19,8 @@ import { AccessibilityInfo, Alert } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { NotAvailable } from "@clawtrate/engine-client";
-import { deferred } from "./fixtures/waits.ts";
+import { createDrafts } from "../src/drafts.ts";
+import { deferred, memoryStorage } from "./fixtures/waits.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { back, current, panesFor, type Route, type RoutinesRoute } from "../src/navigation.ts";
 import type { WindowShape } from "../src/presentation/panes.ts";
@@ -68,6 +69,7 @@ vi.mock("react-native", async () => ({
   Text: "Text",
   TextInput: "TextInput",
   ScrollView: "ScrollView",
+  FlatList: (await import("./flat-list-native.ts")).FlatList,
   Pressable: "Pressable",
   useWindowDimensions: () => ({ fontScale: 3.2 }),
 }));
@@ -84,6 +86,7 @@ vi.mock("../src/components/TaskActions.tsx", () => ({ useTaskActions: () => ({})
 vi.mock("../src/runtime.ts", () => ({
   useRuntime: () => ({
     send,
+    drafts,
     client: { store: { get: () => latest } },
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
@@ -91,6 +94,7 @@ vi.mock("../src/runtime.ts", () => ({
   }),
 }));
 
+const drafts = createDrafts(memoryStorage());
 const NOW = Date.UTC(2026, 10, 29, 12);
 const KEY = "agent:main:notes";
 const secrets = createSecrets();
@@ -1165,6 +1169,50 @@ const runIn = (turn: "running" | "done") => ({
   runs: [{ ...run(NOW), sessionKey: KEY, turn }],
   nextOffset: null,
 });
+
+it("#8448: open run history shows when the run starts and stops waiting for you", async () => {
+  onEngine = true;
+  const state = fixture();
+  const running = { ...active, lastRunAt: NOW, lastTurn: "running" as const };
+  for (const waiting of [false, true, false]) {
+    const routine = waiting ? { ...running, waitingSessionKey: KEY } : running;
+    send.mockResolvedValueOnce({
+      runs: [{ ...runIn("running").runs[0], waiting }],
+      nextOffset: null,
+    });
+    await render({ ...state, routines: { ...state.routines, routines: [routine] } });
+    expect(spoken(routineRows()[0]!)).toContain(waiting ? "Waiting for you" : "Running");
+  }
+});
+
+it("#8448: a wait and its answer refresh only the first page and keep older runs visible", async () => {
+  onEngine = true;
+  const state = fixture();
+  const running = { ...active, lastRunAt: NOW, lastTurn: "running" as const };
+  const show = (routine: Routine) =>
+    render({ ...state, routines: { ...state.routines, routines: [routine] } });
+  const first = { ...runIn("running"), nextOffset: 1 };
+  send
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce({ runs: [run(NOW - 60_000)], nextOffset: null });
+  await show(running);
+  await press(labels("Load older runs")[0]!);
+  const older = spoken(routineRows()[1]!);
+  for (const waiting of [true, false]) {
+    const again = deferred<unknown>();
+    send.mockReturnValueOnce(again.promise);
+    await show(waiting ? { ...running, waitingSessionKey: KEY } : running);
+    expect(routineRows()).toHaveLength(2);
+    await act(async () => again.resolve({ ...first, runs: [{ ...first.runs[0], waiting }] }));
+    expect(spoken(routineRows()[0]!)).toContain(waiting ? "Waiting for you" : "Running");
+    expect(spoken(routineRows()[1]!)).toBe(older);
+    expect(labels("Load older runs")).toHaveLength(0);
+  }
+  expect(
+    send.mock.calls.map(([command]) => command.type === "readRoutineRuns" && command.offset),
+  ).toEqual([0, 1, 0, 0]);
+});
+
 /** The runs as `runIn("running")`, until a loop's sixth read, which never answers: counted, not timed out. */
 const stillRunning = () =>
   runReads() > 5 ? new Promise<never>(() => {}) : Promise.resolve(runIn("running"));
@@ -1264,7 +1312,6 @@ it("#3369: All bots names each owner, sorts by next run and lets a row pause its
     expect.stringMatching(/^Notes, Check notes,/),
     expect.stringMatching(/^Notes, Read agenda, Paused,/),
   ]);
-  expect(tree()).not.toContain("New routine");
   await press(row("routine-water"));
   expect(onRoutine).toHaveBeenCalledWith("water");
   send.mockResolvedValue({ status: "saved" });

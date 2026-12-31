@@ -1484,8 +1484,12 @@ export class Chat {
 
   /** What became of an event; undefined while it is open, and once it has left the record. */
   outcome(seq: number): ChatOutcome | undefined {
-    const row = this.#db.prepare("SELECT outcome FROM chat_events WHERE seq = ?").get(seq);
-    return (row?.outcome ?? undefined) as ChatOutcome | undefined;
+    const row = this.#db
+      .prepare("SELECT answer_digest, outcome FROM chat_events WHERE seq = ?")
+      .get(seq);
+    return row?.outcome
+      ? this.#became(row.answer_digest as string | null, seq, row.outcome as ChatOutcome)
+      : undefined;
   }
 
   /**

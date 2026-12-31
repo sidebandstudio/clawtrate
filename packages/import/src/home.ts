@@ -112,7 +112,8 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
     },
     gaveUp,
   );
-  if ("why" in read && read.why !== WHY.missing) {
+  const unchecked = "why" in read && read.why !== WHY.missing;
+  if (unchecked) {
     skipped.push({ what: "database", where: join(dir, STATE_DB), why: read.why });
   }
   if (!("why" in read)) skipped.push(...read.left);
@@ -141,7 +142,11 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
     ...(defaultId === undefined ? {} : { defaultBot: defaultId }),
     skipped,
   };
-  return { ...home, summary: summarize(home) };
+  const summary = summarize(home);
+  const withoutBot = summary.noBot.schedules + summary.noBot.scheduleKinds;
+  if (unchecked) return { ...home, summary, routineWarning: "unchecked" };
+  if (withoutBot > 0) return { ...home, summary, routineWarning: { withoutBot } };
+  return { ...home, summary };
 }
 
 /**
@@ -182,6 +187,7 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
     const owns = (agent: string | undefined) => ownerOf(agent) === bot.id;
     const left: Record<LeftReason, number> = {
       archivedMessages: 0,
+      unreadableEvents: 0,
       unreadableChats: 0,
       unreadableStores: 0,
       storesFromNewer: 0,

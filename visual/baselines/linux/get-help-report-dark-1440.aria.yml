@@ -2,16 +2,18 @@
 - status
 - dialog "Report a problem":
   - banner:
+    - button "Back"
     - heading "Report a problem" [level=2]
     - button "Close"
   - paragraph: Describe what happened. You can edit the whole report. Leave out private details.
   - textbox "Problem report": "What happened Run: The agent refused the model. Clawtrate: 0.1.0 Engine: 0.1.0 System: macOS 15.4 Agent: Claude Code 2.1.9"
   - status
   - contentinfo:
-    - paragraph: GitHub reports are public. You need a GitHub account to post one.
     - button "Copy report"
     - button "Open on GitHub"
-    - button "Back"
+    - paragraph: GitHub reports are public. You need a GitHub account to post one.
+    - button "Write to us privately"
+    - paragraph: Only the Clawtrate team reads this. Paste the report there.
 - navigation "Bots":
   - button "Search"
   - button "Collapse sidebar"
@@ -136,7 +138,7 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group "You":
       - paragraph: Can you check the backup log from last night too?
-    - alert:
+    - group:
       - paragraph: This message didn't run
       - button "Dismiss this error"
       - paragraph: "Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`."

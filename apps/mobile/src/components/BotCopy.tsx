@@ -10,6 +10,7 @@
 import {
   botFileName,
   cleanJob,
+  jobProblem,
   selectedForCopy,
   copyName,
   fromBase64,
@@ -37,7 +38,8 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Image, Modal, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Image, Modal, Pressable, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import {
   addNotYetLine,
   asksNotYetFact,
@@ -70,7 +72,7 @@ import {
   settingsRow,
   sizeRefusal,
 } from "../../../../packages/ui/src/bots/file-words.ts";
-import { JOB_PROMPT, JOB_ROW, jobGiven } from "../../../../packages/ui/src/bots/setup-ask.ts";
+import { JOB_PROMPT, JOB_ROW } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import type { PickedFile } from "../host/pickers.ts";
@@ -347,7 +349,9 @@ function Sheet({
         }}
         action={{ testID: `${id}-send`, busy, ...action }}
       />
-      <ScrollView
+      <KeyboardAwareScrollView
+        enabled={id === "import"}
+        bottomOffset={S["space-3"]}
         testID={`${id}-body`}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
@@ -357,7 +361,7 @@ function Sheet({
         }}
       >
         {children}
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </ScreenFrame>
   );
   if (onStack) return body;
@@ -684,7 +688,7 @@ export function ImportSheet({
   const add = (chosen: Chosen, check: ImportModelCheck | null, permissions?: "full") => {
     const named = copyName(name);
     const soul = soulOf(chosen.file);
-    if (named === null || (soul === null && !jobGiven(job))) return;
+    if (named === null || (soul === null && jobProblem(job) !== null)) return;
     setPhase({ at: "adding", chosen, check });
     const lost = () =>
       ended(chosen, check, { kind: "unconfirmed", name: named, listed: null, botId: null });
@@ -762,7 +766,7 @@ export function ImportSheet({
         offer !== "ready" ||
         check === null ||
         copyName(name) === null ||
-        (soul === null && !jobGiven(job)) ||
+        (soul === null && jobProblem(job) !== null) ||
         (notYet !== null && !free),
       onPress: () => add(chosen, check, notYet === null ? undefined : "full"),
     };

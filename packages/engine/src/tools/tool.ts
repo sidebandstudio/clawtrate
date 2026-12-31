@@ -1,3 +1,4 @@
+import { settingIn, type SettingTarget } from "../setting-refusal.ts";
 import { createHash } from "node:crypto";
 import type { RequestAnswer } from "@clawtrate/agents";
 import type { z } from "zod";
@@ -15,6 +16,7 @@ import type {
   Handoff,
   Message,
   Payload,
+  Receipt,
   StateView,
   StoredEvent,
   Turn,
@@ -89,6 +91,8 @@ export interface ToolContext {
   readonly elsewhere?: true;
   /** For such a session: the file this call names on that machine, as it offers it (`offer.ts`). */
   readonly offered?: OfferedFile;
+  /** Whether the other computer can give files to its bot as sent by another bot. */
+  takesBotFiles?(machineId: string): boolean;
   /** The session is one for real work from a person's private chat (`tools/work.ts`). */
   readonly work?: true;
   /**
@@ -132,7 +136,8 @@ export interface ToolContext {
   commit(kind: string, payload: Payload, id?: string): CommitResult;
   /**
    * Why `commit` of the same command would be refused now, by its own decider, with nothing
-   * written; undefined when it would not be.
+   * written; undefined when it would not be. A refusal with a control for the person throws
+   * ToolRefusal to keep the control with its words.
    */
   refusal(kind: string, payload: Payload): string | undefined;
   /** Counts the call as one that waits, not one at work, until `work` ends (`MAX_CALLS_IN_FLIGHT`). */
@@ -548,6 +553,8 @@ export class ToolRefusal extends Error {
   readonly placed: ((itemId: string) => void) | undefined;
   /** What went wrong as the call's row says it, where the message also tells the bot what to do. */
   readonly forPerson: string | undefined;
+  readonly setting: SettingTarget | undefined;
+  readonly advice: string | undefined;
   constructor(
     message?: string,
     {
@@ -555,12 +562,16 @@ export class ToolRefusal extends Error {
       files,
       placed,
       forPerson,
+      setting,
+      advice,
       ...options
     }: ErrorOptions & {
       title?: string | undefined;
       files?: FilesRefused;
       placed?: (itemId: string) => void;
       forPerson?: string;
+      setting?: SettingTarget | undefined;
+      advice?: string | undefined;
     } = {},
   ) {
     super(message, options);
@@ -568,6 +579,8 @@ export class ToolRefusal extends Error {
     this.files = files;
     this.placed = placed;
     this.forPerson = forPerson;
+    this.setting = setting;
+    this.advice = advice;
   }
 }
 
@@ -577,9 +590,18 @@ export class ToolRefusal extends Error {
  */
 export class RuledOut extends ToolRefusal {}
 
-export const refuse = (message: string, files?: FilesRefused): never => {
+export const refuse = (
+  message: string | { refused: string; refusedDetail?: Payload },
+  files?: FilesRefused,
+): never => {
+  if (typeof message !== "string")
+    throw new ToolRefusal(message.refused, { setting: settingIn(message.refusedDetail) });
   throw new ToolRefusal(message, files && { files });
 };
+
+export function receiptRefusal(receipt: Receipt, fallback = "Refused."): ToolRefusal {
+  return new ToolRefusal(receipt.error ?? fallback, { setting: settingIn(receipt.refusedDetail) });
+}
 
 /** Why a call from a session on another machine can't take a file of its bot's folder (#2531). */
 export const FILES_ELSEWHERE =
@@ -610,6 +632,8 @@ export type ToolResult =
       readonly text: string;
       readonly startedTaskId?: string;
       readonly png?: string;
+      /** A Mac action that couldn't finish, even when the bot gets a normal reply. */
+      readonly forPerson?: string;
       readonly title?: string;
       /** It made nothing: what it was to make was there already, or was only suggested. */
       readonly existed?: true;

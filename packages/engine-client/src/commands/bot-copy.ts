@@ -10,6 +10,7 @@ import {
   gatewayStamp,
   isDecodableSize,
   isJobDocument,
+  jobProblem,
   CHANGED_WHILE_CHOOSING,
   GIVEN_FILES_UNSHOWN,
   MAX_BOT_FILE_INSTRUCTION_BYTES,
@@ -18,7 +19,6 @@ import {
   MADE_THEN_REMOVED,
   MAX_SHOWN_NAME_CHARS,
   megabytes,
-  NEEDS_A_JOB,
   pictureDimensions,
   pictureProblem,
   randomId,
@@ -234,7 +234,7 @@ function copyFailed({ failure, file }: NonNullable<BotPurged["copy"]>, source: s
     return `${named} changed while ${bot} was being copied. Try again.`;
   if (named !== "" && failure === "unavailable")
     return `${named} can't be read, so ${bot} wasn't copied. Remove it from ${bot}'s Knowledge, or try again.`;
-  return botNotMadeLine(failure, false);
+  return botNotMadeLine(failure);
 }
 
 const nameOf = (client: EngineClient, botId: string) => client.bot(botId)?.name ?? botId;
@@ -636,7 +636,8 @@ export const BOT_COPY_COMMANDS = {
     const given = file.instructions["SOUL.md"];
     const soul = given !== undefined && given.trim() !== "" ? given : undefined;
     const job = soul === undefined ? cleanJob(command.job) : undefined;
-    if (job === "") return notSent(`${NEEDS_A_JOB} Nothing was made.`);
+    const problem = soul === undefined ? jobProblem(command.job) : null;
+    if (problem !== null) return notSent(`${problem} Nothing was made.`);
     const instructions = file.instructions["AGENTS.md"];
     const picture = pictureOf(file.picture);
     if (

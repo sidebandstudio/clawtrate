@@ -39,7 +39,7 @@ import { BackIcon } from "../components/icons.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { SwipeBack } from "../components/SwipeBack.tsx";
 import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
-import { Button, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, PageTitle, PhoneSettings, RoundButton, Txt } from "../components/ui.tsx";
 import { APP_VERSION, SetupCodeScanner } from "../host/index.ts";
 import {
   inspectSetupCode,
@@ -273,7 +273,7 @@ export function ForgetComputer({
   destructive?: boolean;
   disabled?: boolean;
 }) {
-  const { engineSession, openApps } = useRuntime();
+  const { drafts, engineSession, openApps } = useRuntime();
   const { scheme } = useTheme();
   const [status, setStatus] = useState<"idle" | "forgetting" | "failed">("idle");
   const sheet = useRef({});
@@ -296,14 +296,15 @@ export function ForgetComputer({
   const forgetting = status === "forgetting";
   const confirm = async () => {
     const owner = (sheet.current = {});
-    const count = await openApps.waitingEntries();
+    const [unsent, entries] = await Promise.all([drafts.unsent(), openApps.waitingEntries()]);
     if (owner !== sheet.current) return;
     showSheet(
       owner,
       {
         title: (destructive ? M.forgetTitle : E.forgetTitle)(computer),
         message:
-          (destructive ? M.forgetMessage(computer) : E.forgetMessage) + E.forgetEntries(count),
+          (destructive ? M.forgetMessage(computer) : E.forgetMessage) +
+          E.forgetTyped(unsent, entries),
         options: [E.forgetChoice, "Cancel"],
         destructiveButtonIndex: 0,
         cancelButtonIndex: 1,
@@ -865,6 +866,7 @@ export function SetupCodeEntry({
               {page.note}
             </Txt>
           )}
+          {page.note === C.cameraOff && <PhoneSettings />}
           <Field
             testID="setup-code-field"
             label={C.field}

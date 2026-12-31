@@ -1,4 +1,4 @@
-// An added computer, over a made-up transport. Only Windows asks what happened to the key.
+// An added computer, over a made-up transport. A Mac and Windows ask what happened to the key.
 import { expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { lasting } from "../../src/host/machines.ts";
@@ -15,9 +15,10 @@ it("#6053: other SSH failures keep their own advice without a passphrase", () =>
 });
 
 it.each(["win32", "darwin", "linux"] as const)(
-  "#6053: after a drop on %s, only a known passphrase failure on Windows reaches the window and the computer's own page",
+  "#6053: after a drop on %s, only a known passphrase failure on a Mac or Windows reaches the window and the computer's own page",
   async (platform) => {
     const windows = platform === "win32";
+    const asks = platform !== "linux";
     const { fake, runtime, shows, connected } = await added({ streams: windows });
     const id = runtime.client.state.botHomeId!;
     const home = () => runtime.client.state.botHomes!.find((each) => each.id === id)!;
@@ -38,9 +39,9 @@ it.each(["win32", "darwin", "linux"] as const)(
     await fake.drop();
     expect(await stopped()).toEqual({
       why: "sign-in-failed",
-      ...(windows && { passphrase: true }),
+      ...(asks && { passphrase: true }),
     });
-    expect(home().passphrase).toBe(windows ? true : undefined);
+    expect(home().passphrase).toBe(asks ? true : undefined);
 
     // Still offline, but the next try can't tell why. The previous advice must go away.
     detail = "";

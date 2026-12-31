@@ -289,7 +289,7 @@ for (const from of ["Search", "the sidebar"]) {
       .getByRole("button", { name: "Restart", exact: true })
       .click();
     const ask = page.getByRole("alertdialog", { name: "Restart to update?" });
-    await expect(ask).toContainText("Restarting may discard changes in an app or on a page.");
+    await expect(ask).toContainText("Restarting discards changes on 1 page.");
     await ask.getByRole("button", { name: "Cancel" }).click();
     await back();
     await expect(field).toHaveValue("Green beans");

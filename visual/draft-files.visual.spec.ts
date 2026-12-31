@@ -308,13 +308,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(page).toHaveScreenshot(`draft-files-${count}-dark-${size.name}.png`);
 
         if (count === 1) await send.click();
-        else if (count === 2) await input.setInputFiles(files[0]!);
-        else await field.clear();
+        else if (count === 2) {
+          await input.setInputFiles(files[0]!);
+          await expect(field).toHaveAccessibleDescription(
+            "notes.md wasn't kept. Add it again, or send without it.",
+          );
+        } else await field.clear();
         await expect(note).toHaveCount(0);
         await page.reload();
         await onEngine(page);
         await expect(field).toHaveValue(count === 2 ? "Check the attached schedule" : "");
-        await expect(note).toHaveCount(0);
+        if (count === 2) {
+          // The replacement lived only in this window. After reload both files are missing again.
+          await expect(page.locator(".composer .attachments")).toHaveCount(0);
+          await expect(note).toBeVisible();
+        } else await expect(note).toHaveCount(0);
       });
     }
   });

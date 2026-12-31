@@ -1533,8 +1533,7 @@ describe("after a machine is removed", () => {
     // Quince can't move to Codex, which is signed in here, but by a move: it stays on Claude Code.
     expect(await command(me, "bot.update", { botId: quince.botId, agent: "codex" })).toMatchObject({
       ok: false,
-      reason:
-        "Quince works on another machine, so what it runs on there changes only in its settings, under Where it works.",
+      reason: "Quince works on another machine. Only the person can change what it runs on there.",
     });
 
     expect(await ask(me, "call", "machine.remove", { machineId })).toEqual({ value: null });
@@ -1754,6 +1753,7 @@ describe("after a machine is removed", () => {
           sendsFiles: true,
           canDuplicate: true,
           connected: true,
+          moveLink: { id: expect.any(String) },
           ...(options.looks !== false && {
             agents: [
               { agent: "claude", state: "ready" },
@@ -1871,8 +1871,7 @@ describe("after a machine is removed", () => {
       command(at.me, "bot.update", { botId: at.botId, ...payload });
     const refused = {
       ok: false,
-      reason:
-        "Pip works on another machine, so what it runs on there changes only in its settings, under Where it works.",
+      reason: "Pip works on another machine. Only the person can change what it runs on there.",
     };
     expect(await update({ agent: "codex", subscription: "codex" })).toMatchObject(refused);
     expect(await update({ agent: "codex" })).toMatchObject(refused);

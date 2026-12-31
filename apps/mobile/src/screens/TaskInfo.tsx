@@ -12,6 +12,7 @@ import {
   type TaskFileList,
   type Transcript,
   type WorkspacePage,
+  takesAnswer,
 } from "@clawtrate/core";
 import {
   useCallback,
@@ -54,9 +55,10 @@ import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { VirtualScreen } from "../components/VirtualScreen.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { Button, PhoneSettings, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
-import { createViewer } from "../host/share.ts";
+import { createViewer, SHARE_WORDS } from "../host/share.ts";
+import { sendableDecisions } from "../../../../packages/ui/src/cards/model.ts";
 import { canLoadHere } from "../presentation/bot-files.ts";
 import { isNotAvailable, NOT_YET } from "../not-available.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
@@ -276,6 +278,7 @@ function Trouble({
   return (
     <View testID="task-files-error" style={{ gap: S["space-2"], alignItems: "flex-start" }}>
       <Txt>{text}</Txt>
+      {text === SHARE_WORDS.photosOff && <PhoneSettings />}
       {retry && <Button label="Try again" onPress={retry} disabled={!online} style={target} />}
     </View>
   );
@@ -806,6 +809,7 @@ export function TaskInfo({
   besideChat = false,
   ownScreen = false,
   attachment,
+  searchFile,
   model,
 }: {
   state: ClawtrateState;
@@ -820,6 +824,7 @@ export function TaskInfo({
   /** Its own screen on the stack, whose swipe from its first page is the system's. */
   ownScreen?: boolean;
   attachment?: Attachment | undefined;
+  searchFile?: string | undefined;
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
   /**
    * Opens at a Model page: Get help's Change model on a run of this chat (#5230), at the chat's own
@@ -837,7 +842,17 @@ export function TaskInfo({
     task ? [] : [{ path: "", name: "Files" }],
   );
   const [pages] = useState(() => new Map<string, { connectedAt: number; page: WorkspacePage }>());
-  const [file, setFile] = useState<FileSelection | null>(attachment ?? null);
+  const [file, setFile] = useState<FileSelection | null>(() =>
+    searchFile
+      ? {
+          source: "workspace",
+          path: searchFile,
+          name: searchFile.slice(searchFile.lastIndexOf("/") + 1),
+          size: null,
+          updatedAt: null,
+        }
+      : (attachment ?? null),
+  );
   const [pickingModel, setPickingModel] = useState<"task" | "bot" | false>(model ?? false);
   // The bot's page over a chat changes more than the chat: its title says whose it is.
   const modelTitle = pickingModel === "bot" ? `${redact(bot.name)}'s model` : "Model";
@@ -864,6 +879,15 @@ export function TaskInfo({
     : state.connection.macComputer && !state.connection.macAccessOnly && bot.canUseMac !== undefined
       ? "paired"
       : "unavailable";
+  const settingsCard =
+    task?.macNeeds && state.connection.canApprove
+      ? transcript?.approvals.find(
+          (card) =>
+            card.action?.computer === task.macNeeds &&
+            takesAnswer(card) &&
+            sendableDecisions(card, false, state.connection).has("allow-once"),
+        )?.id
+      : undefined;
   const version = transcript ? finishedChanges(transcript) : 0;
   const taskKey = task?.key ?? null;
   const load = useCallback(
@@ -893,14 +917,22 @@ export function TaskInfo({
   const folder = folders.at(-1);
   const parent = file ? folder : folders.at(-2);
   const start =
-    !!attachment || (task === undefined ? folder?.path === "" && !file : !file && !folder);
-  const returnTo = besideChat ? "Back" : task === undefined ? "Back to profile" : "Back to chat";
+    !!searchFile ||
+    !!attachment ||
+    (task === undefined ? folder?.path === "" && !file : !file && !folder);
+  const returnTo = searchFile
+    ? "Back to Search"
+    : besideChat
+      ? "Back"
+      : task === undefined
+        ? "Back to profile"
+        : "Back to chat";
   const rootTitle = task === undefined ? "Files" : "this task's files";
   const back = start ? returnTo : `Back to ${parent?.name ?? rootTitle}`;
   const parentBack = (file ? folders.at(-2) : folders.at(-3))?.name ?? rootTitle;
   const goBack = () => {
     if (pickingModel) setPickingModel(false);
-    else if (attachment) onClose();
+    else if (attachment || searchFile) onClose();
     else if (file) setFile(null);
     else if (folder && !start) {
       pages.delete(folder.path);
@@ -1051,6 +1083,7 @@ export function TaskInfo({
                   taskKey={task.key}
                   mode={screen}
                   needs={task.macNeeds}
+                  settingsCard={settingsCard}
                   stamp={{ ...opened, hello: state.connection.hello }}
                 />
               )}

@@ -11,7 +11,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer } from "../src/Composer.tsx";
 import { endWhy, whyBack } from "../src/draft-why.ts";
-import { readDraft, writeDraft } from "../src/kept-drafts.ts";
+import { writeDraftHandTo } from "../src/hand-to.ts";
+import { needsRecipient, readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { act, create, setUpRailWorld, storage, textOf, type Renderer } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -27,7 +28,7 @@ const CHECK = "Check the dictated words";
 
 let worlds = 0;
 /** A window with one chat's box at a time; `beds` holds `draft`. Its speech goes as `steps` say. */
-async function world(steps: readonly SpeechStep[], draft = DRAFT) {
+async function world(steps: readonly SpeechStep[], draft = DRAFT, appId?: string) {
   const gateway = `engine:left-${++worlds}`;
   const home = (task: string) => `${gateway}|${task}`;
   writeDraft(home("beds"), draft);
@@ -62,7 +63,7 @@ async function world(steps: readonly SpeechStep[], draft = DRAFT) {
       bridge,
       children: createElement(Composer, {
         ...{ key: task, bot: { id: "ada", name: "Ada" }, gateway, gatewayId: "here" },
-        ...{ taskKey: task, connected: true, canAnswer: true, limits: null, needsYou: null },
+        ...{ taskKey: task, connected: true, canAnswer: true, limits: null, needsYou: null, appId },
         // As the conversation hands on what is kept with the draft.
         ...{ notesHost: {}, notices: whyBack(home(task)), focusRef: { current: null } },
         onDismissNotice: (id: string) => endWhy(home(task), id),
@@ -121,6 +122,67 @@ async function world(steps: readonly SpeechStep[], draft = DRAFT) {
   };
   return at;
 }
+
+it("#8397: leaving dictation beside another window's words for a different bot asks who gets them", async () => {
+  const at = await world([heard("Water the beds")]);
+  const key = at.home("roses");
+  const garden = { botId: "garden", name: "Garden", insert: "@Garden" };
+  writeDraftHandTo(key, garden);
+  await at.go("roses");
+  await at.press("dictate");
+  vi.resetModules();
+  const other = await import("../src/kept-drafts.ts");
+  const desk = { botId: "desk", name: "Desk", insert: "@Desk" };
+  other.changeChoices(key, { to: JSON.stringify(desk), app: "notes" });
+  other.writeEntry(key, "Check the list", false, "", null);
+  await at.go("beds");
+  await at.close();
+  vi.resetModules();
+  const fresh = await import("../src/kept-drafts.ts");
+  expect(fresh.needsRecipient(key)).toBe(true);
+  expect(fresh.readDraft(key)).toBe("Check the list\n\nWater the beds");
+  expect(fresh.readDraftApp(key)).toBe("");
+  expect(needsRecipient(key)).toBe(true);
+  expect(other.draftRecipient(key)).toBe(JSON.stringify(desk));
+});
+
+it("#8397: words dictated beside an app keep it when another window's words are for the same app", async () => {
+  const at = await world([heard("Water the beds")], "", "notes");
+  const key = at.home("roses");
+  await at.go("roses");
+  await at.press("dictate");
+  vi.resetModules();
+  const other = await import("../src/kept-drafts.ts");
+  other.changeChoices(key, { app: "notes" });
+  other.writeEntry(key, "Check the list", false, "", null);
+  await at.go("beds");
+  await at.close();
+  vi.resetModules();
+  const fresh = await import("../src/kept-drafts.ts");
+  expect(fresh.readDraft(key)).toBe("Check the list\n\nWater the beds");
+  expect(fresh.readDraftApp(key)).toBe("notes");
+});
+
+it.each([
+  ["message", "answer"],
+  ["answer", "message"],
+])(
+  "#8397: dictation leaves a message when another window changes the same words from %s to %s",
+  async (before, after) => {
+    const at = await world([heard("Speak")]);
+    const key = at.home("roses");
+    vi.resetModules();
+    const other = await import("../src/kept-drafts.ts");
+    other.writeEntry(key, "First", false, "", before === "answer" ? "q1" : null);
+    await at.go("roses");
+    expect(at.text()).toBe("First");
+    await at.press("dictate");
+    other.writeEntry(key, "First", false, "", after === "answer" ? "q1" : null);
+    await at.go("beds");
+    await at.close();
+    expect(other.keptEntry(key)).toEqual({ words: "First Speak", answers: null });
+  },
+);
 
 it("#6738: words left before they were settled say to check them on return, and the original comes back", async () => {
   const at = await world([heard("thirty")]);

@@ -5,8 +5,12 @@
 
 import type { ClawtrateBridge, ClawtrateState, Transcript } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
-import { findHistory } from "../find-history.ts";
+import { findHistory } from "../history-page.ts";
 import { withoutSaidErrors } from "../live.ts";
+
+type SourceReader = Pick<ClawtrateBridge, "getState" | "subscribe"> & {
+  send(command: { type: "loadEarlier"; key: string }): Promise<void>;
+};
 
 export type SourceChat = { botId: string; key: string; messageId: string | null; said: string };
 export type ChatOpener = {
@@ -65,7 +69,7 @@ const LOST = "The connection was lost.";
 
 /** What `pick` finds in the state, as soon as it does: refused once offline, stopped or too late. */
 function until<T>(
-  bridge: ClawtrateBridge,
+  bridge: SourceReader,
   signal: AbortSignal,
   pick: (state: ClawtrateState) => T | undefined,
   late?: { ms: number; why: string },
@@ -96,20 +100,15 @@ function until<T>(
 
 /**
  * Reads the chat `key`, a page back at a time, until it holds the run `turnId`: its place, or null
- * when the chat holds it no more. `held` is told once the chat is held for this alone.
+ * when the chat holds it no more. The caller holds the chat while it is read.
  */
 export async function findSource(
-  bridge: ClawtrateBridge,
+  bridge: SourceReader,
   key: string,
   turnId: string | null,
   signal: AbortSignal,
-  held: () => void,
 ): Promise<string | null> {
   if (turnId === null) return null;
-  if (bridge.getState().transcripts[key] === undefined) {
-    held();
-    await bridge.send({ type: "openSession", key, preview: true });
-  }
   for (;;) {
     const page = await until(bridge, signal, ({ transcripts }) => {
       const at = transcripts[key];

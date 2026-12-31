@@ -75,6 +75,28 @@ export function useHeldRows(
   return { places, kept, drew };
 }
 
+/** The longest what stands above the bots waits under a pointer at rest. */
+export const ABOVE_WAITS_MS = 1000;
+
+/**
+ * What stands above the bots: a row that comes or goes there moves every bot, so while the person
+ * points at the list it is as it was drawn, for a second at most, and for all of a drag (#7423).
+ * `rows` names the rows there are `now`.
+ */
+export function useHeldAbove<T>(now: T, rows: string, pointing: boolean, dragging: boolean): T {
+  const [drawn, setDrawn] = useState({ now, rows });
+  const changed = drawn.rows !== rows;
+  const held = changed && (pointing || dragging);
+  if (changed && !held) setDrawn({ now, rows });
+  const release = useEffectEvent(() => setDrawn({ now, rows }));
+  useEffect(() => {
+    if (!held || dragging) return;
+    const timer = setTimeout(() => release(), ABOVE_WAITS_MS);
+    return () => clearTimeout(timer);
+  }, [held, dragging]);
+  return held ? drawn.now : now;
+}
+
 /** `rows` in the places held for them, then those with none, in the order given. */
 export const inPlace = <T>(
   rows: readonly T[],
@@ -89,10 +111,10 @@ export const inPlace = <T>(
  * Whether the person is at the list: a mouse over it, or a row reached by key. A mouse left lying
  * on it while they type elsewhere, or in another window, is not at it.
  */
-export function useAtList(offline: string[], showing: boolean) {
+export function useAtList(offline: string[], showing: boolean, dragging: boolean) {
   const [pointing, setPointing] = useState(false);
   const [focused, setFocused] = useState(false);
-  const { held, rows, moved } = useOfflineRows(offline, pointing && showing);
+  const { held, rows, moved } = useOfflineRows(offline, pointing && showing, dragging);
   useEffect(() => {
     if (!pointing) return;
     const leave = () => setPointing(false);
@@ -113,6 +135,7 @@ export function useAtList(offline: string[], showing: boolean) {
   return {
     holdHomes: held,
     offlineRows: rows,
+    pointing,
     atList: pointing || focused,
     handlers: {
       onPointerMove: (event: PointerEvent) => {
@@ -131,17 +154,18 @@ export function useAtList(offline: string[], showing: boolean) {
 }
 
 /** A Retry appearing or leaving moves every bot. Hold only the places, never a connection. */
-function useOfflineRows(offline: string[], pointing: boolean) {
+function useOfflineRows(offline: string[], pointing: boolean, dragging: boolean) {
   const [drawn, setDrawn] = useState(offline);
   const changed = steady(drawn, offline) !== drawn;
-  const held = pointing && changed;
+  // A drag uses the places measured at lift, including when the pointer leaves the list.
+  const held = (pointing || dragging) && changed;
   if (changed && !held) setDrawn(offline);
 
   // Start the wait again for a new target, never for another connection change.
   const moved = useRef<(() => void) | null>(null);
   const release = useEffectEvent(() => setDrawn(offline));
   useEffect(() => {
-    if (!held) return;
+    if (!held || dragging) return;
     let timer: ReturnType<typeof setTimeout>;
     const wait = () => {
       clearTimeout(timer);
@@ -153,6 +177,6 @@ function useOfflineRows(offline: string[], pointing: boolean) {
       moved.current = null;
       clearTimeout(timer);
     };
-  }, [held]);
+  }, [held, dragging]);
   return { held, rows: held ? drawn : offline, moved };
 }

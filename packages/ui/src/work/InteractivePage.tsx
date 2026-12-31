@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  APP_ENTRY_ERRORS,
   gatewayStamp,
   pageValueChanges,
   type AppSession,
@@ -24,6 +25,7 @@ import { CardEnvContext } from "../cards/context.tsx";
 import { HandedNote, handedNote, useHandedText, type HandedRead } from "../HandedPreview.tsx";
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { draftScopeOf } from "../legacy-drafts.ts";
+import { stillMotion } from "../rail-motion.ts";
 import { pressedIn } from "../reading-line.ts";
 import { pageEditsHere } from "../unsent-here.ts";
 import { useLiveFrame } from "./live-frame.ts";
@@ -35,6 +37,7 @@ import {
   pageResult,
   pageStopped,
   pageValues,
+  pageValuesOf,
   type PageValues,
 } from "./page-values.ts";
 import {
@@ -74,7 +77,15 @@ import {
 } from "./page-edits.ts";
 import { OFFERS_SAVE_AS_APP } from "./save-as-app.ts";
 import { PageEditsBar, PageMarks, PageNote, type Box } from "./PageEdits.tsx";
-import { KeptPage, KeptWords, useKeptPages, usePagePlace, type TypedField } from "./KeptPages.tsx";
+import {
+  MAX_REFUSED_CHARS,
+  KeptPage,
+  KeptWords,
+  onlyTyped,
+  useKeptPages,
+  usePagePlace,
+  type TypedField,
+} from "./KeptPages.tsx";
 import { pageRecords } from "./page-records.ts";
 
 /**
@@ -106,6 +117,7 @@ type Pin = { key: number; id: number } & PartPlace;
 
 const isBox = (value: unknown): value is Box =>
   Array.isArray(value) && value.length === 4 && value.every(Number.isFinite);
+type Submitted = { fields: unknown; form: number; input?: number };
 const typedIn = (value: unknown): TypedField[] | null =>
   Array.isArray(value) &&
   value.every(
@@ -164,6 +176,7 @@ export function PageSurface({
   title,
   result,
   app,
+  appPlace,
   synced,
   onRefresh,
   fills = false,
@@ -187,6 +200,7 @@ export function PageSurface({
   title: string;
   result?: string;
   app?: AppSession;
+  appPlace?: string | null;
   synced?: boolean;
   onRefresh?: (offer?: (() => void) | null) => void;
   fills?: boolean;
@@ -195,8 +209,11 @@ export function PageSurface({
   /** Out of its chat, with something unfinished in it (KeptPages.tsx). */
   putAway?: boolean;
   onEdited?: (edited: boolean) => void;
-  /** What stands in the unfinished fields; null when it is too much to tell. */
-  onTyped?: (typed: TypedField[] | null) => void;
+  /**
+   * What stands in the unfinished fields, and those of them a new start wouldn't fill in, as the page
+   * hasn't stored them. Null when it is too much to tell.
+   */
+  onTyped?: (typed: readonly TypedField[] | null, unstored: readonly TypedField[] | null) => void;
   start?: PageValues;
   marking?: boolean;
   away?: boolean;
@@ -255,7 +272,19 @@ export function PageSurface({
   const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
   const reportEdit = useEffectEvent((value: boolean) => onEdited?.(value));
-  const typedNow = useEffectEvent((typed: TypedField[] | null) => onTyped?.(typed));
+  const keptPages = useKeptPages();
+  const entry = useEffectEvent(
+    (frame: symbol, typed: TypedField[] | null, submitted?: Submitted) => {
+      if (isAway.current || !appPlace || !submitted || !keptPages) return;
+      const { fields, form, input } = submitted;
+      const from = input === undefined ? undefined : typed?.[input];
+      return keptPages.entry(appPlace, typedIn(fields), { frame, form }, from);
+    },
+  );
+  const typedNow = useEffectEvent(
+    (typed: TypedField[] | null, unstored: readonly TypedField[] | null) =>
+      onTyped?.(typed, unstored),
+  );
   // What it is to start with wins over what it was left with: it is what the person saw last.
   const [carried] = useState(() => start ?? []);
   useLayoutEffect(() => {
@@ -318,9 +347,20 @@ export function PageSurface({
       result === undefined ? (session.current?.values() ?? []) : pageValues(result);
     let changes: ReturnType<typeof pageValueChanges>;
     let typed: TypedField[] | null = [];
+    let frameKey = Symbol();
+    // What this page stored itself, now and when nothing in it was unfinished.
+    let own: PageValues = [];
+    let before = own;
+    const tellTyped = () => {
+      if (typed?.length === 0) before = own;
+      typedNow(typed, typed && onlyTyped(typed, before, own));
+    };
     function open() {
       const kept = started ? undefined : values();
-      if (kept) changes = pageValueChanges(kept);
+      if (kept) {
+        changes = pageValueChanges(kept);
+        before = own = kept;
+      }
       const styles = getComputedStyle(root);
       const color = (name: string) => styles.getPropertyValue(name).trim();
       frame?.contentWindow?.postMessage(
@@ -336,6 +376,7 @@ export function PageSurface({
                   app: {
                     connected: session.current.state.connected,
                     keepsValues: session.current.keepsValues,
+                    copyLimit: MAX_REFUSED_CHARS,
                     synced: begunSynced,
                   },
                   fills,
@@ -380,12 +421,16 @@ export function PageSurface({
         return;
       }
       if ("typed" in data) {
-        if (started) typedNow((typed = typedIn(data.typed)));
+        if (!started) return;
+        typed = typedIn(data.typed);
+        tellTyped();
         return;
       }
       if (data.listening) {
         closeFrame();
-        typedNow((typed = []));
+        frameKey = Symbol();
+        typed = [];
+        tellTyped();
         started = false;
         // What was pressed in the page before is gone.
         pressedIn(frame, false);
@@ -399,8 +444,15 @@ export function PageSurface({
         records.receive({ editing: data.editing });
         return;
       }
+      if (started && typeof data.appRefusal === "string") {
+        const cause = data.appRefusal as keyof typeof APP_ENTRY_ERRORS;
+        if (Object.hasOwn(APP_ENTRY_ERRORS, cause))
+          entry(frameKey, typed, data.appEntry)?.(APP_ENTRY_ERRORS[cause]);
+        return;
+      }
       if (data.appWrite) {
-        records.receive({ appWrite: data.appWrite });
+        const result = entry(frameKey, typed, data.appEntry);
+        records.receive({ appWrite: data.appWrite, ...(result && { result }) });
         return;
       }
       if (data.escape) {
@@ -415,8 +467,11 @@ export function PageSurface({
         const kept = to && !to.keepsValues ? changes(values(), data.kept) : data.kept;
         if (result !== undefined) keepPageValues(result, kept);
         else records.receive({ kept });
-        // What it just stored isn't lost by a quit.
-        if (to?.keepsValues) typedNow(typed);
+        // What it just stored isn't lost by a quit or a refresh.
+        if (to?.keepsValues) {
+          own = pageValuesOf(kept) ?? own;
+          tellTyped();
+        }
         return;
       }
       if (data.started && !up) {
@@ -584,11 +639,14 @@ function RevisedHere({ first, title }: { first: string; title: string }) {
       <button
         type="button"
         className="link-button"
-        onClick={() =>
-          document
-            .querySelector(`[data-page="${CSS.escape(first)}"]`)
-            ?.scrollIntoView({ block: "start", behavior: "smooth" })
-        }
+        onClick={() => {
+          const page = document.querySelector<HTMLElement>(
+            `[data-page="${CSS.escape(first)}"] > [role="group"]`,
+          );
+          if (!page) return;
+          page.focus({ preventScroll: true });
+          page.scrollIntoView({ block: "start", behavior: stillMotion() ? "instant" : "smooth" });
+        }}
       >
         {PAGE_EDIT_WORDS.show}
       </button>
@@ -867,7 +925,13 @@ function PageSheet({
       data-page={first ?? undefined}
       style={expanded ? { height: height + 40 } : undefined}
     >
-      <div ref={inline} className="interactive-sheet" role="group" aria-label={title} />
+      <div
+        ref={inline}
+        className="interactive-sheet"
+        role="group"
+        aria-label={title}
+        tabIndex={-1}
+      />
       <dialog
         ref={dialog}
         aria-label={title}

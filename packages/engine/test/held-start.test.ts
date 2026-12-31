@@ -44,6 +44,7 @@ import {
   ATTEMPT_FILE,
   backFromNewer,
   CLOSED_MS,
+  EARLIER_ANSWERS_FOUND,
   HOME_LOCK,
   markOpened,
   MAX_FAILED_STARTS,
@@ -276,7 +277,7 @@ describe("a start that migrates", () => {
     const reason = (await status(home)).detail as string;
     expect(out.join("")).toBe(
       // Started by hand, not by its service: no command restarts it, so none is said.
-      `The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed and has left its record as it was before the update. The last failure: ${reason} To go back to the version before, run \`clawtrate-engine update --back\`.\n`,
+      `The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed. Its record was put back. The last failure: ${reason} To go back to the version before, run \`clawtrate-engine update --back\`.\n`,
     );
     out.length = 0;
     expect(await runStatus({ ...asked, argv: [...asked.argv, "--json"] })).toBe(1);
@@ -335,7 +336,7 @@ describe("a start that migrates", () => {
     expect(await runStatus({ argv: ["--home", home], personHome: home, platform, stdout })).toBe(1);
     const reason = (await status(home)).detail as string;
     expect(out.join("")).toBe(
-      `The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed and has left its record as it was before the update. The last failure: ${reason} To try again once the cause is fixed, run \`clawtrate-engine service install\`. To go back to the version before, run \`clawtrate-engine update --back\`.\n`,
+      `The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed. Its record was put back. The last failure: ${reason} To try again once the cause is fixed, run \`clawtrate-engine service install\`. To go back to the version before, run \`clawtrate-engine update --back\`.\n`,
     );
   });
 
@@ -1041,7 +1042,9 @@ describe("a disk that is full while a start changes the record", () => {
     });
     await held.close();
     free();
-    expect(rowsAt(record)).toEqual(before);
+    // With the note of what the start found, which it writes before it migrates.
+    const found = JSON.stringify({ key: EARLIER_ANSWERS_FOUND, value: "0" });
+    expect(rowsAt(record)).toEqual({ ...before, meta: [...before.meta!, found].sort() });
     const clock = manualClock();
     const again = startEngine(options(home, { clock }));
     await until(home, "settling");
