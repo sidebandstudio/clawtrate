@@ -717,7 +717,7 @@ const saidAsMember = (state: StateView, { id }: Pick<Message, "id">): boolean =>
 /** `asksForWords` of a turn about to begin: the late replies its bot is given with it count too. */
 export const willAskForWords = (state: StateView, turnId: string): boolean =>
   asksForWords(state, turnId) ||
-  state.lateReplies(turnId).some((reply) => saidAsMember(state, reply));
+  (state.team() && state.lateReplies(turnId).some((reply) => saidAsMember(state, reply)));
 
 /**
  * The late replies the turn gives its bot, in a session that asks for such words or not (`asks`).

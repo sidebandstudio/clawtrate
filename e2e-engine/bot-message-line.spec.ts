@@ -165,14 +165,15 @@ test("#3844: a message no bot was given says Couldn't message and why, live and 
       `Couldn't message June: ${REQUEST}. Not sent.`,
     );
     await first.locator(":scope > summary").click();
-    await expect(first).toContainText(
-      "Pip can't message June. To allow it, open June's settings, Messages from other bots.",
-    );
+    await expect(first).toContainText("June didn't allow messages from Pip.");
     await expect(first.getByRole("button", { name: /^Open this message/ })).toHaveCount(0);
   }
   expect(startedFrom(source, june)).toEqual([]);
 
+  const settings = first.getByRole("button", { name: "Open Messages from other bots for June" });
+  await expect(settings).toBeVisible();
   await closed(null);
+  await expect(settings).toHaveCount(0);
   await ask("June was asked.");
   await expect(lines(page)).toHaveCount(2);
   await expect(lines(page).last().locator(":scope > summary")).toHaveAccessibleName(

@@ -164,6 +164,13 @@ export const TURN_PROFILE_MAX_BYTES = TURN_MEMORY_MAX_BYTES / 4;
 export const PROFILE_FILE = "USER.md";
 /** What the bot forgot, in its folder: never part of a turn, nor listed as memory. */
 export const MEMORY_ARCHIVE_FILE = "archive/memory.md";
+/**
+ * The most a memory archive holds, a bot's or the profile's. Every note forgotten or corrected adds
+ * to it for good, and none can be once it is full.
+ */
+export const MEMORY_ARCHIVE_MAX_BYTES = 16 * BOT_FILE_MAX_BYTES;
+const maxBytesOf = (name: string): number =>
+  name === MEMORY_ARCHIVE_FILE ? MEMORY_ARCHIVE_MAX_BYTES : BOT_FILE_MAX_BYTES;
 /** A task's notes, in its bot's folder. */
 export const taskNotesFile = (taskId: string): string => `memory/tasks/${taskId}.md`;
 /** A file in a bot's folder past this many bytes is described, never read. */
@@ -1121,7 +1128,7 @@ export function readBotFile(
     if (createdAt !== undefined && bot.createdAt !== createdAt) {
       throw new BotError("not-found", "no such bot");
     }
-    const read = readOwn(folder, name, BOT_FILE_MAX_BYTES, false, whole);
+    const read = readOwn(folder, name, maxBytesOf(name), false, whole);
     // From the folder whose `bot.json` was read, not one put at its path since.
     confirmFolders(folders);
     return { text: read?.text ?? "", hash: hashOf(read) };
@@ -1145,7 +1152,7 @@ export function readBotFileBytes(
     const read =
       folders === undefined
         ? undefined
-        : readBytes(folders, parts.at(-1) as string, BOT_FILE_MAX_BYTES);
+        : readBytes(folders, parts.at(-1) as string, maxBytesOf(name));
     if (read === undefined) return { bytes: null, hash: null };
     return { bytes: read.bytes, hash: hashText(new TextDecoder().decode(read.bytes)) };
   });
@@ -1173,11 +1180,11 @@ export function writeBotFile(
     const { folder } = openOwn(root, id, "write", own);
     const parts = ownFile(name);
     const size = typeof text === "string" ? Buffer.byteLength(text) : text.byteLength;
-    if (size > BOT_FILE_MAX_BYTES) {
+    if (size > maxBytesOf(name)) {
       throw new BotError("too-large", "the file is too large");
     }
     const unchanged = () => {
-      if (hashOf(readOwn(folder, name, BOT_FILE_MAX_BYTES, false, own?.seen)) !== hash) {
+      if (hashOf(readOwn(folder, name, maxBytesOf(name), false, own?.seen)) !== hash) {
         throw new BotError("changed", "the file changed since it was read");
       }
     };

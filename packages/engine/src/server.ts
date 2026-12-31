@@ -460,6 +460,8 @@ export interface EngineServerOptions {
   port?: number;
   /** The computer the engine runs on, said in every `welcome`; left out when unknown. */
   computer?: { host: string; os: string; arch: string };
+  /** The desktop app runs this engine, so it stops as Clawtrate closes; said with `computer`. */
+  withApp?: boolean;
   /** An installed app can accept a bot grant without sharing a viewer. */
   macComputer?: true | "access";
   virtualScreen?: true;
@@ -4865,7 +4867,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...welcomed,
       scopes: [...given],
       ...session,
-      ...(computer && { computer: { host: computer.host, os: computer.os, arch: computer.arch } }),
+      ...(computer && {
+        computer: {
+          ...{ host: computer.host, os: computer.os, arch: computer.arch },
+          ...(options.withApp && { withApp: true as const }),
+        },
+      }),
       ...(lanShown && { lan: lanShown }),
       ...(key && !("refused" in key) && { key: key.pin }),
     });

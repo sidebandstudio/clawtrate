@@ -544,7 +544,7 @@ describe("quitting while bots also run in the background on this Mac", () => {
     expect(log).toEqual([]);
   });
 
-  it("#4124: with no background bots quitting is as before, and at once", () => {
+  it("#4124: with no background bots only a yes holds Quit for the engine", async () => {
     const question = { message: "Otto is still working. Quit and stop it?", buttons: WORKING };
     // No background engine, one the app was removed from, and one with no bots.
     for (const background of [null, behind({ Pip: ["idle"] }, { joined: false }), behind({})]) {
@@ -552,10 +552,31 @@ describe("quitting while bots also run in the background on this Mac", () => {
       const idle = quits({ own: engine({ Otto: ["idle"] }), background }, []);
       expect(idle.ask()).toBeUndefined();
       const working = quits({ own: engine({ Otto: ["running"] }), background }, [0, 2, 1]);
-      expect([working.ask(), working.ask(), working.ask()]).toEqual(["keep", "cancel", "stop"]);
+      expect([working.ask(), working.ask(), working.ask()]).toEqual(["keep", "cancel", "cancel"]);
       expect(working.shown).toEqual([question, question, question]);
       expect(working.log).toEqual([]);
+      await decided();
+      expect(working.log).toEqual(["quit: stop"]);
     }
+  });
+
+  it("#7388: with no window or background bots, Quit asks again about a bot that started meanwhile", async () => {
+    const now = { own: engine({ Otto: ["running"], Ada: ["idle"] }), background: null };
+    const { ask, shown, log } = quits(now, [1, 2], {
+      during: {
+        1: () => {
+          now.own = engine({ Otto: ["running"], Ada: ["running"] });
+        },
+      },
+    });
+    expect(ask()).toBe("cancel");
+    expect(shown).toHaveLength(1);
+    await decided();
+    expect(shown.map(({ message }) => message)).toEqual([
+      "Otto is still working. Quit and stop it?",
+      "2 bots are still working. Quit and stop them?",
+    ]);
+    expect(log).toEqual(["cancel"]);
   });
 
   it("#4124: Keep working and Cancel are no quit; Quit and stop is held, then the app quits", async () => {

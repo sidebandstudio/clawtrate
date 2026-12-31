@@ -769,9 +769,10 @@ export function createBotResolver(options: {
         ...(taskId !== undefined && { taskId }),
         ...(record.view((state) => turnGetsProfile(state, botId, taskId)) && shared),
       });
-      // Its program loads the file itself. Read as `bot.file` reads it: from the very folder whose
-      // `bot.json` is this bot's, or not at all.
-      if (!agentsMd && settings.agent === "codex") {
+      // Its program loads the file itself, but only as it starts: a change opens its session anew.
+      // Read as `bot.file` reads it: from the very folder whose `bot.json` is this bot's, or not
+      // at all.
+      if (!agentsMd) {
         try {
           loaded = readBotFile(botsRoot, botId, "AGENTS.md", row.createdAt).text.trim();
         } catch {

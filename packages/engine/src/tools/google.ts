@@ -613,7 +613,9 @@ const readGmail = (use: GoogleUse) =>
     description:
       "Reads mail in a connected Google account, if the owner allowed you to read Gmail on it. " +
       "With message_id, returns that message as JSON: id, from, to, subject, date and its text " +
-      "body, with cc and reply_to where it has them. An answer to a message with reply_to goes " +
+      "body, with cc and reply_to where it has them, and files, the names of the files sent with " +
+      "it, which you can't open. A number such as [1] after words in the body is a link, whose " +
+      "address stands under the text. An answer to a message with reply_to goes " +
       "there and not to from. Otherwise searches with query, written as in Gmail's search box, " +
       "with a day as after:2026/12/24, and returns at " +
       `most ${MAX_MESSAGES} messages, newest first, as JSON: id, from, to, subject, date and ` +

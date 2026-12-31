@@ -717,7 +717,7 @@ describe("a question asked of a subscription's agent", () => {
     const subscription = receipt.made[0]!;
     rmdirSync(home);
     const changed = {
-      refused: "Codex\u00a0·\u00a0Work's folder has moved or changed. Confirm it in Settings.",
+      refused: "Codex\u00a0·\u00a0Work's folder has moved or changed.",
       kind: "home-changed",
     };
     expect(await connection().ask({ subscription })).toEqual(changed);
