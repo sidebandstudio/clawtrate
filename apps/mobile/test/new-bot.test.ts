@@ -2201,6 +2201,35 @@ describe("Setting up an agent in New bot", () => {
     }
   });
 
+  it("#5731: setup on a Windows computer says before Install whose installer it downloads and runs, and after it what became of the PATH and what may be left", async () => {
+    const windows = {
+      ...missing,
+      installCommand: "irm https://chatgpt.com/codex/install.ps1 | iex",
+    };
+    const ui = await open([windows]);
+    expect(ui.text()).toContain(
+      "Install downloads and runs OpenAI's own installer from https://chatgpt.com/codex/install.ps1. It adds Codex's folder to your PATH, so codex works in a terminal.",
+    );
+    expect(ui.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "installAgent" }));
+    const path =
+      "Codex's installer or another program changed your PATH. Clawtrate left it as it is.";
+    ui.send.mockResolvedValueOnce({
+      result: "failed",
+      reason: "installer-failed",
+      pathChanged: true,
+    });
+    await ui.press("setup-install-codex");
+    expect(ui.text()).toContain("Files it had downloaded may still be on");
+    expect(ui.text()).toContain(path);
+    // It was about that install: the next press takes it away.
+    ui.send.mockResolvedValueOnce({ result: "failed", reason: "cannot-start" });
+    await ui.press("setup-install-codex");
+    expect(ui.text()).not.toContain("Files it had downloaded");
+    expect(ui.text()).not.toContain(path);
+    // A Mac's Install says nothing of it.
+    expect((await open([missing])).text()).not.toContain("downloads and runs");
+  });
+
   it("#8262: setup follows an install elsewhere, offers Update before sign-in and leaves a late press on its original computer", async () => {
     const ui = await open([{ ...missing, installStep: "download" }]);
     expect(ui.text()).toContain("Downloading Codex");

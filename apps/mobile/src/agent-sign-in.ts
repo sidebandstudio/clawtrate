@@ -24,6 +24,7 @@ import {
   FIRST_RUN_WORDS as W,
   SIGN_IN_ACCOUNTS,
   INSTALL_ENDS,
+  leftBehind,
 } from "../../../packages/ui/src/setup/first-run-words.ts";
 import { refusalWords } from "./presentation/composer.ts";
 import { useRuntime } from "./runtime.ts";
@@ -93,6 +94,11 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
   const { client, send, redactExcerpt } = useRuntime();
   const { scheme } = useTheme();
   const [doing, setDoing] = useState<Doing | null>(null);
+  /**
+   * What an install said of the person's PATH, on Windows. Kept until the next install or the screen
+   * goes: a program found ready has no step to say it under.
+   */
+  const [pathChanged, setPathChanged] = useState<string | null>(null);
   const held = useRef(doing);
   held.current = doing;
   /** Set the moment a code goes: a second press sends nothing. */
@@ -105,6 +111,7 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
   if (opened.gatewayId !== connection.gatewayId || opened.target !== connection.target) {
     setOpened(gatewayStamp(connection));
     setDoing(null);
+    setPathChanged(null);
   }
   const current = () => {
     const now = client.store.get().connection;
@@ -196,17 +203,24 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
     const busy: Doing = { key, step: "busy", words: W.installing(name) };
     held.current = busy;
     setDoing(busy);
+    setPathChanged(null);
     void send({ type: "installAgent", agent }).then(
       (end) => {
         if (left.current || held.current !== busy) return;
         if (!current()) return setDoing(null);
-        if (end.result !== "failed") {
-          setDoing(null);
-          return check();
+        if (end.result === "failed") {
+          const title = end.reason === "busy" ? W.beingInstalled(name) : W.didntInstall(name);
+          const where = machineName(connection);
+          const why = INSTALL_ENDS[end.reason]?.(name, where, end.during);
+          const row = state.engineAgents?.find((each) => each.agent === agent);
+          said(key, (why ? `${title} ${why}` : title) + leftBehind(end.reason, row, where));
+        } else setDoing(null);
+        if (end.pathChanged) {
+          const words = W.pathChanged(name);
+          setPathChanged(words);
+          AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
         }
-        const title = end.reason === "busy" ? W.beingInstalled(name) : W.didntInstall(name);
-        const why = INSTALL_ENDS[end.reason]?.(name, machineName(connection), end.during);
-        said(key, why ? `${title} ${why}` : title);
+        if (end.result !== "failed") check();
       },
       (failure: unknown) => {
         if (!left.current && held.current === busy) said(key, refusalWords(failure, redactExcerpt));
@@ -303,5 +317,5 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
     return true;
   };
   const busy = doing !== null && doing.step !== "said";
-  return { doing, busy, install, start, cancel, sendCode, leave, current, check };
+  return { doing, busy, pathChanged, install, start, cancel, sendCode, leave, current, check };
 }

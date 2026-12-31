@@ -51,6 +51,9 @@ import {
   DEVICE_START,
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
+  installerNote,
+  leftBehind,
+  scriptAddress,
   NO_PAID_PLAN,
   openCodePrice,
   SIGN_IN_ACCOUNTS,
@@ -80,6 +83,8 @@ interface Done {
   install?: "pending" | "no-answer" | Failure | undefined;
   /** The engine showed this install's installer running while it was pending. */
   installerRan?: true | undefined;
+  /** Something else changed the person's PATH while it ran, on Windows. */
+  pathChanged?: true | undefined;
   /** The step its installer was at when it failed, where the engine knows it. */
   during?: InstallStep | undefined;
   signIn?: "pending" | "started" | "running" | "failed" | "no-key-store" | undefined;
@@ -1242,6 +1247,16 @@ export function followSetUp<T extends SetUpPress>(row: EngineAgent, press: T): T
     : press;
 }
 
+/** `line`, and on a Windows engine what pressing `button` downloads and runs (`installerNote`). */
+const beforePress = (button: string, line: string, row: EngineAgent): string =>
+  [line, installerNote(button, row)].filter(Boolean).join(" ");
+
+/** Whether the installer can't be run here at all, so the row leads with the maker's command. */
+const byCommandOnly = (
+  install: Done["install"],
+): install is "blocked-by-policy" | "as-administrator" | "path-refused" =>
+  install === "blocked-by-policy" || install === "as-administrator" || install === "path-refused";
+
 /** How a press of Set up, or an install before it, came to nothing; undefined when none did. */
 export const installEnd = (row: EngineAgent, install: Done["install"]): Failure | undefined => {
   const noted = row.installUnfinished ? "unfinished" : undefined;
@@ -1482,6 +1497,8 @@ export function FirstRun({
     setDone((was) => ({ ...was, [agent]: { ...was[agent], ...change } }));
   /** Each row's sign-in presses, counted: an answer to one before the last, or cancelled, does nothing. */
   const signIns = useRef<Partial<Record<EngineAgentKind, number>>>({});
+  /** Each row's install presses, counted: a look begun before the last says nothing of it. */
+  const installPresses = useRef<Partial<Record<EngineAgentKind, number>>>({});
   /** The starts not answered yet. */
   const starting = useRef(new Map<EngineAgentKind, Promise<AgentSignInStart>>());
   const shownOn = stamp ?? (repair ? bridge.getState().connection : NOWHERE);
@@ -1534,13 +1551,15 @@ export function FirstRun({
     // open row says so.
     if (done[agent]?.install === "pending" || (row && installs(row))) return;
     if (!row?.canInstall) return;
-    mark(agent, { install: "pending" });
+    installPresses.current[agent] = (installPresses.current[agent] ?? 0) + 1;
+    mark(agent, { install: "pending", pathChanged: undefined });
     bridge.invoke({ type: "installAgent", agent }).then(
       (end) =>
         mark(agent, {
           install: end.result === "failed" ? end.reason : undefined,
           during: end.result === "failed" ? end.during : undefined,
           installerRan: undefined,
+          pathChanged: end.pathChanged,
         }),
       () => mark(agent, { install: "no-answer", installerRan: undefined }),
     );
@@ -1650,12 +1669,20 @@ export function FirstRun({
     if (repair) return repair.checkAgain();
     const before = signIns.current[agent];
     const on = bridge.getState().connection.hello;
+    // Such a refusal stands until the program is found: the maker's command stays in view.
+    const ended = done[agent]?.install;
+    const kept = byCommandOnly(ended) ? ended : undefined;
+    const press = installPresses.current[agent];
     void bridge
       .invoke({ type: "refreshAccounts", fresh: true })
       .catch(() => {})
       .then(() => {
         if (sameSignIn(before, signIns.current[agent], on, bridge.getState().connection.hello))
-          mark(agent, { install: undefined, signIn: undefined });
+          mark(agent, {
+            // An install pressed meanwhile keeps its own state.
+            ...(installPresses.current[agent] === press && { install: kept }),
+            signIn: undefined,
+          });
       });
   };
   // The rows listed, and those folded under More agents.
@@ -1804,6 +1831,8 @@ export function FirstRun({
       const installing = underWay !== null;
       const byHand = !row.canInstall || mine.install === "not-supported";
       const how = installEnd(row, mine.install);
+      /** The Windows computer an install there ends with Clawtrate on. */
+      const endsOn = scriptAddress(row.installCommand) === undefined ? undefined : computer;
       /** The maker's command, behind Other ways, with `more` under it. */
       const byCommand = (more?: ReactNode) =>
         row.installCommand && (
@@ -1819,7 +1848,11 @@ export function FirstRun({
             n={1}
             at="now"
             title={W.install(facts.name)}
-            line={agent === "claude" ? W.notHere(computer) : toSetUp(agent, computer)}
+            line={beforePress(
+              "Install",
+              agent === "claude" ? W.notHere(computer) : toSetUp(agent, computer),
+              row,
+            )}
             action={
               <Button
                 primary={primary}
@@ -1840,7 +1873,9 @@ export function FirstRun({
             line={
               underWay.installer && (
                 <>
-                  {row.installSlow ? W.installingLong : W.installingLine(facts.maker)}{" "}
+                  {row.installSlow
+                    ? W.installingLong(endsOn)
+                    : W.installingLine(facts.maker, endsOn)}{" "}
                   <button
                     type="button"
                     className="fr-link"
@@ -1872,6 +1907,25 @@ export function FirstRun({
             {byCommand()}
           </Step>
         );
+      else if (byCommandOnly(mine.install))
+        first = (
+          <Step
+            n={1}
+            at="now"
+            title={INSTALL_ENDS[mine.install]!(facts.name, computer)}
+            line={W.runCommand(facts.maker, "PowerShell")}
+          >
+            {row.installCommand && <Code line={row.installCommand} />}
+            <div className="fr-acts">
+              <Button primary={primary} onClick={() => checkAgain(agent)}>
+                {W.checkAgain}
+              </Button>
+              <Button primary={false} onClick={() => install(agent)}>
+                {W.tryAgain}
+              </Button>
+            </div>
+          </Step>
+        );
       else if (mine.install === "timed-out")
         first = (
           <Step n={1} at="now" title={W.slow} line={W.slowLine(mine.during)}>
@@ -1888,7 +1942,10 @@ export function FirstRun({
             n={1}
             at="now"
             title={how === "busy" ? W.beingInstalled(facts.name) : W.didntInstall(facts.name)}
-            line={INSTALL_ENDS[how as Failure]?.(facts.name, computer, mine.during)}
+            line={
+              (INSTALL_ENDS[how as Failure]?.(facts.name, computer, mine.during) ?? "") +
+              leftBehind(how, row, computer)
+            }
           >
             <div className="fr-acts">
               <Button primary={primary} onClick={() => install(agent)}>
@@ -2186,7 +2243,7 @@ export function FirstRun({
         </span>
       );
     } else if (state === "not-found") {
-      line = toSetUp(agent, computer);
+      line = beforePress(W.setUp, toSetUp(agent, computer), row);
       end = (
         <Button primary={lead === agent} label={setUpLabel} onClick={() => install(agent)}>
           {W.setUp}
@@ -2231,6 +2288,11 @@ export function FirstRun({
           <div className="fr-grow">
             <p className="fr-name">{facts.name}</p>
             <p className="fr-line">{line}</p>
+            {done[agent]?.pathChanged && (
+              <p className="fr-line" role="status">
+                {W.pathChanged(facts.name)}
+              </p>
+            )}
           </div>
           {end}
         </div>

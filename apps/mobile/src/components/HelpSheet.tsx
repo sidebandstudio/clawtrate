@@ -51,6 +51,7 @@ import { fixLabel, HELP_WORDS, OUTCOME_WORDS } from "../../../../packages/ui/src
 import {
   DEVICE_LINE,
   FIRST_RUN_WORDS as W,
+  installerNote,
 } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import {
   helpReport,
@@ -340,6 +341,11 @@ export function HelpSheet({
                 const { account } = check;
                 const held = doing !== null && doing.key === account ? doing : null;
                 const offered = offeredFix(check);
+                const missing =
+                  offered === "install" && account !== undefined
+                    ? state.engineAgents?.find((each) => each.agent === signInOf(account).agent)
+                    : undefined;
+                const before = missing && installerNote("Install", missing);
                 const spoken = [check.line, check.instead, reason, from].filter(Boolean);
                 return (
                   // The engine checks each of its programs under one id.
@@ -384,6 +390,7 @@ export function HelpSheet({
                         spacing={8}
                         modifiers={[padding({ leading: MARK_WIDTH + MARK_GAP })]}
                       >
+                        {before === undefined ? null : note(before)}
                         {held?.step === "device" || held?.step === "paste"
                           ? null
                           : bordered(
@@ -398,6 +405,9 @@ export function HelpSheet({
                   </VStack>
                 );
               })}
+              {signIn.pathChanged === null ? null : (
+                <UIText modifiers={[foregroundStyle(c.text)]}>{signIn.pathChanged}</UIText>
+              )}
             </Section>
             {taker === null ? null : (
               <Section modifiers={[listRowBackground(c["bg-bubble"])]}>

@@ -59,7 +59,7 @@ afterEach(async () => {
 });
 
 /** The page with one agent row; each install is answered when the test says. */
-async function mount(first = row()) {
+async function mount(first = row(), fromNewBot = false) {
   const answers: ((end: AgentInstallEnd) => void)[] = [];
   const calls: string[] = [];
   bridge = {
@@ -75,6 +75,7 @@ async function mount(first = row()) {
       agents: [agent],
       accounts: [],
       computer: "Fixture",
+      ...(fromNewBot && { fromNewBot, opened: agent.agent }),
       onClose: () => {},
       onStart: () => {},
     });
@@ -98,6 +99,8 @@ async function mount(first = row()) {
 }
 
 const MAKERS = "With OpenAI's own installer. It keeps going if you leave this page. Show command";
+const ON_WINDOWS =
+  "$env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex";
 const LONG = "This can take a few minutes. It keeps going if you leave this page. Show command";
 
 describe("an install on the first-run page", () => {
@@ -173,6 +176,45 @@ describe("an install on the first-run page", () => {
       expect(page.says()[0]).toBe(W.installStep[installStep]("Codex", "OpenAI"));
       expect(page.calls).toEqual([]);
       await act(() => tree!.unmount());
+    }
+  });
+
+  it("#5731: on Windows, New bot's Install says whose installer it downloads and runs, and from where, before the press", async () => {
+    const page = await mount(row({ installCommand: ON_WINDOWS }), true);
+    expect(page.says().join(" ")).toContain(
+      "Install downloads and runs OpenAI's own installer from https://chatgpt.com/codex/install.ps1. It adds Codex's folder to your PATH, so codex works in a terminal.",
+    );
+    expect(page.calls).toEqual([]);
+    await page.press("Install");
+    expect(page.calls).toEqual(["installAgent"]);
+    // Elsewhere nothing is added.
+    await act(() => tree!.unmount());
+    const mac = await mount(row({ installCommand: "curl install.sh | sh" }), true);
+    expect(mac.says().join(" ")).not.toContain("downloads and runs");
+  });
+
+  it("#5731: on Windows, an install that goes on says that quitting stops it, and one that stopped part-way what may be left", async () => {
+    const page = await mount(row({ installCommand: ON_WINDOWS }));
+    await page.press(W.setUp);
+    const give = (change: Partial<EngineAgent>) =>
+      page.give({ installCommand: ON_WINDOWS, ...change });
+    await give({ installing: true });
+    const stops = "if you leave this page, but stops if you quit Clawtrate on Fixture.";
+    expect(page.says()[1]).toContain(stops);
+    await give({ installing: true, installSlow: true });
+    expect(page.says()[1]).toContain(`This can take a few minutes. It keeps going ${stops}`);
+    await give({});
+    const left = " Files it had downloaded may still be on Fixture.";
+    for (const [index, [reason, says]] of (
+      [
+        ["installer-failed", `Its installer stopped with an error.${left}`],
+        ["too-long", `It took too long, so Clawtrate stopped it.${left}`],
+        ["cannot-start", "The installer couldn't be started."],
+      ] as const
+    ).entries()) {
+      await page.answer(index, { result: "failed", reason });
+      expect(page.says()[1]).toBe(says);
+      await page.press(W.tryAgain);
     }
   });
 

@@ -99,9 +99,49 @@ export const INSTALL_ENDS: Partial<
   "still-not-found": (name, where) =>
     `The installer finished, but ${name} still isn't on ${where}.`,
   "cannot-start": () => "The installer couldn't be started.",
+  "too-long": () => "It took too long, so Clawtrate stopped it.",
+  // Windows refused the saved installer: a PowerShell policy, application control or an antivirus.
+  "blocked-by-policy": (_, where) => `A security setting on ${where} stopped the installer.`,
+  "path-refused": (name) => `Clawtrate couldn't add ${name}'s folder to your PATH.`,
+  "as-administrator": () => "Clawtrate doesn't run an installer as administrator.",
   unfinished: () => "Its last install was cut off.",
   busy: () => "Try again in a few minutes.",
 };
+
+/** The address of the PowerShell script `installCommand` runs, on a Windows engine; else none. */
+export const scriptAddress = (installCommand: string | null | undefined): string | undefined =>
+  /\birm (https:\/\/\S+\.ps1)\b/u.exec(installCommand ?? "")?.[1];
+
+/**
+ * What pressing `button` on `row` does on a Windows engine, said before the press: whose installer
+ * it downloads and runs, from where, and for Codex what it adds to the person's PATH. None elsewhere.
+ */
+export const installerNote = (
+  button: string,
+  row: Pick<EngineAgent, "agent" | "canInstall" | "installCommand">,
+): string | undefined => {
+  const address = row.canInstall ? scriptAddress(row.installCommand) : undefined;
+  if (address === undefined) return undefined;
+  const { maker, name } = AGENT_FACTS[row.agent];
+  const runs = `${button} downloads and runs ${maker}'s own installer from ${address}.`;
+  return row.agent === "codex"
+    ? `${runs} It adds ${name}'s folder to your PATH, so codex works in a terminal.`
+    : runs;
+};
+
+/**
+ * On a Windows engine, what an install that failed so may leave: the installer ended with an error,
+ * or Clawtrate ended it. None elsewhere, and none where the installer never ran.
+ */
+export const leftBehind = (
+  reason: Failure | undefined,
+  row: Pick<EngineAgent, "installCommand"> | undefined,
+  where: string,
+): string =>
+  (reason === "installer-failed" || reason === "too-long") &&
+  scriptAddress(row?.installCommand) !== undefined
+    ? ` Files it had downloaded may still be on ${where}.`
+    : "";
 
 /** An older engine sends only the line shown under the model. A new look with no prices
  * overrides that line, which can still describe the last price the agent gave. */
@@ -115,6 +155,11 @@ export function openCodePrice(models: readonly CatalogModel[]) {
     ? "free"
     : "unknown";
 }
+
+const keepsGoing = (endsOn?: string) =>
+  `It keeps going if you leave this page${
+    endsOn === undefined ? "" : `, but stops if you quit Clawtrate on ${endsOn}`
+  }.`;
 
 export const FIRST_RUN_WORDS = {
   welcome: "Welcome to Clawtrate",
@@ -179,8 +224,9 @@ export const FIRST_RUN_WORDS = {
   step: (n: number) => `Step ${n} of 2`,
   installing: (name: string) => `Installing ${name}…`,
   checking: (name: string) => `Checking ${name}…`,
-  installingLine: (maker: string) =>
-    `With ${maker}'s own installer. It keeps going if you leave this page.`,
+  /** `endsOn`: the Windows computer where the install ends with Clawtrate; none on the others. */
+  installingLine: (maker: string, endsOn?: string) =>
+    `With ${maker}'s own installer. ${keepsGoing(endsOn)}`,
   /** In place of `installing`, while the engine knows the step; `size` only when it is given. */
   installStep: {
     fetch: (_name, maker) => `Getting ${maker}'s installer…`,
@@ -190,11 +236,14 @@ export const FIRST_RUN_WORDS = {
     check: (name) => `Checking ${name}…`,
   } satisfies Record<InstallStep, (name: string, maker: string, size?: string) => string>,
   /** In place of `installingLine` once it has gone on for half a minute. */
-  installingLong: "This can take a few minutes. It keeps going if you leave this page.",
+  installingLong: (endsOn?: string) => `This can take a few minutes. ${keepsGoing(endsOn)}`,
   installed: "Installed",
   install: (name: string) => `Install ${name}`,
   cantInstall: (where: string, maker: string) =>
     `Clawtrate can't install it on ${where} yet. Other ways has ${maker}'s command.`,
+  /** On Windows, after an install: which of the two it was can't be told. */
+  pathChanged: (name: string) =>
+    `${name}'s installer or another program changed your PATH. Clawtrate left it as it is.`,
   didntInstall: (name: string) => `${name} didn't finish installing.`,
   /** Another copy of the app or another engine started it. */
   beingInstalled: (name: string) => `${name} is being installed already.`,

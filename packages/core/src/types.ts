@@ -1981,11 +1981,16 @@ export type ImportLeftItem = { code: string; where: string; count?: number };
 export type InstallStep = "fetch" | "download" | "place" | "check";
 
 /** How `installAgent` or `updateAgent` ended: the engine's own answer. */
-export type AgentInstallEnd =
+export type AgentInstallEnd = (
   | { result: "already" | "installed" }
   | {
       result: "failed";
+      /** The first four come only from an engine on Windows. */
       reason:
+        | "blocked-by-policy"
+        | "as-administrator"
+        | "path-refused"
+        | "too-long"
         | "timed-out"
         | "installer-failed"
         | "still-not-found"
@@ -1996,7 +2001,11 @@ export type AgentInstallEnd =
         | "cannot-start";
       /** With `timed-out` and `installer-failed`: the last step the installer named, if any. */
       during?: InstallStep;
-    };
+    }
+) & {
+  /** On Windows: while it ran, something but the engine changed the person's PATH. That was left. */
+  pathChanged?: true;
+};
 
 /** The longest question `askAgent` takes, as the engine bounds it. */
 export const ASK_AGENT_PROMPT_MAX_CHARS = 32_000;

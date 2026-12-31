@@ -8,6 +8,7 @@ import {
   DEVICE_LINE,
   DEVICE_START,
   FIRST_RUN_WORDS as W,
+  installerNote,
   installs,
   isOff,
   startsSignIn,
@@ -151,6 +152,7 @@ export function AgentSetup({ state, setup }: { state: ClawtrateState; setup: Set
     const command = missing ? row.installCommand : row.signInCommand;
     const failure = held?.step === "said" ? held.words : null;
     const label = missing ? W.install(name) : W.signIn;
+    const before = missing && installerNote("Install", row);
     return (
       <>
         {failure && <Txt color="danger">{failure}</Txt>}
@@ -159,6 +161,11 @@ export function AgentSetup({ state, setup }: { state: ClawtrateState; setup: Set
             <Txt color="text-muted" size={S["text-sm"]}>
               {missing ? toSetUp(agent, computer) : W.notSignedInOn(name, computer)}
             </Txt>
+            {before && (
+              <Txt color="text-muted" size={S["text-sm"]}>
+                {before}
+              </Txt>
+            )}
             {!missing && DEVICE_START[agent] && <Txt color="text-muted">{DEVICE_START[agent]}</Txt>}
             <Button
               label={label}
@@ -204,6 +211,7 @@ export function AgentSetup({ state, setup }: { state: ClawtrateState; setup: Set
           )
         );
       })}
+      {setup.pathChanged && <Txt color="text-muted">{setup.pathChanged}</Txt>}
       <Button testID="setup-check" label={W.checkAgain} onPress={setup.check} />
     </View>
   );
