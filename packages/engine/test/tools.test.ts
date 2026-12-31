@@ -3740,42 +3740,58 @@ if (process.argv[2] === "serve") {
   it.each([
     {
       when: "asked after the Stop",
+      ends: [],
       says: "This run was stopped before the question was asked, so the person never saw it. No answer will come.",
       left: [],
     },
     {
+      when: "open at the Stop",
+      ends: ["turn.stop"],
+      says: "You stopped waiting. The question stays open; its answer will come as a new message.",
+      left: ["open"],
+    },
+    {
       when: "open when its task is archived",
+      ends: ["task.archive"],
       says: "The question was closed without an answer. No answer will come.",
       left: ["closed"],
     },
     {
-      when: "open at the Stop",
-      says: "You stopped waiting. The question stays open; its answer will come as a new message.",
-      left: ["open"],
+      when: "skipped right before the Stop",
+      ends: ["request.skip", "turn.stop"],
+      says: "The person skipped the question.",
+      left: ["skipped"],
+    },
+    {
+      when: "answered right before the Stop",
+      ends: ["request.answer", "turn.stop"],
+      says: "You stopped waiting. The person has answered; it will come as a new message.",
+      left: ["answered"],
     },
   ])(
     "#6144: a stopped run is told what became of its question, one $when",
-    async ({ when, says, left }) => {
+    async ({ ends, says, left }) => {
       const stopped = Promise.withResolvers<void>();
       const e = await engine({ stop: () => stopped.promise });
       onTestFinished(() => stopped.resolve());
       const { taskId, token } = await e.working();
       const { call } = await e.client(token);
       const turnId = String(e.record.snapshot(taskId).turns[0]?.id);
-      const ask = () => call("ask_question", { question: "Which day?" });
-      let reply: ReturnType<typeof ask>;
-      if (when.includes("after")) {
-        e.commit("turn.stop", { turnId });
-        reply = ask();
-      } else {
-        const asked = until(e.record, (event) => event.kind === "request.changed");
-        reply = ask();
-        await asked;
-        if (when.includes("archived")) e.commit("task.archive", { taskId, stop: true });
-        else e.commit("turn.stop", { turnId });
+      if (ends.length === 0) e.commit("turn.stop", { turnId });
+      const asked = until(e.record, (event) => event.kind === "request.changed");
+      const reply = call("ask_question", { question: "Which day?" });
+      if (ends.length > 0) {
+        const { requestId } = (await asked).payload;
+        const given = { taskId, turnId, requestId, stop: true, answer: { text: "Monday" } };
+        for (const kind of ends) expect(e.commit(kind, given).receipt.error).toBeNull();
       }
       expect(await reply).toEqual({ text: says, error: false });
-      expect(e.record.snapshot(taskId).requests.map(({ status }) => status)).toEqual(left);
+      const requests = e.record.view((state) => state.requestsOf(turnId));
+      expect(requests.map(({ status }) => status)).toEqual(left);
+      if (!ends.includes("request.answer")) return;
+      // The answer does come as a message, once the run has ended.
+      stopped.resolve();
+      await vi.waitFor(() => expect(e.given.at(-1)).toContain("Monday"));
     },
   );
 
