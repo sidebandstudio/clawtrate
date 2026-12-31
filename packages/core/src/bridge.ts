@@ -667,7 +667,7 @@ export type BridgeCommand =
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
   /** The "Turn time limit", in minutes, for every run this client starts (F-100). */
   // Direct paired sessions are already bound to one computer. A window must supply its stamp.
-  | { type: "setTurnLimit"; minutes: number; stamp?: HelloStamp }
+  | { type: "setTurnLimit"; minutes: number; stamp?: HelloStamp; seen?: number }
   /** Whether the bots of an engine that was copied from another computer work there (`engineCopied`). */
   | { type: "answerCopied"; here: boolean; stamp: HelloStamp }
   /**
@@ -2404,6 +2404,8 @@ export type BridgeCommand =
       readsOn?: true;
       settled?: true;
       after?: SearchedTo;
+      /** Read only the next page of settled titles. */
+      settledAfter?: SearchedTo;
       stamp?: HelloStamp;
     }
   /** One page of `cron.list` matching the query. */
@@ -3025,6 +3027,8 @@ export type HostInfo = {
   gatewayBefore?: GatewayBefore;
   /** The host runs on Clawtrate's engine, from its start: no gateway, address or token is asked. */
   engine?: true;
+  /** Only after the desktop host has installed the one-use draft place handlers. */
+  draftReturn?: true;
   /**
    * The update track this build runs on, as the desktop host's update service read it at start.
    * Here so a Beta numbered with three numbers says Beta before, or without, an update reading.
@@ -3139,6 +3143,8 @@ export type ClawtrateBridge = {
    * the web preview and the iPhone app.
    */
   notifications?: DesktopNotifications;
+  /** Opens Tailscale's HTTPS certificate controls in the browser. Only the host knows the URL. */
+  openTailscaleCertificates?(): Promise<boolean>;
   /**
    * Trackpad feedback for a moment, by its kind alone: the desktop host on a Mac, which gives it
    * only to the window in front and never in quick succession. Absent everywhere else.
@@ -6443,7 +6449,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setTurnLimit":
       if (typeof command.minutes !== "number" || !Number.isInteger(command.minutes))
         throw new Error("invalid turn limit");
-      return { type: "setTurnLimit", minutes: command.minutes, stamp: phoneStampOf(command.stamp) };
+      if (
+        command.seen !== undefined &&
+        (typeof command.seen !== "number" || !Number.isSafeInteger(command.seen))
+      )
+        throw new Error("invalid previous turn limit");
+      return {
+        type: "setTurnLimit",
+        minutes: command.minutes,
+        stamp: phoneStampOf(command.stamp),
+        ...(command.seen !== undefined && { seen: command.seen }),
+      };
     case "answerCopied":
       only(command, ["type", "here", "stamp"]);
       if (typeof command.here !== "boolean") throw new Error("invalid answer");
@@ -7651,6 +7667,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     case "searchMessages":
+      if (
+        command.settledAfter !== undefined &&
+        (command.settled !== true || command.botId !== null || command.after !== undefined)
+      )
+        throw new Error("invalid search");
       return {
         type: "searchMessages",
         query: searchQuery(command.query),
@@ -7658,6 +7679,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.readsOn === true && { readsOn: true }),
         ...(command.settled === true && { settled: true }),
         ...(command.after === undefined ? {} : { after: searchedTo(command.after) }),
+        ...(command.settledAfter === undefined
+          ? {}
+          : { settledAfter: searchedTo(command.settledAfter) }),
         ...(command.stamp === undefined ? {} : { stamp: phoneStampOf(command.stamp) }),
       };
     case "searchRoutines":

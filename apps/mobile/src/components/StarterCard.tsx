@@ -15,7 +15,7 @@ export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["
   const stack = stacked(useWindowDimensions().fontScale);
   const pictures = useRef(new Map<StarterBotId, Svg>());
   const capture = (id: StarterBotId) => capturePicture(pictures.current.get(id) ?? null);
-  const { rows, ticked, working, tick, add, dismiss } = starters;
+  const { rows, taken, ticked, working, tick, add, dismiss } = starters;
   const started = Object.keys(rows).length > 0;
   return (
     <View
@@ -35,7 +35,9 @@ export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["
         These bots use {starters.agent} like {starters.name} and wait for your first message.
       </Txt>
       {STARTER_BOTS.map((starter) => {
-        const { id, name, picture, line } = starter;
+        const { id, name, picture } = starter;
+        const hasName = taken.includes(id);
+        const line = hasName ? `Another bot is already called ${name}.` : starter.line;
         const checked = ticked.includes(id);
         if (started && !checked) return null;
         const row = rows[id];
@@ -49,8 +51,8 @@ export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["
               accessible={!started}
               accessibilityRole="checkbox"
               accessibilityLabel={`${name}, ${line}`}
-              accessibilityState={{ checked }}
-              disabled={started || working}
+              accessibilityState={{ checked, disabled: hasName }}
+              disabled={started || working || hasName}
               onPress={() => tick(id, !checked)}
               style={({ pressed }) => ({
                 minHeight: TOUCH.row,

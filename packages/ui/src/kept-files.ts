@@ -28,11 +28,11 @@ import {
   type Attached,
   type StoredFile,
 } from "./kept-file-lists.ts";
-import { isKeptSend, type KeptSendFile } from "./kept-sends.ts";
+import { isKeptSend, savedUpload, type KeptSendFile } from "./kept-sends.ts";
 import { unnamed, type SavedFile } from "./private-files.ts";
 import { holdFiles, reachable } from "./unsent-here.ts";
 
-export type { Attached } from "./kept-file-lists.ts";
+export { restoredReading, type Attached } from "./kept-file-lists.ts";
 
 /** A file given back to a draft, held where `info` names it. */
 export const attachedAs = ({ besideSecret, ...info }: SavedFile): Attached => ({
@@ -58,7 +58,7 @@ function entryOf(file: Attached): AttachmentInfo | null {
       mimeType: "application/octet-stream",
       sizeBytes: 0,
     });
-  if (!file.unreadable && !file.recalled) return file.info;
+  if (!file.unreadable && !file.recalled && (file.info || !file.reading)) return file.info;
   try {
     return attachmentInfoOf({
       ...{ id: file.key, fileName: file.name },
@@ -136,6 +136,12 @@ export const isUnreadFileList = (name: string): boolean => name.startsWith(UNREA
 /** The ids of all of them, as the box shows them. */
 const ORDER = "clawtrate.draft-file-order.";
 export const isFileOrder = (name: string): boolean => name.startsWith(ORDER);
+// Named before each try to write it, also after one that failed. The app can end between
+// the write and its answer. Only the answer counts as proof that the file is safe.
+const namedHere = (file: Attached) =>
+  isHere(file) &&
+  !file.besideSecret &&
+  (file.onDisk === true || file.wasNamed === true || (hasDisk() && file.info !== null));
 const LASTING: readonly {
   start: string;
   lasts(file: Attached): boolean;
@@ -146,17 +152,15 @@ const LASTING: readonly {
     lasts: (file) => file.onEngine === true,
     as: { onEngine: true },
   },
+  { start: HELD, lasts: namedHere, as: { onDisk: true } },
   {
-    start: HELD,
-    // Named before each try to write it, also after one that failed: the app can end between the
-    // write and its answer. Only the answer counts as proof that the file is safe.
+    start: UNREAD,
+    // Even when the bytes can't follow the question, keep its own missing file in the box.
     lasts: (file) =>
-      isHere(file) &&
-      !file.besideSecret &&
-      (file.onDisk === true || file.wasNamed === true || (hasDisk() && file.info !== null)),
-    as: { onDisk: true },
+      staysUnread(file) ||
+      (!!file.reading && !file.besideSecret && !file.onEngine && !namedHere(file)),
+    as: { info: null, unreadable: true },
   },
-  { start: UNREAD, lasts: staysUnread, as: { info: null, unreadable: true } },
 ];
 
 function storedOrder(key: string): string[] {
@@ -180,7 +184,12 @@ const savedOf = (files: readonly Attached[]): StoredFile[] =>
           ...(file.besideSecret && { besideSecret: true as const }),
         };
       if (file.besideSecret) return { ...unnamed(info), besideSecret: true as const };
-      return file.changed === undefined ? info : { ...info, changed: file.changed };
+      return {
+        ...info,
+        ...(file.changed !== undefined && { changed: file.changed }),
+        ...(file.reading && { reading: file.reading }),
+        ...(file.reading && file.missing && { missing: file.missing }),
+      };
     }),
   );
 const without = <T extends AttachmentInfo>(files: readonly T[], gone: readonly AttachmentInfo[]) =>
@@ -192,11 +201,19 @@ export function keptFilesOf(scope: string | null | undefined, taskKey: string): 
   const key = `${scope}|${taskKey}`;
   const here = kept.get(key) ?? [];
   const stored = LASTING.flatMap(({ start, as }) =>
-    without(storedAt(start + key), infosOf(here)).map(({ changed, recalled, ...info }) => ({
-      ...attachedAs(info),
-      ...(changed !== undefined && { changed }),
-      ...(start === UNREAD && recalled ? { recalled, info: null, missing: "sent" as const } : as),
-    })),
+    without(storedAt(start + key), infosOf(here)).map(
+      ({ changed, recalled, reading, missing, ...info }) => ({
+        ...attachedAs(info),
+        ...(changed !== undefined && { changed }),
+        ...(reading && { reading }),
+        ...(start === UNREAD && recalled
+          ? { recalled, info: null, missing: "sent" as const }
+          : reading && start === UNREAD
+            ? { missing: missing ?? ("gone" as const) }
+            : as),
+        ...(missing && { missing }),
+      }),
+    ),
   );
   if (stored.length === 0) return [...here];
   // Known here from now on, so a change this window makes (taken off, sent, moved) counts for them.
@@ -393,7 +410,10 @@ function storeFiles(): void {
         }
         const { there, full } = stored;
         // Only now a restart finds it.
-        if (there.includes(id)) markKept([id], { onDisk: true, unkept: undefined });
+        if (there.includes(id)) {
+          markKept([id], { onDisk: true, unkept: undefined });
+          savedUpload(id);
+        }
         if (!there.includes(id) || !isNamed(id))
           markKept([id], { unkept: full.includes(id) ? "full" : "other" });
       })

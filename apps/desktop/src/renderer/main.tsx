@@ -13,6 +13,7 @@ import {
 } from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { DraftReturn, draftReturn } from "../../../../packages/ui/src/draft-return.ts";
 import { StartupTitleBar } from "../../../../packages/ui/src/TitleBar.tsx";
 import { createDesktopBridge } from "./bridge-desktop.ts";
 import { createWebBridge } from "./bridge-web.ts";
@@ -41,7 +42,7 @@ async function boot() {
     // What is typed here is on the disk soon after, also when the app ends without a quit.
     copy = draftCopy(api);
     followStorageWrites(api.storageWritten, copy.changed);
-    // An update that installs by itself waits while anything here is unsent.
+    // A quit asks about what is unsent here, and an update that installs by itself waits for it.
     if (api.setUnsent) followUnsent(api.setUnsent);
     if (api.platform === "darwin")
       api.onDifferentiateColor((on) =>
@@ -75,7 +76,13 @@ async function boot() {
       : import.meta.env.MODE === "engine-test"
         ? (window as Window & { clawtrateTestBadge?: (count: number) => void }).clawtrateTestBadge
         : undefined;
-    const app = <App info={bridge.info} onUnreadCount={onUnreadCount} windowMenu={windowMenu} />;
+    const page = <App info={bridge.info} onUnreadCount={onUnreadCount} windowMenu={windowMenu} />;
+    const app =
+      bridge.info.draftReturn && api?.draftPlace ? (
+        <DraftReturn.Provider value={draftReturn(api.draftPlace)}>{page}</DraftReturn.Provider>
+      ) : (
+        page
+      );
     // An end-to-end check that opens its page with `clawtrateTestSendAsk` true gets the choice of
     // whether a bot may ask to send email. Only that build reads it: every other keeps its own.
     const sendAsk =

@@ -597,7 +597,10 @@ export type StatusLineView = {
   thought?: string | null;
   /** It waits for someone else, whom the phrase says. */
   waitsForAnother?: true;
-  /** How long the run has sent nothing, once that is long enough to say (F-642); absent otherwise. */
+  /**
+   * What stands beside the phrase: that the time limit comes (#7312), else how long the run has sent
+   * nothing, once that is long enough to say (F-642); absent otherwise.
+   */
   nothingNew?: string;
 };
 
@@ -672,6 +675,8 @@ export function statusLineFor(
     pausedOn?: string | undefined;
     /** The run waits while OpenCode loads the person's own tools (`Task.loadsTools`). */
     loadsTools?: boolean | undefined;
+    /** The minutes before the engine's time limit stops the run (`Task.limitIn`). */
+    limitIn?: number | undefined;
     /** The calls that have just ended and still say they run (`phraseCallOf`). */
     quick?: ReadonlySet<string>;
   },
@@ -814,7 +819,20 @@ export function statusLineFor(
   // Reconnecting and catching up keep their own lines, above; a run waiting on someone, also on the
   // person at its Mac, or stopping is never called quiet.
   const minutes = options.nothingNewFor ?? null;
-  if (minutes !== null && !options.pausedOn && !options.personAtMac && canGoQuiet(run, transcript))
+  if (
+    options.limitIn !== undefined &&
+    run.state !== "stopping" &&
+    run.state !== "waiting" &&
+    view.state !== "waiting" &&
+    view.badge !== "blocked"
+  )
+    view.nothingNew = `time limit in ${options.limitIn} min`;
+  else if (
+    minutes !== null &&
+    !options.pausedOn &&
+    !options.personAtMac &&
+    canGoQuiet(run, transcript)
+  )
     view.nothingNew = nothingNewWords(minutes);
   return view;
 }
@@ -1930,10 +1948,10 @@ export function turnErrorOf(
         : notRun.reason
     : ending.kind === "turn-limit"
       ? engine
-        ? `Clawtrate stopped it at the time limit set in Settings › ${limitPage}. Send a message to pick up where it left off.`
-        : "Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. Send a message to pick up where it left off."
+        ? `Clawtrate stopped it at the time limit set in Settings › ${limitPage}. ${GO_ON}`
+        : `Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. ${GO_ON}`
       : ending.kind === "gateway-timeout"
-        ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
+        ? `The gateway ended the turn so it would not hang. ${GO_ON}`
         : ending.kind === "failed"
           ? failedTurnReason(run, ending.reason, connection)
           : null;
@@ -2102,6 +2120,9 @@ function joinedWithAnd(words: readonly string[]): string {
   return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
+/** How a run that ended part way goes on: with the person's next message. */
+export const GO_ON = "Send a message to pick up where it left off.";
+
 /** What a run's restart note says, from its recovery alone: its lines, and what it offers. */
 export type RestartNote = {
   kind: "not-resumed" | "unknown" | "waiting" | "resumed";
@@ -2113,6 +2134,8 @@ export type RestartNote = {
   sendAgain: boolean;
   /** Review work, which takes the person to the last affected action or partial answer. */
   review: boolean;
+  /** `GO_ON` stands under it for whoever can write there: it began, and nothing sends it again. */
+  goesOn?: true;
 };
 
 /**
@@ -2155,6 +2178,7 @@ export function restartNoteOf(run: Run, bot: string): RestartNote | undefined {
         ],
         sendAgain: false,
         review: recovery.target !== undefined,
+        goesOn: true,
       };
     }
   }

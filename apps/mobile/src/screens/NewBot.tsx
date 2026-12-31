@@ -1,7 +1,9 @@
 import {
   cleanJob,
   isProposalRefused,
+  jobProblem,
   NEEDS_A_JOB,
+  newNameProblem,
   randomId,
   sameStamp,
   type ClawtrateState,
@@ -43,6 +45,7 @@ import {
   gatewayLine,
   levelWord,
   providerName,
+  stillLooking,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { useAgentSignIn } from "../agent-sign-in.ts";
 import { AgentSetup } from "../components/AgentSetup.tsx";
@@ -155,15 +158,17 @@ export function NewBotSheet({
   );
   const { send, client, redact, engine, simulator } = runtime;
   const machine = sharedMachineLabel(runtime);
-  const { accounts, bots, connection } = state;
+  const { bots, connection } = state;
   const stamp = useOpenedOn(connection);
   const same = sameStamp(stamp, connection);
   const connected = same && connection.status === "connected";
   const admin = connected && connection.canManage;
   const hasJob = jobGiven(draft.job);
-  const creation = same ? accounts.creation : null;
+  const creation = same ? state.accounts.creation : null;
   const partial = creation?.status === "partial" ? creation : null;
-  const onAccount = !!partial || (draft.step === "account" && hasJob);
+  const onAccount =
+    !!partial ||
+    (draft.step === "account" && jobProblem(draft.job) === null && draft.name.trim() !== "");
   const [startLook] = useState(() => firstLook(simulator));
   const picture = draft.picture ?? startLook;
   // The automatic picture alone isn't a draft.
@@ -171,6 +176,7 @@ export function NewBotSheet({
   const [looking, setLooking] = useState(false);
   const name = draft.name.trim() || "New bot";
   const svg = useRef<Svg>(null);
+  const nameField = useRef<ComponentRef<typeof TextInput>>(null);
   const jobField = useRef<ComponentRef<typeof TextInput>>(null);
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const jobGroup = useRef<ComponentRef<typeof View>>(null);
@@ -188,6 +194,8 @@ export function NewBotSheet({
   const active = useRef(false);
   const [working, setWorking] = useState(false);
   const [jobMissing, setJobMissing] = useState(false);
+  /** What Next found wrong with the name, until it is edited. */
+  const [nameProblem, setNameProblem] = useState<string | null>(null);
   /** What the last press's failure says, its picture's or its Create's. */
   const [problem, setProblem] = useState<string | null>(null);
   const { readingAccounts, refresh } = useRefreshAccounts(send, connected, connection.connectedAt);
@@ -198,7 +206,7 @@ export function NewBotSheet({
     };
   }, []);
   const signIn = useAgentSignIn(state);
-  const { currentRead, failed, ready, shared, on, answering, setup } = botAccounts(
+  const { accounts, currentRead, failed, ready, shared, on, answering, setup } = botAccounts(
     state,
     stamp,
     signIn.busy,
@@ -206,7 +214,7 @@ export function NewBotSheet({
   const named =
     on === undefined
       ? firstNewBotAccount(accounts, shared)
-      : answering.length === 1
+      : answering.length === 1 && !shared.some(stillLooking)
         ? answering[0]!.id
         : null;
   useEffect(() => {
@@ -276,15 +284,25 @@ export function NewBotSheet({
   });
   const changeStep = (step: NewBotDraft["step"]) => {
     if (foot.busy || (step === "look" && !canGoBack)) return;
-    if (step === "account" && !hasJob) {
-      setJobMissing(true);
-      const field = jobField.current;
-      if (field) {
-        field.focus();
-        AccessibilityInfo.sendAccessibilityEvent(field, "focus");
+    if (step === "account") {
+      // The bot of a Create whose answer never came can have the name already.
+      const nameWrong = newNameProblem(
+        creation?.uncertain || draft.submittedJob?.name === name ? [] : bots,
+        draft.name,
+      );
+      const jobWrong = jobProblem(draft.job);
+      setNameProblem(nameWrong && redact(nameWrong));
+      setJobMissing(!hasJob);
+      const wrong = nameWrong ?? jobWrong;
+      if (wrong !== null) {
+        const field = (nameWrong === null ? jobField : nameField).current;
+        if (field) {
+          field.focus();
+          AccessibilityInfo.sendAccessibilityEvent(field, "focus");
+        }
+        announce(redact(wrong));
+        return;
       }
-      announce(NEEDS_A_JOB);
-      return;
     }
     setDraft({ step });
   };
@@ -370,7 +388,8 @@ export function NewBotSheet({
     } catch (error) {
       if (!active.current || !sameStamp(stamp, client.store.get().connection)) return;
       // Refused: the next press is a new Create.
-      if (createOutcome(error) === "refused") setDraft({ tried: null });
+      if (createOutcome(error) === "refused")
+        setDraft({ tried: null, ...(engine && { submittedJob: null }) });
       const said = error instanceof Error ? error.message : String(error);
       if (draft.suggested && isProposalRefused(said)) setDraft({ suggested: null });
       if (live()) {
@@ -615,6 +634,7 @@ export function NewBotSheet({
                 </View>
               )}
               <TextInput
+                ref={nameField}
                 testID="new-bot-name"
                 accessibilityLabel="Name"
                 // At accessibility text sizes the keyboard can cover the picker's scroll area.
@@ -622,7 +642,12 @@ export function NewBotSheet({
                 placeholder="Name"
                 placeholderTextColor={c["text-faint"]}
                 value={draft.name}
-                onChangeText={(name) => setDraft({ name })}
+                onChangeText={(name) => {
+                  setDraft({ name });
+                  setNameProblem(null);
+                  // It named the bot by the name it had.
+                  setProblem(null);
+                }}
                 returnKeyType="next"
                 submitBehavior="submit"
                 onSubmitEditing={() => (hasJob ? changeStep("account") : jobField.current?.focus())}
@@ -637,6 +662,11 @@ export function NewBotSheet({
                   paddingHorizontal: 16,
                 }}
               />
+              {nameProblem !== null && (
+                <Txt testID="new-bot-name-error" color="danger" accessibilityRole="alert">
+                  {nameProblem}
+                </Txt>
+              )}
               <View ref={jobGroup} style={{ gap: 6 }}>
                 <Txt weight="medium" accessibilityElementsHidden>
                   {JOB_PROMPT}

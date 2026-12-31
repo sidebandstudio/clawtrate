@@ -910,6 +910,7 @@ const TranscriptView = memo(function TranscriptView({
         mac,
         announce: onAnnounce,
         loadsTools: task.loadsTools,
+        limitIn: task.limitIn,
         team: teamQuiet,
       }),
     [
@@ -2036,7 +2037,7 @@ function MainEmpty({
     stamp: GatewayStamp;
     since: number;
   }>();
-  // Read again when the bot changes its job from a chat, or that is undone (`instructionsRev`).
+  // Read again when its job changes, by the bot or on any device (`instructionsRev`).
   const instructionsRev = bot.instructionsRev ?? 0;
   useEffect(() => {
     if (!online) return;
@@ -2246,6 +2247,8 @@ type LiveOptions = {
   announce?: ((text: string) => void) | undefined;
   /** The run waits while OpenCode loads the person's own tools. */
   loadsTools?: boolean | undefined;
+  /** The minutes before the engine's time limit stops the run, once few are left (#7312). */
+  limitIn?: number | undefined;
   /** The calls that have just ended and still say they run (`useQuickSteps`). */
   quick?: ReadonlySet<string>;
   /**
@@ -2534,6 +2537,7 @@ export function buildLive(
     // does is still under a line of its own.
     const phrase =
       !options.team ||
+      (options.limitIn !== undefined && status.nothingNew !== undefined) ||
       !!status.thought ||
       !!options.pausedOn ||
       !!options.personAtMac ||

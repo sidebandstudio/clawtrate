@@ -31,16 +31,31 @@ export function useNotificationsSnapshot(
   const [snapshot, setSnapshot] = useState<NotificationsSnapshot | null>(null);
   useEffect(() => {
     if (!host) return;
-    let live = true;
-    const stop = host.subscribe((next) => setSnapshot(next));
-    void host.get().then(
-      (read) => {
-        if (live) setSnapshot(read);
-      },
-      () => {},
-    );
+    let revision = 0;
+    let warning = false;
+    const show = (next: NotificationsSnapshot) => {
+      revision++;
+      warning = next.system === "off" || next.system === "failed";
+      setSnapshot(next);
+    };
+    const read = () => {
+      const mine = ++revision;
+      void host.get().then(
+        (next) => {
+          if (mine === revision) show(next);
+        },
+        () => {},
+      );
+    };
+    const returned = () => {
+      if (warning) read();
+    };
+    const stop = host.subscribe(show);
+    read();
+    if (typeof window !== "undefined") window.addEventListener("focus", returned);
     return () => {
-      live = false;
+      revision++;
+      if (typeof window !== "undefined") window.removeEventListener("focus", returned);
       stop();
     };
   }, [host]);
@@ -168,6 +183,25 @@ export const botNotificationKey = (state: ClawtrateState, botId: string): string
 // Settings can open over a bot's own settings. A retry in either retires the other's earlier save.
 const botSaveStarts = new WeakMap<DesktopNotifications, Set<(id: string) => void>>();
 
+// A choice kept from the sidebar, which has no line for a refusal where the setting itself is shown.
+const keptListeners = new WeakMap<DesktopNotifications, Set<(id: string) => void>>();
+
+/** Tells each `listenChoiceKept` of `id`, a `botNotificationKey` or a `taskIdentity`. */
+export function tellChoiceKept(host: DesktopNotifications, id: string): void {
+  for (const listener of keptListeners.get(host) ?? []) listener(id);
+}
+
+/** Each choice the sidebar had kept, until the returned stop: an earlier refusal of it is over. */
+export function listenChoiceKept(
+  host: DesktopNotifications,
+  listener: (id: string) => void,
+): () => void {
+  const listeners = keptListeners.get(host) ?? new Set<(id: string) => void>();
+  keptListeners.set(host, listeners);
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
 /** The switch and "Off for a while" change the same setting. Only its latest save speaks. */
 export function useBotNotificationSaves(
   host: DesktopNotifications | undefined,
@@ -181,17 +215,21 @@ export function useBotNotificationSaves(
     const listeners = botSaveStarts.get(host) ?? new Set<(id: string) => void>();
     botSaveStarts.set(host, listeners);
     const requests = pending.current;
-    const clear = (id: string) => {
-      requests.delete(id);
+    const forget = (id: string) =>
       setErrors((was) => {
         if (!was.has(id)) return was;
         const next = new Map(was);
         next.delete(id);
         return next;
       });
+    const clear = (id: string) => {
+      requests.delete(id);
+      forget(id);
     };
     listeners.add(clear);
+    const stop = listenChoiceKept(host, forget);
     return () => {
+      stop();
       listeners.delete(clear);
       requests.clear();
     };

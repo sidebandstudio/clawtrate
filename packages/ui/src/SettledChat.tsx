@@ -4,12 +4,9 @@
 import type { ConnectionState } from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { useBridge } from "./bridge.tsx";
-import { GONE_WORDS as W, type GoneChat } from "./gone-chat.ts";
+import { GONE_WORDS as W, UNKNOWN_AFTER_MS, type GoneChat } from "./gone-chat.ts";
 import { screenStamp, shownStamp } from "./stamp.ts";
 import { couldnt, TASK_FAILED, TASK_SAID } from "./task-menu.ts";
-
-/** How long it isn't known before it is said: nearly always the answer is there by then. */
-const UNKNOWN_AFTER_MS = 1_500;
 
 export function SettledChat({
   gone,

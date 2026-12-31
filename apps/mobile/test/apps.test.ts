@@ -43,6 +43,10 @@ import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
 const text = vi.hoisted(() => ({ scale: 1 }));
+// Making an app looks at its page in this machine's browser, which a busy machine starts slowly.
+vi.mock("../../../packages/engine/src/tools/app-check.ts", () => ({
+  checkApp: async () => ({ problems: [] }),
+}));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   Platform: { OS: "ios" },
