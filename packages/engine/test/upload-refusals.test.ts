@@ -449,12 +449,13 @@ it.each(FULL)(
 it("#8761: only the device that began an upload can say that it is lost", async () => {
   const { call, connection, left, taskId } = await uploads();
   const { signal } = connection;
-  const phone = { deviceId: "phone" };
+  const from = (deviceId: string): Caller => ({ deviceId, host: "engine.test" });
+  const phone = from("phone");
   const begun = await call("file.put.begin", { taskId, name: "beds.pdf", size: 4 }, signal, phone);
   const { uploadId } = (begun as { value: { uploadId: string } }).value;
   const lost = (caller?: Caller) =>
     call("file.put.end", { uploadId, lost: true }, new AbortController().signal, caller);
-  for (const other of [{ deviceId: "tablet" }, undefined]) {
+  for (const other of [from("tablet"), undefined]) {
     expect(await lost(other)).toEqual(NOT_OPEN);
     expect(left()).toEqual([uploadId]);
   }
