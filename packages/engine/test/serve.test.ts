@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, createPrivateKey } from "node:crypto";
-import {
+import { syncBuiltinESMExports } from "node:module";
+import fs, {
   chmodSync,
   existsSync,
   lstatSync,
@@ -80,6 +81,7 @@ import type { GoogleOptions } from "../src/connections/accounts.ts";
 import { EARLY_BUILD, googleFrom } from "./google-module.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { SERVICE_ENV } from "../src/service.ts";
+import { ATTEMPT_FILE } from "../src/record-switch.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
 import { ENGINE_VERSION } from "../src/version.ts";
 import { DatabaseSync } from "node:sqlite";
@@ -2430,6 +2432,49 @@ describe("serve on an engine that holds its record closed", () => {
     expect(held.out.text).toBe(
       `The engine in ${home} is not open to apps. To see why, run \`clawtrate-engine status --home '${home}'\`.\n`,
     );
+  });
+});
+
+describe("serve on a record a file keeps closed", () => {
+  it("#5672: ends for its service to start it again, and goes on by hand", async () => {
+    const { personHome } = homes();
+    const home = join(personHome, "blocked");
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    openDatabase(join(home, "record.sqlite")).close();
+    const real = fs.readFileSync;
+    onTestFinished(() => {
+      fs.readFileSync = real;
+      syncBuiltinESMExports();
+    });
+    fs.readFileSync = ((...args: Parameters<typeof real>) => {
+      if (args[0] !== join(home, ATTEMPT_FILE)) return real(...args);
+      throw Object.assign(new Error("held"), { code: "EBUSY", syscall: "open", path: args[0] });
+    }) as typeof real;
+    syncBuiltinESMExports();
+    const serve = async (env: Record<string, string>) => {
+      const stop = new AbortController();
+      const serving = await runServe({
+        ...{
+          argv: ["--home", home],
+          agents: agents(),
+          env,
+          personHome,
+          platform: process.platform,
+        },
+        ...{ setUp: setUpStand(personHome).setUp, stdout: output().stream, stop: stop.signal },
+        ...{ makeSecret: () => RUN_SECRET, blockedMs: 20 },
+      });
+      expect(serving.engine.held).toEqual({ why: "blocked" });
+      return { stop, closed: serving.closed.then(() => "stopped", String) };
+    };
+    const own = await serve({ [SERVICE_ENV]: "1" });
+    const upAfter = (ms: number) => new Promise<string>((resolve) => setTimeout(resolve, ms, "up"));
+    onTestFinished(() => own.stop.abort());
+    expect(await Promise.race([own.closed, upAfter(5_000)])).toContain("look again");
+    const byHand = await serve({});
+    expect(await Promise.race([byHand.closed, upAfter(200)])).toBe("up");
+    byHand.stop.abort();
+    expect(await byHand.closed).toBe("stopped");
   });
 });
 

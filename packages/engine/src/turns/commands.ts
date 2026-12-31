@@ -60,6 +60,7 @@ import {
   UNTITLED,
 } from "../tasks/commands.ts";
 import { emojiOf, giverOf, type KeptReaction, marksOf } from "../tasks/marks.ts";
+import { FOLDER_HELD_LINE } from "../tasks/shown.ts";
 import { stillHere, writesIn } from "../devices/writes.ts";
 import type { Said } from "../earlier-answers.ts";
 import { senderOf } from "./sender.ts";
@@ -289,6 +290,12 @@ export function asksWithoutText(parts: string): string {
   if (added.length) groups.push(`your own ${new Intl.ListFormat("en-GB").format(added)}`);
   return `While this is on, ${groups.join(" and ")} stay off.`;
 }
+
+/**
+ * What is kept of a run that began while the bot's settings file couldn't be opened. That it went
+ * without accounts is added only as it is sent (`sentLineFor`): an older engine sends this to anyone.
+ */
+const folderHeldText = (bot: string): string => `Clawtrate couldn't open ${bot}'s settings file.`;
 
 /** What a chat says of a file that wasn't read because `agent` didn't say which it is. */
 const fileUnsaidText = (bot: string, agent: string): string =>
@@ -2556,6 +2563,7 @@ const RUNNER: Record<string, Decider> = {
       ...(subscriptionId === undefined ? {} : { subscriptionId }),
       ...(model === undefined ? {} : { model }),
       ...(folder === undefined ? {} : { folder }),
+      ...(command.payload.folderHeld === true && { folderHeld: true }),
       handed: turn.handed,
       // What a turn that only answers was told is in no conversation a later turn could go on with.
       ...(state.message(turn.messageId)?.via !== undefined &&
@@ -2598,6 +2606,7 @@ const RUNNER: Record<string, Decider> = {
       subscriptionId: on.subscriptionId,
       ...(on.model === null ? {} : { model: on.model }),
       folder: on.folder,
+      ...(command.payload.folderHeld === true && { folderHeld: true }),
     };
     return { events: [{ kind: "turn.resumed", taskId: turn.taskId, payload }], effects: [] };
   },
@@ -3162,22 +3171,29 @@ const RUNNER: Record<string, Decider> = {
    * means while it asks first: the connected tools it brings stay off (`folderToolsOff`), every
    * command asks (`folderAsksEach`), or its settings are left out (`folderSettingsOff`). The runner
    * has taken the paths out; each is cut again here. That a file wasn't read (`fileUnsaid`) is one
-   * of words, so an app of any version shows it.
+   * of words, so an app of any version shows it. That a run went without its bot's accounts
+   * (`accountsOff`) is too, under a mark by which only those who see the accounts are sent it.
    */
   "turn.notice"(state, command, newId) {
     const taskId = text(command, "taskId");
     if (taskId === undefined || !state.task(taskId)) return NOTHING;
-    const { fileUnsaid, agent } = command.payload;
-    const line = fileUnsaid === true ? undefined : noticeLine(command.payload);
-    if (line === undefined && fileUnsaid !== true) return NOTHING;
+    const { accountsOff, fileUnsaid, agent } = command.payload;
+    const words = accountsOff === true || fileUnsaid === true;
+    const line = words ? undefined : noticeLine(command.payload);
+    if (line === undefined && !words) return NOTHING;
     const bot = state.bot(state.task(taskId)!.botId)?.name ?? "The bot";
     const payload = {
       messageId: newId(),
       role: "system",
-      text: line ? noticeLineText(line, bot) : fileUnsaidText(bot, AGENT_NAMES[agent as BotAgent]),
+      text: line
+        ? noticeLineText(line, bot)
+        : accountsOff === true
+          ? folderHeldText(bot)
+          : fileUnsaidText(bot, AGENT_NAMES[agent as BotAgent]),
       status: "whole",
       ordinal: nextOrdinal(state, taskId),
       ...(line && { line }),
+      ...(accountsOff === true && { line: { kind: FOLDER_HELD_LINE } }),
     };
     return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
   },
@@ -3735,6 +3751,11 @@ export const unsaidLine = (program: string, bot: string): string =>
 /** The same of one it never answered before it ended. */
 export const stoppedUnsaidLine = (program: string, bot: string): string =>
   `${program} stopped before Clawtrate could tell whether ${bot} got this. Check what ${bot} did before you send it again.`;
+
+/** Said of a run with more to save than `UNSAVED_MAX_BYTES`: it is ended, or its last words are lost. */
+export const NOT_SAVED_LINE =
+  "The rest of this run couldn't be saved, so it's missing here. " +
+  "Check what the bot did before you send it again.";
 
 /** Why the steered `message` ends failed: its program is `silent` or `stopped`, or the engine ended. */
 function unsaid(state: StateView, message: Message, why: "silent" | "stopped" | undefined) {

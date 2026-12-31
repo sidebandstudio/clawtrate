@@ -471,6 +471,11 @@ export interface StateView
    * an answer from before the team began.
    */
   decidedBy(turnIds: readonly string[]): (string | null)[];
+  /**
+   * Set while the bot's settings file can't be opened (`bots/folder-held.ts`), and then the same for
+   * as long as that lasts: its accounts and its Slack and Discord links give it nothing meanwhile.
+   */
+  folderHeld(botId: string): string | undefined;
   /** Whether the bot may use an account the original owner connected, in some way, as it is now. */
   usesOwnersAccounts(botId: string): boolean;
   /**
@@ -538,6 +543,8 @@ export interface StateView
    * computer too. One that ended before its agent had its message keeps it. Undefined for any other.
    */
   heldTo(turnId: string): string | undefined;
+  /** Whether the turn began while its bot's settings file couldn't be opened: it gets no accounts. */
+  beganHeld(turnId: string): boolean;
   /** What a person's message was sent for, on a turn that waits or runs (`SentFor`). */
   sentFor(turnId: string): SentFor | undefined;
   /** What a message a person sends to the task now is sent for; `botId`: to a new task of that bot. */

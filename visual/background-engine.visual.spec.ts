@@ -282,6 +282,20 @@ const STATES: {
     buttons: ["Go back to 1.4.0", "Open without them"],
   },
   {
+    name: "held-copy-gone",
+    foot: "Not connected",
+    title: "Your bots on this Mac couldn't finish updating",
+    line: "Restart this Mac, then press Try again.",
+    buttons: ["Try again", "Open without them"],
+  },
+  {
+    name: "held-blocked",
+    foot: "Not connected",
+    title: "Your bots on this Mac couldn't finish updating",
+    line: "Another program is using ~/.clawtrate-engine/engine-start.json. Your data is safe. The update tries again by itself every five minutes. If this keeps happening, restart this Mac.",
+    buttons: ["Try again", "Open without them"],
+  },
+  {
     name: "going-back",
     foot: "Going back…",
     title: "Your bots on this Mac couldn't finish updating",

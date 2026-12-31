@@ -15,7 +15,7 @@ import {
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { askedUpdates, UPDATE_LOOK_MS } from "../src/asked-update.ts";
-import { SCHEMA_VERSION, startEngine } from "../src/index.ts";
+import { ENGINE_PROTOCOL, SCHEMA_VERSION, startEngine } from "../src/index.ts";
 import { retireSwitch, writeSwitch } from "../src/record-switch.ts";
 import { SETTING_CHANGE_NOTHING_TO_UNDO } from "../src/setting-changes.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "../src/tools/asking.ts";
@@ -30,7 +30,7 @@ import {
 import { processStartedAt, UPDATE_LOCK } from "../src/update.ts";
 import { updateCallers, type StartUpdate } from "../src/update-calls.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const ALLOW: RequestAnswer = { optionId: "allow_once" };
 const DECLINE: RequestAnswer = { optionId: "decline" };
@@ -478,6 +478,27 @@ async function start(
   onTestFinished(() => engine.close());
   return { engine, peer: await owner(engine.port) };
 }
+
+it("#4280: the welcome says of the desktop app's own engine alone that it runs with the app", async () => {
+  const computer = { host: "mini-2", os: "macOS 26", arch: "arm64" };
+  const told = async (given: Partial<Parameters<typeof startEngine>[0]>) => {
+    const engine = await startEngine({
+      home: tempDir("clawtrate-with-app-"),
+      ownerSecret: SECRET,
+      agents: new Map(),
+      env: {},
+      ...given,
+    });
+    onTestFinished(() => engine.close());
+    const peer = await connect(engine.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    return (await peer.next()).computer;
+  };
+  expect(await told({ computer })).toEqual({ ...computer, withApp: true });
+  const update = () => Promise.reject(new Error("Not in this test."));
+  expect(await told({ computer, update })).toEqual(computer);
+  expect(await told({})).toBeUndefined();
+});
 
 let ids = 0;
 async function until(peer: Peer, found: (frame: Frame) => boolean): Promise<Frame> {

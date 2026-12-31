@@ -130,8 +130,9 @@ export class EnginePortTakenError extends Error {
 /**
  * The engine didn't start: it holds its record closed, as it was before this version changed it
  * (`failing`; as this version changed it where the copy is gone), or unchanged for want of a copy
- * (`no-copy`), or it had no room to change it or to put it back (`no-space`). Told apart from a
- * start still under way and from an engine that can't be reached by this code alone.
+ * (`no-copy`), or as it was found where it can't read or change a file it needs (`blocked`), or it
+ * had no room to change it or to put it back (`no-space`). Told apart from a start still under way
+ * and from an engine that can't be reached by this code alone.
  */
 export class EngineHeldError extends Error {
   readonly code = "HELD";
@@ -144,7 +145,9 @@ export class EngineHeldError extends Error {
         ? `The engine failed to start after changing its record, and ${held.copyGone ? "could not put it back" : "put it back"}.`
         : why === "no-space"
           ? "The engine had no room to change its record or to put it back."
-          : "The engine could not keep a copy of its record before changing it.",
+          : why === "blocked"
+            ? `The engine is staying closed.${held.reason === undefined ? "" : ` ${held.reason}`}`
+            : "The engine could not keep a copy of its record before changing it.",
     );
     this.name = "EngineHeldError";
     this.why = why;
@@ -158,7 +161,7 @@ const isHeld = (data: unknown): data is EngineHeld => {
   return (
     failed?.type === "failed" &&
     failed.code === "HELD" &&
-    (failed.why === "failing" || failed.why === "no-copy" || failed.why === "no-space") &&
+    ["failing", "no-copy", "blocked", "no-space"].includes(failed.why!) &&
     whole(failed.failures) &&
     whole(failed.needed) &&
     whole(failed.free) &&
@@ -582,13 +585,16 @@ export function heldDetail(
   if (held.why === "no-space") {
     return "Not enough space to update your chats. Free up some space, then try again. Your chats are safe.";
   }
+  const here = platform === "darwin" ? "this Mac" : "this computer";
+  const reason = held.reason === undefined ? "" : ` ${clause(held.reason)}.`;
+  if (held.why === "blocked") {
+    return `Clawtrate can't go on with this update yet.${reason} Your chats are safe. Fix that, then try again. If it goes on, restart ${here}.`;
+  }
   if (held.why === "no-copy") {
     if (held.needed !== undefined && held.free !== undefined) {
-      const here = platform === "darwin" ? "this Mac" : "this computer";
       return `Clawtrate needs ${megabytes(held.needed)} MB free to keep a copy of its records before this update changes them, and ${here} has ${megabytes(held.free)} MB, so the update wasn't installed. Free some space, then try again.`;
     }
-    const detail = held.reason === undefined ? "" : ` (${clause(held.reason)})`;
-    return `Clawtrate couldn't keep a copy of its records before this update changes them${detail}, so the update wasn't installed. Try again, or reinstall the version of Clawtrate you had before.`;
+    return `Clawtrate couldn't keep a copy of its records before this update changes them, so the update wasn't installed.${reason} Try again, or reinstall the version of Clawtrate you had before.`;
   }
   if (held.copyGone) {
     // The version before can't open these records, so going back to it is no way out.

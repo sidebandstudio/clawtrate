@@ -1003,7 +1003,8 @@ function ownBotJson(
 ): boolean {
   const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES, true);
   confirmFolders(folders);
-  const found = read && parseBotSettings(read.text, KNOWN_AGENTS);
+  // Of one too large only a part was read, and that says nothing of the rest.
+  const found = read && !read.cut ? parseBotSettings(read.text, KNOWN_AGENTS) : undefined;
   if (found ? found.id !== bot.id || found.createdAt !== bot.createdAt : ownOnly) {
     throw new BotError("not-found", "no such bot");
   }
@@ -1012,19 +1013,21 @@ function ownBotJson(
 
 /**
  * Whether `folder` in `root` is the bot's: the one of its id, unless named. A damaged settings file
- * can be rewritten, but cannot establish the bot's identity.
+ * can be rewritten, but cannot establish the bot's identity. A folder that can't be looked at now, or
+ * a settings file that can't be opened (`held`), says nothing yet.
  */
 export function folderIdentity(
   root: string,
   bot: Pick<Bot, "id" | "createdAt">,
   folder: string = bot.id,
   whole?: FoundBot["seen"],
-) {
+): "own" | "held" | "unverified" | "missing" {
   try {
-    const { folders } = botFolder(root, folder, whole);
-    return guard(label(bot.id), () => ownBotJson(folders, bot)) ? "own" : "unverified";
+    return guard(label(bot.id), () =>
+      ownBotJson(botFolder(root, folder, whole).folders, bot) ? "own" : "unverified",
+    );
   } catch (error) {
-    return isUnavailable(error) ? "unverified" : "missing";
+    return isUnavailable(error) ? "held" : "missing";
   }
 }
 
