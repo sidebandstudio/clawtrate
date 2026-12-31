@@ -3114,11 +3114,13 @@ export type ClawtrateBridge = {
   }): Promise<HandedFilesSaveResult>;
   /**
    * Open a picture the viewer holds in the system's default app for its type (#1385): the
-   * desktop host writes its bytes to a file of its own in the app's temporary folder and asks
+   * desktop host saves a checked PNG to Downloads or a chosen folder and asks
    * the system to open it. Only the picture types a conversation draws, checked from the bytes.
    * Absent where the host has no system to ask: the web preview.
    */
   openPicture?(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
+  /** Reveal a recent picture by the host's receipt. The page never supplies a path. */
+  showPicture?(id: string): Promise<boolean>;
   /**
    * After the bridge reconnects, a task is held again only once the host accepts its open.
    * A refusal includes the host's reason, a successful open has no error.
@@ -3258,8 +3260,11 @@ export type HandedFilesSaveResult =
       files: Array<{ status: "saved"; name: string } | { status: "failed"; message: string }>;
     };
 
-/** How opening a picture in the default app ended: opened, or refused with the reason. */
-export type OpenPictureResult = { status: "opened" } | { status: "failed"; message: string };
+export type SavedPicture = { id: string; downloads: boolean; showLabel: string };
+export type OpenPictureResult =
+  | { status: "opened"; saved: SavedPicture }
+  | { status: "cancelled" }
+  | { status: "failed"; message: string; saved?: SavedPicture };
 
 /** What a host's reference to a start whose answer never came looks like: random, and nothing else. */
 export const START_REF = /^[0-9a-f]{32}$/;

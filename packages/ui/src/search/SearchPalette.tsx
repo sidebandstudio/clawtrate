@@ -548,8 +548,8 @@ export function SearchPalette({
   const [activeKey, setActiveKey] = useState<string | null>(null);
   /** The person moved the active row, by key or pointer, since the text last changed. */
   const chose = useRef(false);
-  /** The selected result can disappear while its chat is checked or its computer is away. */
-  const selected = useRef<Pick<Row, "chat" | "remote">>({});
+  /** The selected result can disappear: its message or chat is gone, or its computer is away. */
+  const selected = useRef<Partial<Pick<Row, "chat" | "remote" | "kind">>>({});
   const [opening, setOpening] = useState<Opening | null>(null);
   const [fileNote, setFileNote] = useState<string | null>(null);
   const [said, setSaid] = useState("");
@@ -681,6 +681,8 @@ export function SearchPalette({
   useEffect(() => {
     latest.current = { query, state, connected, kept, rawMessages };
   });
+  /** Counts the searches begun: a refresh from before the latest one would write older results. */
+  const searches = useRef(0);
   const lanes = useRef({ messages: Promise.resolve(), routines: Promise.resolve() });
   const pool = useRef<{ busy: number; queue: Array<() => void> }>({ busy: 0, queue: [] });
   /** The pause after typing before a query is asked: one at a time, cleared by every restart. */
@@ -823,7 +825,11 @@ export function SearchPalette({
 
   const searchMessages = useCallback(
     async (gen: number, q: string, refresh = false) => {
-      if (!refresh) setMessages({ status: "searching" });
+      if (!refresh) {
+        searches.current += 1;
+        setMessages({ status: "searching" });
+      }
+      const search = searches.current;
       await lanes.current.messages;
       if (gen !== generation.current) return;
       const listed = () =>
@@ -837,7 +843,7 @@ export function SearchPalette({
           () => latest.current.rawMessages,
           (after) => messagePage(gen, q, after),
         ).catch(() => null);
-        if (fresh && gen === generation.current) {
+        if (fresh && gen === generation.current && search === searches.current) {
           const keys = listed();
           setMessages((now) => refreshedMessages(now, fresh, keys));
         }
@@ -1123,7 +1129,7 @@ export function SearchPalette({
           if (gen !== generation.current) return;
           const stamped = stampFor(gen);
           if (stamped === null) return;
-          set(botId, { state: "pending" });
+          set(botId, { state: "pending", added: undefined });
           try {
             const reply = await withDeadline(
               bridge.invoke({ type: "searchMessages", query: q, botId, settled: true, ...stamped }),
@@ -1158,7 +1164,7 @@ export function SearchPalette({
         );
       const stamped = stampFor(gen);
       if (stamped === null) return;
-      set({ state: "pending" });
+      set({ state: "pending", added: undefined });
       withDeadline(
         bridge.invoke({ type: "searchMessages", query: q, botId, settled: true, ...stamped }),
         where,
@@ -2477,19 +2483,20 @@ export function SearchPalette({
   const held = options
     .flatMap((row) => (row.aside ? [row, row.aside] : [row]))
     .find((row) => row.key === (activeKey ?? preferred));
-  // If a chat or computer goes away, Enter waits for the same row or a new choice.
+  // If a chosen message, a chat or a computer goes away, Enter waits for the same row or a new choice.
   // Another computer can have the same chat key as this one.
   const away =
     !held &&
     activeKey !== null &&
     (selected.current.remote ||
+      (chose.current && selected.current.kind === "message") ||
       (selected.current.chat !== undefined && !taskByKey.has(selected.current.chat)));
   const active = held ?? (away || showUnread ? null : (options[0] ?? null));
   // The active row is held by identity, so a group filling in above it does not move it; only an
   // exact match arriving first takes its place, until the person moves it themselves.
   const first = options[0];
   const select = useCallback((row: Row) => {
-    selected.current = row.remote ? { remote: true } : { chat: row.chat };
+    selected.current = row.remote ? { remote: true } : { chat: row.chat, kind: row.kind };
     setActiveKey(row.key);
   }, []);
   useEffect(() => {

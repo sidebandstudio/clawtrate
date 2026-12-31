@@ -379,6 +379,21 @@ describe("joining an engine, on screen", () => {
     },
   );
 
+  it("#8489: with the camera refused, Scan's paste page opens iPhone Settings", async () => {
+    for (const status of ["ready", "camera-off"] as const) {
+      const renderer = await draw(
+        createElement(SetupCodeEntry, { source: "scan", onBack: () => {} }),
+        { engine: true, setupCodes: engineCodes("paired"), prepareScan: async () => status },
+      );
+      if (status === "ready") await press(renderer, "scan-setup-code-paste");
+      expect(ids(renderer).includes("open-iphone-settings")).toBe(status === "camera-off");
+      if (status === "ready") continue;
+      opened.length = 0;
+      await press(renderer, "open-iphone-settings");
+      expect(opened).toEqual(["app-settings:"]);
+    }
+  });
+
   it("#1399: Back from review returns to Scan for a scanned code", async () => {
     const renderer = await scanAndReview("paired");
     await press(renderer, "setup-code-back");

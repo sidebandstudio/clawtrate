@@ -14,6 +14,7 @@ import { TimerIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { machineName } from "../format.ts";
 import { ABOUT_YOU, ABOUT_YOU_ROW_LINE, factsWord } from "../memory/memory-groups.ts";
+import { useNewestChange } from "../newest-change.ts";
 import { unmarkedChangeWords } from "../others-chat-words.ts";
 import { AboutYouIcon } from "./page-icons.tsx";
 import {
@@ -81,7 +82,11 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
     from: number;
   } | null>(null);
   const saving = useRef<typeof draft>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [going, setGoing] = useState<typeof draft>(null);
+  const { error, setError, change } = useNewestChange(
+    "turn-limit",
+    "change how long a reply may run",
+  );
   // With a team it is the owner's to change: anyone else is shown it, and whose it is. A device
   // nobody marked is shown how to mark it.
   const { onlyReads } = state.connection;
@@ -105,22 +110,35 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
       return;
     }
     setError(null);
-    if (next === minutes) return setDraft(null);
+    const pending = going && sameStamp(going.stamp, draft.stamp) && going.address === draft.address;
+    setDraft(null);
+    if (pending && next === Number(going.text)) {
+      // Retyping cleared the reference. The same save still owes this field its answer.
+      saving.current = going;
+      return;
+    }
+    if (!pending && next === minutes) return;
     // Enter followed by blur saves once. A late answer must leave a newer edit alone.
     saving.current = draft;
-    void send({ type: "setTurnLimit", minutes: next, stamp: { ...draft.stamp, hello } }).then(
+    setGoing(draft);
+    change(
+      async () => {
+        try {
+          await send({ type: "setTurnLimit", minutes: next, stamp: { ...draft.stamp, hello } });
+        } catch (failure) {
+          if (saving.current !== draft) return;
+          const why = failure instanceof Error ? failure.message : String(failure);
+          if (why.includes(CHANGED_WHILE_CHOOSING))
+            throw new Error(CONNECTION_CHANGED, { cause: failure });
+          throw failure;
+        }
+        if (saving.current === draft) announce(`Replies stop after ${next} minutes`);
+      },
       () => {
-        if (saving.current !== draft) return;
-        saving.current = null;
-        setDraft(null);
-        announce(`Replies stop after ${next} minutes`);
+        if (saving.current === draft) saving.current = null;
+        setGoing((held) => (held === draft ? null : held));
       },
-      (failure: unknown) => {
-        if (saving.current !== draft) return;
-        saving.current = null;
-        const why = failure instanceof Error ? failure.message : String(failure);
-        setError(why.includes(CHANGED_WHILE_CHOOSING) ? CONNECTION_CHANGED : why);
-      },
+      () => setDraft((typed) => typed ?? draft),
     );
   };
   return (
@@ -160,7 +178,7 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
               min={1}
               max={1440}
               step={1}
-              value={draft?.text ?? String(minutes)}
+              value={draft?.text ?? going?.text ?? String(minutes)}
               data-testid="turn-limit"
               // Its unit is part of its name: "minutes" beside it is hidden from a screen reader.
               aria-labelledby="turn-limit-label turn-limit-unit"

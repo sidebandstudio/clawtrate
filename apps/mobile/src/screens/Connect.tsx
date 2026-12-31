@@ -39,7 +39,7 @@ import { BackIcon } from "../components/icons.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { SwipeBack } from "../components/SwipeBack.tsx";
 import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
-import { Button, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, PageTitle, PhoneSettings, RoundButton, Txt } from "../components/ui.tsx";
 import { APP_VERSION, SetupCodeScanner } from "../host/index.ts";
 import {
   inspectSetupCode,
@@ -866,6 +866,7 @@ export function SetupCodeEntry({
               {page.note}
             </Txt>
           )}
+          {page.note === C.cameraOff && <PhoneSettings />}
           <Field
             testID="setup-code-field"
             label={C.field}

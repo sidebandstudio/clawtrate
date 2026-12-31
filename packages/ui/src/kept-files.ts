@@ -51,7 +51,14 @@ export const attachedAs = ({ besideSecret, ...info }: SavedFile): Attached => ({
 
 /** What the browser keeps of a file: as the engine or the host holds it, or as one never read was. */
 function entryOf(file: Attached): AttachmentInfo | null {
-  if (!file.unreadable) return file.info;
+  if (file.recalled && file.besideSecret)
+    return unnamed({
+      id: file.key,
+      fileName: "",
+      mimeType: "application/octet-stream",
+      sizeBytes: 0,
+    });
+  if (!file.unreadable && !file.recalled) return file.info;
   try {
     return attachmentInfoOf({
       ...{ id: file.key, fileName: file.name },
@@ -62,9 +69,9 @@ function entryOf(file: Attached): AttachmentInfo | null {
     return null;
   }
 }
-/** One that could not be read, and says so after a restart too; never one added beside a secret. */
+/** A sent file still to be added again, or a file that could not be read. */
 const staysUnread = (file: Attached) =>
-  file.unreadable === true && !file.besideSecret && entryOf(file) !== null;
+  (!!file.recalled || (file.unreadable === true && !file.besideSecret)) && entryOf(file) !== null;
 /** A file that lives in this window alone: a restart loses it. */
 export const isOnlyHere = (file: Attached) =>
   !file.onEngine && (file.unkept !== undefined || (!file.onDisk && !staysUnread(file)));
@@ -166,6 +173,12 @@ const infosOf = (files: readonly Attached[]) => files.flatMap((file) => entryOf(
 const savedOf = (files: readonly Attached[]): StoredFile[] =>
   files.flatMap((file) =>
     infosOf([file]).map((info) => {
+      if (file.recalled)
+        return {
+          ...info,
+          recalled: file.recalled,
+          ...(file.besideSecret && { besideSecret: true as const }),
+        };
       if (file.besideSecret) return { ...unnamed(info), besideSecret: true as const };
       return file.changed === undefined ? info : { ...info, changed: file.changed };
     }),
@@ -179,10 +192,10 @@ export function keptFilesOf(scope: string | null | undefined, taskKey: string): 
   const key = `${scope}|${taskKey}`;
   const here = kept.get(key) ?? [];
   const stored = LASTING.flatMap(({ start, as }) =>
-    without(storedAt(start + key), infosOf(here)).map(({ changed, ...info }) => ({
+    without(storedAt(start + key), infosOf(here)).map(({ changed, recalled, ...info }) => ({
       ...attachedAs(info),
       ...(changed !== undefined && { changed }),
-      ...as,
+      ...(start === UNREAD && recalled ? { recalled, info: null, missing: "sent" as const } : as),
     })),
   );
   if (stored.length === 0) return [...here];

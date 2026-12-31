@@ -234,6 +234,7 @@ const api: DesktopHostApi = {
   saveWorkFile: (file) => ipcRenderer.invoke("clawtrate:saveWorkFile", file),
   saveHandedFiles: (files) => ipcRenderer.invoke("clawtrate:saveHandedFiles", files),
   openPicture: (file) => ipcRenderer.invoke("clawtrate:openPicture", file),
+  showPicture: (id) => ipcRenderer.invoke("clawtrate:showPicture", id),
   pasteSetupLink: () => ipcRenderer.invoke("clawtrate:pasteSetupLink"),
   chooseFolder: () => ipcRenderer.invoke("clawtrate:chooseFolder"),
   gatewayWelcomeSeen: () => ipcRenderer.invoke("clawtrate:gatewayWelcomeSeen"),

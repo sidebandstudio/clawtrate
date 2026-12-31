@@ -3330,6 +3330,17 @@ button.reaction {
   overflow-wrap: anywhere;
 }
 
+.picture-saved {
+  color: var(--text);
+}
+
+.picture-saved button {
+  display: block;
+  margin-top: 4px;
+  color: inherit;
+  text-decoration: underline;
+}
+
 /* The files you sent, above your words and on their side (#451). */
 .sent-files {
   display: flex;

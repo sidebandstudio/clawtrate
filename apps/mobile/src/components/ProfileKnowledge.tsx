@@ -9,7 +9,14 @@ import {
   type BotReferences,
   type Store,
 } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { Alert, AppState, Modal, TextInput, View } from "react-native";
 import {
   KeyboardAwareScrollView,
@@ -62,6 +69,8 @@ type Props = {
   canManage: boolean;
   editingSkill: (name: string) => boolean;
   changed: (use: W.ReferenceUse) => void;
+  /** Under the line that says the computer's Clawtrate is too old. */
+  update: ReactNode;
 };
 
 type Edit = { draft: Draft; saving: boolean; answered: number; error?: string };
@@ -119,6 +128,7 @@ function Knowledge({
   canManage,
   editingSkill,
   changed,
+  update,
   giving,
   setGiving,
   edit,
@@ -328,6 +338,7 @@ function Knowledge({
           {failure}
         </Txt>
       )}
+      {failure === UPDATE && listError !== UPDATE && update}
       {done && <Txt color="text-muted">{done}</Txt>}
       <Txt accessibilityRole="header" weight="strong">
         {W.hasHeading(name)}
@@ -338,6 +349,7 @@ function Knowledge({
           <Txt accessibilityRole="alert" color="danger">
             {W.listFailed(listError)}
           </Txt>
+          {listError === UPDATE && update}
           <Button label={W.TRY_AGAIN} onPress={retry} testID="knowledge-retry" />
         </>
       )}
