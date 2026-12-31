@@ -74,6 +74,17 @@ fs.writeFileSync(process.env.PROBE_OUT, JSON.stringify({
 Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);
 `;
 
+/** A made-up link, as Claude Code prints one beside opening its page. */
+const LINK = "https://claude.com/cai/oauth/authorize?code=true&state=made-up-4f1b";
+/** That, in place of the wait: it prints the link, then writes down the one line it is given. */
+const PRINTS = `${PROBE.slice(0, PROBE.indexOf("Atomics.wait"))}
+fs.writeSync(1, "Opening browser to sign in\\r\\n${LINK}\\r\\n");
+const given = Buffer.alloc(200);
+let size = 0;
+while (!given.subarray(0, size).includes(10)) size += fs.readSync(0, given, size, 100);
+fs.writeFileSync(process.env.PROBE_OUT + ".code", given.subarray(0, size));
+${PROBE.slice(PROBE.indexOf("Atomics.wait"))}`;
+
 /** An agent whose look finds it signed out; its sign-in's command is the real adapter's. */
 function signedOut(kind: "claude" | "codex"): AgentAdapter {
   const real = kind === "claude" ? new ClaudeAdapter() : new CodexAdapter({ version: "0.0.0" });
@@ -87,11 +98,11 @@ function signedOut(kind: "claude" | "codex"): AgentAdapter {
 }
 
 /** An engine on this computer whose agents' PATH is `folder`, its look done. */
-async function engineWith(folder: string, start = spawnSetUpProgram) {
+async function engineWith(folder: string, start = spawnSetUpProgram, script = PROBE) {
   const scratch = realpathSync(tempDir("win-sign-in-"));
   const out = join(scratch, "probe.json");
   const probe = join(scratch, "probe.cjs");
-  writeFileSync(probe, PROBE);
+  writeFileSync(probe, script);
   const env = {
     PATH: folder,
     SystemRoot: process.env.SystemRoot ?? "C:\\Windows",
@@ -110,9 +121,9 @@ async function engineWith(folder: string, start = spawnSetUpProgram) {
     cwd: realpathSync(tempDir("win-engine-")),
     clock: manualClock(),
     setUp: {
-      start: (launch) => {
+      start: (launch, output) => {
         launches.push(launch);
-        return start(launch);
+        return start(launch, output);
       },
       platform: "win32",
       home: realpathSync(tempDir("win-person-")),
@@ -145,16 +156,16 @@ async function engineWith(folder: string, start = spawnSetUpProgram) {
     return read;
   };
   await work.lookAll();
-  return { work, call, entry, launches, probed };
+  return { work, call, entry, launches, probed, out };
 }
 
 describe.runIf(process.platform === "win32")("a sign-in on a Windows disk", () => {
-  it("#2108: starts the claude.exe a session would find, directly, with no terminal or pipe, and Cancel ends it", async () => {
+  it("#2108: starts the claude.exe a session would find, directly, with no terminal, and Cancel ends it", async () => {
     const folder = realpathSync(tempDir("win-claude-"));
     const program = standIn(folder, "claude.exe");
-    const { call, entry, launches, probed } = await engineWith(folder);
+    const { call, entry, launches, probed } = await engineWith(folder, spawnSetUpProgram, PRINTS);
     expect(entry("claude")).toMatchObject({ state: "not-signed-in", canSignIn: true });
-    expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
+    expect(await call("agent.sign-in", { agent: "claude" })).toMatchObject({
       value: { result: "started", id: expect.any(String) },
     });
     expect(launches).toHaveLength(1);
@@ -166,7 +177,6 @@ describe.runIf(process.platform === "win32")("a sign-in on a Windows disk", () =
     expect(seen.argv.slice(1)).toEqual(["login"]);
     expect(realpathSync.native(seen.program)).toBe(realpathSync.native(program));
     expect(seen.terminals).toEqual([false, false, false]);
-    expect(seen.streams.filter((kind) => kind === "pipe" || kind === "socket")).toEqual([]);
     expect(entry("claude").signingIn).toBe(true);
     expect(running(seen.pid)).toBe(true);
     expect(await call("agent.sign-in.stop", { agent: "claude" })).toEqual({
@@ -176,10 +186,23 @@ describe.runIf(process.platform === "win32")("a sign-in on a Windows disk", () =
     expect(entry("claude")).toMatchObject({ signingIn: false, lastSignIn: "not-finished" });
   });
 
+  it("#8994: answers with the link that program prints, and the code it is given reaches it", async () => {
+    const folder = realpathSync(tempDir("win-claude-"));
+    standIn(folder, "claude.exe");
+    const { call, probed, out } = await engineWith(folder, spawnSetUpProgram, PRINTS);
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
+      value: { result: "started", id: expect.any(String), link: LINK, takesCode: true },
+    });
+    await probed();
+    const code = { agent: "claude", code: "made-up-code-73e1" };
+    expect(await call("agent.sign-in.code", code)).toEqual({ value: { result: "sent" } });
+    await until(() => expect(readFileSync(`${out}.code`, "utf8")).toBe(`${code.code}\n`));
+  });
+
   it("#2108: ends a sign-in's program when the engine closes", async () => {
     const folder = realpathSync(tempDir("win-claude-"));
     standIn(folder, "claude.exe");
-    const { work, call, probed } = await engineWith(folder);
+    const { work, call, probed } = await engineWith(folder, spawnSetUpProgram, PRINTS);
     expect(await call("agent.sign-in", { agent: "claude" })).toMatchObject({
       value: { result: "started" },
     });

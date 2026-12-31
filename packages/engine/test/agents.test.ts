@@ -280,7 +280,7 @@ function setUpStand() {
     stalled: [] as Child[],
     waits: [] as (Child & { launch: ProgramLaunch })[],
   };
-  const start = (launch: ProgramLaunch, output?: number) => {
+  const start = (launch: ProgramLaunch, output?: unknown) => {
     const { command, args } = launch;
     const onlyLock = args.slice(-2).join(" ") === "-c exit 0";
     const waits = args[0] === "-w";
@@ -290,7 +290,7 @@ function setUpStand() {
     const child = {
       exited,
       exit: (code: number | null) => ended({ code, signal: null, started: true }),
-      print: (line: string) => void writeSync(output!, `${line}\n`),
+      print: (line: string) => void writeSync(output as number, `${line}\n`),
       ends: 0,
       end: async () => {
         child.ends += 1;
