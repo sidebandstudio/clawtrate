@@ -11,6 +11,7 @@ import { win32 } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { PRODUCT_NAME } from "../../apps/desktop/src/main/identity.ts";
 import { SANDBOX_MARKERS, SANDBOX_SWITCHES } from "../../apps/desktop/src/setup/world.ts";
+import type { Main } from "./app.ts";
 
 /** The account's ordinary data folder, which a person's own start of the installed app keeps. */
 export const ordinaryProfile = (roamingAppData: string): string =>
@@ -529,36 +530,52 @@ export async function walkWindow(walk: Walk): Promise<Seen[]> {
 
 // --- The question before a restart stops a bot, which the app asks in a dialog of Windows. ---
 
-/** A question as it must be asked: its message, and its two buttons. */
+/** A question as it must be asked: its message, any detail under it, and its two buttons. */
 export interface QuitQuestion {
   message: string;
+  detail: string;
   /** The button that lets the restart go on. */
   press: string;
   /** The other one. */
   stay: string;
 }
 
-/** A dialog of Windows the app shows: its window, its words and its buttons by their ids. */
+/** A dialog of Windows the app shows, as one look read it. */
 export interface Asked {
+  /** Its window. */
   dialog: number;
-  words: string[];
+  /** Whether all of it was read: a dialog can go away meanwhile. */
+  whole: boolean;
+  /** What it says, each text with the name its place has: the message, or a detail under it. */
+  texts: { id: string; text: string }[];
   buttons: { id: number; name: string }[];
+  /** Any other name in it, such as its title bar's. */
+  words: string[];
 }
 
+/** The process whose dialogs are read and pressed, and its executable. */
+export type Asker = Pick<Main, "pid" | "started"> & { exe: string };
+
 /**
- * The PowerShell that reads the dialogs of Windows process `pid` shows, beside its window or owned
- * by it, as JSON for `parseQuestions`. It fails once the process is gone.
+ * Opens that process as `$p`, and fails unless it still runs and is that one. The open handle keeps
+ * its ID from naming another until the script ends.
  */
-export function questionsScript(pid: number): string {
-  const id = Number(pid);
-  return `
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
+const holdProcess = ({ pid, started, exe }: Asker) => `
+$p = Get-Process -Id ${Number(pid)}
+$null = $p.Handle
+if ($p.HasExited -or $p.StartTime.ToUniversalTime().Ticks -ne ${/^\d+$/.test(started) ? started : "-1"} -or
+  $p.Path -ne ${quoted(exe)}) { throw 'that process is gone' }`;
+
+/** The places of a task dialog's two texts, as UI Automation names them. */
+const MESSAGE = "MainInstruction";
+const CONTENT = "ContentText";
+
+/** Reads the dialogs that process `pid` shows, beside its window or owned by it, as `$questions`. */
+const readDialogs = (pid: number) => `
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $ae = [Windows.Automation.AutomationElement]
 $scope = [Windows.Automation.TreeScope]
-$null = Get-Process -Id ${id}
-$own = New-Object Windows.Automation.PropertyCondition($ae::ProcessIdProperty, ${id})
+$own = New-Object Windows.Automation.PropertyCondition($ae::ProcessIdProperty, ${Number(pid)})
 $shown = New-Object 'Collections.Generic.List[object]'
 foreach ($window in @($ae::RootElement.FindAll($scope::Children, $own))) {
   $shown.Add($window)
@@ -566,54 +583,93 @@ foreach ($window in @($ae::RootElement.FindAll($scope::Children, $own))) {
   foreach ($each in @($window.FindAll($scope::Children, $own))) { $shown.Add($each) }
 }
 $questions = New-Object 'Collections.Generic.List[object]'
+$known = New-Object 'Collections.Generic.List[int]'
 foreach ($box in $shown) {
+  $is = $false
+  $dialog = 0
+  $whole = $false
+  $texts = New-Object 'Collections.Generic.List[object]'
   $words = New-Object 'Collections.Generic.List[string]'
   $buttons = New-Object 'Collections.Generic.List[object]'
-  # A dialog can go away while it is read.
+  # A dialog that goes away while it is read still counts, with what was read of it.
   try {
     if ($box.Current.ClassName -ne '#32770') { continue }
+    $is = $true
     $dialog = [int]$box.Current.NativeWindowHandle
+    if ($known.Contains($dialog)) { continue }
+    $known.Add($dialog)
     foreach ($each in @($box.FindAll($scope::Descendants, $own))) {
       $name = [string]$each.Current.Name
       if (-not $name) { continue }
-      # Electron's message box is a task dialog, which names each button by its id.
-      if ($each.Current.AutomationId -match '^Command(Button|Link)_([0-9]+)$') {
+      # Electron's message box is a task dialog, which names each button by its id, and its texts
+      # by their places.
+      $id = [string]$each.Current.AutomationId
+      if ($id -match '^Command(Button|Link)_([0-9]+)$') {
         $buttons.Add([pscustomobject]@{ id = [int]$Matches[2]; name = $name })
+      } elseif ($each.Current.ControlType -eq [Windows.Automation.ControlType]::Text -or
+        $id -eq '${MESSAGE}' -or $id -eq '${CONTENT}') {
+        $texts.Add([pscustomobject]@{ id = $id; text = $name })
       } else { $words.Add($name) }
     }
-  } catch { continue }
-  $questions.Add([pscustomobject]@{ dialog = $dialog; words = $words.ToArray(); buttons = $buttons.ToArray() })
-}
+    $whole = $true
+  } catch { if (-not $is) { continue } }
+  $questions.Add([pscustomobject]@{
+    dialog = $dialog; whole = $whole; texts = $texts.ToArray(); buttons = $buttons.ToArray(); words = $words.ToArray()
+  })
+}`;
+
+/**
+ * The PowerShell that reads `asker`'s dialogs, as JSON for `parseQuestions`. It fails once the
+ * process is gone.
+ */
+export function questionsScript(asker: Asker): string {
+  return `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+${holdProcess(asker)}
+${readDialogs(asker.pid)}
 ConvertTo-Json -Compress -Depth 4 -InputObject ([pscustomobject]@{ questions = $questions.ToArray() })`;
 }
 
 /** `questionsScript`'s output. */
 export function parseQuestions(text: string): Asked[] {
-  return list((JSON.parse(text) as { questions?: unknown }).questions).map((each) => {
-    const { dialog, words, buttons } = (each ?? {}) as Record<string, unknown>;
-    return {
-      dialog: Number(dialog),
-      words: list(words).map(String),
-      buttons: list(buttons).map((button) => {
-        const { id, name } = (button ?? {}) as { id?: unknown; name?: unknown };
-        return { id: Number(id), name: String(name ?? "") };
-      }),
-    };
-  });
+  const each = (of: unknown) => list(of).map((one) => (one ?? {}) as Record<string, unknown>);
+  return each((JSON.parse(text) as { questions?: unknown }).questions).map((one) => ({
+    dialog: Number(one.dialog),
+    whole: one.whole === true,
+    texts: each(one.texts).map((said) => ({
+      id: String(said.id ?? ""),
+      text: String(said.text ?? ""),
+    })),
+    buttons: each(one.buttons).map(({ id, name }) => ({
+      id: Number(id),
+      name: String(name ?? ""),
+    })),
+    words: list(one.words).map(String),
+  }));
 }
 
 /**
- * What came of a press: the dialog went with it (`pressed`), it was still there three seconds later
- * (`still open`), or it had gone before the press reached it (`gone before`).
+ * What came of a press: Windows says the dialog took it (`sent`) or doesn't say so (`failed`), the
+ * dialog had gone (`gone`), or it said something else by then or wasn't alone (`changed`).
  */
-export type Press = "pressed" | "still open" | "gone before";
+export type Press = "sent" | "failed" | "gone" | "changed";
+
+/** What a dialog says and offers, line by line, as `pressScript` reads it again. */
+const linesOf = ({ texts, buttons }: Asked): string =>
+  [
+    ...texts.map(({ id, text }) => `${id}=${text}`),
+    ...buttons.map(({ id, name }) => `${id}=${name}`),
+  ].join("\n");
 
 /**
- * The PowerShell that presses button `button` of `dialog`, only while that is a dialog of process
- * `pid`. UI Automation can't press a message box's buttons, so it sends the box Windows' own
- * message for a click on the button with that id (TDM_CLICK_BUTTON). It prints a `Press`.
+ * The PowerShell that presses button `button` of `asked`, a dialog of `asker`'s, and prints a
+ * `Press`. It holds the process open, so its ID names no other, and reads its dialogs again right
+ * before it presses: `asked` must be the only one and say the same. UI Automation can't press a
+ * message box's buttons, so it sends the box Windows' own message for a click on the button with
+ * that id (TDM_CLICK_BUTTON).
  */
-export function pressScript(pid: number, dialog: number, button: number): string {
+export function pressScript(asker: Asker, asked: Asked, button: number): string {
   return `
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -628,7 +684,7 @@ public static class DialogPress {
   [DllImport("user32.dll", SetLastError = true)]
   static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr first, IntPtr second,
     uint flags, uint ms, out IntPtr result);
-  public static bool Open(IntPtr dialog, int process) {
+  static bool Open(IntPtr dialog, int process) {
     int owner;
     GetWindowThreadProcessId(dialog, out owner);
     StringBuilder name = new StringBuilder(64);
@@ -636,29 +692,61 @@ public static class DialogPress {
     return owner == process && name.ToString() == "#32770" && IsWindowVisible(dialog);
   }
   // 0x0466: TDM_CLICK_BUTTON. 2: gives up on a window that hangs.
-  public static bool Click(IntPtr dialog, int process, int button) {
+  public static string Click(IntPtr dialog, int process, int button) {
     IntPtr result;
-    return Open(dialog, process) &&
-      SendMessageTimeout(dialog, 0x0466, new IntPtr(button), IntPtr.Zero, 2, 5000, out result) != IntPtr.Zero;
+    if (!Open(dialog, process)) return "gone";
+    return SendMessageTimeout(dialog, 0x0466, new IntPtr(button), IntPtr.Zero, 2, 5000, out result) != IntPtr.Zero
+      ? "sent" : "failed";
   }
 }
 '@
-$dialog = [IntPtr]${Number(dialog)}
-$sent = [DialogPress]::Click($dialog, ${Number(pid)}, ${Number(button)})
-for ($wait = 0; $wait -lt 15 -and [DialogPress]::Open($dialog, ${Number(pid)}); $wait++) { Start-Sleep -Milliseconds 200 }
-if ([DialogPress]::Open($dialog, ${Number(pid)})) { 'still open' } elseif ($sent) { 'pressed' } else { 'gone before' }`;
+${holdProcess(asker)}
+${readDialogs(asker.pid)}
+if ($questions.Count -eq 0) { 'gone'; exit 0 }
+$one = $questions[0]
+if ($questions.Count -ne 1 -or $one.dialog -ne ${Number(asked.dialog)}) { 'changed'; exit 0 }
+if (-not $one.whole) { 'failed'; exit 0 }
+$lines = New-Object 'Collections.Generic.List[string]'
+foreach ($each in $one.texts) { $lines.Add([string]$each.id + '=' + $each.text) }
+foreach ($each in $one.buttons) { $lines.Add([string]$each.id + '=' + $each.name) }
+if (($lines -join [string][char]10) -cne ${quoted(linesOf(asked))}) { 'changed'; exit 0 }
+[DialogPress]::Click([IntPtr]${Number(asked.dialog)}, ${Number(asker.pid)}, ${Number(button)})`;
 }
 
 /** The dialogs' words and buttons for a check's line, without any that could be private. */
 export function readOut(asked: Asked[]): string {
   const safe = (text: string) => `"${kept(text) ?? "words left out"}"`;
   return asked
-    .map(({ words, buttons }) => {
-      const said = words.length ? words.map(safe).join(" ") : "no words";
+    .map(({ texts, words, buttons }) => {
+      const said = [...texts.map(({ text }) => text), ...words].map(safe).join(" ") || "no words";
       return `${said}, buttons ${buttons.map(({ name }) => safe(name)).join(" ") || "none"}`;
     })
     .join("; then ");
 }
+
+/**
+ * Whether `asked` is `question`, nothing more and nothing less, or part of it that says nothing
+ * else, as a look sees a dialog that Windows still draws. A task dialog with a detail has its
+ * message above it, and one without has it in the detail's place.
+ */
+function compared(asked: Asked, question: QuitQuestion): "question" | "part" | "other" {
+  const { message, detail } = question;
+  const said = asked.texts.map(({ id, text }) => `${id}=${text}`);
+  const says = detail
+    ? [`${MESSAGE}=${message}`, `${CONTENT}=${detail}`]
+    : [`${CONTENT}=${message}`];
+  const has = asked.buttons.map(({ name }) => name);
+  const offers = [question.press, question.stay];
+  const within = (some: string[], all: string[]) =>
+    new Set(some).size === some.length && some.every((each) => all.includes(each));
+  if (!within(said, says) || !within(has, offers)) return "other";
+  return asked.whole && said.length === says.length && has.length === offers.length
+    ? "question"
+    : "part";
+}
+
+/** How many looks may find a dialog half drawn. */
+const PART_LOOKS = 5;
 
 export interface Restart extends Pace {
   /** The running version, and why it must ask or must not, as the check's line says them. */
@@ -666,8 +754,9 @@ export interface Restart extends Pace {
   because: string;
   /** What it must ask, or null when it must ask nothing. */
   question: QuitQuestion | null;
-  look: () => Promise<Asked[]>;
-  press: (dialog: number, button: number) => Promise<Press>;
+  /** Each ends within `ms`. */
+  look: (ms: number) => Promise<Asked[]>;
+  press: (asked: Asked, button: number, ms: number) => Promise<Press>;
   /** Whether the app has quit. */
   quit: () => boolean;
   /** How long the question may take to come, and the app to quit after it, in milliseconds. */
@@ -677,14 +766,15 @@ export interface Restart extends Pace {
 /**
  * Follows a restart the person asked for until the app has quit, and answers its question as a
  * person would: once, and only the one it must ask. The check fails when that question doesn't
- * come, has other words, goes before it is answered or comes again, and when an app that must ask
- * nothing asks. A question holds the app until it is answered, so an app that quit with none
- * answered asked none.
+ * come, says anything else, has another dialog beside it, goes before it is answered or comes
+ * again, and when an app that must ask nothing asks. Only a press the dialog took answers it, and
+ * no press follows that one.
  */
 export async function followRestart(restart: Restart): Promise<Seen> {
   const { question, because, limits } = restart;
   const app = `Clawtrate ${restart.version}`;
   const now = restart.now ?? Date.now;
+  const pause = () => (restart.wait ?? sleep)(restart.pause ?? 1000);
   const read: string[] = [];
   const presses: string[] = [];
   const end = (problem: string | null): Seen => ({
@@ -696,14 +786,14 @@ export async function followRestart(restart: Restart): Promise<Seen> {
     ok: problem === null,
     seen: { read, presses },
   });
-  /** The question that is up, whether a press reached it, and whether it was answered. */
-  let open: Asked | null = null;
-  let reached = false;
+  /** The question's window once it was seen, whether it took a press, and whether it then went. */
+  let open: number | null = null;
   let answered = false;
-  /** A dialog that isn't that question. A second look reads it whole: the first can come early. */
-  let other: string | null = null;
+  let gone = false;
+  let parts = 0;
   let readable = false;
   let deadline = now() + (question ? limits.ask : limits.quit);
+  const left = () => Math.max(1, deadline - now());
 
   const wrong = (words: string) => {
     if (!question) return end(`${because}, and ${app} asked all the same: ${words}`);
@@ -711,69 +801,58 @@ export async function followRestart(restart: Restart): Promise<Seen> {
     return end(`${app} asked something other than "${question.message}": ${words}`);
   };
   const closed = () => end(`${app}'s question went away before the trial answered it`);
-  const answer = () => {
-    answered = true;
-    open = null;
-    deadline = now() + limits.quit;
-  };
-  /** The button to press when `asked` is the question, whole and alone. */
-  const button = (asked: Asked[]) => {
-    const [one] = asked;
-    if (!question || answered || asked.length !== 1 || !one!.words.includes(question.message))
-      return null;
-    const names = one!.buttons.map(({ name }) => name).toSorted();
-    if (names.join("\n") !== [question.press, question.stay].toSorted().join("\n")) return null;
-    return one!.buttons.find(({ name }) => name === question.press)!.id;
-  };
+  const silent = () => end(`${because}, and ${app} didn't ask before it restarted`);
 
   for (;;) {
     if (restart.quit()) {
-      if (other !== null) return wrong(other);
-      if (!question || answered || (open && reached)) return end(null);
-      return open ? closed() : end(`${because}, and ${app} didn't ask before it restarted`);
+      if (!question || answered) return end(null);
+      return open === null ? silent() : closed();
     }
     let asked: Asked[] | null = null;
     try {
-      asked = await restart.look();
+      asked = await restart.look(left());
       readable = true;
     } catch {
       // It fails as the app quits, which the next turn sees.
     }
-    if (asked?.length) {
+    const one = asked?.[0];
+    if (asked && one) {
       const words = readOut(asked);
       if (read.at(-1) !== words) read.push(words);
-      const press = button(asked);
-      if (press === null) {
-        if (other !== null) return wrong(words);
-        other = words;
-      } else {
-        const { dialog } = asked[0]!;
-        if (open && open.dialog !== dialog) {
-          if (!reached) return closed();
-          answered = true;
-          return wrong(words);
-        }
-        other = null;
-        open = asked[0]!;
-        const did = await restart.press(dialog, press).catch(() => "failed" as const);
+      if (!question || gone || asked.length > 1) return wrong(words);
+      if (open !== null && open !== one.dialog) return answered ? wrong(words) : closed();
+      const is = compared(one, question);
+      if (is === "other") return wrong(words);
+      open = one.dialog;
+      // Once answered, it is only looked at until it goes.
+      if (!answered && is === "part" && (parts += 1) >= PART_LOOKS) return wrong(words);
+      if (!answered && is === "question") {
+        // The app can have quit since that look began.
+        if (restart.quit()) return closed();
+        const button = one.buttons.find(({ name }) => name === question.press)!.id;
+        const did = await restart.press(one, button, left()).catch(() => "failed" as const);
         presses.push(did);
-        if (did === "still open") reached = true;
-        else if (did === "pressed" || (did === "gone before" && reached)) answer();
-        else if (did === "gone before") return closed();
+        if (did === "gone") return closed();
+        if (did === "changed") return end(`${app}'s question changed before the trial answered it`);
+        if (did === "sent") {
+          answered = true;
+          deadline = now() + limits.quit;
+        }
       }
-    } else if (asked) {
-      if (other !== null) return wrong(other);
-      if (open && !reached) return closed();
-      if (open) answer();
+    } else if (asked && open !== null) {
+      if (!answered) return closed();
+      gone = true;
     }
     if (now() >= deadline) {
-      if (other !== null) return wrong(other);
-      if (open) return end(`"${question!.press}" in ${app}'s question could not be pressed`);
+      // The app can have quit while the last look failed.
+      await pause();
+      if (restart.quit()) continue;
+      if (open !== null && !answered)
+        return end(`"${question!.press}" in ${app}'s question could not be pressed`);
       if (!readable) return end(`the trial could not read what ${app} asks`);
-      if (question && !answered)
-        return end(`${because}, and ${app} didn't ask before it restarted`);
+      if (question && !answered) return silent();
       return end(`${app} didn't quit for the update within ${limits.quit / 1000} seconds`);
     }
-    await (restart.wait ?? sleep)(restart.pause ?? 1000);
+    await pause();
   }
 }

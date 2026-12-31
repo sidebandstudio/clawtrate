@@ -100,6 +100,7 @@ import {
   trialSwitches,
   walkWindow,
   withoutMarkers,
+  type Asker,
   type Press,
 } from "./first-window.ts";
 import { asksBeforeQuit, workingQuestion } from "./quit-question.ts";
@@ -550,9 +551,12 @@ async function walk(which: string, pid: number, busy: boolean) {
   for (const each of seen) check(each.what, each.ok, each.seen);
 }
 
-/** The dialogs of Windows that process `pid` shows now. */
-const questions = async (pid: number) =>
-  parseQuestions(await powershellAsync(questionsScript(pid)));
+/** `main` of the app in `location`, whose dialogs of Windows are read and pressed. */
+const askerOf = (location: string, { pid, started }: Main): Asker => ({
+  pid,
+  started,
+  exe: join(location, "Clawtrate.exe"),
+});
 
 /** Closes window `main` as a person does and waits for the app to quit, or stops it. */
 async function closeWindow(which: string, location: string, main: Main) {
@@ -566,7 +570,11 @@ async function closeWindow(which: string, location: string, main: Main) {
     : false;
   // Nothing runs in it, so a question that keeps it open is wrong too: the record says which.
   const question =
-    asked && quit !== true ? await questions(main.pid).then(readOut, () => "unread") : undefined;
+    asked && quit !== true
+      ? await powershellAsync(questionsScript(askerOf(location, main)))
+          .then(parseQuestions)
+          .then(readOut, () => "unread")
+      : undefined;
   check(`${which} quits when it is closed`, quit === true, { asked, question });
   if (quit !== true) log(`stopping ${which}: ${stopOwned(location, main)}`);
   await sleep(2000);
@@ -668,6 +676,12 @@ async function upgrade(busy: boolean) {
       before.track === "nightly",
     before,
   );
+  // Named while this run holds it open, so what is read and pressed later is that process's own.
+  const { pid, child } = opened.running;
+  const main = appMains(first.location).find((each) => each.pid === pid && identified(each));
+  check("the predecessor's process can be named", main !== undefined, pid);
+  if (!main) return stop(opened.running);
+  const asker = askerOf(first.location, main);
   const holdingsBefore = await setUp(opened.page);
   result.before = holdingsBefore;
   serve(feed("candidate"), stagingAddress("candidate", builds.candidate), file("candidate.exe"));
@@ -717,7 +731,6 @@ async function upgrade(busy: boolean) {
     `asked to restart; panel said ${JSON.stringify(panel)}, prompt ${JSON.stringify(result.prompt)}`,
   );
   await opened.browser.close().catch(() => {});
-  const { pid, child } = opened.running;
   const restarted = await followRestart({
     version: builds.predecessor,
     because: !busy
@@ -726,10 +739,10 @@ async function upgrade(busy: boolean) {
         ? `${BOT} was working`
         : "this version has no question before a restart",
     question: busy && asks ? workingQuestion(BOT) : null,
-    look: () => questions(pid),
-    press: async (dialog, button) =>
-      (await powershellAsync(pressScript(pid, dialog, button))) as Press,
-    quit: () => child.exitCode !== null,
+    look: async (ms) => parseQuestions(await powershellAsync(questionsScript(asker), ms)),
+    press: async (asked, button, ms) =>
+      (await powershellAsync(pressScript(asker, asked, button), ms)) as Press,
+    quit: () => !stoppable(child),
     limits: { ask: 60_000, quit: 180_000 },
   });
   check(restarted.what, restarted.ok, restarted.seen);

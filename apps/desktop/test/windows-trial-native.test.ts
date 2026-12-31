@@ -46,6 +46,8 @@ import {
   shows,
   summary,
   walkWindow,
+  type Asked,
+  type Asker,
   type Look,
   type Press,
   type Seen,
@@ -231,7 +233,9 @@ try {
 `;
 
 /** An error the window's process shows, or a question whose answer it writes down before it quits. */
-type Dialog = { owned: boolean; title: string } | { message: string; buttons: string[] };
+type Dialog =
+  | { owned: boolean; title: string }
+  | { message: string; detail?: string; buttons: string[] };
 type Bounds = { x: number; y: number; width: number; height: number };
 
 interface App {
@@ -504,23 +508,64 @@ describe.skipIf(!electron)("the first window's probe against real Electron windo
   );
 
   it(
-    "#8609: reads a question like the one before a restart, presses Quit and stop in it, and the app gets that answer and quits",
-    { timeout: 240_000 },
+    "#8609: reads a question like the one before a restart, presses Quit and stop in it alone, and the app gets that answer and quits",
+    { timeout: 360_000 },
     async () => {
       const message = `${BOT} is still working. Quit and stop it?`;
-      const [press, stay] = ["Quit and stop", "Cancel"];
-      const app = await start("question", RAIL, { message, buttons: [press!, stay!] });
-      const restarted = await followRestart({
-        version: "9.9.9",
-        because: `${BOT} was working`,
-        question: { message, press: press!, stay: stay! },
-        look: async () => parseQuestions(await powershellAsync(questionsScript(app.pid))),
-        press: async (dialog, button) =>
-          (await powershellAsync(pressScript(app.pid, dialog, button))) as Press,
-        quit: () => app.child.exitCode !== null,
-        limits: { ask: 60_000, quit: 60_000 },
+      const buttons = ["Quit and stop", "Cancel"];
+      const question = { message, detail: "", press: buttons[0]!, stay: buttons[1]! };
+      const named = async ({ pid }: App): Promise<Asker> => {
+        const said = await powershellAsync(
+          `$p = Get-Process -Id ${pid}; [string]$p.StartTime.ToUniversalTime().Ticks; $p.Path`,
+        );
+        const [started, exe] = said.split(/\r?\n/);
+        return { pid, started: started!, exe: exe! };
+      };
+      const read = async (asker: Asker, ms?: number) =>
+        parseQuestions(await powershellAsync(questionsScript(asker), ms));
+      const press = async (asker: Asker, asked: Asked, button: number, ms?: number) =>
+        (await powershellAsync(pressScript(asker, asked, button), ms)) as Press;
+      const follow = (app: App, asker: Asker) =>
+        followRestart({
+          version: "9.9.9",
+          because: `${BOT} was working`,
+          question,
+          look: (ms) => read(asker, ms),
+          press: (asked, button, ms) => press(asker, asked, button, ms),
+          quit: () => !stoppable(app.child),
+          limits: { ask: 60_000, quit: 60_000 },
+        });
+
+      // The same question with a warning under it is another one.
+      const detail = "Quitting now will lose 1 unsent attachment.";
+      const warns = await start("warning", RAIL, { message, detail, buttons });
+      const warner = await named(warns);
+      const refused = await follow(warns, warner);
+      const said = JSON.stringify(refused, null, 1);
+      expect(refused, said).toMatchObject({ ok: false, seen: { presses: [] } });
+      expect(refused.what, said).toContain(detail);
+      const [warning] = await read(warner);
+      expect(warning).toMatchObject({
+        whole: true,
+        texts: [
+          { id: "MainInstruction", text: message },
+          { id: "ContentText", text: detail },
+        ],
       });
-      expect(restarted.ok, JSON.stringify(restarted, null, 1)).toBe(true);
+      // Nor is it pressed as the question it was read as, or for a process with another start.
+      const id = warning!.buttons.find(({ name }) => name === question.press)!.id;
+      const before = { ...warning!, texts: [{ id: "ContentText", text: message }] };
+      expect(await press(warner, before, id)).toBe("changed");
+      await expect(press({ ...warner, started: "638" }, warning!, id)).rejects.toThrow("is gone");
+      expect(stoppable(warns.child)).toBe(true);
+      expect(existsSync(warns.answer)).toBe(false);
+
+      const app = await start("question", RAIL, { message, buttons });
+      const restarted = await follow(app, await named(app));
+      expect(restarted, JSON.stringify(restarted, null, 1)).toMatchObject({
+        ok: true,
+        seen: { presses: ["sent"] },
+      });
       expect(readFileSync(app.answer, "utf8")).toBe("0");
     },
   );
