@@ -652,7 +652,7 @@ function talk(peer: Peer) {
       ).filter(({ isMain }) => !isMain),
     /** A task as it is now. */
     snapshot: (taskId: string) =>
-      new Promise<Pick<Snapshot, "messages" | "turns">>((resolve) => {
+      new Promise<Pick<Snapshot, "messages" | "turns" | "items">>((resolve) => {
         answers.set(`task ${taskId}`, (frame) => resolve(frame as never));
         peer.send({ t: "follow", stream: "task", taskId });
         peer.send({ t: "unfollow", stream: "task", taskId });

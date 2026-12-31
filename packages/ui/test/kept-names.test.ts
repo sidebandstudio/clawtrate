@@ -1,7 +1,8 @@
 // Everything the interface keeps on this device, and whether the app's second copy has it (#6853).
 // Whoever keeps something new adds it here, and so decides that: what a person typed and hasn't sent
-// or saved belongs in the copy (`isCopiedDraft`), unless there is a reason why not.
-import { isCopiedDraft } from "@clawtrate/core";
+// or saved belongs in the copy (`isCopiedDraft`), unless there is a reason why not. So do the themes
+// a person made and the one in use (`isThemeEntry`, #6863).
+import { isCopied } from "@clawtrate/core";
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
@@ -24,8 +25,10 @@ const writes = sources.flatMap(({ file, code }) =>
 
 const COPIED = [
   "apps/open-apps.ts storage().setItem(key",
+  "apps/entry-copy.ts localStorage.setItem(name",
   "Composer.tsx localStorage.setItem(key",
   "bots/BotKnowledge.tsx usePageDraft(DRAFT",
+  "bots/BotSkills.tsx usePageDraft(EDIT_DRAFT",
   "bots/BotSkills.tsx usePageDraft(SKILL_DRAFT",
   "bots/Instructions.tsx localStorage.setItem(STORED + key",
   "bots/bot-forms.ts keepWords(LEGACY(on)",
@@ -34,13 +37,15 @@ const COPIED = [
   "bots/bot-forms.ts keepWords(keyOf(on, id)",
   "bots/forget-typed.ts writeDraft(key",
   "bots/page-drafts.ts writeDraft(key",
+  "bots/starter-recovery.ts keepWords(prefix(on)",
+  "bots/starter-recovery.ts keepWords(prefix(plan.reviewed.engine)",
   "apps/app-request.ts keepWords(keyOf(on)",
   'cards/LateQuestionCard.tsx keptAnswers<Answers>("late-question"',
   'cards/QuestionCard.tsx keptAnswers<Drafts>("question"',
   "cards/kept-answers.ts keepWords(at(key)",
   "draft-chips.ts localStorage.setItem(keptAt(key)",
-  "kept-drafts.ts writeDraft(WORDS + key",
   "routines/kept.ts writeDraft(at",
+  "kept-drafts.ts writeDraft(name",
   "secret-draft.ts writeEntry(key",
   "Composer.tsx writeEntry(now",
   "Composer.tsx writeEntry(was",
@@ -52,16 +57,13 @@ const COPIED = [
   "Composer.tsx keptAnswers(was",
   "draft-answers.ts keptAnswers(key",
   "draft-why.ts storage().setItem(keptAt(key)",
-  "hand-to.ts localStorage.setItem(keptAt(key)",
   "kept-drafts.ts storage().setItem(name",
   "kept-drafts.ts storage().setItem(ENTRY + key",
   "kept-drafts.ts storage().setItem(WORDS_ALONE + key",
   "kept-drafts.ts storage().setItem(arrivedMark(key)",
   'kept-drafts.ts storage().setItem(partAt("-app", key)',
   'kept-drafts.ts storage().setItem(partAt("-hand-to", key)',
-  "kept-drafts.ts store.setItem(arrivedMark(from)",
-  "kept-drafts.ts store.setItem(partAt(part, from)",
-  "kept-drafts.ts store.setItem(partAt(part, to)",
+  "kept-drafts.ts store.setItem(name",
   "kept-files.ts localStorage.setItem(name",
   "kept-sends.ts storage().setItem(name",
   "memory/EngineMemory.tsx usePageDraft(ABOUT_YOU_DRAFT",
@@ -74,11 +76,18 @@ const COPIED = [
   "settings/SkillsPage.tsx usePageDraft(EDIT_DRAFT",
   "settings/SkillsPage.tsx usePageDraft(NEW_SKILL",
   "work/page-edits.ts keepWords(home + KEPT",
+  // The themes and the choice of one, but not the size of the sidebar's pictures (`isThemeEntry`).
+  "appearance/store.ts globalThis.localStorage?.setItem(`clawtrate.${key}`",
+  "appearance/store.ts host.write(key",
 ];
 /** Each by why it isn't in the copy. */
 const LEFT_OUT = {
   "What was typed, for no engine: a theme's description. The copy has only what is one engine's.": [
     "appearance/designer/session.ts keepWords(TYPED",
+  ],
+  "What moves the copy, and all else kept, to a copied Mac's own engine, and that it did.": [
+    "copied-words.ts kept.setItem(MOVED",
+    "copied-words.ts kept.setItem(now",
   ],
   "A draft an old version kept under an address: nobody can say whose it is. And what became of it.":
     [
@@ -90,12 +99,10 @@ const LEFT_OUT = {
     "draft-copy.ts localStorage.setItem(ID",
     "draft-copy.ts localStorage.setItem(name",
   ],
-  "A theme, a setting or how something is arranged: chosen, not typed.": [
+  "A setting or how something is arranged: chosen, not typed.": [
     "appearance/designer/choices.ts writePreference(PREFERENCE",
     "appearance/designer/image-plan.ts writePreference(GENERATED",
     "appearance/designer/image-plan.ts writePreference(KEY",
-    "appearance/store.ts globalThis.localStorage?.setItem(`clawtrate.${key}`",
-    "appearance/store.ts host.write(key",
     "appearance/theme-panel-place.ts writePreference(KEY",
     "app-settings.ts deviceSwitch(useShowCommands",
     "app-settings.ts deviceSwitch(useShowThinking",
@@ -107,6 +114,7 @@ const LEFT_OUT = {
     "preferences.ts writePreference(key",
     "rail-width.ts writePreference(KEY",
     "rail-width.ts writePreference(UNFOLDED_KEY",
+    "roster.ts writePreference(SORT_KEY",
     "roster.ts writePreference(from",
     "roster.ts writePreference(rosterKey(now.scope)",
     "roster.ts writePreference(rosterKey(scope)",
@@ -115,10 +123,12 @@ const LEFT_OUT = {
     "work/FilesTab.tsx writePreference(`workspaceSort.${botId}`",
     "work/library-pins.ts writePreference(from",
     "work/library-pins.ts writePreference(key",
+    "work/live-computer.ts writePreference(key",
     "work/reader-find.ts writePreference(wrapKey(lines)",
   ],
   "What was open, seen or asked: the place in the app, and no words.": [
     "App.tsx writePreference(key",
+    "CopiedCard.tsx storage().setItem(CLOSED",
     'Shell.tsx writePreference("panel"',
     'Shell.tsx writePreference("workTab"',
     'apps/nav.ts writePreference("app"',
@@ -158,31 +168,39 @@ const NAMES = {
     'clawtrate.draft.engine:e1|routine-form|["e1","wren","routine","r1"]',
     "clawtrate.draft.kept/engine:e1|new-app",
     "clawtrate.draft.kept/engine:e1|new-bot|f1",
+    "clawtrate.draft.kept/engine:e1|starter-bots|c1",
     "clawtrate.draft.kept/engine:e1|t1|page-edits",
     'clawtrate.draft.kept/engine:e1|t1|quote-comment|["s1","m1",0,4,false]',
     "clawtrate.instructions-draft.e1\nwren",
     "clawtrate.app-writes.e1.gym:w1",
   ],
+  "copied, of the themes": [
+    ...["appearance-stamp", "bubbles", "extended", "paint", "saved-themes", "theme"],
+    ...["theme-settings", "themes"],
+  ].map((key) => `clawtrate.${key}`),
   "left out": [
     "clawtrate.app-writes..gym:w1",
     "clawtrate.app-writes.ws://sample.invalid.gym:w1",
     "clawtrate.app-writes.e1.:w1",
     "clawtrate.app-writes.e1.gym:",
+    "clawtrate.copied-phones-closed",
+    "clawtrate.copied-words",
     "clawtrate.draft-copy-id",
     "clawtrate.draft-decided.ws://sample.invalid/ws|t1",
     "clawtrate.draft.ws://sample.invalid/ws|t1",
     "clawtrate.draft.kept/theme-question",
     "clawtrate.drafts-per-engine-since",
-    "clawtrate.saved-themes",
+    "clawtrate.sidebarPictures",
     "clawtrate.voice",
   ],
 };
 
 it("#6853: each name written out in the code is one of those, and the copy goes by them", () => {
   const all = Object.values(NAMES).flat();
-  expect(all.filter(isCopiedDraft)).toEqual([
+  expect(all.filter(isCopied)).toEqual([
     ...NAMES.copied,
     ...NAMES["copied, of its own shape"],
+    ...NAMES["copied, of the themes"],
   ]);
   /** Names of locks, of another storage, or of a setting (`writePreference`): each is listed above. */
   const OTHERS = [

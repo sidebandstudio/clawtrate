@@ -20,7 +20,7 @@ import { keptFromBot, notSentTo, passGoogleRead } from "../connections/google-mo
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
-import { LAST_SHOWN } from "../tasks/shown.ts";
+import { LAST_SHOWN_AT } from "../tasks/shown.ts";
 import { personBegan, startPastLimit } from "../turns/run-limit.ts";
 import { startPastWeek } from "../turns/week-limit.ts";
 import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
@@ -49,6 +49,7 @@ import type {
 } from "../types.ts";
 import {
   ALLOW_RUN,
+  MAX_MESSAGE_FILE_BYTES,
   MAX_MESSAGE_FILES,
   MAX_TASK_FILE_BYTES,
   reachesComputer,
@@ -67,6 +68,7 @@ import { type ChatApproved, chatNoteEvents } from "../turns/chat-note.ts";
 import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
 import { chatPerson, NOT_MANAGING, RUN_READ_OTHERS } from "../devices/writes.ts";
 import { carried, chatOfTurn, forRoutine, speakerColumns, turnPerson } from "../turns/speaker.ts";
+import { NO_ROOM, notHandedLine } from "./no-room.ts";
 import { ownWritten, turnDepth } from "./written.ts";
 
 /**
@@ -103,8 +105,8 @@ export const answersReply = (state: StateView, turn: Turn): boolean => {
 /**
  * The files a handoff carries: those of the request its turn answers, then those of each steer of
  * the person's the agent was given in that turn before the call, in order. A steer not yet given,
- * or sent after the call, stays with the turn. As many as one message carries and the new task
- * has room for; the names of the rest are in `left`.
+ * or sent after the call, stays with the turn. As many as one message of a bot carries, by number and
+ * by size; the names of the rest are in `left`.
  */
 function carriedFiles(state: StateView, turn: Turn): { files: NamedFile[]; left: string[] } {
   const steers = state
@@ -118,7 +120,7 @@ function carriedFiles(state: StateView, turn: Turn): { files: NamedFile[]; left:
     );
   const files: NamedFile[] = [];
   const left: string[] = [];
-  let room = MAX_TASK_FILE_BYTES;
+  let room = MAX_MESSAGE_FILE_BYTES;
   for (const file of [state.message(turn.messageId), ...steers].flatMap(
     (message) => message?.files ?? [],
   )) {
@@ -143,7 +145,7 @@ function startedFiles(
 ): { files: TaskFile[]; puts: { file: TaskFile; hash: string }[] } | { refused: string } {
   if (given === undefined) return { files: [], puts: [] };
   if (!takesFiles) return { refused: "Bad files." };
-  const made = newFiles(given, MAX_TASK_FILE_BYTES, newId);
+  const made = newFiles(given, MAX_MESSAGE_FILE_BYTES, newId);
   if ("refused" in made) return made;
   return { files: made.puts.map(({ file }) => file), puts: made.puts };
 }
@@ -257,10 +259,9 @@ export function toolView(
       const own = from === undefined ? [botId] : [botId, from, from, from];
       // Each task with the time it is ordered by: its last message's, else its own making.
       const listed = `WITH listed AS (
-          SELECT tasks.id AS id, tasks.rowid AS row_id, last.created_at AS last_at,
-            COALESCE(last.created_at, tasks.created_at) AS sort_at
-          FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
-            AND last.ordinal = ${LAST_SHOWN}
+          SELECT tasks.id AS id, tasks.rowid AS row_id, ${LAST_SHOWN_AT} AS last_at,
+            COALESCE(${LAST_SHOWN_AT}, tasks.created_at) AS sort_at
+          FROM tasks
           WHERE tasks.bot_id = ? AND tasks.archived_at IS NULL
             ${from === undefined ? "" : reached})`;
       const after = before === undefined ? "" : "WHERE sort_at < ? OR (sort_at = ? AND row_id < ?)";
@@ -1010,6 +1011,24 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   },
 
   /**
+   * Files a reply links that its full chat didn't take: a line after the reply says so. Said once
+   * for what the person last asked, however often that reply is stored or its turn runs again.
+   */
+  "files.unhanded"(state, command, newId) {
+    const { taskId, names } = command.payload;
+    if (typeof taskId !== "string" || !Array.isArray(names) || names.length === 0)
+      return { refused: "Bad files." };
+    const text = notHandedLine(names.map((name) => shownName(String(name))));
+    const messages = state.messages(taskId);
+    const asked = messages.findLastIndex(({ role }) => role === "person");
+    if (messages.slice(asked + 1).some((each) => each.role === "system" && each.text === text))
+      return { events: [], effects: [] };
+    const ordinal = (messages.at(-1)?.ordinal ?? 0) + 1;
+    const payload = { messageId: newId(), role: "system", text, status: "whole", ordinal };
+    return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
+  },
+
+  /**
    * A file the endpoint has stored, handed over in the task as a bot's message. A `document` name
    * says the file is one format of that document: the files the same turn hands with the same
    * name share one id, which is all a client groups them by.
@@ -1019,9 +1038,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const task = typeof taskId === "string" ? state.task(taskId) : undefined;
     if (task === undefined) return { refused: "That task does not exist." };
     if (typeof size !== "number" || typeof hash !== "string") return { refused: "Bad file." };
-    if (state.taskFileBytes(task.id) + size > MAX_TASK_FILE_BYTES) {
-      return { refused: "This task has no room for more files." };
-    }
+    if (state.taskFileBytes(task.id) + size > MAX_TASK_FILE_BYTES) return { refused: NO_ROOM };
     const messages = state.messages(task.id);
     // A task can hold two files with the same name. Keep the full path out of the hand-off.
     const pathHash = typeof path === "string" ? hashPath(task.id, path) : undefined;

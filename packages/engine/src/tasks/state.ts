@@ -1,12 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
-import { commandTitle, pastFolder } from "@clawtrate/core";
+import { commandTitle, jsonTextLength, MAX_BOT_TOOL_CHARS, pastFolder } from "@clawtrate/core";
 import { cutMiddle, shortAddress, webAddress } from "@clawtrate/core/web-address";
-import { leaveTaskApps } from "../apps/apps.ts";
+import { leaveTaskApps, unsavedOf } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import type { BotAgent } from "../bots/bot.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { fold } from "../fold.ts";
-import { page } from "../log.ts";
+import { FOLLOW_MAX_EVENTS, headSequence, page } from "../log.ts";
 import { broughtMarks, keptWriter } from "../moved-writer.ts";
 import { stmt } from "../statements.ts";
 import type {
@@ -34,15 +34,18 @@ import {
 } from "../wire/frames.ts";
 import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
+import { TASK_ONLY } from "../turns/task-result.ts";
 import { titlePerson } from "../turns/speaker.ts";
+import { onAnother } from "../turns/runs-on.ts";
 import { HIDDEN_QUESTION, STILL_ASKS } from "../turns/still-asks.ts";
-import { dropHeldIn, ITEMS, toItem, toldOf } from "../turns/state.ts";
+import { beganOn, dropHeldIn, GIVEN_UP, ITEMS, sendsFor, toItem, toldOf } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
+import { dismissSuggestions, firstSuggestions } from "./first-suggestions.ts";
 import { markAs, markRead } from "./marks.ts";
 import { isPageTooLarge, SIZED } from "./page-size.ts";
-import { LAST_SAID, LAST_SHOWN, TIMES_ITS_TASK } from "./shown.ts";
-import { drawnWords } from "./words.ts";
+import { LAST_ROWS, LAST_SAID, LAST_SHOWN, LAST_SHOWN_AT, TIMES_ITS_TASK } from "./shown.ts";
+import { drawnWords, LONG_RUN } from "./words.ts";
 
 /** Length of a message excerpt. A missed run has a complete plain preview. */
 export const PREVIEW_MAX_CHARS = 120;
@@ -115,7 +118,9 @@ const fileNames = (row: string): string =>
  * A message's words, then the names of the files it carries or hands over, as SQL on the messages
  * row `row`: what a task's preview shows and a search reads, so a message of files alone has both.
  */
-const shown = (row: string): string => `trim(${row}.text || ' ' || ${fileNames(row)})`;
+const shown = (row: string): string => `trim(CASE
+  WHEN ${row}.files_json IS NULL AND ${row}.file_json IS NULL THEN ${row}.text
+  ELSE ${row}.text || ' ' || ${fileNames(row)} END)`;
 
 /**
  * The brief of a task its own bot started, as SQL on the joined messages and tasks rows: the task's
@@ -133,9 +138,9 @@ const SEARCHED = `messages.id, messages.task_id, messages.role, messages.created
     messages.check_in_id, messages.from_bot, messages.via, messages.source, messages.line_json,
     tasks.bot_id, tasks.title, tasks.archived_at,
     ${BRIEF} AS brief,
-    CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")}
+    CASE WHEN instr(fold(${shown("messages")}), ?1) > 0 THEN ${shown("messages")}
       WHEN octet_length(messages.text) <= ${PHRASE_BYTES}
-        AND instr(fold_phrase(messages.text), ?) > 0 THEN '' END AS hit`;
+        AND matches_phrase(messages.text, ?2, ?1) THEN '' END AS hit`;
 const SEARCHED_PAGE = `WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
     AND (messages.created_at, messages.id) < (?, ?)
   ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?`;
@@ -215,7 +220,7 @@ const asksInLines = (
 function askedPrompt(prompt: string, action: RequestAction | undefined): string {
   const name = `${WEB_PAGE_TOOL}: `;
   const address =
-    action?.tool === WEB_PAGE_TOOL && prompt.startsWith(name)
+    action?.tool === WEB_PAGE_TOOL && action.server === undefined && prompt.startsWith(name)
       ? webAddress(prompt.slice(name.length))
       : null;
   if (address !== null) {
@@ -235,6 +240,12 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
   // Kept there with no action: the whole text an engine tool's card cuts, `ownerOnly`,
   // `byOwner` and `stopAsking`. A draft's words are for its card alone.
   if (action?.kind === undefined || action.draft !== undefined) return undefined;
+  // A partial name can point to a different tool. Leave both names to the card if either won't fit.
+  const { tool, server } = action;
+  const named =
+    tool !== undefined &&
+    jsonTextLength(tool) <= MAX_BOT_TOOL_CHARS &&
+    (server === undefined || jsonTextLength(server) <= MAX_BOT_TOOL_CHARS);
   const paths = action.paths ?? [];
   return {
     kind: action.kind,
@@ -248,7 +259,8 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
     ...(paths.length === 0 || paths.length > ASKING_MAX_PATHS
       ? {}
       : { paths: paths.map((path) => cutLine(path, ASKING_CALL_MAX_CHARS)) }),
-    ...(action.tool === undefined ? {} : { tool: cutLine(action.tool, ASKING_CALL_MAX_CHARS) }),
+    ...(named && { tool }),
+    ...(named && server !== undefined && { server }),
     ...(action.place === undefined
       ? {}
       : {
@@ -265,34 +277,41 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
 /** The task states in which a task may have open requests, as `refreshTask` sets them. */
 const AT_WORK = ["waiting", "running", "queued"];
 
+const ONLY_CHANGED = "AND tasks.id IN (SELECT value FROM json_each(?))";
+
 /**
  * Each waiting task's open request, the one it waits on: as `refreshTask` picks it, the first of
  * its running turn, else its first. And each task at work with every request of it still open. One
  * that takes no answer any more is in neither (`STILL_ASKS`), unless its task still waits on it
  * alone: an engine from before that rule marked it so, until the chat's next change.
  */
-function openRequests(db: DatabaseSync): {
+function openRequests(
+  db: DatabaseSync,
+  ids: string[],
+): {
   asks: Map<string, ShellAsking>;
   open: Map<string, ShellOpenRequest[]>;
   hidden: Set<string>;
+  approvals: Set<string>;
 } {
   const picked = new Map<string, { row: Row; running: boolean; asks: boolean }>();
   const open = new Map<string, ShellOpenRequest[]>();
   const hidden = new Set<string>();
+  const approvals = new Set<string>();
   // Each change refreshes the shell. Start with the tasks at work so looking for open requests
   // never scans the full history of answered requests in row order.
-  const rows = db
-    .prepare(
-      `SELECT requests.id, requests.turn_id, requests.task_id, requests.kind, requests.prompt,
+  const rows = stmt(
+    db,
+    `SELECT requests.id, requests.turn_id, requests.task_id, requests.kind, requests.prompt,
          requests.action_json, requests.created_at, turns.status AS turn_status,
          tasks.status AS task_status, ${STILL_ASKS} AS asks, ${HIDDEN_QUESTION} AS hidden
        FROM tasks
          CROSS JOIN requests ON requests.task_id = tasks.id AND requests.status = 'open'
          JOIN turns ON turns.id = requests.turn_id
        WHERE tasks.status IN (${AT_WORK.map(() => "?").join(", ")}) AND tasks.archived_at IS NULL
+         ${ids.length ? ONLY_CHANGED : ""}
        ORDER BY requests.rowid`,
-    )
-    .all(...AT_WORK);
+  ).all(...AT_WORK, ...ids);
   for (const row of rows) {
     const taskId = String(row.task_id);
     const asks = row.asks === 1;
@@ -303,36 +322,52 @@ function openRequests(db: DatabaseSync): {
     const running = row.turn_status === "running";
     // The first question can be ordinary even when a later one ends with the run.
     if (running && row.hidden === 1) hidden.add(taskId);
+    if (running && row.kind === "approval") approvals.add(taskId);
     const held = picked.get(taskId);
     if (held === undefined || (running && !held.running) || (asks && !held.asks))
       picked.set(taskId, { row, running, asks });
   }
   const asks = new Map<string, ShellAsking>();
   for (const [taskId, { row, running }] of picked) asks.set(taskId, askingOf(row, running));
-  return { asks, open, hidden };
+  return { asks, open, hidden, approvals };
 }
 
-/** How the last run of a task with these open requests ended (`ShellTask.lastRun`). */
+/**
+ * Whether a turn only handed its work on to a task it started, as SQL on the handoffs row: the
+ * start that ended it (`delegation`).
+ */
+const HANDED_ON = `handoffs.tool = 'start_task' AND handoffs.reply_back IN (1, ${TASK_ONLY})
+  AND handoffs.turn_id IS NOT NULL`;
+
+/**
+ * How the last run of a task with these open requests ended (`ShellTask.lastRun`). One the time limit
+ * stopped is `failed` there, as nobody asked for that; one a person stopped leaves none.
+ */
 function lastRunOf(
   db: DatabaseSync,
   taskId: string,
   open: readonly ShellOpenRequest[],
-): Pick<ShellTask, "lastRun" | "cutOff"> | undefined {
+): Pick<ShellTask, "lastRun" | "cutOff" | "endedAs"> | undefined {
   if (open.length === 0) return undefined;
   const last = stmt(
     db,
-    `SELECT turns.id, turns.status, turns.failure_kind FROM turns
+    `SELECT turns.id, turns.status, turns.stop_reason, turns.failure_kind,
+       EXISTS (SELECT 1 FROM handoffs
+         WHERE handoffs.source_turn_id = turns.id AND ${HANDED_ON}) AS handed_on FROM turns
        JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
      WHERE turns.task_id = ? AND turns.status IN ('finished', 'failed', 'stopped')
      ORDER BY turns.rowid DESC LIMIT 1`,
   ).get(taskId);
-  if (last === undefined || last.status === "stopped") return undefined;
+  const limited = last?.status === "stopped" && last.stop_reason === "limit";
+  if (last === undefined || (last.status === "stopped" && !limited)) return undefined;
   const turnId = String(last.id);
-  const status = last.status === "failed" ? "failed" : "finished";
+  const status = last.status === "failed" || limited ? "failed" : "finished";
   const asks = open.some((each) => each.turnId === turnId);
   return {
     lastRun: { turnId, status, ...(asks && { asks }) },
     ...(last.failure_kind === "machine-away" && { cutOff: true }),
+    ...(limited && { endedAs: "time-limit" }),
+    ...(status === "finished" && last.handed_on === 1 && { endedAs: "handed-on" }),
   };
 }
 
@@ -369,6 +404,7 @@ function askingOf(row: Row, running: boolean): ShellAsking {
     ...(kept?.ownerOnly === true && { ownerOnly: true }),
     ...(kept?.byOwner === true && { byOwner: true }),
     ...(running && { live: true }),
+    ...(running && row.hidden === 1 && { endsWithRun: true }),
     ...(kept?.stopAsking !== undefined && { stopAsking: true }),
     ...(title !== undefined && { title }),
   };
@@ -382,7 +418,7 @@ export function askingFrom(
 ): ShellAsking | undefined {
   const rows = db
     .prepare(
-      `SELECT requests.*, turns.status = 'running' AS running
+      `SELECT requests.*, turns.status = 'running' AS running, ${HIDDEN_QUESTION} AS hidden
        FROM requests JOIN turns ON turns.id = requests.turn_id
        WHERE requests.task_id = ? AND requests.status = 'open' AND ${STILL_ASKS}
        ORDER BY running DESC, requests.rowid`,
@@ -407,20 +443,20 @@ const FIRST = `CROSS JOIN messages AS first ON first.task_id = tasks.id
  * stays when the routine and its runs are deleted. A task the routine keeps its runs in is left
  * out: the one it names, and any with a second run in it.
  */
-function routineTasks(db: DatabaseSync): Map<string, ShellRoutine> {
-  const rows = db
-    .prepare(
-      `SELECT tasks.id, first.check_in_id, first.created_at, check_ins.name, tasks.title,
+function routineTasks(db: DatabaseSync, ids: string[]): Map<string, ShellRoutine> {
+  const rows = stmt(
+    db,
+    `SELECT tasks.id, first.check_in_id, first.created_at, check_ins.name, tasks.title,
          check_ins.id IS NULL OR check_ins.removed_at IS NOT NULL AS deleted
        FROM tasks ${FIRST}
          LEFT JOIN check_ins ON check_ins.id = first.check_in_id
        WHERE tasks.archived_at IS NULL AND first.check_in_id IS NOT NULL
+         ${ids.length ? ONLY_CHANGED : ""}
          AND NOT (check_ins.target IS 'one-task' AND check_ins.task_id IS tasks.id)
          AND NOT EXISTS (SELECT 1 FROM messages AS later WHERE later.task_id = tasks.id
            AND later.ordinal > first.ordinal AND later.role = 'person'
            AND later.check_in_id IS NOT NULL)`,
-    )
-    .all();
+  ).all(...ids);
   return new Map(
     rows.map((row) => [
       String(row.id),
@@ -435,17 +471,18 @@ function routineTasks(db: DatabaseSync): Map<string, ShellRoutine> {
 }
 
 /**
- * When the task's last message came that is no routine's run's, as SQL on the tasks row. Past
+ * When the task's newest message came that is no routine's run's, as SQL on the tasks row. Past
  * `ACTIVITY_SCAN_ROWS`, when the task was made; null for one a routine made that holds no other.
  */
 const ACTIVITY_AT = `COALESCE(
-  (SELECT recent.created_at FROM (SELECT created_at, check_in_id, turn_id, ordinal FROM messages
+  (SELECT MAX(created_at) FROM (SELECT recent.created_at FROM (
+      SELECT created_at, check_in_id, turn_id, ordinal FROM messages
       WHERE task_id = tasks.id AND ${TIMES_ITS_TASK}
       ORDER BY ordinal DESC LIMIT ${ACTIVITY_SCAN_ROWS}) AS recent
     WHERE recent.check_in_id IS NULL AND NOT EXISTS (SELECT 1 FROM turns
       JOIN messages AS asked ON asked.id = turns.message_id
       WHERE turns.id = recent.turn_id AND asked.check_in_id IS NOT NULL)
-    ORDER BY recent.ordinal DESC LIMIT 1),
+    ORDER BY recent.ordinal DESC LIMIT ${LAST_ROWS})),
   CASE WHEN (SELECT check_in_id FROM messages WHERE task_id = tasks.id
     ORDER BY ordinal LIMIT 1) IS NULL THEN tasks.created_at END)`;
 
@@ -482,7 +519,8 @@ function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
            AND (turns.message_id = ran.message_id OR (asked.role = 'person'
              AND asked.check_in_id IS NULL AND asked.from_bot IS NULL))
          ORDER BY turns.rowid DESC LIMIT 1)
-     WHERE ended.message_id = ran.message_id AND ended.status IN ('finished', 'failed')
+     WHERE ended.message_id = ran.message_id
+       AND (ended.status IN ('finished', 'failed') OR ended.stop_reason = 'limit')
        AND ended.failure_kind IS NOT 'machine-away'
      ORDER BY ended.ended_at`,
   ).all();
@@ -492,24 +530,102 @@ function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
       {
         id: String(row.check_in_id),
         endedAt: Number(row.ended_at),
-        ...(row.status === "failed" && { failed: true as const }),
+        ...(row.status !== "finished" && { failed: true as const }),
         ...(row.purpose === "brief" && { brief: true as const }),
       },
     ]),
   );
 }
 
+// Only these projectors change just their own task. A new event, a gap in the log or a
+// write from another connection costs a full read. Team chats and each viewer's rights
+// and marks are applied afterwards, never kept here.
+const LOCAL_CHANGES = new Set([
+  "task.created",
+  "task.titled",
+  "task.pinned",
+  "task.marked",
+  "task.archived",
+  "task.restored",
+  "task.model.set",
+  "task.demoted",
+  "message.sent",
+  "bot.message",
+  "turn.began",
+  "turn.ended",
+  "item.changed",
+  "item.files",
+  "agent.session",
+  "request.changed",
+  "request.answered",
+  "request.closed",
+  "request.skipped",
+]);
+
+interface ListedTask {
+  task: ShellTask;
+  place: number;
+}
+
+export interface ShellTaskList {
+  previous?: {
+    sequence: number;
+    version: number;
+    computer: boolean;
+    rows: ListedTask[];
+  };
+}
+
+function changedTasks(
+  db: DatabaseSync,
+  before: ShellTaskList["previous"],
+  sequence: number,
+  version: number,
+  computer: boolean,
+) {
+  if (!before || before.version !== version || before.computer !== computer) return undefined;
+  const count = sequence - before.sequence;
+  if (count <= 0 || count > FOLLOW_MAX_EVENTS) return undefined;
+  const events = stmt(db, "SELECT kind, task_id FROM events WHERE sequence > ?").all(
+    before.sequence,
+  );
+  if (
+    events.length !== count ||
+    events.some((row) => row.task_id === null || !LOCAL_CHANGES.has(String(row.kind)))
+  )
+    return undefined;
+  return { rows: before.rows, ids: new Set(events.map((row) => String(row.task_id))) };
+}
+
 /**
  * The tasks not archived, pinned first, then by their last message (or creation), newest first.
  * `computer` says that the engine has a Mac to use, which a yes given in a task is for.
  */
-export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
-  const { asks, open, hidden } = openRequests(db);
-  const routines = routineTasks(db);
+export function shellTasks(db: DatabaseSync, computer = false, list?: ShellTaskList): ShellTask[] {
+  const sequence = list ? headSequence(db) : 0;
+  const version = list ? Number(stmt(db, "PRAGMA data_version").get()!.data_version) : 0;
+  const changed = changedTasks(db, list?.previous, sequence, version, computer);
+  const suggestions = firstSuggestions(db);
   const runs = routineRuns(db);
-  return stmt(
+  // A message can dismiss suggestions in another chat. A routine finishing in a new
+  // chat takes the last run off the previous one.
+  if (changed) {
+    for (const { task } of changed.rows) {
+      const offer = suggestions?.taskId === task.id ? suggestions.messageId : undefined;
+      const run = runs.get(task.id);
+      if (
+        offer !== task.suggestionsAfter ||
+        (run !== task.routineRun && JSON.stringify(run) !== JSON.stringify(task.routineRun))
+      )
+        changed.ids.add(task.id);
+    }
+  }
+  const ids = changed ? [JSON.stringify([...changed.ids])] : [];
+  const { asks, open, hidden, approvals } = openRequests(db, ids);
+  const routines = routineTasks(db, ids);
+  const next: ListedTask[] = stmt(
     db,
-    `SELECT tasks.*, last.created_at AS last_message_at, last.status AS last_status,
+    `SELECT tasks.*, tasks.rowid AS place, ${LAST_SHOWN_AT} AS last_message_at, last.status AS last_status,
          ${shown("said")} AS last_said,
          CASE WHEN said.role = 'system' THEN said.check_in_id END AS missed_id,
          CASE WHEN json_extract(said.missed_run_json, '$.kind') = 'routine-missed'
@@ -519,57 +635,114 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
              JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
            WHERE turns.task_id = tasks.id AND turns.status IN ('finished', 'failed', 'stopped')
            ORDER BY turns.rowid DESC LIMIT 1) END AS last_failure,
+         CASE tasks.status
+           WHEN 'stopped' THEN (SELECT IIF(turns.stop_reason = 'limit', 'time-limit', NULL)
+             FROM turns WHERE turns.task_id = tasks.id AND turns.status = 'stopped'
+             ORDER BY turns.rowid DESC LIMIT 1)
+           WHEN 'done' THEN (SELECT 'handed-on' FROM handoffs WHERE ${HANDED_ON}
+             AND handoffs.source_turn_id = (SELECT turns.id FROM turns
+               WHERE turns.task_id = tasks.id AND turns.status = 'finished'
+               ORDER BY turns.rowid DESC LIMIT 1) LIMIT 1)
+         END AS ended_as,
          (tasks.status = 'failed' AND EXISTS (SELECT 1 FROM retries
            WHERE retries.task_id = tasks.id AND retries.state = 'scheduled'
              AND retries.turn_id = (SELECT turns.id FROM turns WHERE turns.task_id = tasks.id
                ORDER BY turns.rowid DESC LIMIT 1))) AS waits_for_reset,
+         CASE WHEN tasks.status = 'failed' THEN (
+           SELECT json_object('turnId', retries.turn_id, 'at', retries.at, 'why', retries.why) FROM retries
+           WHERE retries.task_id = tasks.id AND ${GIVEN_UP}
+             AND retries.turn_id = (SELECT turns.id FROM turns WHERE turns.task_id = tasks.id
+               ORDER BY turns.rowid DESC LIMIT 1)) END AS not_tried_json,
          (SELECT turns.works_on FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'queued' AND turns.works_on IS NOT NULL
            ORDER BY turns.rowid LIMIT 1) AS waits_for,
          (SELECT turns.subscription_id FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'running' AND turns.works_on IS NULL LIMIT 1) AS runs_on,
+         (SELECT json_object('turnId', turns.id, 'startedAt', turns.started_at) FROM turns
+           WHERE turns.task_id = tasks.id AND turns.status = 'running' LIMIT 1) AS running,
+         (SELECT turns.id FROM turns WHERE turns.task_id = tasks.id
+           AND turns.status = 'running' LIMIT 1) AS running_turn,
+         (SELECT COALESCE(turns.works_on, '') FROM turns WHERE turns.task_id = tasks.id
+           AND turns.status = 'running' ORDER BY turns.rowid DESC LIMIT 1) AS running_on,
          ${ACTIVITY_AT} AS activity_at,
          (tasks.can_use_mac > 0 AND EXISTS (SELECT 1 FROM bots
            WHERE bots.id = tasks.bot_id AND bots.works_on IS NULL)) AS may_use_mac
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
          AND last.ordinal = ${LAST_SHOWN}
          LEFT JOIN messages AS said ON said.task_id = tasks.id AND said.ordinal = ${LAST_SAID}
-       WHERE tasks.archived_at IS NULL
-       ORDER BY tasks.pinned DESC, COALESCE(last.created_at, tasks.created_at) DESC,
+       WHERE tasks.archived_at IS NULL ${ids.length ? ONLY_CHANGED : ""}
+       ORDER BY tasks.pinned DESC, COALESCE(last_message_at, tasks.created_at) DESC,
          tasks.rowid DESC`,
   )
-    .all()
+    .all(...ids)
     .map((row) => ({
-      ...toTask(row),
-      lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
-      ...(row.last_status === "streaming" && { replyInProgress: true as const }),
-      ...(row.missed_id != null &&
-        row.missed_run_json != null && {
-          missedRun: {
-            ...JSON.parse(String(row.missed_run_json)),
-            routineId: String(row.missed_id),
-          },
-        }),
-      ...(row.missed_id != null
-        ? { preview: String(row.last_said), previewPlain: true as const }
-        : {
-            preview: row.last_said === null ? "" : cutLine(row.last_said, PREVIEW_MAX_CHARS),
+      place: Number(row.place),
+      task: {
+        ...toTask(row),
+        lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
+        ...(suggestions &&
+          suggestions.taskId === row.id && { suggestionsAfter: suggestions.messageId }),
+        ...(row.last_status === "streaming" && { replyInProgress: true as const }),
+        ...(row.missed_id != null &&
+          row.missed_run_json != null && {
+            missedRun: {
+              ...JSON.parse(String(row.missed_run_json)),
+              routineId: String(row.missed_id),
+            },
           }),
-      changedFiles: Number(row.changed_files),
-      filesRev: Number(row.files_rev),
-      ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
-      ...(hidden.has(String(row.id)) && { liveHiddenQuestion: true as const }),
-      ...(row.last_failure === "machine-away" && { cutOff: true as const }),
-      ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
-      ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
-      ...(row.runs_on != null && { runsOn: runsOn(db, String(row.runs_on)) }),
-      ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
-      ...openRequestsOf(row, open.get(String(row.id)) ?? []),
-      ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),
-      activityAt: row.activity_at === null ? null : Number(row.activity_at),
-      ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
-      ...(runs.has(String(row.id)) && { routineRun: runs.get(String(row.id))! }),
+        ...(row.missed_id != null
+          ? { preview: String(row.last_said), previewPlain: true as const }
+          : {
+              preview: row.last_said === null ? "" : cutLine(row.last_said, PREVIEW_MAX_CHARS),
+            }),
+        changedFiles: Number(row.changed_files),
+        filesRev: Number(row.files_rev),
+        ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
+        ...(hidden.has(String(row.id)) && { liveHiddenQuestion: true as const }),
+        ...(approvals.has(String(row.id)) && { liveApproval: true as const }),
+        ...(row.last_failure === "machine-away" && { cutOff: true as const }),
+        ...(row.ended_as != null && { endedAs: row.ended_as as NonNullable<ShellTask["endedAs"]> }),
+        ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
+        ...(row.not_tried_json != null && { notTriedAgain: notTriedOf(row.not_tried_json) }),
+        ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
+        ...(row.runs_on != null && { runsOn: runsOn(db, String(row.runs_on)) }),
+        ...(row.running != null && { running: JSON.parse(String(row.running)) }),
+        ...(row.running_turn != null &&
+          onAnother(
+            String(row.id),
+            sendsFor(db, String(row.id)),
+            beganOn(db, String(row.running_turn)),
+          ) && { sendsApart: true as const }),
+        ...(row.running_on != null && { runningOn: String(row.running_on) || null }),
+        ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
+        ...openRequestsOf(row, open.get(String(row.id)) ?? []),
+        ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),
+        activityAt: row.activity_at === null ? null : Number(row.activity_at),
+        ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
+        ...(runs.has(String(row.id)) && { routineRun: runs.get(String(row.id))! }),
+      },
     }));
+  if (changed) {
+    for (const row of changed.rows) if (!changed.ids.has(row.task.id)) next.push(row);
+    next.sort(
+      (a, b) =>
+        Number(b.task.pinned) - Number(a.task.pinned) ||
+        (b.task.lastMessageAt ?? b.task.createdAt) - (a.task.lastMessageAt ?? a.task.createdAt) ||
+        b.place - a.place,
+    );
+  }
+  if (list) list.previous = { sequence, version, computer, rows: next };
+  return next.map((row) => row.task);
+}
+
+/** The try the engine gave up in a chat, from its row of `retries`. */
+function notTriedOf(json: unknown): NonNullable<ShellTask["notTriedAgain"]> {
+  const { turnId, at, why } = JSON.parse(String(json)) as {
+    turnId: string;
+    at: number;
+    why: string | null;
+  };
+  return { turnId, at, ...(why === "moved" && { moved: true as const }) };
 }
 
 /** The subscription a running turn began on, with what it was once it is removed. */
@@ -686,6 +859,9 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     // A person's name is the person's doing: the task is read for them.
     if (source === "person") markRead(db, String(event.taskId), titledBy, event.occurredAt);
   },
+  "task.suggestions.dismissed"(db) {
+    dismissSuggestions(db);
+  },
   "task.pinned"(db, event) {
     setTask(db, event, { pinned: event.payload.pinned === true ? 1 : 0 });
     markRead(db, String(event.taskId), event.payload.speaker, event.occurredAt);
@@ -796,39 +972,81 @@ const optionalText = (payload: Payload, key: string): string | null | undefined 
  */
 function unmark(text: string): string {
   if (text.includes("](")) text = text.replace(/\[([^[\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1");
-  if (text.includes("*")) text = text.replace(/(?<!\w)\*{1,3}(?!\s)([^*]+)(?<!\s)\*{1,3}/g, "$1");
-  // Keep long runs whole, as drawnWords does for a device token.
-  if (text.includes("_") && !/[\w-]{43}/.test(text)) {
-    text = text.replace(/(?<!\w)_{1,2}(?!\s)([^_]+)(?<!\s)_{1,2}(?!\w)/g, "$1");
+  if (text.includes("*")) {
+    // Bold can start partway through a word. Require a matching pair and leave 2*3*4 and globs alone.
+    text = text.replace(
+      /(?<![*\\])(?<!\/(?=\*+[^*\p{L}\p{N}]))(\*{2,3}|(?<!\w)\*)(?![\s*])([^*]+)(?<!\s)\1(?!\*)/gu,
+      "$2",
+    );
+  }
+  if (text.includes("_")) {
+    text = text.replace(/(?<![\w/\\])_{1,2}(?!\s)([^_]+)(?<!\s)_{1,2}(?!\w)/g, "$1");
   }
   if (text.includes("~~")) text = text.replace(/~~([^~]+)~~/g, "$1");
   return text.replace(/\s{2,}|[^\S ]/g, " ");
 }
 
-/** Keep the contents of inline code literal. A blank line ends a phrase. */
-function paragraphWords(text: string): string {
-  if (!text.includes("`")) return unmark(text).trim();
-  return text
-    .split(/(?<!`)`+([^`]+)`+/)
-    .map((part, i) => (i % 2 ? part : unmark(part)))
-    .join("")
+// Never turn an escape or a character reference into part of a device token.
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", nbsp: " " };
+const ESCAPE = /\\([*~[\]#|<>])/g;
+
+function paragraphWords(text: string, decode: boolean): string {
+  // Keep both ends of emphasis around code in the same pass. Number even unmatched backticks
+  // so none can be mistaken for a placeholder. A link address can take a placeholder with it.
+  const spans: string[] = [];
+  const keep = (value: string) => `\`${spans.push(value) - 1}\``;
+  if (text.includes("`")) {
+    const ticks = decode ? /\\`|(?<!`)`+([^`]+)`+|`+/g : /(?<!`)`+([^`]+)`+|`+/g;
+    text = text.replace(ticks, (mark, code?: string) =>
+      keep(code ?? (mark === "\\`" ? "`" : mark)),
+    );
+  }
+  if (text.includes("_")) text = text.replace(LONG_RUN, keep);
+  if (decode && text.includes("\\")) {
+    text = /[*~\]]/.test(text)
+      ? text.replace(ESCAPE, (_, mark: string) => keep(mark))
+      : text.replace(ESCAPE, "$1");
+  }
+  if (decode && text.includes("&"))
+    text = text.replace(
+      /&(amp|lt|gt|quot|#39|apos|nbsp);/g,
+      (_, name: keyof typeof ENTITIES) => ENTITIES[name],
+    );
+  if (!spans.length) return unmark(text).trim();
+  return unmark(text)
+    .replace(/`(\d+)`/g, (_, index: string) => spans[Number(index)]!)
     .trim();
 }
 
 /** A newline between parts cannot match a space. Fenced code uses the original search alone. */
-function plainPhrase(text: string): string {
-  const prose = (part: string) =>
-    part
-      .split(/\n[^\S\n]*\n/)
-      .map(paragraphWords)
-      .join("\n");
-  if (!text.includes("\n") && !text.includes("\r")) return paragraphWords(text);
+function plainPhrase(text: string, decode = false): string {
+  if (!text.includes("\n") && !text.includes("\r")) return paragraphWords(text, decode);
   text = text.replace(/\r\n?/g, "\n");
-  if (!text.includes("```") && !text.includes("~~~")) return prose(text);
+  if (text.includes("```") || text.includes("~~~")) {
+    let fence = "";
+    text = text.replace(/^ {0,3}(`{3,}|~{3,})(.*)$|^.+$/gm, (line, marks: string, rest: string) => {
+      if (!marks) return fence ? "" : line;
+      if (!fence) fence = marks;
+      else if (marks.startsWith(fence) && !rest.trim()) fence = "";
+      return "";
+    });
+  }
   return text
-    .split(/^[ \t]*(?:`{3,}|~{3,}).*$/m)
-    .map((part, i) => (i % 2 ? "" : prose(part)))
+    .split(/\n[^\S\n]*\n/)
+    .map((part) => paragraphWords(part, decode))
     .join("\n");
+}
+
+// A formatted query can quote literal code. Keep its marks as written before trying the
+// visible punctuation, which may itself look like Markdown in the query.
+function matchingWords(text: string, phrase: string, literal: string): string | null {
+  const words = plainPhrase(text);
+  if (fold(words).includes(phrase)) return words;
+  if (!text.includes("\\") && !text.includes("&")) return null;
+  const visible = plainPhrase(text, true);
+  const folded = fold(visible);
+  if (folded.includes(phrase)) return visible;
+  return !literal.includes("\n") && folded.includes(literal) ? visible : null;
 }
 
 /**
@@ -862,7 +1080,9 @@ const folding = new WeakSet<DatabaseSync>();
 function withFold(db: DatabaseSync): DatabaseSync {
   if (!folding.has(db)) {
     db.function("fold", { deterministic: true }, (text) => fold(String(text)));
-    db.function("fold_phrase", { deterministic: true }, (text) => plainPhrase(fold(String(text))));
+    db.function("matches_phrase", { deterministic: true }, (text, phrase, literal) =>
+      phrase && matchingWords(String(text), String(phrase), String(literal)) ? 1 : 0,
+    );
     folding.add(db);
   }
   return db;
@@ -893,6 +1113,19 @@ function itemForWire(item: WorkItem): { item: WorkItem; cut: boolean } {
 
 /** Each read kind, by name. Each is in the scope table. */
 export const TASK_READERS: Record<string, Reader> = {
+  // An unlisted task can still be settled, on a removed bot, or simply beyond the list's end.
+  "tasks.missing"(db, { taskIds }) {
+    if (
+      !Array.isArray(taskIds) ||
+      !taskIds.length ||
+      taskIds.length > 100 ||
+      taskIds.some((id) => typeof id !== "string" || !id || id.length > 128)
+    ) {
+      return { refused: "Bad read." };
+    }
+    const task = stmt(db, "SELECT 1 FROM tasks WHERE id = ?");
+    return { value: { missing: taskIds.filter((id) => !task.get(id)) } };
+  },
   /** One bot's archived tasks, the last archived first, or with `text` those named so of any bot. */
   "tasks.archived"(db, payload) {
     const botId = optionalText(payload, "botId");
@@ -958,7 +1191,10 @@ export const TASK_READERS: Record<string, Reader> = {
         // An empty hit came only from the second comparison. Cut from the same words so a
         // phrase beyond the Markdown budget still appears in the excerpt.
         if (row.hit === "")
-          return { excerpt: excerpt(plainPhrase(markdown), phrase), excerptPlain: true as const };
+          return {
+            excerpt: excerpt(matchingWords(markdown, phrase, folded)!, folded, phrase),
+            excerptPlain: true as const,
+          };
         return { excerpt: excerpt(String(row.hit), folded) };
       }
       unread -= markdown.length;
@@ -1003,13 +1239,14 @@ export const TASK_READERS: Record<string, Reader> = {
   },
 
   // The count for the question, and at most one message to put ahead of the draft. The question before
-  // a delete asks too: `unsavedApps`, absent for none, go with the task.
-  "task.waiting"(_db, { taskId, messageId }, state) {
+  // a delete asks too: `unsavedApps`, absent for none, go with the task, by their ids too for who may
+  // delete it (`mayDelete`, the engine's word for who asks, never the app's).
+  "task.waiting"(_db, { taskId, messageId, mayDelete }, state) {
     if (typeof taskId !== "string") return { refused: "Bad read." };
     const waiting = waitingToSettle(state, taskId);
     const last = waiting[0] ?? null;
-    const unsavedApps = state.unsavedApps(taskId);
-    const summary = { count: waiting.length, last, ...(unsavedApps > 0 && { unsavedApps }) };
+    const unsaved = unsavedOf(state.unsavedApps(taskId), mayDelete === true);
+    const summary = { count: waiting.length, last, ...unsaved };
     if (last === null || last !== messageId) return { value: summary };
     const { id, text, files, links, quotes, app, createdAt, commandId } = state.message(last)!;
     const said = { id, text, files, links, quotes, createdAt, commandId };
@@ -1041,9 +1278,14 @@ export const TASK_READERS: Record<string, Reader> = {
          ORDER BY ordinal DESC LIMIT ?`,
       )
       .all(taskId, place.before, place.limit);
+    // Older apps can't retry a refused page. Keep the exact window whenever it fits,
+    // otherwise halve it as the newer apps do, before materializing any large steps.
     const accountsClosed = payload.accountsClosed === true;
-    if (isPageTooLarge(db, state, taskId, rows, { steps, accountsClosed }))
-      return { refused: ANSWER_TOO_LARGE, oldest: String(rows.at(-1)!.id) };
+    while (isPageTooLarge(db, state, taskId, rows, { steps, accountsClosed })) {
+      if (rows.length === 1) return { refused: ANSWER_TOO_LARGE, oldest: String(rows[0]!.id) };
+      place.limit = Math.floor(rows.length / 2);
+      rows.length = place.limit;
+    }
     return { value: page(db, taskId, { ...place, steps }) };
   },
 

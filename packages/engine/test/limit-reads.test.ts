@@ -207,6 +207,83 @@ describe("what is kept of an answer", () => {
     expect(limits()).not.toHaveProperty("none");
   });
 
+  describe("#7384: a plan marked as used up", () => {
+    /** Claude Code's plan, a turn on which stopped on its limit until `until`. */
+    const stopped = (until: number | null = START + 9 * LIMITS_KEEP_MS) => {
+      const e = setUp();
+      e.commit("subscription.out", { subscriptionId: "claude", until });
+      e.clock.advance(1);
+      const out = () =>
+        e.record.shell(e.clock.now()).subscriptions.find(({ id }) => id === "claude")?.out;
+      expect(out()).toMatchObject({ until });
+      return { ...e, out, answers: e.reads.take("claude")! };
+    };
+    const full = { id: "seven_day_big", usedPercent: 100, name: "Big" };
+
+    it.each([
+      ["with its reset known", undefined],
+      ["for now", null],
+    ])("#7384: %s, a reading with room ends it in the same write", (_, until) => {
+      const { answers, out, limits, record } = stopped(until);
+      answers(used(42));
+      expect(out()).toBeNull();
+      expect(limits()?.windows).toMatchObject([{ usedPercent: 42 }]);
+      const [seen, back] = record.eventsAfter(0).slice(-2);
+      expect([seen!.kind, back!.kind]).toEqual(["subscription.limits.seen", "subscription.back"]);
+      expect(seen!.commandId).toBe(back!.commandId);
+    });
+
+    it.each<[string, AgentLimits | undefined]>([
+      ["its own window full", used(100)],
+      ["one model's window full", { windows: [...used(42).windows, full] }],
+      ["a window of one model alone", { windows: [{ ...full, usedPercent: 3 }] }],
+      ["no plan limits given", { windows: [], none: true }],
+      ["no answer", undefined],
+    ])("#7384: %s doesn't end it", (_, answer) => {
+      const { answers, out } = stopped();
+      answers(answer);
+      expect(out()).not.toBeNull();
+    });
+
+    it("#7384: a reading already under way cannot reopen a plan a run just used up", () => {
+      const { reads, clock, record, commit, limits } = setUp();
+      const earlier = reads.take("claude")!;
+      const other = reads.take("codex")!;
+      const until = Date.parse(resetsAt);
+      commit("subscription.limits", { subscriptionId: "claude", limits: used(100) });
+      commit("subscription.out", { subscriptionId: "claude", until });
+      clock.advance(1);
+      earlier(used(42));
+      other(used(7, "primary"));
+      const out = () =>
+        record.shell(clock.now()).subscriptions.find((row) => row.id === "claude")?.out;
+      expect(out()).toEqual({ until, skips: true });
+      expect(limits()?.windows[0]?.usedPercent).toBe(100);
+      expect(limits("codex")?.windows[0]?.usedPercent).toBe(7);
+      // A fresh ask can still clear the stop.
+      reads.take("claude")!(used(3));
+      expect(out()).toBeNull();
+    });
+
+    it("#7384: room read before it stopped doesn't end it, beside an answer of one model alone", () => {
+      const e = setUp();
+      e.reads.take("claude")!(used(42));
+      e.clock.advance(LIMITS_KEEP_MS);
+      e.commit("subscription.out", { subscriptionId: "claude", until: null });
+      e.reads.take("claude")!({ windows: [{ ...full, usedPercent: 3 }] });
+      expect(e.limits()?.windows).toHaveLength(2);
+      expect(
+        e.record.shell(e.clock.now()).subscriptions.find(({ id }) => id === "claude")?.out,
+      ).toEqual({ until: null });
+    });
+
+    it("#7384: what a run's own events say of a limit doesn't end it: its answer does", () => {
+      const { commit, out } = stopped();
+      commit("subscription.limits", { subscriptionId: "claude", limits: used(42) });
+      expect(out()).not.toBeNull();
+    });
+  });
+
   describe("no plan limits given again", () => {
     const none: AgentLimits = { windows: [], none: true };
     const steps = () => {
@@ -594,7 +671,9 @@ describe("a turn's end", () => {
 
   it("#5276: a usage limit of the account before doesn't mark the one signed in since", async () => {
     const e = setUp();
-    const { task, turn } = turns(e, e.record, ["used-up", "used-up", "used-up"]);
+    const { readLimits, task, turn } = turns(e, e.record, ["used-up", "used-up", "used-up"]);
+    // A reading with room would clear the mark before we change accounts.
+    readLimits.mockResolvedValue(used(100));
     const marked = () => e.record.view((state) => state.subscriptionState("claude")?.outAt != null);
     const taskId = await task();
     await turn(taskId);

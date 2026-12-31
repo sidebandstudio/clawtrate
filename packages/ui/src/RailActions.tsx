@@ -19,6 +19,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { focusNextFrame, focusUnmoved } from "./chat-focus.ts";
 import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, RestoreIcon } from "./icons.tsx";
@@ -33,6 +34,8 @@ export { isActive, neighbour } from "./task-menu.ts";
 export type DialogSpec = {
   /** The bot this dialog acts on: if it leaves the gateway's list, the dialog closes. */
   botId?: string;
+  /** A bot created under the same id can be a different bot. */
+  sameBot?(bot: Bot): boolean;
   title: string;
   body: ReactNode;
   /** The confirming action. */
@@ -53,6 +56,8 @@ export type DialogSpec = {
   onConfirm: (value: string) => Promise<void>;
   /** Where focus goes when the dialog closes without acting. */
   returnTo: HTMLElement | null;
+  /** The action leaves its row in place, as cancelling does. */
+  returnOnConfirm?: true;
   /** The question comes again, as its answer was refused: the keyboard starts on Cancel once more. */
   again?: boolean;
 };
@@ -103,6 +108,13 @@ export function RailDialog({
     try {
       await spec.onConfirm(value);
       onClose(true);
+      const active = document.activeElement;
+      if (
+        spec.returnOnConfirm &&
+        ref.current &&
+        (active === document.body || ref.current.contains(active))
+      )
+        spec.returnTo?.focus();
     } catch (failure) {
       setBusy(false);
       setError(failure instanceof Error ? failure.message : String(failure));
@@ -239,14 +251,19 @@ export function RenameField({
   onDone,
 }: {
   task: Task;
-  onCommit: (label: string) => Promise<void>;
-  /** `renamed` is false when the old name was kept. */
-  onDone: (renamed: boolean) => void;
+  onCommit: (label: string, seen: string) => Promise<void>;
+  /** `back`: the row takes the keyboard, which nobody moved elsewhere meanwhile. */
+  onDone: (back: boolean) => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
-  const [value, setValue] = useState(task.title);
+  // The name the field opened with: `task.title` can be another by now, given from elsewhere (#7285).
+  const [opened] = useState(task.title);
+  const [value, setValue] = useState(opened);
+  const [seen, setSeen] = useState(opened);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | { renamed: string } | null>(null);
+  /** The keyboard is somewhere else, where Return and Escape aren't this field's (#8404). */
+  const [away, setAway] = useState(false);
   const settled = useRef(false);
 
   useEffect(() => {
@@ -254,31 +271,49 @@ export function RenameField({
     ref.current?.select();
   }, []);
 
-  const commit = async () => {
+  const commit = async (leaving = false) => {
     if (busy || settled.current) return;
     const label = value.trim();
-    if (!label || label === task.title) {
+    if (!label || label === opened.trim() || label === task.title) {
       settled.current = true;
-      onDone(false);
+      onDone(!leaving);
       return;
     }
+    if (seen !== task.title) {
+      setSeen(task.title);
+      setError({ renamed: task.title });
+      // Only while nothing else has it: a click may be on its way to the message box (#7422).
+      focusNextFrame(() => ref.current);
+      return;
+    }
+    const unmoved = focusUnmoved();
     setBusy(true);
     setError(null);
     try {
-      await onCommit(label);
+      await onCommit(label, seen);
       settled.current = true;
-      onDone(true);
+      onDone(unmoved());
     } catch (failure) {
       setBusy(false);
       setError(failure instanceof Error ? failure.message : String(failure));
-      ref.current?.focus();
+      if (unmoved()) ref.current?.focus();
     }
   };
+
+  const line =
+    error === null || typeof error === "string"
+      ? error
+      : `The name changed to “${error.renamed}”. ${
+          away
+            ? "Click here and press Return to use your name, or Escape to cancel."
+            : "Press Return to use your name or Escape to cancel."
+        }`;
 
   return (
     <div className="task-rename" data-testid="task-rename">
       <input
         ref={ref}
+        id={`rename-${task.key}`}
         type="text"
         value={value}
         maxLength={512}
@@ -297,20 +332,23 @@ export function RenameField({
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter") {
             event.preventDefault();
-            void commit();
+            if (!event.repeat) void commit();
           } else if (event.key === "Escape") {
             event.preventDefault();
             settled.current = true;
-            onDone(false);
+            onDone(true);
           }
         }}
+        onFocus={() => setAway(false)}
         onBlur={() => {
-          if (!error) void commit();
+          setAway(true);
+          if (!error) void commit(true);
         }}
       />
       {error && (
         <p className="task-rename-error" id={`rename-error-${task.key}`} role="alert">
-          {error}
+          {/* A click on the line is one in the field. */}
+          <label htmlFor={`rename-${task.key}`}>{line}</label>
         </p>
       )}
     </div>

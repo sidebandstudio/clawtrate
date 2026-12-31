@@ -8,11 +8,14 @@ import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_pr
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
+  closeSync,
+  constants,
   cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -38,7 +41,7 @@ import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { appsAskedOff } from "../packages/engine/src/apps/on.ts";
 import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { RECORD as ENGINE_RECORD } from "../packages/engine/src/record-copy.ts";
-import { CLOSED_MS } from "../packages/engine/src/record-switch.ts";
+import { ATTEMPT_FILE, CLOSED_MS } from "../packages/engine/src/record-switch.ts";
 import { migrateTo, SCHEMA_VERSION } from "../packages/engine/src/schema.ts";
 import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
@@ -278,12 +281,14 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // holds anything unsent, and `macPermissions` reads whether macOS lets the app see and use the
   // screen, and opens the page of each in System Settings. `draftCopy`, `draftsAre` and
   // `draftsChanged` read and write the second copy of unsent messages, and `onDraftCopyState` hears
-  // whether it could be written (#6853). Anything else here is a regression.
+  // whether it could be written (#6853). `copiedTheme` reads the theme in it for the first picture
+  // (#6863). Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "chatOnScreen",
     "chooseFolder",
     "computerKeys",
+    "copiedTheme",
     "desktopUpdates",
     "draftCopy",
     "draftsAre",
@@ -317,6 +322,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "setBackground",
     "setBadge",
     ...(process.platform === "darwin" ? ["setUnsent"] : []),
+    "showPicture",
     "storageWritten",
     "undoInPage",
     "windowMenu",
@@ -574,6 +580,19 @@ test("F-735: Settings and New Task do the same thing once by menu or keyboard", 
     await expect(page.getByTestId("composer-input")).toBeFocused();
     expect(await tasks()).toBe(before + 1);
   }
+});
+
+test("#8164: the packaged app exposes no chat update list, saves no versions and shows no batch controls", async () => {
+  expect(
+    await page.evaluate(() => {
+      const { desktopUpdates } = (
+        window as unknown as { clawtrateHost: { desktopUpdates: DesktopUpdates } }
+      ).clawtrateHost;
+      return "computers" in desktopUpdates;
+    }),
+  ).toBe(false);
+  expect(existsSync(join(USER_DATA, "computer-versions.json"))).toBe(false);
+  await expect(page.getByRole("button", { name: /^(Update all|Review updates)$/ })).toHaveCount(0);
 });
 
 test("starts with the update tracks compiled into the packaged app", async () => {
@@ -1303,6 +1322,18 @@ test("#5901: a long start shows the small window first, then a chat with every r
   const dir = realpathSync.native(
     mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "long-start-")),
   );
+  let pending: { path: string; fd: number } | undefined;
+  // Also release the reader if the copy never opens its debugging port.
+  const releaseMigration = () => {
+    if (!pending) return;
+    const { path, fd } = pending;
+    pending = undefined;
+    try {
+      rmSync(path);
+    } finally {
+      closeSync(fd);
+    }
+  };
   let port = 0;
   /** The titles of the app's pages, from Chromium itself: none of them is asked anything. */
   const titles = async () => {
@@ -1322,6 +1353,14 @@ test("#5901: a long start shows the small window first, then a chat with every r
         migrateTo(record, SCHEMA_VERSION - 1);
       } finally {
         record.close();
+      }
+      // On a busy Mac the small window can come and go between two looks at Chromium.
+      // Hold this copy at its read of the previous migration attempt until we see the window.
+      // Removing the pipe and closing the writer leaves it with no previous attempt.
+      if (!WINDOWS) {
+        const path = join(home, ATTEMPT_FILE);
+        execFileSync("/usr/bin/mkfifo", [path]);
+        pending = { path, fd: openSync(path, constants.O_RDWR | constants.O_NONBLOCK) };
       }
     },
     async (shown) => {
@@ -1346,9 +1385,13 @@ test("#5901: a long start shows the small window first, then a chat with every r
     },
     async (opened) => {
       port = opened;
-      await expect.poll(titles, { timeout: 20_000, intervals: [100] }).toContain(STARTING_TITLE);
+      try {
+        await expect.poll(titles, { timeout: 20_000, intervals: [100] }).toContain(STARTING_TITLE);
+      } finally {
+        releaseMigration();
+      }
     },
-  );
+  ).finally(releaseMigration);
 });
 
 test("#6134: a message's words and files are there after a quit and after a forced end, and go with it", async () => {
@@ -1526,6 +1569,39 @@ test("#6853: a message's words and file outlive the browser's storage, and a sen
     await expect(transcript.getByText(words, { exact: true })).toHaveCount(1);
     await expect(shown.getByTestId("composer-input")).toHaveValue("");
     await expect(chips(shown)).toHaveCount(0);
+  });
+});
+
+test("#6863: the theme in use outlives the browser's storage", async () => {
+  test.skip(!WINDOWS, "a copy on macOS seals its data under a Keychain that is gone as it ends");
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "theme-kept-")),
+  );
+  const storage = join(dir, "data", "Local Storage");
+  const connected = (shown: Page) =>
+    expect
+      .poll(async () => (await hello(shown)).state.connection.gatewayId, { timeout: 30_000 })
+      .not.toBeNull();
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown) => {
+      await connected(shown);
+      await shown.evaluate(() => localStorage.setItem("clawtrate.theme", "light"));
+    },
+  );
+  const thrownAway = () => {
+    expect(existsSync(storage), "the browser's storage").toBe(true);
+    rmSync(storage, { recursive: true });
+  };
+  await withCopy(dir, [], thrownAway, async (shown) => {
+    await connected(shown);
+    const theme = await shown.evaluate(() => ({
+      stored: localStorage.getItem("clawtrate.theme"),
+      attribute: document.documentElement.dataset.theme,
+    }));
+    expect(theme).toEqual({ stored: "light", attribute: "light" });
   });
 });
 

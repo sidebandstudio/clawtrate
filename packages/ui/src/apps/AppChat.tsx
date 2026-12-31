@@ -12,6 +12,7 @@ import { CloseIcon } from "../icons.tsx";
 import { OpenAppContext } from "./AppCard.tsx";
 import { AppTile } from "./AppTile.tsx";
 import { useElementWidth } from "../layout.ts";
+import { listenForShortcuts } from "../window-keys.ts";
 import { PANEL_DEFAULT, panelWidthAfterKey, panelWidthWords } from "../panel-width.ts";
 import { DragEdge, EDGE_WIDTHS } from "../RailEdge.tsx";
 
@@ -44,8 +45,7 @@ export function AppChatEdge({
         return;
       if (event.key === "Escape" && !shellRef.current?.inert && !modalOver()) close();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
   }, [over, shellRef]);
 
   if (over)

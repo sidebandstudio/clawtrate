@@ -80,6 +80,10 @@ export function pageBrowser(): { path: string } | { none: string; app: string } 
       };
 }
 
+/** A missing browser rules out only the private look. Publishing is still a separate call. */
+export const PAGE_WITHOUT_BROWSER =
+  "If no browser is available for preview, check the layout and controls in the source, fix what you can and publish once with render_page. Don't ask for a browser. Say only what you couldn't try.";
+
 let active = 0;
 export const previewsRunning = () => active;
 
@@ -89,9 +93,12 @@ export async function previewInChrome(
   signal: AbortSignal,
   log?: (line: string) => void,
 ): Promise<ToolResult> {
-  const browser = pageBrowser();
-  if ("none" in browser) return refuse(browser.none + " No page was sent.");
   if (signal.aborted) return refuse("Cancelled.");
+  const browser = pageBrowser();
+  if ("none" in browser)
+    throw new ToolRefusal(`${browser.none} No page was sent. ${PAGE_WITHOUT_BROWSER}`, {
+      forPerson: "This computer couldn't preview the page.",
+    });
   if (active >= 2) return refuse("Two page previews are running. Try again shortly.");
   const { width, dark } = input;
   const look = { width, height: 960, dark };

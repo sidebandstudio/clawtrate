@@ -29,7 +29,7 @@ export interface BotTeam {
   revision: number;
   /** How its bots talk in a chat it starts from now on; `lead` from an engine before the choice. */
   route: TeamChat["route"];
-  /** Its newest chat with the lead, bots and `route` it has now, a task of its lead's; null for none. */
+  /** The newest chat this person can write in with the current lead, bots and `route`, or null. */
   chatKey: string | null;
   members: BotTeamMember[];
 }
@@ -104,6 +104,8 @@ export interface TeamAsked {
   botId: string;
   asked: TeamAskedBy;
   state: "queued" | "working" | "waiting" | "answered" | "no-reply" | "failed" | "stopped" | "gone";
+  /** A question this person can still answer after the run ended. Absent on older engines. */
+  openQuestion?: boolean;
   /** What its run did so far, its thinking left out. */
   actions: number;
   /**

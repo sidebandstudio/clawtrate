@@ -758,6 +758,11 @@ export function PdfPageList({
 
   return (
     <>
+      {file.hasForm && (
+        <p className="reader-why artifact-cut">
+          Some form fields may be missing. Find, Copy and quotes skip form fields.
+        </p>
+      )}
       {total > shown && (
         <p className="reader-why artifact-cut" data-testid="artifact-cut">
           {ARTIFACT_WORDS.pagesCut(total)}

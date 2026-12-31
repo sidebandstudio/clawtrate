@@ -236,7 +236,10 @@ function updateRow(
         if (s.install.reason === "artifact-changed")
           return { line: refusalLine(s.install.reason), action: "Check for updates" };
         if (s.install.reason === "inspection-failed")
-          return { line: `Clawtrate ${offered(state.version)} was downloaded.` };
+          return {
+            line: `Clawtrate ${offered(state.version)} was downloaded.`,
+            action: "Check for updates",
+          };
       }
       if (restartCapability(s))
         return {
@@ -440,6 +443,7 @@ export function useEngineResult(open: boolean): EngineResult | null {
     ({ engineUpdate, connection }) => ({
       ...gatewayStamp(connection),
       update: engineUpdate,
+      version: connection.status === "connected" ? connection.serverVersion : null,
       there: updatedElsewhere(connection),
     }),
     shallowEqual,
@@ -455,7 +459,7 @@ export function useEngineResult(open: boolean): EngineResult | null {
       setSeen({ ...gatewayStamp(current), to: update.to, there });
     return { to: update.to, there };
   }
-  if (seen && !sameStamp(seen, current)) {
+  if (seen && (!sameStamp(seen, current) || (current.version && current.version !== seen.to))) {
     setSeen(null);
     return null;
   }
@@ -1067,8 +1071,9 @@ export function Updates({
                 Install while this Mac is idle
               </span>
               <small className="sp-line" id="idle-install-line">
-                Only when the screen is locked, the Mac has been idle for 10 minutes, and no bot is
-                working or waiting for you.
+                {s.asksPassword
+                  ? "On this Mac an update needs an administrator's password, so it waits until you restart to update."
+                  : "Only when the screen is locked or the screen saver is on, this Mac has been idle for 10 minutes, and no bot on this Mac would be interrupted."}
               </small>
               {state.kind === "verified" && s.installsByItself && onOpenSending && (
                 <small className="sp-line update-waits">

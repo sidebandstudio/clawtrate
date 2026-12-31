@@ -100,7 +100,7 @@ function otto(scene: Scene, later: string | null = null): Transcript {
   const answer = ended[scene].map(
     ([at, kind, payload]): [number, string, Record<string, unknown>] =>
       kind === "message.sent"
-        ? [at, kind, { ...payload, fromBot: "marlow", fromTask: MARLOW_TASK }]
+        ? [at, kind, { ...payload, fromBot: "marlow", fromTask: MARLOW_TASK, fromMessage: "j2" }]
         : [at, kind, payload],
   );
   return fold(taskOf(TASK, "otto", "Build server backup"), [
@@ -220,6 +220,60 @@ const movedOn = (): Transcript =>
     [10, "turn.began", { turnId: "v2", canSteer: false }],
   ]);
 
+/**
+ * Marlow's task once it did a good deal more there, the last of it answered in the very words of the
+ * first answer (`k2`). `gone`: the first answer is no longer there.
+ */
+const longSince = (gone = false): Transcript =>
+  fold(taskOf(MARLOW_TASK, "marlow", "Data disk room"), [
+    [
+      3,
+      "message.sent",
+      { messageId: "j1", role: "person", text: ASK, ordinal: 1, startsTurn: "v1" },
+    ],
+    [3, "turn.began", { turnId: "v1", canSteer: false }],
+    ...(gone
+      ? []
+      : ([
+          [
+            4,
+            "bot.message",
+            { messageId: "j2", turnId: "v1", text: ANSWER, status: "whole", ordinal: 2 },
+          ],
+        ] satisfies [number, string, Record<string, unknown>][])),
+    [4, "turn.ended", { turnId: "v1", status: "finished" }],
+    ...Array.from({ length: 20 }, (_, n): [number, string, Record<string, unknown>][] => {
+      const last = n === 19;
+      const turnId = `w${n}`;
+      return [
+        [
+          5 + n,
+          "message.sent",
+          {
+            messageId: last ? "k1" : `p${n}`,
+            role: "person",
+            text: `Look at disk ${n + 1}.`,
+            ordinal: 3 + 2 * n,
+            startsTurn: turnId,
+          },
+        ],
+        [5 + n, "turn.began", { turnId, canSteer: false }],
+        [
+          5 + n,
+          "bot.message",
+          {
+            messageId: last ? "k2" : `r${n}`,
+            turnId,
+            text: last ? ANSWER : `Disk ${n + 1} has room to spare.`,
+            status: "whole",
+            ordinal: 4 + 2 * n,
+          },
+        ],
+        [5 + n, "turn.ended", { turnId, status: "finished" }],
+      ];
+    }).flat(),
+  ]);
+
 type Host = {
   clawtrateFixture: Fixture & { invoke: (command: { type: string }) => Promise<unknown> };
   invoked: { type: string }[];
@@ -296,6 +350,17 @@ const marlowAsks = (page: Page, asks: boolean) =>
         transcripts: { ...state.transcripts, ...(theirs && { [key]: theirs }) },
       })),
     { key: MARLOW_TASK, theirs: asks ? marlow("question") : null },
+  );
+
+/** Marlow's task as `theirs` has it. */
+const marlowHas = (page: Page, theirs: Transcript) =>
+  page.evaluate(
+    ({ key, theirs }) =>
+      (window as unknown as Host).clawtrateFixture.setState((state: ClawtrateState) => ({
+        ...state,
+        transcripts: { ...state.transcripts, [key]: theirs },
+      })),
+    { key: MARLOW_TASK, theirs },
   );
 
 const field = (page: Page) => page.getByTestId("composer-input");
@@ -437,6 +502,51 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }
     });
 
+    test("#6802: after a good deal more in Marlow's task, Open goes to the very answer, folded and open, and what was being written is there on the way back", async ({
+      page,
+    }) => {
+      await onOtto(page, "answered");
+      await marlowHas(page, longSince());
+      const draft = "Ask about the archive disk too.";
+      await field(page).fill(draft);
+      const open = page.getByRole("button", { name: "Open in Marlow", exact: true });
+      const transcript = page.getByTestId("transcript");
+      const found = transcript.locator("[data-found]");
+      await expect(card(page)).not.toHaveAttribute("open", "");
+      // The way back leaves the card open.
+      for (const from of ["folded", "open"]) {
+        if (from === "open") await expect(card(page)).toHaveAttribute("open", "");
+        await expect(open).toHaveCount(1);
+        await open.click();
+        await expect(page.getByRole("heading", { name: "Data disk room" })).toBeVisible();
+        await expect(found).toHaveCount(1);
+        await expect(found).toHaveAttribute("data-message", "j2");
+        await expect(found).toBeInViewport();
+        // The later one says the same, and isn't what was opened.
+        await expect(transcript.locator('[data-message="k2"]')).not.toBeInViewport();
+        await expect(page.getByTestId("newer-note")).toHaveCount(0);
+        await expect(field(page)).toHaveValue("");
+        await page.keyboard.press(BACK);
+        await expect(field(page)).toHaveValue(draft);
+        await expect(found).toHaveCount(0);
+      }
+    });
+
+    test("#6802: with the answer no longer in Marlow's task, Open shows the task and says so, and points at no other message", async ({
+      page,
+    }) => {
+      await onOtto(page, "answered");
+      await marlowHas(page, longSince(true));
+      await page.getByRole("button", { name: "Open in Marlow", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Data disk room" })).toBeVisible();
+      await expect(
+        page.getByText("That answer can't be shown here. This task is open at its latest message."),
+      ).toBeVisible();
+      const transcript = page.getByTestId("transcript");
+      await expect(transcript.locator('[data-message="k2"]')).toBeInViewport();
+      await expect(transcript.locator("[data-found]")).toHaveCount(0);
+    });
+
     test("#4324: Marlow's question is answered in the card, in Marlow's task", async ({ page }) => {
       await onOtto(page, "question");
       // Open from the start: it opens by itself while Marlow waits.
@@ -445,7 +555,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card(page)).toContainText(QUESTION);
       await shot(page, `hand-to-question-dark-${size.name}.png`);
       // One question with one choice is sent as it is chosen.
-      await card(page).getByRole("radio", { name: "Only the data disk" }).click();
+      await card(page).getByRole("button", { name: "Only the data disk" }).click();
       await expect
         .poll(() =>
           page.evaluate(() =>

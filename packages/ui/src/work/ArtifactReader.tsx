@@ -141,6 +141,7 @@ export type ArtifactPhase =
       body: ArtifactBody;
       /** The whole text, for a body that shows text (what Copy gives); null otherwise. */
       text: string | null;
+      encoding?: string;
       /** The part of the text the pane draws, and what it leaves out; null with no text. */
       preview: Preview | null;
       /**
@@ -206,12 +207,15 @@ export function contentPhase(
 ): ArtifactPhase {
   const type = mimeType || file.mimeType;
   let body = bodyOf(file.name, type, data);
-  const text = TEXT_BODIES.has(body) ? textOf(data) : null;
+  const decoded = TEXT_BODIES.has(body)
+    ? textOf(data, body === "table" || body === "code" ? "text" : undefined)
+    : null;
+  const text = decoded?.text ?? null;
   const preview = text === null ? null : previewOf(text);
   // Keep line endings inside quoted fields exact, without parsing past the preview limit.
   const table =
     body === "table" && preview
-      ? tableOf(preview.cut ? preview.text : text!, delimiterOf(file.name, type))
+      ? tableOf(preview.cut ? preview.text : text!, delimiterOf(file.name, type, preview))
       : null;
   // An empty table has nothing to draw: its text shows.
   if (table?.rows.length === 0) body = "code";
@@ -224,6 +228,7 @@ export function contentPhase(
     data,
     body,
     text,
+    ...(decoded?.encoding && { encoding: decoded.encoding }),
     preview,
     // Counted before anything is rendered: past the bound, the renderer never sees the text.
     sourceOnly:
@@ -508,6 +513,7 @@ export function ArtifactReader({
   // body stays drawn underneath, hidden, and the pane goes back to where it was read on Close.
   const [comparing, setComparing] = useState(false);
   const compareRef = useRef<HTMLDivElement>(null);
+  const visibleBody = comparing ? compareRef : bodyRef;
   const readAt = useRef<number | null>(null);
   const kind = content?.preview && comparisonOf(content);
   const choices = kind && others ? others(kind) : [];
@@ -530,7 +536,7 @@ export function ArtifactReader({
     pdf: content?.body === "pdf",
     view,
     drawn: content,
-    bodyRef: comparing ? compareRef : bodyRef,
+    bodyRef: visibleBody,
     headingRef,
   });
   // The reading view: the conversation's own composer floats over the file and asks about it.
@@ -554,7 +560,7 @@ export function ArtifactReader({
     wide,
     onWide,
     rootRef,
-    bodyRef,
+    bodyRef: visibleBody,
     place,
     file: asked,
     paged: isPdf,
@@ -746,7 +752,7 @@ export function ArtifactReader({
               !editable(event.target)
             ) {
               event.preventDefault();
-              selectPageText(bodyRef.current);
+              selectPageText(visibleBody.current);
               return;
             }
             // The reading view's own keys: the previous and next file.
@@ -959,7 +965,7 @@ export function ArtifactView({
       entries: [{ kind: "item", label: COMPARE_WORDS.action, onSelect: onCompare }],
     });
   if (content || savesByIds) headActions.push(headItems.save(name, onDownload));
-  if (content?.text != null)
+  if (content?.text)
     headActions.push({
       id: "copy",
       width: 36,
@@ -1563,8 +1569,12 @@ export function ArtifactBodyView({
       {ARTIFACT_WORDS.textCut(cut)}
     </p>
   );
+  const encoding = phase.encoding && (
+    <p className="reader-why artifact-cut">{ARTIFACT_WORDS.encoding(phase.encoding)}</p>
+  );
   const source = (
     <>
+      {encoding}
       {note}
       <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
     </>
@@ -1638,6 +1648,7 @@ export function ArtifactBodyView({
     case "table":
       return view === "preview" && phase.table ? (
         <>
+          {encoding}
           {ARTIFACT_WORDS.tableCut(phase.table, phase.preview?.cut ?? null) !== null && (
             <p className="reader-why artifact-cut" data-testid="artifact-cut">
               {ARTIFACT_WORDS.tableCut(phase.table, phase.preview?.cut ?? null)}

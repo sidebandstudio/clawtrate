@@ -78,17 +78,22 @@ export function AppPage({
   // Using an earlier design can leave the proposal waiting.
   useLayoutEffect(() => setPreview(null), [app.version]);
   const trying = preview !== null && preview === app.proposed;
+  // The system bar reports a menu position. Keep both positions even when neither is offered.
   const rows = [
-    ...(use
-      ? [
-          {
-            id: "app-pin" as const,
-            label: pinned ? W.unpin : W.pin,
-            symbol: pinned ? "pin.slash" : "pin",
-            onPress: () => actions.pin(app),
-          },
-        ]
-      : []),
+    {
+      id: "app-pin" as const,
+      label: W.pin,
+      symbol: "pin",
+      hidden: !use || pinned,
+      onPress: () => actions.pin(app),
+    },
+    {
+      id: "app-unpin" as const,
+      label: W.unpin,
+      symbol: "pin.slash",
+      hidden: !use || !pinned,
+      onPress: () => actions.pin(app),
+    },
     {
       id: "app-designs" as const,
       label: W.designs,
@@ -120,12 +125,13 @@ export function AppPage({
         ]
       : []),
   ];
+  const visible = rows.filter((row) => !("hidden" in row && row.hidden));
   const menu: ChatMenu = {
     offer: state.connection.target,
-    rows: rows.map(({ label, onPress: _press, ...row }) => ({ ...row, title: label })),
+    rows: visible.map(({ label, onPress: _press, ...row }) => ({ ...row, title: label })),
   };
   const choose = ({ id }: Pick<ChatMenuChoice, "id">) =>
-    rows.find((row) => row.id === id)?.onPress();
+    visible.find((row) => row.id === id)?.onPress();
   return (
     <ScreenFrame
       top={!navBar}
@@ -218,6 +224,15 @@ export function AppPage({
             />
           )}
         </ClockRow>
+      )}
+      {!app.botId && (
+        <Txt
+          color="text-muted"
+          size={14}
+          style={{ textAlign: "center", paddingVertical: S["space-2"] }}
+        >
+          {W.botDeleted}
+        </Txt>
       )}
       {(trying || (manage && app.proposed !== null)) && (
         <View
