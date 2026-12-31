@@ -763,7 +763,7 @@ export interface StateView
   storedFile(id: string): StoredFile | undefined;
   /** The device a client's message came from: null for the owner's own app, or where it isn't kept. */
   sentFrom(messageId: string): string | null;
-  /** Whether two devices may have the file in a draft, as its message's take-back kept it (`twoDrafts`). */
+  /** Whether two devices of a person may have the file in a draft, as a take-back kept (`twoDrafts`). */
   inTwoDrafts(file: StoredFile): boolean;
   /** The SHA-256 of that file's bytes, by which the engine keeps them. */
   fileHash(id: string): string | undefined;

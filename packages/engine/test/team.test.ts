@@ -1070,6 +1070,24 @@ describe("#3617: what each role may ask for", () => {
     expect(await drop(sam, second)).toMatchObject({ ok: true });
   });
 
+  it("#8907: with a team, a file one person may have in drafts on two devices stays when it is taken off on either", async () => {
+    const { taskId, put, drop, theirs, sam, again } = await sharing();
+    const { sam: other } = await again();
+    const MAYBE = { ok: false, reason: "That file may be in a draft on another device." };
+    for (const [from, to] of [
+      [sam, other],
+      [other, sam],
+    ] as const) {
+      const fileId = await put(sam);
+      const sent = { taskId, text: "Here", files: [fileId] };
+      const asked = theirs(sam, () => request(from, "command", "message.send", sent));
+      const [messageId] = (await asked).made as string[];
+      const back = theirs(sam, () => request(to, "command", "queued.take-back", { messageId }));
+      expect(await back).toMatchObject({ ok: true });
+      for (const each of [sam, other]) expect(await drop(each, fileId)).toMatchObject(MAYBE);
+    }
+  });
+
   it("#3617: nobody's message carries a file someone else is about to send, and that file stays theirs to send", async () => {
     const { e, taskId, put, theirs, sam, kit, me, nobody } = await sharing();
     const send = (peer: Peer, ids: string[]) =>
