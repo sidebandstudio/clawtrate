@@ -158,6 +158,7 @@ import {
   letGoIds,
   limitPreviews,
   onFilesChanged,
+  restoredReading,
   savingFile,
   type Attached,
   storeFilesAgain,
@@ -1449,6 +1450,7 @@ export function Composer({
       const current = keptFilesOf(scope, task);
       const next = change(current);
       keepFiles(scope, task, next);
+      holdFilesOf(home, next);
       if (here.current && home === draftNow.current) return setFiles(change);
       // A late read discarded by the old box changed nothing. Reloading that list can
       // overwrite the replacement's saved id before the new box has drawn it.
@@ -1711,7 +1713,7 @@ export function Composer({
     text.length > 0 ||
     tokens.length > 0 ||
     taskKeys.length > 0 ||
-    files.some((file) => !isOnlyHere(file));
+    files.some((file) => !file.missing && !isOnlyHere(file));
   const [reminder, setReminder] = useState(() =>
     fileReminder(hasDraft ? readDraftList(namesKey) : [], files),
   );
@@ -2096,19 +2098,22 @@ export function Composer({
           name,
           mimeType,
           bytes,
+          reading: original,
           missing = "gone",
         }): Attached => {
-          const secret = besideSecret && { besideSecret };
-          if (info) return { ...attachedAs(info), onEngine: true, ...secret };
+          const context = besideSecret
+            ? { besideSecret: true as const }
+            : restoredReading(original);
+          if (info) return { ...attachedAs(info), onEngine: true, ...context };
           // The host says right after whether it is there still.
           if (held)
             return {
               ...attachedAs(held),
-              ...secret,
+              ...context,
               ...(unkept ? { unkept } : !besideSecret && { wasNamed: true as const }),
             };
           const lost = { id: randomId(), fileName: name, mimeType, sizeBytes: bytes };
-          return { ...attachedAs(lost), info: null, missing, ...secret };
+          return { ...attachedAs(lost), info: null, missing, ...context };
         },
       );
       changeFiles((current) => {
@@ -3133,6 +3138,7 @@ export function Composer({
       const asKept = (file: Attached): KeptSendFile => ({
         ...{ name: file.name, mimeType: file.mimeType, bytes: file.bytes },
         info: file.onEngine && !file.missing ? file.info : null,
+        ...(!file.besideSecret && file.reading && { reading: file.reading }),
         ...(isHere(file) && file.info && { held: file.info }),
         ...(file.besideSecret && { besideSecret: true as const }),
         ...(isHere(file) && file.unkept && { unkept: file.unkept }),
@@ -3160,7 +3166,15 @@ export function Composer({
               files: [
                 ...files.map(asKept),
                 ...(withIt
-                  ? [{ name: withIt.name, mimeType: withIt.type, bytes: withIt.bytes, info: null }]
+                  ? [
+                      {
+                        name: withIt.name,
+                        mimeType: withIt.type,
+                        bytes: withIt.bytes,
+                        info: null,
+                        reading: { key: withIt.key, page },
+                      },
+                    ]
                   : []),
               ],
               quotes: send.quotes,
@@ -3238,6 +3252,7 @@ export function Composer({
       // By its key: a file is another object once its preview came or gave way
       // (`limitPreviews`), or it was lost.
       const isTaken = ({ key }: Attached) => taken.some((each) => each.key === key);
+      keptSend?.taking(taken.filter(isOnlyHere));
       changeFiles((current) => current.filter((file) => !isTaken(file)));
       setTokens((current) => current.filter((token) => !chips.includes(token)));
       // Another bot chosen since is for what is typed there now.
@@ -5760,7 +5775,12 @@ export function Composer({
               />
             ) : (
               <DictationNote
-                line={{ kind: "failed", message: recordingFor(kept.kept.service), started: true }}
+                line={{
+                  kind: "failed",
+                  message: recordingFor(kept.kept.service),
+                  started: true,
+                  resumeWith: kept.kept.service,
+                }}
                 openSettings={undefined}
                 onDiscard={() => dictation?.drop()}
               />

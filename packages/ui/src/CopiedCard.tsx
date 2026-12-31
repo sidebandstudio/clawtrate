@@ -1,7 +1,7 @@
 // An engine that was copied to this Mac from another one (#7319), as the app asks about it: one card
 // above the chats, which stay readable under it, and in one pane above the list of bots. It takes the
 // place of the strip there. After a yes it says once that the phones stayed with the other Mac, and
-// after a no Settings › Computers has the way to change one's mind.
+// after a no the same card lets the person change their mind.
 import { connectionEnded, type ClawtrateState, type ConnectionState } from "@clawtrate/core";
 import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useBridge } from "./bridge.tsx";
@@ -29,8 +29,7 @@ export const COPIED_WORDS = {
   /** On Routines, so no routine there looks as if it ran. */
   noneYet: (on: string) => `Nothing runs on ${on} yet.`,
   none: (on: string) => `Nothing runs on ${on}.`,
-  offHold: (on: string) =>
-    `These bots don't work on ${on}. You can change that in Settings › Computers.`,
+  offHold: (on: string) => `These bots don't work on ${on}.`,
 } as const;
 const W = COPIED_WORDS;
 
@@ -69,12 +68,16 @@ const watch = (read: () => void) => {
 type State = Pick<ClawtrateState, "connection" | "engineCopied">;
 
 /** Which card is above the chats now: none while the engine can't be asked. */
-export function useCopied({ connection, engineCopied }: State): "asks" | "phones" | null {
+export function useCopied({
+  connection,
+  engineCopied,
+}: State): "asks" | "paused" | "phones" | null {
   const isClosed = useSyncExternalStore(watch, closed, closed) === connection.gatewayId;
   if (engineCopied === undefined || connection.status !== "connected") return null;
   if (!connection.canManage || connectionEnded(connection)) return null;
   if (engineCopied.state === "asking") return "asks";
-  return engineCopied.state === undefined && engineCopied.phones && !isClosed ? "phones" : null;
+  if (engineCopied.state === "not-here") return "paused";
+  return engineCopied.phones && !isClosed ? "phones" : null;
 }
 
 /** Why Send waits on a copied engine whose bots don't work there; null anywhere else. */
@@ -92,7 +95,7 @@ export const copiedRoutines = ({ connection, engineCopied }: State): string | nu
     : (engineCopied.state === "asking" ? W.noneYet : W.none)(machineName(connection));
 
 /** The answer's press: one at a time, and why it didn't go through. */
-function useAnswer() {
+function useAnswer(connection: ConnectionState) {
   const bridge = useBridge();
   const [going, setGoing] = useState<boolean | null>(null);
   const [failed, setFailed] = useState(false);
@@ -100,7 +103,8 @@ function useAnswer() {
     if (going !== null) return;
     setGoing(here);
     setFailed(false);
-    const { gatewayId, target, hello } = bridge.getState().connection;
+    // Keep the answer on the connection that showed the question.
+    const { gatewayId, target, hello } = connection;
     const stamp = { gatewayId, target, hello };
     bridge
       .invoke({ type: "answerCopied", here, stamp })
@@ -149,10 +153,10 @@ export function CopiedCard({
   shown,
   connection,
 }: {
-  shown: "asks" | "phones";
+  shown: "asks" | "paused" | "phones";
   connection: ConnectionState;
 }) {
-  const { going, failed, answer } = useAnswer();
+  const { going, failed, answer } = useAnswer(connection);
   const [adding, setAdding] = useState(false);
   const { gatewayId } = connection;
   if (shown === "phones")
@@ -186,10 +190,17 @@ export function CopiedCard({
   const { on, title, yes } = placeOf(connection);
   const busy = going !== null || undefined;
   return (
-    <Card title={title} line={W.line} failed={failed} testId="copied-asks">
-      <button type="button" className="button" aria-disabled={busy} onClick={() => answer(false)}>
-        {W.not(on)}
-      </button>
+    <Card
+      title={shown === "paused" ? W.off(on) : title}
+      line={W.line}
+      failed={failed}
+      testId={shown === "paused" ? "copied-paused" : "copied-asks"}
+    >
+      {shown === "asks" && (
+        <button type="button" className="button" aria-disabled={busy} onClick={() => answer(false)}>
+          {W.not(on)}
+        </button>
+      )}
       <button
         type="button"
         className="button"
@@ -205,7 +216,7 @@ export function CopiedCard({
 
 /** Where the question is out of sight, Settings and Routines offer the same answer. */
 export function CopiedRow({ connection, line }: { connection: ConnectionState; line?: string }) {
-  const { going, failed, answer } = useAnswer();
+  const { going, failed, answer } = useAnswer(connection);
   const { on, yes } = placeOf(connection);
   const canAnswer =
     connection.canManage && connection.status === "connected" && !connectionEnded(connection);

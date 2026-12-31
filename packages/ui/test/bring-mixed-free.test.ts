@@ -371,6 +371,30 @@ describe("a signed-in OpenCode whose own default is a free model", () => {
     expect(at.line("bring-free-models")).toContain("Demo Free");
   });
 
+  it("#8075: a missing price replaces Free while the model's privacy warning stays", async () => {
+    const note = "Free. Its maker may use your chats. Don't send anything private.";
+    const shown =
+      "Demo · OpenCode didn't say what it costs. Its maker may use your chats. Don't send anything private.";
+    const prices = (price: "free" | "unknown") => ({
+      models: models("free", { free: "Demo", note }).map((model) =>
+        model.id === "opencode/demo-free" ? { ...model, price } : model,
+      ),
+    });
+    const accounts = prices("unknown");
+    const at = await sheet(free({ accounts }));
+    expect(at.line("bring-free-off")).toContain(shown);
+    await at.become(free({ ...ON, accounts: prices("free") }));
+    expect(at.notes()).toEqual([["opencode", `Demo · ${note}`]]);
+    await at.choose("opencode");
+    await at.become(free({ ...ON, accounts }));
+    expect(at.notes()).toEqual([["opencode", shown]]);
+    expect(at.line("bring-free-models")).toContain(shown);
+    expect(at.line("bring-free-models")).toContain("anything private");
+    expect(at.press()).toEqual(READY);
+    await at.click(/^Bring 2/);
+    expect(at.start.mock.calls[0]![2][0]?.starts?.note).toBe(note);
+  });
+
   it("#6462: a default whose price OpenCode didn't say waits the same, and is never called free", async () => {
     const accounts = { models: models("free", { free: "New One", note: UNSAID }) };
     const at = await sheet(free({ accounts }));

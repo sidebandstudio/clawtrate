@@ -464,6 +464,13 @@ function Choose({
   const state = useBridgeIfAny()?.getState() ?? null;
   const connection = state?.connection;
   const agents: readonly StartRow[] = state === null ? found : startRows(found, state);
+  // The engine checks the original note. Only the displayed price follows the latest look.
+  const priceNote = (model: string | null, note: string) => {
+    const listed = state?.accounts.models.find(
+      (each) => each.provider === "opencode" && each.id === model,
+    );
+    return listed?.price === "unknown" ? W.priceUnknown(note) : note;
+  };
   // A retry has its own selection. On a fresh visit remember what this device left out.
   const [leftOut] = useState(() => leftOutOn(connection?.gatewayId));
   const startsTicked = (bot: ImportBotPreview) =>
@@ -681,7 +688,12 @@ function Choose({
                         value: each.agent,
                         label: AGENT_FACTS[each.agent].name,
                         ...(each.named !== undefined
-                          ? { note: W.startsOn(each.named, each.starts?.note) }
+                          ? {
+                              note: W.startsOn(
+                                each.named,
+                                each.starts?.note && priceNote(each.starts.model, each.starts.note),
+                              ),
+                            }
                           : each.free
                             ? { note: W.freeModels }
                             : {}),
@@ -747,7 +759,7 @@ function Choose({
           data-testid="bring-free-models"
         >
           {free.named !== undefined && free.starts?.note !== undefined
-            ? `${W.startsLine(free.named, free.starts.note)} ${W.startsRisk}`
+            ? `${W.startsLine(free.named, priceNote(free.starts.model, free.starts.note))} ${W.startsRisk}`
             : W.freeModelsRisk(AGENT_FACTS[free.agent].name)}
         </p>
       )}
@@ -759,7 +771,8 @@ function Choose({
       {off?.named !== undefined && off.starts?.note !== undefined && connection && (
         <div className="bring-free-off" data-testid="bring-free-off">
           <p className="other-fine bring-fine bring-say">
-            {W.startsLine(off.named, off.starts.note)} {W.freeStartOff(where)}
+            {W.startsLine(off.named, priceNote(off.starts.model, off.starts.note))}{" "}
+            {W.freeStartOff(where)}
           </p>
           <EnableFreeModels
             key={connectionKey(connection)}

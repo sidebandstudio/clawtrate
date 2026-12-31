@@ -2910,8 +2910,7 @@ export { AGENT_NAMES };
  * (by `AGENT_NAMES`) has another tool server under their server's name, and what to change.
  */
 export const toolsShadowedText = (bot: string, program: string): string =>
-  `${bot} can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
-  `Rename or remove that server in ${program}'s settings.`;
+  `${bot} can't use Clawtrate's tools. Rename the other tool server called “clawtrate” in ${program}.`;
 
 /** A `folder-tools-off` line's sentence, of the task's bot. */
 export const folderToolsOffText = (bot: string): string =>
@@ -3426,10 +3425,16 @@ export interface ShellBot {
    */
   pictureRev: number;
   /**
-   * Goes up each time the bot changes its own job or instructions from its chat, or a person
-   * undoes that change: a client then reads them again. There once it has gone up.
+   * Goes up each time the bot's job or instructions change, by the bot from its chat, by a person
+   * who saves them or by an Undo: a client then reads them again. There once it has gone up.
    */
   instructionsRev?: number;
+  /**
+   * Another number once the bot's memory, its skills or the files a person gave it changed, by anyone:
+   * a client with a page of them open reads it again. Kept in memory alone: absent until one changes
+   * after the engine starts, and from an older engine.
+   */
+  filesRev?: number;
   /**
    * How many of its tasks, archived ones too, have a model or an effort of their own (`effort`: one
    * of them an effort alone); present only when at least one. A move to another agent puts them all
@@ -4893,10 +4898,16 @@ export interface Shell {
   /** For viewers who can save answers: the last task deletion sequence since startup, or zero. */
   savedAnswers?: number;
   /**
+   * `ShellBot.filesRev` for the person's profile, to whoever may see it alone: with a team, its owner.
+   */
+  profileRev?: number;
+  /**
    * With a team, to a connection whose role may not set the turn limit (`settings.set`): its app
    * shows the limit and who may change it. Absent for everyone else, and from an older engine.
    */
   cantSetTurnLimit?: true;
+  /** The engine will compare the new reply limit with the number the device reviewed. */
+  checksTurnLimit?: true;
   /**
    * With a team, to a connection whose role leaves the engine's computer to an Owner: its programs,
    * subscriptions and updates, where a bot works, and the codes, devices and other computers. Its app

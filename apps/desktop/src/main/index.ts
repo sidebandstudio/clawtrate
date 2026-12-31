@@ -38,6 +38,7 @@ import {
   systemPreferences,
   powerMonitor,
   powerSaveBlocker,
+  screen,
   session,
   shell,
   utilityProcess,
@@ -612,7 +613,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   const initialRow = process.platform === "win32" ? captionColors(backgroundColor) : null;
   const win = new BrowserWindow({
     title: "Clawtrate",
-    ...windowBounds(boundsPath),
+    ...windowBounds(boundsPath, screen),
     show: false,
     backgroundColor,
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",

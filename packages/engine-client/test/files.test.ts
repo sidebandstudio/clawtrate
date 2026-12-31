@@ -9,7 +9,12 @@ import {
   type SendLimits,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { MAX_MESSAGE_FILES, MAX_SENT_FILE_BYTES, TOO_MUCH_WAITING } from "@clawtrate/engine/wire";
+import {
+  MAX_MESSAGE_FILES,
+  MAX_PUT_PIECE_BYTES,
+  MAX_SENT_FILE_BYTES,
+  TOO_MUCH_WAITING,
+} from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import type { WebSocket } from "ws";
 import { fileStopped, fileTooLarge } from "../src/commands/files.ts";
@@ -264,7 +269,14 @@ describe("files on a message, on the engine", () => {
       },
     ]);
     const pieces = sentFrames(me, "file.put.piece").map((frame) => frame.payload as Payload);
-    expect(pieces.map((piece) => piece.offset)).toEqual([0, 1_048_575, 2_097_150]);
+    let next = 0;
+    for (const { offset, bytes } of pieces) {
+      expect(offset).toBe(next);
+      const { length } = Buffer.from(bytes as string, "base64");
+      expect(length).toBeLessThanOrEqual(MAX_PUT_PIECE_BYTES);
+      next += length;
+    }
+    expect(next).toBe(big.byteLength);
     const fileId = persons(me, key)[0]!.files[0]!.id;
     expect((await served(me, key, fileId)).equals(big)).toBe(true);
   });
@@ -384,7 +396,7 @@ describe("files on a message, on the engine", () => {
       hold(store, "plan.bin", "application/octet-stream", Buffer.alloc(2 * MB)),
     ];
     me.cut.after = (frame) =>
-      frame.kind === "file.put.piece" && (frame.payload as Payload).offset === 1_048_575;
+      frame.kind === "file.put.piece" && (frame.payload as Payload).offset !== 0;
     await expect(send(session, key, "Both", ids)).rejects.toThrow(fileStopped("plan.bin"));
     expect(sentFrames(me, "message.send")).toEqual([]);
     expect(persons(me, key)).toEqual([]);

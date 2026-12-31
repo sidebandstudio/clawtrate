@@ -3,7 +3,7 @@
 
 import type { MessageFile } from "@clawtrate/core";
 import { View } from "react-native";
-import { fileSize } from "../presentation/sent-files.ts";
+import { attachedSize } from "../../../../packages/ui/src/file-limits.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { FileIcon } from "./icons.tsx";
@@ -17,7 +17,7 @@ export function FileNames({ files }: { files: readonly MessageFile[] | undefined
     <View testID="file-names" style={{ gap: S["space-1"] }}>
       {files.map((file, index) => {
         const name = redact(file.name);
-        const size = file.sizeBytes === null ? "" : fileSize(file.sizeBytes);
+        const size = file.sizeBytes === null ? "" : attachedSize(file.sizeBytes);
         return (
           <View
             key={index}

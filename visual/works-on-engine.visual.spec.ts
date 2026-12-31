@@ -470,7 +470,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page, { needsSubscription: true, arriving: true, isDefault: false });
       // The engine's own refusal (`arrivingAwayLine` in packages/engine/src/turns/commands.ts).
       const why =
-        "Spare laptop can't be reached. Finish moving Otto when it's back. If it's gone for good, remove it in Settings › Computers, then choose a subscription for Otto.";
+        "Spare laptop can't be reached. Finish moving Otto when it's back. If it's gone for good, remove it, then choose a subscription for Otto.";
       await page.evaluate((why) => {
         const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
         const invoke = fixture.invoke.bind(fixture);

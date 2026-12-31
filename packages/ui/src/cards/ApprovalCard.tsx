@@ -298,10 +298,7 @@ function macChoices(card: Approval, env: CardEnv, machine: string): string[] {
   const said: string[] = [];
   if (!always || card.allowedDecisions.includes("allow-run"))
     said.push(`Allow for this run ends when ${bot} is done.`);
-  if (always)
-    said.push(
-      "Allow for this task and Always allow last until you turn them off in Settings › Computer use.",
-    );
+  if (always) said.push("Allow for this task and Always allow last until you turn them off.");
   if (card.action?.macLevel === "view")
     said.push(
       `${atStart(bot)} is on View only, so it can’t click or type. ${MAC_LEVEL_WORDS.note(machine)}`,
