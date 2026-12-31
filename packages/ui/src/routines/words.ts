@@ -82,6 +82,8 @@ export const ROUTINE_FILES = {
     count === 1
       ? "A file is missing. This routine won't run until you choose it again."
       : `${count} files are missing. This routine won't run until you choose them again.`,
+  /** The file chosen isn't where it was any more. */
+  moved: (name: string) => `${name} couldn't be read. It may have moved.`,
   /** Why it doesn't run, on its page. */
   lost: (files: readonly RoutineFile[]) => {
     const names = files.filter((file) => file.lost).map((file) => fileLabel(file, files));

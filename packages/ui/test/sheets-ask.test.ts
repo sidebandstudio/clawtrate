@@ -446,6 +446,28 @@ describe("a routine's sheet", () => {
     },
   );
 
+  it("#7255: a file that moved before a routine could read it says so, and another try adds it", async () => {
+    const page = await withFiles();
+    const moved = Object.assign(new File([], PLAN.name), {
+      arrayBuffer: async () => {
+        throw new DOMException("The object could not be found.", "NotFoundError");
+      },
+    });
+    await act(async () => {
+      const [input] = page.byId("routine-file");
+      (input!.props.onChange as (event: object) => void)({
+        target: { files: [moved], value: "" },
+      });
+    });
+    expect(page.text()).toContain("Beds.txt couldn't be read. It may have moved.");
+    expect(page.text()).not.toContain("The object could not be found.");
+    expect(page.sent.some(({ type }) => type === "addRoutineFile")).toBe(false);
+    await page.choose();
+    await page.arrive();
+    expect(page.text()).not.toContain("It may have moved.");
+    expect(page.sent.filter(({ type }) => type === "addRoutineFile")).toHaveLength(1);
+  });
+
   // Only what was already written survives a forced end. An orderly quit unmounts first.
   const restart = async (forced = true) => {
     if (!forced) await leaveAll();
