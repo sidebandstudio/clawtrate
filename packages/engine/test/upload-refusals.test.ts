@@ -131,7 +131,7 @@ async function uploads() {
   };
   const stored = () => (existsSync(join(home, "files")) ? readdirSync(join(home, "files")) : []);
   return {
-    ...{ put, come, call, clock, connection, stored, sweeps, home },
+    ...{ put, come, call, clock, connection, stored, sweep, sweeps, home },
     close: () => made.close(),
     deleteTask: () => void commit("task.delete", { taskId }),
     unsentBytes: () => record.view((state) => state.unsentFileBytes()),
@@ -311,7 +311,7 @@ it.each(
 )(
   "#8659: nothing of a file stays when $why while its $what is written through (failing: $fails)",
   async ({ what, why, fails }) => {
-    const { come, call, connection, close, deleteTask, left, stored, unsentBytes } =
+    const { come, call, connection, close, deleteTask, left, stored, sweep, unsentBytes } =
       await uploads();
     const up = await come("beds.pdf");
     const go = slowDisk(what);
@@ -324,7 +324,27 @@ it.each(
     disk.fails = fails;
     go();
     expect(await Promise.all(ends)).toEqual([NOT_OPEN, NOT_OPEN]);
+    // As the next start does.
+    if (why === "the engine closes") sweep();
     expect([left(), stored(), recorded(), unsentBytes()]).toEqual([[], [], 0, 0]);
+  },
+);
+
+it.each<Through>(["file", "folder", "home"])(
+  "#8659: once the engine has closed, an upload whose %s is still written through changes nothing in the home",
+  async (what) => {
+    const { come, call, close, home } = await uploads();
+    const up = await come("beds.pdf");
+    const go = slowDisk(what);
+    const end = call("file.put.end", up);
+    await reached(what);
+    close();
+    // The next engine in this home is storing a file of its own.
+    if (what !== "file") writeFileSync(join(home, "files", ".next.tmp"), "");
+    const before = readdirSync(home, { recursive: true }).toSorted();
+    go();
+    expect(await end).toEqual(NOT_OPEN);
+    expect(readdirSync(home, { recursive: true }).toSorted()).toEqual(before);
   },
 );
 

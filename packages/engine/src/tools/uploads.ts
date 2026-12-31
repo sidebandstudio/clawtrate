@@ -170,6 +170,8 @@ export function createUploads(options: UploadsOptions): Uploads {
   };
   /** Removes what no task holds; what can't go now, a later sweep takes. */
   const clean = (): void => {
+    // The home may be another engine's by now: its own start sweeps.
+    if (closed) return;
     try {
       sweep();
     } catch {
@@ -346,7 +348,8 @@ export function createUploads(options: UploadsOptions): Uploads {
     const hash = upload.hash.digest("hex");
     try {
       await flushFile(upload.path);
-      // One removed meanwhile has nothing left to move.
+      // Else it would make the store's folder again in a home the closed engine has left.
+      if (gone()) return { refused: NOT_OPEN };
       await files.holdFile(upload.path, hash);
     } catch (error) {
       if (gone()) return { refused: NOT_OPEN };
