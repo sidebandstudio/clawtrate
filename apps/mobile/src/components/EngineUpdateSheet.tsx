@@ -5,7 +5,7 @@ import { repairFor, type ConnectionState, type EngineUpdateState } from "@clawtr
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Modal, ScrollView, useWindowDimensions, View } from "react-native";
 import { FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
-import { sharedMachineLabel } from "../machine.ts";
+import { sharedMachineInside } from "../machine.ts";
 import {
   mayUpdateEngine,
   UPDATE_COMMAND,
@@ -206,7 +206,7 @@ export function EngineUpdate({ runtime, onClose }: { runtime: Runtime; onClose: 
     if (gone) onClose();
   }, [gone, onClose]);
   if (gone) return null;
-  const computer = sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession));
+  const computer = sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession));
   const update = engineUpdate ?? { phase: "checking" };
   return (
     <EngineUpdateSheet
@@ -232,7 +232,7 @@ export function useEngineUpdate(connection: ConnectionState) {
   const { redact, engineSession } = runtime;
   const [updating, setUpdating] = useState<Runtime | null>(null);
   const spoken = updateOn(
-    sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)),
+    sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession)),
   );
   const open =
     connection.status === "connected" && mayUpdateEngine(runtime, connection)

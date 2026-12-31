@@ -4,6 +4,7 @@
 // first, on a card. The engine sees it through after the run that asked (`asked-update.ts`), and the
 // task says how it went, after the restart too. The app's own update is the person's.
 import { UPDATE_PLACE, UPDATE_WORDS, type AskedUpdates } from "../asked-update.ts";
+import { settingRefusal } from "../setting-refusal.ts";
 import { settingNotTheOwner } from "../setting-changes.ts";
 import { ownersTurn } from "../turns/speaker.ts";
 import { UPDATE_CALL, UPDATE_KEY } from "../update-calls.ts";
@@ -31,7 +32,7 @@ function held(context: ToolContext): { updates: AskedUpdates; turnId: string } {
   const { updates, record, turnId } = context;
   heldToRun(context);
   if (turnId === undefined || !record.view((state) => ownersTurn(state, turnId)))
-    return refuse(settingNotTheOwner(UPDATE_PLACE));
+    return refuse(settingRefusal(settingNotTheOwner(UPDATE_PLACE), { place: "updates" }));
   return updates === undefined ? refuse(UPDATE_TOOL_WORDS.notHere) : { updates, turnId };
 }
 

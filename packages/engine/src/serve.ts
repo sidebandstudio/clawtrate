@@ -28,6 +28,7 @@ import { CURRENT_LINK } from "./program-folder.ts";
 import { Refusal } from "./refusal.ts";
 import { shellWord } from "./shell-word.ts";
 import {
+  BLOCKED_MS,
   launcherLeads,
   PROGRAM_NAME,
   rootRefused,
@@ -188,6 +189,8 @@ export interface RunServeOptions {
   serial?: ReadComputer;
   /** The port of a home that has none of its own: `DEFAULT_SERVE_PORT`, but in a test. */
   defaultPort?: number;
+  /** How long a service's engine whose record is blocked waits before it ends to look again: `BLOCKED_MS`. */
+  blockedMs?: number;
   /**
    * This computer's `work` home: the engine in its default home, the person's own, moves its bots
    * to the computer that home joined (`StartEngineOptions.workHome`). One given `--home` doesn't.
@@ -301,6 +304,8 @@ export function servedProgram(
     : join(programRoot!, CURRENT_LINK, "bin", PROGRAM_NAME);
 }
 
+const BLOCKED_AGAIN = "The engine ends to look again at what kept it closed.";
+
 /** Starts the engine in its home and keeps it running until `stop` aborts. */
 export async function runServe(options: RunServeOptions): Promise<Serving> {
   if (options.euid === 0) throw rootRefused();
@@ -364,6 +369,13 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     const close = (): void => void engine.close().then(resolve, reject);
     if (options.stop.aborted) return close();
     options.stop.addEventListener("abort", close, { once: true });
+    // What blocks a start can go by itself: its service, which starts it again, has it look again.
+    if (engine.held?.why !== "blocked" || options.env[SERVICE_ENV] !== "1") return;
+    const again = setTimeout(() => {
+      options.stop.removeEventListener("abort", close);
+      engine.close().then(() => reject(new Error(BLOCKED_AGAIN)), reject);
+    }, options.blockedMs ?? BLOCKED_MS);
+    options.stop.addEventListener("abort", () => clearTimeout(again), { once: true });
   });
   options.stdout.write(
     engine.held !== undefined
@@ -1168,8 +1180,10 @@ export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRA
   if (said.reason === "settling") {
     return `The engine ${String(version)} is starting. It has changed its record for the new version and opens to apps in a few seconds.\n`;
   }
-  const told = typeof detail === "string" && detail !== "" ? detail : "it ended before it said why";
-  const why = /[.!?]$/.test(told) ? told : `${told}.`;
+  const named = typeof detail === "string" && detail !== "";
+  const told = named ? detail : "it ended before it said why";
+  const whole = /[.!?]$/.test(told);
+  const why = whole ? told : `${told}.`;
   // A start after a hold tries again: for an engine its service runs, `service install` restarts
   // it. One started any other way has no command that does, so none is said.
   const again =
@@ -1177,13 +1191,28 @@ export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRA
       ? ` To try again once the cause is fixed, run \`${program} service install\`.`
       : "";
   const back = ` To go back to the version before, run \`${program} update --back\`.`;
+  if (said.why === "blocked") {
+    // Nothing is decided yet, and the version before would meet the same: no way back is named.
+    const next =
+      service === true
+        ? " It tries again by itself every five minutes."
+        : " Once that is fixed, start it again.";
+    return `The engine ${String(version)} is not open to apps. ${why} Your record is safe, and the engine is staying closed until it can go on.${next}\n`;
+  }
   if (said.why === "no-copy") {
-    return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it (${told}), so it is staying closed and the update wasn't installed.${again}${back}\n`;
+    // An engine from before said an error's code alone, or a part of a sentence.
+    const [inside, after] = !named ? ["", ""] : whole ? ["", ` ${told}`] : [` (${told})`, ""];
+    return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it${inside}, so it is staying closed and the update wasn't installed.${after}${again}${back}\n`;
   }
   if (copyGone === true) {
     // The version before can't read the record as it is, so `update --back` is refused, and `update`
-    // finishes the switch to this version before it looks for another: neither is a way out.
-    return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed. It could not put its record back as it was before the update, because the copy it made first is gone or can't be used. The record is still there, changed for ${String(version)}, and the version before can't read it. The last failure: ${why}${again} If it still can't start, install a newer version once there is one.\n`;
+    // finishes the switch to this version before it looks for another: neither is a way out for one
+    // its service runs.
+    const newer =
+      service === true
+        ? ""
+        : " If it still can't start, install a newer version once there is one.";
+    return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed. It could not put its record back as it was before the update, because the copy it made first is gone or can't be used. The record is still there, changed for ${String(version)}, and the version before can't read it. The last failure: ${why}${again}${newer}\n`;
   }
   return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed. Its record was put back. The last failure: ${why}${again}${back}\n`;
 }

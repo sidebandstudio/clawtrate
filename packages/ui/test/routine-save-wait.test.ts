@@ -178,6 +178,13 @@ async function opened(
         state = { ...state, tasksByBot: { otto: tasks } };
         made.update(element());
       }),
+    summary: () =>
+      words(made.root.findAll((each) => each.props["data-testid"] === "routine-summary")[0]!),
+    bots: (...bots: Bot[]) =>
+      act(() => {
+        state = { ...state, bots };
+        made.update(element());
+      }),
     runsOn: (model: string) =>
       act(() => {
         state = { ...state, bots: [{ ...bot, model }] };
@@ -190,6 +197,18 @@ async function opened(
       }),
   };
 }
+
+it("#7780: New routine only mentions messaging without asking when another bot exists", async () => {
+  const e = await opened();
+  expect(e.summary()).toContain("Otto");
+  expect(e.summary()).not.toMatch(/another bot|Bot settings|wait for approval/);
+  await e.bots(bot, { ...bot, id: "second", name: "Second", isDefault: false });
+  expect(e.summary()).toContain("Otto can message another bot without asking. Bot settings");
+  await e.bots({ ...bot, permissions: "ask" });
+  expect(e.summary()).toContain(
+    "Otto asks before changes, so the run may wait for you. Bot settings",
+  );
+});
 
 it("#6571: Create waits for a slow look at the chat's files, and saves once when it finds nothing", async () => {
   const e = await opened();

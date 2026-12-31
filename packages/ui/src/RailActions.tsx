@@ -26,6 +26,7 @@ import { CheckIcon, ChevronIcon, CloseIcon, RestoreIcon } from "./icons.tsx";
 import { couldnt, RAIL_NOTICE_MS, SETTLED_WORDS } from "./task-menu.ts";
 import { useUndoOffer } from "./undo-shortcut.ts";
 import { useWindowInFront } from "./window-front.ts";
+import { shortcutKeys } from "./shortcut-keys.ts";
 
 export { isActive, neighbour } from "./task-menu.ts";
 
@@ -305,8 +306,8 @@ export function RenameField({
       ? error
       : `The name changed to “${error.renamed}”. ${
           away
-            ? "Click here and press Return to use your name, or Escape to cancel."
-            : "Press Return to use your name or Escape to cancel."
+            ? shortcutKeys("Click here and press Return to use your name, or Escape to cancel.")
+            : shortcutKeys("Press Return to use your name or Escape to cancel.")
         }`;
 
   return (

@@ -768,6 +768,24 @@ describe("a very long chat", () => {
     expect(await rows(4000)).toBeLessThan(short + 100);
   });
 
+  it("#8579: a message in one finds the last run without putting every run it had in order", () => {
+    const path = recordPath();
+    const { record } = engine(undefined, { path, later: true });
+    const taskId = newTask(record);
+    send(record, taskId, "plan the garden beds");
+    const get = vi.spyOn(StatementSync.prototype, "get");
+    onTestFinished(() => get.mockRestore());
+    expect(record.view((state) => state.lastTurn(taskId))).toMatchObject({ status: "queued" });
+    const { sourceSQL: sql } = get.mock.contexts[0] as StatementSync;
+    get.mockRestore();
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(taskId);
+    const steps = plan.map((step) => step.detail);
+    expect(steps).toContain("SEARCH turns USING INTEGER PRIMARY KEY (rowid=?)");
+    expect(steps).not.toContain("USE TEMP B-TREE FOR ORDER BY");
+  });
+
   it("#5872: one with a message sent for another machine is still never given to this one's agent", async () => {
     const name = heldName();
     const path = recordPath();
