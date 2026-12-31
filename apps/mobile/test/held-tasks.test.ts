@@ -30,6 +30,7 @@ import { REDACTED } from "../src/host/secrets.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { ConversationList } from "../src/screens/ConversationList.tsx";
 import { DARK } from "../src/theme/tokens.ts";
+import { LIST_WORDS, TASK_WORDS } from "../src/presentation/summary.ts";
 import { TASK_ACTION_WORDS } from "../src/presentation/task-actions.ts";
 import {
   drawOver,
@@ -673,6 +674,31 @@ describe("the circle at a task's left (#3602)", () => {
     await press(one(drawn, "task-notice-restore"));
     await settle(() => all(drawn, `task-${disk}`).length === 1);
     expect(made.chat.sent("task.restore")).toEqual([{ taskId: disk }]);
+  });
+
+  it("#8882: Undo puts a settled chat back unread when it was, and read when it was read", async () => {
+    const made = await phone();
+    const { client } = made.chat.me;
+    const task = (key: string) =>
+      client.state.tasksByBot[made.chat.botId]?.find((each) => each.key === key);
+    const drawn = await draw(made);
+    await act(() =>
+      made.chat.me.apply({
+        ...{ type: "markTask", key: made.disk, unread: true, opened: false },
+        stamp: stamp(client),
+      }),
+    );
+    await settle(() => task(made.disk)?.unread === true);
+    expect(task(made.backups)?.unread).toBe(false);
+    for (const key of [made.backups, made.disk]) {
+      await press(one(drawn, `settle-${key}`));
+      await settle(() => all(drawn, `task-${key}`).length === 0);
+      await settle(() => all(drawn, "task-notice-restore").length === 1);
+      await press(one(drawn, "task-notice-restore"));
+      await settle(() => all(drawn, `task-${key}`).length === 1);
+    }
+    await settle(() => task(made.disk)?.unread === true);
+    expect(task(made.backups)?.unread).toBe(false);
   });
 
   it("#3602: on a task with a run going it is the working ring, and a tap settles and stops nothing", async () => {
@@ -1560,6 +1586,32 @@ describe("nothing a person presses does nothing without saying so", () => {
     expect(all(drawn, "task-notice")).toHaveLength(0);
   });
 
+  it("#8744: a refused rename's line stays, in full width at the largest text sizes, and its Try again opens Rename with the name typed", async () => {
+    native.window = { width: 390, height: 844, fontScale: 3.12, scale: 3 };
+    const made = await phone();
+    let refused = true;
+    const drawn = await draw(made, {
+      refuse: (command) =>
+        command.type === "renameTask" && refused ? new Error("The disk is full.") : null,
+    });
+    await choose((await hold(drawn, made.disk))!, "Rename");
+    await act(async () => one(drawn, "rename-field").props.onChangeText("Tomatoes"));
+    await press(one(drawn, "rename-save"));
+    await settle(() => all(drawn, "task-notice").length === 1);
+    expect(notice(drawn)).toContain("The disk is full.");
+    expect(one(drawn, "task-notice-words").props.style).toMatchObject({
+      ...{ width: "100%", maxHeight: 844 / 3 },
+    });
+    await act(() => sleep(1700));
+    await press(one(drawn, "task-notice-retry"));
+    expect(all(drawn, "task-notice")).toHaveLength(0);
+    expect(one(drawn, "rename-field").props.value).toBe("Tomatoes");
+    refused = false;
+    await press(one(drawn, "rename-save"));
+    await settle(() => made.chat.sent("task.rename").length === 1);
+    expect(made.chat.sent("task.rename")).toMatchObject([{ taskId: made.disk, title: "Tomatoes" }]);
+  });
+
   it("F-277: Restore from the line restores that archive", async () => {
     const made = await phone();
     const drawn = await draw(made, {
@@ -1626,4 +1678,26 @@ it("F-022: another device's Mark as unread stays on the engine task open on the 
   expect(chat.sent("task.mark").slice(before)).toEqual([]);
   expect(chat.task().unread).toBe(true);
   expect(listed()).toBe(true);
+});
+
+/** Only the newest tasks came, on a connection that then broke or didn't. */
+const partly = (made: Phone, status: ClawtrateState["connection"]["status"]) =>
+  act(async () =>
+    made.chat.me.client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status },
+      discovery: { ...state.discovery, status: "loading", partial: true, tasksRead: null },
+    })),
+  );
+
+it("#8767: with only the newest tasks here, a bot's tasks say that the others load while connected, and offline that these are the most recent", async () => {
+  const made = await phone();
+  const drawn = await draw(made);
+  const says = (words: string) =>
+    drawn.renderer.root.findAll((node) => String(node.type) === "Text" && textOf(node) === words)
+      .length;
+  await partly(made, "connected");
+  expect([says(TASK_WORDS.loading), says(LIST_WORDS.partial)]).toEqual([1, 0]);
+  await partly(made, "reconnecting");
+  expect([says(TASK_WORDS.loading), says(LIST_WORDS.partial)]).toEqual([0, 1]);
 });

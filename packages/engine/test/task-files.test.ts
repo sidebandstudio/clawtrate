@@ -41,6 +41,7 @@ import {
   FILE_NOT_ALLOWED,
   FOLDER_FILE_MAX_BYTES,
   FOLDER_PAGE,
+  openRecord,
   READ_SCOPES,
   SEARCH_QUERY_REFUSED,
   searchBotFolder,
@@ -58,7 +59,11 @@ import {
   LINKED_PATH_CHARS,
 } from "../src/turns/changes.ts";
 import { DETAIL_PATH_LINE } from "../src/turns/runner.ts";
+import { taskFileReaders } from "../src/bots/work.ts";
+import { EngineRecord } from "../src/record.ts";
+import { SCHEMA_VERSION } from "../src/schema.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
+import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 // A caller given only some scopes, for the tests that need one.
@@ -421,6 +426,294 @@ describe("a task's files", () => {
     }
   });
 
+  it("#8703: a file whose check had no answer is the run's only once a check finds the very file it reported", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    const at = (name: string) => join(folder, name);
+    const theirs = "put there by someone else";
+    /** Another file at `name`, as a program that saves a new file over the old one leaves it. */
+    const replace = (name: string) => {
+      writeFileSync(at("new.tmp"), theirs);
+      renameSync(at("new.tmp"), at(name));
+    };
+    for (const name of ["kept.md", "replaced.md"]) writeFileSync(at(name), NOTES);
+    const reported = [
+      { path: "kept.md", kind: "changed" as const },
+      { path: "replaced.md", kind: "made" as const },
+      { path: "linked.md", kind: "removed" as const },
+      { path: "gone.md", kind: "removed" as const },
+      { path: "back.md", kind: "removed" as const },
+    ];
+    e.plan(() => [[changed("first", reported)], [changed("second", reported.slice(1, 2))]]);
+    // The native check, on every system: it has no answer while the run reports.
+    const check = vi.spyOn(helper, "verifyPaths").mockImplementation(() => () => undefined);
+    onTestFinished(() => check.mockRestore());
+    await turn(e.peer, taskId, 1);
+    replace("replaced.md");
+    replace("back.md");
+    symlinkSync(tempDir("engine-task-files-away-"), at("linked.md"), "junction");
+    const page = () => read(e.peer, "task.files", { taskId });
+    const open = (path: string) => read(e.peer, "task.files.file", { taskId, path });
+    // Still no answer: nothing is told of any of them.
+    expect(await page()).toEqual({ files: [], next: null, complete: true, unchecked: 5 });
+    for (const path of ["kept.md", "replaced.md", "gone.md", "back.md"])
+      expect(await open(path)).toEqual({ refused: "The bot can't read this file." });
+
+    check.mockImplementation(() => () => true);
+    const others = ["replaced.md", "linked.md", "back.md"];
+    for (const path of others) {
+      expect(await open(path)).toEqual({ refused: "That file is not one the task changed." });
+    }
+    const listed = await page();
+    expect(listed).toMatchObject({
+      files: [
+        { path: "gone.md", change: "removed", present: false },
+        { path: "kept.md", change: "changed", present: true, size: NOTES.length },
+      ],
+      unchecked: others.length,
+    });
+    expect((await readAll(e.peer, taskId, "kept.md", 20)).bytes).toBe(NOTES);
+
+    // Settled, it is as any other: listed whatever takes its place. Nothing there settles nothing.
+    replace("kept.md");
+    replace("gone.md");
+    expect((await readAll(e.peer, taskId, "kept.md", 20)).bytes).toBe(theirs);
+    expect(await page()).toMatchObject({
+      files: [{ path: "kept.md", present: true, size: theirs.length }],
+      unchecked: others.length + 1,
+    });
+    // A later report whose check has an answer makes the file there the run's.
+    await turn(e.peer, taskId, 2);
+    expect(await files(e.peer, taskId)).toMatchObject([
+      { path: "replaced.md", present: true, size: theirs.length },
+      { path: "kept.md" },
+    ]);
+  });
+
+  it("#8703: a file deleted, moved or renamed before its first check is listed as gone, and one put there later is not the run's", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    const at = (...parts: string[]) => join(folder, ...parts);
+    const names = ["deleted.md", "moved.md", "renamed.md"];
+    for (const name of names) writeFileSync(at(name), NOTES);
+    e.plan(() => [
+      [
+        changed(
+          "first",
+          names.map((path) => ({ path, kind: "made" as const })),
+        ),
+      ],
+    ]);
+    const check = vi.spyOn(helper, "verifyPaths").mockImplementation(() => () => undefined);
+    onTestFinished(() => check.mockRestore());
+    await turn(e.peer, taskId, 1);
+    unlinkSync(at("deleted.md"));
+    mkdirSync(at("sub"));
+    renameSync(at("moved.md"), at("sub", "moved.md"));
+    renameSync(at("renamed.md"), at("final.md"));
+    check.mockImplementation(() => () => true);
+    const page = () => read(e.peer, "task.files", { taskId });
+    const open = (path: string) => read(e.peer, "task.files.file", { taskId, path });
+    const gone = names.toReversed().map((path) => ({ path, outside: false, present: false }));
+    const listed = await page();
+    expect(listed).toMatchObject({ files: gone });
+    expect(listed).not.toHaveProperty("unchecked");
+    for (const path of names) expect(await open(path)).toEqual({ refused: FILE_GONE });
+    // Nor is one read that comes just after the check found nothing.
+    check.mockImplementation(() => () => {
+      writeFileSync(at("deleted.md"), "put there by someone else");
+      return true;
+    });
+    expect(await open("deleted.md")).toEqual({ refused: FILE_GONE });
+    check.mockImplementation(() => () => true);
+    for (const name of names) writeFileSync(at(name), "put there by someone else");
+    expect(await page()).toEqual({ files: [], next: null, complete: true, unchecked: 3 });
+    for (const path of names)
+      expect(await open(path)).toEqual({ refused: "That file is not one the task changed." });
+    // The very file, back at its path.
+    renameSync(at("final.md"), at("renamed.md"));
+    expect((await readAll(e.peer, taskId, "renamed.md", 20)).bytes).toBe(NOTES);
+  });
+
+  /** A run that reports `names` with no answer from the check, and what looks at them as it ends. */
+  async function endedUnchecked(names: string[], look: typeof helper.onceHelperAnswers) {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    for (const name of names) writeFileSync(join(folder, name), NOTES);
+    const changes = names.map((path) => ({ path, kind: "made" as const }));
+    e.plan(() => [[changed("first", changes)], SAY, SAY]);
+    const check = vi.spyOn(helper, "verifyPaths").mockImplementation(() => () => undefined);
+    const looks = vi.spyOn(helper, "onceHelperAnswers").mockImplementation(look);
+    onTestFinished(() => {
+      check.mockRestore();
+      looks.mockRestore();
+    });
+    return { e, folder, taskId, check, looks };
+  }
+
+  it("#8703: files whose check had no answer are checked as the run ends, by the same rule, so one saved anew later stays the bot's", async () => {
+    const theirs = "put there by someone else";
+    const names = Array.from({ length: 45 }, (_, at) => `${at}.md`);
+    let ready = () => {};
+    const { e, folder, taskId, check, looks } = await endedUnchecked(names, async (read) => {
+      ready();
+      return read();
+    });
+    const replace = (name: string) => {
+      writeFileSync(join(folder, "new.tmp"), theirs);
+      renameSync(join(folder, "new.tmp"), join(folder, name));
+    };
+    // The helper answers once the run has ended. One file was swapped by then, and one is gone.
+    ready = () => {
+      if (looks.mock.calls.length > 1) return;
+      replace("7.md");
+      unlinkSync(join(folder, "8.md"));
+      check.mockImplementation(() => () => true);
+    };
+    await turn(e.peer, taskId, 1);
+    // Three pages of twenty at most, then no row is left before the last.
+    await vi.waitFor(() => expect(looks).toHaveBeenCalledTimes(3));
+    for (const name of names) replace(name);
+    const listed = await read(e.peer, "task.files", { taskId });
+    const others = ["7.md", "8.md"];
+    expect(listed.unchecked).toBe(others.length);
+    expect((listed.files as Frame[]).map((file) => file.path)).toEqual(
+      names.filter((name) => !others.includes(name)).toReversed(),
+    );
+    expect((await readAll(e.peer, taskId, "0.md", 20)).bytes).toBe(theirs);
+  });
+
+  it("#8703: a run ends without waiting for the check, which looks once a run and leaves what got no answer", async () => {
+    const waits = Promise.withResolvers<void>();
+    const names = Array.from({ length: 25 }, (_, at) => `${at}.md`);
+    const { e, taskId, check, looks } = await endedUnchecked(names, async (read) => {
+      await waits.promise;
+      return read();
+    });
+    await turn(e.peer, taskId, 1);
+    await vi.waitFor(() => expect(looks).toHaveBeenCalledTimes(1));
+    // The next run ends while the look still waits, and has its own once that got no answer.
+    await turn(e.peer, taskId, 2);
+    expect(looks).toHaveBeenCalledTimes(1);
+    waits.resolve();
+    await vi.waitFor(() => expect(looks).toHaveBeenCalledTimes(2));
+    expect(await read(e.peer, "task.files", { taskId })).toMatchObject({ unchecked: 25 });
+    expect(looks).toHaveBeenCalledTimes(2);
+    // A run that ends after both looks are done has one too.
+    check.mockImplementation(() => () => true);
+    await turn(e.peer, taskId, 3);
+    await vi.waitFor(() => expect(looks).toHaveBeenCalledTimes(4));
+    expect(await files(e.peer, taskId)).toHaveLength(25);
+  });
+
+  it("#8703: an engine that closes while the check waits leaves the files to be checked later", async () => {
+    const waits = Promise.withResolvers<void>();
+    const { e, taskId, check, looks } = await endedUnchecked(["plan.md"], async (read) => {
+      await waits.promise;
+      return read();
+    });
+    await turn(e.peer, taskId, 1);
+    await vi.waitFor(() => expect(looks).toHaveBeenCalledTimes(1));
+    const asked = check.mock.calls.length;
+    await e.started.close();
+    waits.resolve();
+    // The look finds the record closed, and nothing hears of it.
+    await expect(looks.mock.results[0]!.value).rejects.toThrow("database is not open");
+    expect(check).toHaveBeenCalledTimes(asked);
+  });
+
+  it("#8703: a full disk keeps no file from being listed or read once it is checked", async () => {
+    const { e, taskId, check } = await endedUnchecked(["plan.md"], async () => undefined);
+    await turn(e.peer, taskId, 1);
+    check.mockImplementation(() => () => true);
+    const settle = vi.spyOn(EngineRecord.prototype, "changesChecked").mockImplementation(() => {
+      throw new Error("database or disk is full");
+    });
+    onTestFinished(() => settle.mockRestore());
+    expect(await files(e.peer, taskId)).toMatchObject([{ path: "plan.md", present: true }]);
+    expect((await readAll(e.peer, taskId, "plan.md", 20)).bytes).toBe(NOTES);
+    expect(settle).toHaveBeenCalled();
+  });
+
+  it("#8703: reading a file whose check had no answer settles it in the record, and leaves the others to be checked", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    for (const name of ["read.md", "other.md"]) writeFileSync(join(folder, name), NOTES);
+    const paths = ["read.md", "other.md"];
+    e.plan(() => [
+      [
+        changed(
+          "first",
+          paths.map((path) => ({ path, kind: "made" as const })),
+        ),
+      ],
+    ]);
+    const check = vi.spyOn(helper, "verifyPaths").mockImplementation(() => () => undefined);
+    onTestFinished(() => check.mockRestore());
+    await turn(e.peer, taskId, 1);
+    check.mockImplementation(() => () => true);
+    expect((await readAll(e.peer, taskId, "read.md", 20)).bytes).toBe(NOTES);
+    await e.started.close();
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    const rows = db.prepare("SELECT path, unchecked FROM task_changes ORDER BY id").all();
+    db.close();
+    const { dev, ino } = lstatSync(join(folder, "other.md"), { bigint: true });
+    expect(rows.map((row) => [row.path, row.unchecked])).toEqual([
+      ["read.md", null],
+      ["other.md", `${dev}:${ino}`],
+    ]);
+  });
+
+  it("#8703: a change kept before the record noted a check without an answer is listed as it was", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    writeFileSync(join(folder, "plan.md"), NOTES);
+    e.plan(() => [[changed("first", [{ path: "plan.md", kind: "made" }])]]);
+    const check = vi.spyOn(helper, "verifyPaths").mockImplementation(() => () => undefined);
+    onTestFinished(() => check.mockRestore());
+    await turn(e.peer, taskId, 1);
+    await e.started.close();
+    const path = join(e.home, "record.sqlite");
+    const db = new DatabaseSync(path);
+    db.exec(
+      `${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
+    );
+    db.close();
+    writeFileSync(join(folder, "new.tmp"), "saved again");
+    renameSync(join(folder, "new.tmp"), join(folder, "plan.md"));
+    check.mockImplementation(() => () => true);
+    // The engine's helper went with it, and a read on Windows needs one.
+    if (WINDOWS) {
+      const close = helper.prepareFolderReads();
+      onTestFinished(() => close());
+    }
+    const record = openRecord(path);
+    onTestFinished(() => record.close());
+    const readers = taskFileReaders({ record, botsRoot: join(e.home, "bots") });
+    const { signal } = new AbortController();
+    const listed = await readers["task.files"]!({ taskId }, signal);
+    expect(listed).toMatchObject({ value: { files: [{ path: "plan.md", present: true }] } });
+    expect(listed).not.toHaveProperty("value.unchecked");
+    expect(await readers["task.files.file"]!({ taskId, path: "plan.md" }, signal)).toMatchObject({
+      value: { size: "saved again".length },
+    });
+  });
+
+  it("#8703: keeps which file an unchecked change saw only as its numbers, and for none outside", () => {
+    const kept = (change: Frame) => checkedChanges([{ path: "plan.md", kind: "made", ...change }]);
+    const plain = { path: "plan.md", kind: "made" };
+    for (const unchecked of ["1:2", "none"])
+      expect(kept({ unchecked })).toEqual([{ ...plain, unchecked }]);
+    for (const unchecked of [true, "/away/plan.md", "1:2:3", ""])
+      expect(kept({ unchecked })).toEqual([plain]);
+    expect(kept({ unchecked: "1:2", outside: true })).toEqual([{ ...plain, outside: true }]);
+  });
+
   it("#2111: a page of unchecked files keeps its cursor and the rest of the task stays available", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);
@@ -504,9 +797,10 @@ describe("a task's files", () => {
     const shared = botPathFacts(root, id, ["draft.md"]);
     expect(looking.then.size).toBe(0);
     expect(lstatSync(file, { bigint: true })).toMatchObject({ ino, nlink: 2n });
+    const same = expect.stringMatching(new RegExp(`:${ino}$`));
     expect([edited, shared]).toEqual([
-      [{ size: 8, linked: false }],
-      [{ size: null, linked: false }],
+      [{ size: 8, linked: false, id: same }],
+      [{ size: null, linked: false, id: same }],
     ]);
   });
 
@@ -1077,7 +1371,7 @@ describe("a task's files", () => {
       looking.paths = undefined;
     });
     const paths = ["note.md", "out/note.md"];
-    const ours = { size: NOTES.length, linked: false };
+    const ours = { size: NOTES.length, linked: false, id: expect.any(String) };
     const unsure = { size: null, linked: false, unsure: true };
     expect(botPathFacts(root, id, paths)).toEqual([ours, ours]);
     // What is looked at past the folder, but for the `bot.json` the bot is read from.
@@ -2797,6 +3091,7 @@ describe("a task's files", () => {
     expect(pathFacts(folder, ["plain", "..", "draft.txt"])).toEqual({
       size: "the bot's own".length,
       linked: false,
+      id: expect.any(String),
     });
     const unsure = { size: null, linked: false, unsure: true };
     expect(pathFacts(folder, ["gone", "..", "draft.txt"])).toEqual(unsure);
@@ -3273,6 +3568,48 @@ describe("a search of a bot's folder by file name", () => {
       });
     }
     expect(READ_SCOPES["bot.workspace.search"]).toBe("operate");
+  });
+
+  it("#8860: finds a name whose accents a Mac wrote apart, and goes into no Python environment", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const path = "notes/re\u0301sume\u0301.md";
+    for (const each of [path, ".venv/lib/r\u00e9sum\u00e9.py", "tool/venv/r\u00e9sum\u00e9.py"]) {
+      mkdirSync(join(folder, each, ".."), { recursive: true });
+      writeFileSync(join(folder, each), "");
+    }
+    expect(
+      await read(e.peer, "bot.workspace.search", { botId, query: "R\u00c9SUM\u00c9" }),
+    ).toEqual({
+      hits: [{ path, name: "re\u0301sume\u0301.md" }],
+      complete: true,
+    });
+  });
+
+  it("#8909: finds a file by either kind of apostrophe and dash in its name", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const path = "Ada’s plan – May.md";
+    writeFileSync(join(folder, path), "");
+    expect(
+      await read(e.peer, "bot.workspace.search", { botId, query: "ada's plan - may" }),
+    ).toEqual({ hits: [{ path, name: path }], complete: true });
+  });
+
+  it("#8857: for a mention, finds only names, and goes into no hidden folder", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    for (const path of ["ledger/day.md", "src/ledger.md", ".cache/ledger-1.md"]) {
+      mkdirSync(join(folder, path, ".."), { recursive: true });
+      writeFileSync(join(folder, path), "");
+    }
+    const search = (more: object) =>
+      read(e.peer, "bot.workspace.search", { botId, query: "ledger", limit: 1, ...more });
+    expect(await search({ mention: true })).toEqual({
+      hits: [{ path: "src/ledger.md", name: "ledger.md" }],
+      complete: true,
+    });
+    expect(await search({})).toMatchObject({ complete: false });
   });
 
   it("#6745: finds a file by its folder and by the folder and name shown, and nothing it left out", async () => {

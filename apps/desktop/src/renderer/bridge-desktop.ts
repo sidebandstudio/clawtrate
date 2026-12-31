@@ -280,6 +280,8 @@ export async function createDesktopBridge(
     openPicture: (file) => api.openPicture(file),
     showPicture: (id) => api.showPicture(id),
     pasteSetupLink: () => api.pasteSetupLink(),
+    ...(api.localWork && { localWork: plainly(api.localWork) }),
+    ...(api.joinWork && { joinWork: plainly(api.joinWork) }),
     chooseFolder: () => api.chooseFolder(),
     gatewayWelcomeSeen: () => api.gatewayWelcomeSeen(),
     onChatLink: (listener) => api.onChatLink(listener),

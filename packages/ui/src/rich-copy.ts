@@ -22,6 +22,7 @@ import { gfm } from "micromark-extension-gfm";
 import { inLines, LINES } from "./reply-markup.ts";
 import { nestingOf } from "./work/artifact.ts";
 import { shownText } from "./work/chart.ts";
+import { cutBlocks } from "./work/code-lines.ts";
 
 /**
  * The most text a clean form is built for: the length a Markdown file is parsed at for its
@@ -261,6 +262,8 @@ const KINDS: Record<string, string> = {
   B: "strong",
   DEL: "del",
   S: "del",
+  SUP: "sup",
+  SUB: "sub",
   CODE: "code",
 };
 
@@ -282,6 +285,8 @@ const INLINE = new Set([
   "B",
   "DEL",
   "S",
+  "SUP",
+  "SUB",
   "A",
   "CODE",
   "SPAN",
@@ -289,6 +294,9 @@ const INLINE = new Set([
 
 /** What is drawn only for the app: buttons, a disclosure's label, hidden and decorative parts. */
 const NEVER = new Set(["BUTTON", "SUMMARY", "SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED", "SVG"]);
+
+/** A file's, a chat's or a setting's name among a message's words, drawn as a button or a chip. */
+const NAMES = ".reply-file-link, .thread-link, .thread-link-open, .link-button";
 
 /** A code block's text: its lines, without their numbers. */
 function codeText(element: Element | DocumentFragment): string {
@@ -306,7 +314,7 @@ function plainText(node: Node): string {
 }
 
 const hidden = (element: Element) =>
-  NEVER.has(element.tagName.toUpperCase()) ||
+  (NEVER.has(element.tagName.toUpperCase()) && !element.matches(NAMES)) ||
   element.getAttribute("aria-hidden") === "true" ||
   element.hasAttribute("hidden") ||
   element.classList.contains("visually-hidden");
@@ -383,6 +391,43 @@ function numberOf(list: Element, node: Node): number {
     number += 1;
   }
   return startOf(list);
+}
+
+/** Whether a selection goes past the lines a code block shows, not just to the end of the last one. */
+function goesPast(range: Range, pre: Element): boolean {
+  const shown = document.createRange();
+  shown.selectNodeContents(pre);
+  if (range.compareBoundaryPoints(Range.END_TO_END, shown) <= 0) return false;
+  if (range.compareBoundaryPoints(Range.START_TO_START, shown) <= 0) return true;
+  const after = range.cloneRange();
+  after.setStartAfter(pre.parentElement!);
+  return after.toString().trim() !== "";
+}
+
+/**
+ * Reads a selection with all it stands for: until `read` returns, a name drawn as a chip runs in its
+ * line, and a code block cut short that is selected past its shown lines has every line.
+ */
+export function readInFull<T>(range: Range, within: Element, read: () => T): T {
+  const undo: (() => void)[] = [];
+  for (const name of within.querySelectorAll<HTMLElement>(NAMES)) {
+    if (!range.intersectsNode(name)) continue;
+    const { display } = name.style;
+    name.style.display = "inline";
+    undo.push(() => (name.style.display = display));
+  }
+  for (const pre of within.querySelectorAll("pre")) {
+    const whole = cutBlocks.get(pre)?.text.replace(/\n$/, "");
+    if (whole === undefined || !range.intersectsNode(pre) || !goesPast(range, pre)) continue;
+    const rest = document.createTextNode(whole.slice(pre.textContent.length));
+    pre.firstElementChild!.append(rest);
+    undo.push(() => rest.remove());
+  }
+  try {
+    return read();
+  } finally {
+    for (const each of undo) each();
+  }
 }
 
 /**
@@ -475,13 +520,28 @@ export function htmlOfSelection(
   }, MAX_COPY_BUILD_MS);
 }
 
+/** Three clicks on a paragraph or an item select up to the start of the next, and nothing of it. */
+function withoutNext(selected: Range): Range {
+  const range = selected.cloneRange();
+  while (!range.collapsed) {
+    const { endContainer: at, endOffset } = range;
+    const before = at.nodeType === ELEMENT ? at.childNodes[endOffset - 1] : undefined;
+    if (endOffset === 0) range.setEndBefore(at);
+    else if (before?.nodeType === TEXT && !before.nodeValue!.trim())
+      range.setEnd(at, endOffset - 1);
+    else break;
+  }
+  return range;
+}
+
 /**
  * The clean form of what a range selects in rendered Markdown (`root`): none for a selection of
  * more than `MAX_COPY_FORM_NODES` nodes, counted before anything is copied, so the copy that is
  * built stays within its time; otherwise as `htmlOfSelection`.
  */
-export function formOfSelection(range: Range, plain: string, root: Node): string | null {
+export function formOfSelection(selected: Range, plain: string, root: Node): string | null {
   if (plain.length > MAX_RICH_COPY_CHARS) return null;
+  const range = withoutNext(selected);
   const { startContainer, startOffset } = range;
   const start =
     startContainer.nodeType === TEXT

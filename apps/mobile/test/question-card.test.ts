@@ -29,7 +29,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import { draftKey } from "../src/drafts.ts";
 import { questionKey } from "../src/question-drafts.ts";
-import { createSharing, SAVE_TO_FILES } from "../src/host/share.ts";
+import { createSharing, SAVE_TO_FILES, SHARE_WORDS } from "../src/host/share.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { CHAT_MIN, type WindowShape } from "../src/presentation/panes.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -54,6 +54,7 @@ const native = vi.hoisted(() => ({
   alert: vi.fn(),
   gatewayRead: vi.fn(),
   sheet: [] as Array<{ options: string[]; choose: (index: number) => void }>,
+  appChanges: new Set<(state: string) => void>(),
 }));
 
 vi.mock("react-native", async () => ({
@@ -80,6 +81,14 @@ vi.mock("react-native", async () => ({
     dismissActionSheet: () => {},
   },
   Image: "Image",
+  AppState: {
+    currentState: "active",
+    addEventListener: (_event: string, changed: (state: string) => void) => {
+      native.appChanges.add(changed);
+      return { remove: () => native.appChanges.delete(changed) };
+    },
+  },
+  Linking: { openURL: async () => {} },
   useWindowDimensions: () => native.window,
   AccessibilityInfo: {
     isReduceMotionEnabled: async () => true,
@@ -1574,6 +1583,29 @@ describe("a task's files on iPhone, on the engine", () => {
     await act(() => sleep(30));
     expect(all(drawn, "task-info")).toHaveLength(0);
     expect(one(drawn, "chat-more").props.menu.rows).toEqual([]);
+  });
+
+  it("#8716: back from iPhone Settings with Photos on, a task file no longer says it is off", async () => {
+    const { drawn } = await setup();
+    const photosOff = vi.fn(() => true);
+    Object.assign(drawn.runtime.runtime, {
+      photosOff,
+      shareFile: () => Promise.reject(new Error(SHARE_WORDS.photosOff)),
+    });
+    await open(drawn);
+    await waitForScreen(() => !!noteRow(drawn));
+    await press(noteRow(drawn)!);
+    await waitForScreen(() => all(drawn, "task-file-text").length === 1);
+    await press(buttons(drawn, "Share")[0]!);
+    for (const off of [true, false]) {
+      photosOff.mockReturnValue(off);
+      await press(one(drawn, "open-iphone-settings"));
+      await act(async () => {
+        for (const change of [...native.appChanges]) change("active");
+      });
+      expect(all(drawn, "open-iphone-settings")).toHaveLength(off ? 1 : 0);
+    }
+    expect(all(drawn, "task-files-error")).toHaveLength(0);
   });
 
   it("holds Share and Save to Files after reconnect until the open file is read again", async () => {

@@ -324,6 +324,7 @@ it("#6079: the updater a build starts gets the pause of this computer's runs", a
   const start = vi.spyOn(DesktopUpdateService, "start").mockResolvedValue({} as never);
   try {
     const pauseRuns = async () => {};
+    const hasRoom = async () => true;
     await startDesktopUpdates({
       version: "1.0.0",
       packaged: true,
@@ -333,8 +334,10 @@ it("#6079: the updater a build starts gets the pause of this computer's runs", a
       store: { get: async () => null, set: async () => {} },
       downloadDir: "updates",
       pauseRuns,
+      hasRoom,
     });
     expect(start.mock.calls[0]![0].pauseRuns).toBe(pauseRuns);
+    expect(start.mock.calls[0]![0].hasRoom).toBe(hasRoom);
   } finally {
     start.mockRestore();
   }

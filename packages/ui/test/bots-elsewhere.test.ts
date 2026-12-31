@@ -4,6 +4,7 @@
 import {
   initialAccountsState,
   initialState,
+  readWorkInvitation,
   type BotHome,
   type BridgeCommand,
   type ClawtrateBridge,
@@ -11,12 +12,12 @@ import {
   type ConnectionState,
   type HostInfo,
 } from "@clawtrate/core";
-import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
+import * as clipboard from "../src/clipboard.ts";
 import { foldShell } from "../../engine-client/src/fold/shell.ts";
 
 type Instance = {
@@ -123,6 +124,7 @@ function stateOf(more: object): ClawtrateState {
   return { ...state, accounts: { ...initialAccountsState, ...accounts, status: "ready" } };
 }
 
+let localWork: ClawtrateBridge["localWork"];
 let shown: Renderer;
 let sent: BridgeCommand[] = [];
 let removal: Promise<{ kind: "failed" }> | undefined;
@@ -131,7 +133,9 @@ let codeHost: string | null = null;
 /** How the host answers that this app forgets a computer. */
 let forgotten: "removed" | "not-found" = "removed";
 /** The pin and the key it comes with. */
-let codeKeys: { pin?: string; key?: string } = {};
+const workKey = "A".repeat(43);
+const workEngine = "12345678-1234-4567-8901-123456789abc";
+let codeKeys: { pin?: string; key?: string } = { key: workKey };
 /** Gives what is mounted another state, as the host does when the engine says something new. */
 let become: (next: ClawtrateState) => Promise<void>;
 async function mount(
@@ -150,6 +154,7 @@ async function mount(
     info: { kind: "desktop", version: "1.0.0", readOnly: false } as HostInfo,
     getState: () => state,
     pasteSetupLink,
+    localWork,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -170,7 +175,7 @@ async function mount(
       if (command.type === "workCode")
         return Promise.resolve({
           ...{ kind: "made", code: "MADEUPCODEABCDEFGHIJ", expiresAt: Date.now() + 60_000 },
-          ...{ host: codeHost, engineId: "engine-made-up", ...codeKeys },
+          ...{ host: codeHost, engineId: workEngine, ...codeKeys },
         });
       return new Promise(() => {});
     },
@@ -182,7 +187,10 @@ async function mount(
 afterEach(async () => {
   await act(() => shown.unmount());
   sent = [];
+  localWork = undefined;
   removal = undefined;
+  codeHost = null;
+  codeKeys = { key: workKey };
 });
 
 const textOf = (node: Instance | string): string =>
@@ -319,6 +327,46 @@ describe("Add computer with a setup code", () => {
 });
 
 describe("an engine that says its bots can work on another computer", () => {
+  it("#8679: Leave asks once, Cancel keeps the join and only Stop ends it on this Mac", async () => {
+    const home = { id: "local", name: "Office" };
+    const answer = Promise.withResolvers<null>();
+    const ask = vi.fn<NonNullable<ClawtrateBridge["localWork"]>>(async (request) =>
+      request.kind === "read" ? home : answer.promise,
+    );
+    localWork = ask;
+    await computers(stateOf({}));
+    await press("Leave");
+    expect(text()).toContain("Stop letting bots from Office work on this Mac?");
+    expect(text()).toContain("Any runs from Office on this Mac will stop.");
+    await press("Cancel");
+    expect(parts("leave-work")).toHaveLength(0);
+    expect(ask.mock.calls).toEqual([[{ kind: "read" }]]);
+    await press("Leave");
+    await press("Stop");
+    await press("Stopping…");
+    expect(ask.mock.calls).toEqual([[{ kind: "read" }], [{ kind: "leave", home }]]);
+    expect(buttons("Cancel").at(-1)!.props.disabled).toBe(true);
+    await act(async () => answer.resolve(null));
+    expect(buttons("Leave")).toHaveLength(0);
+    expect(parts("leave-work")).toHaveLength(0);
+    expect(sent.some((command) => command.type === "workMachineRemove")).toBe(false);
+  });
+
+  it("#8679: an uncertain Stop keeps the computer listed until the app confirms it left", async () => {
+    const home = { id: "local", name: "Office" };
+    let available = false;
+    localWork = async (request) =>
+      request.kind === "read" ? home : available ? null : "unavailable";
+    await computers(stateOf({}));
+    await press("Leave");
+    await press("Stop");
+    expect(text()).toContain("Couldn’t confirm that this Mac left.");
+    expect(buttons("Leave")).toHaveLength(1);
+    available = true;
+    await press("Stop");
+    expect(buttons("Leave")).toHaveLength(0);
+  });
+
   it("#7048: removing a work computer blocks Cancel and Escape until failure and closes on retry", async () => {
     const reply = Promise.withResolvers<{ kind: "failed" }>();
     removal = reply.promise;
@@ -360,23 +408,21 @@ describe("an engine that says its bots can work on another computer", () => {
     onTestFinished(() => {
       vi.useRealTimers();
     });
-    codeHost = null;
+    codeHost = "office.local";
     await press("Make a code");
     await act(() => {
       vi.advanceTimersByTime(59_999);
     });
-    expect(parts("work-code-text")).toHaveLength(1);
-    expect(buttons("Copy")).toHaveLength(1);
+    expect(buttons("Copy code")).toHaveLength(1);
     await act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(parts("work-code-text")).toHaveLength(0);
-    expect(buttons("Copy")).toHaveLength(0);
+    expect(buttons("Copy code")).toHaveLength(0);
     expect(text()).toContain("This code has expired.");
     expect(sent.filter((command) => command.type === "workCode")).toHaveLength(1);
     await press("Make a code");
     expect(sent.filter((command) => command.type === "workCode")).toHaveLength(2);
-    expect(parts("work-code-text")).toHaveLength(1);
+    expect(buttons("Copy code")).toHaveLength(1);
     expect(text()).not.toContain("This code has expired.");
   });
 
@@ -426,36 +472,37 @@ describe("an engine that says its bots can work on another computer", () => {
     }
   });
 
-  it("#4551: the command that joins carries the engine's key: with its address, or as the pin on the same Wi-Fi", async () => {
-    const [KEY, PIN] = [`${"A".repeat(42)}E`, `${"B".repeat(42)}E`];
-    const program = "~/.local/bin/clawtrate-engine";
-    const joins = `${program} work on && ${program} work join --address `;
+  it("#4551: Copy code carries the engine key or the pin for the same Wi-Fi", async () => {
+    const pin = "B".repeat(42) + "E";
+    const writeText = vi.spyOn(clipboard, "copyText").mockResolvedValue("copied");
+    onTestFinished(() => {
+      writeText.mockRestore();
+    });
     codeHost = "office.example.net";
-    onTestFinished(() => void ((codeHost = null), (codeKeys = {})));
-    for (const [keys, command] of [
-      [{}, "wss://office.example.net --engine engine-made-up"],
-      [{ key: KEY }, `'wss://office.example.net#key=${KEY}' --engine engine-made-up`],
-      [{ key: PIN, pin: PIN }, `wss://office.example.net --engine engine-made-up --pin ${PIN}`],
+    for (const [keys, via, fingerprint] of [
+      [{}, null, null],
+      [{ key: workKey }, "key", workKey],
+      [{ key: pin, pin }, "pin", pin],
     ] as const) {
       codeKeys = keys;
       await computers(stateOf(YES));
       await press("Add computer");
       await press("Make a code");
-      const shows = shown.root.findAll((node) => node.type === "code").map(textOf);
-      expect(shows).toContain(joins + command);
-      // Each shell here hands `--address` on as it is, also one that reads `#` as a pattern.
-      for (const shell of [["sh"], ["zsh", "-f", "-o", "extendedglob"]]) {
-        const line = `${joins}${command}`.replaceAll(program, "told");
-        const args = ["-c", `told() { printf '%s\\n' "$@"; }; ${line}`];
-        const { error, stdout } = spawnSync(shell[0]!, [...shell.slice(1), ...args], {
-          encoding: "utf8",
+      expect(shown.root.findAll((node) => node.type === "code")).toHaveLength(0);
+      if (via === null) {
+        expect(buttons("Copy code")).toHaveLength(0);
+        expect(text()).toContain("Couldn't make a code");
+      } else {
+        await press("Copy code");
+        expect(readWorkInvitation(writeText.mock.calls.at(-1)?.[0])).toEqual({
+          host: codeHost,
+          engineId: workEngine,
+          code: "MADEUPCODEABCDEFGHIJ",
+          via,
+          fingerprint,
         });
-        // No such shell on this system.
-        if (error) continue;
-        const address = "key" in keys && !("pin" in keys) ? `#key=${KEY}` : "";
-        expect(stdout.split("\n")).toContain(`wss://office.example.net${address}`);
       }
-      if (!("pin" in keys)) await act(() => shown.unmount());
+      if (via !== "pin") await act(() => shown.unmount());
     }
   });
 

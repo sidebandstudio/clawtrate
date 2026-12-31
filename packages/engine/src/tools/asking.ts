@@ -11,6 +11,7 @@ import {
   type RequestOption,
   runsWithNoCard,
 } from "@clawtrate/agents";
+import { folderHeldNow } from "../bots/look-at-folder.ts";
 import { ENGINE_CARD } from "../chat/tables.ts";
 import { usableTimeZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
@@ -54,7 +55,7 @@ export { DECLINED, NOT_ANSWERED, STOPPED };
  */
 export const ACCESS_ENDED =
   "Access to save Gmail drafts on this account ended before this was answered.\n" +
-  "This call saved nothing. The owner can allow it again in Settings › Connections.";
+  "This call saved nothing. Only the owner can restore access.";
 export const CHANGED =
   "What this would do changed while the person was deciding, so their yes doesn't cover it. " +
   `${NOTHING_DONE} Ask again if it should still happen.`;
@@ -283,7 +284,10 @@ export async function askPerson(
           if ((payload.action as RequestAction | undefined)?.accessEnded === true) closed.abort();
         });
   if (stop !== undefined)
-    record.pendingDrafts.set(requestId, { turnId, botId, connectionId: account! });
+    record.pendingDrafts.set(requestId, {
+      ...{ turnId, botId, connectionId: account! },
+      held: () => folderHeldNow(record, context.botsRoot, botId),
+    });
   const answer = await context
     .awaitAnswer(
       turnId,

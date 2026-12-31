@@ -263,10 +263,9 @@ export async function caughtUp(
 }
 
 /**
- * Asks before a quit that stops a bot's run. A question on the window is answered later, and the
- * chat behind it goes on (#6308): the quit is held meanwhile. One that holds the process is answered
- * at once, with nothing changed here while it was up. After the first kind, and with background
- * bots, Quit is held until what was asked is known to be so still (`caughtUp`). It asks again when
+ * The chat goes on behind a question on the window (#6308). With no window the question holds
+ * this process, but the engine can still start work. After either kind, an ordinary Quit waits
+ * for the engine's news (`caughtUp`) before acting on a yes. It asks again when
  * the quit would stop a bot it didn't name, or when the ones it said keep working may not, or when
  * it would lose words it didn't say. A quit asked for meanwhile is the same one.
  */
@@ -345,7 +344,7 @@ export function quitAsker(app: {
     if (
       typeof shown !== "number" ||
       // A restart for an update goes on by itself: held, it would be a plain quit.
-      (!update && named(ask, shown) === "stop" && ask.dialog.detail !== undefined)
+      (!update && named(ask, shown) === "stop")
     ) {
       // A question that fails is Cancel, and the next quit asks again.
       hold(ask, shown).catch(() => {

@@ -102,6 +102,7 @@ import {
 } from "../presentation/routines.ts";
 import { notAvailable } from "../not-available.ts";
 import { useRunNow } from "../run-now.ts";
+import { sharedMachineLabel } from "../machine.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -159,7 +160,8 @@ export function Routines({
   const folded = useFoldedVerticalBar();
   const foldedBar = useFoldedVerticalBar(!covered && !navBar);
   const verticalBar = useVerticalBar(!covered && !navBar);
-  const { client, send, redact, redactExcerpt, engine, drafts } = useRuntime();
+  const runtime = useRuntime();
+  const { client, send, redact, redactExcerpt, engine, drafts } = runtime;
   const { connection, routines } = state;
   const scoped = bot !== null && routines.omitted > 0;
   const drawn = shownStamp(connection);
@@ -352,9 +354,9 @@ export function Routines({
             </Name>
           )}
           <Name color="text-muted">
-            {redact(
-              bot?.name ?? (id && detail ? ownerOf(state.bots, detail.botId).name : "All bots"),
-            )}
+            {bot || (id && detail)
+              ? redact((bot ?? ownerOf(state.bots, detail!.botId)).name)
+              : ["All bots", sharedMachineLabel(runtime)].filter(Boolean).join(" · ")}
           </Name>
         </View>
         {!foldedBar && !navBar && id === null && canCreate && (

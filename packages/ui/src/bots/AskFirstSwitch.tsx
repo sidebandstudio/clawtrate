@@ -6,13 +6,12 @@ import { useSwitchChange } from "./switch-change.ts";
 import {
   APPS_UNASKED,
   ASK_FIRST_LABEL,
+  ASK_FIRST_NEXT_RUN,
+  ASK_FIRST_STOP,
   askFirstLine,
   neverAsksLine,
   ruleAsksLine,
 } from "./words.ts";
-
-const NEXT_RUN = "A change here applies from the next run.";
-const STOP = "To end a run, open its chat and press Stop.";
 
 export function BotAskFirst({
   name,
@@ -67,9 +66,9 @@ export function BotAskFirst({
       line={
         error ??
         [
-          unavailable ?? `${meaning} ${NEXT_RUN}${limits}`,
+          unavailable ?? `${meaning} ${ASK_FIRST_NEXT_RUN}${limits}`,
           ...(apps && on && unavailable === null ? [APPS_UNASKED] : []),
-          ...(running && unavailable === null ? [STOP] : []),
+          ...(running && unavailable === null ? [ASK_FIRST_STOP] : []),
           ...(changed === null ? [] : [`${changed}.`]),
         ].join(" ")
       }
