@@ -166,6 +166,8 @@ export const OTHER_WAY_MS = 5_000;
 let runtime: Runtime | null = null;
 let generation = 0;
 const machines = createStore<readonly Runtime[]>([]);
+/** The computer whose ended session just left the list, until the app has said so. */
+export const lostMachine = createStore<Runtime | null>(null);
 let arrangements: Arrangements;
 const phoneReads = createReadsForget(READS_STORE);
 const shownListeners = new Set<() => void>();
@@ -363,7 +365,10 @@ function createRuntime(
         .forget(joined)
         .then(() => {
           keepMachine(READS_STORE, scope!, null);
-          if (machines.get().length > 1) removeMachine(ios, shown);
+          if (machines.get().length > 1) {
+            removeMachine(ios, shown);
+            lostMachine.set(shown);
+          }
         })
         .catch(() => {
           // The list's own subscription below skips an ended machine.
@@ -466,11 +471,11 @@ function createRuntime(
       stays?.();
       throw error;
     });
-    if (
-      command.type === "deleteBot" &&
-      ["not-sent", "unread", "changed"].includes((result as BotDeleteOutcome).kind)
-    )
-      stays?.();
+    if (command.type === "deleteBot") {
+      const outcome = result as BotDeleteOutcome;
+      const listed = outcome.kind === "unconfirmed" && outcome.listed === true;
+      if (listed || ["not-sent", "unread", "changed"].includes(outcome.kind)) stays?.();
+    }
     if (command.type === "createTask" && engineId && !ended)
       drafts.started(engineId, command.botId);
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
@@ -498,6 +503,8 @@ function createRuntime(
   let leaving: (() => void) | null = null;
   const away = (background: boolean) => {
     if (!background) {
+      // iOS stops the timers with the app: a close that is due comes first, so what it cuts off
+      // goes again as any.
       leaving?.();
       // The Keychain refuses writes while the phone is locked; what it refused then goes again.
       void drafts.reload().catch(() => {});
@@ -526,8 +533,13 @@ function createRuntime(
     // A message sent just before leaving is answered first. iOS suspends the app shortly after
     // it goes to the background; what still waits then goes again once when it comes back.
     const timer = setTimeout(close, AWAY_MS);
-    leaving = stop;
-    void engine!.idle().then(close);
+    const since = Date.now();
+    leaving = () => (Date.now() - since < AWAY_MS ? stop() : close());
+    // The files of one just sent are read before anything of it goes.
+    void attached
+      .handedOver()
+      .then(() => engine!.idle())
+      .then(close);
   };
   const shown: Runtime = {
     generation: ++generation,

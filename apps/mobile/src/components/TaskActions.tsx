@@ -162,6 +162,8 @@ type OpenRename = {
   nameKey: string;
   /** The name the person saw when they chose Rename. */
   seen: string;
+  /** That name was their own, still on its way: it may be refused, so the engine may not have it. */
+  own: boolean;
 };
 /** A bot's open rename sheet, shown by the list that has it, or by none since `left`. */
 type SharedRename = { open: OpenRename; owner: object | null; left: number };
@@ -349,6 +351,8 @@ export function useHostedTaskActions({
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [renames, setRenames] = useState<Renaming[]>([]);
+  const ownOnItsWay = (key: string) =>
+    renames.some((each) => each.key === key && each.status === "sending");
   const { sheets, names } = renameSheets(client);
   const setRenaming = (open: OpenRename | null) =>
     putRename(sheets, bot.id, open && { open, owner: owner.current, left: 0 });
@@ -982,6 +986,7 @@ export function useHostedTaskActions({
           at,
           nameKey: JSON.stringify([at.target, at.gatewayId, task.key, task.sessionId]),
           seen: shownTitle(task, renames),
+          own: ownOnItsWay(task.key),
         });
       case "regenerate":
         return void regenerate(held, at);
@@ -1150,15 +1155,13 @@ export function useHostedTaskActions({
           setRenaming(null);
         }}
         onSave={(label, text) => {
-          const { task, held, at, nameKey, seen } = renaming;
+          const { task, held, at, nameKey, seen, own } = renaming;
           // As Send does: while the list waits for its gateway, the words stay in the field; and
           // they stay while the list is behind, reads only, or the task is another now.
           const waits = sendWait(at, latest.current.state);
           if (waits) return waitWords(waits, latest.current.state.connection);
           const why = changed(at, held);
           if (why) return why;
-          // An own rename still on its way may be refused, so what they saw isn't what the engine has.
-          const own = renames.some((each) => each.key === task.key && each.status === "sending");
           const submitted = { text };
           names.set(nameKey, submitted);
           setRenaming(null);
@@ -1179,7 +1182,7 @@ export function useHostedTaskActions({
                 type: "renameTask",
                 key: task.key,
                 label,
-                ...(!own && { seen }),
+                ...(!own && !ownOnItsWay(task.key) && { seen }),
                 stamp: at,
               });
             } catch (failure) {

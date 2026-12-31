@@ -173,6 +173,7 @@ for (const theme of ["dark", "light"] as const)
         await open(page, theme);
         const dialog = page.getByTestId("new-bot");
         await page.getByRole("button", { name: "Add a bot" }).click();
+        await dialog.getByRole("textbox", { name: "Name" }).fill("Viral");
         await dialog.getByRole("textbox").last().fill("Keeps my reading list.");
         await dialog.getByRole("button", { name: "Next" }).click();
         await dialog.getByRole("button", { name: /^Machine/ }).click();

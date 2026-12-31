@@ -118,7 +118,7 @@ import {
   factsWord,
 } from "../../../../packages/ui/src/memory/memory-groups.ts";
 import { useMemoryChanges } from "../../../../packages/ui/src/memory/memory-changes.ts";
-import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
+import { useKeptRead, useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { sameShown, shownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { Access } from "../components/Access.tsx";
@@ -1267,19 +1267,16 @@ export function Settings({
   if (aboutYou && openedProfile?.key !== profileKey) goBack();
   if (!aboutYou && openedProfile) setOpenedProfile(null);
   const changes = useMemoryChanges(runtime);
-  const [profileRead, retryProfile] = useKeyedRead(
+  const profileScope =
     visible && engine && !sample && connected && connection.engine && connection.gatewayId !== null
-      ? JSON.stringify([
-          profileKey,
-          connection.connectedAt,
-          connection.canManage,
-          changes,
-          aboutYou,
-        ])
-      : null,
+      ? JSON.stringify([profileKey, connection.connectedAt, connection.canManage, aboutYou])
+      : null;
+  const [profileAnswer, retryProfile] = useKeyedRead(
+    profileScope && JSON.stringify([profileScope, changes, connection.profileRev]),
     () => send({ type: "listProfileItems" }),
     runtime,
   );
+  const profileRead = useKeptRead(profileAnswer, profileScope);
   const facts = profileRead.status === "ready" ? profileRead.value : null;
   const problem = !connected
     ? `Connect to ${machine} to read memory.`

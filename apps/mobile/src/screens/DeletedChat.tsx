@@ -116,10 +116,9 @@ export function DeletedChat({
     stops.push(onQuotes(changed));
     return () => stops.forEach((stop) => stop());
   });
-  const { text, files, answer } = JSON.parse(useSyncExternalStore(follow, read)) as ReturnType<
-    typeof unsentAt
-  >;
-  const unsent = text !== "" || files.length > 0 || answer;
+  const { text, files, answer, held } = JSON.parse(
+    useSyncExternalStore(follow, read),
+  ) as ReturnType<typeof unsentAt>;
   const line = redact(gone ? goneLine(gone) : W.wasDeleted);
   const said = useRef(false);
   useEffect(() => {
@@ -165,7 +164,7 @@ export function DeletedChat({
           <Txt weight="strong" accessibilityRole="header">
             {line}
           </Txt>
-          {gone && unsent && <Txt color="text-muted">{W.unsent}</Txt>}
+          {gone && held && <Txt color="text-muted">{W.unsent}</Txt>}
         </View>
         {text !== "" && (
           <Txt
@@ -193,7 +192,7 @@ export function DeletedChat({
             <Txt {...small}>{text === "" ? W.onlyFiles : W.filesNote}</Txt>
           </View>
         )}
-        {unsent && (
+        {held && (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
             {text !== "" && (
               <Button

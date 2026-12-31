@@ -1103,6 +1103,60 @@ describe("joining an engine by its link", () => {
     }
   });
 
+  it("#8528: a computer that ends its session with this iPhone is told of, one forgotten here isn't", async () => {
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const before = ios.engineSessions;
+    let kept: string | null = null;
+    ios.engineSessions = createEngineSessions(
+      {
+        getItem: () => kept,
+        setItemAsync: async (_, value) => {
+          kept = value;
+        },
+        deleteItemAsync: async () => {
+          kept = null;
+        },
+      },
+      7,
+      ios.secrets.learn,
+      settings(),
+    );
+    const { lostMachine, shownRuntime, startRuntime } = await import("../src/runtime.ts");
+    const told: (Runtime | null)[] = [];
+    lostMachine.subscribe(() => told.push(lostMachine.get()));
+    try {
+      let phone = startRuntime();
+      const owners: Peer[] = [];
+      for (let made = 0; made < 3; made += 1) {
+        const { address } = await scriptedEngine([], { computer: GARDEN });
+        const owner = await peer(address);
+        await connected(owner.client);
+        expect(await redeem(phone.setupCodes!, await linkFor(owner, address))).toBe("paired");
+        phone = shownRuntime.get();
+        await whenState(phone.client.store, (state) => state.connection.status === "connected");
+        owners.push(owner);
+      }
+      const [first, second, third] = phone.machines!.get();
+      await first!.engineSession!.forget();
+      expect(phone.machines!.get()).toEqual([second, third]);
+      expect(told).toEqual([]);
+
+      const deviceId = ios.engineSessions.read()[1]!.id;
+      await owners[2]!.client.call("device.revoke", { deviceId });
+      await vi.waitFor(() => expect(phone.machines!.get()).toEqual([second]));
+      expect(shownRuntime.get()).toBe(second);
+      expect(told).toEqual([third]);
+    } finally {
+      for (const each of shownRuntime.get().machines?.get() ?? []) each.client.stop();
+      ios.engineSessions = before;
+      host.keychain.clear();
+      host.settings.clear();
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
   it.each([
     ["another", 0],
     ["the active", 1],

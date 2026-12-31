@@ -148,6 +148,7 @@ import {
   type WorkList,
 } from "./navigation.ts";
 import { chatPane, panes, setupWindowInsets } from "./presentation/panes.ts";
+import { ENGINE_CODE_WORDS } from "./presentation/connect-words.ts";
 import { connectingMachine, phoneMachine } from "./presentation/gateway-state.ts";
 import { SEARCH_SCREEN_WORDS, type SearchPlace } from "./presentation/search.ts";
 import type { ReadingPlace } from "./presentation/reading-place.ts";
@@ -168,6 +169,7 @@ import { askJoins } from "./join-requests.ts";
 import { sayMarks } from "./own-mark.ts";
 import { TaskVisit, useTaskVisit } from "./gateway-read.ts";
 import {
+  lostMachine,
   RuntimeContext,
   sampleRuntime,
   shownRuntime,
@@ -2712,6 +2714,20 @@ export function App() {
       ),
     [machines, base, theme.scheme],
   );
+  // With another computer left, no screen says why this one is gone.
+  useEffect(() => {
+    const say = () => {
+      const lost = lostMachine.get();
+      if (!lost) return;
+      lostMachine.set(null);
+      const name = lost.redact(phoneMachine(lost.client.state.connection, lost.engineSession));
+      Alert.alert(ENGINE_CODE_WORDS.ended(name), ENGINE_CODE_WORDS.endedWhy, undefined, {
+        userInterfaceStyle: theme.scheme,
+      });
+    };
+    say();
+    return lostMachine.subscribe(say);
+  }, [theme.scheme]);
   return (
     <RuntimeContext.Provider value={sample ?? runtime}>
       <ThemeContext.Provider value={theme}>
