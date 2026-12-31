@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { hashText } from "../../src/bots/files.ts";
-import { createBot } from "../../src/bots/index.ts";
+import { addSkillFile, createBot } from "../../src/bots/index.ts";
 import { botCallers, botReaders } from "../../src/bots/work.ts";
 import { listMemory, listProfile, watchMemory } from "../../src/memory/index.ts";
 import { createTask, recordPath, testAccess, testRecord } from "../helpers.ts";
@@ -29,6 +29,8 @@ const disk = vi.hoisted(() => ({
   noNew: undefined as string | undefined,
   /** What a link to a new file's name fails with. */
   linking: undefined as string | undefined,
+  /** What can't be removed. */
+  stuck: undefined as ((path: string) => boolean) | undefined,
 }));
 vi.mock("node:fs", async (load) => {
   const fs = await load<typeof Fs>();
@@ -54,6 +56,14 @@ vi.mock("node:fs", async (load) => {
       if (disk.linking) throw Object.assign(new Error("no link"), { code: disk.linking });
       fs.linkSync(from, to);
     },
+    rmdirSync(path: Fs.PathLike) {
+      if (disk.stuck?.(String(path))) throw Object.assign(new Error("held"), { code: "EBUSY" });
+      fs.rmdirSync(path);
+    },
+    unlinkSync(path: Fs.PathLike) {
+      if (disk.stuck?.(String(path))) throw Object.assign(new Error("held"), { code: "EBUSY" });
+      fs.unlinkSync(path);
+    },
     renameSync(from: Fs.PathLike, to: Fs.PathLike) {
       disk.replacing?.(String(to));
       fs.renameSync(from, to);
@@ -67,6 +77,7 @@ afterEach(() => {
   disk.closed = undefined;
   disk.noNew = undefined;
   disk.linking = undefined;
+  disk.stuck = undefined;
 });
 
 const botId = "bot-1";
@@ -275,6 +286,166 @@ it.each([
   expect(existsSync(path)).toBe(false);
   expect(e.files()).toEqual(e.original);
   expect(await e.answered(e.peer.call("bot.file.write", payload))).toMatchObject({ ok: true });
+});
+
+/** Add skill, as the app sends it, while its file is held with each of `codes` in turn. */
+async function addsSkill(...codes: string[]) {
+  const e = await setUp("MEMORY.md");
+  const folder = join(e.botsRoot, botId, "skills/tide");
+  const file = join(folder, "SKILL.md");
+  const attempts = newFile(e, file, ...codes);
+  const skill = { botId, name: "tide", description: "Read the tide table", text: "Steps." };
+  const add = () => e.peer.call("bot.skill.add", skill);
+  /** Another half second, a try each tenth. */
+  const wait = async (tries = 5) => {
+    await e.ping();
+    for (let n = 0; n < tries; n++) e.clock.advance(100);
+  };
+  return { ...e, folder, file, attempts, add, wait };
+}
+const TAKEN = "This bot already has a skill named tide. Choose another name.";
+
+it("#6117: Add skill waits for another program to let go, and makes the skill once", async () => {
+  const e = await addsSkill("EBUSY", "EPERM", "EACCES");
+  const added = e.add();
+  await e.ping();
+  for (let n = 0; n < 3; n++) {
+    expect(existsSync(e.folder)).toBe(false);
+    e.clock.advance(100);
+  }
+  expect(await added).toMatchObject({ ok: true });
+  expect(e.attempts).toEqual([0, 100, 200, 300]);
+  expect(readdirSync(e.folder)).toEqual(["SKILL.md"]);
+  expect(readFileSync(e.file, "utf8")).toContain("Steps.");
+});
+
+it.each([
+  ["EBUSY", HELD],
+  ["EACCES", MAY_BE_HELD],
+])(
+  "#6117: a skill whose file is still held with %s after half a second can be added again by its name",
+  async (code, reason) => {
+    const e = await addsSkill(...Array<string>(6).fill(code));
+    const added = e.add();
+    await e.wait();
+    expect(await added).toMatchObject({ ok: false, reason });
+    expect(e.attempts).toHaveLength(6);
+    expect(existsSync(e.folder)).toBe(false);
+    expect(await e.answered(e.add())).toMatchObject({ ok: true });
+    expect(readFileSync(e.file, "utf8")).toContain("Steps.");
+  },
+);
+
+it("#6117: a skill a full disk has no room for is refused at once, and leaves no folder", async () => {
+  const e = await addsSkill("ENOSPC");
+  expect(await e.answered(e.add())).toMatchObject({ ok: false });
+  expect(e.attempts).toEqual([0]);
+  expect(existsSync(e.folder)).toBe(false);
+  expect(await e.answered(e.add())).toMatchObject({ ok: true });
+});
+
+it.each([
+  ["empty", []],
+  ["with a file", ["notes.md"]],
+])("#6117: Add skill leaves a folder of that name alone, %s", async (_, inIt) => {
+  const e = await addsSkill();
+  const make = () => {
+    mkdirSync(e.folder, { recursive: true });
+    for (const name of inIt) writeFileSync(join(e.folder, name), before);
+  };
+  // One that was there before.
+  make();
+  expect(await e.answered(e.add())).toMatchObject({ ok: false, reason: TAKEN });
+  expect(readdirSync(e.folder)).toEqual(inIt);
+  expect(e.attempts).toEqual([]);
+});
+
+it("#6117: Add skill leaves a folder alone that came while its file was held", async () => {
+  const e = await addsSkill("EBUSY");
+  const added = e.add();
+  await e.ping();
+  mkdirSync(e.folder);
+  e.clock.advance(100);
+  expect(await added).toMatchObject({ ok: false, reason: TAKEN });
+  expect(readdirSync(e.folder)).toEqual([]);
+  expect(e.attempts).toEqual([0]);
+});
+
+it.each([
+  ["the folder", (path: string) => path.endsWith("tide")],
+  ["the half-made file", (path: string) => path.endsWith(".tmp")],
+])("#6117: Add skill goes on in its own folder when %s can't be removed", async (_, stuck) => {
+  const e = await addsSkill("EBUSY", "EBUSY");
+  disk.stuck = stuck;
+  const added = e.add();
+  await e.ping();
+  expect(existsSync(e.folder)).toBe(true);
+  await e.wait(2);
+  expect(await added).toMatchObject({ ok: true });
+  expect(e.attempts).toEqual([0, 100, 200]);
+  expect(readFileSync(e.file, "utf8")).toContain("Steps.");
+});
+
+it("#6117: a folder Add skill couldn't remove goes with a later try, but not with a file in it", async () => {
+  for (const inIt of [[], ["notes.md"]]) {
+    const e = await addsSkill(...Array<string>(6).fill("EBUSY"));
+    disk.stuck = (path) => path === e.folder;
+    const added = e.add();
+    await e.ping();
+    for (const name of inIt) writeFileSync(join(e.folder, name), before);
+    disk.stuck = undefined;
+    await e.wait();
+    expect(await added).toMatchObject({ ok: false, reason: HELD });
+    expect(existsSync(e.folder)).toBe(inIt.length > 0);
+    if (inIt.length > 0) expect(readdirSync(e.folder)).toEqual(inIt);
+  }
+});
+
+it("#6117: a held Add skill leaves another folder alone that took the place of its own", async () => {
+  const e = await addsSkill("EBUSY");
+  disk.stuck = (path) => path === e.folder;
+  const added = e.add();
+  await e.ping();
+  renameSync(e.folder, join(e.botsRoot, "moved"));
+  mkdirSync(e.folder);
+  disk.stuck = undefined;
+  e.clock.advance(100);
+  expect(await added).toMatchObject({ ok: false, reason: TAKEN });
+  expect(readdirSync(e.folder)).toEqual([]);
+});
+
+it("#6117: a failed try leaves an empty folder alone that it didn't make", async () => {
+  const e = await addsSkill("EBUSY", "EBUSY");
+  const failing = disk.replacing!;
+  // Another one took the place of its own as its file got its name.
+  disk.replacing = (target) => {
+    if (target === e.file) {
+      renameSync(e.folder, join(e.botsRoot, "moved"));
+      mkdirSync(e.folder);
+    }
+    failing(target);
+  };
+  expect(await e.answered(e.add())).toMatchObject({ ok: false });
+  expect(readdirSync(e.folder)).toEqual([]);
+  // One that was there before.
+  disk.replacing = failing;
+  const parts = ["skills", "tide", "SKILL.md"];
+  const add = () => addSkillFile(e.botsRoot, botId, parts, Buffer.from(text), undefined, false, {});
+  expect(add).toThrow();
+  expect(readdirSync(e.folder)).toEqual([]);
+  expect(e.attempts).toEqual([0, 0]);
+});
+
+it("#6117: a held Add skill never writes to a different bot with the same ID", async () => {
+  const e = await addsSkill("EBUSY");
+  const added = e.add();
+  await e.ping();
+  renameSync(join(e.botsRoot, botId), join(e.botsRoot, "old"));
+  createBot(e.botsRoot, { id: botId, name: "Bot", agent: "codex", at: 1 });
+  e.clock.advance(100);
+  expect(await added).toMatchObject({ ok: false });
+  expect(e.attempts).toEqual([0]);
+  expect(existsSync(e.folder)).toBe(false);
 });
 
 it("#6117: a new file in a folder that allows none, or on a full disk, is refused at once as before", async () => {

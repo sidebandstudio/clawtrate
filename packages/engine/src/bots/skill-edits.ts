@@ -3,7 +3,7 @@
 // folder to `archive/skills/` as Undo of a learned skill does. Only the bot's own skills and
 // the links to them change. Nothing outside the bot's folder is opened.
 import { readdirSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   addSkillFile,
   linkAfterSkillEdit,
@@ -11,7 +11,15 @@ import {
   readBotFile,
   skillMade,
 } from "./index.ts";
-import { asMessage, BotError, entryAt, isNewPlainName, walk } from "./files.ts";
+import {
+  asMessage,
+  BotError,
+  entryAt,
+  type Folder,
+  isFolderAt,
+  isNewPlainName,
+  walk,
+} from "./files.ts";
 import { installedCopies, undoLearned } from "./learned.ts";
 import { joinSkill } from "./skill-file.ts";
 import {
@@ -43,11 +51,14 @@ export const NO_REMOVED_SKILL = "That skill is no longer in the bot's archive.";
 
 /**
  * Names already the bot's, folded as a file system that ignores case may take them: the folders in
- * its `skills/`, and the skills its agent wrote where its program looks.
+ * its `skills/`, and the skills its agent wrote where its program looks. Not `made`, a folder there
+ * that the save asking made itself.
  */
-function namesOf(folder: string): Set<string> {
+function namesOf(folder: string, made?: Folder): Set<string> {
   const skills = join(folder, "skills");
   const listed = entryAt(skills)?.isDirectory() === true ? readdirSync(skills) : [];
+  const own = made && isFolderAt(made) ? listed.indexOf(basename(made.path)) : -1;
+  if (own >= 0) listed.splice(own, 1);
   const placed = agentSkillFiles(folder).map((path) => path.split("/")[2] as string);
   return new Set([...listed, ...placed].map(folded));
 }
@@ -57,7 +68,8 @@ function namesOf(folder: string): Set<string> {
  * one line, text past `BOT_FILE_MAX_BYTES`, or a name in `taken` or already in the bot's folder, in
  * any case or Unicode form. Links it where the agents' programs look at once, so a session already
  * open can load it. `from`: the reference its steps came from, kept in its front matter. `noLinkAt`:
- * where no link goes, as `linkBotSkills` takes it.
+ * where no link goes, as `linkBotSkills` takes it. `tried`: holds the folder an earlier try of this save
+ * made and couldn't remove (`addSkillFile`).
  */
 export function addSkill(
   root: string,
@@ -66,6 +78,7 @@ export function addSkill(
   taken: readonly string[],
   from?: ReferenceOrigin,
   noLinkAt?: () => readonly string[],
+  tried: { folder?: Folder } = {},
 ): void {
   const { name, description, text } = skill;
   // A new skill's folder is made under its name: one short enough to be made.
@@ -85,12 +98,13 @@ export function addSkill(
   if (Buffer.byteLength(file) > BOT_FILE_MAX_BYTES) {
     throw new BotError("too-large", "the skill is too large");
   }
-  const own = namesOf(join(root, id));
+  const own = namesOf(join(root, id), tried.folder);
   if (own.has(folded(name)) || taken.some((each) => folded(each) === folded(name))) {
     throw new BotError("invalid", asMessage(skillTaken(name)));
   }
   const parts = ["skills", name, "SKILL.md"];
-  if (!addSkillFile(root, id, parts, new TextEncoder().encode(file))) {
+  const bytes = new TextEncoder().encode(file);
+  if (!addSkillFile(root, id, parts, bytes, undefined, false, tried)) {
     throw new BotError("invalid", asMessage(skillTaken(name)));
   }
   linkAfterSkillEdit(root, id, noLinkAt);

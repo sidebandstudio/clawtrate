@@ -367,6 +367,7 @@ interface FileSave {
   archive?: string;
   sameBot?: () => boolean;
   notesFor?: { id: string; createdAt: number };
+  made: SaveCheck["made"];
   retries: number;
   cancel?: () => void;
 }
@@ -374,6 +375,7 @@ interface FileSave {
 /** Recheck a delayed save and reserve all files it will change before writing any of them. */
 function checkSave(save: FileSave, saves: Set<FileSave>): SaveCheck {
   return {
+    made: save.made,
     bot(place, botId) {
       if (save.retries > 0) return save.sameBot?.() === true;
       save.sameBot = sameSaveBot(place, botId);
@@ -418,6 +420,7 @@ function savesFile(frame: ClientFrame & { t: "read" | "call" }): boolean {
   }
   return (
     frame.kind === "bot.file.write" ||
+    frame.kind === "bot.skill.add" ||
     frame.kind === "bot.memory.item" ||
     frame.kind === "bot.memory.edit" ||
     frame.kind === "bot.memory.remove" ||
@@ -5268,7 +5271,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           };
         };
         const save: FileSave | undefined =
-          pending ?? (savesFile(frame) ? { connection, retries: 0 } : undefined);
+          pending ?? (savesFile(frame) ? { connection, made: {}, retries: 0 } : undefined);
         const reply = (answer: ServerFrame): void => {
           // Start the save again so the session, permissions and file are checked anew.
           // No temporary file or open handle survives the wait.
