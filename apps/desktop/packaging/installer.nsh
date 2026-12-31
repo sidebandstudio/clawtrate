@@ -491,6 +491,11 @@ Var clawtrateSeen
 ; The middle is the template's _CHECK_APP_RUNNING, with the two steps above in place of its own.
 !macro customCheckAppRunning
   StrCpy $clawtrateSeen ""
+  ; PowerShell 7 hands its module path to what it starts, which hides Windows PowerShell's own
+  ; modules from it. Without one it finds them. This comes first, also when nothing runs: the old
+  ; version's uninstaller, which an update starts next, can be one that ends every copy by name when
+  ; its search fails.
+  System::Call 'kernel32::SetEnvironmentVariable(t "PSModulePath", p 0)'
   ${if} ${isUpdated}
     ; The app's own quit can take twelve seconds.
     !insertmacro CLAWTRATE_WAIT_CLOSED 30 $R0
@@ -499,9 +504,6 @@ Var clawtrateSeen
   ${endIf}
   StrCmp $R0 0 clawtrateClosed
 
-  ; PowerShell 7 hands its module path to what it starts, which hides Windows PowerShell's own
-  ; modules from it. Without one it finds them.
-  System::Call 'kernel32::SetEnvironmentVariable(t "PSModulePath", p 0)'
   clawtrateSearch:
   ${GetProcessInfo} 0 $pid $1 $2 $3 $4
   ${if} $3 != "${APP_EXECUTABLE_FILENAME}"

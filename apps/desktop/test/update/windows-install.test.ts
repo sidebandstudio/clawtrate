@@ -175,13 +175,14 @@ it("#4970: the installer looks for a running copy only when Windows says its pro
   );
   // An update gives the app that started it time to close by itself.
   expect(macro(nsh, "customCheckAppRunning")).toMatch(
-    /^ {2}\$\{if\} \$\{isUpdated\}\s+; The app's own quit can take twelve seconds\.\s+!insertmacro CLAWTRATE_WAIT_CLOSED 30 \$R0\s+\$\{else\}\s+!insertmacro CLAWTRATE_IN_USE \$R0\s+\$\{endIf\}\s+StrCmp \$R0 0 clawtrateClosed\n/,
+    /\n {2}\$\{if\} \$\{isUpdated\}\s+; The app's own quit can take twelve seconds\.\s+!insertmacro CLAWTRATE_WAIT_CLOSED 30 \$R0\s+\$\{else\}\s+!insertmacro CLAWTRATE_IN_USE \$R0\s+\$\{endIf\}\s+StrCmp \$R0 0 clawtrateClosed\n/,
   );
 });
 
-it("#4970: the installer's PowerShell finds its own modules when PowerShell 7 started the update", () => {
+it("#4970: the installer's PowerShell, and the old uninstaller's, finds its own modules when PowerShell 7 started the update", () => {
+  // Before the check can end early: the old version's uninstaller gets the same environment.
   expect(macro(include(), "customCheckAppRunning")).toMatch(
-    /SetEnvironmentVariable\(t "PSModulePath", p 0\)'\n[\s\S]*!insertmacro CLAWTRATE_FIND_PROCESS /,
+    /^(?:(?!StrCmp|Goto|CLAWTRATE_)[\s\S])*SetEnvironmentVariable\(t "PSModulePath", p 0\)'\n[\s\S]*!insertmacro CLAWTRATE_FIND_PROCESS /,
   );
 });
 
