@@ -2,16 +2,20 @@
 // (`packages/ui/src/BotFiles.tsx`). Core reads the file
 // through the download the gateway issues for exactly that attachment (`readChatFile`), for
 // the gateway whose history drew the row (its stamp), and refuses a read that crosses a
-// reconnect. The bytes, put together from their parts, go to the share sheet as a file of
-// their own (`host/share.ts`). A row that has left the screen reads and offers nothing.
+// reconnect. A file over what core hands a viewer whole is read from the engine a piece at a
+// time, as the Mac's Save reads it. The bytes, put together from their parts, go to the share
+// sheet as a file of their own (`host/share.ts`). A row that has left the screen reads and offers nothing.
 
-import type {
-  BridgeCommand,
-  BridgeResultFor,
-  ChatFile,
-  ClawtrateState,
-  TranscriptItem,
+import {
+  isTooLargeToSave,
+  type BridgeCommand,
+  type BridgeResultFor,
+  type ChatFile,
+  type ClawtrateState,
+  type GatewayStamp,
+  type TranscriptItem,
 } from "@clawtrate/core";
+import type { handedForSave } from "@clawtrate/engine-client";
 import { screenStamp, shownStamp, type ShownStamp } from "../../../packages/ui/src/stamp.ts";
 import type { ShareFile, Viewer } from "./host/share.ts";
 import type { BotFilePhase } from "./presentation/bot-files.ts";
@@ -22,6 +26,19 @@ type StateSource = {
   getState(): ClawtrateState;
   subscribe(listener: (state: ClawtrateState) => void): () => void;
 };
+
+/** A bot's file read from its engine a piece at a time. */
+export type HandedFileRead = (
+  stamp: GatewayStamp,
+  taskId: string,
+  fileId: string,
+) => ReturnType<typeof handedForSave>;
+
+const NOT_READ = {
+  status: "failed",
+  message: "The file's content could not be read.",
+  retryable: true,
+} as const;
 
 /** A stamp no connection has: core refuses what carries it. */
 const NOWHERE: ShownStamp = { gatewayId: null, target: -1, connectedAt: null };
@@ -70,6 +87,7 @@ export async function saveBotFile(
   set: (phase: BotFilePhase) => void,
   viewer: Viewer,
   redact: (text: string) => string,
+  handedFile?: HandedFileRead,
 ): Promise<void> {
   const artifactId = file.artifactId;
   if (artifactId === null) return;
@@ -78,7 +96,10 @@ export async function saveBotFile(
   const gone = viewer.gone;
   set({ status: "reading" });
   try {
-    const read = await readBotFile(send, source, drawnOn, taskKey, artifactId, gone);
+    const read =
+      handedFile && isTooLargeToSave(file.sizeBytes)
+        ? await readInPieces(handedFile, source, drawnOn, taskKey, artifactId, gone)
+        : await readBotFile(send, source, drawnOn, taskKey, artifactId, gone);
     if (read === null) return;
     if (read.status === "too-large") return set({ status: "too-large" });
     if (read.status === "failed") return fail(read.message, read.retryable);
@@ -90,6 +111,30 @@ export async function saveBotFile(
     fail(error instanceof Error ? error.message : String(error));
   }
 }
+
+async function readInPieces(
+  handedFile: HandedFileRead,
+  source: StateSource,
+  drawnOn: ShownStamp,
+  taskKey: string,
+  artifactId: string,
+  gone: () => boolean,
+): ReturnType<typeof readBotFile> {
+  const stamp = await screenStamp(source, drawnOn);
+  if (gone()) return null;
+  const { size, pieces } = handedFile(stamp, taskKey, artifactId);
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for await (const piece of pieces()) {
+    if (gone()) return null;
+    if (at + piece.length > size) return NOT_READ;
+    bytes.set(piece, at);
+    at += piece.length;
+  }
+  if (gone()) return null;
+  return at === size ? { status: "content", bytes } : NOT_READ;
+}
+
 /** Read exactly the attachment named by this history row, for Save, Preview or a thumbnail. */
 export async function readBotFile(
   send: Send,
@@ -122,7 +167,5 @@ export async function readBotFile(
   }
   const bytes = await collectPicture(send, read.transfer, read.bytes, gone);
   if (gone()) return null;
-  return bytes
-    ? { status: "content", bytes }
-    : { status: "failed", message: "The file's content could not be read.", retryable: true };
+  return bytes ? { status: "content", bytes } : NOT_READ;
 }

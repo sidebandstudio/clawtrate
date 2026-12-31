@@ -1,6 +1,6 @@
 // A picture the gateway attached to a bot's message. Only a checked transfer becomes an Image.
 import { toBase64, type ChatPicture } from "@clawtrate/core";
-import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Image, Pressable, View } from "react-native";
 import { screenStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { DISPLAY_PIXELS, type CheckedPicture, type PictureSlot } from "../inline-pictures.ts";
@@ -11,7 +11,8 @@ import { S, useTheme } from "../theme/index.ts";
 import { PictureViewer, pictureFrame } from "./SentFiles.tsx";
 import { Button, Txt } from "./ui.tsx";
 
-type Read = (CheckedPicture & { key: string }) | { error: string };
+type Shown = (CheckedPicture & { key: string }) | { error: string };
+type Read = Shown | "undrawn";
 
 type Props = {
   taskKey: string;
@@ -23,14 +24,29 @@ type Size = { width: number; height: number };
 const offScreen = () => () => {};
 
 /** Keep its measured place when scrolled away. The shared display budget counts each mounted image. */
-export function BotPicture({ onScreen, ...props }: Props & { onScreen: boolean }) {
+export function BotPicture({
+  onScreen,
+  asFile,
+  ...props
+}: Props & {
+  onScreen: boolean;
+  /** Its row as a file, in its place once this iPhone finds it can't draw it. */
+  asFile: ReactNode;
+}) {
   const { c } = useTheme();
   const { width, height } = props.picture;
   const [size, setSize] = useState<Size | null>(width && height ? { width, height } : null);
   const style = pictureFrame(c, size ? pictureRatio(size.width, size.height) : 4 / 3);
   const { inlinePictures, redact } = useRuntime();
   const slot = useMemo(() => inlinePictures.slot(), [inlinePictures]);
-  const granted = useSyncExternalStore(onScreen ? slot.subscribe : offScreen, slot.granted);
+  const [undrawn, setUndrawn] = useState(() =>
+    inlinePictures.undrawn.has(props.picture.artifactId),
+  );
+  const granted = useSyncExternalStore(
+    onScreen && !undrawn ? slot.subscribe : offScreen,
+    slot.granted,
+  );
+  if (undrawn) return asFile;
   if (!onScreen) return <View style={style} />;
   if (!granted)
     return (
@@ -45,7 +61,16 @@ export function BotPicture({ onScreen, ...props }: Props & { onScreen: boolean }
         />
       </View>
     );
-  return <VisiblePicture {...props} slot={slot} size={size} onSize={setSize} style={style} />;
+  return (
+    <VisiblePicture
+      {...props}
+      slot={slot}
+      size={size}
+      onSize={setSize}
+      onUndrawn={setUndrawn}
+      style={style}
+    />
+  );
 }
 
 function VisiblePicture({
@@ -55,19 +80,21 @@ function VisiblePicture({
   canLoad,
   size,
   onSize,
+  onUndrawn,
   slot,
   style,
 }: Props & {
   slot: PictureSlot;
   size: Size | null;
   onSize: (size: Size) => void;
+  onUndrawn: (undrawn: true) => void;
   style: ReturnType<typeof pictureFrame>;
 }) {
   const { client, send, redact, previews, inlinePictures, engine } = useRuntime();
   const { artifactId } = picture;
   const { target, gatewayId, connectedAt } = drawnOn;
   const failureKey = JSON.stringify([taskKey, target, gatewayId, connectedAt, canLoad, artifactId]);
-  const [result, setResult] = useState<Read | null>(() => {
+  const [result, setResult] = useState<Shown | null>(() => {
     const error = inlinePictures.failed.get(failureKey);
     return error === undefined ? null : { error };
   });
@@ -105,15 +132,13 @@ function VisiblePicture({
       if (cached) return { key, ...cached };
       const read = await send({ type: "readChatPicture", key: taskKey, artifactId, stamp });
       // Over 5 MB, read a piece at a time: this iPhone doesn't draw one yet.
-      if (read.status === "piece")
-        return { error: "This iPhone couldn't verify the picture's size and frames for display." };
+      if (read.status === "piece") return "undrawn";
       if (read.status !== "content") return { error: read.message };
       const bytes = await collectPicture(send, read.transfer, read.bytes, () => !current());
       if (!bytes || !current()) return { error: "The picture's content could not be read." };
       const base64 = toBase64(bytes);
       const pixels = await previews.picturePixels(base64, read.mimeType);
-      if (!Number.isSafeInteger(pixels) || pixels <= 0 || pixels > DISPLAY_PIXELS)
-        return { error: "This iPhone couldn't verify the picture's size and frames for display." };
+      if (!Number.isSafeInteger(pixels) || pixels <= 0 || pixels > DISPLAY_PIXELS) return "undrawn";
       if (!current()) return { error: "The connection changed. Open the task again." };
       const verified = { uri: `data:${read.mimeType};base64,${base64}`, pixels };
       inlinePictures.put(key, verified);
@@ -123,7 +148,9 @@ function VisiblePicture({
       const read = await load().catch(() => ({
         error: "The picture's content could not be read.",
       }));
+      if (read === "undrawn") inlinePictures.undrawn.add(artifactId);
       if (!visible) return;
+      if (read === "undrawn") return onUndrawn(true);
       if ("error" in read) inlinePictures.failed.set(failureKey, read.error);
       if (slot.measure("pixels" in read ? read.pixels : 0)) setResult(read);
     });
@@ -146,6 +173,7 @@ function VisiblePicture({
     attempt,
     canLoad,
     failureKey,
+    onUndrawn,
   ]);
   const alt = picture.prompt
     ? `Picture made from the description: ${redact(picture.prompt)}`

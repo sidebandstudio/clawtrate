@@ -1,7 +1,8 @@
 // A link in a bot's reply never reads a path. The engine points a reply's link to a file in the
 // bot's folder at the file it handed this task, `clawtrate://file/<engine>/<task>/<file>`. Each
 // file card in the chat offers its own open under that exact reference, so the link opens the
-// file as its card does. Any other reference is the link's words alone.
+// file as its card does. The list unmounts a card far off screen, so the chat keeps an open for
+// each file it holds (`ChatFileLinks`). Any other reference is the link's words alone.
 import { createContext, type Dispatch, type RefObject } from "react";
 
 export const FILE_LINK = "clawtrate://file/";
@@ -11,6 +12,7 @@ export const fileReference = (engine: string, task: string, file: string) =>
 
 export function createFileLinks() {
   const opens = new Map<string, () => void>();
+  let held: ReadonlyMap<string, () => void> = new Map();
   const listeners = new Set<() => void>();
   let version = 0;
   const changed = () => {
@@ -27,7 +29,12 @@ export function createFileLinks() {
         changed();
       };
     },
-    opener: (reference: string) => opens.get(reference) ?? null,
+    /** The opens of every file the chat holds, for those with no card on screen. */
+    hold(files: ReadonlyMap<string, () => void>) {
+      held = files;
+      changed();
+    },
+    opener: (reference: string) => opens.get(reference) ?? held.get(reference) ?? null,
     /** Changes with each open offered or taken back, for a view that reads many links at once. */
     version: () => version,
     subscribe(listener: () => void) {

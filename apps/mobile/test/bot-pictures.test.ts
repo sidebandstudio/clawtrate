@@ -1,6 +1,11 @@
 // Mount the same attachment group as the transcript. Its image source must be the
 // bounded transfer, and a late transfer must be released when its row has left.
-import { fromBase64, type BridgeCommand, type ChatPicture } from "@clawtrate/core";
+import {
+  fromBase64,
+  MAX_CHAT_FILE_BYTES,
+  type BridgeCommand,
+  type ChatPicture,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
@@ -318,7 +323,7 @@ it("F-535: the inline image receives bytes only after the device checks their di
   expect(images()).toHaveLength(0);
   await act(async () => finish(0));
   expect(images()).toHaveLength(0);
-  expect(host("bot-picture-retry")).toBeDefined();
+  expect(host("bot-file-info")).toBeDefined();
 });
 
 it("F-535: a picture from an old connection or an unprotected route asks for no bytes", async () => {
@@ -653,4 +658,76 @@ it("#1667: VoiceOver reads a picture by the description it was made from", async
   expect(host("bot-picture").props.accessibilityLabel).toBe(
     "Picture made from the description: Picture 1",
   );
+});
+
+it.each([
+  ["over the pixels it draws", content, DISPLAY_PIXELS + 1],
+  ["it can't measure", content, 0],
+  ["over 5 MB whose size came with its bytes", { status: "piece" }, 16],
+])(
+  "#8925: on iPhone, a bot's picture %s is a file that opens and saves, also after it scrolled away",
+  async (_, read, pixels) => {
+    const send = vi.fn(async (command: BridgeCommand) =>
+      command.type === "readChatPicture" ? read : { status: "failed", message: "Gone." },
+    );
+    const app = phone(send);
+    app.picturePixels.mockResolvedValue(pixels);
+    await app.show(true);
+    expect(() => host("bot-picture-error")).toThrow();
+    expect(host("bot-file-info").props).toMatchObject({
+      accessibilityRole: "button",
+      accessibilityLabel: "trail.png",
+    });
+    expect(host("bot-file-save")).toBeDefined();
+    await app.show(false);
+    expect(host("bot-file-info")).toBeDefined();
+    await act(async () => tree!.unmount());
+    tree = undefined;
+    await app.show(true);
+    expect(host("bot-file-info")).toBeDefined();
+    expect(send.mock.calls.filter(([each]) => each.type === "readChatPicture")).toHaveLength(1);
+    await act(async () => host("bot-file-save").props.onPress({ nativeEvent: {} }));
+    expect(send).toHaveBeenLastCalledWith({
+      type: "readChatFile",
+      key,
+      artifactId,
+      stamp: expectedStamp,
+    });
+  },
+);
+
+it("#8924: on iPhone, Save hands on a bot's file over 5 MB whole, and never one cut short", async () => {
+  const size = MAX_CHAT_FILE_BYTES + 3;
+  const whole = new Uint8Array(size).fill(7);
+  const send = vi.fn();
+  const app = phone(send);
+  let given = [whole.subarray(0, 1_000), whole.subarray(1_000)];
+  const handedFile = vi.fn(() => ({
+    name: "Tour.mp4",
+    size,
+    async *pieces() {
+      yield* given;
+    },
+  }));
+  runtime.mockReturnValue({ ...runtime(), engine: true, handedFile });
+  await app.show(true, true, false, [
+    { artifactId: "tour", name: "Tour.mp4", mimeType: "video/mp4", sizeBytes: size },
+  ]);
+  expect(host("bot-file-note").props.children).toBe(
+    "Too large to open here. Save it to open it in another app.",
+  );
+  expect(host("bot-file-info").props.disabled).toBe(true);
+  await act(async () => host("bot-file-save").props.onPress({ nativeEvent: {} }));
+  expect(handedFile).toHaveBeenCalledWith(expectedStamp, key, "tour");
+  expect(send).not.toHaveBeenCalled();
+  const [name, bytes] = app.shareFile.mock.calls[0]!;
+  expect(name).toBe("Tour.mp4");
+  expect(Buffer.compare(bytes, whole)).toBe(0);
+  given = [whole.subarray(0, 1_000)];
+  await act(async () => host("bot-file-save").props.onPress({ nativeEvent: {} }));
+  expect(app.shareFile).toHaveBeenCalledOnce();
+  expect(host("bot-file-note").props.children).toBe(
+    "Couldn't save it. The file's content could not be read.",
+  );
+  expect(host("bot-file-retry")).toBeDefined();
 });

@@ -57,6 +57,9 @@ const native = vi.hoisted(() => ({
   opened: [] as string[],
   /** What the chat asked core to do. */
   sent: [] as { type: string }[],
+  /** What core answers, and the alerts shown. */
+  answer: undefined as unknown,
+  alerts: [] as string[],
 }));
 
 vi.mock("react-native", async () => {
@@ -79,6 +82,7 @@ vi.mock("react-native", async () => {
       },
     },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
+    Alert: { alert: (title: string) => native.alerts.push(title) },
     ActionSheetIOS: {
       showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
         native.sheets.push({ options, choose }),
@@ -87,6 +91,7 @@ vi.mock("react-native", async () => {
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
+      announceForAccessibility: () => {},
       announceForAccessibilityWithOptions: () => {},
       sendAccessibilityEvent: () => {},
       addEventListener: () => ({ remove: () => {} }),
@@ -325,6 +330,8 @@ beforeEach(() => {
   native.drew = [];
   native.opened = [];
   native.sent = [];
+  native.answer = undefined;
+  native.alerts = [];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
 /**
@@ -368,6 +375,7 @@ async function opened(history: Earlier = HISTORY, first: Screen = {}, engine = f
     client,
     send: async (command: BridgeCommand) => {
       native.sent.push(command);
+      return native.answer;
     },
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
@@ -1037,6 +1045,59 @@ describe("#55: a long chat while a reply streams", () => {
       `Is the disk full yet?\nMy token is ${REDACTED}`,
     ]);
     client.stop();
+  });
+
+  it("#8926: on iPhone, a reply's link opens the file or picture the bot handed while its card is off screen, and an alert says why it can't", async () => {
+    const { gatewayId, target } = connected().connection;
+    const url = (file: string) =>
+      `clawtrate://file/${encodeURIComponent(gatewayId!)}/${encodeURIComponent(KEY)}/${file}`;
+    // `BotFiles` is a stand-in here, so no card offers its open, as when its row is unmounted.
+    const { renderer } = await opened(
+      {
+        items: [
+          user("u1", 1, "Make the report."),
+          assistant("a1:1", 2, [words("Here it is.", "a1")], {
+            files: [{ artifactId: "report", name: "Report.pdf", mimeType: null, sizeBytes: 4 }],
+            pictures: [
+              {
+                artifactId: "chart",
+                alt: "Chart.png",
+                prompt: null,
+                mimeType: "image/png",
+                width: null,
+                height: null,
+                sizeBytes: 4,
+              },
+            ],
+          }),
+          assistant("a2:1", 3, [
+            words(
+              `See [the report](${url("report")}), [the chart](${url("chart")}) and [another](${url("unknown")}).`,
+              "a2",
+            ),
+          ]),
+        ],
+        runs: [finished("run-0", "u1:0", [])],
+      },
+      {},
+      true,
+    );
+    const links = renderer.root.findAll(
+      (node) => (node.type as unknown) === "Text" && node.props.accessibilityRole === "link",
+    );
+    expect(links.map(textOf)).toEqual(["the report", "the chart"]);
+    native.answer = { status: "failed", message: "The file is gone.", retryable: false };
+    for (const link of links) await press(link);
+    expect(native.sent.filter((command) => command.type === "readChatFile")).toEqual(
+      ["report", "chart"].map((artifactId) => ({
+        type: "readChatFile",
+        key: KEY,
+        artifactId,
+        stamp: { gatewayId, target },
+      })),
+    );
+    expect(native.alerts).toHaveLength(2);
+    expect(native.alerts[0]).toContain("The file is gone.");
   });
 
   it("a kept card's Raw names the task's session as it is now", async () => {
