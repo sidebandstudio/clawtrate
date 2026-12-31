@@ -133,6 +133,35 @@ describe("before anything is typed", () => {
 });
 
 describe("the groups", () => {
+  it("#8910: a settled chat stands under the others, once, with the way to the rest", () => {
+    const settled = (key: string, title: string) => ({
+      ...{ key, botId: "otto", sessionId: key, title },
+      ...{ preview: null, archivedAt: NOW, updatedAt: NOW },
+    });
+    const reply = {
+      settled: [
+        settled(DISK.key, DISK.title),
+        settled("old", `Disk ${SECRET}`),
+        { ...settled("theirs", "Disk of theirs"), cantChange: true as const },
+      ],
+      settledNext: { at: 1, id: "old" },
+    };
+    const tasks = view({ scope: "messages", messages: done(reply) }).groups[0]!;
+    expect(tasks).toMatchObject({
+      heading: "Tasks · 3+",
+      actions: [{ first: "Show more settled chats", open: { kind: "more-settled" } }],
+    });
+    expect(rows(tasks).map((row) => row.key)).toEqual([
+      `task:${DISK.key}`,
+      "task:agent:pip:plan",
+      "task:old",
+    ]);
+    expect(rows(tasks)[2]).toMatchObject({ second: "Otto · Settled", mark: [0, 4] });
+    expect(JSON.stringify(tasks)).not.toContain(SECRET);
+    // Read only from the lists, Bots and Unread have none.
+    expect(view({ scope: "bots", messages: done(reply) }).found).toBe(0);
+  });
+
   it("#6366: Unread includes older tasks and main chats across bots, leaving out local reads and Needs you", () => {
     const first = { ...task("first", "otto", "First", 10), unread: true };
     const main = { ...task("main", "pip", "Pip", 20), isMain: true, unread: true };

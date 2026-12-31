@@ -539,7 +539,7 @@ vi.mock("../src/screens/NewTask.tsx", () => ({
   },
 }));
 vi.mock("../src/screens/Search.tsx", () => ({
-  Search: ({ covered, onOpen, onCancel }: ComponentProps<typeof Search>) => {
+  Search: ({ covered, others, onOpen, onCancel }: ComponentProps<typeof Search>) => {
     const [results] = useState(() => ({}));
     return createElement("Search", {
       results,
@@ -547,6 +547,8 @@ vi.mock("../src/screens/Search.tsx", () => ({
       onBack: onCancel,
       onPress: () => onOpen({ kind: "task", key: first.key, botId: first.botId }),
       onBot: () => onOpen({ kind: "bot", botId: first.botId }),
+      onAway: () =>
+        onOpen({ kind: "away", machine: others![0]!, botId: first.botId, key: second.key }),
       onFile: () => onOpen({ kind: "file", botId: first.botId, path: "maps/plan.txt" }),
       onRoutine: () => onOpen({ kind: "routine", botId: first.botId, id: "tidy" }),
       onApp: () => onOpen({ kind: "app", id: workouts.id }),
@@ -1098,6 +1100,19 @@ it("#6036: with several computers paired, a file opened in Clawtrate asks which 
   const props = shown(root, "ImportSheet").props;
   expect(props.opened).toEqual(file);
   expect(props.state.connection.gatewayId).toBe("engine-2");
+});
+
+it("#8911: a chat found on another computer opens there, and Back leads to that computer's Home", async () => {
+  const machines = createStore<readonly Runtime[]>([]);
+  const one = pair(machines, 1);
+  native.base = one;
+  machines.set([one, pair(machines, 2)]);
+  const { root } = await draw();
+  await press(host(root, "Home")[0]!, "onSearch");
+  await press(shown(root, "Search"), "onAway");
+  expect(shown(root, "Chat").props).toMatchObject({ engineId: "engine-2", name: second.key });
+  await press(shown(root, "Chat"), "onBack");
+  expect(host(front(root), "Home")[0]!.props.engineId).toBe("engine-2");
 });
 
 describe("Files opened from another app", () => {
