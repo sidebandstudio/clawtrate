@@ -234,6 +234,7 @@ describe("a session says that its Claude Code started", () => {
     for (const wait of e.waits) if (wait.ms === START_ANSWER_MS) wait.over();
     await settled();
     expect(e.at.started).toBe(false);
+    expect(e.session.starting!()).toBe(true);
     version.resolve({ code: 0, stdout: `${ASKS_EVERY_TIME_FROM} (Claude Code)`, stderr: "" });
     await vi.waitFor(() => expect(e.programs).toHaveLength(2));
     e.programs[1]!.answer();
@@ -310,6 +311,7 @@ describe("a session says that its Claude Code started", () => {
     e.programs[0]!.ends();
     await settled();
     expect(e.at.started).toBe(true);
+    expect(e.session.starting!()).toBe(false);
     await e.session.startTurn({ turnId: "t1", text: "Hello", files: [] });
     expect(await e.watched.ended("t1")).toMatchObject({
       failure: { kind: "process_ended", tooOld: true },

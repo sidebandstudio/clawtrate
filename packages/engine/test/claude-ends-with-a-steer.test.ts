@@ -723,6 +723,23 @@ it.each<[string, number, (e: Awaited<ReturnType<typeof startsWithVersionOpen>>) 
   },
 );
 
+it("#8789: a second start that answers and ends at once isn't given the message either, when the first one did the same", async () => {
+  const e = await startsWithVersionOpen();
+  e.program.starts();
+  await Promise.resolve();
+  e.program.ends(GONE);
+  await settled();
+  expect(e.programs).toHaveLength(3);
+  e.programs[2]!.starts();
+  await Promise.resolve();
+  e.programs[2]!.ends();
+  await settled();
+  expect(e.turns()[1]).toMatchObject({ status: "running", handed: false });
+  e.version.resolve({ code: 1, stdout: "", stderr: "" });
+  await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued"]));
+  expect(e.times("Second")).toBe(0);
+});
+
 it("#8789: Stop as the runner waits for that second start ends the run, never given", async () => {
   const e = await startsWithVersionOpen();
   e.clock.advance(START_ANSWER_MS);
