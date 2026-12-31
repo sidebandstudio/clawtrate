@@ -243,6 +243,21 @@ export function useMemoryItems({
     },
     [adding],
   );
+  // A form that closes and a forgotten row take the keyboard with them too: to what stands in their
+  // place, or else to the group's Add.
+  const held = useRef<{ control: Element; group: Element; at: number } | null>(null);
+  useEffect(() => {
+    const was = held.current;
+    if (busy || !was || was.control.isConnected) return;
+    held.current = null;
+    if (document.activeElement !== document.body) return;
+    const rows = was.group.querySelectorAll("li");
+    const row = was.at < 0 ? undefined : (rows[was.at] ?? rows[rows.length - 1]);
+    (
+      row?.querySelector<HTMLElement>(".b-actions button") ??
+      was.group.querySelector<HTMLElement>(":scope > .button, .m-empty .button")
+    )?.focus();
+  });
   useEffect(() => {
     if (!online || !visible || missingFolder) return;
     let active = true;
@@ -556,7 +571,15 @@ export function useMemoryItems({
       </button>
     );
     return (
-      <section key={key} data-group={key}>
+      <section
+        key={key}
+        data-group={key}
+        onFocus={({ target, currentTarget }) => {
+          const row = target.closest("li");
+          const at = row ? [...currentTarget.querySelectorAll("li")].indexOf(row) : -1;
+          held.current = { control: target, group: currentTarget, at };
+        }}
+      >
         {scope?.atTitle && canEdit && failed.length === 0 && (
           <PageAction>
             <button

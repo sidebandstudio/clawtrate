@@ -218,6 +218,16 @@ function Editor({
   const named = name.trim() || (editing ? editing.name : "");
   useEffect(() => themePanel.report(changed, named), [changed, named]);
 
+  // Closed, the panel gives the keyboard back to what opened it.
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    return () => {
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) opener?.focus({ preventScroll: true });
+      });
+    };
+  }, []);
+
   // Opened, or brought forward: the panel takes the keyboard, at its first field. Minimized, the
   // pill does.
   useEffect(() => {

@@ -15,7 +15,7 @@ import {
   type ConnectionState,
   type GatewayStamp,
 } from "@clawtrate/core";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { sentence } from "../format.ts";
 import { personalityExcerpt } from "./Personality.tsx";
@@ -83,6 +83,17 @@ export function JobRow({
   useEffect(() => {
     if (left) setEditing(null);
   }, [left]);
+  // Saved or left, the field takes the keyboard with it: back to the row's button.
+  const row = useRef<HTMLDListElement>(null);
+  const isOpen = open !== null;
+  useEffect(
+    () => () => {
+      const button = isOpen && row.current?.querySelector<HTMLElement>("[data-bs-job]");
+      if (button && window.document.activeElement === window.document.body)
+        button.focus({ preventScroll: true });
+    },
+    [isOpen],
+  );
   // What was typed and couldn't be saved stays for this engine's bot. The field opens on it, held to
   // the job it was typed over: one changed elsewhere since is never written over unseen.
   const engineId = (open ?? shown)?.stamp.gatewayId ?? null;
@@ -104,7 +115,7 @@ export function JobRow({
   const scope = offerScope((shown ?? open)?.stamp);
   const offer = useSetupOffer(scope, bot, value);
   return (
-    <dl className="facts b-job-fact" data-testid="bot-job">
+    <dl ref={row} className="facts b-job-fact" data-testid="bot-job">
       <div>
         <dt>{JOB_ROW}</dt>
         {/* A job longer than the row goes under its name, left-aligned (rule 6). */}

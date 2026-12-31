@@ -352,6 +352,24 @@ function RowRun({
   );
 }
 
+/** The control that had the keyboard as its row went, for the same routine's row under its new day. */
+let focusLeaving: { routine: string; control: number; ring: boolean } | null = null;
+
+/** A row that moves to another day is drawn anew: its switch or button keeps the keyboard. */
+const keepFocus = (routine: string) => (row: HTMLLIElement | null) => {
+  if (!row) return;
+  const controls = () => [...row.querySelectorAll("button")];
+  if (focusLeaving?.routine === routine && !row.contains(document.activeElement))
+    // Only one who sees where the keyboard is has the list follow it.
+    controls()[focusLeaving.control]?.focus({ preventScroll: !focusLeaving.ring });
+  return () => {
+    const control = controls().findIndex((each) => each === document.activeElement);
+    if (control < 0) return;
+    focusLeaving = { routine, control, ring: controls()[control]!.matches(":focus-visible") };
+    queueMicrotask(() => (focusLeaving = null));
+  };
+};
+
 export function ScheduleList({
   routines,
   machines,
@@ -419,7 +437,7 @@ export function ScheduleList({
               const wait = awayWait(machines, routine);
               const missed = missedWords(routine, now);
               return (
-                <li key={routine.id} data-testid="routine-row">
+                <li key={routine.id} ref={keepFocus(routine.id)} data-testid="routine-row">
                   <div
                     className="r-row"
                     data-paused={!routine.enabled || routine.nextRunAt === null || undefined}

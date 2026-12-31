@@ -24,6 +24,7 @@ import {
 } from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { isMembers, letsPhonesIn, runsComputer } from "../access.ts";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -1950,6 +1951,11 @@ export function useEngineMachines({
     </p>
   );
   const other = connection.otherComputer ?? null;
+  /** Opens a page with the keyboard on its title, as Settings' other pages do. */
+  const open = (next: At) => {
+    flushSync(() => setAt(next));
+    document.getElementById("b-section-title")?.focus();
+  };
   const back = (to: At | (() => void), label: string) => (
     <BackTo name={label} onClick={typeof to === "function" ? to : () => setAt(to)} />
   );
@@ -2027,11 +2033,11 @@ export function useEngineMachines({
           from={at.page === "list" ? (at.from ?? null) : null}
           onOpen={(machine) => {
             setRemoved(null);
-            setAt({ page: "machine", kind: machine.kind, homeId: machine.homeId });
+            open({ page: "machine", kind: machine.kind, homeId: machine.homeId });
           }}
           onWork={(machine) => {
             setRemoved(null);
-            setAt({ page: "work", machineId: machine.id });
+            open({ page: "work", machineId: machine.id });
           }}
           onPhone={onPhone}
           add={
@@ -2040,7 +2046,7 @@ export function useEngineMachines({
               onAdd={() => {
                 setRemoved(null);
                 // Without a work code to make, Add has only SSH left, so it opens straight away.
-                if (canWork) setAt({ page: "add" });
+                if (canWork) open({ page: "add" });
                 else openSetup();
               }}
             />
@@ -2145,9 +2151,7 @@ export function useEngineMachines({
           hereState={hereState}
           other={shown.kind === "here" ? null : other}
           onDetails={
-            version
-              ? () => setAt({ page: "details", kind: shown.kind, homeId: shown.homeId })
-              : null
+            version ? () => open({ page: "details", kind: shown.kind, homeId: shown.homeId }) : null
           }
           onRemove={() => {
             if (busyLine !== null) return turnAway();

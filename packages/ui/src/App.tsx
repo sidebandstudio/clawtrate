@@ -36,6 +36,7 @@ import { readPreference, writePreference } from "./preferences.ts";
 import { designerSession } from "./appearance/designer/session.ts";
 import { designerProgress } from "./appearance/designer/progress.ts";
 import { ignoreHeldKeys } from "./held-keys.ts";
+import { keepFocusOverSaves } from "./kept-focus.ts";
 import { screenFor } from "./screen.ts";
 import { keepsSend } from "./kept-sends.ts";
 import { chatStillSending, misplacedLines, restartWaitingMessages } from "./update-restart.ts";
@@ -210,6 +211,8 @@ export function App({
   useEffect(() => watchTypedWords(document), []);
   // On every screen, dialogs and menus included, a held key presses no button (#5578).
   useLayoutEffect(() => ignoreHeldKeys(window), []);
+  // And a control that was off while it saved has the keyboard again.
+  useLayoutEffect(() => keepFocusOverSaves(document), []);
   const setupPage = useOpenOverWindow(!!windowMenu);
   // Cmd/Ctrl+Z runs the Undo on offer (#3355).
   useUndoShortcut();

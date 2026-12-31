@@ -64,7 +64,7 @@ vi.mock("../src/bots/Dialog.tsx", async (actual) => {
 setUpRailWorld();
 beforeAll(() => {
   const element = () => ({ style: {}, dataset: {}, append: () => {}, remove: () => {} });
-  const getElementById = () => ({ scrollIntoView: () => {} });
+  const getElementById = () => ({ scrollIntoView: () => {}, focus: () => {} });
   Object.assign(globalThis.document, { createElement: element, getElementById });
   Object.assign(globalThis, { innerHeight: 900, cancelAnimationFrame: () => {} });
 });

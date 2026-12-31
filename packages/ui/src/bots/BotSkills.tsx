@@ -470,6 +470,9 @@ function SkillEditor({
           : null,
       );
       announce("Skill saved");
+      // Save stays off with nothing left to save: the keyboard goes back to the text.
+      if (document.activeElement === document.body)
+        textField.current?.focus({ preventScroll: true });
     });
   /** Archives the skill as the person has seen it: the engine refuses one that changed since. */
   const remove = ({ revision, folder }: Shown) =>

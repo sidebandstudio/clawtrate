@@ -212,6 +212,7 @@ export function BotRules({
   const write = (rules: BotRulesChange | null, said: string, unask?: string[]) =>
     run(() => save(rules, said, unask));
   const run = (change: () => Promise<void>) => {
+    ran.current = { ring: document.activeElement?.matches(":focus-visible") === true };
     setBusy(true);
     setError(null);
     change().then(
@@ -242,6 +243,22 @@ export function BotRules({
         label: each.title,
         note: each.detail,
       }));
+  // A change turns off what was pressed, or takes its row away once the record has it: the keyboard
+  // goes on to the choice of the next rule.
+  const pick = useRef<HTMLDivElement>(null);
+  const ran = useRef<{ ring: boolean } | null>(null);
+  const listed = rows.length + asked.length + (bot.allowed?.length ?? 0);
+  useEffect(
+    () => () => {
+      if (!ran.current || document.activeElement !== document.body) return;
+      const next = pick.current?.querySelector<HTMLElement>("button:enabled");
+      if (!next) return;
+      // The page follows only one who sees where the keyboard is.
+      next.focus({ preventScroll: !ran.current.ring });
+      ran.current = null;
+    },
+    [busy, listed],
+  );
   const line = lines.find((each) => each.key === choice);
   // What can be asked about may change while the page is open.
   const kind = line?.asks ? picking : "deny";
@@ -395,7 +412,7 @@ export function BotRules({
         </>
       )}
       <h4 className="b-group">Add a rule</h4>
-      <div className="b-actions b-rule-add">
+      <div ref={pick} className="b-actions b-rule-add">
         <Select
           label="Rule to add"
           labelShown={false}

@@ -2463,6 +2463,16 @@ export const Rail = memo(function Rail({
   useEffect(() => {
     if (refocus) focusBot(refocus.bot);
   }, [refocus]);
+  // The bot whose row has the keyboard, "" for anything else in the rail. Folding or widening the
+  // rail takes rows away: the keyboard goes to that bot's, or else to the open one's.
+  const heldBot = useRef<string | null>(null);
+  useEffect(() => {
+    const at = document.activeElement;
+    if (heldBot.current !== null && (at === null || at === document.body))
+      focusBot(heldBot.current || (selection.bot?.id ?? ""));
+    // Only as the width changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pictures]);
 
   // After an action: the composer of a new task once it is selected, or the row a task
   // left, or the restored or renamed task's row, once it has rendered. Each target is
@@ -4001,6 +4011,8 @@ export const Rail = memo(function Rail({
   const foldLabel = pictures ? "Expand sidebar" : "Collapse sidebar";
   const fold = onFold && !onePane && query === null && (
     <button
+      // One button in both its places: pressed, it keeps the keyboard.
+      key="fold"
       type="button"
       className="icon-button rail-fold"
       data-variant="quiet"
@@ -4084,6 +4096,11 @@ export const Rail = memo(function Rail({
       aria-label="Bots"
       data-width={pictures ? "pictures" : undefined}
       inert={inert}
+      onFocus={(event) => {
+        const row = event.target.closest(".bot-group")?.querySelector<HTMLElement>("[data-bot]");
+        heldBot.current = row?.dataset.bot ?? "";
+      }}
+      onBlur={() => (heldBot.current = null)}
     >
       <div className="rail-top">
         {top}
