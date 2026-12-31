@@ -9,7 +9,7 @@ import {
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { filledUpdate, shownUpdateAction, Updates, showUpdateFooter } from "../src/Updates.tsx";
 import { UpdateButton } from "../src/TitleBar.tsx";
@@ -149,6 +149,14 @@ const failures = {
   "artifact-changed": null,
   unreachable: null,
   "timed-out": null,
+  "proxy-sign-in":
+    "Couldn't check for updates. The proxy on this computer asks for a sign-in, which Clawtrate can't do.",
+  "proxy-refused": "Couldn't check for updates. The proxy on this computer refused the connection.",
+  "proxy-unreachable": "Couldn't check for updates. The proxy set on this computer didn't answer.",
+  "proxy-unsupported":
+    "Couldn't check for updates. Clawtrate can't use the kind of proxy set on this computer.",
+  "certificate-refused":
+    "Couldn't check for updates. The connection to the update source couldn't be verified.",
   "http-status": null,
   "address-refused": null,
   "redirect-refused": null,
@@ -191,6 +199,161 @@ it.each(Object.keys(failures) as DesktopUpdateFailure[])(
     }
   },
 );
+const PROXY_LINES = [
+  [
+    "proxy-sign-in",
+    (here: string) => `The proxy on ${here} asks for a sign-in, which Clawtrate can't do.`,
+  ],
+  ["proxy-refused", (here: string) => `The proxy on ${here} refused the connection.`],
+  ["proxy-unreachable", (here: string) => `The proxy set on ${here} didn't answer.`],
+  ["proxy-unsupported", (here: string) => `Clawtrate can't use the kind of proxy set on ${here}.`],
+] as const;
+const BY_BROWSER = " You can download the new version in your browser.";
+const NO_WAY_BY_HAND =
+  /Open download page|download\/windows|Install the update yourself|download the new|in your browser/i;
+it.each(PROXY_LINES)(
+  "#8656: a check or a download that fails with %s says why, and has the installer on Windows",
+  (reason, why) => {
+    for (const stage of ["check", "download"] as const) {
+      const state = { kind: "failed", stage, reason } as const;
+      const failed =
+        stage === "check" ? "Couldn't check for updates." : "Couldn't download the update.";
+      const again = stage === "check" ? "Try again" : "Check for updates";
+      const windows = render(state, {}, null, null, "Windows");
+      expect(windows.html).toContain(
+        `${failed} ${why("this PC")}${reason === "proxy-sign-in" ? BY_BROWSER : ""}<`,
+      );
+      expect(windows.html).toContain("Install the update yourself");
+      expect(windows.html).toContain('href="https://clawtrate.dev/download/windows/"');
+      expect(windows.html.match(/data-variant="primary"/g)).toHaveLength(1);
+      expect(windows.actions).toEqual([again]);
+      expect(shownUpdateAction({ ...snapshot, state }, null, true)).toBe("Open download page");
+      // Nothing to download from here, so no words about it either.
+      for (const [device, here] of [
+        ["Mac", "this Mac"],
+        ["Linux", "this computer"],
+        [undefined, "this computer"],
+      ] as const) {
+        const { html, actions } = render(state, {}, null, null, device);
+        expect(html).toContain(`${failed} ${why(here)}<`);
+        expect(html).not.toMatch(NO_WAY_BY_HAND);
+        expect(actions).toEqual([again]);
+      }
+    }
+  },
+);
+it("#8656: other failed checks on Windows have no installer beside them", () => {
+  for (const reason of ["unreachable", "timed-out", "http-status", "malformed-feed"] as const)
+    expect(
+      render({ kind: "failed", stage: "check", reason }, {}, null, null, "Windows").html,
+    ).not.toMatch(NO_WAY_BY_HAND);
+});
+it("#8656: a connection that couldn't be verified sends nobody to fetch an installer", () => {
+  const why = " The connection to the update source couldn't be verified.";
+  const installs = [
+    snapshot.install,
+    ...(["windows-all-users", "windows-folder-quote", "windows-registration-failed"] as const).map(
+      (reason) => ({ kind: "unavailable-in-this-build", reason }) as const,
+    ),
+  ];
+  const other = {
+    version: "1.1.0",
+    track: "stable",
+    state: { kind: "failed", stage: "download", reason: "write-failed" },
+  } as const;
+  for (const stage of ["check", "download"] as const) {
+    const state = { kind: "failed", stage, reason: "certificate-refused" } as const;
+    const failed =
+      stage === "check" ? "Couldn't check for updates." : "Couldn't download the update.";
+    for (const device of ["Windows", "Mac"])
+      for (const install of installs)
+        // Nor does another failed try that still stands beside it.
+        for (const tried of [{}, { lastFailure: other }]) {
+          const { html } = render(state, { install, ...tried }, null, null, device);
+          expect(html).toContain(failed + why + "<");
+          expect(html).not.toMatch(NO_WAY_BY_HAND);
+          expect(shownUpdateAction({ ...snapshot, install, ...tried, state }, null, true)).toBe(
+            stage === "check" ? "Try again" : "Check for updates",
+          );
+        }
+  }
+  // The same beside a later offer, while the page still says why the last try failed.
+  const lastFailure = {
+    version: "1.1.0",
+    track: "stable",
+    state: { kind: "failed", stage: "download", reason: "certificate-refused" },
+  } as const;
+  const offer = {
+    kind: "offered",
+    version: "1.1.0",
+    releaseDate: "2026-10-01",
+    offerId: "opaque",
+  } as const;
+  const { html } = render(offer, { lastFailure }, null, null, "Windows");
+  expect(html).toContain(`Clawtrate 1.1.0 wasn't installed. Couldn't download the update.${why}`);
+  expect(html).not.toMatch(NO_WAY_BY_HAND);
+});
+it("#8656: after a day of failed checks the line says since when, with the year in another one", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const state = { kind: "failed", stage: "check", reason: "unreachable" } as const;
+    const line = (since: Date | null) =>
+      render(state, {
+        checksFailing: { since: since && since.toISOString() },
+        lastCheck: { track: "stable", readAt: new Date(2026, 11, 30, 12).toISOString() },
+      }).html;
+    const says = (when: string) => `Clawtrate hasn't been able to check for updates ${when}.<`;
+    vi.setSystemTime(new Date(2026, 11, 31, 23, 59));
+    expect(line(new Date(2026, 11, 29, 12))).toContain(says("since Dec 29"));
+    // A minute later it is January 1.
+    vi.setSystemTime(new Date(2027, 0, 1, 0, 0));
+    expect(line(new Date(2026, 11, 29, 12))).toContain(says("since Dec 29, 2026"));
+    expect(line(new Date(2026, 11, 31, 23, 59))).toContain(says("since Dec 31, 2026"));
+    vi.setSystemTime(new Date(2027, 0, 3, 12));
+    expect(line(new Date(2027, 0, 1, 0, 0))).toContain(says("since Jan 1"));
+    expect(line(null)).toContain(says("yet"));
+    for (const html of [line(null), line(new Date(2027, 0, 1))]) {
+      expect(html).not.toContain("Couldn't check for updates");
+      expect(html).not.toContain("Up to date");
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("#8656: after a day of failed checks Windows has the installer for every reason but one", () => {
+  const checksFailing = { since: null } as const;
+  const line = "Clawtrate hasn't been able to check for updates yet.";
+  for (const reason of [
+    "unreachable",
+    "timed-out",
+    "http-status",
+    "malformed-feed",
+    "feed-signature-refused",
+    "proxy-refused",
+  ] as const) {
+    const state = { kind: "failed", stage: "check", reason } as const;
+    const windows = render(state, { checksFailing }, null, null, "Windows");
+    expect(windows.html).toContain(line);
+    expect(windows.html).toContain("Install the update yourself");
+    expect(windows.html).toContain('href="https://clawtrate.dev/download/windows/"');
+    expect(windows.actions).toEqual(["Try again"]);
+    const mac = render(state, { checksFailing }, null, null, "Mac");
+    expect(mac.html).toContain(line);
+    expect(mac.html).not.toMatch(NO_WAY_BY_HAND);
+    expect(mac.actions).toEqual(["Try again"]);
+  }
+  const signIn = { kind: "failed", stage: "check", reason: "proxy-sign-in" } as const;
+  expect(render(signIn, { checksFailing }, null, null, "Windows").html).toContain(
+    `${line} The proxy on this PC asks for a sign-in, which Clawtrate can't do.${BY_BROWSER}<`,
+  );
+  const refused = { kind: "failed", stage: "check", reason: "certificate-refused" } as const;
+  const { html } = render(refused, { checksFailing }, null, null, "Windows");
+  expect(html).toContain(`${line} The connection to the update source couldn't be verified.<`);
+  expect(html).not.toMatch(NO_WAY_BY_HAND);
+  // A download that failed keeps its own words.
+  const download = { kind: "failed", stage: "download", reason: "write-failed" } as const;
+  expect(render(download, { checksFailing }).html).not.toContain(line);
+});
 it("F-231: names the running and selected tracks and shows choices only with two sources", () => {
   const one = render({ kind: "not-checked" }, { tracks: snapshot.tracks.slice(0, 1) });
   expect(one.html).not.toContain("radio");

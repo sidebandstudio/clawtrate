@@ -468,6 +468,7 @@ vi.mock("electron", () => {
         setPermissionRequestHandler() {},
         setPermissionCheckHandler() {},
         flushStorageData: recorded.flush,
+        resolveProxy: async (url: string) => `PROXY for ${url}`,
       },
     },
     shell: {},
@@ -793,6 +794,16 @@ it("#5276: on a Mac the updater is told whether installing asks for a password",
   // An app nobody can write to: there is none there.
   Object.defineProperty(process, "resourcesPath", { value: "/nowhere/a/b", configurable: true });
   expect(start.mock.calls[0]![0].asksPassword?.()).toBe(true);
+});
+
+it("#8656: the updater asks the system which proxy an address goes through", async () => {
+  const { DesktopUpdateService } = await import("../src/main/update/service.ts");
+  const start = vi.spyOn(DesktopUpdateService, "start");
+  onTestFinished(() => start.mockRestore());
+  await startUp("win32", true);
+  await vi.waitFor(() => expect(start).toHaveBeenCalled());
+  const asked = start.mock.calls[0]![0].findProxy?.(new URL("https://feed.example/feed.json"));
+  expect(await asked).toBe("PROXY for https://feed.example/feed.json");
 });
 
 it("passes the build's engine package to Machines at startup", async () => {

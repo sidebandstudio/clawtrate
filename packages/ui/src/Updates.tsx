@@ -52,6 +52,7 @@ import {
 } from "./update-restart.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { versionLabel } from "./version-label.ts";
+import { listDay } from "./format.ts";
 import { shortcutKeys } from "./shortcut-keys.ts";
 import logoUrl from "./assets/logo-mark.png";
 import "./styles/updates.css";
@@ -70,6 +71,43 @@ const capabilities = {
   "invalid-version": "This build can't check for updates.",
   "unsupported-system": "This build can't check for updates on this system.",
 };
+/**
+ * Why the update source wasn't reached through the proxy this computer uses, after the line that
+ * says what failed. `installer`: the page has the installer to run by hand beside it.
+ */
+function proxyLine(reason: string, device: string | undefined, installer: boolean) {
+  const here = device === "Windows" ? "this PC" : device === "Mac" ? "this Mac" : "this computer";
+  switch (reason) {
+    case "proxy-sign-in":
+      return (
+        ` The proxy on ${here} asks for a sign-in, which Clawtrate can't do.` +
+        (installer ? " You can download the new version in your browser." : "")
+      );
+    case "proxy-refused":
+      return ` The proxy on ${here} refused the connection.`;
+    case "proxy-unreachable":
+      return ` The proxy set on ${here} didn't answer.`;
+    case "proxy-unsupported":
+      return ` Clawtrate can't use the kind of proxy set on ${here}.`;
+    case "certificate-refused":
+      return " The connection to the update source couldn't be verified.";
+    default:
+      return "";
+  }
+}
+/** Failures of a check that a browser may well get past. */
+const BROWSER_MAY: readonly string[] = [
+  "proxy-sign-in",
+  "proxy-refused",
+  "proxy-unreachable",
+  "proxy-unsupported",
+];
+/** The line once checks failed for a full day; null before. */
+function notSince({ checksFailing }: DesktopUpdateSnapshot) {
+  if (!checksFailing) return null;
+  const { since } = checksFailing;
+  return `Clawtrate hasn't been able to check for updates ${since ? `since ${listDay(Date.parse(since))}` : "yet"}.`;
+}
 function capabilityLine(s: DesktopUpdateSnapshot) {
   const { state } = s;
   return state.kind === "failed" && Object.hasOwn(capabilities, state.reason)
@@ -101,7 +139,10 @@ export function showUpdateFooter(s: DesktopUpdateSnapshot | null, pending = s?.p
     case "handoff-failed":
       return true;
     case "failed":
-      return s.state.stage !== "preferences";
+      // Somebody without internet knows it, and it isn't about updates.
+      return (
+        !(s.state.stage === "check" && s.checksFailing?.offline) && s.state.stage !== "preferences"
+      );
     default:
       return false;
   }
@@ -132,12 +173,30 @@ function failedBefore(s: DesktopUpdateSnapshot, pending: UpdateTrack | null) {
   return last && stands && last.track === s.selectedTrack ? last : null;
 }
 
+/**
+ * Whether the page says that the connection couldn't be verified: nobody is sent to fetch an
+ * installer over it.
+ */
+function unverified(s: DesktopUpdateSnapshot, pending: UpdateTrack | null) {
+  return [pending ? null : s.state, failedBefore(s, pending)?.state].some(
+    (state) => state?.kind === "failed" && state.reason === "certificate-refused",
+  );
+}
+
 /** Why the page offers the Windows installer to run by hand; null where it doesn't. */
 function windowsInstaller(s: DesktopUpdateSnapshot, pending: UpdateTrack | null, windows: boolean) {
+  if (unverified(s, pending)) return null;
   if (s.install.kind === "unavailable-in-this-build" && s.install.reason === "windows-all-users")
     return "everyone";
   // Another download may well end the same way, so there is a way on without it.
   if (windows && !pending && updateTryFailed(s.state)) return "failed";
+  if (
+    windows &&
+    !pending &&
+    s.state.kind === "failed" &&
+    (BROWSER_MAY.includes(s.state.reason) || (s.state.stage === "check" && s.checksFailing))
+  )
+    return "failed";
   if (!pending && s.state.kind === "offered" && registrationFailed(s)) return "retry";
   return failedBefore(s, pending) ? "failed" : null;
 }
@@ -177,6 +236,8 @@ export function filledUpdate(appAction: UpdateAction | null): "app" | "openclaw"
 function updateRow(
   s: DesktopUpdateSnapshot,
   pending: UpdateTrack | null,
+  device?: string,
+  installer = false,
 ): {
   line: string;
   action?: UpdateAction | undefined;
@@ -271,7 +332,7 @@ function updateRow(
       if (state.stage === "preferences")
         return { line: "Couldn't read or save the update settings.", action: "Check for updates" };
       if (state.stage === "download") {
-        let line = "Couldn't download the update.";
+        let line = `Couldn't download the update.${proxyLine(state.reason, device, installer)}`;
         if (state.reason === "hash-mismatch" || state.reason === "size-mismatch")
           line = "The downloaded file doesn't match the update source.";
         else if (state.reason === "artifact-changed")
@@ -284,7 +345,11 @@ function updateRow(
           line: "The update source has no file for this system.",
           action: "Check for updates",
         };
-      return { line: "Couldn't check for updates.", action: "Try again", checkFailed: true };
+      return {
+        line: `${notSince(s) ?? "Couldn't check for updates."}${proxyLine(state.reason, device, installer)}`,
+        action: "Try again",
+        checkFailed: true,
+      };
   }
 }
 
@@ -802,14 +867,14 @@ export function Updates({
       </div>
     );
 
-  const { line, action, checkFailed } = updateRow(s, pending);
+  const installer = windowsInstaller(s, pending, device === "Windows");
+  const { line, action, checkFailed } = updateRow(s, pending, device, !!installer);
   const running = s.runningVersion ?? version;
   const source = sourceFor(s);
   const state = s.state;
   const downloading = !pending && state.kind === "downloading" && state.received < state.expected;
   const notice = preferenceLine(s);
   const capability = restartCapability(s);
-  const installer = windowsInstaller(s, pending, device === "Windows");
   const unavailable =
     installer === "retry"
       ? "Clawtrate couldn't check how it's installed on this PC, so it can't download the update yet."
@@ -828,6 +893,12 @@ export function Updates({
         s.install.reason === "no-installer-path")) &&
     state.kind !== "handoff-failed" &&
     !handoffLocked(state) &&
+    // These two send the person to the installer.
+    !(
+      unverified(s, pending) &&
+      s.install.kind === "unavailable-in-this-build" &&
+      (s.install.reason === "windows-all-users" || s.install.reason === "windows-folder-quote")
+    ) &&
     unavailable !== line
       ? unavailable
       : null;
@@ -874,7 +945,7 @@ export function Updates({
       // Its own words say that no update ever installs here, which the offer beside it denies.
       (before.state.reason === "no-installer-path"
         ? "Couldn't install it from here."
-        : updateRow({ ...s, state: before.state }, null).line);
+        : updateRow({ ...s, state: before.state }, null, device, !!installer).line);
   const saving = s.pendingTrack
     ? `Saving ${names[s.pendingTrack]} as the update track…`
     : pending

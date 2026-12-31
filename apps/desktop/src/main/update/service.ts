@@ -10,12 +10,14 @@ import type {
   UpdateInstallRefusal,
 } from "@clawtrate/core";
 import { updateTryFailed } from "@clawtrate/core";
+import type { FindProxy } from "@clawtrate/engine/desktop-transfer";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { clearUpdateDirectory, prepareUpdateDirectory } from "../private-update-directory.ts";
 import { checkFeedAddress, type LoopbackHttpForTests } from "./address.ts";
 import { watchUpdateFile } from "../update-file-watch.ts";
 import { UpdateEngine } from "./engine.ts";
+import { anotherFailed, failedForADay, type FailedChecks } from "./failed-checks.ts";
 import type { UpdateInstaller, VerifiedArtifact } from "./install.ts";
 import { readAttempt, attemptOutcome, type UpdateQuit } from "./attempt.ts";
 import { readCheck, type StoredUpdatePreferences } from "./preferences.ts";
@@ -46,6 +48,9 @@ export interface UpdateServiceOptions {
     readQuit?: () => Promise<UpdateQuit | null>;
     /** Drops the attempt and its quit record once the attempted version is running. */
     forgetAttempt?: () => Promise<void>;
+    readFailedChecks?: () => Promise<FailedChecks | null>;
+    /** Null once a check worked. */
+    saveFailedChecks?: (checks: FailedChecks | null) => Promise<void>;
   };
   changed: (snapshot: DesktopUpdateSnapshot) => void;
   installer?: UpdateInstaller;
@@ -53,6 +58,10 @@ export interface UpdateServiceOptions {
   windowsRegistration?: (signal: AbortSignal) => Promise<"all" | "absent" | null>;
   /** The keys a Windows build checks its feed's signature with (windows-feed.ts). */
   signedFeedKeys?: readonly string[];
+  /** The way the system names for an address: a proxy, or `DIRECT`. */
+  findProxy?: FindProxy;
+  /** False only when the computer surely has no network. */
+  online?: () => boolean;
   quitAfterLaunch?: () => void;
   /**
    * With `true`, resolves once no bot on this computer starts a run, from the last look before the
@@ -155,6 +164,8 @@ export class DesktopUpdateService {
   private idleTried: string | null = null;
   /** The attempt handed off in this run, and when the app was asked to quit for it. */
   private handoff: { time: string; quitAskedAt: number | null } | null = null;
+  /** The checks that failed since one worked, this run's and earlier ones. */
+  private failedChecks: FailedChecks | null = null;
   private readonly shutdownSignal = new AbortController();
   private readonly options: UpdateServiceOptions;
   private snapshot: DesktopUpdateSnapshot;
@@ -233,7 +244,15 @@ export class DesktopUpdateService {
     } catch {
       preferenceIssue ??= "update-folder-unavailable";
     }
-    return new DesktopUpdateService(options, {
+    let failedChecks = (await options.store.readFailedChecks?.().catch(() => null)) ?? null;
+    // An earlier version, which keeps no count, ran meanwhile and its check worked.
+    if (
+      failedChecks &&
+      lastCheck?.track === failedChecks.track &&
+      lastCheck.readAt > failedChecks.last
+    )
+      failedChecks = null;
+    const service = new DesktopUpdateService(options, {
       revision: 0,
       runningVersion: version ? formatVersion(version) : null,
       runningTrack,
@@ -251,6 +270,8 @@ export class DesktopUpdateService {
       ...(options.platform === "darwin" && { idleInstall }),
       ...buildFacts(options),
     });
+    service.failedChecks = failedChecks;
+    return service;
   }
 
   get(): DesktopUpdateSnapshot {
@@ -311,7 +332,12 @@ export class DesktopUpdateService {
     feed: URL,
     runningVersion: string,
   ) {
-    const builds = await readWhatsNew(feed, `Clawtrate/${runningVersion}`);
+    const builds = await readWhatsNew(
+      feed,
+      `Clawtrate/${runningVersion}`,
+      {},
+      this.options.findProxy,
+    );
     if (this.closed || this.engine !== engine || !builds) return;
     this.notes = { engine, track, builds };
     // Its own counter: `revision`, which commands are checked against, stays as it is.
@@ -492,6 +518,7 @@ export class DesktopUpdateService {
       this.snapshot = { ...this.snapshot, preferenceIssue: issue };
     } else {
       this.snapshot = { ...this.snapshot, selectedTrack: track };
+      delete this.snapshot.checksFailing;
       this.clearIssue("track-not-saved");
       this.clearIssue("update-folder-unavailable");
     }
@@ -653,6 +680,7 @@ export class DesktopUpdateService {
       platform: this.options.platform,
       arch: this.options.arch,
       ...(this.options.signedFeedKeys && { signedFeedKeys: this.options.signedFeedKeys }),
+      ...(this.options.findProxy && { findProxy: this.options.findProxy }),
       ...(this.options.loopbackHttpForTests && {
         loopbackHttpForTests: this.options.loopbackHttpForTests,
       }),
@@ -694,6 +722,34 @@ export class DesktopUpdateService {
     }
   }
 
+  /**
+   * Counts a check that failed, or forgets the failures once one works. A source with no file for
+   * this system answered. `lastCheck`: the one before this. Nothing is shown before this run's own
+   * first answer, so a computer that was off says nothing old.
+   */
+  private countCheck(
+    track: UpdateTrack,
+    cause: DesktopUpdateFailure | null,
+    lastCheck: DesktopUpdateSnapshot["lastCheck"],
+  ): Promise<void> {
+    const failing = cause !== null && cause !== "no-file-for-this-system";
+    const was = this.failedChecks;
+    const now = failing ? anotherFailed(was, track, new Date().toISOString(), lastCheck) : null;
+    this.failedChecks = now;
+    this.snapshot = { ...this.snapshot };
+    delete this.snapshot.checksFailing;
+    if (now && failedForADay(now))
+      this.snapshot.checksFailing = {
+        since: now.worked,
+        ...(this.options.online?.() === false && { offline: true as const }),
+      };
+    if (!was && !now) return Promise.resolve();
+    const save = this.writes.then(() => this.options.store.saveFailedChecks?.(now));
+    // Kept for this run where it can't be written.
+    this.writes = save.catch(() => {});
+    return save.catch(() => {});
+  }
+
   /** Main only: a quiet check now and then every hour, until the service shuts down. */
   checkHourly(): void {
     if (this.closed || this.quietChecks) return;
@@ -704,10 +760,10 @@ export class DesktopUpdateService {
 
   /**
    * The check the app makes by itself. It reads the feed without showing Checking, and a
-   * failure changes nothing. It changes the screen only when there was nothing to show yet or
-   * when the feed no longer offers the build shown: a different build then replaces it, or
-   * nothing newer does, and its download is dropped, so Restart only ever installs what the
-   * feed offers now. Nothing downloads unless background downloads are on.
+   * failure changes nothing until checks have failed for a day. It changes the screen only when
+   * there was nothing to show yet or when the feed no longer offers the build shown: a different
+   * build then replaces it, or nothing newer does, and its download is dropped, so Restart only
+   * ever installs what the feed offers now. Nothing downloads unless background downloads are on.
    */
   async checkQuietly(): Promise<void> {
     const before = this.snapshot;
@@ -748,6 +804,10 @@ export class DesktopUpdateService {
       this.snapshot = { ...this.snapshot, lastCheck };
       void this.saveCheck(lastCheck);
     }
+    const cause = !result ? "unreachable" : result.kind === "failed" ? result.cause : null;
+    const counted = this.countCheck(selectedTrack, cause, before.lastCheck);
+    const said =
+      JSON.stringify(before.checksFailing) !== JSON.stringify(this.snapshot.checksFailing);
     const blank =
       state.kind === "not-checked" || state.kind === "nothing-newer" || state.kind === "failed";
     const shown = state.kind === "offered" || state.kind === "verified" ? state.version : null;
@@ -757,7 +817,13 @@ export class DesktopUpdateService {
         : result?.kind === "up-to-date" && (blank || shown !== null);
     if (!changed || !result) {
       engine.cancel();
-      if (checkedAt) this.republish();
+      const row =
+        state.kind === "not-checked" ||
+        state.kind === "nothing-newer" ||
+        (state.kind === "failed" && state.stage === "check" && state.reason !== cause);
+      // From then on nothing says that this copy is up to date.
+      if (cause && row && (said || this.snapshot.checksFailing)) this.publish(failed(cause));
+      else if (checkedAt || said) this.republish();
       if (this.windowsRegistration) await this.checkWindows();
       // Registration can recover while the feed is down. Wait for the feed to confirm that offer.
       if (
@@ -770,6 +836,7 @@ export class DesktopUpdateService {
         this.engine === current
       )
         await this.download(state.offerId, true);
+      await counted;
       return;
     }
     this.retireFile();
@@ -934,6 +1001,7 @@ export class DesktopUpdateService {
     this.engine?.cancel();
     const offerId = selectedTrack + "-" + randomUUID();
     let checkedAt: string | null = null;
+    const before = this.snapshot.lastCheck;
     const engine: UpdateEngine = this.newEngine(offerId, selectedTrack, runningVersion, () => {
       if (this.engine === engine) checkedAt = new Date().toISOString();
     });
@@ -967,6 +1035,8 @@ export class DesktopUpdateService {
         if (feed.ok && (result.kind === "available" || result.kind === "up-to-date"))
           void this.readNotes(engine, selectedTrack, feed.url, runningVersion);
         this.clearIssue("update-folder-unavailable");
+        const cause = result.kind === "failed" ? result.cause : null;
+        if (result.kind !== "not-configured") void this.countCheck(selectedTrack, cause, before);
         const lastCheck = checkedAt ? { track: selectedTrack, readAt: checkedAt } : null;
         if (lastCheck) {
           this.snapshot = { ...this.snapshot, lastCheck };
