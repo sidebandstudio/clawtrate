@@ -11,6 +11,12 @@ export {
   type PageValues,
 } from "./page-merge.ts";
 
+/** A failed app check that found no fault in the app. Its chat row offers another try. */
+export const APP_UNPUBLISHED = {
+  make_app: "The app isn't published yet.",
+  revise_app: "The update isn't published yet, so the old version stays.",
+} as const;
+
 /** The most apps an engine keeps, removed ones included. */
 export const MAX_APPS = 100;
 export const APP_NAME_MAX_CHARS = 60;

@@ -11,7 +11,7 @@ import type {
   MemoryItems,
   MemoryUnread,
 } from "@clawtrate/core";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
 import { NextDraft } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -115,6 +115,7 @@ export function useMemoryItems({
   slotOf,
   nextDraft,
   changedLine,
+  activity,
   onList,
 }: {
   connection: ConnectionState;
@@ -127,6 +128,8 @@ export function useMemoryItems({
   slotOf: (draft: Draft) => (next: (was: Draft | null) => Draft | null) => void;
   /** Said over an edit whose item changed meanwhile. */
   changedLine: string;
+  /** A run can change what the bot remembers without a press in this window. */
+  activity?: string;
   /** Each list as it is read; null when it couldn't be. */
   onList?: (list: MemoryItems | null) => void;
 }) {
@@ -276,6 +279,7 @@ export function useMemoryItems({
     online,
     revision,
     changes,
+    activity,
     filesRev,
     profileRev,
     visible,
@@ -679,8 +683,19 @@ export function EngineMemory({
   // About you isn't shown while the bot doesn't use it, so a draft kept for it isn't open then. It
   // is again once the bot does, after any memory begun meanwhile is saved or cancelled.
   const draft = botDraft ?? (usesProfile ? yourDraft : null);
+  const tasks = state.tasksByBot[botId];
+  // Reread the lists as runs settle. Only the open file also needs each recorded file change.
+  const activity = useMemo(
+    () => JSON.stringify(tasks?.map(({ key, status }) => [key, status]) ?? []),
+    [tasks],
+  );
+  const noteRevision = useMemo(
+    () => JSON.stringify([connection.connectedAt, activity, tasks?.map((task) => task.filesRev)]),
+    [connection.connectedAt, activity, tasks],
+  );
   const listed = useMemoryItems({
     botId,
+    activity,
     missingFolder,
     connection,
     announce,
@@ -812,7 +827,7 @@ export function EngineMemory({
           )}
           {!missingFolder && (
             <BotNotes
-              {...{ botId, name, connection }}
+              {...{ botId, name, connection, activity }}
               // Read again after a note: it may have been renamed or deleted meanwhile.
               visible={visible && note === null}
               onRead={() => {
@@ -836,7 +851,13 @@ export function EngineMemory({
   );
   return (
     <>
-      {note && <NotePage {...{ botId, name, note, announce }} onBack={() => setNote(null)} />}
+      {note && (
+        <NotePage
+          {...{ botId, name, note, announce, visible }}
+          revision={noteRevision}
+          onBack={() => setNote(null)}
+        />
+      )}
       {page}
     </>
   );

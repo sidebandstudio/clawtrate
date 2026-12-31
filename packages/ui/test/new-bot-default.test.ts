@@ -6,6 +6,7 @@ import { realpathSync } from "node:fs";
 import { ScriptedAgent, type AgentLook } from "@clawtrate/agents";
 import {
   gatewayStamp,
+  helloStamp,
   type AccountsState,
   type ClawtrateState,
   type GatewayAccount,
@@ -242,7 +243,11 @@ async function world(agent: Agent, signedOut?: string) {
     },
     pass: (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms))),
     startOn: async (name: string) => {
-      await me.apply({ type: "setNewBotsStart", profileId: id(name) });
+      await me.apply({
+        type: "setNewBotsStart",
+        profileId: id(name),
+        stamp: helloStamp(me.client.state.connection),
+      });
       await until(
         me.client,
         () => accounts().find((each) => each.id === id(name))?.startsHere === true,

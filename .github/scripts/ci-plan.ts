@@ -384,6 +384,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/bots/ask-words.ts",
   // The sidebar says why a change to the computers didn't work in the words of a bot's line for it.
   "packages/engine/src/computer-stop-words.ts",
+  // Search and Find compare words by the engine's own rule, without case and accents.
+  "packages/engine/src/fold.ts",
   // The memory page reads items with the engine's parser.
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.

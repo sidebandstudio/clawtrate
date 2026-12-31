@@ -490,6 +490,14 @@ export type PhoneStamp = GatewayStamp & { hello: number };
  * wait, so nothing a window asked of one engine, or of one connection, reaches another.
  */
 export type HelloStamp = GatewayStamp & { hello: number };
+export const helloStamp = ({ gatewayId, target, hello }: HelloStamp): HelloStamp => ({
+  gatewayId,
+  target,
+  hello,
+});
+
+export const sameHello = (a: HelloStamp, b: HelloStamp) => sameStamp(a, b) && a.hello === b.hello;
+
 export type ImportStamp = HelloStamp & { clientId: string };
 
 /**
@@ -1009,6 +1017,8 @@ export type Task = {
    * true only meanwhile.
    */
   loadsTools?: true;
+  /** Only while the engine checks an app for the task's running turn. */
+  checkingApp?: true;
   /**
    * On the engine, how many whole minutes are left before the time limit stops its run, as the
    * engine counts them: present only in the last few, and not while the run waits for the person.

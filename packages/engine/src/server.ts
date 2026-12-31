@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD, DECLINES } from "@clawtrate/agents";
+import { ENGINE_UNCONFIRMED } from "@clawtrate/core";
 import { FOLLOW_LOOK_MS, type AgentWork, type SubscriptionLook } from "./agents/setup.ts";
 import {
   appSettingChange,
@@ -1531,17 +1532,22 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       : undefined;
     const you = record.view((state) => viewerShown(state, viewer));
     const personAt = tools?.personAtMac?.task();
+    const checking = ({ running }: ShellTask) =>
+      running !== undefined && tools?.checkingApps?.has(running.turnId);
     const usedIn = watchesMac(connection) ? tools?.macSession?.task() : undefined;
     const limitOf = (id: string) => (connection.limitIn ? near?.minutes(id) : undefined);
     const rows =
       personAt === undefined &&
       usedIn === undefined &&
-      !tasks.some(({ id }) => loading?.has(id) || limitOf(id) !== undefined)
+      !tasks.some(
+        (task) => checking(task) || loading?.has(task.id) || limitOf(task.id) !== undefined,
+      )
         ? tasks
         : tasks.map((task) => ({
             ...task,
             ...(task.id === personAt && { personAtMac: true as const }),
             ...(task.id === usedIn && { usesMac: true as const, ...tools?.macSession?.seen() }),
+            ...(checking(task) && { checkingApp: true as const }),
             ...(loading?.has(task.id) && { loadsTools: true as const }),
             ...(limitOf(task.id) !== undefined && { limitIn: limitOf(task.id)! }),
           }));
@@ -3365,8 +3371,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // A Stop reaches its bot also while nothing can be written, and is written after.
         if (kind !== "turn.stop" || !isRefusedWrite(error) || options.stopUnsaved?.(sent) !== true)
           throw error;
-        // Nothing of it is in the record yet for the app to wait for.
-        return { t: "result", id, ok: true, committed: false, sequence: 0, made: [], at: sent.at };
+        // Until then it can be lost, so the app never hears that it is done.
+        return { t: "result", id, ok: false, reason: ENGINE_UNCONFIRMED, kind: "unconfirmed" };
       }
       const { committed, receipt, events } = done;
       if (committed && receipt.status === "accepted") {
@@ -6021,6 +6027,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   });
   const unsubscribePerson = tools?.personAtMac?.subscribe(queueShell);
   const unsubscribeSession = tools?.macSession?.subscribe(queueShell);
+  const unsubscribeChecking = tools?.checkingApps?.subscribe(queueShell);
   const unsubscribeLoading = loading?.subscribe(queueShell);
   const unsubscribeTrying = live?.onTrying((taskId, turnId, trying) => {
     for (const connection of connections)
@@ -6049,6 +6056,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeCopied?.();
     unsubscribePerson?.();
     unsubscribeSession?.();
+    unsubscribeChecking?.();
     unsubscribeLoading?.();
     unsubscribeTrying?.();
     devices.close();

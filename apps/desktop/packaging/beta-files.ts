@@ -23,6 +23,11 @@ export const BETA_FEED_URL = `https://clawtrate.dev/${BETA_FOLDER}/feed.json`;
 export const WINDOWS_BETA_FEED_URL = `https://clawtrate.dev/${BETA_FOLDER}/windows/feed.json`;
 /** Where the website's install script reads the newest Mac build. */
 export const BETA_LATEST_MAC_URL = `https://clawtrate.dev/${BETA_FOLDER}/latest-mac.json`;
+/**
+ * The push sender a released engine sends its notifications to, the Mac and Windows apps' own
+ * engines too (docs/development/push-sender.md). Only a release's build is given it.
+ */
+export const PUSH_SENDER_URL = "https://push.clawtrate.dev";
 /** Where betas published before the new folder read their feed. */
 export const LEGACY_BETA_FEED_URL = `https://clawtrate.dev/${LEGACY_BETA_FOLDER}/feed.json`;
 /**

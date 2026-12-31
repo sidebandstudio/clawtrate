@@ -1160,9 +1160,11 @@ describe("#6966: what the row of a refused app says to the person", () => {
     const e = await tools();
     const why = "Could not capture the page in a temporary browser. Nothing was published.";
     check.fails = () => new NotLookedAt(why);
-    expect((await e.call(e.asked(), makeApp, WORKOUT)).row).toBe(why);
+    expect((await e.call(e.asked(), makeApp, WORKOUT)).row).toBe("The app isn't published yet.");
     const look = { app: e.make(), note: "x", jsx: `${JSX}\n` };
-    expect((await e.call(e.asked(), reviseApp, look)).row).toBe(why + STAYS);
+    expect((await e.call(e.asked(), reviseApp, look)).row).toBe(
+      "The update isn't published yet, so the old version stays.",
+    );
   });
 
   it("#6966: a refusal a person can read or act on has no other words for them", async () => {

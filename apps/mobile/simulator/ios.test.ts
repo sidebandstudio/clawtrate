@@ -181,6 +181,7 @@ import { PROFILE_SECTION_IDS, sectionOrderProblems } from "./profile-sections.ts
 import { USAGE_PLAN } from "./usage-plan.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
 import { cutOffLine } from "../../../packages/engine/src/remote.ts";
+import { updatedByApp, UPDATE_THE_APP } from "../../../packages/engine/src/update-words.ts";
 import { programNameOf } from "../../../packages/engine/src/wire/subscription-name.ts";
 import { RUNS_ON_WORDS } from "../../../packages/ui/src/bots/runs-on-words.ts";
 import { computersWords } from "../../../packages/ui/src/settings/computers-words.ts";
@@ -206,6 +207,7 @@ import {
   KIRO_SIGN_IN,
   serveMachineEngine,
   serveSignedOutEngine,
+  engineWithout,
   serveTwoEngines,
   TWO_ENGINES_COMPUTER,
   JOIN_COMMAND,
@@ -491,6 +493,19 @@ const LARGEST_TEXT_SCROLL_MS = 180_000;
  * local pace. A scroll stops once its row is in view, so a passing check takes no longer.
  */
 const SETTINGS_SCROLL_MS = 120_000;
+
+/**
+ * Settings' Notifications row, brought to the middle: the list ends above the home indicator, so a
+ * row at the edge counts as wholly on screen while a tap on its middle misses it.
+ */
+const toNotifications: Step = {
+  scrollUntilVisible: {
+    element: { id: "notifications" },
+    direction: "DOWN",
+    timeout: SETTINGS_SCROLL_MS,
+    centerElement: true,
+  },
+};
 
 // At the largest text size a swipe can skip the only position where a whole plan fits.
 // Find part of the card, bring it to the middle, then check the full label without a read time.
@@ -908,7 +923,7 @@ describe("the iOS app", () => {
       await picturedSteps("free-models", [
         waitFor({ id: "first-bot-name" }, 120_000),
         { runFlow: { when: { visible: "Continue" }, commands: [tap("Continue")] } },
-        waitFor(use("first-bot-free-models-use"), 60_000),
+        waitFor(use("setup-free-models-use"), 60_000),
         see(line),
         still,
         capture("free-models-first-bot", "light"),
@@ -924,7 +939,7 @@ describe("the iOS app", () => {
       // New bot is on Home's list, which a first bot isn't: one bot, on an agent not there.
       await engineBots(free.url, free.credential, ["Pip"]);
       open(false);
-      const newBotUse = use("new-bot-free-models-opencode:opencode-use");
+      const newBotUse = use("setup-free-models-use");
       await picturedSteps("free-models-new-bot", [
         waitFor({ id: "new-bot-open" }, 120_000),
         tap({ id: "new-bot-open" }),
@@ -4785,7 +4800,7 @@ describe("the iOS app", () => {
         await steps(name, [
           waitFor({ id: "home" }, 120_000),
           ...openSettings,
-          scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+          toNotifications,
           see(lit("Turn on notifications")),
           tap({ id: "notifications" }),
           waitFor(ASKING, 30_000),
@@ -4825,7 +4840,7 @@ describe("the iOS app", () => {
       await steps("notifications-words-off", [
         waitFor({ id: "home" }, 120_000),
         ...openSettings,
-        scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+        toNotifications,
         tap({ id: "notifications" }),
         waitFor(ASKING, 30_000),
         tap({ text: "Allow" }),
@@ -4866,7 +4881,7 @@ describe("the iOS app", () => {
     await steps(name, [
       waitFor({ id: "home" }, 120_000),
       ...openSettings,
-      scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+      toNotifications,
       tap({ id: "notifications" }),
       waitFor(ASKING, 30_000),
       tap({ text: "Allow" }),
@@ -5129,6 +5144,185 @@ describe("the iOS app", () => {
     },
   );
 
+  /** What the checks on a Mac's two engines share, their steps and pictures named `name`. */
+  const twoEngines = (name: string) => {
+    const step = (what: string, posture: string = phonePosture) => `${name}-${what}-${posture}`;
+    const postures = canUnfold ? (["upright", "wide"] as const) : [];
+    return {
+      step,
+      postures,
+      /** Joins an engine by a code, `through` another address if one is given. */
+      join: async (
+        tag: string,
+        { url, credential, through }: { url: string; credential: string; through?: string },
+      ) => {
+        // The code is good for five minutes, so it's made once the screen for it is up.
+        await steps(`${name}-paste-${tag}`, [
+          waitFor({ id: "paste-setup-code" }, 120_000),
+          tap({ id: "paste-setup-code" }),
+          waitFor({ id: "setup-code-field" }),
+        ]);
+        const link = await engineLink(url, credential, through);
+        await withSetupCode(`${name}-join-${tag}`, link, () =>
+          steps(`${name}-join-${tag}`, [
+            typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+            { pressKey: "Enter" },
+            waitFor({ id: "setup-code-review" }),
+            scrollTo({ id: "connect-setup-code" }, "DOWN"),
+            tap({ id: "connect-setup-code" }),
+            waitFor({ id: "home" }, 120_000),
+          ]),
+        );
+      },
+      /** The screen in view, on the open Duo too, once `seen` is there, then folded again. */
+      everywhere: async (what: string, ...seen: DuoTarget[]) => {
+        await shoot(step(what), "dark");
+        for (const posture of postures) {
+          await duoPosture(posture);
+          await waitForDuoLabels(...seen);
+          await shoot(step(what, posture), "dark");
+        }
+        if (postures.length > 0) await duoPosture("folded");
+      },
+    };
+  };
+
+  it(
+    "#6407: on the engine: on iPhone and iPhone Duo, Software update says that the Clawtrate app on a Mac updates the Mac's own engine, with the Mac alone or beside its other engine, also while it is away, and in the sheet from a line that says it is too old",
+    { tags: ["engine"], timeout: 60 * 60_000 },
+    async () => {
+      const at = await serveTwoEngines();
+      onTestFinished(() => at.close());
+      // As an engine from before the run time limit would, so that its page offers Update.
+      const old = await engineWithout(at.app.url, "turnLimitMinutes");
+      onTestFinished(() => old.close());
+      const name = TWO_ENGINES_COMPUTER;
+      const open = `${name}, ${WHILE_OPEN}`;
+      const { join, step, everywhere } = twoEngines("app-updates");
+      const said = updatedByApp(` on ${name}`);
+      const line = { id: "engine-update-row-line", text: lit(said) };
+      const computers = { id: "gateway-details-open" };
+      const limit = { id: "turn-limit-open" };
+      const then = { id: "engine-update-line", text: lit(UPDATE_THE_APP) };
+      const largest = "accessibility-extra-extra-extra-large";
+      // At the largest text size a row can be taller than the space for it, so it is found by a
+      // part of it and brought to the middle.
+      let atLargest = false;
+      const down = (to: Selector): Step =>
+        atLargest
+          ? {
+              scrollUntilVisible: {
+                element: to,
+                direction: "DOWN",
+                timeout: LARGEST_TEXT_SCROLL_MS,
+                visibilityPercentage: 10,
+                centerElement: true,
+              },
+            }
+          : scrollTo(to, "DOWN", SETTINGS_SCROLL_MS);
+      /** A computer's row by its whole name, so that one engine is never taken for the other. */
+      const row = (label: string) => ({
+        id: "machine-open.*",
+        text: `[\\s\\S]*${lit(label)}(?!, ${lit(WHILE_OPEN)})[\\s\\S]*`,
+      });
+      /** From a fresh start of the app, the page of the computer called `label`. */
+      const openPage = (label: string) => {
+        launch({ engine: "joined" });
+        return [
+          waitFor({ id: "home" }, 120_000),
+          ...openSettings,
+          down(computers),
+          still,
+          tap(computers),
+          waitFor({ id: "add-machine" }, 20_000),
+          down(row(label)),
+          still,
+          tap(row(label)),
+          waitFor({ id: "gateway-details" }, 20_000),
+          still,
+        ];
+      };
+      const saysSo = () => [down(line), notSee({ id: "engine-update-open" }), still];
+      /** The sheet from the run time limit's page, for the one computer paired. */
+      const openSheet = () => {
+        launch({ engine: "joined" });
+        return [
+          waitFor({ id: "home" }, 120_000),
+          ...openSettings,
+          down(limit),
+          still,
+          tap(limit),
+          down({ id: "engine-update-here" }),
+          still,
+          tap({ id: "engine-update-here" }),
+          waitFor({ id: "engine-update-title", text: lit(said) }, 20_000),
+          see({ id: "engine-update-close" }),
+          notSee({ id: "engine-update-check" }),
+          still,
+        ];
+      };
+
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        // The app's own engine alone: the Mac's name has no addition.
+        launch({ fresh: true, engine: "joined" });
+        await join("app", { ...at.app, through: old.host });
+        await steps(step("alone"), [...openPage(name), ...saysSo()]);
+        await everywhere("alone", computers);
+        await steps(step("sheet"), [...openSheet(), see(then)]);
+        await everywhere("sheet", new RegExp(`^${lit(said)}$`));
+
+        // Beside the Mac's other engine, which is still asked and keeps its button.
+        launch({ engine: "joined" });
+        await steps(step("add"), [
+          waitFor({ id: "home" }, 120_000),
+          ...openSettings,
+          down(computers),
+          still,
+          tap(computers),
+          waitFor({ id: "add-machine" }, 20_000),
+          tap({ id: "add-machine" }),
+        ]);
+        await join("background", at.background);
+        await steps(step("beside"), [...openPage(open), ...saysSo()]);
+        await everywhere("beside", computers);
+        await steps(step("background"), [
+          ...openPage(name),
+          down({ id: "engine-update-open" }),
+          notSee(line),
+          still,
+        ]);
+        await everywhere("background", computers);
+
+        // Clawtrate closes on the Mac, and the iPhone app starts afresh.
+        await old.close();
+        await steps(step("away"), [...openPage(open), ...saysSo()]);
+        await everywhere("away", computers);
+
+        // Last, the app's own engine alone again, at the largest text size.
+        const again = await engineWithout(at.app.url, "turnLimitMinutes");
+        onTestFinished(() => again.close());
+        launch({ fresh: true, engine: "joined" });
+        await join("again", { ...at.app, through: again.host });
+        textSize(largest);
+        atLargest = true;
+        await steps(step("alone-largest"), [...openPage(name), ...saysSo()]);
+        await shoot(step("alone-largest"), "dark");
+        await steps(step("sheet-largest"), openSheet());
+        await shoot(step("sheet-largest"), "dark");
+        // The sheet's second sentence is under its lower edge there.
+        await steps(step("sheet-largest-end"), [down(then), still]);
+        await shoot(step("sheet-largest-end"), "dark");
+      } finally {
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+          ...(canUnfold ? [() => duoPosture("folded"), stopDuoTouch] : []),
+        );
+      }
+    },
+  );
+
   it(
     "#4280: on the engine: on iPhone and iPhone Duo, a Mac's two engines with one long name are told apart beside a bot, in its chat's title, where a new bot lives, in Settings' computer menu and on each one's page",
     { tags: ["engine"], timeout: 60 * 60_000 },
@@ -5154,38 +5348,7 @@ describe("the iOS app", () => {
         text: `[\\s\\S]*${lit(label)}(?!, ${lit(WHILE_OPEN)})[\\s\\S]*`,
       });
       const whole = (text: string) => new RegExp(`^(?:${text})$`);
-      const join = async (tag: string, { url, credential }: (typeof engines)[number]) => {
-        // The code is good for five minutes, so it's made once the screen for it is up.
-        await steps(`two-engines-paste-${tag}`, [
-          waitFor({ id: "paste-setup-code" }, 120_000),
-          tap({ id: "paste-setup-code" }),
-          waitFor({ id: "setup-code-field" }),
-        ]);
-        const link = await engineLink(url, credential);
-        await withSetupCode(`two-engines-join-${tag}`, link, () =>
-          steps(`two-engines-join-${tag}`, [
-            typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
-            { pressKey: "Enter" },
-            waitFor({ id: "setup-code-review" }),
-            scrollTo({ id: "connect-setup-code" }, "DOWN"),
-            tap({ id: "connect-setup-code" }),
-            waitFor({ id: "home" }, 120_000),
-          ]),
-        );
-      };
-      const step = (what: string, posture: string = phonePosture) =>
-        `two-engines-${what}-${posture}`;
-      const postures = canUnfold ? (["upright", "wide"] as const) : [];
-      /** The screen in view, on the open Duo too, once `seen` is there, then folded again. */
-      const everywhere = async (what: string, ...seen: DuoTarget[]) => {
-        await shoot(step(what), "dark");
-        for (const posture of postures) {
-          await duoPosture(posture);
-          await waitForDuoLabels(...seen);
-          await shoot(step(what, posture), "dark");
-        }
-        if (postures.length > 0) await duoPosture("folded");
-      };
+      const { join, step, postures, everywhere } = twoEngines("two-engines");
       const home = [waitFor({ id: "home" }, 120_000), still];
       const choices = [{ text: lit(name) }, { text: lit(open) }];
       /** Presses the first of `targets` that the open Duo shows, where it is. */
@@ -10924,6 +11087,15 @@ describe("the iOS app", () => {
                 centerElement: true,
               },
             },
+            // At the largest text size a swipe down can carry it past the middle, under the header.
+            {
+              scrollUntilVisible: {
+                element: fast,
+                direction: "UP",
+                timeout: SETTINGS_SCROLL_MS,
+                centerElement: true,
+              },
+            },
             still,
             waitFor({ ...fast, enabled: true }, 30_000),
           ]);
@@ -14556,19 +14728,18 @@ describe("the iOS app", () => {
       await pictures("memory-groups", /^About you$/);
       await steps("memory-add", [
         tap({ id: "memory-add-bot" }),
-        waitFor("Add something Moss remembers"),
+        waitFor({ id: "memory-text" }),
         { inputText: added },
-        // Return saves: the prompt's preferred action, which also holds on the folded Duo.
-        { pressKey: "Enter" },
+        tap({ id: "memory-save" }),
         waitFor({ text: `${lit(added)}, You · .+` }, 30_000),
         notSee("Nothing saved yet."),
       ]);
       await steps("memory-edit", [
         tap({ text: `${lit(added)}, You · .+` }),
-        waitFor("Edit"),
+        waitFor({ id: "memory-text" }),
         { eraseText: 40 },
         { inputText: edited },
-        { pressKey: "Enter" },
+        tap({ id: "memory-save" }),
         waitFor({ text: `${lit(edited)}, You · .+` }, 30_000),
         notSee({ text: `${lit(added)}, .+` }),
       ]);

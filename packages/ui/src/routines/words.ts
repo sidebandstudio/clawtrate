@@ -11,6 +11,7 @@ import {
   zoneCity,
   zoneWords,
 } from "./schedule.ts";
+import { sizeWords } from "../bots/file-words.ts";
 import { atStart } from "../format.ts";
 
 /** A routine in a notice or a question, with its bot: two bots can have one of the same name. */
@@ -28,6 +29,20 @@ export const ROUTINE_SAID = {
   /** Undo of a delete after it was purged, an hour on. */
   gone: (name: string, bot: string) => `Couldn't put back ${ofBot(name, bot)}: it's gone for good.`,
 } as const;
+
+/** Two names are the same where a person would read them so. */
+export const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
+
+/** A file's name; where another of `files` shares it, with its size, and its place if that is the same. */
+export function fileLabel(file: RoutineFile, files: readonly RoutineFile[]): string {
+  const same = files.filter((each) => nameKey(each.name) === nameKey(file.name));
+  if (same.length < 2) return file.name;
+  const size = sizeWords(file.size);
+  const alike = same.filter((each) => sizeWords(each.size) === size);
+  return alike.length < 2
+    ? `${file.name} (${size})`
+    : `${file.name} (${size}, ${alike.indexOf(file) + 1} of ${alike.length})`;
+}
 
 /** The files a routine keeps, in its editor and on its page. */
 export const ROUTINE_FILES = {
@@ -52,9 +67,24 @@ export const ROUTINE_FILES = {
   /** Said when a save finds files the person hasn't seen yet. */
   look: "Check the files it will use, then save.",
   failed: "Couldn't look for files in this chat. Add the ones it needs.",
+  loading: "Loading files…",
+  unread: "Couldn't read the files.",
+  /** Beside that, for a routine that is already made. */
+  asTheyAre: "If you save now, they stay as they are and no new ones are added.",
+  /** Read, but of a version made since the editor opened. */
+  changed: "The files show with the new version.",
+  /** A save that would have to know them. */
+  readFirst: "Read the files again, or leave them out.",
+  readBefore: "Read the files again before you save.",
+  leaveOut: "Leave them out",
+  /** Why it doesn't run, on its page, before the names are read. */
+  someLost: (count: number) =>
+    count === 1
+      ? "A file is missing. This routine won't run until you choose it again."
+      : `${count} files are missing. This routine won't run until you choose them again.`,
   /** Why it doesn't run, on its page. */
   lost: (files: readonly RoutineFile[]) => {
-    const names = files.filter((file) => file.lost).map((file) => file.name);
+    const names = files.filter((file) => file.lost).map((file) => fileLabel(file, files));
     return names.length === 1
       ? `${names[0]} is missing. This routine won't run until you choose it again.`
       : `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are missing. This routine won't run until you choose them again.`;

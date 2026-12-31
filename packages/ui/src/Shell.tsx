@@ -2,6 +2,7 @@ import {
   appBadge,
   botMainConversation,
   callSteps,
+  CONNECTION_CHANGED,
   gatewayStamp,
   mapSessionRow,
   NO_SUCH_TASK,
@@ -1068,6 +1069,7 @@ export function Shell({
       ? (state.engineAgents ?? [])
       : [];
   // `first`: opened by the welcome's Get started, as the first run; `from`: Providers' Sign in.
+  const [setupRefused, setSetupRefused] = useState(false);
   const [agentsPage, setAgentsPage] = useState<AgentsPage | false | null>(null);
   useEffect(() => setAgentsPageHandler((open, from) => setAgentsPage(pageOf(open, from))), []);
   // Opened from Providers: kept to the engine it was opened on, and closed by itself once the
@@ -2586,6 +2588,11 @@ export function Shell({
   const firstLoaded = transcript?.items[0]?.id;
   const showNotice = themeNotice.show;
   useEffect(() => {
+    if (!setupRefused || (agentsPageOpen && !whereFirst)) return;
+    showNotice({ text: CONNECTION_CHANGED, tone: "info" });
+    setSetupRefused(false);
+  }, [setupRefused, agentsPageOpen, whereFirst, showNotice]);
+  useEffect(() => {
     // Offline, or not read again yet, it waits.
     if (unloaded === null || further === "unavailable") return;
     const notThere = () => {
@@ -3887,6 +3894,7 @@ export function Shell({
               // What the page pressed for one computer says nothing of the next. The first run is
               // one page through Skip for now and Resume.
               key={`${state.connection.target}:${agentsPage && !agentsPage.first ? `open:${agentsPage.open}` : "first"}`}
+              refusal={[setupRefused, setSetupRefused]}
               home={skipped ? { slot: signInSlot, onWaiting: setSignInWaits } : undefined}
               agents={engineAgents}
               accounts={state.accounts.accounts}
