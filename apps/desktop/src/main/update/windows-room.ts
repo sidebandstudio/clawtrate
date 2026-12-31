@@ -9,12 +9,18 @@
 // copy of the app, less the old one. Only less than that is refused, and the person is asked to free
 // enough for the usual way, with both copies.
 //
-// The new app's size is read from the installer. Whatever can't be read, the update goes on. The old
-// app counts as all that its folder holds, so a person's own files there can let one through too.
+// In a folder that Windows compresses, a file being written holds back its full size a second time,
+// and Windows gives that back too late for the installer. An update there takes twice as much, and
+// only the last way in is asked for.
+//
+// The new app's size is read from the installer. Whatever can't be read, the update goes on, unless
+// there are signs that Windows compresses the drive. The old app counts as all that its folder
+// holds, so a person's own files there can let one through too.
 
-import { open, realpath, stat, statfs, type FileHandle } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { open, realpath, stat, statfs, writeFile, type FileHandle } from "node:fs/promises";
 import { join, win32 } from "node:path";
-import { lstat, readdir } from "../update-tree-fs.ts";
+import { lstat, readdir, rm } from "../update-tree-fs.ts";
 
 /** A drive with too little room, such as `C:`, null without a sure name, and the bytes to free on it. */
 export interface Shortfall {
@@ -101,8 +107,8 @@ async function unpackedSize(file: FileHandle, start: number, length: number) {
   return at === start + length ? total : null;
 }
 
-/** What the old version gives back; null where Windows compresses it, as sizes say little there. */
-async function installedSize(app: string): Promise<number | null> {
+/** What the old version gives back, and whether Windows compresses it: then it takes less than its size. */
+async function installedSize(app: string): Promise<{ onDrive: number; compressed: boolean }> {
   let size = 0;
   let onDrive = 0;
   for (const entry of await readdir(app, { recursive: true, withFileTypes: true })) {
@@ -111,7 +117,24 @@ async function installedSize(app: string): Promise<number | null> {
     size += file.size;
     onDrive += file.blocks * 512;
   }
-  return onDrive < size ? null : onDrive;
+  return { onDrive, compressed: onDrive < size };
+}
+
+/**
+ * Whether Windows compresses what is written in a folder. Node can't read that setting, so a small
+ * file of zeros is written there and taken away again. Null without an answer.
+ */
+async function compresses(folder: string): Promise<boolean | null> {
+  const file = join(folder, `clawtrate-room-${randomUUID()}.tmp`);
+  try {
+    await writeFile(file, Buffer.alloc(64 * 1024), { flag: "wx", flush: true });
+    const { size, blocks } = await lstat(file);
+    return blocks * 512 < size;
+  } catch {
+    return null;
+  } finally {
+    await rm(file, { force: true }).catch(() => {});
+  }
 }
 
 /**
@@ -134,6 +157,10 @@ const resolved = (path: string): Promise<string> => realpath(path);
  */
 const BESIDE = 10 * 1024 * 1024;
 
+/** The room that writing `bytes` takes. Compressed, the margin is doubled too: measured on Windows, 10 MB was tight. */
+const room = (bytes: number, compressed: boolean): number =>
+  compressed ? 2 * (bytes + 2 * BESIDE) : bytes + BESIDE;
+
 /** Null when the update fits, or when that can't be told. Only tests replace `read` and `real`. */
 export async function updateShortfall(
   installer: string,
@@ -145,19 +172,27 @@ export async function updateShortfall(
   try {
     const sizes = await installerSizes(installer);
     if (!sizes) return null;
-    const unpacked = sizes.archive + sizes.app + BESIDE;
-    const installed = sizes.app + BESIDE;
+    const both = sizes.archive + sizes.app;
     const [there, here] = await Promise.all([read(temporary), read(app)]);
-    if (there.free >= unpacked && here.free >= installed) return null;
-    const old = await installedSize(app);
-    if (old === null) return null;
-    const needs =
-      there.id === here.id
-        ? [{ folder: app, ...here, least: unpacked - old, usual: unpacked + sizes.app - old }]
-        : [
-            { folder: temporary, ...there, least: unpacked, usual: unpacked },
-            { folder: app, ...here, least: installed - old, usual: installed - old },
-          ];
+    if (Math.min(there.free, here.free) >= room(both, true)) return null;
+    const [found, squeezed] = await Promise.all([
+      installedSize(app).catch(() => null),
+      compresses(temporary),
+    ]);
+    if (!found && !squeezed) return null;
+    const old = found ?? { onDrive: 0, compressed: false };
+    const one = there.id === here.id;
+    // No answer alone stops nobody. With an old app that Windows compresses, the careful side is taken.
+    const compressed = squeezed || (old.compressed && (one || squeezed === null));
+    const unpacked = room(both, compressed);
+    const installed = found ? room(sizes.app, old.compressed) - old.onDrive : 0;
+    const least = unpacked - old.onDrive;
+    const needs = one
+      ? [{ folder: app, ...here, least, usual: compressed ? least : least + sizes.app }]
+      : [
+          { folder: temporary, ...there, least: unpacked, usual: unpacked },
+          { folder: app, ...here, least: installed, usual: installed },
+        ];
     const short = needs.find(({ free, least }) => free < least);
     if (!short) return null;
     return {

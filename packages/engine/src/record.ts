@@ -796,6 +796,25 @@ export class EngineRecord {
     this.#db.prepare("UPDATE turns SET files_before = ? WHERE id = ?").run(look, turnId);
   }
 
+  /** Up to `limit` of a task's changes whose check had no answer, before the row `before`, newest first. */
+  uncheckedChanges(taskId: string, before: number, limit: number): Record<string, unknown>[] {
+    return this.#db
+      .prepare(
+        `SELECT id, path, unchecked, (SELECT bot_id FROM tasks WHERE id = task_id) AS bot_id
+         FROM task_changes WHERE task_id = ? AND id < ? AND unchecked IS NOT NULL
+         ORDER BY id DESC LIMIT ?`,
+      )
+      .all(taskId, before, limit);
+  }
+
+  /** A check found the very files these rows of a task's changes were reported with. */
+  changesChecked(rows: readonly number[]): void {
+    const settle = this.#db.prepare("UPDATE task_changes SET unchecked = NULL WHERE id = ?");
+    transaction(this.#db, () => {
+      for (const id of rows) settle.run(id);
+    });
+  }
+
   /** The look at its bot's files kept with the turn. */
   lookOf(turnId: string): string | undefined {
     const row = this.#db.prepare("SELECT files_before FROM turns WHERE id = ?").get(turnId);
