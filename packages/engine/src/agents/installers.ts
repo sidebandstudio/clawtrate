@@ -153,6 +153,9 @@ export function variable(
   return value?.trim() || undefined;
 }
 
+/** How PowerShell starts the Claude Code its maker's installer put there: that is on no PATH. */
+export const CLAUDE_BY_PLACE = String.raw`& "$env:USERPROFILE\.local\bin\claude.exe"`;
+
 /**
  * How PowerShell starts the Claude Code at `program`, on Windows, where that is the `claude.exe` its
  * maker's installer puts in the person's own folder; none for any other copy. That installer leaves
@@ -167,7 +170,7 @@ export function claudeByPlace(
   if (profile === undefined) return undefined;
   const placed = win32.join(profile, ".local", "bin", "claude.exe");
   return win32.normalize(program).toLowerCase() === placed.toLowerCase()
-    ? String.raw`& "$env:USERPROFILE\.local\bin\claude.exe"`
+    ? CLAUDE_BY_PLACE
     : undefined;
 }
 
