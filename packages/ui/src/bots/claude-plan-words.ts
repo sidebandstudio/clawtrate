@@ -63,8 +63,7 @@ export const CLAUDE_PLAN_WORDS = {
   offerNotFoundHint:
     "To use your Claude plan, install Claude Code and sign in to it, then press Check again.",
   offerSignedOut: "Claude Code on this Mac isn't signed in.",
-  offerOtherHint:
-    "To use your plan, sign in with your Claude account in Claude Code itself, then press Check again.",
+  offerOtherHint: "Clawtrate leaves your current sign-in in place.",
   /**
    * Sign in, where Claude Code is installed and signed out (the product desk's words, rule 10): it
    * starts Claude Code's own sign-in, which opens its page in the browser; the card says only what
@@ -77,8 +76,7 @@ export const CLAUDE_PLAN_WORDS = {
   signInWaiting: "Finish the sign-in in your browser. If no page opened, press Cancel.",
   cancel: "Cancel",
   signInUnfinished: "Sign-in didn't finish.",
-  signInUnfinishedHint:
-    "Try again, or sign in with your Claude account in Claude Code itself, then press Check again.",
+  signInUnfinishedHint: "Choose Sign in to try again, or Check again if you've finished.",
   /**
    * Set up, where Claude Code isn't found (the product desk's words, rule 10): it installs Claude
    * Code from Anthropic, an install that keeps going if the person leaves; the card says only

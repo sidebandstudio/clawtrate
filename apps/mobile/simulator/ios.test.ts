@@ -1682,7 +1682,7 @@ describe("the iOS app", () => {
         tap(link),
         waitFor({ ...first, text: "Fern, Morning notes, .+" }, 60_000),
         see({ ...second, text: "Basil, Check the garden, .+" }),
-        notSee({ text: "New routine" }),
+        see({ text: "New routine" }),
       ]);
       await shoot(`routine-list-${phonePosture}`);
       const active = { text: "Morning notes, Fern" };
@@ -3628,7 +3628,7 @@ describe("the iOS app", () => {
         await open("search", [
           tap(homeBar.search),
           waitFor(searchField()),
-          see(lit("Search bots, tasks, links and messages.")),
+          see(lit("Search bots, tasks, messages, files, links and routines.")),
         ]);
         // The machine's state beside its name; its one action, Forget, is on its own page.
         const machine = new RegExp(`^${lit(MACHINE_WORDS.machines)}`);
@@ -4423,6 +4423,32 @@ describe("the iOS app", () => {
           expect(Math.abs(start - end), JSON.stringify({ start, end })).toBeLessThanOrEqual(2);
           expect(start).toBeLessThanOrEqual(18);
         });
+
+        // The field stays clear of the scopes when the text size changes mid-search (#8180).
+        const close = /^close$/i;
+        try {
+          textSize("accessibility-extra-extra-extra-large");
+          await steps("frame-search-largest", [still]);
+          const largest = await layout(close);
+          const x = largest.get(String(close))?.[0];
+          const scopes = largest.get("search-scope-row")?.[0];
+          expect(x).toBeDefined();
+          expect(scopes).toBeDefined();
+          expect(scopes!.y1).toBeGreaterThanOrEqual(x!.y2);
+        } finally {
+          await reset(() => textSize("large"));
+        }
+        // Close leaves Search with the keyboard up, and below with words typed and the keyboard down.
+        await steps("frame-search-typed", [
+          still,
+          tap(searchCancel),
+          waitFor({ id: "home" }),
+          tap(homeBar.search),
+          waitFor(searchField()),
+          { inputText: "frame" },
+          { pressKey: "Enter" },
+          waitFor(searchField("frame")),
+        ]);
 
         // Also capture the other screens that use the frame when pictures were requested.
         if (pictures) {

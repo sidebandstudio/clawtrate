@@ -136,6 +136,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     test("#48: turned off where T3 Code is gone, its row goes", async ({ page }) => {
       await connections(page, "gone");
+      await expect(page.getByRole("link", { name: "Get T3 Code" })).toHaveAttribute(
+        "href",
+        "https://t3.codes/",
+      );
       await page.getByTestId("t3-code-switch").click();
       await expect(page.getByTestId("t3-code-switch")).toHaveCount(0);
       expect(await asked(page)).toEqual([false]);
@@ -221,8 +225,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.getByRole("button", { name: "Add app" }).click();
       const dialog = page.getByTestId("connections-add");
       await expect(dialog.getByTestId("t3-code-missing")).toContainText(
-        "Install T3 Code on studio and turn on its t3 command in its Settings, under About.",
+        "Clawtrate couldn’t find T3 Code on studio.",
       );
+      const get = dialog.getByRole("link", { name: "Get T3 Code" });
+      await expect(get).toHaveAttribute("href", "https://t3.codes/");
+      await expect(get).toHaveAttribute("target", "_blank");
       await picture(dialog, `t3-code-add-dark-${size.name}.png`);
     });
 

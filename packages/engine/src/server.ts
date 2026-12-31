@@ -146,6 +146,7 @@ import { NOT_IN_TASK } from "./tools/files.ts";
 import { answersReply } from "./tools/record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live, LivePiece } from "./turns/live.ts";
+import type { LimitNear } from "./turns/limit-near.ts";
 import type { LoadingTasks } from "./turns/loading.ts";
 import { mayBeSettled, MESSAGE_NOT_SETTLEABLE } from "./turns/settle.ts";
 import type { KeptWork } from "./keep-work.ts";
@@ -302,6 +303,8 @@ export const PART_CHARS = 64 * 1024;
  * chat shows only that it is being written; the iPhone's draws the words, in these steps.
  */
 export const LIVE_EVERY_MS = 100;
+/** How often at most the apps are told to read a bot's memory, skills and given files again. */
+const FILES_EVERY_MS = 1000;
 /** A `task.live` piece for a socket with more than this waiting is dropped; the stored text follows. */
 export const MAX_LIVE_BUFFERED_BYTES = 64 * 1024;
 /** Until `hello` is accepted, `ws` closes the socket (1009) on a frame longer than this. */
@@ -475,6 +478,8 @@ export interface EngineServerOptions {
   live?: Live;
   /** The tasks the shell shows as waiting for the person's tools to load. */
   loading?: LoadingTasks;
+  /** The minutes the shell shows before a run's time limit, to an app that asks (`limitIn`). */
+  near?: LimitNear;
   /** The tools for agents, answered at `/mcp`; told the address once the server listens. */
   tools?: ToolEndpoint;
   /**
@@ -758,6 +763,11 @@ interface Connection {
   unseen: Set<string>;
   /** The task whose chat it said somebody is at (`task.present`), and until when that holds. */
   present: { taskId: string; until: number } | undefined;
+  /**
+   * It asked for the minutes before a run's time limit (`connection.understands` with `limitIn`);
+   * no other is sent them. Only the shell carries them, so it may change at any time.
+   */
+  limitIn: boolean;
   /** It said it joins the pieces of a long frame (`connection.understands` with `parts`). */
   parts: boolean;
   /** Bytes waiting at last look, and how many at the front are still going out. */
@@ -978,6 +988,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     clock = SYSTEM_CLOCK,
     live,
     loading,
+    near,
   } = options;
   const { tools, programs, tunnel, lan, ownWork, updates, sessionsChanged, push, machines } =
     options;
@@ -1460,7 +1471,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const mac = changesMac(connection);
     const listed = (mac ? all : all.map(({ settledMac: _, ...bot }) => bot)).map((bot) => {
       const held = bot.status === "removed" ? undefined : askStatus?.(bot);
-      return held === undefined ? bot : { ...bot, askStatus: held };
+      const filesRev = filesRevs.get(bot.id);
+      return {
+        ...bot,
+        ...(held !== undefined && { askStatus: held }),
+        ...(filesRev !== undefined && { filesRev }),
+      };
     });
     // What bots may do without asking is on no page of a Member's, so none of it is sent there.
     const bots = member
@@ -1469,6 +1485,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ? listed
         : listed.map(({ allowedReads: _reads, ...bot }) => bot);
     const onlyReads = viewer.standing === "unassigned";
+    const profileRev = filesRevs.get(null);
     const copy = options.copied?.state();
     const copiedFrom = isLocalOwner(connection, connection.scopes ?? [], connection.deviceId)
       ? options.copied?.from()
@@ -1476,14 +1493,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const you = record.view((state) => viewerShown(state, viewer));
     const personAt = tools?.personAtMac?.task();
     const usedIn = watchesMac(connection) ? tools?.macSession?.task() : undefined;
+    const limitOf = (id: string) => (connection.limitIn ? near?.minutes(id) : undefined);
     const rows =
-      personAt === undefined && usedIn === undefined && !tasks.some(({ id }) => loading?.has(id))
+      personAt === undefined &&
+      usedIn === undefined &&
+      !tasks.some(({ id }) => loading?.has(id) || limitOf(id) !== undefined)
         ? tasks
         : tasks.map((task) => ({
             ...task,
             ...(task.id === personAt && { personAtMac: true as const }),
             ...(task.id === usedIn && { usesMac: true as const, ...tools?.macSession?.seen() }),
             ...(loading?.has(task.id) && { loadsTools: true as const }),
+            ...(limitOf(task.id) !== undefined && { limitIn: limitOf(task.id)! }),
           }));
     const told = mac ? rows : rows.map(({ mayUseMac: _, ...task }) => task);
     const frame: ShellFrame = shellForKinds(
@@ -1602,7 +1623,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           viewer.scopes.includes("read") && {
             savedAnswers: lastDeletion,
           }),
+        ...(profileRev !== undefined &&
+          (viewer.owner || !record.view((state) => state.team())) && { profileRev }),
         ...(!setsTurnLimit(connection) && { cantSetTurnLimit: true as const }),
+        checksTurnLimit: true,
         ...(!runsComputer(viewer.standing) && { cantRunComputer: true as const }),
         ...(!doesOwners(viewer.standing) && { ownersAlone: true as const }),
         ...(seesPeople(connection) && { people: peopleVersion }),
@@ -2600,6 +2624,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.botTeams,
       connection.apps,
       connection.appsStay,
+      connection.limitIn,
       connection.widgets,
       needsWidgets(connection),
       seesTunnel(connection),
@@ -2767,6 +2792,32 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return; // The record was closed after the commit: there is nothing more to tell.
       }
       followers.forEach((connection, n) => sendShell(connection, texts[n]!));
+    });
+  };
+  /** `ShellBot.filesRev` of each bot, and `Shell.profileRev` under null. */
+  const filesRevs = new Map<string | null, number>();
+  const filesHeld = new Map<string | null, { again: boolean }>();
+  /**
+   * Has the apps read again what changed: at once, and once more after `FILES_EVERY_MS` for all that
+   * changed meanwhile, so a person or a run that saves many things is no read for each.
+   */
+  const filesChanged = (botId: string | null): void => {
+    const held = filesHeld.get(botId);
+    if (held !== undefined) {
+      held.again = true;
+      return;
+    }
+    const mine = { again: false };
+    filesHeld.set(botId, mine);
+    queueMicrotask(() => {
+      // One save says it more than once, all before this.
+      mine.again = false;
+      filesRevs.set(botId, (filesRevs.get(botId) ?? 0) + 1);
+      queueShell();
+      clock.after(FILES_EVERY_MS, () => {
+        filesHeld.delete(botId);
+        if (mine.again) filesChanged(botId);
+      });
     });
   };
   let endedQueued = false;
@@ -3779,6 +3830,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.parts !== undefined && typeof payload.parts !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.limitIn !== undefined && typeof payload.limitIn !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (payload.computers !== undefined && typeof payload.computers !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -3872,6 +3926,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (takesShell(connection)) sendShell(connection);
     }
     let changed = false;
+    if (payload.limitIn !== undefined && connection.limitIn !== payload.limitIn) {
+      connection.limitIn = payload.limitIn;
+      changed = true;
+    }
     if (payload.needsPlan !== undefined && connection.needsPlan !== payload.needsPlan) {
       connection.needsPlan = payload.needsPlan;
       changed = true;
@@ -3907,6 +3965,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ? {}
           : { settledPrompts: connection.settledPrompts }),
         ...(payload.parts === undefined ? {} : { parts: connection.parts }),
+        ...(payload.limitIn === undefined ? {} : { limitIn: connection.limitIn }),
         ...(payload.computers === undefined || computerRequests === undefined
           ? {}
           : { computers: connection.carrier !== undefined && isCarrier(connection) }),
@@ -5223,6 +5282,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefOutcomes: false,
       t3Code: false,
       drafts: false,
+      limitIn: false,
       settledPrompts: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
@@ -5697,6 +5757,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   });
 
   screens?.restore();
+  const unsubscribeFiles = record.onFilesChanged(filesChanged);
   const unsubscribePrograms = programs?.subscribe(queueShell);
   const unsubscribeTunnel = tunnel?.subscribe(queueShell);
   const unsubscribeLan = lan?.subscribe(queueShell);
@@ -5704,6 +5765,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribeLinks = options.serviceLinks?.subscribe(queueShell);
   const unsubscribeMachines = machines?.subscribe(queueShell);
   const unsubscribeUpdates = updates?.subscribe(queueShell);
+  const unsubscribeNear = near?.subscribe(queueShell);
   const unsubscribeCopied = options.copied?.subscribe(() => {
     queueShell();
     if ([...connections].some((connection) => connection.shell)) lookAround();
@@ -5726,6 +5788,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (deciding !== undefined) clearImmediate(deciding);
     screens?.close();
     notifier?.close();
+    unsubscribeFiles();
     unsubscribePrograms?.();
     unsubscribeTunnel?.();
     unsubscribeLan?.();
@@ -5733,6 +5796,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeLinks?.();
     unsubscribeMachines?.();
     unsubscribeUpdates?.();
+    unsubscribeNear?.();
     unsubscribeCopied?.();
     unsubscribePerson?.();
     unsubscribeSession?.();

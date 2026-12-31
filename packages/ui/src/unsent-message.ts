@@ -6,7 +6,7 @@ import { allDraftTasks, composedText, draftHome, writeDraftTasks } from "./Compo
 import { letGoChips, readDraftChips } from "./draft-chips.ts";
 import { letGoTyped, showsWords, takeOver, unkeptDrafts, wordsNow } from "./kept-drafts.ts";
 import { changeKept, keptFilesOf, letGoFiles, type Attached } from "./kept-files.ts";
-import { quotesAt, removeQuote, type HeldQuote } from "./quotes.ts";
+import { quoted, quotesAt, removeQuote, type HeldQuote } from "./quotes.ts";
 import { secretAnswerTo, takeEarlier, writeWords } from "./secret-draft.ts";
 
 export type Place = { gatewayId: string; task: { key: string } };
@@ -31,8 +31,6 @@ export type Unsent = {
   /** The chats it links, by key. */
   tasks: readonly string[];
 };
-const quoted = ({ text, reply }: HeldQuote): string =>
-  [text.replace(/^/gm, "> "), reply?.comment].filter(Boolean).join("\n\n");
 
 /** Lets go of a secret answer in the box of `key`. A message set aside for it is back as it stood. */
 export function letGoSecret(key: string): void {

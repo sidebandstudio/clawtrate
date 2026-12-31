@@ -420,7 +420,7 @@ export function useInstructionsEditor({
   const [drafts, setDrafts] = useState<Drafts>(() => opening(key, createdAt));
   const [outcomes, setOutcomes] = useState<Partial<Record<InstructionFile, Outcome>>>({});
   const [saving, setSaving] = useState(false);
-  // Read again when the bot changes its job or instructions from a chat, or that is undone.
+  // Read again when its job or instructions change, by the bot or on any device.
   const instructionsRev = bot?.instructionsRev ?? 0;
   // An answer counts only while this page stands.
   const live = useRef(true);

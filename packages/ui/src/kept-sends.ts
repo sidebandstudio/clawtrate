@@ -18,7 +18,7 @@ import type { HandTo } from "./hand-to.ts";
 import { onDropped, storage } from "./kept-drafts.ts";
 import { PRIVATE_FILE, unnamed } from "./private-files.ts";
 import type { HeldQuote } from "./quotes.ts";
-import { holdSend } from "./unsent-here.ts";
+import { holdFiles, holdSend, takeFileMarks } from "./unsent-here.ts";
 
 /** What became of one, as the host says it. */
 export type Became = BridgeResultFor<Extract<BridgeCommand, { type: "findSent" }>>;
@@ -28,6 +28,8 @@ export type KeptSendFile = {
   mimeType: string;
   bytes: number;
   info: AttachmentInfo | null;
+  /** The reading view's file and optional page, including while a refusal waits beside the box. */
+  reading?: { key: string; page: number | null };
   /** The app holds it under this id, on this device, while the engine doesn't have it. */
   held?: AttachmentInfo;
   /** Added while a secret was asked for: `held` in memory alone, and kept without its name. */
@@ -60,6 +62,8 @@ export type KeptSend = {
   left?: number;
   /** The box was emptied of it. Until then the box holds it still. */
   emptied?: true;
+  /** Length of the draft about to receive these words, while both copies can be on disk. */
+  back?: number;
   /**
    * A new bot's first request (#6638): when its engine made that bot. Its id may be another bot's
    * by the next start, which is never given these words (`endSends`).
@@ -110,7 +114,29 @@ const withoutNames = (send: KeptSend): KeptSend => ({
       : file,
   ),
 });
+
+// The browser can keep a message while its files still live only in this window.
+// Give each upload its own count so the next draft never clears it.
+const uploading = new Map<string, string[]>();
+function holdUpload(name: string, ids: string[] = []) {
+  if (ids.length) uploading.set(name, ids);
+  else if (!uploading.delete(name)) return;
+  holdFiles(name.slice(START.length), ids.length, ids);
+}
+
+/** A disk write started in the box can finish after Send took the file. */
+export function savedUpload(id: string) {
+  for (const [name, ids] of uploading) {
+    if (!ids.includes(id) || !read(name)?.files.some((file) => file.held?.id === id)) continue;
+    holdUpload(
+      name,
+      ids.filter((each) => each !== id),
+    );
+  }
+}
+
 onDropped((which, dropped) => {
+  for (const name of uploading.keys()) if (which(name.slice(START.length))) holdUpload(name);
   for (const name of dropped.keys()) whole.delete(name);
   for (const [id, each] of here) {
     if (!which(each.key)) continue;
@@ -142,8 +168,10 @@ export const lookAgain = () => {
 // Another window's change: all of the storage, or one of these.
 globalThis.addEventListener?.("storage", ({ key, newValue }) => {
   if (key !== null && !isKeptSend(key)) return;
-  if (newValue === null) removed();
-  else changed();
+  if (newValue === null) {
+    for (const name of uploading.keys()) if (key === null || name === key) holdUpload(name);
+    removed();
+  } else changed();
 });
 /** Those to ask about once more, as they were asked for while this window did already. */
 const again = new Set<string>();
@@ -219,16 +247,25 @@ export function keepSend(key: string, send: KeptSend) {
     gone: () => kept && read(name) === null,
     /** Whether its chat was deleted meanwhile: nothing of it is written any more. */
     dropped: () => mine.dropped === true,
+    /** Before its chips leave the box, including those still awaiting their first disk reply. */
+    taking(files: readonly { key: string; info: AttachmentInfo | null }[]) {
+      if (ended || mine.dropped) return;
+      const ids = takeFileMarks(key, name.slice(START.length), files);
+      if (ids.length) uploading.set(name, ids);
+    },
     /** Its words are out of the draft: a storage with no room for them twice has it for them once. */
     emptied() {
       if (ended || mine.dropped) return;
       now = { ...send, emptied: true };
       if (put(name, now)) kept = true;
       else {
-        remove(name);
+        remove(name, true);
         kept = put(name, now) || put(name, send);
       }
       seekRoom();
+    },
+    returning(words: string, why: Why) {
+      if (kept && !ended && !mine.dropped) markReturn(name, now, words, why);
     },
     /** Its engine answered, or its words are back in the box. */
     settled() {
@@ -240,6 +277,12 @@ export function keepSend(key: string, send: KeptSend) {
     waits(said: Why, files: KeptSendFile[]) {
       if (ended || mine.dropped || !kept) return false;
       if (!put(name, { ...send, emptied: true, files, said })) return false;
+      const ids = uploading.get(name);
+      if (ids)
+        holdUpload(
+          name,
+          ids.filter((id) => files.some((file) => file.held?.id === id)),
+        );
       end();
       lookAgain();
       return true;
@@ -262,6 +305,21 @@ export function keepSend(key: string, send: KeptSend) {
   };
 }
 
+/** Before writing the draft, mark this send alone. A separately typed copy can have the
+ * very same words. Don't keep a second copy of the rest of the draft to tell them apart. */
+function markReturn(name: string, send: KeptSend, words: string, why: Why): void {
+  if (!send.text || send.edit !== undefined || send.request) return;
+  const back = words.length;
+  if (put(name, { ...send, back, said: why })) return;
+  // At the quota, use the space of the emptied flag. The host can still say why it came back.
+  const { emptied: _, ...rest } = send;
+  put(name, { ...rest, back });
+}
+
+export function alreadyBack(send: KeptSend, words: string): boolean {
+  return send.back === words.length && words.includes(send.text);
+}
+
 function put(name: string, send: KeptSend): boolean {
   try {
     const isPrivate = send.files.some(({ besideSecret }) => besideSecret);
@@ -275,7 +333,8 @@ function put(name: string, send: KeptSend): boolean {
   }
 }
 
-function remove(name: string): void {
+function remove(name: string, retrying = false): void {
+  if (!retrying) holdUpload(name);
   whole.delete(name);
   try {
     storage().removeItem(name);
@@ -304,6 +363,7 @@ function read(name: string): KeptSend | null {
     if (typeof kept?.id !== "string" || typeof kept.text !== "string") return null;
     return {
       ...kept,
+      ...(kept.back !== undefined && { emptied: true as const }),
       tasks: texts(kept.tasks),
       files: kept.files.map((file) => ({
         ...file,
@@ -500,7 +560,8 @@ async function alone(id: string, work: () => void | Promise<void>): Promise<void
 const ASK_AGAIN_MS = 5_000;
 const ASK_AGAIN_MAX_MS = 60_000;
 type Ask = (send: KeptSend) => Promise<Became>;
-type Settle = (send: KeptSend, became: Became, behind: boolean) => Why | null;
+export type MarkReturn = (words: string, why: Why) => void;
+type Settle = (send: KeptSend, became: Became, behind: boolean, mark: MarkReturn) => Why | null;
 /**
  * What a page that ended left on its way for the drafts `keys`, and what waits there for a free box.
  * `ask` says what became of a message, each by itself, as one may still be on its way; one it can't
@@ -583,7 +644,9 @@ async function recoverOnce(
         });
       return false;
     }
-    const said = settle(send, became, isBehind(keys, send));
+    const said = settle(send, became, isBehind(keys, send), (words, why) =>
+      markReturn(name, send, words, why),
+    );
     unwritten.delete(send.id);
     if (said === null) {
       // Only now: the draft it is in is on the disk first. A full store has room for both after it.

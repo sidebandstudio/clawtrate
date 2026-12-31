@@ -38,8 +38,12 @@ import { typeOf } from "./send-file.ts";
 export const MAX_CONNECTION_UPLOADS = 4;
 /** The engine has at most this many uploads open at once. */
 export const MAX_ENGINE_UPLOADS = 16;
-/** An upload not ended this long after it began is removed. */
-export const UPLOAD_OPEN_MINUTES = 10;
+/**
+ * An upload that brings less than this in this long is removed: about 4 kbit/s, slower than any
+ * connection a person sends on, so a few bytes a minute never hold a place for days.
+ */
+export const UPLOAD_LEAST_BYTES = 256 * 1024;
+export const UPLOAD_LEAST_MINUTES = 10;
 /** An upload that has had no piece for this long is removed. */
 export const UPLOAD_IDLE_SECONDS = 60;
 /** Of the engine's upload places, this many are kept for the owner: devices never hold them. */
@@ -200,7 +204,13 @@ export function createUploads(options: UploadsOptions): Uploads {
       return whenFull(error, name as string);
     }
     const gone = () => remove(upload);
-    const cancel = clock.after(UPLOAD_OPEN_MINUTES * MINUTE_MS, gone);
+    let cancel = () => {};
+    const measure = (from: number) => {
+      cancel = clock.after(UPLOAD_LEAST_MINUTES * MINUTE_MS, () => {
+        if (upload.received - from < UPLOAD_LEAST_BYTES) gone();
+        else measure(upload.received);
+      });
+    };
     owner.addEventListener("abort", gone, { once: true });
     const stop = () => {
       cancel();
@@ -221,6 +231,7 @@ export function createUploads(options: UploadsOptions): Uploads {
       stop,
       idle: clock.after(UPLOAD_IDLE_SECONDS * 1000, gone),
     };
+    measure(0);
     open.set(id, upload);
     return { value: { uploadId: id } };
   };
