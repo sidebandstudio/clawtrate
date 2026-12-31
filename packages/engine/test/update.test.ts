@@ -788,6 +788,23 @@ describe("a look that fails during an update", () => {
     });
   }
 
+  it("#8670: finishes no update while the version it came from can't be looked at", async () => {
+    // Killed between the two links that send it back, 1.0.0 committed: `previous` names it too.
+    const s = stand(["1.0.0", "0.9.0"]);
+    symlinkSync("1.0.0", join(s.root, "previous"));
+    await installService(s);
+    mkdirSync(s.home, { recursive: true });
+    const pending = { from: "0.9.0", to: "1.0.0", kept: undefined, home: s.home, schema: BEFORE };
+    writeBack(pending);
+    serve(s, systemPackage("2.0.0"));
+    const free = failAt("statSync", join(s.root, "0.9.0"));
+    expect(await s.update(["--json"])).toBe("failed");
+    expect(free()).toBe(true);
+    expect(readBack(s.home)).toMatchObject({ from: "0.9.0", to: "1.0.0" });
+    expect(names(s.root)).toEqual(["0.9.0", "1.0.0", "current", "previous"]);
+    expect(restarts(s)).toBe(0);
+  });
+
   it("#8670: going back refuses while a running engine gives no answer about a record the version before may not read", async () => {
     const s = stand(["1.0.0", "0.9.0"]);
     symlinkSync("0.9.0", join(s.root, "previous"));
