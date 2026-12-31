@@ -458,10 +458,16 @@ it("#8696: too little room for the update leaves the reason an earlier one faile
   expect(service.get()).toMatchObject({
     state: { kind: "verified", offerId },
     install: { kind: "restart-available" },
-    lastFailure,
+    lastFailure: { ...lastFailure, noRoom: true },
   });
-  // Room was made, and the update goes to the installer.
+  // Room was made: Cancel at the second question leaves only the older reason.
   hasRoom.mockResolvedValue(true);
+  const answers = ["stop", "cancel"] as const;
+  let asked = 0;
+  await service.restart(offerId, () => answers[asked++]);
+  expect(asked).toBe(2);
+  expect(service.get().lastFailure).toEqual({ ...lastFailure, noRoom: false });
+  // The update goes to the installer.
   launch.mockResolvedValue(null);
   await service.restart(offerId, () => undefined);
   expect(launch).toHaveBeenCalledTimes(2);

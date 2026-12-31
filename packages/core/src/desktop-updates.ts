@@ -205,9 +205,9 @@ export interface DesktopUpdateSnapshot {
   /**
    * Windows only: the last try of this run that failed, and the version it was for. Kept while the
    * app's own checks offer an update again, until the person tries again or a download succeeds
-   * where one had failed.
+   * where one had failed. `noRoom`: since then a restart into an update stopped for too little room.
    */
-  lastFailure?: { version: string; track: UpdateTrack; state: FailedUpdateTry };
+  lastFailure?: { version: string; track: UpdateTrack; state: FailedUpdateTry; noRoom?: boolean };
   /**
    * The running build's own facts, for support: its UTC release date and the
    * commit it was built from, each null when the build doesn't carry it. Absent

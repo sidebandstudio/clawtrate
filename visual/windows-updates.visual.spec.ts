@@ -105,5 +105,38 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       await settle(page);
       await picture(settings, `windows-updates-failed-${size.name}-dark.png`);
     });
+
+    test("#8696: the reason and the installer to run by hand stay beside the next offer", async ({
+      page,
+    }) => {
+      await openFixture(page, windowsOffer + "failed=0.2.0", "dark");
+      await showList(page);
+      await page.keyboard.press("ControlOrMeta+,");
+      await page.getByRole("button", { name: "Updates", exact: true }).click();
+      const settings = page.getByTestId("settings");
+      await settle(page);
+      await picture(settings, `windows-updates-stays-${size.name}-dark.png`);
+      await expect(settings.getByRole("group", { name: "Update status" })).toContainText(
+        "Clawtrate 0.2.0 wasn't installed. Couldn't hand the update to the installer.",
+      );
+      await expect(settings.getByRole("button", { name: "Download", exact: true })).toBeVisible();
+      await expect(settings.getByRole("link", { name: "Open download page" })).toBeVisible();
+    });
+
+    test("#8696: after a stop for too little room the way to install by hand says so", async ({
+      page,
+    }) => {
+      const ready = windowsOffer.replace("offered", "ready");
+      await openFixture(page, ready + "failed=0.2.0&noroom=1", "dark");
+      await showList(page);
+      await page.keyboard.press("ControlOrMeta+,");
+      await page.getByRole("button", { name: "Updates", exact: true }).click();
+      const settings = page.getByTestId("settings");
+      await settle(page);
+      await picture(settings, `windows-updates-no-room-${size.name}-dark.png`);
+      await expect(settings.getByText("The update didn't fit on the disk.")).toBeVisible();
+      await expect(settings.getByRole("button", { name: "Restart to Update" })).toBeVisible();
+      await expect(settings.getByRole("link", { name: "Open download page" })).toBeVisible();
+    });
   });
 }

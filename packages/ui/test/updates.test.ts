@@ -705,6 +705,22 @@ it("#8696: the reason and the installer to run by hand stay beside a later offer
   expect(ready.html).not.toContain("can't install updates on this system");
   expect(ready.actions).toEqual(["Restart to Update"]);
   expect(ready.html.match(/data-variant="primary"/g)).toHaveLength(1);
+  // Stopped for too little room since: the way by hand says so first, as it takes that room too.
+  const noRoom = shown(
+    { kind: "verified", offerId: "opaque", version: "1.1.0", size: 100 },
+    {
+      lastFailure: { ...handOver.lastFailure, noRoom: true },
+      install: { kind: "restart-available", offerId: "opaque" },
+    },
+  ).html;
+  expect(noRoom).toContain(said);
+  expect(noRoom).toContain(
+    `${row}</span><small class="sp-line">The update didn't fit on the disk. Free up space first, then download the new installer, quit Clawtrate and run it.</small>`,
+  );
+  expect(noRoom).toContain("Open download page");
+  expect(noRoom).not.toContain("To update, download the new installer");
+  expect(ready.html).toContain("To update, download the new installer");
+  expect(ready.html).not.toContain("didn't fit");
   // A folder no update can go into has its own notice, and that alone.
   const quoted = {
     ...kept({ kind: "handoff-failed", version: "1.1.0", reason: "windows-folder-quote" }),

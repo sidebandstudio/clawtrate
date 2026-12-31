@@ -41,6 +41,7 @@ import {
   restartCapability,
   refusalLine,
   WINDOWS_INSTALL_STEPS,
+  WINDOWS_NO_ROOM_STEPS,
   attemptLine,
   inspectionFailure,
   inspectionFailureDetails,
@@ -986,7 +987,9 @@ export function Updates({
                   ? "Installed for everyone on this PC"
                   : "Install the update yourself"}
               </span>
-              <small className="sp-line">{WINDOWS_INSTALL_STEPS}</small>
+              <small className="sp-line">
+                {s.lastFailure?.noRoom ? WINDOWS_NO_ROOM_STEPS : WINDOWS_INSTALL_STEPS}
+              </small>
             </span>
             <a
               className="button"
