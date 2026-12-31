@@ -311,18 +311,29 @@ export function quitAsker(app: {
     agreed = true;
     app.quit();
   };
-  const current = (update: boolean, added?: PageEdits) => {
+  const current = (update: boolean | "move", added?: PageEdits) => {
     const { own, background, lost, entries, edits } = app.now();
     // Restart and Move already asked in the window. Only new work needs another answer.
-    return quitAsk(own, background, update, lost, entries, update ? added : edits);
+    // Move asks about a waiting recording here. Restart already named it in the window.
+    return quitAsk(
+      own,
+      update === "move" ? null : background,
+      update === true,
+      lost,
+      entries,
+      update ? added : edits,
+    );
   };
-  const choose = (update = false, added?: PageEdits): QuitAnswer | Promise<QuitAnswer> => {
+  const choose = (
+    update: boolean | "move" = false,
+    added?: PageEdits,
+  ): QuitAnswer | Promise<QuitAnswer> => {
     if (agreed) return "stop";
     if (asking) return "cancel";
     const ask = current(update, added);
     if (ask === null) return undefined;
     asking = true;
-    const shown = app.show(ask.dialog, update);
+    const shown = app.show(ask.dialog, Boolean(update));
     // On Windows a restart's question doesn't hold this process either. The restart waits for it.
     if (update && typeof shown !== "number")
       return shown
@@ -347,8 +358,8 @@ export function quitAsker(app: {
     return named(ask, shown);
   };
   // An app's unsaved entries have only a count: one more than the question said is a new loss.
-  const losses = () => {
-    const ask = current(true);
+  const losses = (update: true | "move" = true) => {
+    const ask = current(update);
     const entries = Array.from({ length: ask?.entries ?? 0 }, (_, at) => `app entry ${at + 1}`);
     return [...(ask?.loses ?? []), ...entries];
   };
@@ -368,7 +379,7 @@ export function restartQuestion(
   let confirmed = edits();
   let named: string[] | undefined;
   let covered: readonly string[] = [];
-  return () => {
+  return (beforeAsk?: () => void) => {
     const engine = own();
     const stops = engine ? stoppedRuns(engine) : [];
     const loses = losses();
@@ -390,6 +401,8 @@ export function restartQuestion(
       confirmed = now;
       return renew ? ("again" as const) : undefined;
     };
+    // A move to Applications takes its progress window down before a question appears.
+    if (stops.length || loses.length || added) beforeAsk?.();
     const choice = ask(added ? now : undefined);
     return choice instanceof Promise ? choice.then(answered) : answered(choice);
   };
