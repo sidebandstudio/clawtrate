@@ -635,7 +635,7 @@ export function useMemoryItems({
               team && (
                 <div className="b-note memory-item" key={teamId + ":" + entryId}>
                   <p>
-                    A note shared with {team.name} is missing. If you undo Forget, sharing resumes.
+                    A note shared with {team.name} is missing. If it comes back, sharing resumes.
                   </p>
                   <div className="b-actions">
                     <button

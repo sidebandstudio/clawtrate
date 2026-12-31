@@ -92,6 +92,15 @@ test("#8114: share a single note by keyboard and stop from another window before
     await page.keyboard.press("Enter");
     await expect(note.getByText("Shared with Research", { exact: true })).toBeVisible();
     await expect(memory.getByText(line, { exact: true })).toBeVisible();
+    await note.getByRole("button", { name: "Forget", exact: true }).click();
+    const missing = memory.getByText(
+      "A note shared with Research is missing. If it comes back, sharing resumes.",
+      { exact: true },
+    );
+    await expect(missing).toBeVisible();
+    await memory.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(missing).toHaveCount(0);
+    await expect(note.getByText("Shared with Research", { exact: true })).toBeVisible();
     const second = await context.newPage();
     const shared = await openNote(second);
     await openMoss(page);
