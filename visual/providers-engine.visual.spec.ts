@@ -1001,18 +1001,20 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `providers-named-signing-in-dark-${size.name}.png`);
 
       // It has waited a while: the page again, but no command, which would sign in Codex's own.
-      const slow = (ownSignInSlow?: true) =>
-        page.evaluate((ownSignInSlow) => {
+      const slow = (waits: boolean) =>
+        page.evaluate((waits) => {
           (window as unknown as Removals).clawtrateFixture.setState((state) => ({
             ...state,
             accounts: {
               ...state.accounts,
-              accounts: state.accounts.accounts.map((each) =>
-                each.id === "codex:side" ? { ...each, ownSignInSlow } : each,
-              ),
+              accounts: state.accounts.accounts.map((each) => {
+                if (each.id !== "codex:side") return each;
+                const { ownSignInSlow: _, ...own } = each;
+                return waits ? { ...own, ownSignInSlow: true as const } : own;
+              }),
             },
           }));
-        }, ownSignInSlow);
+        }, waits);
       await slow(true);
       await expect(card.getByRole("button")).toHaveText([
         ...["Open the page again", "Copy link"],
@@ -1020,7 +1022,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ]);
       await expect(card.locator("details")).toHaveCount(0);
       await picture(page, `providers-named-no-page-opened-dark-${size.name}.png`);
-      await slow();
+      await slow(false);
 
       // Cancelled with no answer: it may still run, so no other start is offered (#6858).
       await page.evaluate(() => {

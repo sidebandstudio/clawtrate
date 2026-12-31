@@ -380,6 +380,7 @@ describe("accounts' words on the engine", () => {
           [agentRow("codex")],
         ),
         READ,
+        10,
       ).accounts.accounts;
     const [own, work] = accounts({ signInSlow: true });
     expect(own).not.toHaveProperty("ownSignInSlow");
