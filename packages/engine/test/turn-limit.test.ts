@@ -611,6 +611,21 @@ describe("the turn limit", () => {
     );
   });
 
+  it("#6208: a system that never answers how long it was awake doesn't leave a run without its limit", async () => {
+    const clock = { ...sleepingClock(true), awake: () => new Promise<undefined>(() => {}) };
+    const e = engine([WORKS], undefined, false, undefined, clock);
+    e.command("settings.set", { turnLimitMinutes: 5 });
+    e.command("message.send", { taskId: e.taskId, text: "Hello" });
+    await atWork(e);
+    e.clock.advance(5 * MINUTE - TURN_LIMIT_CHECK_MS);
+    await flushed();
+    expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running", stopRequested: false });
+    e.clock.advance(TURN_LIMIT_CHECK_MS);
+    await vi.waitFor(() =>
+      expect(turns(e.record, e.taskId)[0]).toMatchObject({ stopReason: "limit" }),
+    );
+  });
+
   it("stops a turn whose check comes late soon after, and leaves no check behind", async () => {
     const e = engine([WORKS]);
     e.command("message.send", { taskId: e.taskId, text: "Hello" });

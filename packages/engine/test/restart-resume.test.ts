@@ -31,6 +31,7 @@ import { askControl } from "../src/control.ts";
 import { SWITCH_FILE } from "../src/record-copy.ts";
 import { retireSwitch, writeSwitch } from "../src/record-switch.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
+import { AWAKE_WAIT_MS } from "../src/turns/awake.ts";
 import { HISTORY_OPEN } from "../src/turns/handoff.ts";
 import { MAX_RECOVERIES } from "../src/turns/recovery.ts";
 import { processStartedAt, UPDATE_LOCK } from "../src/update.ts";
@@ -668,6 +669,33 @@ async function quitWhileOpening(clock: ReturnType<typeof manualClock>, before?: 
   return { home, taskId, botId, turnId };
 }
 
+/**
+ * The same after its turn worked `worked` minutes and its computer slept `slept`. `again` starts its
+ * engine on a system that answers as `awake` how long it was awake; `pass` lets minutes awake go by.
+ */
+async function quitAfterSleep(worked: number, slept: number) {
+  const timer = manualClock();
+  timer.jump(1_000_000);
+  let asleep = 0;
+  const now = () => timer.now() + asleep;
+  const clock = { ...timer, now, elapsed: now, up: now, awake: async () => timer.now() };
+  const at = await quitWhileOpening(clock, () => {
+    timer.advance(worked * 60_000);
+    asleep = slept * 60_000;
+  });
+  const again = (
+    agents: ReadonlyMap<string, AgentAdapter>,
+    awake: () => Promise<number | undefined>,
+  ) => start(at.home, agents, { clock: { ...clock, awake } });
+  const pass = async (minutes: number) => {
+    for (let step = 0; step < (minutes * 60_000) / TURN_LIMIT_CHECK_MS; step += 1) {
+      timer.advance(TURN_LIMIT_CHECK_MS);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+  };
+  return { ...at, timer, again, pass };
+}
+
 describe("a turn put back by a restart", () => {
   it("#6208: goes on after a sleep the engine closed right after, and keeps the time it worked before", async () => {
     const timer = manualClock();
@@ -692,6 +720,115 @@ describe("a turn put back by a restart", () => {
     const ended = await shownWhen(engine, taskId, () => true);
     expect(ended.turns).toMatchObject([{ status: "stopped", stopReason: "limit" }]);
   }, 30_000);
+
+  it("#6208: alone waits to know how long the computer slept: the engine starts, and another chat is answered", async () => {
+    const { taskId, botId, timer, again, pass } = await quitAfterSleep(40, 8 * 60);
+    const reading = Promise.withResolvers<number | undefined>();
+    const agent = scripted([say("Here"), WORKS]);
+    const engine = await again(agent.agents, () => reading.promise);
+    const peer = await owner(engine.port);
+    const made = await command(peer, "task.create", { botId, title: "Other" });
+    const other = (made.made as string[])[0] as string;
+    await command(peer, "message.send", { taskId: other, text: "Hello" });
+    await allEnded(engine, other, 1);
+    const waiting = await shownWhen(engine, taskId, () => true);
+    expect(waiting.turns).toMatchObject([{ status: "running", stopReason: null }]);
+    expect(agent.counts.started).toBe(1);
+    reading.resolve(timer.now());
+    await shownWhen(engine, taskId, (shown) => (shown.items as Frame[]).length === 1);
+    await pass(10);
+    await allEnded(engine, taskId, 1);
+    const ended = await shownWhen(engine, taskId, () => true);
+    expect(ended.turns).toMatchObject([{ status: "stopped", stopReason: "limit" }]);
+  }, 30_000);
+
+  it("#6208: goes on at once within its limit, and its sleep comes off when that is read later", async () => {
+    const { taskId, timer, again, pass } = await quitAfterSleep(30, 15);
+    const reading = Promise.withResolvers<number | undefined>();
+    const agent = scripted([WORKS]);
+    const engine = await again(agent.agents, () => reading.promise);
+    await shownWhen(engine, taskId, (shown) => (shown.items as Frame[]).length === 1);
+    reading.resolve(timer.now());
+    await pass(10);
+    const going = await shownWhen(engine, taskId, () => true);
+    expect(going.turns).toMatchObject([{ status: "running", stopReason: null }]);
+    await pass(10);
+    await allEnded(engine, taskId, 1);
+    const ended = await shownWhen(engine, taskId, () => true);
+    expect(ended.turns).toMatchObject([{ status: "stopped", stopReason: "limit" }]);
+    expect(agent.counts.started).toBe(1);
+  }, 30_000);
+
+  it.each<[string, () => Promise<number | undefined>]>([
+    ["fails", async () => undefined],
+    ["never comes", () => new Promise(() => {})],
+  ])(
+    "#6208: within its limit goes on and stops at it when the reading of the sleep %s",
+    async (_, awake) => {
+      const { taskId, again, pass } = await quitAfterSleep(30, 15);
+      const agent = scripted([WORKS]);
+      const engine = await again(agent.agents, awake);
+      await shownWhen(engine, taskId, (shown) => (shown.items as Frame[]).length === 1);
+      // The sleep counts, as it did before it was ever read.
+      await pass(5);
+      await allEnded(engine, taskId, 1);
+      const ended = await shownWhen(engine, taskId, () => true);
+      expect(ended.turns).toMatchObject([{ status: "stopped", stopReason: "limit" }]);
+      expect(agent.counts.started).toBe(1);
+    },
+    30_000,
+  );
+
+  it.each<[string, () => Promise<number | undefined>]>([
+    ["fails", async () => undefined],
+    ["fails late", () => new Promise((resolve) => setTimeout(resolve, 200, undefined))],
+    ["never comes", () => new Promise(() => {})],
+  ])(
+    "#6208: past its limit by the wall clock ends once, as before, when the reading of the sleep %s",
+    async (what, awake) => {
+      const { home, taskId, timer, again } = await quitAfterSleep(40, 8 * 60);
+      const agent = scripted([WORKS]);
+      const engine = await again(agent.agents, awake);
+      if (what === "never comes") timer.advance(AWAKE_WAIT_MS);
+      await allEnded(engine, taskId, 1);
+      const ended = await shownWhen(engine, taskId, () => true);
+      expect(ended.turns).toMatchObject([
+        {
+          status: "stopped",
+          failureKind: "engine-restarted",
+          stopReason: null,
+          recovery: { outcome: "not-resumed", reasons: ["time-limit"] },
+        },
+      ]);
+      await engine.close();
+      expect(agent.counts.started).toBe(0);
+      const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+      const ends = db.prepare("SELECT count(*) AS n FROM events WHERE kind = 'turn.ended'").get();
+      db.close();
+      expect(ends).toMatchObject({ n: 1 });
+    },
+    30_000,
+  );
+
+  it("#6208: is stopped by a Stop at once while it waits to know how long the computer slept", async () => {
+    const { taskId, turnId, again } = await quitAfterSleep(40, 8 * 60);
+    const agent = scripted([WORKS]);
+    const engine = await again(agent.agents, () => new Promise(() => {}));
+    await command(await owner(engine.port), "turn.stop", { turnId });
+    await allEnded(engine, taskId, 1);
+    const ended = await shownWhen(engine, taskId, () => true);
+    expect(ended.turns).toMatchObject([{ status: "stopped", stopReason: null }]);
+    expect(agent.counts.started).toBe(0);
+  }, 30_000);
+
+  it("#6208: a start that finds no run under way doesn't read how long the computer was awake", async () => {
+    const { home } = await seeded();
+    let asked = 0;
+    const awake = async () => ((asked += 1), 1);
+    const engine = await start(home, scripted([]).agents, { clock: { ...manualClock(), awake } });
+    await engine.close();
+    expect(asked).toBe(0);
+  });
 
   it("keeps the time limit it began with: it stops when that runs out, not later", async () => {
     const clock = manualClock();

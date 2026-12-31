@@ -84,15 +84,26 @@ export function ranFor(state: StateView, turnId: string, at: number): number {
 }
 
 /**
+ * Whether the turn `turnId` has worked for its time limit by `at` (`ranFor`). Undefined while only
+ * the wall clock says so and how long this computer was awake is still being read.
+ */
+export function pastLimit(state: StateView, turnId: string, at: number): boolean | undefined {
+  if (ranFor(state, turnId, at) < state.settings().turnLimitMinutes * 60_000) return false;
+  const { awake } = state;
+  const unread = awake?.sinceStart() === undefined && awake?.looking() === true;
+  return unread && state.awakeAt(turnId) !== undefined ? undefined : true;
+}
+
+/**
  * Whether `turn` may still go at `at`, checked when a restart puts it back and again whenever it
  * is about to go: not asked to stop, its task there and not archived, within its time limit from
- * when it first began.
+ * when it first began, as far as that is known (`pastLimit`).
  */
 export function mayGoAgain(state: StateView, turn: Turn, at: number): boolean {
   if (turn.stopRequested) return false;
   const task = state.task(turn.taskId);
   if (task === undefined || task.archivedAt !== null) return false;
-  return ranFor(state, turn.id, at) < state.settings().turnLimitMinutes * 60_000;
+  return pastLimit(state, turn.id, at) !== true;
 }
 
 /** What a turn's attempt runs on. */
@@ -169,8 +180,7 @@ export function restartReasons(state: StateView, turn: Turn, at: number): Recove
       reasons.push("account");
     }
   }
-  const limit = state.settings().turnLimitMinutes * 60_000;
-  if (ranFor(state, turn.id, at) >= limit) reasons.push("time-limit");
+  if (pastLimit(state, turn.id, at) === true) reasons.push("time-limit");
   if (
     state.attempt(turn.id)?.phase !== undefined &&
     state.recoveriesSince(turn.id, at - RECOVERY_WINDOW_MS) >= MAX_RECOVERIES

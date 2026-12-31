@@ -930,10 +930,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const questionLog = log ?? logTo(process.stderr);
     if (copied() === undefined) await recoverQuestionFolders(folder, questionLog);
     else later(() => void recoverQuestionFolders(folder, questionLog));
-    // Whether a run found running may go on is held to the time this computer was awake since.
+    // Whether a run found running may go on is held to the time this computer was awake since. The
+    // start doesn't wait for that, which can take seconds: only such a run does (`pastLimit`).
     record.awake = awakeTime(clock);
-    if (record.view((state) => state.unfinishedTurns()).some(({ status }) => status === "running"))
-      await record.awake.look();
+    const wasRunning = record.view((state) =>
+      state.unfinishedTurns().some(({ id }) => state.awakeAt(id) !== undefined),
+    );
+    if (wasRunning) void record.awake.look();
     asker = createAsker({
       home: folder,
       log: questionLog,

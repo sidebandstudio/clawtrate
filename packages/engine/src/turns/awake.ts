@@ -23,6 +23,8 @@ $time = [UInt64]0
 if ($Kernel::QueryUnbiasedInterruptTime([ref]$time) -eq 0) { exit 1 }
 [Console]::Out.Write($time)
 `;
+/** A reading that takes longer is given up: a run held to its limit never waits on it for ever. */
+export const AWAKE_WAIT_MS = 20_000;
 const run = async (file: string, args: readonly string[], env: Record<string, string>) =>
   (await promisify(execFile)(file, args, { env, timeout: 15_000, windowsHide: true })).stdout;
 
@@ -80,6 +82,14 @@ export function awakeTime(clock: TurnClock): AwakeTime {
   let reading: Promise<void> | undefined;
   let again = false;
   const fixes: ((slept: number) => void)[] = [];
+  const ask = (awake: Promise<number | undefined>) =>
+    new Promise<number | undefined>((resolve) => {
+      const cancel = clock.after(AWAKE_WAIT_MS, () => resolve(undefined));
+      void awake.then((said) => {
+        cancel();
+        resolve(said);
+      });
+    });
   return {
     now,
     sinceStart: () =>
@@ -88,7 +98,7 @@ export function awakeTime(clock: TurnClock): AwakeTime {
       again ||= anew;
       if (clock.awake === undefined) return undefined;
       if (fix !== undefined) fixes.push(fix);
-      return (reading ??= clock.awake().then((awake) => {
+      return (reading ??= ask(clock.awake()).then((awake) => {
         reading = undefined;
         const before = slept;
         // What it slept while no run went on is no run's.

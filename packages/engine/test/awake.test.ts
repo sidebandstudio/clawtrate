@@ -2,9 +2,10 @@
 import { uptime } from "node:os";
 import { setTimeout as later } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
-import { readAwake } from "../src/turns/awake.ts";
+import { AWAKE_WAIT_MS, awakeTime, readAwake } from "../src/turns/awake.ts";
 import { ranFor } from "../src/turns/recovery.ts";
 import type { StateView } from "../src/types.ts";
+import { manualClock } from "./socket.ts";
 
 const HOUR = 60 * 60_000;
 
@@ -18,6 +19,21 @@ describe("how long this computer was awake", () => {
     expect(first).toBeLessThan(uptime() * 1000 + 60_000);
     expect(then! - first!).toBeGreaterThanOrEqual(90);
   }, 60_000);
+
+  it("#6208: a reading that never comes is given up, and the next one is asked for afresh", async () => {
+    const clock = manualClock();
+    const readings = [new Promise<number>(() => {}), Promise.resolve(5000)];
+    const time = awakeTime({ ...clock, awake: () => readings.shift()! });
+    const first = time.look();
+    clock.advance(AWAKE_WAIT_MS - 1);
+    expect(time.looking()).toBe(true);
+    clock.advance(1);
+    await first;
+    expect(time.looking()).toBe(false);
+    expect(time.sinceStart()).toBeUndefined();
+    await time.look();
+    expect(time.sinceStart()).toMatchObject({ awake: 5000 });
+  });
 
   it.each<[string, number | undefined, { awake: number; up: number } | undefined, number]>([
     [

@@ -4,7 +4,14 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { folderHolds } from "./retry.ts";
-import { atStart, mayGoAgain, PROGRAM_ENDED_WAIT_MS, ranFor, startsLater } from "./recovery.ts";
+import {
+  atStart,
+  mayGoAgain,
+  pastLimit,
+  PROGRAM_ENDED_WAIT_MS,
+  ranFor,
+  startsLater,
+} from "./recovery.ts";
 import { awakeTime } from "./awake.ts";
 import { runsFast } from "./runs-fast.ts";
 import { isAbsolute, join, sep } from "node:path";
@@ -4011,6 +4018,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const appGone = (message: Message) =>
     message.app !== undefined && record.view((state) => state.app(message.app) === undefined);
 
+  /**
+   * Until how long this computer was awake is read, or its reading given up. Sooner once anything of
+   * the turn's task changes, such as a Stop.
+   */
+  const untilAwakeRead = async (turn: Running): Promise<void> => {
+    const changed = Promise.withResolvers<void>();
+    const forget = record.subscribe(({ taskId }) => {
+      if (taskId === turn.taskId) changed.resolve();
+    });
+    await Promise.race([awake.look(), changed.promise, closed.promise]);
+    forget();
+    if (closing) throw new EngineClosingError();
+  };
+
   const run = async (
     turn: Running,
     deferIfPaused?: () => void,
@@ -4029,6 +4050,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const message = messages.find((each) => each.id === queued?.messageId);
     // Stopped or cancelled while it waited.
     if (queuedTask === undefined || message === undefined) return;
+    // By the wall clock its time is up, and how much of that the computer slept isn't read yet: it
+    // alone waits for that, so a sleep never ends it.
+    if (
+      resuming &&
+      queued !== undefined &&
+      record.view(
+        (state) =>
+          mayGoAgain(state, queued, clock.now()) &&
+          pastLimit(state, turn.id, clock.now()) === undefined,
+      )
+    ) {
+      await untilAwakeRead(turn);
+      return run(turn, deferIfPaused, waitedForModels);
+    }
     if (appGone(message)) return finish(turn, "failed", { kind: "other" }, APP_GONE);
     // Sent for a machine bots work on: it runs there or nowhere, on the subscription it was sent
     // for, never one chosen here. While that machine isn't linked, the turn waits queued, holding
@@ -4298,8 +4333,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     active.set(turn.taskId, turn);
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
-    let from = awake.now() - record.view((state) => ranFor(state, turn.id, clock.now()));
+    const counted = () => awake.now() - record.view((state) => ranFor(state, turn.id, clock.now()));
+    let from = counted();
     turn.from = from;
+    // Put back before it is read how long the computer was awake: a sleep is still in that time.
+    const unread = resuming && awake.sinceStart() === undefined;
     // Kept with it, for a restart.
     const keep = () => {
       const since = awake.sinceStart();
@@ -4316,7 +4354,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       keep();
     else
       lookAwake(cancelLimitCheck === undefined, (slept) => {
-        from -= slept;
+        const known = unread && record.isOpen && awake.sinceStart() !== undefined;
+        from = known ? counted() : from - slept;
         turn.from = from;
         keep();
       });
