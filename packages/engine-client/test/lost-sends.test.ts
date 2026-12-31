@@ -935,6 +935,16 @@ describe("a message whose files the app's own pause cut off", () => {
     expect(sends(moved.me)[1] ?? []).toEqual([]);
   });
 
+  it("#8487: comes back at once when its engine is left while it waits, and nothing goes later", async () => {
+    for (const leave of ["stop", "disconnect"] as const) {
+      const { me, key, ended } = await cutOff();
+      await until(me.client, () => rows(me, key)[0]?.carried === "waiting");
+      await me.client[leave]();
+      const error = await ended;
+      expect([leave, error?.message, unsureSend(error)]).toEqual([leave, BACK.lost, false]);
+    }
+  });
+
   it("#8487: a connection that only dropped still gives the message back", async () => {
     const { me, key } = await idle({ withhold: (frame) => frame.kind === "file.put.piece" });
     const { session, id } = await withFile(me, key);

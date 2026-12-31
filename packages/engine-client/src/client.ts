@@ -172,7 +172,10 @@ type Sent = {
   went: { id: string; sends: number };
   /** Settles once its command went out for the first time. */
   out: Promise<void>;
+  /** When its time began: its press, or when it first went out, its files up. */
   at: number;
+  /** Its files were cut off by a pause: it waits to go again (`goesAgain`). */
+  resuming?: true;
   over: Promise<never>;
   ended: boolean;
   end(why: Error): void;
@@ -863,6 +866,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     takenBack.delete(id);
     return made;
   };
+  const giveUp = (sent: Sent, why: Error) => {
+    if (sent.went.sends > 0) sent.end(why);
+    else if (sent.resuming) sent.end(new GivenBack(BACK.lost));
+  };
   /** Nothing on its way is kept: its engine was left, changed or forgotten. */
   const forgetSendings = () => {
     takenBack.clear();
@@ -870,8 +877,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     sendings.clear();
     sendingsNew.clear();
     // One that went may have been taken there, and that engine can't be asked any more. One that
-    // didn't ends with what stopped it.
-    for (const sent of were) if (sent.went.sends > 0) sent.end(unsure());
+    // didn't ends with what stopped it, or here where it only waits.
+    for (const sent of were) giveUp(sent, unsure());
     stopErrors = new Map();
   };
   /** Set once another session took this one's place (`replacedBy`). */
@@ -1822,7 +1829,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           return true;
         };
 
-  /** A message pressed now, until it settles: its time runs from here (`SENDS_ITSELF_MS`). */
+  /** A message pressed now, until it settles: once it goes it has `SENDS_ITSELF_MS`. */
   const startSend = (id: string): Sent => {
     let reject = (_why: Error) => {};
     const over = new Promise<never>((_resolve, fail) => (reject = fail));
@@ -1836,18 +1843,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         return went.times;
       },
       set sends(times: number) {
+        const first = went.times === 0 && times > 0;
         went.times = times;
-        if (times > 0) isOut();
+        if (!first) return;
+        // Its files may have taken longer than all the time it has.
+        sent.at = clock.now();
+        arm(SENDS_ITSELF_MS);
+        isOut();
       },
     };
     let cancel = () => {};
     let lastLook = false;
-    // One still uploading its files hasn't gone: it has all the time that takes.
     const arm = (ms: number) => {
       cancel();
-      cancel = clock.after(ms, () => {
-        if (went.sends > 0) sent.end(unsure());
-      });
+      cancel = clock.after(ms, () => sent.end(unsure()));
     };
     const sent: Sent = {
       went,
@@ -1863,12 +1872,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       settled: () => cancel(),
       lost() {
         // Once, however often the connection ends from then on.
-        if (lastLook || clock.now() - sent.at < SENDS_ITSELF_MS) return;
+        if (went.times === 0 || lastLook || clock.now() - sent.at < SENDS_ITSELF_MS) return;
         lastLook = true;
         arm(LAST_LOOK_MS);
       },
     };
-    arm(SENDS_ITSELF_MS);
     return sent;
   };
 
@@ -2147,7 +2155,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       verified = false;
       address = null;
       for (const sent of [...sendings.values(), ...sendingsNew])
-        if (sent.went.sends > 0) sent.end(new OutcomeUnknownError());
+        giveUp(sent, new OutcomeUnknownError());
       ended();
     },
     command(kind, payload, outgoing) {
@@ -2483,7 +2491,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     goesAgain(id) {
       const going = sendings.get(id);
-      return paused && going ? lookAgain("message.send", {}, going, going, undefined) : null;
+      if (!paused || !going) return null;
+      going.resuming = true;
+      return lookAgain("message.send", {}, going, going, undefined).finally(() => {
+        delete going.resuming;
+      });
     },
     going(taskId, rowId) {
       const going = sendings.get(rowId);

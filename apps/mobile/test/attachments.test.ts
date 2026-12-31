@@ -2895,6 +2895,34 @@ describe("files and the end of the app, on the engine", () => {
     expect(drawn.drafts.notice(mine())).toBeNull();
   });
 
+  it("#8488: that line goes with a passage taken out of the message, and with a file added while the drafts are still read", async () => {
+    const { drawn, mine } = await onEngine();
+    const [gatewayId, ...rest] = mine().split("|");
+    const place = { gatewayId: gatewayId!, taskKey: rest.join("|") };
+    const quote = { title: "Disk space", text: "Got it", where: null, cut: false };
+    const failed = { title: "Couldn't send this message.", reason: "The connection was lost." };
+    await act(async () => {
+      addQuote(place, quote);
+      drawn.drafts.setNotice(mine(), failed);
+    });
+    expect(all(drawn, "composer-notice")).toHaveLength(1);
+    await press(one(drawn, "composer-quote-remove"));
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+
+    const storage = memoryStorage();
+    const first = await launch(storage);
+    first.drafts.set(A, "The leak");
+    first.drafts.setNotice(A, failed);
+    await first.drafts.saveBeforePairing();
+    const kept = createDrafts(storage);
+    await kept.ready;
+    expect(kept.notice(A)).toEqual(failed);
+    const early = createDrafts(storage);
+    early.setNotice(A, null);
+    await early.ready;
+    expect(early.notice(A)).toBeNull();
+  });
+
   it("#8488: an empty file is 0 B, as on the Mac", async () => {
     const { attached, pickers } = await launch(memoryStorage());
     attached.add(A, [chosen(pickers, "empty.txt", "text/plain", 0)]);

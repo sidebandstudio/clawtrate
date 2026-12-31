@@ -1887,8 +1887,14 @@ export function Composer({
                 {shownReply}
                 <ComposerQuotes
                   quotes={quotes}
-                  onRemove={(id) => removeQuote(quotePlace, id)}
-                  onEdit={(id, comment) => editQuote(quotePlace, id, comment)}
+                  onRemove={(id) => {
+                    removeQuote(quotePlace, id);
+                    drafts.setNotice(draftKey, null);
+                  }}
+                  onEdit={(id, comment) => {
+                    editQuote(quotePlace, id, comment);
+                    drafts.setNotice(draftKey, null);
+                  }}
                 />
               </>
             ) : (

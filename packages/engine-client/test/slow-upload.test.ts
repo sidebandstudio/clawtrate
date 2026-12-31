@@ -5,15 +5,19 @@ import { AttachmentStore } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { fileStopped, readWhole } from "../src/commands/files.ts";
-import { createEngineSession, ENGINE_ATTACHMENTS } from "../src/index.ts";
+import { SENDS_ITSELF_MS } from "../src/client.ts";
+import { createEngineSession, ENGINE_ATTACHMENTS, RETRY_MAX_MS } from "../src/index.ts";
 import { bot, engine, peer, until } from "./engine.ts";
 
 const PHOTO = randomBytes(3 * 1024 * 1024);
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 
-/** `PHOTO` sent on a line of `kbit` kbit/s with `delay` ms for each answer; after `stops` pieces it stands still. */
-async function sendPhoto(kbit: number, { delay = 0, stops = Infinity } = {}) {
+/**
+ * `PHOTO` sent on a line of `kbit` kbit/s with `delay` ms for each answer; after `stops` pieces it
+ * stands still. `cuts`: the line ends as the message itself goes, and is a fast one from then on.
+ */
+async function sendPhoto(kbit: number, { delay = 0, stops = Infinity, cuts = false } = {}) {
   const { address } = await engine([[{ type: "say", pieces: ["Got it."] }]]);
   let ms = 0;
   vi.spyOn(performance, "now").mockImplementation(() => ms);
@@ -50,6 +54,13 @@ async function sendPhoto(kbit: number, { delay = 0, stops = Infinity } = {}) {
     }
     longestWait = Math.max(longestWait, ms - next.at);
     if (next.frame.kind === "file.put.piece") pieces += 1;
+    if (cuts && next.frame.kind === "message.send") {
+      slow = false;
+      me.sockets[0]!.socket.terminate();
+      await until(me.client, (state) => state.connection.status === "reconnecting");
+      me.clock.advance(RETRY_MAX_MS);
+      break;
+    }
     const data = JSON.stringify(next.frame);
     let left = pieces > stops ? Infinity : data.length / (kbit / 8) + delay;
     while (slow && left > 0) {
@@ -78,6 +89,13 @@ describe("a file on a weak connection", () => {
       expect(longestWait).toBeLessThan(5_000);
       expect(me.sockets).toHaveLength(1);
     });
+
+  it("#8487: a message whose photo took longer than ten minutes still goes by itself after a lost connection", async () => {
+    const { error, seconds, me, key } = await sendPhoto(30, { cuts: true });
+    expect(seconds * 1000).toBeGreaterThan(SENDS_ITSELF_MS);
+    expect(error).toBeNull();
+    await until(me.client, () => me.client.record(key)?.messages.some(({ files }) => files.length));
+  });
 
   it("#8486: one that stands still ends after 45 seconds, as any silence", async () => {
     const { error, seconds } = await sendPhoto(208, { stops: 2 });

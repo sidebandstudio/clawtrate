@@ -852,6 +852,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   /** Chips chosen or taken away before the kept drafts were read: these follow what was kept. */
   const earlyChips = new Map<string, MenuRow | null>();
   const earlyTasks = new Map<string, readonly string[]>();
+  /** Drafts whose notice was set or cleared before then. */
+  const earlyNotices = new Set<string>();
   let held: Holding[] = [];
   /** Those whose send hasn't answered: `back` can still bring one that has left `held`. */
   const open = new Set<Holding>();
@@ -1308,7 +1310,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       const stands = (key: string) => order.has(key) || files.has(key);
       for (const key of kept.returned) if (stands(key)) returned.add(key);
       for (const [key, notice] of kept.notices)
-        if (stands(key) && !earlyOrder.has(key)) notices.set(key, notice);
+        if (stands(key) && !earlyOrder.has(key) && !earlyNotices.has(key)) notices.set(key, notice);
+      earlyNotices.clear();
       // An Edit kept by an earlier launch lost its answer with it.
       for (const [key, edit] of kept.edits)
         if (!dropped.has(key) && !edits.has(edit.id)) edits.set(edit.id, { key, edit, lost: true });
@@ -1761,6 +1764,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     lostFiles: (key) => lost.has(key),
     notice: (key) => notices.get(key) ?? null,
     setNotice: (key, notice) => {
+      if (!read) earlyNotices.add(key);
       if (notice) notices.set(key, notice);
       else if (!notices.delete(key)) return;
       if (named(key)) void write();
@@ -1975,6 +1979,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       local.clear();
       returned.clear();
       notices.clear();
+      earlyNotices.clear();
       lost.clear();
       early.clear();
       earlyOrder.clear();
