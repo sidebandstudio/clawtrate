@@ -1428,7 +1428,8 @@ export function Composer({
       !hasContent ||
       sending.current ||
       skill.pendingChip ||
-      attach.count > 0
+      attach.count > 0 ||
+      attach.view.sendReason !== null
     )
       return;
     if (wait !== null)

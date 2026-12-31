@@ -9,6 +9,7 @@ import type {
   UpdateInspectionFailure,
   UpdateInstallRefusal,
 } from "@clawtrate/core";
+import { updateTryFailed } from "@clawtrate/core";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { clearUpdateDirectory, prepareUpdateDirectory } from "../private-update-directory.ts";
@@ -372,6 +373,7 @@ export class DesktopUpdateService {
       install = { kind: "unavailable-in-this-build", reason: "artifact-changed" };
       state = { kind: "failed", stage: "download", reason: "artifact-changed", retry: "check" };
     }
+    this.keepFailure(state);
     this.snapshot = this.complete({
       ...this.snapshot,
       state,
@@ -383,6 +385,25 @@ export class DesktopUpdateService {
     } catch {
       // A closing renderer cannot interrupt hashing or change a transfer result.
     }
+  }
+
+  /** On Windows, a failed try stays beside what the app's own checks find next (#8696). */
+  private keepFailure(state: DesktopUpdateState) {
+    if (this.options.platform !== "win32") return;
+    const { state: before, selectedTrack: track, lastFailure } = this.snapshot;
+    if (state.kind === "verified" && lastFailure?.state.kind === "failed") this.forgetFailure();
+    if (!updateTryFailed(state) || !track) return;
+    // The app's own download says nothing about a hand-over that failed.
+    if (state.kind === "failed" && lastFailure?.state.kind === "handoff-failed") return;
+    // A download that changed after its check names no version: the state it ends does.
+    const of = "version" in state ? state : (state.lastOffer ?? before);
+    if ("version" in of)
+      this.snapshot = { ...this.snapshot, lastFailure: { version: of.version, track, state } };
+  }
+
+  private forgetFailure() {
+    this.snapshot = { ...this.snapshot };
+    delete this.snapshot.lastFailure;
   }
 
   /** The same state and install with a new fact beside them, such as the last check's time. */
@@ -423,6 +444,7 @@ export class DesktopUpdateService {
 
   /** Another try begins, so the screen stops reporting the last one. */
   private triedAgain() {
+    this.forgetFailure();
     const { lastAttempt } = this.snapshot;
     if (lastAttempt)
       this.snapshot = { ...this.snapshot, lastAttempt: { ...lastAttempt, triedAgain: true } };
@@ -1223,6 +1245,16 @@ export class DesktopUpdateService {
       this.publish({ kind: "handoff-failed", version, reason, ...this.failureFor(reason) });
       return this.reply("accepted");
     };
+    const { lastAttempt, lastFailure } = this.snapshot;
+    /** Nothing was tried: the update stays ready, and what an earlier try ended in shows again. */
+    const putBack = (noRoom?: string) => {
+      if (this.closed) return this.reply("superseded");
+      const kept = lastFailure && { lastFailure: { ...lastFailure, noRoom } };
+      this.snapshot = { ...this.snapshot, lastAttempt, ...kept };
+      this.pendingInstall = install;
+      this.publish(state);
+      return this.reply("accepted");
+    };
     this.triedAgain();
     this.publish({ kind: "preparing", version, offerId: id });
     const file = await engine.verifiedArtifact(id, selectedTrack, version);
@@ -1246,7 +1278,8 @@ export class DesktopUpdateService {
       if (!this.fileWatch?.current()) return fail("artifact-changed");
     }
     const room = await this.options.hasRoom?.(file).catch(() => true);
-    if (room === false || (ready && !(await ready()))) {
+    if (room === false) return putBack(version);
+    if (ready && !(await ready())) {
       if (this.closed) return this.reply("superseded");
       this.pendingInstall = install;
       this.publish(state);
@@ -1293,10 +1326,7 @@ export class DesktopUpdateService {
       if (answer === "cancel") {
         this.writes = this.writes.then(() => this.options.store.forgetAttempt?.()).catch(() => {});
         await this.writes;
-        if (this.closed) return this.reply("superseded");
-        this.pendingInstall = install;
-        this.publish(state);
-        return this.reply("accepted");
+        return putBack();
       }
     }
     if (this.closed) return this.reply("superseded");

@@ -14,6 +14,7 @@ import {
   type Bot,
   type ClawtrateState,
   type ConnectionError,
+  type ConnectionState,
   type Task,
   type ThreadLink,
 } from "@clawtrate/core";
@@ -281,6 +282,17 @@ function jump(nav: Nav, route: Route, split: boolean, state: ClawtrateState) {
   nav.resetRoot({ index: routes.length - 1, routes });
 }
 
+/** Whether a page was opened: one not there before, or shown anew. A chat's key put right is neither. */
+function opensPage(
+  before: NavigationState | PartialState<NavigationState> | undefined,
+  next: NavigationState | undefined,
+): boolean {
+  return !!next?.routes.some((route) => {
+    const was = before?.routes.find((each) => each.key === route.key);
+    return !was || (route.name !== "task" && was.params !== route.params);
+  });
+}
+
 /** The screen under the one at `key`, which Back goes to. */
 function below(routes: readonly { key: string }[], key: string): StackRoute | undefined {
   return routes[routes.findIndex((route) => route.key === key) - 1] as StackRoute | undefined;
@@ -444,6 +456,11 @@ function Screens({
   // On iPhone Duo, Settings covers the whole window and keeps the Duo's own layout.
   const settingsOnStack = shape?.hasHinge !== true;
   const settingsInline = settingsOpen && (verticalBar || shape?.hasHinge === true);
+  const openSearch = () => {
+    if (!split) return nav.dispatch(StackActions.push("search"));
+    goneOn();
+    setPaneSearching(true);
+  };
   const openSettings = (atMark: boolean) => {
     setSettingsAtMark(atMark);
     if (settingsOnStack) nav.dispatch(StackActions.push("settings"));
@@ -451,6 +468,7 @@ function Screens({
       // Settings covers the screens without leaving them, so the field under it would keep the
       // keyboard over Settings. A push takes the field off screen, and its keyboard with it.
       Keyboard.dismiss();
+      goneOn();
       setSettingsOpen(true);
     }
   };
@@ -518,6 +536,8 @@ function Screens({
   // Folding or unfolding moves the same screens to the other posture before it is drawn.
   const [posture, setPosture] = useState(split);
   const moving = useRef(false);
+  // The posture the navigators last changed in: the first change in another is the app's own move.
+  const arranged = useRef(split);
   // The folded screens an unfold replaced, and what the open Duo showed in their place.
   const unfolded = useRef<{ folded: StackRoute[]; open: string } | null>(null);
   if (posture !== split) {
@@ -690,26 +710,36 @@ function Screens({
       visitMachine(target, { name: "tap", tap });
     }
   }, [receiveTap, tap, target, missing, runtime, visitMachine]);
-  // With several computers, Home stays up instead of the connection screen.
-  const warned = useRef<Shortcut | null>(null);
+  // With several computers, Home stays up instead of the connection screen. Only a try to connect
+  // that failed since the tap says so: the app's own pause in the background, or a drop, is none.
+  const tried = useRef<{ tap: Tap | Shortcut; last: ConnectionState; said: boolean } | null>(null);
   useEffect(() => {
-    if (
-      !shortcut ||
-      missing ||
-      !multiple ||
-      target !== runtime ||
-      engineView !== "cant-reach" ||
-      warned.current === shortcut
-    )
-      return;
-    warned.current = shortcut;
+    if (!receiveTap || !tap || missing || !multiple || target !== runtime) return;
+    const { connection } = state;
+    const { status, retryAt, error } = connection;
+    const refused = status === "error" && error?.code !== DEVICE_SESSION_ENDED;
+    if (tried.current?.tap !== tap) {
+      tried.current = { tap, last: connection, said: false };
+      if (refused || status === "reconnecting") void send({ type: "retry" }).catch(() => {});
+    }
+    const { last, said } = tried.current;
+    tried.current.last = connection;
+    const failed = refused
+      ? last.error !== error
+      : status === "reconnecting" && last.status !== "connected" && last.retryAt !== retryAt;
+    if (said || !failed || engineView !== "cant-reach") return;
+    tried.current.said = true;
     Alert.alert(`Can’t reach ${machineInside(target)}.`, "The chat will open when it reconnects.");
-  }, [shortcut, missing, multiple, target, runtime, engineView]);
+  }, [receiveTap, tap, missing, multiple, target, runtime, state, engineView, send]);
   const tappedTo = missing
     ? HOME
     : receiveTap && tap && (!target || target === runtime) && ready && nav.isReady()
       ? tappedRoute(tap, state)
       : null;
+  /** A tap still waiting for its computer never moves a person who has gone on. */
+  const goneOn = () => {
+    if (stackName !== "deleteBot" && (!target || target === runtime) && !tappedTo) setTap(null);
+  };
   useEffect(() => {
     if (!tappedTo) return;
     if (tappedTo.name === "home" && shortcut)
@@ -1328,7 +1358,7 @@ function Screens({
       onProfile={(botId) => openProfile(botId, true)}
       onNewTask={(botId) => newForBot(botId)}
       onSettings={() => openSettings(false)}
-      onSearch={() => (split ? setPaneSearching(true) : nav.dispatch(StackActions.push("search")))}
+      onSearch={openSearch}
     />
   );
   const botTasks = (
@@ -1592,7 +1622,7 @@ function Screens({
       selectedKey={shownTask?.key ?? null}
       onOpen={selectTask}
       onBack={workFirst ? popLeft : undefined}
-      onSearch={() => (split ? setPaneSearching(true) : nav.dispatch(StackActions.push("search")))}
+      onSearch={openSearch}
       onNew={
         canOperate(state.connection) && state.bots.length
           ? () => newForBot(listBot?.id ?? state.bots[0]!.id)
@@ -1753,6 +1783,7 @@ function Screens({
           theme={navigationTheme}
           {...(leftKept.current ? { initialState: leftKept.current } : {})}
           onStateChange={(next) => {
+            if (arranged.current === split && opensPage(leftKept.current, next)) goneOn();
             leftKept.current = next;
             setLeft((next?.routes.slice(1).map((route) => route.params) ?? []) as LeftPage[]);
           }}
@@ -1859,6 +1890,8 @@ function Screens({
           {...(kept.current ? { initialState: kept.current } : {})}
           onReady={() => {
             becameReady();
+            arranged.current = split;
+            kept.current = nav.getRootState();
             const to = arriving.current;
             arriving.current = undefined;
             if (to?.name === "newBot") nav.dispatch(StackActions.push("newBot"));
@@ -1867,6 +1900,9 @@ function Screens({
             followShown();
           }}
           onStateChange={(next) => {
+            const moved = arranged.current !== split;
+            arranged.current = split;
+            if (!moved && opensPage(kept.current, next)) goneOn();
             kept.current = next;
             followShown();
           }}

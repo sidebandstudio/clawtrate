@@ -77,7 +77,9 @@ import {
 } from "../presentation/search.ts";
 import { createKept } from "../presentation/kept.ts";
 import { prepareChat } from "../prepare-chat.ts";
-import { machineLabel } from "../machine-name.ts";
+import { machineInside, machineLabel } from "../machine-name.ts";
+import { loadReads, readsOn } from "../reads.ts";
+import { READS_STORE } from "../reads-store.ts";
 import { RuntimeContext, useRuntime, type Runtime } from "../runtime.ts";
 import { asksMessages, createSearch, sameConnection, switchedGateway } from "../search.ts";
 import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -105,17 +107,25 @@ function useElsewhere(others: readonly Runtime[]): readonly Elsewhere[] {
   );
   return useSyncExternalStore(subscribe, () => {
     const now = others.flatMap((machine): Elsewhere[] => {
-      const { generation, redact, redactExcerpt, client } = machine;
+      const { generation, redact, redactExcerpt, client, arrangements } = machine;
       const state = client.store.get();
-      if (state.connection.status !== "connected") return [];
+      const { connection } = state;
+      if (connection.status !== "connected") return [];
       const was = last.current.find((each) => each.generation === generation);
-      return was &&
+      const on = machineLabel(machine);
+      if (
+        was &&
+        was.on === on &&
         was.state.bots === state.bots &&
         was.state.tasksByBot === state.tasksByBot &&
         was.state.discovery === state.discovery &&
-        was.state.connection === state.connection
-        ? [was]
-        : [{ generation, on: machineLabel(machine), state, redact, redactExcerpt }];
+        was.state.sidebar === state.sidebar &&
+        was.state.connection === connection
+      )
+        return [was];
+      const seen = readsOn(loadReads(READS_STORE), connection.gatewayId);
+      const local = arrangements.get(connection.gatewayId);
+      return [{ generation, on, state, seen, local, redact, redactExcerpt }];
     });
     if (now.length !== last.current.length || now.some((each, i) => each !== last.current[i]))
       last.current = now;
@@ -364,8 +374,13 @@ export function Search({
       seen,
       state,
       kept,
-      others: others.length > 0,
-      elsewhere,
+      ...(others.length > 0 && {
+        here: { on: machineLabel(runtime), inside: machineInside(runtime) },
+        elsewhere,
+        unreached: others
+          .filter((each) => each.client.store.get().connection.status !== "connected")
+          .map(machineInside),
+      }),
       messages: now_.messages,
       files: now_.files,
       ...(stamp && { routineRead }),
@@ -592,14 +607,19 @@ export function Search({
         const { botId, key } = open;
         const machine = others.find(({ generation }) => generation === open.machine);
         const there = machine?.client.store.get();
-        if (
-          !machine ||
-          !sameConnection(row.away!.state.connection, there!.connection) ||
-          (key === undefined
-            ? !there!.bots.some((bot) => bot.id === botId)
-            : !there!.tasksByBot[botId]?.some((task) => task.key === key))
-        )
+        if (!machine || !there || !sameConnection(row.away!.state.connection, there.connection))
           return;
+        if (key === undefined) {
+          if (!there.bots.some((bot) => bot.id === botId)) return;
+        } else {
+          const { seen, local } = row.away!;
+          const tasks = row.unreadKey
+            ? unreadTasks(there, null, seen, local)
+            : there.tasksByBot[botId];
+          const task = tasks?.find((task) => task.botId === botId && task.key === key);
+          if (!task || (row.unreadKey && row.unreadKey !== unreadKey(task, `${open.machine}`)))
+            return;
+        }
         cancelOpening();
         return onOpen({ ...open, machine });
       }
@@ -696,7 +716,7 @@ export function Search({
   const scopeLabel = label(SCOPES.find((scope) => scope.id === now_.scope)!);
   const empty =
     now_.scope === "unread"
-      ? view.status[0]
+      ? view.found === 0 && view.status.join("\n")
       : !query
         ? state.apps?.some((app) => app.saved)
           ? "Search bots, apps, tasks, messages, files, links and routines."

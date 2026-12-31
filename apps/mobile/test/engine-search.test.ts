@@ -102,6 +102,7 @@ vi.mock("../src/gateway-read.ts", async (load) => ({
   ...(await load<typeof GatewayReadModule>()),
   useGatewayRead: () => {},
 }));
+vi.mock("../src/reads-store.ts", () => ({ READS_STORE: { get: () => null, set: () => {} } }));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
     throw new Error("the unit tests start no iOS host");
@@ -157,6 +158,10 @@ async function searchOn(
   secrets.learn("deviceToken:wss://test", JSON.stringify({ token: SECRET }));
   const arrangements = createArrangements({ get: () => null, set: () => {} });
   const runtime = chat.runtime({
+    ...(others.length > 0 && {
+      machines: others[0]!.machines,
+      engineSession: { named: true, computer: "Studio" } as never,
+    }),
     arrangements,
     send: ((command: BridgeCommand) => {
       chat.commands.push(command);
@@ -186,6 +191,31 @@ async function searchOn(
   /** The engine's message searches this phone asked for. */
   const searches = () => chat.sent("messages.search");
   return { chat, renderer, cancelled, searches, arrangements, opened };
+}
+
+/** Another computer, Forge, whose bot Moss has the task "Garden plan". */
+function forge(task: Partial<Task>) {
+  const connection = {
+    ...initialState.connection,
+    ...{ status: "connected" as const, computer: "Forge", gatewayId: "forge", canOperate: true },
+  };
+  const plan = { key: "plan", botId: "moss", title: "Garden plan", sessionId: null, preview: null };
+  const moss = { id: "moss", name: "Moss", emoji: null, avatarUrl: null, theme: null };
+  const store = createStore<ClawtrateState>({
+    ...initialState,
+    connection,
+    discovery: { ...initialState.discovery, status: "ready" },
+    bots: [{ ...moss, model: null, isDefault: false }],
+    tasksByBot: { moss: [{ ...plan, status: "idle", updatedAt: 1, unread: false, ...task }] },
+  });
+  const machines = createStore<readonly Runtime[]>([]);
+  const other = {
+    ...{ generation: -1, client: { store, state: store.get() }, machines },
+    ...{ engineSession: { named: true, computer: "Forge" }, arrangements: { get: () => null } },
+    ...{ redact: (text: string) => text, redactExcerpt: (text: string) => text },
+  } as unknown as Runtime;
+  machines.set([other]);
+  return { store, other, machines };
 }
 
 const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn(), measureInWindow: () => {} };
@@ -343,22 +373,8 @@ describe("the search screen on the engine", () => {
   });
 
   it("#8911: finds bots and chats of the phone's other computers by name, and says whose messages were searched", async () => {
-    const forge = { ...initialState.connection, status: "connected", computer: "Forge" } as const;
-    const moss = { id: "moss", name: "Moss", emoji: null, avatarUrl: null, theme: null };
-    const plan = { key: "plan", botId: "moss", title: "Garden plan", updatedAt: Date.now() };
-    const store = createStore<ClawtrateState>({
-      ...initialState,
-      connection: forge,
-      bots: [{ ...moss, model: null, isDefault: false }],
-      tasksByBot: { moss: [plan as Task] },
-    });
-    const machines = createStore<readonly Runtime[]>([]);
-    const other = {
-      ...{ generation: -1, client: { store, state: store.get() }, machines },
-      ...{ engineSession: { named: true, computer: "Forge" } },
-      ...{ redact: (text: string) => text, redactExcerpt: (text: string) => text },
-    } as unknown as Runtime;
-    machines.set([other]);
+    const { store, other } = forge({ updatedAt: Date.now() });
+    const { connection } = store.get();
     const { renderer, opened } = await searchOn(undefined, undefined, [other]);
 
     await type(renderer, "garden");
@@ -368,7 +384,7 @@ describe("the search screen on the engine", () => {
     expect(textOf(one(renderer, row))).toContain("Moss · Forge");
     await settle(() => !textOf(one(renderer, "search-status")).includes("Searching"));
     expect(textOf(one(renderer, "search-status"))).toBe(
-      "Only messages, files and routines on your computer were searched.",
+      "Only messages, files and routines on Studio were searched.",
     );
     await press(one(renderer, row));
     expect(opened).toEqual([{ kind: "away", machine: other, botId: "moss", key: "plan" }]);
@@ -388,7 +404,7 @@ describe("the search screen on the engine", () => {
 
     // Its last chats come: nothing in the lists has changed, but all of them were looked through.
     const discovery = { ...initialState.discovery, status: "loading", partial: true } as const;
-    await act(async () => store.set({ ...store.get(), connection: forge, discovery }));
+    await act(async () => store.set({ ...store.get(), connection, discovery }));
     await type(renderer, "zebra");
     await act(() => sleep(PAUSE_MS + 500));
     expect(textOf(one(renderer, "search-status"))).toBe("Searching…");
@@ -396,6 +412,17 @@ describe("the search screen on the engine", () => {
       store.set({ ...store.get(), discovery: { ...discovery, status: "ready", partial: false } }),
     );
     expect(textOf(one(renderer, "search-status"))).toContain("No results for “zebra”.");
+  });
+
+  it("#8911: another computer's results take its new name once one of the same name is forgotten", async () => {
+    const { other, machines } = forge({});
+    machines.set([{ ...other }, other]);
+    const { renderer } = await searchOn(undefined, undefined, [other]);
+    await type(renderer, "moss");
+    expect(options(renderer)).toEqual(["Bot Moss, on Forge 2"]);
+    machines.set([other]);
+    await type(renderer, "Moss");
+    expect(options(renderer)).toEqual(["Bot Moss, on Forge"]);
   });
 
   it("#8910: a settled chat that reopens after the words changed, or after Cancel, doesn't open", async () => {
@@ -489,6 +516,29 @@ describe("the search screen on the engine", () => {
     await press(one(renderer, `${row}:retry`));
     await settle(() => opened.length === 1);
     expect(opened).toEqual([{ kind: "task", botId, key }]);
+  });
+
+  it("#8921: Unread opens another computer's task there, and says when that one goes away", async () => {
+    const { store, other } = forge({ unread: true });
+    const { connection } = store.get();
+    const { renderer, opened } = await searchOn(undefined, undefined, [other]);
+    await act(async () =>
+      renderer.root.findByType("Picker" as never).props.onSelectionChange("unread"),
+    );
+    const row = one(renderer, "search-option-task:-1:plan");
+    expect(textOf(row)).toContain("Moss · Forge");
+    expect(row.findByType("Avatar" as never).props.bot.name).toBe("Moss");
+    expect(all(renderer, "search-empty")).toEqual([]);
+    await press(row);
+    expect(opened).toEqual([{ kind: "away", machine: other, botId: "moss", key: "plan" }]);
+    await act(async () => {
+      store.set({ ...store.get(), connection: { ...connection, status: "disconnected" } });
+      row.props.onPress({ nativeEvent: {} });
+    });
+    expect(opened).toHaveLength(1);
+    expect(textOf(one(renderer, "search-empty"))).toBe(
+      "No unread tasks.\nUnread tasks on Forge aren't shown. Clawtrate isn't connected to it.",
+    );
   });
 
   it("#6366: lifting off an unread result without opening it leaves its mark alone", async () => {

@@ -9,6 +9,7 @@ import {
   type AppSummary,
   type Bot,
   type ClawtrateState,
+  type ConnectionState,
   type Store,
   type Task,
 } from "@clawtrate/core";
@@ -1102,7 +1103,7 @@ it("#6036: with several computers paired, a file opened in Clawtrate asks which 
   expect(props.state.connection.gatewayId).toBe("engine-2");
 });
 
-it("#8911: a chat found on another computer opens there, and Back leads to that computer's Home", async () => {
+it("#8911 #8921: a chat found on another computer opens there, and Back leads to that computer's Home", async () => {
   const machines = createStore<readonly Runtime[]>([]);
   const one = pair(machines, 1);
   native.base = one;
@@ -2507,9 +2508,13 @@ describe("#8154: iPhone shortcuts", () => {
       error: { code: "UNREACHABLE", message: "", hint: null },
     };
     two.client.store.update((state) => ({ ...state, connection: away }));
-    await draw();
+    const renderer = await draw();
     vi.mocked(Alert.alert).mockClear();
     await run();
+    // It is tried again first (#8923), and that fails too.
+    const error = { ...away.error };
+    two.client.store.update((state) => ({ ...state, connection: { ...away, error } }));
+    await act(async () => renderer.update(createElement(App, {})));
     expect(Alert.alert).toHaveBeenCalledExactlyOnceWith(
       "Can’t reach Forge (while Clawtrate is open).",
       "The chat will open when it reconnects.",
@@ -2730,6 +2735,200 @@ describe("F-207: a tapped notification", () => {
     await act(async () => choose(0));
     expect(shown(root, "NewBotSheet").props.state.connection.gatewayId).toBe("engine-1");
   });
+
+  /** Two computers, the second not connected yet, and a notification of its task. */
+  async function waitingTap(at: Partial<ConnectionState>, launched = false) {
+    const machines = createStore<readonly Runtime[]>([]);
+    const one = pair(machines, 1),
+      two = pair(machines, 2);
+    native.base = one;
+    machines.set([one, two]);
+    const online = two.client.store.get();
+    const connection = { ...online.connection, ...at };
+    two.client.store.set({ ...online, connection });
+    const notice = { ...tap, engineId: "engine-2" };
+    if (launched) one.taps!.launched = () => notice;
+    vi.mocked(Alert.alert).mockClear();
+    const renderer = await draw();
+    const redraw = () => act(async () => renderer.update(createElement(App, {})));
+    return {
+      root: renderer.root,
+      redraw,
+      tapped: () => act(async () => native.tapped!(notice)),
+      // This mock's state is read as the app draws: drawn again, as the store's change would.
+      become: async (next: Partial<ConnectionState>, over: Partial<ClawtrateState> = {}) => {
+        const now = two.client.store.get();
+        two.client.store.set({ ...now, ...over, connection: { ...now.connection, ...next } });
+        await redraw();
+      },
+    };
+  }
+  const failed = (retryAt: number) => ({ status: "reconnecting" as const, retryAt });
+  const connected = { status: "connected" as const, retryAt: null };
+  const connecting = { status: "connecting" as const, retryAt: null };
+
+  it("#8923: for a computer that can't be reached says so, then opens its chat once it is back", async () => {
+    const { root, tapped, become } = await waitingTap(failed(1));
+    await tapped();
+    // Its last try may be from before the tap, so it is tried again first.
+    expect(native.send).toHaveBeenCalledWith({ type: "retry" });
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await become(connecting);
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await become(failed(2));
+    await become(failed(3));
+    expect(Alert.alert).toHaveBeenCalledExactlyOnceWith(
+      "Can’t reach Forge 2.",
+      "The chat will open when it reconnects.",
+    );
+    expect(host(root, "Chat")).toHaveLength(0);
+    await become(connected);
+    expect(shown(root, "Chat").props).toMatchObject({ name: first.key, engineId: "engine-2" });
+    expect(Alert.alert).toHaveBeenCalledOnce();
+  });
+
+  it("#8923: tapped as the app comes back opens its chat without a word, unless the try then fails", async () => {
+    for (const fails of [false, true]) {
+      const { root, tapped, become } = await waitingTap({ status: "disconnected", retryAt: null });
+      await tapped();
+      await become(connecting);
+      expect(Alert.alert).not.toHaveBeenCalled();
+      if (fails) await become(failed(1));
+      await become(connected);
+      expect(shown(root, "Chat").props).toMatchObject({ name: first.key, engineId: "engine-2" });
+      expect(Alert.alert).toHaveBeenCalledTimes(fails ? 1 : 0);
+    }
+  });
+
+  it("#8923: for a computer that refused the last try asks for another, and says so only if that fails", async () => {
+    const refusal = (code: string) => ({
+      status: "error" as const,
+      error: { code, message: "Refused.", hint: null },
+    });
+    const { root, tapped, become } = await waitingTap(refusal("WRONG_ENGINE"));
+    await tapped();
+    expect(native.send).toHaveBeenCalledExactlyOnceWith({ type: "retry" });
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await become({ ...connecting, error: null });
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await become(refusal("WRONG_ENGINE"));
+    expect(Alert.alert).toHaveBeenCalledOnce();
+    await become({ ...connected, error: null });
+    expect(shown(root, "Chat").props).toMatchObject({ name: first.key, engineId: "engine-2" });
+
+    // An ended session is never dialled again, so nothing is asked or promised.
+    native.send.mockClear();
+    const ended = await waitingTap(refusal(DEVICE_SESSION_ENDED));
+    await ended.tapped();
+    expect(native.send).not.toHaveBeenCalled();
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  it("#8923: a connection that only dropped is no failed try", async () => {
+    const { tapped, become } = await waitingTap(connected);
+    await become({}, { discovery: { ...initialState.discovery, status: "loading" } });
+    await tapped();
+    await become(failed(1));
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await become(failed(2));
+    expect(Alert.alert).toHaveBeenCalledOnce();
+  });
+
+  it("#8923: that launched the app over a slow connection opens its chat without a word", async () => {
+    const { root, become } = await waitingTap(connecting, true);
+    const { discovery } = initialState;
+    await become({}, { discovery });
+    await become(connected, { discovery: { ...discovery, status: "loading" } });
+    expect(host(root, "Chat")).toHaveLength(0);
+    const read = { gatewayId: "engine-2", target: 0, connectedAt: 1 };
+    await become({}, { discovery: { ...discovery, status: "ready", tasksRead: read } });
+    expect(shown(root, "Chat").props).toMatchObject({ name: first.key, engineId: "engine-2" });
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  it("#8923: that waits for its computer leaves a person who opened another chat there", async () => {
+    const { root, tapped, become } = await waitingTap(failed(1));
+    await tapped();
+    await press(host(front(root), "Home")[0]!);
+    expect(shown(root, "Chat").props).toMatchObject({ name: mainKey, engineId: "engine-2" });
+    await become(connected);
+    expect(shown(root, "Chat").props.name).toBe(mainKey);
+  });
+
+  it.each([true, false])(
+    "#8923: for a computer the phone has forgotten leaves a person who opened another chat (all known: %s)",
+    async (known) => {
+      const { root, redraw, become } = await waitingTap(connected);
+      await press(host(front(root), "Home")[1]!);
+      await back(root);
+      const old = pair(createStore<readonly Runtime[]>([]), 3);
+      if (!known) {
+        Object.assign(old.engineSession!, { engineId: undefined });
+        Object.assign(old.client.state.connection, { gatewayId: null });
+        (native.base!.machines as Store<readonly Runtime[]>).update((all) => [...all, old]);
+      }
+      await become(failed(1));
+      await act(async () => native.tapped!({ ...tap, engineId: "engine-9" }));
+      await press(host(front(root), "Home")[0]!);
+      await become(connected);
+      Object.assign(old.engineSession!, { engineId: "engine-3" });
+      await redraw();
+      expect(shown(root, "Chat").props).toMatchObject({ name: mainKey, engineId: "engine-2" });
+    },
+  );
+
+  it.each([null, duo])(
+    "#8923: that launched the app before its computer is known opens its chat (%o)",
+    async (shape) => {
+      native.shape = shape;
+      const machines = createStore<readonly Runtime[]>([]);
+      const one = pair(machines, 1);
+      Object.assign(one.engineSession!, { engineId: undefined });
+      native.base = one;
+      machines.set([one]);
+      const online = one.client.store.get();
+      const connection = { ...online.connection, ...connecting, gatewayId: null };
+      Object.assign(one.client, { state: { ...online, connection } });
+      one.client.store.set({ ...online, connection });
+      one.taps!.launched = () => ({ ...tap, engineId: "engine-1" });
+      const renderer = await draw();
+      Object.assign(one.client, { state: online });
+      one.client.store.set(online);
+      await act(async () => renderer.update(createElement(App, {})));
+      expect(shown(renderer.root, "Chat").props.name).toBe(first.key);
+    },
+  );
+
+  it("#8923: that waits still opens after the app itself folds, unfolds or puts a chat's key right", async () => {
+    const { root, redraw, tapped, become } = await waitingTap(connected);
+    await press(host(front(root), "Home")[1]!);
+    expect(shown(root, "Chat").props).toMatchObject({ name: mainKey, engineId: "engine-2" });
+    await become(failed(1));
+    await tapped();
+    const main = { ...second, isMain: true };
+    await become({}, { tasksByBot: { [bot.id]: [first, main] } });
+    expect(shown(root, "Chat").props.name).toBe(main.key);
+    for (const shape of [duo, null, duo]) {
+      native.shape = shape;
+      await redraw();
+    }
+    await become(connected);
+    expect(shown(root, "Chat").props.name).toBe(first.key);
+  });
+
+  it.each(["onSearch", "onAll", "onSettings"])(
+    "#8923: that waits leaves a person who went on beside the chat on the open Duo (%s)",
+    async (opens) => {
+      native.shape = duo;
+      const { root, tapped, become } = await waitingTap(failed(1));
+      await tapped();
+      const [home] = host(root, "Home");
+      if (opens === "onAll") await act(async () => home!.props.work.toggle());
+      else await press(home!, opens);
+      await become(connected);
+      expect(host(root, "Chat")).toHaveLength(0);
+    },
+  );
 
   it("#4280: a Mac's two engines are told apart by which runs only while Clawtrate is open, in lists, beside a bot and in a sentence", async () => {
     const machines = createStore<readonly Runtime[]>([]);

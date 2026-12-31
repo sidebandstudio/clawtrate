@@ -1588,7 +1588,9 @@ export class Chat {
           this.#state.workOf(String(row.message_id))?.holds !== true &&
           (row.status === "running" || this.#state.folderHeld(String(row.bot_id)) === undefined),
       )) {
-      const turn = this.#state.turn(String(id))!;
+      const turn = this.#state.turn(String(id));
+      // Taking one back looks again, which takes the next ones too.
+      if (turn === undefined) continue;
       const stop = () => this.#takeOrStop(turn.id);
       if (this.#state.folderHeld(String(botId)) === undefined) stop();
       else this.#stopHeld(turn, stop);
