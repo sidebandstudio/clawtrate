@@ -197,12 +197,10 @@ it("#8114: Stop sharing a missing note asks the engine this window shows, and it
     );
   });
   onTestFinished(() => act(() => tree.unmount()));
-  const missing = () => drawnText(tree.root).includes("A note shared with Homes is missing.");
-  await waitUntil(missing, "the missing note");
-  const [stop] = tree.root.findAllByProps({
-    "aria-label": "Stop sharing the missing note with Homes",
-  });
-  await act(async () => (stop!.props.onClick as () => void)());
+  const stop = () =>
+    tree.root.findAllByProps({ "aria-label": "Stop sharing the missing note with Homes" })[0];
+  await waitUntil(() => stop() !== undefined, "the missing note");
+  await act(async () => (stop()!.props.onClick as () => void)());
   expect(stops).toEqual([{ type: "unshareMemoryItem", ...share, stamp: gatewayStamp(connection) }]);
-  await waitUntil(() => !missing(), "the list without it");
+  await waitUntil(() => stop() === undefined, "the list without it");
 });
