@@ -493,7 +493,7 @@ const ordered = (values?: AppValues) =>
 
 export const changeAppRecords = defineTool({
   name: "change_app_records",
-  description: `Log up to ${MAX_APP_OPS} changes together, all or none. Keep the app version. Each op: {op:'add',collection,values} (dates YYYY-MM-DD), {op:'update',id,set,was} (old values of just those fields), or {op:'remove',id,revision}.`,
+  description: `Log up to ${MAX_APP_OPS} changes together, all or none. Keep the app version. Each op: {op:'add',collection,values} (dates YYYY-MM-DD), {op:'update',collection,id,set,was} (old values of just those fields), or {op:'remove',id,revision}.`,
   input: {
     app: APP,
     ops: z
@@ -522,7 +522,13 @@ export const changeAppRecords = defineTool({
         op === "add"
           ? { op, collection, values: ordered(values) ?? {} }
           : op === "update"
-            ? { op, id, set: ordered(set), was: ordered(was) }
+            ? {
+                op,
+                id,
+                ...(collection !== undefined && { collection }),
+                set: ordered(set),
+                was: ordered(was),
+              }
             : { op, id, revision },
       ),
     };

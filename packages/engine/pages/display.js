@@ -75,7 +75,9 @@
         const set = plain(each.set);
         const seen = each.seen === undefined ? undefined : plain(each.seen);
         if (!set || seen === null || !name(id)) return null;
-        ops.push({ op, id, set, ...(seen && { seen }) });
+        if (collection !== undefined && !name(collection)) return null;
+        const list = collection === undefined ? {} : { collection };
+        ops.push({ op, id, set, ...list, ...(seen && { seen }) });
       } else if (op === "remove" && name(id)) {
         const { revision } = each;
         if (collection !== undefined && !name(collection)) return null;

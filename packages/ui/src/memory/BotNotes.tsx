@@ -79,7 +79,8 @@ export function BotNotes({
       )}
       <MemoryList
         facts
-        rows={notes.map((note) => {
+        items={notes}
+        row={(note) => {
           const origin = noteOrigin(note, noteTime);
           return (
             <div key={note.path}>
@@ -104,7 +105,7 @@ export function BotNotes({
               </button>
             </div>
           );
-        })}
+        }}
       />
     </section>
   );

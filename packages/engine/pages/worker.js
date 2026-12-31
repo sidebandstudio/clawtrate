@@ -735,7 +735,7 @@ if (asApp) {
           if (entry === undefined || entry === null)
             return refused(set, "There is no entry to update.");
           const id = typeof entry === "string" ? entry : entry.id;
-          const op = { op: "update", id, set };
+          const op = { op: "update", collection: key ?? null, id, set };
           if (typeof entry !== "string")
             op.seen = Object.fromEntries(Object.keys(set).map((key) => [key, entry[key] ?? null]));
           await write(op);

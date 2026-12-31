@@ -1117,8 +1117,14 @@ test("#6634: a draft sends just the fields seen on the original item and an id s
       (await said(page)).map((msg: { appWrite: { ops: object[] } }) => msg.appWrite.ops[0]),
     )
     .toEqual([
-      { op: "update", id: "a", set: { reps: 7, note: "Run" }, seen: { reps: 4, note: null } },
-      { op: "update", id: "a", set: { reps: 9 } },
+      {
+        op: "update",
+        id: "a",
+        collection: "sets",
+        set: { reps: 7, note: "Run" },
+        seen: { reps: 4, note: null },
+      },
+      { op: "update", id: "a", collection: "sets", set: { reps: 9 } },
     ]);
 });
 

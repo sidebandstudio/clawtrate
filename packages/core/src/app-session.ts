@@ -172,6 +172,7 @@ export const APP_ENTRY_ERRORS = {
 const TOO_FAST = "This app writes too often.";
 const NOT_AN_ENTRY = `An entry has only text up to ${APP_TEXT_MAX_CHARS} characters, numbers, true, false and null.`;
 const NO_RECORD = "That entry isn't there any more.";
+const WRONG_LIST = "That entry belongs to another list.";
 const DISCARDED = "The entry was discarded.";
 const DELETE_CHANGED =
   "The entry changed or was removed. Discard this deletion and check the entry again.";
@@ -237,7 +238,10 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   const refusedDelete = ({ change, refused }: Write) =>
     refused !== null && "ops" in change && change.ops.some((op) => op.op === "remove");
   const retryable = (write: Write) =>
-    write.stands === "held" && !refusedDelete(write) && !missingEntry(write.change);
+    write.stands === "held" &&
+    !refusedDelete(write) &&
+    !missingEntry(write.change) &&
+    !wrongList(write.change);
   let state = stateNow();
 
   function waiting(write: Write) {
@@ -512,6 +516,13 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       const write = writes.find(({ stands }) => stands === "queued");
       if (!write) return;
       if (!current(write)) continue;
+      // A queued edit may have been restored before its entry was read. Older engines go by id.
+      if (wrongList(write.change)) {
+        write.stands = "held";
+        write.refused = WRONG_LIST;
+        keepWrites();
+        continue;
+      }
       const change = outgoing(write.change);
       if (!change) {
         write.stands = "held";
@@ -592,8 +603,20 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     return "ops" in change && change.ops.some((op) => op.op === "update" && !records.has(op.id));
   }
 
+  function wrongList(change: StoredChange): boolean {
+    return (
+      "ops" in change &&
+      change.ops.some((op) => {
+        if (op.op !== "update" || op.collection === undefined) return false;
+        const record = records.get(op.id);
+        return record !== undefined && record.collection !== op.collection;
+      })
+    );
+  }
+
   function write(change: StoredChange, reply: Write["reply"], frame?: symbol): void {
     if (trial) {
+      if (wrongList(change)) return reply(WRONG_LIST);
       if ("ops" in change) {
         if (
           change.ops.some(
@@ -609,14 +632,15 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     const last = writes.at(-1);
     if (last) last.versions = null;
     const order = Math.max(Date.now(), (last?.order ?? 0) + 1);
-    const missing = missingEntry(change);
+    // A live editor can clear the form on submit. Keep the whole draft for review until Discard.
+    const refused = wrongList(change) ? WRONG_LIST : missingEntry(change) ? NO_RECORD : null;
     writes.push({
       ...(frame && { frame }),
       ...{ id: randomId(), order, change, seen: removalSnapshot(change) },
-      stands: missing ? "held" : "queued",
+      stands: refused ? "held" : "queued",
       versions: "values" in change ? [change.values] : null,
       again: false,
-      refused: missing ? NO_RECORD : null,
+      refused,
       reply,
     });
     keepWrites();
@@ -668,7 +692,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     if (!record && (!op.seen || trial)) return null;
     const was = wasOf(op.set, op.seen ?? record!.values);
     for (const write of writes) {
-      if (!("ops" in write.change)) continue;
+      if (!("ops" in write.change) || wrongList(write.change)) continue;
       for (const each of write.change.ops) {
         if (each.id !== id || each.op !== "update") continue;
         for (const key of Object.keys(was))
@@ -676,7 +700,8 @@ export function createAppSession(options: AppSessionOptions): AppSession {
             was[key] = each.set[key]!;
       }
     }
-    return { op: "update", id, set: op.set, was };
+    const { collection } = op;
+    return { op: "update", id, set: op.set, was, ...(collection !== undefined && { collection }) };
   }
 
   let recent: number[] = [];
@@ -952,7 +977,7 @@ const wasOf = (set: AppValues, values: AppValues): AppValues =>
 
 type PageOp =
   | { op: "add"; collection: string; values: AppValues }
-  | { op: "update"; id: string; set: AppValues; seen?: AppValues }
+  | { op: "update"; id: string; collection?: string; set: AppValues; seen?: AppValues }
   | { op: "remove"; id: string; revision?: number; collection?: string };
 
 function pageOpsOf(value: unknown, refuse: (cause: "long" | "total") => void): PageOp[] | null {
@@ -966,8 +991,9 @@ function pageOpsOf(value: unknown, refuse: (cause: "long" | "total") => void): P
     if (typeof id !== "string") return null;
     if (op === "update") {
       const fields = appValuesOf(set, refuse);
-      if (!fields) return null;
-      if (seen === undefined) return { op, id, set: fields };
+      if (!fields || (collection !== undefined && !isAppKey(collection))) return null;
+      const list = collection === undefined ? {} : { collection };
+      if (seen === undefined) return { op, id, set: fields, ...list };
       const prior = appValuesOf(seen, refuse);
       const keys = Object.keys(fields);
       if (
@@ -976,7 +1002,7 @@ function pageOpsOf(value: unknown, refuse: (cause: "long" | "total") => void): P
         !keys.every((key) => Object.hasOwn(prior, key))
       )
         return null;
-      return { op, id, set: fields, seen: prior };
+      return { op, id, set: fields, seen: prior, ...list };
     }
     if (op !== "remove") return null;
     if (collection === undefined && revision === undefined) return { op, id };

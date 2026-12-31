@@ -125,7 +125,7 @@ export type AppOp =
    * `was`: the values the writer saw in the fields it sets. Refused when one of those is another
    * now; a change to any other field stands beside it.
    */
-  | { op: "update"; id: string; set: AppValues; was: AppValues }
+  | { op: "update"; id: string; collection?: string; set: AppValues; was: AppValues }
   /** Refused once the record has another revision. */
   | { op: "remove"; id: string; revision: number; collection?: string };
 
@@ -329,7 +329,9 @@ export function appOpsOf(value: unknown): AppOp[] | null {
       const set = appValuesOf(each.set);
       const was = appValuesOf(each.was);
       if (set === null || was === null) return null;
-      ops.push({ op, id, set, was });
+      const { collection } = each;
+      if (collection !== undefined && !isAppKey(collection)) return null;
+      ops.push({ op, id, set, was, ...(collection !== undefined && { collection }) });
     } else if (op === "remove") {
       if (!Number.isSafeInteger(each.revision)) return null;
       const { collection } = each;
