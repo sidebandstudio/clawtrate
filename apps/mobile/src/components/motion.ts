@@ -86,6 +86,9 @@ export function keepSheetMotion(): () => void {
   return sheetMotion.subscribe(() => {});
 }
 
+/** Whether a scroll the app makes may sweep there, read as it starts: not under Reduce Motion. */
+export const mayMove = (): boolean => sheetMotion.get() === false;
+
 /** How a sheet comes and goes: under Reduce Motion, or until iOS has said, a short fade; else a slide. */
 export function useSheetAnimation(): "fade" | "slide" {
   const reduce = useSyncExternalStore(sheetMotion.subscribe, sheetMotion.get);

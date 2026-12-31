@@ -4,6 +4,8 @@ import { test } from "@playwright/test";
 import { contextFor, expect, SIZES } from "./fixture.ts";
 import { agentRow, agents, calls, firstRun, picture, release, row } from "./first-run-helpers.ts";
 
+const stamp = expect.objectContaining({ target: expect.any(Number), hello: expect.any(Number) });
+
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`The engine's first run, an install that wasn't checked, at ${size.name}`, () => {
     test.use(contextFor(size));
@@ -32,7 +34,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await agents(page, [claude, row("codex", "not-signed-in")]);
       await expect(codex.getByRole("button", { name: "Sign in" })).toBeVisible();
       expect(await calls(page)).toEqual([
-        { type: "installAgent", agent: "codex" },
+        { type: "installAgent", agent: "codex", stamp },
         { type: "refreshAccounts", fresh: true },
       ]);
     });

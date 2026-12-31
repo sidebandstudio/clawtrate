@@ -2,7 +2,12 @@
 // in-process engine whose bot saves with its own `remember` tool. The row is of the one entry its
 // call saved, whatever that entry or another reads now. Every name and text is invented.
 import type { ScriptStep } from "@clawtrate/agents";
-import type { BridgeCommand, ClawtrateBridge, MemoryEntry } from "@clawtrate/core";
+import {
+  initialState,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type MemoryEntry,
+} from "@clawtrate/core";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createElement } from "react";
@@ -55,6 +60,72 @@ function Panel({ botId, asked }: { botId: string; asked: string | null }) {
     asked,
   });
 }
+
+it("#7497: Memory looks up chat names once and draws only the notes on screen", async () => {
+  let names = 0;
+  const tasks = Array.from({ length: 200 }, (_, i) => ({
+    get key() {
+      names++;
+      return String(i);
+    },
+    title: `Chat ${i}`,
+  }));
+  let state = {
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      status: "connected",
+      engine: true,
+      gatewayId: "garden",
+    },
+    bots: [{ id: "ada", name: "Ada" }],
+    tasksByBot: { ada: tasks },
+  };
+  const drawn = new Set<number>();
+  const items = tasks.map((_, i) => ({
+    id: String(i),
+    text: `Note ${i}.`,
+    scope: "bot",
+    updatedAt: 1,
+    get source() {
+      drawn.add(i);
+      return { by: "bot", botId: "ada", taskId: String(199 - i) };
+    },
+  }));
+  const bridge = {
+    getState: () => state,
+    subscribe: () => () => {},
+    invoke: async ({ type }: BridgeCommand) =>
+      type === "listMemoryItems" ? { items, unread: [] } : { files: [] },
+  } as unknown as ClawtrateBridge;
+  const page = () =>
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(Panel, { botId: "ada", asked: null }),
+    });
+  let tree!: Renderer;
+  await act(async () => {
+    tree = create(page());
+  });
+  expect(words(tree.root)).toContain("Ada in Chat 199");
+  expect(names).toBeLessThanOrEqual(2 * tasks.length);
+  expect(drawn.size).toBe(10);
+  names = 0;
+  await act(async () => tree.update(page()));
+  expect(names).toBe(0);
+  state = {
+    ...state,
+    tasksByBot: { ada: [...tasks.slice(0, -1), { key: "199", title: "Garden" }] },
+  };
+  await act(async () => tree.update(page()));
+  expect(words(tree.root)).toContain("Ada in Garden");
+  const [more] = tree.root.findAll(
+    (node) => node.type === "button" && words(node) === "Show all 200",
+  );
+  await act(async () => (more!.props.onClick as () => void)());
+  expect(drawn.size).toBe(200);
+  expect(words(tree.root)).toContain("Note 199.");
+});
 
 /** An engine whose bot made `calls` in one turn, its files holding `own` and the profile `yours`. */
 async function setUp(calls: ScriptStep[], { own = "", yours = "" } = {}) {

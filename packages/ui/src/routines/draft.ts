@@ -5,6 +5,7 @@
 
 import {
   changedFields,
+  filesIn,
   sameSchedule,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   utf8Bytes,
@@ -137,6 +138,8 @@ export type Draft = {
   from: { key: string; schedule: RoutineSchedule } | null;
   /** The files the person confirmed, and those the routine has; absent for none yet. */
   files?: RoutineFile[];
+  /** With no `files`: the ids of those the routine has, until they are read. */
+  fileIds?: string[];
   /** Names the instruction has that the person left out, in lower case. */
   without?: string[];
 };
@@ -223,7 +226,7 @@ export function usualZone(routines: Routine[], botId: string, complete = true): 
  * files are of the bot it leaves, so they go.
  */
 export function forBot(draft: Draft, botId: string, routines: Routine[], complete = true): Draft {
-  const { files: _files, without: _without, ...rest } = draft;
+  const { files: _files, fileIds: _ids, without: _without, ...rest } = draft;
   return {
     ...(botId === draft.botId ? draft : rest),
     botId,
@@ -269,7 +272,7 @@ function readDraft(routine: Routine, now: number): Draft {
     delivery: routine.delivery,
     tz: routine.schedule.tz ?? "auto",
     tzChosen: true,
-    ...(routine.files === undefined ? {} : { files: routine.files }),
+    ...filesIn(routine),
   };
   const { schedule } = routine;
   if (routine.gated) return { ...base, locked: schedule };
@@ -397,7 +400,7 @@ export function fieldsOfDraft(draft: Draft): RoutineFields {
     schedule: scheduleOf(draft),
     target: draft.target,
     delivery: draft.delivery,
-    ...(draft.files === undefined ? {} : { files: draft.files }),
+    ...filesIn(draft),
   };
 }
 
@@ -620,19 +623,24 @@ export function whenWords(fields: RoutineFields): string {
   return fields.schedule.tz ? `${words}, ${zoneCity(fields.schedule.tz)}` : words;
 }
 
+/** A draft or its fields with the files it has, once they are read. */
+export function withFiles<T extends Pick<Draft, "files" | "fileIds">>(of: T, files: RoutineFile[]) {
+  const { fileIds: _, ...rest } = of;
+  return { ...rest, files };
+}
+
 /** The other version, with only the fields the person changed from their base put back. */
 export function mineOver(theirs: Draft, mine: { draft: Draft; base: RoutineFields }): Draft {
   const changed = changedFields(mine.base, fieldsOfDraft(mine.draft));
   const { when, time, days, count, unit, date, tz, cron, locked } = mine.draft;
   return {
-    ...theirs,
+    ...(changed.includes("files") ? withFiles(theirs, mine.draft.files ?? []) : theirs),
     ...(changed.includes("name") ? { name: mine.draft.name } : {}),
     ...(changed.includes("text") ? { text: mine.draft.text } : {}),
     ...(changed.includes("schedule")
       ? { when, time, days, count, unit, date, tz, cron, locked }
       : {}),
     ...(changed.includes("delivery") ? { delivery: mine.draft.delivery } : {}),
-    ...(changed.includes("files") ? { files: mine.draft.files ?? [] } : {}),
   };
 }
 
@@ -648,7 +656,10 @@ export function mineSince(
   const since = changedFields(shown.base, fieldsOfDraft(shown.draft));
   return {
     draft: mineOver(kept.draft, shown),
-    base: { ...kept.base, ...Object.fromEntries(since.map((key) => [key, shown.base[key]])) },
+    base: {
+      ...(since.includes("files") ? withFiles(kept.base, shown.base.files ?? []) : kept.base),
+      ...Object.fromEntries(since.map((key) => [key, shown.base[key]])),
+    },
   };
 }
 

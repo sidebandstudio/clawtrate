@@ -8,7 +8,13 @@
 // with Cancel. While it says the subscription is used up, View in Providers opens that
 // subscription's own page, the one the turn's record names: a way there, never a write.
 
-import type { AccountsState, BotBinding, ConnectionState, GatewayAccount } from "@clawtrate/core";
+import {
+  parseModelRef,
+  type AccountsState,
+  type BotBinding,
+  type ConnectionState,
+  type GatewayAccount,
+} from "@clawtrate/core";
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
@@ -20,6 +26,7 @@ import { changedSince, leftOut, movedEffort, reviewedStart } from "./reviewed-st
 import { RunsOnSheet, type MoveRetry } from "./RunsOnSubscription.tsx";
 import {
   agentName,
+  canStartOn,
   carryOnElsewhere,
   carryOnWith,
   endsTriesLine,
@@ -112,11 +119,20 @@ export function WaitsForReset({
 }
 
 /** By a Try again that sends more than one message: how many (`Run.sendsAgain`). */
-export function SendsAll({ count, className }: { count: number | undefined; className?: string }) {
+export function SendsAll({
+  count,
+  className,
+  press = "Try again",
+}: {
+  count: number | undefined;
+  className?: string;
+  /** What the button says. */
+  press?: string;
+}) {
   if (count === undefined) return null;
   return (
     <p className={className} data-testid="sends-all">
-      Try again sends {count === 2 ? "both" : `all ${count}`} messages from this run.
+      {press} sends {count === 2 ? "both" : `all ${count}`} messages from this run.
     </p>
   );
 }
@@ -180,26 +196,50 @@ export function UsedUp({
     binding.account === used.account.id
       ? undefined
       : accounts.accounts.find((each) => each.id === binding.account);
+  // A task can override its bot's model. A default or an unknown alias may still be
+  // the same model, as can a different version of it.
+  const task = useClawtrateSelector((s) =>
+    used.model && chat ? s.tasksByBot[binding.botId]?.find((t) => t.key === chat) : undefined,
+  );
+  const next = parseModelRef(task?.modelOverride ?? task?.inheritedModel ?? binding.primary);
+  const family =
+    next?.provider === "claude"
+      ? /^(?:claude-)?(opus|sonnet|haiku)(?:-\d+(?:[.-]\d+)*)?(?:\[1m\])?$/i
+          .exec(next.model)?.[1]
+          ?.toLowerCase()
+      : undefined;
+  const changed =
+    used.model !== undefined &&
+    task !== undefined &&
+    binding.account === used.account.id &&
+    family !== undefined &&
+    family !== used.model.toLowerCase() &&
+    canStartOn(used.account, now);
   // Paused for the week past that reset, the message would only be stopped again.
   const outlastsId = useId();
   const ownButton = useRef<HTMLButtonElement>(null);
   const outlasts = useWeekOutlasts({
     botId: binding.botId,
-    at: movedTo === undefined && atReset ? atReset.at : null,
+    at: movedTo === undefined && !changed && atReset ? atReset.at : null,
     ...{ now, announce },
     fallbackFocus: atReset?.button ?? ownButton,
   });
   // Its writes only on a connection that is connected and may manage, as the engine's other writes.
   const live = connection.status === "connected" && connection.canManage;
-  // Try again only where it wouldn't just stop again: moved, or off the free models that are used up.
-  // Past the reset, the not-run card shows.
+  // Try again only where it wouldn't just stop again: moved, off the free models that are used up,
+  // or on a model the limit isn't about. Past the reset, the not-run card shows.
   const offFree = used.free === true && onOtherProvider(model);
-  const canRetry = live && retry !== null && (movedTo !== undefined || offFree);
+  const canRetry =
+    retry !== null &&
+    ((live && (movedTo !== undefined || offFree)) ||
+      (changed && connection.status === "connected" && connection.canOperate && !atReset?.waiting));
   const other =
-    live && movedTo === undefined ? carryOnWith(used.account, accounts.accounts, now) : undefined;
+    live && movedTo === undefined && !changed
+      ? carryOnWith(used.account, accounts.accounts, now)
+      : undefined;
   const bot = useClawtrateSelector((state) => state.bots.find((each) => each.id === binding.botId));
   const elsewhere =
-    live && movedTo === undefined && other === undefined && bot
+    live && movedTo === undefined && !changed && other === undefined && bot
       ? carryOnElsewhere(bot, used.account, accounts.accounts, now)
       : undefined;
   // The level it moves with is said beside the press, which sends that one.
@@ -262,13 +302,17 @@ export function UsedUp({
   const line =
     movedTo !== undefined
       ? W.nowRunsOn(botName, providerName(movedTo, accounts.accounts))
-      : used.until === null
-        ? forNow(name)
-        : until(name, untilWords(used.until, now));
-  const runs = movedTo !== undefined && runNow?.button;
-  const resetError = canRetry && movedTo !== undefined ? null : (atReset?.error ?? null);
+      : used.model && used.until !== null
+        ? `${W.modelLimit(used.model)} ${W.reportedReset(untilWords(used.until, now))}`
+        : used.until === null
+          ? forNow(name)
+          : until(name, untilWords(used.until, now));
+  const runs = (movedTo !== undefined || changed) && runNow?.button;
+  const resetError =
+    canRetry && (movedTo !== undefined || changed) ? null : (atReset?.error ?? null);
   const refused = error ?? (canRetry ? retry.error : null) ?? resetError;
-  const again = movedTo === undefined && atReset !== null && !atReset.waiting ? atReset : null;
+  const again =
+    movedTo === undefined && !changed && atReset !== null && !atReset.waiting ? atReset : null;
   const atButton = again && (
     <button
       ref={again.button}

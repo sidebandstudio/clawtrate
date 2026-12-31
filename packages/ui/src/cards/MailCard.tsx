@@ -102,6 +102,21 @@ export function MailCardView({
           </div>
         )}
       </MailLetter>
+      {/* Answer rights describe an open request. After it closes, the owner's own
+          marked device can also open the browser. This never enables Send. */}
+      {shown === "unconfirmed" &&
+        (env.connection.scopes.includes("owner") || env.connection.ownersDevice === true) && (
+          <div className="request-actions">
+            <a
+              className="button"
+              href={`https://mail.google.com/mail/?authuser=${encodeURIComponent(mail.from)}#sent`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open Sent
+            </a>
+          </div>
+        )}
       {declinable && (
         <div className="request-actions">
           {mine && (

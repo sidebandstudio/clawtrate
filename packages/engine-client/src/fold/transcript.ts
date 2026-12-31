@@ -227,6 +227,8 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return { kind: line.kind, reason: line.reason, name: line.name, path: line.path };
     case "skills-left":
       return { kind: line.kind, count: line.count };
+    case "google-access":
+      return { kind: line.kind, botId: line.botId, botSequence: line.botSequence };
     case "tools-shadowed":
       return { kind: line.kind, agent: line.agent };
     case "folder-tools-off":
@@ -725,6 +727,7 @@ const toldWords = ({ text, change, line }: Message): string =>
 
 /** What the line of a bot's change to one of the person's settings offers: Undo, while it may work. */
 const settingChangeOf = ({
+  botId,
   changeId,
   setting,
   undone,
@@ -734,6 +737,10 @@ const settingChangeOf = ({
   settingChange: {
     changeId,
     setting: settingId(setting),
+    // ask_again changes only the calling bot. Discard an inconsistent or incomplete key.
+    ...(isId(botId) &&
+      setting.slice(0, setting.lastIndexOf(":")) === `asks-again:${botId}` &&
+      setting.length > setting.lastIndexOf(":") + 1 && { rulesBotId: botId }),
     ...(setting.startsWith("agent-install:") && {
       installAgent: setting.slice("agent-install:".length),
     }),

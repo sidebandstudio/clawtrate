@@ -61,6 +61,7 @@ import {
   keepInstruction,
   sentAgain,
 } from "./turns/again-kept.ts";
+import type { AwakeTime } from "./turns/awake.ts";
 import { leftOutOf } from "./turns/left-out.ts";
 import { repeatsAnswer } from "./turns/repeats-answer.ts";
 import { writtenFrom } from "./tools/written.ts";
@@ -79,7 +80,7 @@ import {
   latestAttempt,
   queueTurn,
   refreshTask,
-  STOPPED_UNGIVEN,
+  stoppedUngivenIn,
   toRequest,
   TURN_PROJECTORS,
   turnView,
@@ -705,7 +706,7 @@ const SQL_WRITERS = `SELECT id, ${WHOSE} AS person_id, person_id AS sent_by, ${P
            FROM messages WHERE id IN (SELECT value FROM json_each(?))`;
 const SQL_MEMBERS_IN = `SELECT ${WHOSE} AS person_id FROM messages WHERE task_id = ?1
              AND ${allowedNow("messages")} = 'operate' AND NOT ${PRESSED}
-             AND (?2 = 0 OR NOT ${STOPPED_UNGIVEN})
+             AND (?2 = 0 OR NOT ${stoppedUngivenIn("?1")})
            UNION SELECT person_id FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
              AND ${allowedNow("handoffs")} = 'operate'`;
@@ -725,12 +726,12 @@ const SQL_USES_OWNERS = `SELECT 1 FROM connection_grants AS g
 const SQL_LINES_GOING_ON = "SELECT id, task_id, text FROM messages WHERE id >= ? AND id < ?";
 const SQL_LINK_REACH = `SELECT link.value AS link FROM tasks
              JOIN messages ON messages.task_id = tasks.id AND ${PERSON_WROTE}
-               AND messages.handed_to_json IS NULL AND NOT ${STOPPED_UNGIVEN}
+               AND messages.handed_to_json IS NULL AND NOT ${stoppedUngivenIn("?1")}
              JOIN json_each(messages.links_json) AS link
-           WHERE tasks.id = ? AND tasks.bot_id = ? AND tasks.archived_at IS NULL
+           WHERE tasks.id = ?1 AND tasks.bot_id = ?2 AND tasks.archived_at IS NULL
              AND NOT EXISTS (SELECT 1 FROM bots WHERE bots.id = tasks.bot_id
                AND bots.status = 'removed')
-             AND json_extract(link.value, '$.taskId') = ?`;
+             AND json_extract(link.value, '$.taskId') = ?3`;
 // A link on the copy of a message handed to another bot never reached this task's bot: nothing to tell.
 const SQL_UNTOLD_UNLINKS = `SELECT messages.id, link.value AS link FROM messages
              JOIN json_each(messages.links_json) AS link
@@ -749,7 +750,7 @@ const SQL_UNTOLD_LINES = `SELECT id FROM messages AS line
  * Reads the state rows; it has no way to write them. `pendingMail`: the live calls waiting on an
  * email's card, by its request's id, which name the account the card itself doesn't. `modelsThere`:
  * what the programs on other computers list, as those said last. `pendingDrafts`: as `pendingMail`,
- * of a draft's card.
+ * of a draft's card. `awake`: how long this computer was awake.
  */
 export function stateView(
   db: DatabaseSync,
@@ -761,6 +762,7 @@ export function stateView(
     { turnId: string; botId: string; connectionId: string }
   > = new Map(),
   movingBots: ReadonlySet<string> = new Set(),
+  awake?: AwakeTime,
 ): StateView {
   const turns = turnView(db);
   const beganWith = (taskId: string): string | null => {
@@ -770,6 +772,7 @@ export function stateView(
   return {
     modelsThere,
     movingBots,
+    awake,
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
     },

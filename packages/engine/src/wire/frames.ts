@@ -1680,6 +1680,8 @@ export type TaskLine =
    * settings of Claude Code's. Once a task. The sentence is `folderAsksEachText`.
    */
   | { kind: "folder-asks-each" }
+  /** The bot that couldn't use Google. No account, address or grant travels with this line. */
+  | { kind: "google-access"; botId: string; botSequence: number }
   /**
    * `folder-settings-off`: the bot asks before changes and works without settings in its folder that
    * don't go with it, and without what `missing` names of the folder, and some or all of its
@@ -1907,6 +1909,11 @@ export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed
 export const RULES_CHOICE = "rules";
 /** A turn's `failureChoice` when what is used up is its agent's own free models, not the agent. */
 export const FREE_MODELS_CHOICE = "free-models";
+/** A usage limit confirmed for one Claude Code model family alone. */
+export const isModelLimitChoice = (
+  choice: unknown,
+): choice is "seven_day_opus" | "seven_day_sonnet" =>
+  choice === "seven_day_opus" || choice === "seven_day_sonnet";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
 /** `model-refused`: the agent's program would not run the turn's model, effort or speed. */
 /**
@@ -2047,7 +2054,8 @@ export interface Turn {
    * (an agent's own model id, which may name its provider). For `model-refused`, the model the turn
    * asked for, when it named one. For `other`, `RULES_CHOICE` when a rule of the bot's its agent
    * can't be held to stopped it: what to change is the bot's rules. For `usage-limit`,
-   * `FREE_MODELS_CHOICE` when it is the limit of the agent's own free models. Not there for any
+   * `FREE_MODELS_CHOICE` for the agent's own free models, or the weekly window for a single
+   * Claude Code model family (`isModelLimitChoice`). Not there for any
    * other failure.
    */
   failureChoice?: string;
@@ -2578,7 +2586,8 @@ export interface AgentRequest {
   /** open, answered, skipped, or closed when its turn ended first (an approval; a question stays open). */
   status: string;
   /**
-   * `{ optionId }` or `{ text }`. An approval's carries `always: true` when the person answered
+   * `{ optionId }` or `{ text }`. Several options chosen together are `{ text, optionIds }`, the text
+   * being their labels. An approval's carries `always: true` when the person answered
    * "Always allow", with `on`, the machine's id, for one given in a turn on a machine bots work on,
    * and `standing: true` when the engine answered it from such an answer before,
    * without asking: no card shows for that one.
@@ -2628,6 +2637,11 @@ export interface AgentRequest {
    * from an older engine or computer.
    */
   optionsOnly?: true;
+  /**
+   * A question that takes several of `options`: answered with `{ optionIds }`, or like any other. An
+   * older engine or computer never says so, and an app from before it takes one answer.
+   */
+  several?: true;
   /**
    * What became of the answer to a `secret` question, whose words the record never has: `sending`
    * until its bot's program was handed it (`given`). `unsure` when the engine can't tell, and
@@ -3914,6 +3928,8 @@ export interface ShellAgent {
    * then.
    */
   updateTo?: string;
+  /** The same, where any later version within its first number will do too. */
+  updateFrom?: string;
   /** Update was pressed, and waits for the bots at work on the program here to finish. */
   updateWaits?: true;
   /** While that update runs, with `installing`, which an app from before this field goes by. */
@@ -4182,6 +4198,8 @@ export interface ShellTask extends Task {
    * Never in the record, so a restart ends it. An app from before it ignores it.
    */
   loadsTools?: true;
+  /** Only while the engine checks an app for the task's running turn. */
+  checkingApp?: true;
   /**
    * In the last minutes before the time limit stops its run: how many whole minutes are left, as the
    * engine counts them. Absent while the run waits for the person. To an app that asks alone
@@ -4856,6 +4874,8 @@ export interface Shell {
   subscriptions: ShellSubscription[];
   /** Account metadata and bot grants, for the owner alone. */
   connections?: ShellConnection[];
+  /** To the owner with a team and no account yet: would each read need approval? */
+  connectionReadsAsk?: boolean;
   /** Slack and Discord; absent for anyone who can't link a bot, and from an engine that offers neither. */
   serviceLinks?: ShellServiceLinks;
   /** The engine's own settings; absent from an engine before them. */
@@ -5440,6 +5460,8 @@ export type RefusalKind =
   // A removed bot whose purge would take apps its question didn't tell of: it goes back on the list.
   | "bot-kept"
   | "undo-blocked"
+  // Restoring an action removed by ask_again would exceed this bot's Always allow limit.
+  | "undo-rules-full"
   | "undo-unfinished"
   | "undo-unknown"
   // A bot has its own skill of a shared one's name: asked again with `archiveOwn`, it gives way.
@@ -5448,6 +5470,8 @@ export type RefusalKind =
   | "app-record-changed"
   // A bot's weekly limit is reached: the result carries `weekLimit` (`WeekLimitRefused`).
   | "week-limit"
+  // A Stop that reached its bot and isn't in the record yet, so a restart can lose it.
+  | "unconfirmed"
   | ConnectionRefusal;
 export function isConnectionRefusal(kind: unknown): kind is ConnectionRefusal {
   return (
@@ -5730,6 +5754,8 @@ export type ServerFrame =
       kind?: RefusalKind;
       /** With `week-limit`: what the box needs. */
       weekLimit?: WeekLimitRefused;
+      /** The brief that prevented a second create in this chat, if still there. */
+      briefId?: string;
       /** For readers with `app-record-changed`: the record's id, and what it is now, null for one removed. */
       recordId?: string;
       record?: AppRecord | null;
