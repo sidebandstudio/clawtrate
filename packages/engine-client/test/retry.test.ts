@@ -19,6 +19,7 @@ import {
   type BridgeSession,
 } from "@clawtrate/core";
 import { UnansweredError, type LateAnswer, type ScriptStep } from "@clawtrate/agents";
+import type { AgentRequest, WorkItem } from "@clawtrate/engine/wire";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { routineWords } from "../../ui/src/message-words.ts";
@@ -575,6 +576,33 @@ describe("Send again on a run stopped before its bot had the message", () => {
     const turn = me.client.record(key)!.turns.find((each) => each.messageId === messageId)!;
     expect(foldedRun(turn, [], [], null)).toHaveProperty("notGiven", true);
     expect(foldedRun({ ...turn, ...more }, [], [], null)).not.toHaveProperty("notGiven");
+  });
+
+  it("#8692: one whose engine doesn't say whether the bot had it is never said not to have", async () => {
+    const { me, key, messageId } = await stoppedEarly();
+    const turn = me.client.record(key)!.turns.find((each) => each.messageId === messageId)!;
+    const { handed, ...silent } = turn;
+    expect(handed).toBe(false);
+    expect(foldedRun(silent, [], [], null)).not.toHaveProperty("notGiven");
+  });
+
+  it("#8692: one with a step or a card is never said not to have reached the bot", async () => {
+    const { me, key, messageId } = await stoppedEarly();
+    const turn = me.client.record(key)!.turns.find((each) => each.messageId === messageId)!;
+    const of = { turnId: turn.id, taskId: key };
+    const step: WorkItem = {
+      ...{ id: "i1", ...of, title: "ls", detail: null, ordinal: 1 },
+      kind: "command",
+      status: "completed",
+    };
+    const card: AgentRequest = {
+      ...{ id: "q1", ...of, prompt: "Which bed?", options: [], answer: null, createdAt: 1 },
+      kind: "question",
+      status: "skipped",
+    };
+    expect(foldedRun(turn, [], [], null)).toHaveProperty("notGiven", true);
+    expect(foldedRun(turn, [step], [], null)).not.toHaveProperty("notGiven");
+    expect(foldedRun(turn, [], [card], null)).not.toHaveProperty("notGiven");
   });
 
   it("#8692: one stopped early once more is offered itself, and the first one isn't", async () => {
