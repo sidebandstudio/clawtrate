@@ -291,6 +291,16 @@ const count = (calls: string[], kind: string) => calls.filter((call) => call ===
 
 const FAILED = { away: "failed", here: "not-finished" } as const;
 
+it("#8412: Welcome reopens a local sign-in at its waiting step with Cancel", async () => {
+  const page = mount(false, row({ signingIn: true, signingInId: "mine" }));
+  pages.push(page);
+  await page.open();
+  expect(page.status()).toBe(W.waitingFor("Codex"));
+  expect(page.has(W.signIn)).toBe(false);
+  await page.press(W.cancel);
+  expect(page.calls).toEqual(["stopAgentSignIn"]);
+});
+
 it("#5929: Cancel stays cancelled when a look remounts the step, until the next press", async () => {
   const copilot = row({ agent: "copilot", canSignIn: false, signsInBy: "page" });
   const page = mount(true, copilot, true);
@@ -442,7 +452,7 @@ for (const away of [true, false]) {
       pages.push(page);
       await page.open();
       await page.press(W.signIn);
-      const words = "Work's folder has moved or changed. Confirm it in Settings.";
+      const words = "Work's folder has moved or changed.";
       await page.refuse(0, words);
       expect(page.seen()).toEqual({ code: false, waiting: false, failed: true, retry: true });
       expect(page.failedLine()).toBe(words);

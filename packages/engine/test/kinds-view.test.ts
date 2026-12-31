@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { answerForKinds, listsByKind, shellForKinds } from "../src/kinds-view.ts";
 import { createAsker } from "../src/tasks/asking.ts";
-import { KINDS_READ_UNNAMED, offerUnreleased } from "../src/wire/frames.ts";
+import { KINDS_READ_UNNAMED, offerUnreleased, type ShellConnection } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
@@ -68,6 +68,25 @@ const agentsOf = (shell: Frame) => ({
 });
 
 describe("the agent kinds a connection is sent", () => {
+  it("#8823: an app isn't told that access is paused for a bot whose kind it can't read", () => {
+    const { held } = record();
+    const desk: ShellConnection = {
+      id: "desk",
+      provider: "google",
+      address: "desk@example.com",
+      state: "connected",
+      scopes: [],
+      connectedAt: 1,
+      grants: [],
+      heldBots: ["bot-1", "otto"],
+    };
+    const shell = { ...held.shell(), connections: [desk] };
+    const heldFor = (...kinds: string[]) =>
+      shellForKinds(shell, new Set(kinds)).connections![0]!.heldBots;
+    expect(heldFor("codex", "claude")).toEqual(["bot-1"]);
+    expect(heldFor("codex", "claude", "opencode")).toEqual(["bot-1", "otto"]);
+  });
+
   it("an app that names none is sent Codex and Claude Code alone", async () => {
     const { held } = record();
     const { port } = await serve(held);
@@ -220,6 +239,18 @@ describe("an answer as an app that reads some kinds is sent it", () => {
     // A page of a bot it is sent alone, as it is.
     const own = { runs: [{ id: "r3", checkInId: "a", botId: "bot-1" }], next: null };
     expect(answerForKinds("checkins.runs", own, kinds, left)).toBe(own);
+    // #6680: nor who waits for a bot, where that is one it is not sent. The teams stay as they are.
+    const waited = {
+      teams: [{ id: "t" }],
+      waiting: [
+        { botId: "bot-1", by: "bot" },
+        { botId: "kira", by: "bot" },
+      ],
+    };
+    expect(answerForKinds("bot.teams", waited, kinds, left)).toEqual({
+      teams: [{ id: "t" }],
+      waiting: [{ botId: "bot-1", by: "bot" }],
+    });
     // An answer it lists nothing of, or of another kind, as it is.
     const whole = { agents: [{ agent: "codex" }] };
     expect(answerForKinds("agents.look", whole, kinds, left)).toBe(whole);

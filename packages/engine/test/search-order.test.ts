@@ -60,9 +60,10 @@ function planOf(botId: string | null): string[] {
   const db = new DatabaseSync(path);
   onTestFinished(() => db.close());
   db.function("fold", (text) => text);
+  db.function("matches_phrase", { varargs: true }, () => 0);
   return db
     .prepare(`EXPLAIN QUERY PLAN ${searchPage(db, botId)}`)
-    .all("plums", botId, botId, null, null, null, null, 10)
+    .all("plums", "plums", botId, botId, 6000, "m-today", 10)
     .map((row) => String(row.detail));
 }
 
@@ -112,9 +113,9 @@ describe("#5362: the messages by when they were sent", () => {
     expect(messages()).toEqual(kept.map((row) => ({ ...row, app_id: null })));
   });
 
-  it("#5362: a page of a search is read in that order, never by going through every message or sorting them", () => {
+  it("#7385: a page of a search is read in that order from where the page before ended, never by going through every message or sorting them", () => {
     const plan = planOf(null);
-    expect(plan[0]).toBe("SCAN messages USING INDEX messages_by_time");
+    expect(plan[0]).toBe("SEARCH messages USING INDEX messages_by_time ((created_at,id)<(?,?))");
     expect(plan.filter((step) => /TEMP B-TREE|SCAN (tasks|messages$)/.test(step))).toEqual([]);
   });
 
@@ -124,6 +125,28 @@ describe("#5362: the messages by when they were sent", () => {
     expect(plan.some((step) => /SEARCH messages USING INDEX \S+ \(task_id=\?\)/.test(step))).toBe(
       true,
     );
+  });
+
+  it("#7385: messages sent at the same moment are each found once, also when a page ends between them", () => {
+    const { path, run } = before();
+    run((db) =>
+      db.exec(`INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+        VALUES ('m-same-1', 'now', 'bot', 'Plums', 'complete', 5000, 2),
+          ('m-same-2', 'now', 'bot', 'Plums', 'complete', 5000, 3)`),
+    );
+    for (const botId of [undefined, "bot-1"]) {
+      const all: string[] = [];
+      for (let after: unknown; after !== null;) {
+        const { hits, next } = found(path, {
+          limit: 1,
+          ...(botId === undefined ? {} : { botId }),
+          ...(after === undefined ? {} : { after }),
+        });
+        all.push(...hits.map(({ messageId }) => messageId));
+        after = next;
+      }
+      expect(all, botId).toEqual(["m-today", "m-week", "m-same-2", "m-same-1", "m-year"]);
+    }
   });
 
   it("#5362: a search of one bot finds the same messages in the same order, with few of them and with many", () => {

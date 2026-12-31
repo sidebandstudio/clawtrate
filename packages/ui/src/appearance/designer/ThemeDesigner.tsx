@@ -2,6 +2,10 @@
 // of the person's own agents, and put in use across the app at once, with Refine, New and Undo.
 // Without the question call, Appearance still offers the local wallpaper picker.
 
+import { signInTarget } from "../../setup/SignInButton.tsx";
+import { requestAgentsPage } from "../../setup/agents-page.ts";
+import { requestProvidersPage } from "../../bots/providers-page.ts";
+import { runsComputer } from "../../access.ts";
 import { themePanel, useEditingTheme } from "../theme-panel.ts";
 import { ImageChoice } from "./ImageChoice.tsx";
 import { imagePlan, imagePreference, rememberImages } from "./image-plan.ts";
@@ -21,8 +25,7 @@ import { useBridge, useClawtrateState } from "../../bridge.tsx";
 import { haptic } from "../../haptics.ts";
 import { ArrowUpIcon, CheckIcon, ChevronIcon, ClockIcon, UndoIcon } from "../../icons.tsx";
 import { Menu, type MenuEntry } from "../../Menu.tsx";
-import { CloseSettings, OpenSettings } from "../../settings-close.ts";
-import { SETTINGS_SECTIONS, sectionNameOn } from "../../settings-meta.ts";
+import { CloseSettings } from "../../settings-close.ts";
 import { useUndoOffer } from "../../undo-shortcut.ts";
 import { AdjustTheme } from "../AdjustTheme.tsx";
 import { ownPicture } from "../scene.ts";
@@ -61,8 +64,7 @@ import "./designer.css";
 export const COST_LINE = "Uses your plan, like any message.";
 export const costLine = (scale: boolean) => (scale ? `${COST_LINE} ${HIGHER_COSTS}` : COST_LINE);
 /** Where no agent of the person's can be asked yet. */
-export const NO_AGENT_LINE =
-  "Designing a theme needs Claude Code or Codex. Set one up under Providers.";
+export const NO_AGENT_LINE = "Designing a theme needs Claude Code or Codex.";
 /**
  * Where a chat's `/theme` brought its words: the subscription it remembered, by name where one is
  * known, can't be asked.
@@ -72,7 +74,46 @@ export const unavailableLine = (name?: string) =>
     ? "Choose where to design this."
     : `${name} isn't available now, so choose where to design this.`;
 const PLACEHOLDER = "Describe a color palette…";
-const [, ACCOUNTS] = SETTINGS_SECTIONS.find(([id]) => id === "accounts")!;
+
+/** Setup waits behind Settings. A named subscription opens inside Settings instead. */
+function StudioSetup({ subscription }: { subscription?: string }) {
+  const state = useClawtrateState();
+  const bridge = useBridge();
+  const close = useContext(CloseSettings);
+  const target = (current: typeof state) => {
+    const { connection, engineAgents } = current;
+    if (
+      !connection.engine ||
+      connection.status !== "connected" ||
+      !connection.canManage ||
+      !connection.canOperate ||
+      connection.saved !== undefined ||
+      !runsComputer(connection) ||
+      connection.gatewayId !== state.connection.gatewayId ||
+      connection.target !== state.connection.target
+    )
+      return null;
+    if (subscription) return signInTarget(current, subscription);
+    return engineAgents?.some(({ agent }) => agent === "claude" || agent === "codex")
+      ? { agent: null }
+      : null;
+  };
+  const shown = target(state);
+  if (!shown || (shown.agent !== undefined && !close)) return null;
+  const open = () => {
+    const next = target(bridge.getState());
+    if (!next || next.agent !== shown.agent) return;
+    if (next.agent === undefined) {
+      if (shown.agent === undefined && next.account === shown.account)
+        requestProvidersPage(next.account);
+    } else if (close && requestAgentsPage(next.agent)) close();
+  };
+  return (
+    <button className="button" type="button" data-size="sm" onClick={open}>
+      {subscription ? "Sign in" : "Set up"}
+    </button>
+  );
+}
 
 function Spark() {
   return (
@@ -507,8 +548,7 @@ export function DesignerCard({
   const count = studio.references.filter((reference) => !reference.moving).length;
   const [preference, prefer] = useState(imagePreference);
   const [needsPlan, showPlanHelp] = useState(false);
-  const openSettings = useContext(OpenSettings);
-  const accountsName = sectionNameOn(connection.engine === true, "accounts", ACCOUNTS);
+  const imageSubscription = choice?.recipient === "Codex" ? choice.subscription : "codex";
   const [replace, allowReplace] = useState<{ target: string; wallpaper: string }>();
   const extended = useSyncExternalStore(
     host.subscribe ?? NO_SUBSCRIBE,
@@ -656,7 +696,9 @@ export function DesignerCard({
       </div>
       {askable.length === 0 || choice === null ? (
         <>
-          <p className="td-none">{NO_AGENT_LINE}</p>
+          <p className="td-none">
+            {NO_AGENT_LINE} <StudioSetup />
+          </p>
           {host.wallpaper && (
             <form
               className="td-composer"
@@ -707,6 +749,14 @@ export function DesignerCard({
               {studio.failure && (
                 <p role="alert" className="td-error">
                   {studio.failure}
+                  {studio.signIn &&
+                    studio.signInOn != null &&
+                    studio.signInOn === connection.gatewayId && (
+                      <>
+                        {" "}
+                        <StudioSetup subscription={studio.signIn} />
+                      </>
+                    )}
                 </p>
               )}
               {replaced && (
@@ -864,17 +914,7 @@ export function DesignerCard({
         <div className="td-image-billing" aria-live="polite">
           {needsPlan && !painter ? (
             <>
-              GPT Image needs a ChatGPT plan. Connect one in{" "}
-              <a
-                href="#accounts"
-                onClick={(event) => {
-                  event.preventDefault();
-                  openSettings?.("accounts");
-                }}
-              >
-                {accountsName}
-              </a>
-              , or continue without it.
+              GPT Image needs a paid ChatGPT plan. <StudioSetup subscription={imageSubscription} />
             </>
           ) : (
             plan.line

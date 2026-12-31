@@ -26,11 +26,13 @@ import { basename, dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   ALREADY_SAVING,
+  chosenFolder,
   downloadMark,
   HANDED_SAVE_STALLED,
   MARK_TIMEOUT_MS,
   MAX_REMEMBERED_BYTES,
   safeFileName,
+  saveFailure,
   untilStopped,
   writeExactly,
   writeNew,
@@ -39,6 +41,7 @@ import {
   type NewFileFs,
   type RunProgram,
   type SaveFs,
+  type WriteMark,
 } from "../src/main/save.ts";
 import type * as Save from "../src/main/save.ts";
 import type * as LowPower from "../src/main/low-power.ts";
@@ -144,6 +147,10 @@ vi.mock("electron", () => {
     app,
     autoUpdater: { on() {}, removeListener() {} },
     BrowserWindow,
+    screen: {
+      getPrimaryDisplay: () => ({ workArea: { x: 0, y: 24, width: 1440, height: 840 } }),
+      getAllDisplays: () => [],
+    },
     dialog: {
       showSaveDialog: (options: { defaultPath: string }) =>
         new Promise<Chosen>((answer) => electron.dialogs.push({ options, answer })),
@@ -159,7 +166,11 @@ vi.mock("electron", () => {
       createFromBitmap: () => ({}),
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
-    Menu: { buildFromTemplate: () => ({}), setApplicationMenu() {} },
+    Menu: {
+      buildFromTemplate: () => ({}),
+      setApplicationMenu() {},
+      getApplicationMenu: () => null,
+    },
     Tray: class {
       setTitle() {}
       setContextMenu() {}
@@ -596,6 +607,38 @@ describe("saving a file the Work pane holds", () => {
     expect(readFileSync(target, "utf8")).toBe("earlier");
   });
 
+  it("#7070: a save the system refused says why and what to do, never in the system's own words", async () => {
+    const dir = folder();
+    const coded = (code: string) =>
+      Object.assign(new Error(`${code}: as the system says it, open '${dir}/a.md'`), { code });
+    const said = async (code: string) => {
+      const failing: SaveFs = { ...real, writeFile: async () => Promise.reject(coded(code)) };
+      const result = await writeExactly(failing, join(dir, "a.md"), bytes, noMark);
+      expect(result).toMatchObject({ status: "failed", target: "absent" });
+      return (result as { message: string }).message;
+    };
+    expect(await said("ENOSPC")).toBe(
+      "There isn't enough room on the disk. Free some space, then save it again.",
+    );
+    expect(await said("EDQUOT")).toBe(
+      "You've used up your space on that disk. Free some of it, then save it again.",
+    );
+    for (const code of ["EROFS", "ENOENT", "ENAMETOOLONG", "EBUSY", "EIO", "EFBIG"])
+      expect(await said(code)).not.toMatch(new RegExp(`${code}|as the system|a\\.md`));
+    expect(saveFailure(coded("EACCES"), "darwin")).toBe(
+      "Clawtrate isn't allowed to write there. Choose where to save it again.",
+    );
+    // Windows says the same of a file another program holds open.
+    expect(saveFailure(coded("EPERM"), "win32")).toBe(
+      "Another program may have this file open. Close it there and try again.",
+    );
+    // What the app or the engine said is said as it is.
+    expect(saveFailure(new Error(HANDED_SAVE_STALLED))).toBe(HANDED_SAVE_STALLED);
+    // The system's words without their code, as the engine passes them on, are left out too.
+    for (const words of ["gone from /private", "gone from C:\\Users", "Bot moss: EACCES."])
+      expect(saveFailure(new Error(words))).toBe("The file didn't load.");
+  });
+
   it("F-319: a write that failed and left something else says it may be incomplete", async () => {
     const dir = folder();
     const target = join(dir, "notes.md");
@@ -751,7 +794,7 @@ describe("saving a file the Work pane holds", () => {
     expect(safeFileName(`${"b".repeat(255)}`)).toBe("b".repeat(255));
   });
 
-  it("#4313: files saved from a chat are marked as downloads by xattr, the path its own argument, on macOS only", async () => {
+  it("#4313: files saved from a chat are marked as downloads by xattr, the path its own argument, on macOS", async () => {
     const runs: Array<{ program: string; args: string[]; timeoutMs: number }> = [];
     const run: RunProgram = async (program, args, timeoutMs) => {
       runs.push({ program, args, timeoutMs });
@@ -767,8 +810,87 @@ describe("saving a file the Work pane holds", () => {
       },
     ]);
     expect(downloadMark(at)).toBe(`0081;${(at / 1000).toString(16)};Clawtrate;`);
-    for (const platform of ["linux", "win32"] as const) await markDownloaded(path, run, platform);
+    await markDownloaded(path, run, "linux");
     expect(runs).toHaveLength(1);
+  });
+
+  it("a file saved on Windows carries Windows' mark of a download, written to the file itself", async () => {
+    const written: string[][] = [];
+    const never: RunProgram = async () => {
+      throw new Error("no program is run");
+    };
+    const mark = (path: string, platform: NodeJS.Platform) =>
+      markDownloaded(path, never, platform, undefined, undefined, async (...given) => {
+        written.push(given);
+      });
+    const path = "D:\\Plans\\plan (1).docx";
+    expect(await mark(path, "win32")).toBe(true);
+    expect(written).toEqual([[`${path}:Zone.Identifier`, "[ZoneTransfer]\r\nZoneId=3\r\n"]]);
+    // Another computer's folder can hold it. A Linux disk would keep it as a file of its own.
+    await mark("\\\\studio\\plans\\plan.docx", "win32");
+    expect(written).toHaveLength(2);
+    for (const linux of ["\\\\wsl.localhost\\Ubuntu\\plan.docx", "\\\\WSL$\\Ubuntu\\plan.docx"])
+      expect(await mark(linux, "win32")).toBe(true);
+    await mark("/srv/plan.docx", "linux");
+    expect(written).toHaveLength(2);
+  });
+
+  it("a file is saved on Windows where the drive can't keep the mark, or never answers for it", async () => {
+    const target = join(folder(), "plan.txt");
+    writeFileSync(target, "an older plan");
+    const give = (write: WriteMark, limitMs?: number) =>
+      writeExactly(real, target, Buffer.from("the plan"), (path) =>
+        markDownloaded(path, undefined, "win32", undefined, limitMs, write),
+      );
+    const saved = { status: "saved", name: "plan.txt" };
+    const refuses = async () => {
+      throw Object.assign(new Error("invalid name"), { code: "EINVAL" });
+    };
+    expect(await give(refuses)).toEqual(saved);
+    expect(readFileSync(target, "utf8")).toBe("the plan");
+    expect(await give(() => new Promise(() => {}), 5)).toEqual(saved);
+    expect(readFileSync(target, "utf8")).toBe("the plan");
+  });
+
+  it("a file saved on Windows over an older one is marked before it replaces that one, and a save cut off marks nothing", async () => {
+    const dir = folder();
+    const target = join(dir, "plan.txt");
+    writeFileSync(target, "older");
+    const seen: Array<{ marked: string; held: string; there: string }> = [];
+    const mark: Mark = (path) =>
+      markDownloaded(path, undefined, "win32", undefined, undefined, async (at) => {
+        seen.push({
+          marked: at.slice(dir.length + 1),
+          held: readFileSync(path, "utf8"),
+          there: readFileSync(target, "utf8"),
+        });
+      });
+    const give = (cutOff: boolean) =>
+      writePieces(
+        { ...real, open },
+        target,
+        6,
+        (async function* () {
+          yield new TextEncoder().encode("pie");
+          if (cutOff) throw new Error("The disk went away.");
+          yield new TextEncoder().encode("ces");
+        })(),
+        mark,
+      );
+    expect(await give(true)).toMatchObject({ status: "failed", target: "unchanged" });
+    expect(seen).toEqual([]);
+    expect(readFileSync(target, "utf8")).toBe("older");
+    expect(readdirSync(dir)).toEqual(["plan.txt"]);
+    expect(await give(false)).toEqual({ status: "saved", name: "plan.txt" });
+    expect(seen).toEqual([
+      {
+        marked: expect.stringMatching(/^\.[0-9a-f]{12}\.part:Zone\.Identifier$/u),
+        held: "pieces",
+        there: "older",
+      },
+    ]);
+    expect(readFileSync(target, "utf8")).toBe("pieces");
+    expect(readdirSync(dir)).toEqual(["plan.txt"]);
   });
 
   it("#4313: a file system that can't hold the mark keeps the file, and a stuck mark is given up", async () => {
@@ -836,6 +958,32 @@ describe("saving a file into a folder", () => {
     ["a disk with hard links", everything],
     ["a disk without them", noLinks],
   ] as const) {
+    it(`#8096: moving a folder after the file takes its name keeps that save and stops the next on ${disk}`, async () => {
+      const parent = folder();
+      const dir = join(parent, "chosen");
+      const moved = join(parent, "moved");
+      mkdirSync(dir);
+      const check = await chosenFolder(fs, dir);
+      let decoy = "";
+      const moveAfter = (finish: NewFileFs["link"]) => async (from: string, to: string) => {
+        await finish(from, to);
+        renameSync(dir, moved);
+        mkdirSync(dir);
+        decoy = from;
+        writeFileSync(decoy, "another file");
+      };
+      const moving = { ...fs, link: moveAfter(fs.link), rename: moveAfter(fs.rename) };
+      await expect(
+        writeNew(moving, dir, "plan.pdf", bytes.length, inPieces(bytes), noMark, check),
+      ).resolves.toBe("plan.pdf");
+      expect(readFileSync(join(moved, "plan.pdf")).equals(bytes)).toBe(true);
+      expect(readFileSync(decoy, "utf8")).toBe("another file");
+      await expect(
+        writeNew(fs, dir, "next.pdf", bytes.length, inPieces(bytes), noMark, check),
+      ).rejects.toThrow("folder changed");
+      expect(readdirSync(dir)).toEqual([basename(decoy)]);
+    });
+
     it(`#4313: a file saved into a folder never replaces one there, but takes the next free name, on ${disk}`, async () => {
       const dir = folder();
       writeFileSync(join(dir, "plan.pdf"), "the person's own");
@@ -1173,6 +1321,7 @@ describe("the main process's save handler", () => {
             stamp: STAMP,
           },
         );
+      marks.length = 0;
       for (const changed of [1, 2]) {
         electron.apply
           .mockResolvedValueOnce({
@@ -1188,6 +1337,8 @@ describe("the main process's save handler", () => {
         expect(await result).toMatchObject(
           changed === 1 ? { status: "saved" } : { status: "failed", target: "unchanged" },
         );
+        expect(marks).toHaveLength(1);
+        expect(marks[0]!.held).toEqual(readFileSync(target));
         expect(electron.apply).toHaveBeenLastCalledWith({
           type: "exportApp",
           appId: "a",
@@ -1644,23 +1795,37 @@ describe("the main process's save handler", () => {
           part: {
             name: "part.bin",
             size: 9,
+            pieces: [
+              piece(5, 1),
+              Object.assign(new Error("ENOSPC: no space left on device, write '/private/x'"), {
+                code: "ENOSPC",
+              }),
+            ],
+          },
+          lost: {
+            name: "lost.bin",
+            size: 9,
             pieces: [piece(5, 1), new Error("gone from /private")],
           },
           huge: { name: "huge.bin", size: MAX_SENT_FILE_BYTES + 1, pieces: [piece(5, 1)] },
           z: { name: "z.bin", pieces: [piece(5, 2)] },
         });
         const dir = folder();
-        const pending = saveAll(await opened(), ["a", "part", "huge", "missing", "z"]);
+        const pending = saveAll(await opened(), ["a", "part", "lost", "huge", "missing", "z"]);
         await pickerOpened();
         choose(dir);
-        // Why one failed stays here: a file system's own words name the folder.
+        // Each says why, never in a file system's own words, which name the folder.
         expect(await pending).toEqual({
           status: "done",
           files: [
             { status: "saved", name: "a.bin" },
-            { status: "failed" },
-            { status: "failed" },
-            { status: "failed" },
+            {
+              status: "failed",
+              message: "There isn't enough room on the disk. Free some space, then save it again.",
+            },
+            { status: "failed", message: "The file didn't load." },
+            { status: "failed", message: fileTooLarge("huge.bin") },
+            { status: "failed", message: "The file didn't load." },
             { status: "saved", name: "z.bin" },
           ],
         });
@@ -1672,9 +1837,49 @@ describe("the main process's save handler", () => {
         servingAll({});
         expect(await saveAll(await opened(), ["a", "b"])).toEqual({
           status: "done",
-          files: [{ status: "failed" }, { status: "failed" }],
+          files: [
+            { status: "failed", message: "The file didn't load." },
+            { status: "failed", message: "The file didn't load." },
+          ],
         });
         expect(electron.pickers).toHaveLength(0);
+      });
+
+      it("#7509: a batch stops if a different folder takes the chosen folder’s name", async () => {
+        const served = servingAll({
+          first: { name: "first.txt", pieces: [piece(6, 1)] },
+          second: { name: "second.txt", pieces: ["wait", piece(5, 2)] },
+          last: { name: "last.txt", pieces: [piece(4, 3)] },
+        });
+        const dir = join(folder(), "chosen");
+        mkdirSync(dir);
+        const pending = saveAll(await opened(), ["first", "second", "last"]);
+        await pickerOpened();
+        choose(dir);
+        await vi.waitFor(() => expect(served.read).toContain("second"));
+        let other = "";
+        // The stream is closed by the time the mark is applied, even on Windows.
+        marking.during = () => {
+          const temp = marks.at(-1)!.path;
+          renameSync(dir, dir + "-moved");
+          mkdirSync(dir);
+          other = basename(temp);
+          writeFileSync(temp, "unrelated");
+        };
+        served.go();
+        const message = "The file or its folder changed. Choose where to save it again.";
+        expect(await pending).toEqual({
+          status: "done",
+          files: [
+            { status: "saved", name: "first.txt" },
+            { status: "failed", message },
+            { status: "failed", message },
+          ],
+        });
+        expect(served.read).not.toContain("last");
+        expect(readdirSync(dir)).toEqual([other]);
+        expect(readFileSync(join(dir, other), "utf8")).toBe("unrelated");
+        expect(readFileSync(join(dir + "-moved", "first.txt"))).toEqual(Buffer.from(piece(6, 1)));
       });
 
       it("#4313: a closed folder picker reads and writes nothing", async () => {

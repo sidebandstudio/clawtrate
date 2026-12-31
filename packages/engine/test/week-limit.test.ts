@@ -399,6 +399,7 @@ describe("a bot's weekly limit", () => {
     e.limit({ tokens: 1_000_000 });
     const spent = { status: "failed", failureKind: "usage-limit", failureMessage: "No." };
     e.end(e.asked().turnId, undefined, spent);
+    e.end(e.asked().turnId, undefined, { ...spent, failureKind: "busy" });
     expect(e.told()).toEqual([]);
     const early = e.begun(e.commit("message.send", { taskId: e.main(), text: "Go" }).events);
     e.commit("turn.begin", { turnId: early });
@@ -984,6 +985,45 @@ describe("a weekly limit for this week only", () => {
   });
 });
 
+describe("#7191: a limit for one week only, put back with the end it had", () => {
+  const LIMIT = { tokens: 1000, pause: true, once: true };
+  const back = (e: Engine, more: Sent) =>
+    e.send("bot.update", { botId: "otto", weekLimit: LIMIT, ...more }).receipt;
+
+  it("#7191: it ends as it would have, and once its week is over by the engine's clock it is refused and nothing changes", () => {
+    const e = engine();
+    e.limit(LIMIT);
+    const { until } = e.shown()!;
+    e.limit(null);
+    // The last moment of that week, and the first of the next.
+    e.set(until! - 2);
+    expect(back(e, { weekLimitUntil: until }).status).toBe("accepted");
+    expect(e.shown()).toEqual({ tokens: 1000, pause: true, until, held: true });
+    e.limit(null);
+    e.set(until! - 1);
+    expect(back(e, { weekLimitUntil: until, label: "Garden" })).toMatchObject({
+      status: "refused",
+      error: "That limit was for one week only, and that week is over.",
+    });
+    expect(e.shown()).toBeNull();
+    // One set anew holds for the new week, as ever.
+    expect(back(e, {}).status).toBe("accepted");
+    expect(e.shown()?.until).toBe(weekOf(e.now()).to);
+  });
+
+  it("#7191: an end is only taken with a limit for one week", () => {
+    const e = engine();
+    for (const wrong of [
+      { weekLimitUntil: "soon" },
+      { weekLimitUntil: 1.5 },
+      { weekLimitUntil: WEEK.to, weekLimit: { ...LIMIT, once: false } },
+      { weekLimitUntil: WEEK.to, weekLimit: null },
+    ])
+      expect(back(e, wrong).status, JSON.stringify(wrong)).toBe("refused");
+    expect(e.shown()).toBeNull();
+  });
+});
+
 describe("a bot's own change to its weekly limit", () => {
   /** Counting began long before this week: what the runs used is whole. */
   const counted = () => {
@@ -1026,7 +1066,7 @@ describe("a bot's own change to its weekly limit", () => {
   const ONLY = (now: string) => ({
     refused:
       "Only a person can raise or remove your weekly limit, or change what it does or how long it " +
-      `holds, in Settings › Usage. It is ${now} Nothing was changed.`,
+      `holds. It is ${now} Nothing was changed.`,
   });
   const NOT_ASKED = {
     refused:
@@ -1110,7 +1150,7 @@ describe("a bot's own change to its weekly limit", () => {
       e.limit(null);
       expect(await nothingWritten(e, refused)).toBe(
         "Only a person can raise or remove your weekly limit, or change what it does or how long " +
-          "it holds, in Settings › Usage. You have none now. Nothing was changed.",
+          "it holds. You have none now. Nothing was changed.",
       );
       e.limit({ tokens: 2_000_000 });
     }

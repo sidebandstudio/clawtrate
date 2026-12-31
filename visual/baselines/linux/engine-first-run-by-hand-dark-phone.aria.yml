@@ -11,15 +11,10 @@
   - list:
     - listitem:
       - paragraph: Claude Code
-      - paragraph: Step 1 of 2
-      - list:
-        - listitem:
-          - paragraph: Install Claude Code
-          - paragraph: Clawtrate can't install it on this PC yet. Other ways has Anthropic's command.
-          - button "Check again"
-          - group: Other ways
-        - listitem:
-          - paragraph: Sign in
+      - paragraph: Clawtrate can't install it on this PC.
+      - button "Get Claude Code"
+      - button "Check again"
+      - group: Other ways
   - button "Skip for now"
   - button "Set up your first bot" [disabled]
 - status

@@ -583,10 +583,11 @@ describe("turns", () => {
       `turn.began ${second}`,
       `turn.ended ${second}`,
     ]);
+    // Each message stands where it ran, with its answer below it (#6307).
     expect(record.snapshot(one).messages.map((message) => message.text)).toEqual([
       "Hello",
-      "Hello",
       "First",
+      "Hello",
       "Second",
     ]);
   });
@@ -1535,7 +1536,7 @@ describe("turns", () => {
     expect(replies).toMatchObject([{ text: "Final", status: "whole" }]);
   });
 
-  it("removes a stopped queued turn with its message; the task keeps its last turn's status", async () => {
+  it("keeps the message of a queued turn that is stopped, never runs it, and the task shows as stopped (#6218)", async () => {
     const { record, worker } = engine(
       new ScriptedAgent({ turns: [[{ type: "say", pieces: ["One"] }]] }),
     );
@@ -1546,9 +1547,12 @@ describe("turns", () => {
     command(record, "turn.stop", { turnId: turnOf(queued) });
     await worker.drain();
     const shown = record.snapshot(taskId);
-    expect(shown.turns).toMatchObject([{ status: "finished" }]);
-    expect(shown.messages.map((message) => message.text)).toEqual(["Hello", "One"]);
-    expect(shown.task?.status).toBe("done");
+    expect(shown.turns).toMatchObject([
+      { status: "finished" },
+      { status: "stopped", handed: false },
+    ]);
+    expect(shown.messages.map((message) => message.text)).toEqual(["Hello", "One", "Never mind"]);
+    expect(shown.task?.status).toBe("stopped");
   });
 });
 

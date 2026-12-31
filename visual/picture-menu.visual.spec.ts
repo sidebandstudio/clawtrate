@@ -325,7 +325,7 @@ test.describe("a picture's menu", () => {
     expect(await pixelsOf(page, "clipboard")).toEqual(await pixelsOf(page, bots));
   });
 
-  test("F-306: Save image… hands the host the picture's own bytes under its own name; a bot's picture is named picture, with the extension of its type", async ({
+  test("F-306: Save image… hands the host the picture's own bytes under its own name, a bot's picture too, with the extension of its type", async ({
     page,
   }) => {
     await open(page, "pictures-sent");
@@ -344,8 +344,89 @@ test.describe("a picture's menu", () => {
     await item(page, BOTS, "Save image…").click();
     await expect.poll(async () => (await host(page)).saved.length).toBe(1);
     expect((await host(page)).saved).toEqual([
-      { name: "picture.png", data: await drawnBytes(page, BOTS) },
+      { name: "image-1.png", data: await drawnBytes(page, BOTS) },
     ]);
+  });
+
+  test("#7131: a picture over 5 MB, drawn from a smaller copy, is saved by its file's id under its own name; offline the menu offers the smaller preview", async ({
+    page,
+  }) => {
+    await openFixture(
+      page,
+      `scene=pictures-big&${OTTO_DISK}&panel=closed&pictures=desktop&handed=desktop`,
+    );
+    const HIKE = "Your picture: hike.png";
+    for (const name of [HIKE, BOTS]) {
+      await drawn(page, name);
+      await picture(page, name).click({ button: "right" });
+      await expect(items(page, name)).toHaveText(ALL);
+      await item(page, name, "Save image…").click();
+      await expect(menu(page, name)).toHaveCount(0);
+    }
+    // By an id alone: no bytes went through the page.
+    await expect
+      .poll(async () => (await host(page)).saved)
+      .toMatchObject([
+        { name: "hike.png", data: "", fileId: expect.any(String) },
+        { name: "banner.png", data: "", fileId: expect.any(String) },
+      ]);
+    await page.evaluate(() => {
+      type State = { connection: { status: string } };
+      (
+        window as unknown as {
+          clawtrateFixture: { setState(change: (state: State) => State): void };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, status: "reconnecting" },
+      }));
+    });
+    await picture(page, HIKE).click({ button: "right" });
+    const offline = ALL.map((each) => (each === "Save image…" ? "Save smaller preview…" : each));
+    await expect(items(page, HIKE)).toHaveText(offline);
+    await item(page, HIKE, "Save smaller preview…").click();
+    await expect.poll(async () => (await host(page)).saved.length).toBe(3);
+    expect((await host(page)).saved[2]).toEqual({
+      name: "hike.webp",
+      data: await drawnBytes(page, HIKE),
+    });
+  });
+
+  test("#7508: opening a picture shows where the copy was saved and offers to reveal it", async ({
+    page,
+  }) => {
+    await open(page, "pictures-sent");
+    await drawn(page, MINE);
+    await picture(page, MINE).click({ button: "right" });
+    await item(page, MINE, "Open in default app").click();
+    const saved = page.getByTestId("picture-saved");
+    await expect(saved.getByText("Saved in Downloads", { exact: true })).toBeVisible();
+    const show = page.getByRole("button", { name: "Show in Finder" });
+    await expect(show).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(show).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(saved).toHaveCount(0);
+  });
+
+  test("#8088: Show in Finder stays inside the enlarged picture and returns focus to More", async ({
+    page,
+  }) => {
+    await open(page, "pictures-sent");
+    await drawn(page, MINE);
+    await picture(page, MINE).click();
+    const dialog = viewer(page, MINE);
+    const more = dialog.getByRole("button", { name: "More" });
+    await more.click();
+    await item(page, MINE, "Open in default app").click();
+    await expect(page.getByTestId("picture-saved")).toBeVisible();
+    const show = dialog.getByRole("button", { name: "Show in Finder" });
+    await expect(show).toHaveCount(1);
+    await page.keyboard.press("Tab");
+    await expect(show).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("picture-saved")).toHaveCount(0);
+    await expect(more).toBeFocused();
   });
 
   test("#1385: Open in default app hands the host a PNG the page drew of the picture on screen, never the file as it came; the web host has no such item and saves as a download", async ({
@@ -648,11 +729,16 @@ for (const size of [WIDE, PHONE]) {
       await open(page, "pictures-sent");
       await drawn(page, MINE);
       await expect(page.locator(".sent-picture-loading")).toHaveCount(0);
+      const context = await page.evaluateHandle(() => HTMLCanvasElement.prototype.getContext);
       await breakDrawing(page);
       await page.getByTestId("sent-files").last().scrollIntoViewIfNeeded();
       await page.locator(".sent-picture").getByRole("button", { name: "More" }).click();
       await item(page, MINE, "Open in default app").click();
       await expect(failure(page)).toHaveText(NOT_DRAWN);
+      // The check for button fills needs a working canvas for the document rows.
+      await page.evaluate((get) => {
+        HTMLCanvasElement.prototype.getContext = get;
+      }, context);
       const box = (await failure(page).boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(8);
       expect(box.x + box.width).toBeLessThanOrEqual(size.width - 8);

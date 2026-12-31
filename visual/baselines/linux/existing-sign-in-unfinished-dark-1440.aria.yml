@@ -30,7 +30,7 @@
   - status:
     - paragraph: Sign-in didn't finish.
     - paragraph:
-      - text: Try again, or sign in with your Claude account in Claude Code itself, then press Check again.
+      - text: Choose Sign in to try again, or Check again if you've finished.
       - button "About Sign-in didn't finish."
   - button "Sign in"
   - button "Check again"

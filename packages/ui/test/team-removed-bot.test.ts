@@ -84,7 +84,7 @@ it("#6682: a deleted helper keeps its recorded name, marked removed, on the requ
   const words = await drawn([lark], [team([LARK, { botId: "reed", role: "", removed: "Reed" }])]);
   expect(words).toContain("Lark asked Reed (removed)");
   expect(words).toContain("Reed (removed)'s run for this message was stopped before it replied.");
-  expect(words).toContain("Stopped before it began");
+  expect(words).toContain("Cancelled before it started");
   expect(words).not.toContain("A removed bot");
 });
 

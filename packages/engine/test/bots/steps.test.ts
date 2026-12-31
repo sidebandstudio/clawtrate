@@ -16,13 +16,13 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
+import { BOT_FILE_MAX_BYTES } from "../../src/wire/frames.ts";
 import {
   BotError,
   createBot,
   listBots,
   readBotFile,
   turnText,
-  TURN_MEMORY_MAX_BYTES,
   readBot,
   writeBot,
   writeBotFile,
@@ -260,7 +260,7 @@ describe("other changes between two steps", () => {
     expect(log.slice(renamed + 1)).toContain(`flush ${join(root, id)}`);
   });
 
-  it("reads MEMORY.md for a turn only as far as its cap", () => {
+  it("reads MEMORY.md for a turn only as far as a memory file can be long", () => {
     const { root, id, folder } = setUp();
     writeFileSync(join(folder, "MEMORY.md"), "m".repeat(4 * 1024 * 1024));
     let bytes = 0;
@@ -272,7 +272,7 @@ describe("other changes between two steps", () => {
       hooks.after = undefined;
     });
     turnText(root, id);
-    expect(bytes).toBeLessThan(TURN_MEMORY_MAX_BYTES + 64 * 1024);
+    expect(bytes).toBeLessThan(BOT_FILE_MAX_BYTES + 64 * 1024);
   });
 });
 

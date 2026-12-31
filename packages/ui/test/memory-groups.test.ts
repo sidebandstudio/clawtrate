@@ -7,9 +7,11 @@ import {
   memoryGroups,
   memorySourceLine,
   noteName,
+  noteOrigin,
+  notesLine,
   noteTime,
   ownNotes,
-  readingStops,
+  readingTurns,
   rememberedItem,
 } from "../src/memory/memory-groups.ts";
 
@@ -49,21 +51,32 @@ describe("a bot's memory groups", () => {
     expect(memoryGroups(ITEMS, false).personal).toBeNull();
   });
 
-  it("#5363: the bot's reading stops before the first memory left out, and a conversation's notes only say so when all its own fits", () => {
-    const stops = (out: string[], usesProfile = true) => {
-      const items = ITEMS.map((item) =>
+  it("#8802: says where the bot's reading starts and stops in each group, when some of it is left out", () => {
+    const turns = (out: string[], usesProfile = true) => {
+      const bot = ["mondays", "tea", "ferry"].map((id) => entry(id, {}));
+      const items = [...ITEMS.filter((item) => item.scope !== "bot"), ...bot].map((item) =>
         out.includes(item.id) ? { ...item, leftOut: true as const } : item,
       );
-      return [...readingStops(memoryGroups(items, usesProfile))].map((item) => item.id);
+      return [...readingTurns(memoryGroups(items, usesProfile))].map(([{ id }, turn]) => [
+        id,
+        turn,
+      ]);
     };
-    expect(stops([])).toEqual([]);
-    expect(stops(["internship"])).toEqual(["internship"]);
-    expect(stops(["internship"], false)).toEqual([]);
-    expect(stops(["short", "trains"])).toEqual(["short"]);
-    expect(stops(["trains", "coast"])).toEqual(["trains", "coast"]);
-    expect(stops(["internship", "mondays", "short", "trains", "coast"])).toEqual([
-      "internship",
-      "mondays",
+    expect(turns([])).toEqual([]);
+    // The oldest left out, then the end, then the middle.
+    expect(turns(["mondays"])).toEqual([["tea", "starts"]]);
+    expect(turns(["tea", "ferry"])).toEqual([["tea", "stops"]]);
+    expect(turns(["tea"])).toEqual([
+      ["tea", "stops"],
+      ["ferry", "starts"],
+    ]);
+    // Nothing of a group is given, or it isn't shown.
+    expect(turns(["internship"])).toEqual([["internship", "stops"]]);
+    expect(turns(["internship"], false)).toEqual([]);
+    expect(turns(["mondays", "short", "coast"])).toEqual([
+      ["tea", "starts"],
+      ["trains", "starts"],
+      ["coast", "stops"],
     ]);
   });
 
@@ -79,6 +92,18 @@ describe("a bot's memory groups", () => {
     expect(line({ by: "bot", botId: "gone", taskId: "week", turnId: null })).toMatch(
       /^A removed bot in Plan the week · /,
     );
+  });
+
+  it("#6692: says which app an item came from, and that the time is when it was brought over", () => {
+    const line = (broughtFrom: MemoryEntry["broughtFrom"], updatedAt = NOW - 60_000) =>
+      memorySourceLine(
+        entry("x", { source: { by: "earlier" }, updatedAt, ...(broughtFrom && { broughtFrom }) }),
+        NAMES,
+        NOW,
+      );
+    expect(line("openclaw")).toMatch(/^From OpenClaw · Brought over 5:39/);
+    expect(line("hermes", NOW - 86_400_000)).toBe("From Hermes · Brought over Yesterday");
+    expect(line(undefined)).toMatch(/^Earlier · 5:39/);
   });
 
   it("#3546: finds a Remembered row's item by its title, only in its own conversation, and only when one matches", () => {
@@ -109,6 +134,20 @@ describe("the notes a bot wrote for itself", () => {
       "memory/old.md",
       "memory/no-date.md",
     ]);
+  });
+
+  it("#6692: one brought over says from where, and when it came or changed; then the group names no writer", () => {
+    const own = note("memory/own.md", NOW);
+    const came = { ...note("memory/came.md", NOW), broughtFrom: "openclaw" as const };
+    const day = (at: number) => noteTime(at, NOW);
+    expect(noteOrigin(own, day)).toBeNull();
+    expect(noteOrigin({ ...came, broughtAt: NOW - 86_400_000 }, day)).toBe(
+      "From OpenClaw · Brought over Yesterday",
+    );
+    expect(noteOrigin(came, day)).toMatch(/^From OpenClaw · Changed 5:40/);
+    expect(noteOrigin({ ...came, modifiedAt: null }, day)).toBe("From OpenClaw");
+    expect(notesLine("Pip", [own])).toBe("Files Pip wrote for itself.");
+    expect(notesLine("Pip", [own, came])).toBe("Files in Pip's memory.");
   });
 
   it("#5249: each is called by its file's name, in any language, with its day", () => {

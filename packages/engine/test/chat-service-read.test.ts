@@ -22,6 +22,7 @@ import {
   type ChatStandIn,
   type Said,
 } from "./chat-service-stand-in.ts";
+import { refuse } from "./full-disk.ts";
 import { googleServer } from "./google-server.ts";
 import { addPerson } from "./helpers.ts";
 import { owner, type Frame } from "./socket.ts";
@@ -170,6 +171,36 @@ it("#4187: a question that needs the channel is answered after one read of it, a
   expect(turns).toMatchObject([{ status: "finished" }]);
   expect(await engine.waiting()).toMatchObject([{ place: "#general", read: "channel" }]);
 });
+
+it.each([
+  ["its first thought", 0],
+  ["a later thought, once one was written,", 1],
+])(
+  "#5906: a question that needs the channel is answered while %s can't be written, and once",
+  async (_, written) => {
+    const { asks, engine, given, service } = await reading();
+    const thought = (id: string): ScriptStep => ({
+      ...{ type: "work", id, kind: "thinking", title: "Thought" },
+      detail: `Which lamp, ${id}?`,
+    });
+    // The disk fills up as the bot thinks, before it asks for the channel, and has room once it answers.
+    let thoughts = 0;
+    let room = () => {};
+    const thinks = () => {
+      room = refuse((command) => command?.kind === "turn.item" && ++thoughts > written);
+      return [thought("t-1"), thought("t-2"), say(ASKS.channel)];
+    };
+    const violet = () => (room(), "Violet.");
+    await asks([thinks, violet], { text: "Which lamp?" });
+    expect(thoughts).toBeGreaterThan(written);
+    expect(given).toHaveLength(2);
+    expect(context(given[1])).toContain(HELD);
+    expect(service.cards()).toMatchObject([{ text: "Violet." }]);
+    const { items, turns } = await engine.snapshot(engine.tasks()[0]!.id);
+    expect(turns).toMatchObject([{ status: "finished" }]);
+    expect(items.map(({ id }) => id)).toEqual(["t-1", "t-2"]);
+  },
+);
 
 it("#4187: an answer that goes to its person alone, with no card, says what was read after its words", async () => {
   const { engine, linkId, says, service } = await reading();

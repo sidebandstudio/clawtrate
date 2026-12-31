@@ -17,7 +17,7 @@ import { ClosedChat, type StopThere } from "../src/ClosedChat.tsx";
 import { Composer } from "../src/Composer.tsx";
 import { isKeptSend } from "../src/kept-sends.ts";
 import { shelfMessages } from "../src/live.ts";
-import { takeBackBeforeSettling } from "../src/settle-waiting.ts";
+import { NO_ROOM_TO_SETTLE, takeBackBeforeSettling } from "../src/settle-waiting.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { TAKEN_BACK_WORDS } from "../src/whose.ts";
 import {
@@ -292,6 +292,30 @@ it("with a bot that runs for nobody yet, the bar says why and whom to ask in pla
   expect(drawn(why)).not.toContain(others);
 });
 
+it("#7144: with no room for a copy, Edit on the bar explains why the message still waits on the engine", async () => {
+  const here = await chat();
+  await here.type("Half a thought");
+  await here.draw("bar");
+  const store = globalThis.localStorage;
+  vi.stubGlobal("localStorage", {
+    ...store,
+    setItem(name: string, value: string) {
+      if (isKeptSend(name)) throw new Error("QuotaExceededError");
+      store.setItem(name, value);
+    },
+  });
+  await here.edit();
+  await here.answer();
+  await waitUntil(
+    () => here.waiting() === 0 || here.all().some((line) => line.includes(NO_ROOM_TO_SETTLE)),
+    "the answer to Edit",
+  );
+  expect(here.waiting()).toBe(1);
+  expect(here.all().some((line) => line.includes(NO_ROOM_TO_SETTLE))).toBe(true);
+  await here.draw("box");
+  expect(here.text()).toBe("Half a thought");
+});
+
 it("#5884: a device with room for it only once has the words and the file of a message edited on the bar in the draft", async () => {
   const kept = new Map<string, string>();
   const names = (of: (name: string) => boolean) => [...kept.keys()].filter(of);
@@ -390,6 +414,6 @@ it("#6649: with an answer to Stop and settle lost, the real engine's chat has bo
   });
   await here.draw("box");
   await waitUntil(() => copies().length === 0, "both back in the box");
-  expect(here.text()).toBe("Then the pots.\nThen the path.\nHalf a thought");
+  expect(here.text()).toBe("Then the pots.\n\nThen the path.\n\nHalf a thought");
   expect(here.waiting()).toBe(0);
 });

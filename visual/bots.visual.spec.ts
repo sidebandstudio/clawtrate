@@ -758,7 +758,7 @@ test("F-426: a bot row shows the most urgent state of its tasks; opening a done-
   await expect(otto.locator(".presence")).toHaveAttribute("data-state", "working");
   await expect(backup).not.toHaveAttribute("data-state");
   // Leaving it keeps it cleared.
-  await tasks.getByRole("button", { name: /^Show \d+ more$/ }).click();
+  await tasks.getByRole("button", { name: /^Show \d+ more/ }).click();
   await tasks.getByText("Router firmware").click();
   await expect(otto).toHaveAccessibleName(/^Otto, working,/);
 });
@@ -920,12 +920,21 @@ test("F-558: the sidebar, open conversation and open dialogs follow renamed, new
     });
   });
 
-  // The deleted bot leaves the sidebar, its open dialog closes and the conversation moves on.
+  // The deleted bot leaves the sidebar and its open dialog closes. The conversation says that it
+  // went, and shows another bot only once the person opens one (#7283).
   await expect(bot(page, "Otto Prime")).toHaveCount(0);
   await expect(page.getByTestId("rail-dialog")).toHaveCount(0);
+  const deleted = page.getByTestId("deleted-chat");
+  await expect(deleted.getByRole("status")).toHaveText(
+    "Otto Prime was deleted on another device, and this chat with it.",
+  );
+  await expect(page.locator(".title-pill-name")).toHaveCount(0);
+  await bot(page, "Juniper").click();
   await expect(page.locator(".title-pill-name")).toHaveText("Juniper");
+  await expect(deleted).toHaveCount(0);
 
-  // When every bot is gone, the conversation offers to set up the first one again.
+  // When every bot is gone, the conversation says so of the open one and offers to set up the first
+  // one again.
   await page.evaluate(() => {
     const fixture = (
       window as unknown as {
@@ -937,4 +946,6 @@ test("F-558: the sidebar, open conversation and open dialogs follow renamed, new
     fixture.setState((state) => ({ ...state, bots: [], tasksByBot: {} }));
   });
   await expect(page.getByText("Set up your first bot")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Conversation" })).toContainText("Juniper");
+  await expect(deleted).toHaveCount(0);
 });

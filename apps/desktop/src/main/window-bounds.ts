@@ -1,4 +1,4 @@
-import { screen, type BrowserWindow, type Rectangle } from "electron";
+import type { BrowserWindow, Rectangle, Screen } from "electron";
 import {
   closeSync,
   constants,
@@ -30,10 +30,24 @@ function readBounds(path: string): Rectangle | null {
   }
 }
 
-export function windowBounds(path: string) {
-  const saved = readBounds(path);
+export function windowBounds(
+  path: string,
+  screen: Pick<Screen, "getAllDisplays" | "getPrimaryDisplay">,
+) {
+  let saved = readBounds(path);
   const minimum = { minWidth: 900, minHeight: 560 };
-  if (!saved) return { width: 1320, height: 840, ...minimum };
+  if (!saved) {
+    const first = { width: 1320, height: 840 };
+    // Electron opens a window that is given no place on the primary display.
+    const { x, y, width, height } = screen.getPrimaryDisplay().workArea;
+    if (width >= first.width && height >= first.height) return { ...first, ...minimum };
+    // Centred there, then fitted as a saved window is.
+    saved = {
+      x: x + Math.round((width - first.width) / 2),
+      y: y + Math.round((height - first.height) / 2),
+      ...first,
+    };
+  }
 
   // Find the work area nearest the window's centre, even if its display is gone.
   const cx = saved.x + saved.width / 2;

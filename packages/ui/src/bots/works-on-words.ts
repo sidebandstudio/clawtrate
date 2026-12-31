@@ -5,12 +5,15 @@ import {
   MAX_WORK_MACHINES,
   type AccountsState,
   type Bot,
+  type ClawtrateBridge,
   type ConnectionState,
   type GatewayAccount,
   type MeantFor,
+  type RunWait,
   type WorkMachine,
 } from "@clawtrate/core";
 import { clockTime, computerLabel, daysAgo, machineName, stampTime } from "../format.ts";
+import { useKeyedRead } from "../routines/read.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { notYetLine, notYetThere } from "@clawtrate/engine/ask-words";
 import { tooOldLine } from "./rule-words.ts";
@@ -24,6 +27,29 @@ import {
 } from "./runs-on-words.ts";
 import { engineState, ENGINE_AGENT_NAMES } from "./words.ts";
 
+type Stays = { skills: boolean; files: boolean };
+
+export function useWhatStays(invoke: ClawtrateBridge["invoke"], bot: Bot, to: string | null) {
+  const { id: botId, worksOn, botSequence } = bot;
+  // Moved home, it is back with them.
+  const key = to === null || to === worksOn ? null : JSON.stringify([botId, botSequence]);
+  const [read] = useKeyedRead(
+    key,
+    async () => {
+      const [skills, references] = await Promise.all([
+        invoke({ type: "listBotSkills", botId }).catch(() => null),
+        invoke({ type: "listBotReferences", botId }).catch(() => null),
+      ]);
+      return {
+        skills: !!skills?.own.length,
+        files: !!references?.files.some((file) => !file.missing),
+      };
+    },
+    invoke,
+  );
+  return read.status === "ready" ? read.value : undefined;
+}
+
 export const WORKS_ON_WORDS = {
   group: "Where it works",
   row: "Works on",
@@ -31,8 +57,14 @@ export const WORKS_ON_WORDS = {
   connected: "Connected",
   lastSeen: (when: string) => `Last seen ${when}`,
   moveTitle: (bot: string, machine: string) => `Move ${bot} to ${machine}?`,
-  moveLead: (bot: string, machine: string, from: string) =>
-    `From its next task, ${bot} works on ${machine} on the subscription you choose, and its working files stay on ${from}.`,
+  moveLead: (bot: string, machine: string, from: string, stays?: Stays) => {
+    const lead = `From your next message, also in the chats it has, ${bot} works on ${machine} on the subscription you choose, and its working files stay on ${from}.`;
+    if (stays?.skills && stays.files)
+      return `${lead} Its skills and the files you gave it stay where they are.`;
+    if (stays?.skills) return `${lead} Its skills stay where they are.`;
+    if (stays?.files) return `${lead} The files you gave it stay where they are.`;
+    return lead;
+  },
   /** The sheet for another sign-in on the machine it works on: its Runs on. */
   runsOnLead: (bot: string, kept: boolean) =>
     kept
@@ -50,7 +82,7 @@ export const WORKS_ON_WORDS = {
     `${machine}'s models aren't known here yet. These are ${here}'s.`,
   notConnected: (machine: string) => `${machine} isn't connected`,
   seen: (when: string) => `last seen ${when}`,
-  movedNote: (bot: string, machine: string) => `${bot} works on ${machine} from its next task`,
+  movedNote: (bot: string, machine: string) => `${bot} works on ${machine} from your next message`,
   needsSubscription: (bot: string, machine: string) =>
     `${bot} needs a subscription on ${machine} before it can work`,
   choose: "Choose…",
@@ -126,13 +158,40 @@ export const waitingLine = (
         more: WORKS_ON_WORDS.seen(seenWords(machine.lastSeenAt)),
       };
 
-/** "Waiting for Spare laptop", for a run that starts there once it connects; undefined otherwise. */
+/** What a run waits for before it begins, as its chat says it. */
+export const RUN_WAIT_WORDS: Record<RunWait, string> = {
+  work: "Waiting for earlier work",
+  answer: "Waiting for your answer",
+  approval: "Waiting for your approval",
+  place: "Waiting for its turn",
+  start: "Waiting for its turn",
+};
+
+/** "Due at 8:15 AM. Waiting for earlier work", or with no time it was due, `words` alone. */
+export const dueAndWait = (due: number | undefined, words: string, now = Date.now()): string =>
+  due === undefined
+    ? words
+    : `Due ${daysAgo(due, now) <= 0 ? "at " : ""}${seenWords(due, now)}. ${words}`;
+
+/**
+ * What a run that hasn't begun waits for, outside its chat, after when it was due: "Waiting for
+ * Spare laptop", for one that starts there once it connects, or "Waiting for earlier work in “Shelf
+ * counts”"; undefined for one that began, or whose engine doesn't say.
+ */
 export function awayWait(
   machines: readonly WorkMachine[] | undefined,
-  run: { waitsFor?: string },
+  run: { waitsFor?: string; waitsOn?: RunWait; waitsIn?: string; waitsDue?: number },
 ): string | undefined {
   const machine = waitingMachine(machines, run.waitsFor);
-  return machine && WORKS_ON_WORDS.waitingFor(machine.name);
+  if (machine) return dueAndWait(run.waitsDue, WORKS_ON_WORDS.waitingFor(machine.name));
+  if (run.waitsOn === undefined) return undefined;
+  const where =
+    run.waitsOn === "start"
+      ? ""
+      : run.waitsOn === "place"
+        ? " behind other chats"
+        : ` in ${run.waitsIn ? `“${run.waitsIn}”` : "its chat"}`;
+  return dueAndWait(run.waitsDue, `${RUN_WAIT_WORDS[run.waitsOn]}${where}`);
 }
 
 export function waitingComputer(
@@ -260,6 +319,7 @@ export function moveSheet({
   accounts,
   connection,
   picked,
+  stays,
   nameOf = subscriptionName,
 }: {
   bot: Pick<
@@ -271,6 +331,7 @@ export function moveSheet({
   accounts: Pick<AccountsState, "accounts" | "bindings">;
   connection: Pick<ConnectionState, "computer" | "canManage" | "waitsAsSent">;
   picked: string | null | undefined;
+  stays?: Stays | undefined;
   /** What a subscription here is called; as the iPhone names it where none is given. */
   nameOf?: (account: GatewayAccount, accounts: readonly GatewayAccount[]) => string;
 }) {
@@ -352,7 +413,7 @@ export function moveSheet({
     title: same ? RUNS_ON_WORDS.sheetTitle(bot.name) : WORKS_ON_WORDS.moveTitle(bot.name, name),
     lead: same
       ? WORKS_ON_WORDS.runsOnLead(bot.name, connection.waitsAsSent === true)
-      : WORKS_ON_WORDS.moveLead(bot.name, name, from),
+      : WORKS_ON_WORDS.moveLead(bot.name, name, from, stays),
     confirm: same ? RUNS_ON_WORDS.confirm : WORKS_ON_WORDS.moveTo(name),
   };
 }

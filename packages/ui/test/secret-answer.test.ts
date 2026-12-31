@@ -112,7 +112,19 @@ afterEach(() => {
   became = undefined;
   needs = null;
   reviews = 0;
+  isOneCard = false;
 });
+
+/** Whether a chat's open questions are the parts of one card. */
+let isOneCard = false;
+const onOneCard = (transcript: ReturnType<typeof transcriptOf>) => {
+  const [card] = transcript.questions;
+  if (!isOneCard || !card) return transcript;
+  const questions = transcript.questions
+    .flatMap((each) => each.questions)
+    .map((each, at) => ({ ...each, id: `answer-${at}` }));
+  return { ...transcript, questions: [{ ...card, questions }] };
+};
 
 let boxes = 0;
 /**
@@ -129,6 +141,7 @@ async function box(
 ) {
   storage.clear();
   const sent: BridgeCommand[] = [];
+  const queries: string[] = [];
   const notices: { title: string; reason: string | null }[] = [];
   let connected = true;
   let takenBack = "";
@@ -140,11 +153,21 @@ async function box(
   const bridge = {
     ...{ getState: () => state, subscribe: () => () => {} },
     info: { kind: "desktop", ...(askable && { engine: true }) },
-    speech: scriptedSpeech([{ after: 0, event: { kind: "ready" } }], {
-      onFinish: () => [{ after: 0, event: { kind: "words", text: KEY, final: true } }],
-    }),
+    speech: scriptedSpeech(
+      [
+        { after: 0, event: { kind: "ready" } },
+        { after: 0, event: { kind: "words", text: KEY, final: false } },
+      ],
+      {
+        onFinish: () => [{ after: 0, event: { kind: "words", text: KEY, final: true } }],
+      },
+    ),
     invoke: (command: BridgeCommand) => {
       const { type } = command;
+      if (type === "readComposerMenu") {
+        queries.push(command.query ?? "");
+        return Promise.resolve([]);
+      }
       if (type === "linkTasks")
         return Promise.resolve(linking).then(() =>
           command.keys.map((key) => ({ link: { gateway: "e1", key }, title: "" })),
@@ -167,7 +190,7 @@ async function box(
   const none = () => {};
   /** Its record as the box is given it. A gateway holds a message back until its run ends. */
   const given = (now: typeof record) => {
-    const transcript = transcriptOf("t1", now, 50);
+    const transcript = onOneCard(transcriptOf("t1", now, 50));
     const outbox = transcript.outbox.map((each) => ({ ...each, status: "held" as const }));
     return engine ? transcript : { ...transcript, outbox };
   };
@@ -269,7 +292,26 @@ async function box(
         connected = now;
         tree.update(draw(record));
       }),
+    queries,
+    props: () => found("composer-input")!.props,
+    heard: () => textOf(found("dictation-words")!),
+    echoes: () =>
+      tree.root.findAll(
+        (node) =>
+          typeof node.type === "string" &&
+          [textOf(node), node.props.title, node.props["aria-label"]].some(
+            (value) => typeof value === "string" && value.includes(KEY),
+          ),
+      ).length,
+    reveals: () => tree.root.findAllByProps({ "aria-label": "Show answer" }).length,
+    toggle: (name: string) =>
+      act(() => {
+        const button = tree.root.findAllByProps({ "aria-label": name })[0]!;
+        (button.props.onClick as () => void)();
+      }),
+    field: () => found("composer-input")!.props,
     value: () => field().value,
+    placeholder: () => found("composer-input")!.props.placeholder,
     type: (value: string) =>
       act(() => field().onChange({ target: { value, selectionStart: value.length } })),
     /** ⌘Z, after which the field holds `value`. */
@@ -304,6 +346,99 @@ async function box(
   };
 }
 
+it("#7038: the box offers to show a retained answer after its question closes, until cleared", async () => {
+  const record = asked(true);
+  const on = await box(record);
+  expect(on.reveals()).toBe(0);
+  await on.type(KEY);
+  expect(on.reveals()).toBe(1);
+  await on.show(applyEvents(record, [skipped]));
+  expect(on.canSend()).toBe(false);
+  await on.toggle("Show answer");
+  expect(on.value()).toBe(KEY);
+  expect(on.props().style).toBeUndefined();
+  await on.type("");
+  expect(on.reveals()).toBe(0);
+  await on.end();
+});
+
+it("#8028: the message box keeps both ends of a private answer on send and refusal", async () => {
+  const on = await box(asked(true));
+  const words = ` ${KEY}  `;
+  await on.type(words);
+  await on.send();
+  expect(on.sent()).toMatchObject([{ type: "answerQuestion", answers: { answer: [words] } }]);
+  await on.refuse();
+  expect(on.value()).toBe(words);
+  expect(kept()).not.toContain(KEY);
+  await on.type("");
+  await on.end();
+});
+
+it("#7038: secret answers stay masked through corrections, refusal, a new question and Undo", async () => {
+  const record = asked(true);
+  const on = await box(record);
+  const mask = { WebkitTextSecurity: "disc" };
+  expect(on.props()).toMatchObject({ style: mask, autoComplete: "off", spellCheck: false });
+  await on.type(KEY);
+  await on.toggle("Show answer");
+  const words = KEY + "\nnext line";
+  await on.typeOver(words);
+  expect(on.props().style).toBeUndefined();
+  expect(on.props().spellCheck).toBe(false);
+  await on.send();
+  expect(on.sent()).toMatchObject([{ type: "answerQuestion", answers: { answer: [words] } }]);
+  await on.refuse();
+  expect(on.value()).toBe(words);
+  expect(on.echoes()).toBe(0);
+  expect(on.props().style).toMatchObject(mask);
+  await on.toggle("Show answer");
+  await on.show(applyEvents(record, [skipped, again(true)]));
+  expect(on.props().style).toMatchObject(mask);
+  await on.show(applyEvents(record, [skipped, again(false)]));
+  expect(on.props().style).toMatchObject(mask);
+  await on.toggle("Show answer");
+  await on.clear();
+  expect(on.props().style).toBeUndefined();
+  expect(on.props().spellCheck).toBeUndefined();
+  await on.undo(words);
+  expect(on.props().style).toMatchObject(mask);
+  expect(on.echoes()).toBe(0);
+  await on.end();
+});
+
+it("#7038: the suggestion menu never gets secret words, even on Undo after the question closes", async () => {
+  for (const prefix of ["@", "/"]) {
+    const record = asked(true);
+    const on = await box(record);
+    await on.type(prefix + KEY);
+    await on.show(applyEvents(record, [skipped]));
+    await on.clear();
+    await on.undo(prefix + KEY);
+    expect(on.queries).toEqual([]);
+    await on.end();
+    const plain = await box(asked(false));
+    await plain.type(prefix + "example");
+    expect(plain.queries).toEqual(["example"]);
+    await plain.end();
+  }
+});
+
+it("#7038: Dictate hides the live secret even after its question closes and keeps ordinary words visible", async () => {
+  for (const secret of [false, true]) {
+    const record = asked(secret);
+    const on = await box(record);
+    await on.press("dictate");
+    await on.show(applyEvents(record, [skipped]));
+    expect(on.heard()).toBe(secret ? "" : KEY);
+    await on.press("dictation-done");
+    await settle();
+    expect(on.value()).toBe(KEY);
+    if (secret) expect(on.props().style).toMatchObject({ WebkitTextSecurity: "disc" });
+    await on.end();
+  }
+});
+
 it("#4124: a secret answer typed in the message box is never stored, nor when it is refused after its question went", async () => {
   for (const goes of [false, true]) {
     const record = asked(true);
@@ -329,7 +464,7 @@ it("#4124: the answer to any other question is there after a restart, also once 
   await on.type("Coast path");
   expect(kept()).toContain("Coast path");
   await on.send();
-  expect(kept()).not.toContain("Coast path");
+  expect([draft(), sends()]).toEqual(["Coast path", ""]);
   await on.refuse();
   expect(kept()).toContain("Coast path");
   await on.end();
@@ -930,7 +1065,7 @@ it("#4124: a secret answer typed over a message whose linked chats can't be read
     await settle();
     expect(on.sent()).toEqual([]);
     expect(on.notices()).toEqual([
-      "Couldn't send this message. Its tasks couldn't be read. Send it again.",
+      "Couldn't send this message. Its linked chats couldn't be read. Send it again.",
     ]);
     expect([on.value(), draft(), sends(), tasks()]).toEqual([secret, message, "", '["t2"]']);
     await on.clear();
@@ -1108,5 +1243,204 @@ it("#4124: over a secret answer with something beside it one line says what to d
   expect(reviews).toBe(1);
   await on.clear();
   expect([on.value(), on.asksAbove(), on.says()]).toEqual(["", true, null]);
+  await on.end();
+});
+
+const part = (at: number, requestId: string, secret: boolean) =>
+  event(at, "request.changed", {
+    ...{ turnId: "u1", requestId, kind: "question", prompt: secret ? "Which key?" : "Which gate?" },
+    ...{ options: [], status: "open", ...(secret && { secret }) },
+  });
+const answeredPart = (at: number, requestId: string) =>
+  event(at, "request.answered", { turnId: "u1", requestId, answer: { text: "North" } });
+const CHOOSE = "Choose which question this answers.";
+
+it("#4124: with several questions open and one of them for a secret, the box answers none, keeps nothing and says to choose", async () => {
+  for (const first of ["ordinary", "secret"]) {
+    const record = applyEvents(working, [
+      part(3, "q1", first === "secret"),
+      part(4, "q2", first !== "secret"),
+    ]);
+    const on = await box(record);
+    expect(on.says()).toBeNull();
+    await on.type(KEY);
+    expect([first, on.says()?.trim(), kept()]).toEqual([first, CHOOSE, ""]);
+    for (const keys of KEYS) await on.send(keys);
+    await on.press("send");
+    expect([on.sent(), on.notices(), on.value()]).toEqual([[], [], KEY]);
+    await on.reopen();
+    expect([on.value(), on.says()?.trim(), kept()]).toEqual([KEY, CHOOSE, ""]);
+    await on.clear();
+    expect([on.value(), on.says(), kept()]).toEqual(["", null, ""]);
+    await on.end();
+  }
+});
+
+it("#4124: with one card of several questions and one of them for a secret, the box says to choose too, and Review leads there", async () => {
+  isOneCard = true;
+  needs = { kind: "question", text: "Ada asked a question" };
+  for (const first of ["ordinary", "secret"]) {
+    const on = await box(
+      applyEvents(working, [part(3, "q1", first === "secret"), part(4, "q2", first !== "secret")]),
+    );
+    expect(on.placeholder()).toBe("Answer above, or message Ada");
+    await on.type(KEY);
+    expect([first, on.says()?.trim(), on.asksAbove(), kept()]).toEqual([first, CHOOSE, false, ""]);
+    for (const keys of KEYS) await on.send(keys);
+    expect([on.sent(), on.notices()]).toEqual([[], []]);
+    await on.over("Review");
+    await on.clear();
+    expect([on.value(), on.says(), kept()]).toEqual(["", null, ""]);
+    await on.end();
+  }
+  expect(reviews).toBe(2);
+});
+
+it("#4124: once only the question for a secret is left, the box answers it, and with that closed nothing typed for it goes", async () => {
+  const record = applyEvents(working, [part(3, "q1", false), part(4, "q2", true)]);
+  const on = await box(record);
+  await on.type(KEY);
+  await on.show(applyEvents(record, [answeredPart(5, "q1")]));
+  expect(on.says()).toBeNull();
+  await on.send();
+  expect(on.sent()).toMatchObject([{ type: "answerQuestion", questionId: "u1:q2" }]);
+  expect(kept()).not.toContain(KEY);
+  await on.end();
+  // The other way round, what was typed beside the secret one goes to neither.
+  const other = await box(record);
+  await other.type(KEY);
+  await other.show(applyEvents(record, [answeredPart(5, "q2")]));
+  expect(other.says()).toBe(CLOSED);
+  for (const keys of KEYS) await other.send(keys);
+  expect([other.sent(), kept()]).toEqual([[], ""]);
+  // Emptied, the box answers the ordinary one that is left, as ever.
+  await other.clear();
+  await other.type("North");
+  await other.send();
+  expect(other.sent()).toMatchObject([{ type: "answerQuestion", questionId: "u1:q1" }]);
+  await other.end();
+});
+
+it("#6328: two ordinary questions open: the box answers the first, and its words are kept", async () => {
+  const on = await box(applyEvents(working, [part(3, "q1", false), part(4, "q2", false)]));
+  await on.type("North");
+  expect([on.says(), draft()]).toEqual([null, "North"]);
+  await on.send();
+  expect(on.sent()).toMatchObject([{ type: "answerQuestion", questionId: "u1:q1" }]);
+  await on.end();
+});
+
+const stops = event(8, "turn.stopping", { turnId: "u1" });
+const stopped = [
+  event(9, "request.skipped", { turnId: "u1", requestId: "q1" }),
+  event(10, "turn.ended", { turnId: "u1", status: "stopped" }),
+];
+
+it("#4124: typed while the run that asks for a secret is being stopped, words are kept nowhere, and are the person's to send once its card closed", async () => {
+  for (const opened of ["before", "then"]) {
+    const stopping = applyEvents(asked(true), [stops]);
+    const on = await box(opened === "before" ? asked(true) : stopping);
+    if (opened === "before") await on.show(stopping);
+    await on.type("Water bed 3");
+    expect([on.says(), on.canSend(), kept()]).toEqual([null, false, ""]);
+    for (const keys of KEYS) await on.send(keys);
+    expect([on.sent(), on.notices()]).toEqual([[], []]);
+    await on.show(applyEvents(stopping, stopped));
+    expect([on.value(), on.says(), on.canSend(), kept()]).toEqual(["Water bed 3", null, true, ""]);
+    await on.type("Water bed 3, please");
+    expect(kept()).toBe("");
+    await on.send();
+    expect(on.sent()).toMatchObject([{ type: "sendMessage", text: "Water bed 3, please" }]);
+    expect([on.value(), kept()]).toEqual(["", ""]);
+    // Refused, it is back, and still kept nowhere.
+    await on.refuse();
+    expect([on.value(), kept().includes("Water bed 3")]).toEqual(["Water bed 3, please", false]);
+    await on.send();
+    expect(on.sent()).toMatchObject([{ type: "sendMessage", text: "Water bed 3, please" }]);
+    // What is typed next is a message like any other.
+    await on.type("Then the pots");
+    expect(draft()).toBe("Then the pots");
+    await on.end();
+  }
+});
+
+it("#4124: Undo brings words typed while a run was being stopped back as that", async () => {
+  const stopping = applyEvents(asked(true), [stops]);
+  const on = await box(stopping);
+  await on.type("Water bed 3");
+  await on.type("");
+  await on.show(applyEvents(stopping, stopped));
+  await on.undo("Water bed 3");
+  expect([on.value(), on.says(), kept()]).toEqual(["Water bed 3", null, ""]);
+  await on.send();
+  expect(on.sent()).toMatchObject([{ type: "sendMessage", text: "Water bed 3" }]);
+  await on.end();
+});
+
+it("#4124: a secret answer begun before its run was stopped is never sent as a message, also typed on after", async () => {
+  const stopping = applyEvents(asked(true), [stops]);
+  const on = await box(asked(true));
+  await on.type("made-up");
+  await on.show(stopping);
+  await on.type(KEY);
+  expect(kept()).toBe("");
+  await on.show(applyEvents(stopping, stopped));
+  expect(on.says()).toBe(CLOSED);
+  for (const keys of KEYS) await on.send(keys);
+  expect([on.sent(), kept()]).toEqual([[], ""]);
+  await on.end();
+});
+
+it("#4124: a message half typed before, and typed on while the run is being stopped, is in the box once and the person's to send", async () => {
+  const stopping = applyEvents(asked(true), [stops]);
+  const on = await begun();
+  await on.show(stopping);
+  await on.type(`${BEGUN} today`);
+  expect(kept()).not.toContain("today");
+  await on.show(applyEvents(stopping, stopped));
+  expect([on.value(), on.says()]).toEqual([`${BEGUN} today`, null]);
+  await on.send();
+  expect(on.sent()).toMatchObject([{ type: "sendMessage", text: `${BEGUN} today` }]);
+  expect([on.value(), draft()]).toEqual(["", ""]);
+  await on.end();
+});
+
+it("#4124: words said to Dictate while the run is being stopped are the person's to send once its card closed, as typed ones are", async () => {
+  const stopping = applyEvents(asked(true), [stops]);
+  const over = applyEvents(stopping, stopped);
+  // They come while the card is still open, or once it has closed.
+  for (const comes of ["before", "after"]) {
+    const on = await box(stopping);
+    await on.press("dictate");
+    if (comes === "after") await on.show(over);
+    await on.press("dictation-done");
+    await settle();
+    if (comes === "before") {
+      expect([on.value(), on.says(), on.canSend(), kept()]).toEqual([KEY, null, false, ""]);
+      for (const keys of KEYS) await on.send(keys);
+      expect(on.sent()).toEqual([]);
+      await on.show(over);
+    }
+    expect([comes, on.value(), on.says(), on.canSend()]).toEqual([comes, KEY, null, true]);
+    expect(kept()).toBe("");
+    await on.send();
+    expect(on.sent()).toMatchObject([{ type: "sendMessage", text: KEY }]);
+    await on.end();
+  }
+});
+
+it("#4124: a secret answer said to Dictate before its run was stopped goes nowhere, and stays in the field to be read, selected and copied", async () => {
+  const stopping = applyEvents(asked(true), [stops]);
+  const on = await box(asked(true));
+  await on.press("dictate");
+  await on.show(stopping);
+  await on.press("dictation-done");
+  await settle();
+  await on.show(applyEvents(stopping, stopped));
+  expect([on.value(), on.says(), kept()]).toEqual([KEY, CLOSED, ""]);
+  for (const keys of KEYS) await on.send(keys);
+  expect(on.sent()).toEqual([]);
+  const { readOnly, disabled, onCopy, onCut } = on.field() as Record<string, unknown>;
+  expect([readOnly, disabled, onCopy, onCut].filter(Boolean)).toEqual([]);
   await on.end();
 });

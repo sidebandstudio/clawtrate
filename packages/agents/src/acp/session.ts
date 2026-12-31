@@ -35,7 +35,14 @@ import { programEndedWords, type ProgramExit } from "../transport.ts";
 import { majorOf, refuseUntried, UntriedVersionError } from "../tried.ts";
 import { elicitationAsk, OpenAsks, permissionAsk, type AcpAsk } from "./asks.ts";
 import { readSettings, settingRequest, type SessionSettings, type SettingName } from "./config.ts";
-import { commandsSent, readsWords, WORDS_LEAD, type AcpAgent, type FreeLimit } from "./launch.ts";
+import {
+  commandsSent,
+  readsWords,
+  WORDS_LEAD,
+  type AcpAgent,
+  type FreeLimit,
+  type SaidFailure,
+} from "./launch.ts";
 import {
   ACP_ERRORS,
   ACP_VERSIONS,
@@ -176,6 +183,8 @@ interface Turn {
   heard: number;
   /** The model confirmed when its prompt was sent, as it was then. */
   choice?: string;
+  /** Why its program said it can't go on, while it hasn't; `echo` came as the update `echoed`. */
+  failing?: SaidFailure & { echoed?: Record<string, unknown> };
   readonly ended: Promise<void>;
   readonly settle: () => void;
 }
@@ -380,6 +389,7 @@ export class AcpSession implements AgentSession {
         fs: { readTextFile: false, writeTextFile: false },
         terminal: false,
         ...(this.#agent.questionForm ? { elicitation: { form: {} } } : {}),
+        ...(this.#agent.failureEvent && { _meta: this.#agent.failureEvent.subscribe }),
       },
       clientInfo: { name: "clawtrate", title: "Clawtrate", version: this.#version },
     });
@@ -708,10 +718,14 @@ export class AcpSession implements AgentSession {
       prompt[0] = { ...first!, text: `${WORDS_LEAD}${first!.text}` };
     turn.dispatched = true;
     const params = { sessionId: this.#sessionId, prompt };
+    // Whether Stop was sent before the answer was read: then the run is stopped, whatever end the
+    // program names, as OpenCode can name an ordinary one. An error still says what went wrong.
+    let stopped = false;
     const answered = (answer?: unknown) => {
       const ending = this.#ending(answer);
       const finished = "outcome" in ending && ending.outcome === "finished";
       turn.answered = finished ? "finished" : "over";
+      stopped = turn.stopping;
     };
     // Opening settings can differ from the prompt's. Read the confirmed values before
     // any later update, and report them only for this prompt.
@@ -734,7 +748,9 @@ export class AcpSession implements AgentSession {
     asked.then(
       async (answer) => {
         turn.costKept = true;
-        const ending = this.#ending(answer);
+        const ending: Ending = stopped
+          ? { outcome: "stopped" }
+          : this.#endingOf(turn, this.#ending(answer));
         // An older OpenCode ends the turn of a conversation it doesn't have like any other.
         if (turn.heard === 0 && "outcome" in ending && ending.outcome === "finished") {
           const message = `${this.#agent.name} doesn't have this conversation any more. Send your message again to go on with what's in this chat.`;
@@ -747,7 +763,7 @@ export class AcpSession implements AgentSession {
         turn.costKept = true;
         // A prompt the agent refused may not be in its history: the next one carries them again.
         this.#instructions ??= instructions;
-        const failure = this.#failure(error, turn.choice);
+        const failure = turn.failing?.failure ?? this.#failure(error, turn.choice);
         if (error instanceof AcpRpcError && this.#asksGone(turn, failure)) {
           if (await this.#endedAsGone(turn, failure)) return;
         }
@@ -848,7 +864,7 @@ export class AcpSession implements AgentSession {
     readonly answer: RequestAnswer;
   }): Promise<void> {
     this.#input.beforeActing?.();
-    const { event, reply, refused } = this.#asks.answer(input.requestId, input.answer);
+    const { event, dismissed, reply, refused } = this.#asks.answer(input.requestId, input.answer);
     const turn = this.#turn;
     const callId = refused?.toolCallId;
     // What it writes on after a no is a message of its own, so the record says when it began.
@@ -860,6 +876,7 @@ export class AcpSession implements AgentSession {
     }
     if (reply) this.#rpc.respond(reply.id, reply.result);
     this.#emit(event);
+    for (const each of dismissed ?? []) this.#emit(each);
   }
 
   /** The person's no: with its reason over the program's own port first, then the ordinary one. */
@@ -1269,6 +1286,11 @@ export class AcpSession implements AgentSession {
     return `${this.#agent.name} did not confirm the ${name} ${shownId(value)}; it says ${says}`;
   }
 
+  /** How `turn` ends by its program's own doing: once it said why it can't go on, that is why. */
+  #endingOf({ failing }: Turn, ending: Ending): Ending {
+    return failing === undefined ? ending : { failure: failing.failure };
+  }
+
   #ending(answer: unknown): Ending {
     const reason = isRecord(answer) ? answer.stopReason : undefined;
     if (reason === "end_turn") return { outcome: "finished" };
@@ -1301,9 +1323,16 @@ export class AcpSession implements AgentSession {
   }
 
   #onNotification(method: string, params: unknown) {
-    if (method !== "session/update" || !isRecord(params)) return;
+    if (!isRecord(params)) return;
     // One session a process: another session's updates are not this one's.
     if (params.sessionId !== this.#sessionId) return;
+    const { failureEvent } = this.#agent;
+    if (method === failureEvent?.method && this.#turn?.dispatched) {
+      const said = failureEvent.read(params);
+      if (said !== undefined) this.#turn.failing = { ...said };
+      return;
+    }
+    if (method !== "session/update") return;
     const update = params.update;
     if (!isRecord(update)) return;
     if (update.sessionUpdate === "config_option_update") {
@@ -1329,6 +1358,21 @@ export class AcpSession implements AgentSession {
       return this.#close({ failure: { kind: "other", rulesLeft: true, message } });
     }
     turn.heard += 1;
+    const { failing } = turn;
+    if (failing !== undefined && WORK_UPDATES.has(update.sessionUpdate)) {
+      const { echo, echoed } = failing;
+      // The failure is said as one: not in the reply too.
+      if (echo !== undefined && chunkText(update)?.trim() === echo.trim()) {
+        failing.echoed = update;
+        return;
+      }
+      // Before the answer it went on after all, so what it said stands as it came. Behind it,
+      // nothing goes on, and a late word leaves the failure as it is.
+      if (turn.answered === undefined) {
+        delete turn.failing;
+        if (echoed) for (const event of this.#shown(turn, echoed)) this.#emit(event);
+      }
+    }
     for (const event of this.#shown(turn, update)) this.#emit(event);
     const ran = this.#agent.waitsForAnswer ? ranCall(update) : undefined;
     if (ran === undefined || this.#turn !== turn) return;
@@ -1433,12 +1477,11 @@ export class AcpSession implements AgentSession {
       const message =
         exit.status === "success" ? undefined : programEndedWords(this.#agent.name, exit);
       // A turn the person stopped before its prompt went out ends as stopped, as asked.
-      this.#end(
-        turn,
+      const ending: Ending =
         turn.stopWanted && !turn.dispatched
           ? { outcome: "stopped" }
-          : { failure: { kind: "process_ended", ...(message ? { message } : {}) } },
-      );
+          : { failure: { kind: "process_ended", ...(message ? { message } : {}) } };
+      this.#end(turn, this.#endingOf(turn, ending));
     }
     this.#rpc.detach();
     this.#emit({ ...this.#state, status: "closed" });
@@ -1499,6 +1542,19 @@ export class AcpSession implements AgentSession {
     }
     for (const listener of [...this.#listeners]) listener(shown);
   }
+}
+
+/** The updates that say an agent works on. */
+const WORK_UPDATES: ReadonlySet<unknown> = new Set([
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call",
+]);
+
+/** The words a piece of the reply adds; undefined for any other update. */
+function chunkText({ sessionUpdate, content }: Record<string, unknown>): string | undefined {
+  if (sessionUpdate !== "agent_message_chunk" || !isRecord(content)) return undefined;
+  return content.type === "text" ? text(content.text) : undefined;
 }
 
 /** The id of the call `update` says has run, or shows the output of. */

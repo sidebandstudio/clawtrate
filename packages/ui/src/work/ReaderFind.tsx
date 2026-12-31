@@ -15,8 +15,11 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { composing } from "../held-keys.ts";
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CloseIcon, SearchIcon } from "../icons.tsx";
 import { focusNextFrame } from "../chat-focus.ts";
+import { menuHasKeyboard } from "../window-keys.ts";
+import { isMac, shortcutKeys } from "../shortcut-keys.ts";
 import { useOutline } from "./MarkdownOutline.tsx";
 import { heldHeight, useHeldHead } from "./reader-head.ts";
 import {
@@ -45,8 +48,6 @@ const HighlightClass = (
 
 /** Find's name, on its button, its field and its item in the head's "More" menu. */
 export const FIND_NAME = "Find in this file";
-
-const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 
 /** What the reader shows of Find, Wrap lines and Outline for the file open now. */
 export type ReaderTools = {
@@ -133,7 +134,9 @@ export function useReaderTools({
   }, [bodyRef]);
 
   const onKeyDown = (event: KeyboardEvent): boolean => {
-    if (!scope || !isFindKey(event, isMac())) return false;
+    if (!scope || composing(event) || !isFindKey(event, isMac())) return false;
+    // Find belongs to this reader's outline too. Other menus keep the shortcut.
+    if (menuHasKeyboard() && !document.activeElement?.closest(".reader-outline-list")) return false;
     // The reader's own: the conversation's Find, which takes the key elsewhere, never sees it.
     event.preventDefault();
     event.stopPropagation();
@@ -142,7 +145,7 @@ export function useReaderTools({
     return true;
   };
 
-  const shortcut = isMac() ? "⌘F" : "Ctrl+F";
+  const shortcut = shortcutKeys("⌘F");
   const find = scope && (
     <button
       ref={buttonRef}
@@ -382,6 +385,7 @@ export function FindBar({
       role="search"
       data-testid="reader-find"
       onKeyDown={(event) => {
+        if (composing(event)) return;
         if (event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();
@@ -396,7 +400,7 @@ export function FindBar({
           value={query}
           onChange={(event) => onQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            if (event.key !== "Enter" || composing(event)) return;
             event.preventDefault();
             onStep(event.shiftKey ? -1 : 1);
           }}

@@ -23,7 +23,8 @@ type Renderer = { root: Instance; update(element: unknown): void; unmount(): voi
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as { create(element: unknown): Renderer; act(work: () => Promise<void> | void): Promise<void> };
-// Settings reads where focus is and looks for its controls; there is no page here.
+// Settings reads where focus is, looks for its controls and hears the window hide; there is no
+// page here.
 const hadDocument = "document" in globalThis;
 beforeAll(() => {
   if (!hadDocument)
@@ -32,6 +33,8 @@ beforeAll(() => {
       activeElement: null,
       getElementById: () => null,
       querySelector: () => null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
     };
 });
 afterAll(() => {

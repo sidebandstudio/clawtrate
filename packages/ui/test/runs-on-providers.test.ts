@@ -82,6 +82,7 @@ const connection: ConnectionState = {
   canOperate: true,
   canManage: true,
   engine: true,
+  retryTargets: true,
   computer: "this Mac",
 };
 
@@ -135,7 +136,7 @@ const SHELL = {
           { id: "five_hour", usedPercent: 38, resetsAt: at(134 * MIN) },
           { id: "seven_day", usedPercent: 29, resetsAt: at(3 * 24 * 60 * MIN) },
         ],
-        seenAt: 1,
+        seenAt: NOW,
       },
       true,
     ),
@@ -143,7 +144,7 @@ const SHELL = {
     sub("work", "claude", "Work", {
       windows: [{ id: "five_hour", usedPercent: 6 }],
       plan: "team",
-      seenAt: 1,
+      seenAt: NOW,
     }),
     sub(
       "side",
@@ -152,7 +153,7 @@ const SHELL = {
       {
         windows: [{ id: "primary", usedPercent: 88, resetsAt: at(38 * MIN), windowMinutes: 300 }],
         plan: "plus",
-        seenAt: 1,
+        seenAt: NOW,
       },
       true,
     ),
@@ -278,6 +279,18 @@ describe("a subscription's words", () => {
     });
     // None read: nothing.
     expect(limitLine(byId(state, "codex:codex"), limits, NOW)).toBeNull();
+  });
+
+  it("#7417: an untimed limit hides a stale percentage and an expired one no longer does", () => {
+    const state = folded();
+    const limits = state.usage!.limits.providers;
+    const account = byId(state, "claude:claude");
+    expect(limitLine({ ...account, out: { until: null } }, limits, NOW)?.text).toBe(
+      "Used up for now",
+    );
+    expect(limitLine({ ...account, out: { until: NOW } }, limits, NOW)).toEqual(
+      limitLine(account, limits, NOW),
+    );
   });
 
   it("leaves out a limit whose reset has passed: the next one sets the figure, or none does", () => {
@@ -449,14 +462,14 @@ describe("the sheet a bot moves from", () => {
     expect(side(on("full"))).not.toContain("disabled");
   });
 
-  it("#2531: the sheet of a bot whose move here hasn't ended doesn't say it moves from its next task", () => {
+  it("#2531: the sheet of a bot whose move here hasn't ended doesn't say it moves from the next message", () => {
     const state = folded();
     const bots = state.bots.map((bot) =>
       bot.id === "otto" ? { ...bot, arriving: true as const } : bot,
     );
     const html = sheet({ ...state, bots });
     expect(html).toContain("Otto runs on");
-    expect(html).not.toContain("from its next task");
+    expect(html).not.toContain("from your next message");
   });
 });
 
@@ -635,6 +648,94 @@ describe("Settings › Providers", () => {
     ).toEqual([claude, `${codex} Not on this Mac.`]);
     // The welcome's rows take the same words from the same place.
     expect(toSetUp("codex", "this Mac")).toBe(`${codex} Not on this Mac.`);
+  });
+
+  /** The list as the engine's look of the agents, `agents`, leaves it, and each row's Set up. */
+  const looked = (
+    agents: Array<[agent: string, state: string]>,
+    on: ConnectionState = connection,
+    was: ClawtrateState = { ...initialState, connection: on, bots: BOTS },
+  ) => {
+    const opencode = agents.some(([agent]) => agent === "opencode");
+    const shell = {
+      ...SHELL,
+      subscriptions: [
+        ...SHELL.subscriptions.filter((each) => each.isDefault),
+        ...(opencode ? [sub("opencode", "opencode", "Default", null)] : []),
+      ],
+      agents: agents.map(([agent, state]) => ({ agent, state })),
+    } as unknown as Parameters<typeof foldAccounts>[1];
+    const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
+    const state = { ...foldAccounts(was, shell, read, NOW), engineAgents: agentRows(agents) };
+    const html = providersOf(state, on);
+    const rows =
+      /data-testid="providers"[\s\S]*?<\/ul>/.exec(html)?.[0].split("<li>").slice(1) ?? [];
+    return {
+      state,
+      rows: rows.map((row) => /aria-label="(Set up [^"]+)"/.exec(row)?.[1] ?? "listed"),
+      lines: [...html.matchAll(/class="sp-line"[^>]*>([^<]+)</g)].map(([, line]) => line),
+      setUps: html.split(">Set up<").length - 1,
+    };
+  };
+
+  it("#5714: beside one that is set up, Claude Code or Codex that isn't on the computer is last, with the plan it takes and Set up, once", () => {
+    const codex = "Works with any ChatGPT plan, even the free one. Not on this Mac.";
+    const claude = "Needs a paid Claude plan. Not on this Mac.";
+    const noCodex = looked([
+      ["claude", "ready"],
+      ["codex", "not-found"],
+    ]);
+    expect(noCodex.rows).toEqual(["listed", "Set up Codex"]);
+    expect(noCodex.lines).toContain(codex);
+    expect(noCodex.setUps).toBe(1);
+    const noClaude = looked([
+      ["claude", "not-found"],
+      ["codex", "ready"],
+    ]);
+    expect(noClaude.rows).toEqual(["listed", "Set up Claude Code"]);
+    expect(noClaude.lines).toContain(claude);
+    // Both, beside another agent; that other one is never offered.
+    const both = [
+      ["claude", "not-found"],
+      ["codex", "not-found"],
+    ] satisfies Array<[string, string]>;
+    expect(looked([...both, ["opencode", "ready"]]).rows).toEqual([
+      "listed",
+      "Set up Claude Code",
+      "Set up Codex",
+    ]);
+    const noOther = looked([
+      ["claude", "ready"],
+      ["codex", "ready"],
+      ["opencode", "not-found"],
+    ]);
+    expect(noOther.rows).toEqual(["listed", "listed"]);
+  });
+
+  it("#5714: no agent is listed as missing to who can't set it up, nor before a look has found it missing", () => {
+    const missing: Array<[string, string]> = [
+      ["claude", "ready"],
+      ["codex", "not-found"],
+    ];
+    const member = looked(missing, { ...connection, canManage: false });
+    expect(member.rows).toEqual(["listed"]);
+    expect(member.setUps).toBe(0);
+    for (const state of ["looking", "unchecked", "unknown", "not-signed-in"]) {
+      const { rows, setUps } = looked([
+        ["claude", "ready"],
+        ["codex", state],
+      ]);
+      expect([state, rows, setUps]).toEqual([state, ["listed", "listed"], 0]);
+    }
+    // While it is looked for again, what the last look found stays.
+    const again: typeof missing = [
+      ["claude", "ready"],
+      ["codex", "looking"],
+    ];
+    expect(looked(again, connection, looked(missing).state).rows).toEqual([
+      "listed",
+      "Set up Codex",
+    ]);
   });
 
   it("#5805: an agent nobody has set up says so, as New bot does, until its free models are chosen or a bot is on it", () => {
@@ -900,6 +1001,9 @@ describe("where new bots start, and where a removed one's bots move", () => {
     expect(
       RUNS_ON_WORDS.movesTo(["Juniper", "Otto"], providerName(to, state.accounts.accounts)),
     ).toBe("Juniper and Otto move to Claude Code.");
+    expect(RUNS_ON_WORDS.waitsForSignIn("Claude Code", false)).toBe(
+      "Claude Code is signed out, so they wait until you sign in.",
+    );
   });
 
   it("joins the last two names with and, no comma before it; Bots on it stays a list", () => {
@@ -1015,7 +1119,7 @@ describe("a subscription whose folder moved or changed", () => {
     expect(confirms(html)).toBe(0);
   });
 
-  const line = "Work's folder has moved or changed, so this didn't run. Confirm it in Settings.";
+  const line = "Work's folder has moved or changed, so this didn't run.";
   /** Juniper's chat with one run that failed as `error` says. */
   const failedCard = (state: ClawtrateState, error: Run["error"]) => {
     const run = {
@@ -1097,7 +1201,7 @@ describe("a bot whose subscription is used up", () => {
         ...own[each.id],
       })),
     };
-    const start = { ...initialState, connection, bots: BOTS };
+    const start = { ...initialState, connection, bots: BOTS, workMachines: [] };
     return foldAccounts(start, shell, { gatewayId: "gw", target: 1, connectedAt: 9 }, NOW);
   };
   /** A failed run, on Work unless the record named another subscription or (null) none. */
@@ -1137,6 +1241,13 @@ describe("a bot whose subscription is used up", () => {
     expect(usedUpOf(failed("usage-limit", UNTIL + MIN), state.accounts.accounts, NOW)?.until).toBe(
       UNTIL + MIN,
     );
+  });
+
+  it("#7963: a limit on another computer never takes the local default account's reset", () => {
+    const state = recordWith({ claude: UNTIL });
+    const run = failed("usage-limit", UNTIL, "claude");
+    expect(matched(state, run)).toBe("claude:claude");
+    expect(usedUpOf({ ...run, failedOn: "air" }, state.accounts.accounts, NOW)).toBeNull();
   });
 
   it("never takes a run that names no subscription for one that is out", () => {
@@ -1348,7 +1459,38 @@ describe("a bot whose subscription is used up", () => {
     expect(carryOnWith(byId(state, "codex:side"), state.accounts.accounts, NOW)).toBeUndefined();
   });
 
-  const retry = { send: () => {}, busy: false, error: null };
+  it("#7386: never to a plan last read as full, until that limit's reset", () => {
+    const reads = (...windows: { id: string; usedPercent: number; resetsAt?: string }[]) => {
+      const start = { ...initialState, connection, bots: BOTS };
+      const subscriptions = SHELL.subscriptions.map((each) =>
+        each.id === "claude"
+          ? { ...each, limits: { windows, seenAt: 1 } }
+          : each.id === "work"
+            ? { ...each, out: { until: UNTIL } }
+            : each,
+      );
+      const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
+      const state = foldAccounts(start, { ...SHELL, subscriptions } as typeof SHELL, read, NOW);
+      const { accounts } = state.accounts;
+      return (now = NOW) => carryOnWith(byId(state, "claude:work"), accounts, now)?.id;
+    };
+    const day = 24 * 60 * MIN;
+    const weekly = { id: "seven_day", usedPercent: 100, resetsAt: at(3 * day) };
+    const to = reads({ id: "five_hour", usedPercent: 100, resetsAt: at(60 * MIN) }, weekly);
+    expect(to()).toBeUndefined();
+    // Two full: the later of them counts.
+    expect(to(NOW + 60 * MIN)).toBeUndefined();
+    expect(to(NOW + 3 * day)).toBe("claude:claude");
+    // Nearly full, one model's full limit, and one with no reset given say nothing against it.
+    for (const window of [
+      { ...weekly, usedPercent: 99 },
+      { ...weekly, id: "seven_day_opus" },
+      { id: "seven_day", usedPercent: 100 },
+    ])
+      expect(reads(window)()).toBe("claude:claude");
+  });
+
+  const retry = { word: "Try again", send: () => {}, busy: false, error: null };
   const card = (
     state: ClawtrateState,
     {
@@ -1509,7 +1651,7 @@ describe("the agent's own and a named one of the same name (#2631)", () => {
         binding: bound(state, botId, to),
         accounts: state.accounts,
         connection,
-        retry: { send: () => {}, busy: false, error: null },
+        retry: { word: "Try again", send: () => {}, busy: false, error: null },
       }),
     );
   const text = (html: string) => html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");

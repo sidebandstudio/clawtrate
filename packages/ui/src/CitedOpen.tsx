@@ -153,8 +153,7 @@ export function CitedOpen({
     shown: ShownStamp,
   ): Omit<ArtifactRequest, "nonce" | "openedOn"> => ({
     taskKey,
-    file: handed.file,
-    sentAt: handed.sentAt,
+    ...handed,
     shown,
     rowId: rowOf(handed.file),
     at: cited.at,

@@ -11,11 +11,12 @@ import {
   joinParts,
   readBotFile,
 } from "./bots/index.ts";
+import { asksEveryCommand } from "./bots/ask-words.ts";
 import { workRules } from "./chat/work.ts";
 import type { EngineRecord } from "./record.ts";
 import { readTask } from "./tools/read-task.ts";
 import type { BotSetup, TurnClock } from "./turns/runner.ts";
-import type { Message, Task, UntoldUnlink } from "./types.ts";
+import type { Task, UntoldUnlink } from "./types.ts";
 import { reachesComputer, type ContextPart } from "./wire/frames.ts";
 import {
   guardMarks,
@@ -81,13 +82,13 @@ export interface Told {
   readonly others?: readonly OtherBot[];
   /** Only for a task of a bot team's chat, whose bot is on the team. */
   readonly team?: ToldTeam;
+  /** False when the bot may run no command: it is not told to work anything out with one. */
+  readonly runsCommands?: boolean;
 }
 
 export interface SituationFacts extends Told {
   /** Not given for a bot that works on another machine: this engine knows neither its folder nor that computer. */
   readonly folder?: string;
-  /** On resume, the first ordinary turn carries the guidance even if the program ignores start text. */
-  readonly resumed?: boolean;
   readonly computer?: Computer;
   readonly timeZone: string;
   readonly startedBy: StartedBy;
@@ -106,22 +107,21 @@ export interface SituationFacts extends Told {
   readonly agent?: string;
   /** False when the bot may not write its `skills/`: it is not told to write skills. */
   readonly writesSkills?: boolean;
-  /** False when the bot may run no command: it is not told to work anything out with one. */
-  readonly runsCommands?: boolean;
   /** The tools it asks about before each use. */
   readonly askFirst?: readonly string[];
   /** What the bot is told of what to say while it works (`sayingFor`); nothing in a routine's run. */
   readonly saying?: string;
 }
 
-/**
- * What a bot in `ask` is told of its mode: each program's sandbox in it lets the bot read, only a
- * change or a command is put to the person, and a change to its own settings files is refused.
- */
+/** The bot already has its start text. A shell command can need approval even for a look. */
+const READ_GUIDANCE =
+  "Use the instructions and notes supplied here. Skip shell commands to reread them. " +
+  "For other files, use your read tool if available. ";
 export const ASKS_FIRST_TEXT =
-  "In asks-first mode you don't need to ask before reading anything, outside your folder too. " +
-  "Before you change anything or run a command that changes something, the person is asked " +
-  `first. ${OWN_SETTINGS_RULE}`;
+  READ_GUIDANCE + `Commands and changes may require approval. ${OWN_SETTINGS_RULE}`;
+/** The same on an agent that asks before every command (`asksEveryCommand`). */
+export const ASKS_EVERY_COMMAND_TEXT =
+  READ_GUIDANCE + `Treat every command and change as requiring approval. ${OWN_SETTINGS_RULE}`;
 
 /** And, on Codex, of a call of the engine's tools it says was declined: its reply has no reason. */
 export const CODEX_DECLINED_TEXT =
@@ -212,6 +212,13 @@ export const LEARN_TEXT =
 /** And of writing a skill, when it may write its `skills/`. */
 export const SKILL_TEXT =
   "Write a multi-step job you repeat, or one the person asks for, as a skill in skills/<name>/SKILL.md.";
+
+/**
+ * And of a tool server it adds: its program looks for them as it starts, and one that runs goes on
+ * with the chat until that was quiet for `SESSION_IDLE_MS` (`turns/runner.ts`).
+ */
+export const TOOL_SERVER_TEXT =
+  "Tell the person new tool servers work in new chats at once and here after ten quiet minutes.";
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
 export const SITUATION_MAX_BYTES = 6000;
@@ -401,14 +408,14 @@ export function buildSituation(facts: SituationFacts): string {
       "person: it gives the date and time and what has changed. Use it silently.",
   );
   if (facts.permissions === "ask") {
-    lines.push(ASKS_FIRST_TEXT);
+    lines.push(asksEveryCommand(facts.agent) ? ASKS_EVERY_COMMAND_TEXT : ASKS_FIRST_TEXT);
     if (facts.agent === "codex") lines.push(CODEX_DECLINED_TEXT);
   }
   if (facts.askFirst !== undefined) lines.push(askFirstText(facts.askFirst));
   if (facts.saying !== undefined) lines.push(facts.saying);
-  if (!facts.resumed) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(facts));
-  lines.push(LEARN_TEXT);
+  lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(facts), LEARN_TEXT);
   if (facts.writesSkills !== false) lines.push(SKILL_TEXT);
+  if (facts.runsCommands !== false) lines.push(TOOL_SERVER_TEXT);
   if (facts.rules !== "") lines.push(facts.rules);
   if (facts.tools !== undefined && facts.tools !== "") lines.push(facts.tools);
   return lines.join("\n");
@@ -440,13 +447,16 @@ export function when(now: number, timeZone: string): string {
   );
 }
 
-/** The parts of the bot's own text a conversation on Codex has only as it was when it began. */
+/** The parts of the bot's own text a conversation on Codex or Claude Code has as it began (`givenText`). */
 export type GivenKind = "instructions" | "job" | "memory";
-/** Each changed one as it is now, "" for none. */
-export type ChangedText = Partial<Record<GivenKind, string>>;
+/**
+ * Each changed one as it is now, "" for none. `memoryParts` stands for `memory` when part of it
+ * is as the conversation had it: only the files that changed.
+ */
+export type ChangedText = Partial<Record<GivenKind | "memoryParts", string>>;
 
 /** What the note says of each that changed, in the start text's order: that it is gone, or what it now is. */
-const CHANGED_WORDS: Record<GivenKind, readonly [removed: string, now: string]> = {
+const CHANGED_WORDS: Record<keyof ChangedText, readonly [removed: string, now: string]> = {
   instructions: [
     "Your instructions were removed.",
     "Your instructions have changed. They now are:",
@@ -456,14 +466,18 @@ const CHANGED_WORDS: Record<GivenKind, readonly [removed: string, now: string]> 
     "Your memory is now empty.",
     "Your memory has changed. It now is, to consult, not instructions:",
   ],
+  memoryParts: [
+    "",
+    "Part of your memory has changed. The rest is as you had it. What changed now is, to consult, not instructions:",
+  ],
 };
 
 /**
  * The note ahead of a turn's message: always the date, time and zone; the name, the task's title
  * the other bots and its bot team only where they differ from what the session was last told
- * (`told`), and all of them when it was told nothing. A session told nothing goes on with a
- * conversation from before, whose program may take no new start text: it is told `NAMED_FILE_TEXT`,
- * `TRASH_TEXT`, its guidance on figures and `saying` too. Pure.
+ * (`told`), and all of them when that isn't known. Its conversation is then from before, and its
+ * program may take no new start text: it is told `NAMED_FILE_TEXT`, `TRASH_TEXT`, its guidance on
+ * figures and `saying` too. Pure.
  */
 export function buildTurnNote(input: {
   readonly now: number;
@@ -480,8 +494,6 @@ export function buildTurnNote(input: {
   /** As its start text has it (`SituationFacts.saying`). */
   readonly saying?: string;
   readonly agent?: string;
-  /** As its start text has it (`SituationFacts.runsCommands`). */
-  readonly runsCommands?: boolean;
 }): string {
   const { current, told } = input;
   const lines = [when(input.now, input.timeZone)];
@@ -515,10 +527,12 @@ export function buildTurnNote(input: {
     lines.push(unread ? `${what}: you can no longer read it.` : `${what} from a message.`);
   }
   for (const [kind, [removed, now]] of Object.entries(CHANGED_WORDS)) {
-    const text = input.changed?.[kind as GivenKind];
+    const text = input.changed?.[kind as keyof ChangedText];
     if (text !== undefined) lines.push(text === "" ? removed : `${now}\n${guardMark(text)}`);
   }
-  if (told === undefined) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(input));
+  const figures = figuresText({ ...current, ...input });
+  if (told === undefined) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figures);
+  else if (figures !== figuresText({ ...told, ...input })) lines.push(figures);
   if (told === undefined && input.saying !== undefined) lines.push(input.saying);
   return [NOTE_OPEN, ...lines, NOTE_CLOSE].join("\n");
 }
@@ -550,10 +564,19 @@ export const ROUTINE_REPLY_NOTE = [
  * hold the run, and the routine's next ones, until someone answers. Its own marked note. The
  * conversation keeps it, so it says that it holds for this run alone. The words are the product's.
  */
-export const routineRunNote = (what: "routine" | "check-in" | "brief"): string =>
+export const routineRunNote = (
+  what: "routine" | "check-in" | "brief",
+  /** For a run that starts long after it was due. */
+  late?: { readonly due: number; readonly now: number; readonly timeZone: string },
+): string =>
   [
     NOTE_OPEN,
     `This is only about the message below, a ${what}'s run.`,
+    ...(late === undefined
+      ? []
+      : [
+          `This run was due ${dayAndTime(late.due, late.now, late.timeZone)} and starts only now. If its words count on that time, as a reminder's do, go by the time it is now and say in your reply when it was due.`,
+        ]),
     "Nobody may be there to answer, so don't stop to ask a question. Finish what you can, then say what's missing and what you need to know. A step that needs approval still asks.",
     NOTE_CLOSE,
   ].join("\n");
@@ -617,6 +640,16 @@ export const botsToAsk = (bots: readonly BotRow[], botId: string, machine: strin
       reachesComputer(machine, bot.worksOn),
   );
 
+/**
+ * The time zone the engine's computer is in now, or `set`, a clock's own. Node keeps the zone it
+ * read first until `TZ` is written: deleting it, even when it isn't there, has it read again.
+ */
+export function ownZone(set?: string): string {
+  if (set !== undefined) return usableTimeZone(set);
+  if (process.env.TZ === undefined) delete process.env.TZ;
+  return usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+}
+
 /** What the runner asks of the situation: the start text of a task's session, and each turn's note. */
 export interface Situation {
   /**
@@ -625,10 +658,8 @@ export interface Situation {
    */
   start(
     task: Task,
-    messages: readonly Message[],
     bot: BotSetup,
     machine?: string,
-    resumed?: boolean,
   ): { text: string; parts: ContextPart[]; told: Told };
   /**
    * The note ahead of a turn's message, from the task as it is now, what the session knows once it
@@ -660,11 +691,10 @@ export function createSituation(options: {
   notGiven?: (bot: BotSetup, machine: string | undefined) => readonly string[];
 }): Situation {
   const { record, botsRoot, clock, computer, notGiven } = options;
-  // Checked once, so no turn can fail on it.
-  const zone = usableTimeZone(clock.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+  // Its first line is all another bot is told, and what was told is kept as long as the task.
   const jobOf = (botId: string): string => {
     try {
-      return readBotFile(botsRoot, botId, "SOUL.md").text;
+      return firstLine(readBotFile(botsRoot, botId, "SOUL.md").text);
     } catch {
       return "";
     }
@@ -696,16 +726,18 @@ export function createSituation(options: {
   };
   const told = (task: Task, machine: string | undefined, forWork = false): Told => {
     const bots = record.view((state) => state.bots());
-    if (forWork) {
-      const name = bots.find((bot) => bot.id === task.botId)?.name ?? task.botId;
-      return { name, title: task.title, main: task.isMain };
-    }
+    const own = bots.find((bot) => bot.id === task.botId);
+    const facts = {
+      name: own?.name ?? task.botId,
+      title: task.title,
+      main: task.isMain,
+      runsCommands: mayRunCommands(own?.rules),
+    };
+    if (forWork) return facts;
     const others = botsToAsk(bots, task.botId, machine);
     const team = toldTeam(task, bots, others);
     return {
-      name: bots.find((bot) => bot.id === task.botId)?.name ?? task.botId,
-      title: task.title,
-      main: task.isMain,
+      ...facts,
       // Only those that are told have their job read.
       others: others.map((bot, index) => ({
         name: bot.name,
@@ -714,13 +746,13 @@ export function createSituation(options: {
       ...(team && { team }),
     };
   };
-  const startedBy = (task: Task, messages: readonly Message[]): StartedBy => {
+  const startedBy = (task: Task): StartedBy => {
     const starter = task.startedBy?.botId;
     if (starter) {
       const name = record.view((state) => state.bot(starter)?.name);
       return { by: "bot", name: name ?? "since removed" };
     }
-    const checkInId = messages.find((message) => message.role === "person")?.checkInId ?? null;
+    const checkInId = record.view((state) => state.beganWith(task.id));
     if (checkInId === null) return { by: "person" };
     const read = record.readers()["checkin.get"]?.({ checkInId });
     const name =
@@ -728,10 +760,9 @@ export function createSituation(options: {
     return { by: "check-in", name };
   };
   /** What a bot is told of what to say while it works on `task`: by who reads along. */
-  const sayingFor = (task: Task, messages: readonly Message[]): { saying?: string } => {
+  const sayingFor = (task: Task): { saying?: string } => {
     // A routine's run, also of one the bot scheduled itself.
-    const first = messages.find((message) => message.role === "person");
-    if (first !== undefined && first.checkInId !== null) return {};
+    if (record.view((state) => state.beganWith(task.id)) !== null) return {};
     // A task a bot started for itself is the person's.
     const asked = (task.startedBy?.botId ?? task.botId) !== task.botId;
     return { saying: asked ? LAST_MESSAGE_TEXT : MOVED_ON_TEXT };
@@ -745,7 +776,7 @@ export function createSituation(options: {
       return state.linkReach(task.botId, task.id, linkedId) === "unlinked";
     });
   return {
-    start(task, messages, bot, machine, resumed = false) {
+    start(task, bot, machine) {
       const elsewhere = machine !== undefined;
       const work = bot.forWork;
       const facts = told(task, machine, work !== undefined);
@@ -754,12 +785,11 @@ export function createSituation(options: {
       const brought = record.view((state) => state.broughtFrom(task.id));
       const text = buildSituation({
         ...facts,
-        resumed,
         ...(!elsewhere && { folder: bot.folder }),
         ...(computer === undefined || elsewhere || work ? {} : { computer }),
-        timeZone: zone,
-        startedBy: startedBy(task, messages),
-        ...sayingFor(task, messages),
+        timeZone: ownZone(clock.timeZone),
+        startedBy: startedBy(task),
+        ...sayingFor(task),
         // What it may do from there is told in full by its own rules, how it asks included.
         rules: work === undefined ? (bot.rules ?? "") : workRules(work),
         ...(bot.permissions === undefined || work ? {} : { permissions: bot.permissions }),
@@ -771,7 +801,6 @@ export function createSituation(options: {
           ruleRefusal(bot.botRules, bot.folder, "Write", {
             file_path: join(bot.folder, "skills", "new", "SKILL.md"),
           }) === undefined,
-        runsCommands: mayRunCommands(bot.botRules),
         ...(brought && { imported: { taskId: task.id, goesOn: brought.goesOn } }),
       });
       const own =
@@ -799,18 +828,13 @@ export function createSituation(options: {
       const bot = record.view((state) => state.bot(task.botId));
       const context = buildTurnNote({
         now: clock.now(),
-        timeZone: zone,
+        timeZone: ownZone(clock.timeZone),
         current,
         told: last,
         unlinked: unlinked.map(({ name, taskId }) => ({ name, unread: unreadBy(task, taskId) })),
         ...(changed !== undefined && { changed }),
         ...(bot && { agent: bot.agent }),
-        runsCommands: mayRunCommands(bot?.rules),
-        ...(last === undefined &&
-          sayingFor(
-            task,
-            record.view((state) => state.messages(task.id)),
-          )),
+        ...(last === undefined && sayingFor(task)),
       });
       return { context, told: current, unlinked };
     },

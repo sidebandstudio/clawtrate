@@ -36,6 +36,13 @@ import type { TestProject } from "vitest/node";
 
 /** Kept by tools under the same name in every run: jiti's and Node's compile caches. */
 export const TOOL_CACHES = new Set(["jiti", "node-compile-cache"]);
+/**
+ * The two files Windows PowerShell writes as it starts, to learn whether scripts may run from there,
+ * and takes away again. One stopped in between leaves them, as an engine does that closes while its
+ * folder helper still starts (`hold-windows.ts`). No test can take them away: only PowerShell knows
+ * their names, the end of which it makes up.
+ */
+const POLICY_TEST = /^__PSScriptPolicyTest_[a-z0-9]{8}\.[a-z0-9]{3}\.psm?1$/;
 /** Short, because it lengthens every temporary path and some, a Unix socket's for one, have a length limit. */
 const PREFIX = "ctu-";
 const ENV_NAMES = ["TMPDIR", "TMP", "TEMP"];
@@ -210,8 +217,11 @@ export function passed(project: TestProject): boolean {
 
 /** What tests left in a run's folder. */
 export function leftBehind(root: string): string[] {
-  return readdirSync(root)
-    .filter((name) => !TOOL_CACHES.has(name))
+  return readdirSync(root, { withFileTypes: true })
+    .filter(
+      (each) => !TOOL_CACHES.has(each.name) && !(each.isFile() && POLICY_TEST.test(each.name)),
+    )
+    .map(({ name }) => name)
     .sort();
 }
 
