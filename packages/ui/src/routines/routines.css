@@ -385,6 +385,13 @@
   overflow-wrap: anywhere;
 }
 
+.r-calendar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
 .r-latest-chat {
   margin: var(--space-2) 4px 0;
 }
@@ -1810,6 +1817,17 @@
   height: 16px;
   margin-top: 2px;
   color: var(--accent);
+}
+
+.r-dialog .r-subscription,
+.r-dialog .r-subscription .icon,
+.r-dialog .r-subscription .link-button {
+  color: var(--warn);
+}
+
+.r-dialog .r-subscription .link-button {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .r-editor-foot {

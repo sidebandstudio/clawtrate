@@ -1602,7 +1602,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           viewer,
         ),
         ...(managing && doesOwners(viewer.standing) && lastEndedImportId && { lastEndedImportId }),
-        ...(seesAccounts(connection) && accounts && { connections: accounts }),
+        ...(sees && accounts && { connections: accounts }),
+        // No account yet to carry readsAsk. A team may have just its owner left.
+        ...(sees &&
+          accounts?.length === 0 &&
+          you && {
+            connectionReadsAsk: record.view((state) => state.severalPeople()),
+          }),
         ...(connection.apps &&
           apps && {
             apps: connection.appsStay ? apps : apps.filter((app) => app.botId),

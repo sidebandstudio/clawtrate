@@ -3259,6 +3259,8 @@ export interface GoogleBotAccess {
 }
 
 export interface ConnectionsState {
+  /** Even before connecting the first account, a read would ask for approval. */
+  readsAsk?: true;
   /** The engine's sequence these were read at: a choice made on them is sent with it. */
   reviewed: number;
   accounts: GoogleAccount[];
