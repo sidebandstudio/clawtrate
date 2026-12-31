@@ -2254,12 +2254,12 @@ export function Composer({
   }, [dictation, speech]);
   const listening = dictating.phase !== "off";
   const dictationLine = dictating.phase === "off" ? dictating.line : null;
-  // What Done says of words never settled holds for the draft as it left it: a change of the words,
-  // a send or the switch turned off ends it.
-  const unsettled = dictationLine?.kind === "unconfirmed" || dictationLine?.kind === "unheard";
+  // What is said of a dictation that ended holds for the draft as it left it: a change of the words,
+  // a send or the switch turned off ends it. Access that was refused still is.
+  const passingLine = dictationLine !== null && dictationLine.kind !== "refused";
   useLayoutEffect(() => {
-    if (unsettled) return () => dictation?.clearLine();
-  }, [unsettled, text, dictation]);
+    if (passingLine) return () => dictation?.clearLine();
+  }, [passingLine, text, dictation]);
   // A recording that waits: with Dictate off it does so out of sight, and is back with it.
   const kept = (dictation && dictating.phase === "off" && dictating.kept) || null;
   const listensWith = useSpeechServices(bridge.speech?.services)?.dictation;
@@ -2799,8 +2799,8 @@ export function Composer({
     for (const notice of notices)
       if (notice.title === STILL_IN_COMPOSER || (notice.week && "how" in notice.week))
         onDismissNotice(notice.id);
-    if (unsettled) dictation?.clearLine();
-  }, [notices, onDismissNotice, unsettled, dictation]);
+    if (passingLine) dictation?.clearLine();
+  }, [notices, onDismissNotice, passingLine, dictation]);
 
   // A page's edits, applied (#3866): one message of this task, sent as Send sends one, with its
   // notices, as a reply to the message of the version on screen. Whatever is in the field stays

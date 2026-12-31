@@ -513,6 +513,14 @@ function betweenThem(
   return [lead, trail];
 }
 
+/** What stands right after a word, with no space: not the dot of a number or a name, nor a ":)". */
+const FOLLOWS = /^(?:[;!?)\]}…]|:(?![-)(])|[.,](?![\p{L}\p{N}]))/u;
+/** A Chinese or Japanese sign, which brings its own room. */
+const WIDE = /[\u3001-\u303f\uff01-\uff65]/;
+/** Whether two letters or signs side by side are written with no space. */
+const unspaced = (left: string, right: string) =>
+  WIDE.test(left) || WIDE.test(right) || (UNSPACED.test(left) && UNSPACED.test(right));
+
 /**
  * The draft with `words` put where the caret was (`start` to `end`, a selection replaced), and where
  * the caret goes after them. At a caret a space is kept on each side where words meet. Over a
@@ -541,8 +549,10 @@ export function placeWords(
     const inside = figure && /\S$/.test(before) && /^[.,:/_-]?[\p{L}\p{N}]/u.test(after);
     const goesOn =
       goesOnFrom(before, words, after) || (/\p{N}[.,:]$/u.test(before) && /^\p{N}+$/u.test(words));
-    lead = inside || goesOn ? "" : " ";
-    trail = !inside && STARTS_WITH_WORD.test(after) ? " " : "";
+    const joined = FOLLOWS.test(words) || unspaced(before.slice(-1), words[0]!);
+    lead = inside || goesOn || joined ? "" : " ";
+    trail =
+      !inside && STARTS_WITH_WORD.test(after) && !unspaced(words.at(-1)!, after[0]!) ? " " : "";
   }
   const placed = before + (before && !/\s$/.test(before) ? lead : "") + words;
   return {

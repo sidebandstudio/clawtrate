@@ -549,6 +549,25 @@ describe("a recording that waits", () => {
     await at.close();
   });
 
+  it("#8557: why dictation stopped goes once the message is sent", async () => {
+    const at = world({
+      afterReady: [
+        ...WORDS,
+        { after: 0, event: { kind: "failed", message: "There was a long pause." } },
+      ],
+    });
+    await at.open();
+    await at.choose("device");
+    await at.press("dictate");
+    expect(at.text()).toBe("Water bed 3.");
+    expect(at.line()).toBe("Dictation stopped. There was a long pause.");
+    await at.enter();
+    expect(at.sent).toMatchObject([{ type: "sendMessage", text: "Water bed 3." }]);
+    expect(at.text()).toBe("");
+    expect(at.line()).toBeNull();
+    await at.close();
+  });
+
   it("#4658: the line under a failure says how long it waits, once, and one that kept none doesn't", async () => {
     const at = world();
     await at.open();
