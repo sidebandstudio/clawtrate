@@ -1,0 +1,82 @@
+- region "What a message meansLink to What a message means":
+  - heading "What a message meansLink to What a message means" [level=3]:
+    - text: What a message means
+    - link "Link to What a message means":
+      - /url: "#connection-and-sign-in-errors"
+      - text: "#"
+  - paragraph: Find what Clawtrate says, and what to do about it. In the app, these messages name your own computer and agent program.
+  - table:
+    - rowgroup:
+      - row "What you see What to do":
+        - columnheader "What you see"
+        - columnheader "What to do"
+    - rowgroup:
+      - row "“Claude Code isn’t signed in on this Mac.” Choose Sign in and follow the steps. When the card says it’s ready, choose Try again.":
+        - cell "“Claude Code isn’t signed in on this Mac.”"
+        - cell "Choose Sign in and follow the steps. When the card says it’s ready, choose Try again."
+      - row "“Claude Code didn't name a paid Claude plan for this account. It needs one to answer.” If you have a paid plan, choose Try again. Or choose another program if the card offers one, such as Use Codex instead. Follow the steps to set it up or move the bot. Once the bot runs on it, choose Try again.":
+        - cell "“Claude Code didn't name a paid Claude plan for this account. It needs one to answer.”"
+        - cell "If you have a paid plan, choose Try again. Or choose another program if the card offers one, such as Use Codex instead. Follow the steps to set it up or move the bot. Once the bot runs on it, choose Try again."
+      - row "“Codex isn’t on this Mac.” Choose Set up. When the card says it’s ready, choose Try again.":
+        - cell "“Codex isn’t on this Mac.”"
+        - cell "Choose Set up. When the card says it’s ready, choose Try again."
+      - row "“Claude Code didn’t finish installing.” Choose Try again. If it still doesn’t install, open Other ways, run the command there in Terminal and choose Check again.":
+        - cell "“Claude Code didn’t finish installing.”"
+        - cell "Choose Try again. If it still doesn’t install, open Other ways, run the command there in Terminal and choose Check again."
+      - row "A plan “is used up until” a time Choose Try again at with that time. If the bot’s computer is asleep or Clawtrate isn’t running then, Clawtrate can try up to 12 hours later. A new message in that chat cancels the wait. If the message didn’t go, choose Try now. View in Providers opens the plan’s page. To go on now, choose Move to for another subscription or a button such as Use Claude Code instead for another program. If the bot moves right away, choose Try again. If a list opens, choose a subscription and a model if asked. If the list says Clawtrate will resend your unanswered message, confirming sends it once. If the bot already started work, choose Try again yourself.":
+        - cell "A plan “is used up until” a time"
+        - cell "Choose Try again at with that time. If the bot’s computer is asleep or Clawtrate isn’t running then, Clawtrate can try up to 12 hours later. A new message in that chat cancels the wait. If the message didn’t go, choose Try now. View in Providers opens the plan’s page. To go on now, choose Move to for another subscription or a button such as Use Claude Code instead for another program. If the bot moves right away, choose Try again. If a list opens, choose a subscription and a model if asked. If the list says Clawtrate will resend your unanswered message, confirming sends it once. If the bot already started work, choose Try again yourself.":
+          - paragraph: Choose Try again at with that time. If the bot’s computer is asleep or Clawtrate isn’t running then, Clawtrate can try up to 12 hours later. A new message in that chat cancels the wait. If the message didn’t go, choose Try now. View in Providers opens the plan’s page.
+          - paragraph: To go on now, choose Move to for another subscription or a button such as Use Claude Code instead for another program. If the bot moves right away, choose Try again.
+          - paragraph: If a list opens, choose a subscription and a model if asked. If the list says Clawtrate will resend your unanswered message, confirming sends it once. If the bot already started work, choose Try again yourself.
+      - row "A computer says Offline Check that it’s on and online, then choose Retry.":
+        - cell "A computer says Offline"
+        - cell "Check that it’s on and online, then choose Retry."
+      - row "A computer says No key Update and restart Clawtrate on that computer first. If that doesn’t help, make a new key there in Settings → Computers. Then choose Connect again here. If you added the computer with a setup code, make a new code there and paste it here instead.":
+        - cell "A computer says No key"
+        - cell "Update and restart Clawtrate on that computer first. If that doesn’t help, make a new key there in Settings → Computers. Then choose Connect again here. If you added the computer with a setup code, make a new code there and paste it here instead."
+      - row "A computer says Key changed If you didn’t expect a new key, don’t connect. If you know a new key was made there, choose Connect again. If you added the computer with a setup code, make a new code there and paste it here instead.":
+        - cell "A computer says Key changed"
+        - cell "If you didn’t expect a new key, don’t connect. If you know a new key was made there, choose Connect again. If you added the computer with a setup code, make a new code there and paste it here instead."
+      - row "“Clawtrate’s engine stopped responding” Choose Restart engine.":
+        - cell "“Clawtrate’s engine stopped responding”"
+        - cell "Choose Restart engine."
+      - row "“Couldn’t start Clawtrate” Choose Try again. If that fails, quit and reopen Clawtrate.":
+        - cell "“Couldn’t start Clawtrate”"
+        - cell "Choose Try again. If that fails, quit and reopen Clawtrate."
+      - row "“Clawtrate’s engine is from another version” Quit Clawtrate and open it again.":
+        - cell "“Clawtrate’s engine is from another version”"
+        - cell "Quit Clawtrate and open it again."
+      - row "“The update on mini was cut off.” Choose Try again, and Clawtrate finishes the update.":
+        - cell "“The update on mini was cut off.”"
+        - cell "Choose Try again, and Clawtrate finishes the update."
+      - row "“This engine is too old to update from here.” Open Other ways and run the command there in Terminal on the computer it names.":
+        - cell "“This engine is too old to update from here.”"
+        - cell "Open Other ways and run the command there in Terminal on the computer it names."
+      - row "“This code has expired. Make a new one on that computer.” Setup codes work once and expire after five minutes. On that computer, open Settings → Computers and choose This Mac or This PC. Under Connect a phone or computer, choose Make a code. If you’re asked how to connect, choose Turn on or Make a code beside the way you want to use.":
+        - cell "“This code has expired. Make a new one on that computer.”"
+        - cell "Setup codes work once and expire after five minutes. On that computer, open Settings → Computers and choose This Mac or This PC. Under Connect a phone or computer, choose Make a code. If you’re asked how to connect, choose Turn on or Make a code beside the way you want to use."
+      - row "“Clawtrate can’t install it on this PC.” Copy the command under it, run it in PowerShell, then choose Check again.":
+        - cell "“Clawtrate can’t install it on this PC.”"
+        - cell "Copy the command under it, run it in PowerShell, then choose Check again."
+      - row "“Clawtrate found Claude Code on this PC but can’t start this copy.” Copy the command under it, run it in PowerShell, then choose Check again.":
+        - cell "“Clawtrate found Claude Code on this PC but can’t start this copy.”"
+        - cell "Copy the command under it, run it in PowerShell, then choose Check again."
+      - row "“Claude Code is installed, but it doesn’t start.” Run the command Clawtrate shows in PowerShell to install it again, then choose Check again. If it still doesn’t start, choose Get help.":
+        - cell "“Claude Code is installed, but it doesn’t start.”"
+        - cell "Run the command Clawtrate shows in PowerShell to install it again, then choose Check again. If it still doesn’t start, choose Get help."
+      - row "“Claude Code on this PC needs an update.” Run the command Clawtrate shows in PowerShell, then choose Check again.":
+        - cell "“Claude Code on this PC needs an update.”"
+        - cell "Run the command Clawtrate shows in PowerShell, then choose Check again."
+      - row "“Clawtrate still finds the old copy first.” Update the old copy the way you installed it, or remove it. Then choose Check again.":
+        - cell "“Clawtrate still finds the old copy first.”"
+        - cell "Update the old copy the way you installed it, or remove it. Then choose Check again."
+      - row "“The proxy on this PC asks for a sign-in, which Clawtrate can’t do.” Choose Open download page, download the new installer, quit Clawtrate, then run it.":
+        - cell "“The proxy on this PC asks for a sign-in, which Clawtrate can’t do.”"
+        - cell "Choose Open download page, download the new installer, quit Clawtrate, then run it."
+      - 'row "PowerShell says that your company blocks scripts Install Claude Code with WinGet instead: winget install Anthropic.ClaudeCode. Then choose Check again. For Codex, or if that’s blocked too, ask the person who manages your PC."':
+        - cell "PowerShell says that your company blocks scripts"
+        - 'cell "Install Claude Code with WinGet instead: winget install Anthropic.ClaudeCode. Then choose Check again. For Codex, or if that’s blocked too, ask the person who manages your PC."':
+          - text: "Install Claude Code with WinGet instead:"
+          - code: winget install Anthropic.ClaudeCode
+          - text: . Then choose Check again. For Codex, or if that’s blocked too, ask the person who manages your PC.

@@ -1,0 +1,93 @@
+- region "Update Claude Code or CodexLink to Update Claude Code or Codex":
+  - heading "Update Claude Code or CodexLink to Update Claude Code or Codex" [level=3]:
+    - text: Update Claude Code or Codex
+    - link "Link to Update Claude Code or Codex":
+      - /url: "#update-agents"
+      - text: "#"
+  - paragraph: Do this on the computer your bot runs on. On a Mac, press ⌘ Space, type Terminal and press Return. Paste the line that fits, then press Return.
+  - heading "Claude Code" [level=4]
+  - table:
+    - rowgroup:
+      - row "How you installed it Paste this":
+        - columnheader "How you installed it"
+        - columnheader "Paste this"
+    - rowgroup:
+      - row "Its own installer, or Set up in Clawtrate claude update":
+        - cell "Its own installer, or Set up in Clawtrate"
+        - cell "claude update":
+          - code: claude update
+      - row "npm npm install -g @anthropic-ai/claude-code@latest":
+        - cell "npm"
+        - cell "npm install -g @anthropic-ai/claude-code@latest":
+          - code: npm install -g @anthropic-ai/claude-code@latest
+      - row "Homebrew brew upgrade claude-code":
+        - cell "Homebrew"
+        - cell "brew upgrade claude-code":
+          - code: brew upgrade claude-code
+  - paragraph: With its own installer, Claude Code also updates by itself.
+  - heading "Codex" [level=4]
+  - table:
+    - rowgroup:
+      - row "How you installed it Paste this":
+        - columnheader "How you installed it"
+        - columnheader "Paste this"
+    - rowgroup:
+      - row "Its own installer, or Set up in Clawtrate curl -fsSL https://chatgpt.com/codex/install.sh | sh":
+        - cell "Its own installer, or Set up in Clawtrate"
+        - cell "curl -fsSL https://chatgpt.com/codex/install.sh | sh":
+          - code: curl -fsSL https://chatgpt.com/codex/install.sh | sh
+      - row "npm npm install -g @openai/codex":
+        - cell "npm"
+        - cell "npm install -g @openai/codex":
+          - code: npm install -g @openai/codex
+      - row "Homebrew brew upgrade --cask codex":
+        - cell "Homebrew"
+        - cell "brew upgrade --cask codex":
+          - code: brew upgrade --cask codex
+  - paragraph:
+    - text: Not sure how you installed it? Paste
+    - code: brew list --cask
+    - text: . If you see claude-code or codex, it was Homebrew. If not, paste
+    - code: npm -g ls
+    - text: . If you see it there, it was npm. Otherwise it was its own installer. If it answers “command not found”, it wasn’t that way.
+  - paragraph:
+    - text: If the first list says
+    - code: claude-code@latest
+    - text: ", paste"
+    - code: brew upgrade claude-code@latest
+    - text: instead.
+  - heading "Claude Code on Windows" [level=4]
+  - paragraph: On Windows, open PowerShell from the Start menu. Paste the line that fits, then press Enter. If Clawtrate says the program needs an update and shows a command, use that one.
+  - table:
+    - rowgroup:
+      - row "How you installed it Paste this":
+        - columnheader "How you installed it"
+        - columnheader "Paste this"
+    - rowgroup:
+      - row "The command Clawtrate showed & \"$env:USERPROFILE\\.local\\bin\\claude.exe\" update":
+        - cell "The command Clawtrate showed"
+        - cell "& \"$env:USERPROFILE\\.local\\bin\\claude.exe\" update":
+          - code: "& \"$env:USERPROFILE\\.local\\bin\\claude.exe\" update"
+      - row "WinGet winget upgrade Anthropic.ClaudeCode":
+        - cell "WinGet"
+        - cell "winget upgrade Anthropic.ClaudeCode":
+          - code: winget upgrade Anthropic.ClaudeCode
+      - row "npm npm.cmd install -g --prefix \"$env:APPDATA\\npm\" --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2":
+        - cell "npm"
+        - cell "npm.cmd install -g --prefix \"$env:APPDATA\\npm\" --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2":
+          - code: npm.cmd install -g --prefix "$env:APPDATA\npm" --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2
+  - heading "Codex on Windows" [level=4]
+  - table:
+    - rowgroup:
+      - row "How you installed it Paste this":
+        - columnheader "How you installed it"
+        - columnheader "Paste this"
+    - rowgroup:
+      - row "The command Clawtrate showed irm https://chatgpt.com/codex/install.ps1 | iex":
+        - cell "The command Clawtrate showed"
+        - cell "irm https://chatgpt.com/codex/install.ps1 | iex":
+          - code: irm https://chatgpt.com/codex/install.ps1 | iex
+      - row "npm npm.cmd install -g --prefix \"$env:APPDATA\\npm\" @openai/codex@0":
+        - cell "npm"
+        - cell "npm.cmd install -g --prefix \"$env:APPDATA\\npm\" @openai/codex@0":
+          - code: npm.cmd install -g --prefix "$env:APPDATA\npm" @openai/codex@0

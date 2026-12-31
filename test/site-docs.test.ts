@@ -200,10 +200,7 @@ it("#3664: the current Mac guide names the four jobs, their limits and the sampl
 });
 
 it("#4005: the install chapter sends Windows readers to the Windows download page and says it is unsigned", () => {
-  // The section before the Mac install section, whose own opening tag ends `before`.
-  const before = page.split('id="install-the-mac-beta"')[0]!;
-  const ahead = before.slice(0, before.lastIndexOf("<section"));
-  const words = ahead.slice(ahead.lastIndexOf("<section")).replace(/\s+/g, " ");
+  const words = page.split('id="start-windows"')[1]!.split("</section>")[0]!.replace(/\s+/g, " ");
   expect(words).not.toContain("Windows builds are not published yet.");
   expect(words).toContain('<a href="../download/windows/">the Windows download page</a>');
   expect(words).toContain("It isn't signed yet");
@@ -212,10 +209,10 @@ it("#4005: the install chapter sends Windows readers to the Windows download pag
 
 it("#4005: the docs and the Windows page say closing the window quits Clawtrate on Windows", () => {
   const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
-  const windows = /<!-- windows-installer -->([\s\S]*?)<!-- \/windows-installer -->/.exec(
-    page,
-  )![1]!;
-  expect(plain(windows)).toContain("On Windows, closing the window quits Clawtrate for now");
+  const windows = page.split('id="start-windows"')[1]!.split("</section>")[0]!;
+  expect(plain(windows)).toContain(
+    "On Windows, closing the window quits Clawtrate, and the bots under This PC stop too.",
+  );
   const download = readFileSync(new URL("../download/windows/index.html", DOCS), "utf8");
   expect(plain(download)).toContain("Closing the window quits Clawtrate for now.");
 });
