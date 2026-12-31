@@ -47,6 +47,10 @@ const COPIES: ReadonlyArray<readonly [copy: At, engine: At]> = [
     [`${CLIENT}/tasks.ts`, "NOT_WAITING"],
     [`${ENGINE}/turns/commands.ts`, "NOT_WAITING"],
   ],
+  [
+    ["packages/core/src/bot-names.ts", /undefined \? null : `([^`]+)`/],
+    [`${ENGINE}/bots/record.ts`, /const nameTaken = [^`]+`([^`]+)`/],
+  ],
   [[`${CLIENT}/routines.ts`, "GONE"], GONE],
   [[`${CLIENT}/routines.ts`, "CHANGED"], CHANGED],
   [

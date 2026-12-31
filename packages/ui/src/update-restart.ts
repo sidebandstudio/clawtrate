@@ -17,6 +17,9 @@ const CANT_HERE = "Clawtrate can't update itself from where it is now.";
 const IN_APPLICATIONS = "Clawtrate is in Applications now.";
 export const WINDOWS_INSTALL_STEPS =
   "To update, download the new installer, quit Clawtrate, then run it.";
+/** The same where the update didn't fit: the installer takes that room however it is started. */
+export const WINDOWS_NO_ROOM_STEPS =
+  "The update didn't fit on the disk. Free up space first, then download the new installer, quit Clawtrate and run it.";
 const reasons: Record<Exclude<Reason, "no-verified-download">, string> = {
   "windows-install-pending-trial": "Restart to update on Windows is unavailable in this build.",
   "windows-all-users": WINDOWS_INSTALL_STEPS,
@@ -41,6 +44,15 @@ const reasons: Record<Exclude<Reason, "no-verified-download">, string> = {
   "mac-updater-refused":
     "The macOS updater refused the update before receiving it. Nothing was installed.",
 };
+
+/**
+ * While a restart updates Clawtrate on Windows, null anywhere else. The program is missing for a
+ * while there, and Windows can offer to delete the shortcut that is pressed meanwhile (#8838).
+ */
+export const opensItselfLine = (platform: string | undefined): string | null =>
+  platform === "win32"
+    ? "Don't open Clawtrate yourself while the update installs. It opens by itself."
+    : null;
 
 const MOVES = {
   "mac-translocated": "Move to Applications",
@@ -145,8 +157,9 @@ export function handoffLocked(state: DesktopUpdateState) {
 
 /** Whether the app that handed the update off finished quitting, when it recorded that. */
 function quitLine(attempt: NonNullable<DesktopUpdateSnapshot["lastAttempt"]>) {
-  if (attempt.quit === "not-finished")
-    return " No finished quit was recorded for this update. The installer waits for the app to quit.";
+  if (attempt.quit === "not-finished") return " No finished quit was recorded for this update.";
+  if (attempt.quit === "not-read")
+    return " Clawtrate couldn't read whether the app finished quitting for the update.";
   if (attempt.quit !== "finished") return "";
   if (attempt.quitMs === undefined) return " The app finished quitting.";
   return ` The app quit for the update after ${Math.max(1, Math.round(attempt.quitMs / 1000))} s.`;
@@ -155,6 +168,8 @@ function quitLine(attempt: NonNullable<DesktopUpdateSnapshot["lastAttempt"]>) {
 export function attemptLine(
   attempt: DesktopUpdateSnapshot["lastAttempt"],
   runningTrack: DesktopUpdateSnapshot["runningTrack"],
+  /** Nothing is offered yet, so the next step is a check. */
+  unchecked = true,
 ) {
   if (!attempt) return null;
   if (attempt.running) {
@@ -164,7 +179,7 @@ export function attemptLine(
     const target = versionLabel(attempt.target, attempt.track);
     if (attempt.kind === "target-running") return `Clawtrate ${running} is running.`;
     if (attempt.kind === "old-version-running")
-      return `Clawtrate ${running} is running, not ${target}.${quitLine(attempt)} Check for updates to try again.`;
+      return `Clawtrate ${running} is running, not ${target}.${quitLine(attempt)}${unchecked ? " Check for updates to try again." : ""}`;
     return `Clawtrate ${running} is running. Clawtrate couldn't confirm that it restarted into ${target}.${quitLine(attempt)}`;
   }
   return `Clawtrate couldn't confirm that it restarted into ${versionLabel(attempt.target, attempt.track)}.`;

@@ -16,6 +16,7 @@ import {
   type GatewayAccount,
   type HostInfo,
   type Run,
+  type Task,
   type Transcript,
 } from "@clawtrate/core";
 import type * as React from "react";
@@ -1119,7 +1120,7 @@ describe("a subscription whose folder moved or changed", () => {
     expect(confirms(html)).toBe(0);
   });
 
-  const line = "Work's folder has moved or changed, so this didn't run. Confirm it in Settings.";
+  const line = "Work's folder has moved or changed, so this didn't run.";
   /** Juniper's chat with one run that failed as `error` says. */
   const failedCard = (state: ClawtrateState, error: Run["error"]) => {
     const run = {
@@ -1309,6 +1310,53 @@ describe("a bot whose subscription is used up", () => {
     }
   };
   const times = (html: string, text: string) => html.split(text).length - 1;
+  it.each([
+    ["seven_day_opus", "Opus", "claude/opus", false],
+    ["seven_day_opus", "Opus", "claude/claude-opus-4-6", false],
+    ["seven_day_opus", "Opus", "claude/default", false],
+    ["seven_day_opus", "Opus", "claude/sonnet", true],
+    ["seven_day_sonnet", "Sonnet", "claude/claude-sonnet-4-5", false],
+    ["seven_day_sonnet", "Sonnet", "claude/opus", true],
+  ] as const)(
+    "#7196: after %s the card names %s and checks the task's %s before offering another try",
+    (choice, model, modelOverride, retry) => {
+      const state = recordWith({});
+      const key = "agent:juniper:task";
+      const task = { key, modelOverride, inheritedModel: "claude/opus" } as Task;
+      const failed = { kind: "usage-limit", subscription: "work", choice, resetsAt: UNTIL };
+      // A reader without a model-specific card keeps the ordinary failure message.
+      expect(usedUpOf({ error: failed }, state.accounts.accounts, NOW)).toBeNull();
+      const html = ordinaryCard({ ...state, tasksByBot: { juniper: [task] } }, failed);
+      expect(html).toContain(`The weekly limit for ${model} was reached.`);
+      expect(html).not.toContain("Work is used up");
+      expect(html.includes(">Try again<")).toBe(retry);
+    },
+  );
+
+  it("#7196: switching to an available model on the same plan hides the offer to switch programs even without Try again", () => {
+    const state = recordWith({});
+    const work = byId(state, "claude:work");
+    const codex = { ...byId(state, "codex:codex"), status: "ok" as const };
+    const accounts = { ...state.accounts, accounts: [work, codex] };
+    const chat = "agent:juniper:task";
+    const render = (modelOverride: string) =>
+      draw(
+        { ...state, accounts, tasksByBot: { juniper: [{ key: chat, modelOverride } as Task] } },
+        createElement(UsedUp, {
+          runId: "run-1",
+          chat,
+          botName: "Juniper",
+          used: { account: work, until: UNTIL, model: "Opus" },
+          binding: juniper(state),
+          accounts,
+          connection,
+          retry: null,
+        }),
+      );
+    expect(render("claude/opus")).toContain('data-testid="use-instead"');
+    expect(render("claude/sonnet")).not.toContain('data-testid="use-instead"');
+  });
+
   const LIMIT = ">This turn hit a usage limit.<";
   const RESET = "The reported reset time is";
 

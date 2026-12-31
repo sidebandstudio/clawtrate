@@ -15,6 +15,7 @@ import type {
   DesktopNotifications,
   CopiedTheme,
   DraftCopyHost,
+  DraftPlaceHost,
   HostInfo,
   OpenPictureResult,
   PageSetting,
@@ -22,12 +23,16 @@ import type {
   StatePatch,
   SpeechSource,
   WorkFilePlace,
+  LocalWorkRequest,
+  LocalWorkResult,
+  WorkJoinResult,
 } from "@clawtrate/core";
 import type { PageEdits } from "../page-edits.ts";
 import type { MenuShortcut } from "../main/application-menu.ts";
 import type { desktopCall } from "./call.ts";
 
 export type DesktopHostApi = {
+  draftPlace?: DraftPlaceHost;
   desktopUpdates: DesktopUpdates;
   platform: string;
   speech?: SpeechSource;
@@ -43,9 +48,9 @@ export type DesktopHostApi = {
   /** The number of waiting or unread tasks, for the dock or taskbar badge. */
   setBadge(count: number): void;
   /**
-   * What a restart would lose, so no update installs by itself (`followUnsent`): true for files,
-   * passages and recordings not yet sent, or since when words stand in a field that keeps them
-   * nowhere. A Mac's only: absent on other systems.
+   * What a restart would lose, so a quit asks and no update installs by itself (`followUnsent`):
+   * true for files, passages and recordings not yet sent, or since when words stand in a field that
+   * keeps them nowhere. On a Mac and on Windows.
    */
   setUnsent?(
     unsent: boolean | number,
@@ -105,10 +110,12 @@ export type DesktopHostApi = {
   openPicture(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
   showPicture(id: string): Promise<boolean>;
   /**
-   * A setup link the clipboard holds, as the main process writes it again, or the start alone of
+   * A work invitation or a setup link the clipboard holds, as the main process writes it again, or the start alone of
    * one for a newer Clawtrate; null for anything else.
    */
   pasteSetupLink(): Promise<string | null>;
+  joinWork?(text: string): Promise<WorkJoinResult>;
+  localWork?(request: LocalWorkRequest): Promise<LocalWorkResult>;
   /** The folder chosen in the system's folder picker, or null when it was closed. */
   chooseFolder(): Promise<string | null>;
   /** The first launch after the move from an OpenClaw gateway is past. */
@@ -133,6 +140,8 @@ export type DesktopHostApi = {
    * answer, and the one chosen.
    */
   notifications: DesktopNotifications;
+  /** Opens Tailscale's HTTPS certificate controls in the browser. Only the host knows the URL. */
+  openTailscaleCertificates?(): Promise<boolean>;
   /** Trackpad feedback for a moment, by its kind alone. A Mac's only: absent on other systems. */
   haptic?(kind: HapticKind): void;
   /** Which task's chat is on screen, for whether somebody is at it. On a Mac and on Windows. */

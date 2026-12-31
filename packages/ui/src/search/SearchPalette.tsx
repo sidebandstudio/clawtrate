@@ -76,7 +76,8 @@ import { shownStamp } from "../stamp.ts";
 import { dragThread, LINK_CHAT_WORDS, linksHere } from "../thread-links.ts";
 import { couldnt, TASK_FAILED, TASK_MENU_WORDS } from "../task-menu.ts";
 import { runsBots } from "../whose.ts";
-import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
+import { shortcutKeys } from "../shortcut-keys.ts";
+import { findIn, linkIndex, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
 import {
   announcement,
   asksRoutines,
@@ -148,6 +149,15 @@ export type SearchTarget =
   | { kind: "bot-model"; botId: string }
   /** Bring your bots over, on the machine searched. */
   | { kind: "bring-over" };
+
+/** At most this many pages per search or press, even when none can be reopened. */
+const SETTLED_PAGES = 3;
+
+function nextHiddenPage(page: MessageSearch, active: ReadonlyMap<string, Task>) {
+  return page.settled?.some((task) => !task.cantChange && !active.has(task.key))
+    ? undefined
+    : page.settledNext;
+}
 
 type Idle = { status: "idle" } | { status: "searching" } | { status: "offline" };
 type RoutinesState =
@@ -463,6 +473,9 @@ const ALLOWED_FOUND_BY = ["always allow"];
 /** What a bot's own settings call it, macOS's two permissions, and the button that pauses a bot. */
 const COMPUTER_USE_FOUND_BY = ["mac access", "screen recording", "accessibility", "take control"];
 
+/** The same one each time: a new empty list would match every name again on each word of a reply. */
+const NO_UNREAD: never[] = [];
+
 export function SearchPalette({
   state,
   unreadSeen,
@@ -530,7 +543,7 @@ export function SearchPalette({
   const appearance = useAppearance();
   const side = appearanceStore().shownMode();
   const current = appearance[side];
-  const shortcut = mac ? "⇧⌘Y" : "Ctrl+Shift+Y";
+  const shortcut = shortcutKeys("⇧⌘Y", mac);
   const back = () => {
     if (showUnread) {
       setShowUnread(false);
@@ -620,7 +633,7 @@ export function SearchPalette({
     [others, botHomes],
   );
   const unread = useMemo(() => {
-    if (!unreadSeen || choosing || query) return [];
+    if (!unreadSeen || choosing || query) return NO_UNREAD;
     const hidden = state.sidebar?.prefs?.hidden ?? readRoster(rosterScope(state.connection)).hidden;
     const here = botHomes?.find((home) => home.current);
     const replies = unreadReplies(
@@ -677,9 +690,9 @@ export function SearchPalette({
   // Every change to the text, and every change of connection, starts a new generation: a reply,
   // retry or open from an earlier one is dropped before it changes anything (search.md §6).
   const generation = useRef(0);
-  const latest = useRef({ query, state, connected, kept, rawMessages });
+  const latest = useRef({ query, state, connected, kept, rawMessages, taskByKey });
   useEffect(() => {
-    latest.current = { query, state, connected, kept, rawMessages };
+    latest.current = { query, state, connected, kept, rawMessages, taskByKey };
   });
   /** Counts the searches begun: a refresh from before the latest one would write older results. */
   const searches = useRef(0);
@@ -760,6 +773,50 @@ export function SearchPalette({
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the palette closes.
     [],
+  );
+
+  /** A page of matching titles can be empty for this team member even when more follow. */
+  const searchSettled = useCallback(
+    async (gen: number, q: string, start: SearchedTo, pages = SETTLED_PAGES) => {
+      if (gen !== generation.current) return;
+      const mark = (settledMore: "loading" | "failed") =>
+        setMessages((now) => (now.status === "done" ? { ...now, settledMore } : now));
+      mark("loading");
+      let after = start;
+      for (let part = 1; part <= pages && gen === generation.current; part++) {
+        const stamped = stampFor(gen);
+        if (!stamped) return;
+        const page: MessageSearch | null = await withDeadline(
+          bridge.invoke({
+            type: "searchMessages",
+            query: q,
+            botId: null,
+            settled: true,
+            settledAfter: after,
+            ...stamped,
+          }),
+          where,
+        ).catch(() => null);
+        if (gen !== generation.current) return;
+        if (!page || (page.settledNext?.at === after.at && page.settledNext.id === after.id)) {
+          mark("failed");
+          return;
+        }
+        const more = part < pages && nextHiddenPage(page, latest.current.taskByKey);
+        setMessages((now) => {
+          if (now.status !== "done") return now;
+          const tasks = new Map(now.reply.settled?.map((task) => [task.key, task] as const));
+          for (const task of page.settled ?? []) tasks.set(task.key, task);
+          const reply = { ...now.reply, settled: [...tasks.values()] };
+          if (page.settledNext) reply.settledNext = page.settledNext;
+          else delete reply.settledNext;
+          return { ...now, reply, settledMore: more ? "loading" : null };
+        });
+        if (!more) return;
+        after = more;
+      }
+    },
+    [bridge, stampFor, where],
   );
 
   const messagePage = useCallback(
@@ -853,12 +910,14 @@ export function SearchPalette({
         const reply = await messagePage(gen, q);
         if (!reply || gen !== generation.current) return;
         setMessages({ status: "done", reply, listed: listed(), each: null });
+        const next = nextHiddenPage(reply, latest.current.taskByKey);
+        if (next) void searchSettled(gen, q, next, SETTLED_PAGES - 1);
         if (reply.searchedTo) void searchOlder(gen, q, reply.searchedTo, false);
       } catch (error) {
         if (gen === generation.current) setMessages({ status: "failed", error: reason(error) });
       }
     },
-    [messagePage, searchOlder],
+    [messagePage, searchOlder, searchSettled],
   );
 
   const routinePage = useCallback(
@@ -1405,7 +1464,8 @@ export function SearchPalette({
     [bridge],
   );
 
-  const links = useMemo(() => indexLinks(state.transcripts), [state.transcripts]);
+  const [linksOf] = useState(linkIndex);
+  const links = useMemo(() => linksOf(state.transcripts), [linksOf, state.transcripts]);
 
   const computerUse = computerUseShown(state, bridge);
   const t3CodeShown = t3CodeListed(useT3Code(state), state.connection);
@@ -1682,24 +1742,37 @@ export function SearchPalette({
           open: () => reopen(rowKey, task, title, () => onOpen({ kind: "task", botId, key })),
         });
       });
+    const settledNext = messages.status === "done" && messages.reply.settledNext;
+    const more = messages.status === "done" && messages.settledMore;
+    const taskLines: string[] = discoveryFailed ? [SEARCH_WORDS.tasksStale] : [];
+    if (more === "failed") taskLines.push(SEARCH_WORDS.settledFailed);
     out.push({
       id: "tasks",
       name: "Tasks",
       count: taskRows.length + settledRows.length,
-      lines: discoveryFailed ? [SEARCH_WORDS.tasksStale] : [],
+      lines: taskLines,
+      ...(more === "failed" && { tone: "danger" as const }),
       sections: [
         { line: null, rows: rankRows(taskRows) },
         ...(settledRows.length > 0 ? [{ line: null, rows: rankRows(settledRows) }] : []),
       ],
-      actions: [],
-      searching: false,
+      actions:
+        settledNext && more !== "loading"
+          ? [
+              action("tasks:more", SEARCH_WORDS.moreSettled, () => {
+                setShown((now) => new Set([...now, "tasks"]));
+                void searchSettled(gen, query, settledNext);
+              }),
+            ]
+          : [],
+      searching: more === "loading",
     });
 
     out.push(messagesGroup());
     out.push(filesGroup());
 
     const linkRows: Row[] = links
-      .filter((link) => link.address.toLowerCase().includes(query.toLowerCase()))
+      .filter((link) => findIn(link.address, query))
       .map((link) => {
         const task = taskByKey.get(link.sessionKey);
         const botId = task?.botId ?? link.sessionKey.split(":")[1] ?? "";
@@ -2312,6 +2385,7 @@ export function SearchPalette({
     searchMessages,
     reopen,
     searchOlder,
+    searchSettled,
     searchEach,
     retryEachBot,
     searchFileBots,
@@ -2344,7 +2418,8 @@ export function SearchPalette({
               )
             : null,
         readsOn: older !== undefined,
-        saysHowFar: below !== undefined,
+        saysHowFar:
+          below !== undefined || (messages.status === "done" && !!messages.reply.settledNext),
         discoveryFailed: state.discovery.status === "error",
         connected,
         notSearched: "Messages, files and routines",

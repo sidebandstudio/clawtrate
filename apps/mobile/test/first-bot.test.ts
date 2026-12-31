@@ -13,7 +13,7 @@ import {
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import { impactAsync, notificationAsync } from "expo-haptics";
 import { createElement } from "react";
-import { Linking } from "react-native";
+import { AccessibilityInfo, Linking } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createAttached } from "../src/attached.ts";
@@ -33,6 +33,7 @@ import { memoryStorage } from "./fixtures/waits.ts";
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => true) }));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  AccessibilityInfo: { announceForAccessibilityWithOptions: vi.fn() },
   Linking: { openURL: vi.fn(async () => {}) },
   View: "View",
   Text: "Text",
@@ -549,7 +550,7 @@ it("F-005: with nothing ready, Read again keeps the text until a subscription ca
   });
   expect(p.host("send").props.disabled).toBe(true);
   await p.press("first-bot-refresh");
-  expect(p.send).toHaveBeenLastCalledWith({ type: "refreshAccounts" });
+  expect(p.send).toHaveBeenLastCalledWith({ type: "refreshAccounts", named: true });
   await p.revise({ accounts });
   expect(p.host("composer-field").props.value).toBe(text);
   expect(p.host("send").props.disabled).toBe(false);
@@ -580,6 +581,18 @@ it("#5572: a refused first bot says the engine's reason, in the desktop's words"
   p.send.mockRejectedValueOnce(new Error("Another bot is already called Juniper."));
   await p.submit();
   expect(p.flow.first?.note).toBe(
+    "Couldn't create Juniper. Another bot is already called Juniper.",
+  );
+});
+
+it("#8954: VoiceOver hears that the first bot is being made, then why it wasn't", async () => {
+  const said = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+  const p = await phone();
+  said.mockClear();
+  p.send.mockRejectedValueOnce(new Error("Another bot is already called Juniper."));
+  await p.submit();
+  await p.redraw();
+  expect(said.mock.calls.map(([words]) => words)).toContain(
     "Couldn't create Juniper. Another bot is already called Juniper.",
   );
 });
@@ -903,6 +916,35 @@ it("#8262: the first bot keeps its message, name and picture across the browser 
   expect(p.send.mock.calls.some(([cmd]) => cmd.type === "stopAgentSignIn")).toBe(false);
 });
 
+it("#8657: on a first bot, what to do after a Check again that found nothing goes when the iPhone moves to another computer", async () => {
+  const p = await phone();
+  const { accounts, connection, discovery } = p.read();
+  const missing = { ...account("codex"), id: "codex:codex", status: "not-found" } as const;
+  await p.revise({
+    accounts: { ...accounts, accounts: [missing] },
+    engineAgents: [
+      {
+        agent: "opencode",
+        state: "not-found",
+        canInstall: false,
+        installCommand: "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1",
+      },
+    ] as EngineAgent[],
+  });
+  expect(p.flow.first?.setup?.missedNow).toBe(false);
+  await p.press("setup-check");
+  await p.redraw();
+  expect(p.flow.first?.setup?.missedNow).toBe(true);
+  const stamp = { gatewayId: "another", target: 2, connectedAt: 4 };
+  await p.revise({
+    connection: { ...connection, ...stamp },
+    discovery: { ...discovery, botsRead: stamp, tasksRead: stamp },
+    accounts: { ...accounts, accounts: [missing], readOn: stamp },
+  });
+  expect(p.host("setup-check")).toBeDefined();
+  expect(p.flow.first?.setup?.missedNow).toBe(false);
+});
+
 it("#8262: the first bot waits for its device sign-in even when another agent becomes ready", async () => {
   const p = await phone(["codex", "claude"]);
   const { accounts } = p.read();
@@ -930,4 +972,36 @@ it("#8262: the first bot waits for its device sign-in even when another agent be
   });
   expect(p.flow.first?.choices).toHaveLength(2);
   expect(p.flow.first?.setup).toBeNull();
+});
+
+it("#8492: the first bot can be made on the agent that is ready, and keeps it once the other is checked", async () => {
+  const p = await phone(["codex", "claude"]);
+  const { accounts } = p.read();
+  await p.revise({
+    accounts: {
+      ...accounts,
+      status: "loading",
+      accounts: accounts.accounts.map((each) =>
+        each.provider === "claude" ? { ...each, status: null } : each,
+      ),
+    },
+  });
+  expect(p.flow.first).toMatchObject({ account: "codex:plan", disabled: null });
+  expect(p.host("first-bot-checking").props.children).toBe("Still checking the other agents…");
+  await p.revise({ accounts });
+  expect(p.flow.first).toMatchObject({ account: "codex:plan", disabled: null });
+  expect(() => p.host("first-bot-checking")).toThrow();
+  await p.submit();
+  expect(creates(p.send)).toMatchObject([{ account: "codex:plan" }]);
+});
+
+it("#8491: a starter bot with the first bot's name can't be ticked, and its row says why", async () => {
+  const p = await phone();
+  await act(async () => p.host("first-bot-name").props.onChangeText("Scout"));
+  await p.submit();
+  const row = () => p.host("starter-scout");
+  expect(row().props.accessibilityState).toMatchObject({ checked: false, disabled: true });
+  expect(row().props.accessibilityLabel).toContain("Another bot is already called Scout.");
+  await p.press("starter-patch");
+  expect(p.flow.starters!.ticked).toEqual(["patch"]);
 });

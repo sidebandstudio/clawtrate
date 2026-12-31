@@ -112,7 +112,7 @@ export async function engineSubscriptions(page: Page, signedOut = false) {
 export async function signedOutRun(
   page: Page,
   rows: EngineAgent[],
-  kind: "not-signed-in" | "auth-required",
+  kind: "not-signed-in" | "auth-required" | "not-found",
   unpaid = false,
 ) {
   await page.evaluate(
@@ -137,20 +137,28 @@ export async function signedOutRun(
           engineAgents: rows.map((row) => ({ ...row, lookedAt: ended + 1_000 })),
           accounts: {
             ...state.accounts,
-            accounts: (unpaid ? rows : rows.slice(0, 1)).map(({ agent, state }) => ({
-              id: `${agent}:${agent}`,
-              provider: agent,
-              subscription: agent,
-              label: "Default",
-              type: null,
-              status: unpaid && state === "needs-plan" ? "ok" : "missing",
-              expiresAt: null,
-              kind: "subscription",
-              made: null,
-              keptBy: null,
-              logoutSupported: false,
-              ...(unpaid && agent === provider && { namesNoPaidPlan: true as const }),
-            })),
+            accounts: (unpaid ? rows : rows.slice(0, 1)).map(
+              ({ agent, state, launcherRefused }) => ({
+                id: `${agent}:${agent}`,
+                provider: agent,
+                subscription: agent,
+                label: "Default",
+                type: null,
+                status:
+                  state === "not-found"
+                    ? "not-found"
+                    : unpaid && state === "needs-plan"
+                      ? "ok"
+                      : "missing",
+                ...(launcherRefused && { launcherRefused }),
+                expiresAt: null,
+                kind: "subscription",
+                made: null,
+                keptBy: null,
+                logoutSupported: false,
+                ...(unpaid && agent === provider && { namesNoPaidPlan: true as const }),
+              }),
+            ),
             bindings: state.accounts.bindings.map((each) =>
               each.botId === "otto" ? { ...each, provider, account } : each,
             ),

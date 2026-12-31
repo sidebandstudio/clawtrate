@@ -1,4 +1,3 @@
 - dialog "Clawtrate update":
   - group "Clawtrate update":
-    - status: Clawtrate 0.0.9 on Devbox is older than this app (0.1.0) Clawtrate on Devbox is too old to update from the app.
-    - group: Other ways
+    - status: "Clawtrate 0.0.9 on Devbox is older than this app (0.1.0) Clawtrate on Devbox is too old to update from here. Open it there: it offers the update."

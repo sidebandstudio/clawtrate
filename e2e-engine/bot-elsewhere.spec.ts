@@ -98,7 +98,7 @@ test("#8363: a bot on another computer replies, asks for approval, stops and run
     await expect(working).toHaveCount(2);
     await disconnect();
     await expect(chat.getByTestId("cut-off-note")).toHaveText(
-      "Spare laptop disconnected. We couldn't confirm how this run ended.",
+      "Spare laptop disconnected. We couldn't confirm how this run ended. Check what Wren did before you send it again.",
     );
     await expect(page.getByTestId("status-strip")).toContainText("Spare laptop isn't connected");
 

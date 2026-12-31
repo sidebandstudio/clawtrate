@@ -22,6 +22,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { engineClient } from "../src/engine.ts";
 import { homeModel } from "../src/lists.ts";
 import type { IosHost } from "../src/host/index.ts";
+import { isHeld, type OpenChat } from "../../../packages/ui/src/gone-chat.ts";
 import type { Runtime } from "../src/runtime.ts";
 
 const hint = vi.hoisted(() => ({ url: "", credential: "" }));
@@ -190,6 +191,24 @@ describe("the app on an engine", () => {
     );
     await runtime.send({ type: "stopRun", key, runId: running.id });
     await until((state) => state.transcripts[key]?.runs[1]?.state === "stopped");
+  });
+
+  it("#8479: a chat settled here is not kept as one that another device took away", async () => {
+    const { key } = await runtime.send({ type: "newTask", botId, label: "Beds" });
+    const task = await until((state) => state.tasksByBot[botId]?.find((each) => each.key === key));
+    const { connection, bots } = runtime.client.state;
+    const chat: OpenChat = {
+      ...{ gatewayId: connection.gatewayId!, bot: bots.find(({ id }) => id === botId)!, task },
+      ...{ listed: true, on: connection.connectedAt, read: true },
+    };
+    const settle = (at = stamp()) =>
+      runtime.send({ type: "archiveTask", key, stop: false, stamp: at });
+    await expect(settle({ ...stamp(), target: -1 })).rejects.toThrow();
+    // Refused here, it can still go by another device.
+    expect(isHeld(chat, { ...runtime.client.state, tasksByBot: {} })).toBe(true);
+    await settle();
+    await until((state) => !state.tasksByBot[botId]?.some((each) => each.key === key));
+    expect(isHeld(chat, runtime.client.state)).toBe(false);
   });
 
   it("#4531: on iPhone an engine brief can be turned on and changed once under its own revision", async () => {
@@ -385,6 +404,11 @@ describe("the app on an engine", () => {
         sizeBytes: NOTES.length,
       },
     ]);
+    // What Save reads a file over 5 MB with, from the engine this runtime is on.
+    const back: Uint8Array[] = [];
+    const file = runtime.handedFile!(stamp(), key, sent.attachments![0]!.fileId!);
+    for await (const piece of file.pieces()) back.push(piece);
+    expect(Buffer.concat(back).toString()).toBe(NOTES);
   });
 
   it("links a task the engine lists, from its own list, and none it doesn't or while not connected", async () => {

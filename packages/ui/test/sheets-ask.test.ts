@@ -197,7 +197,12 @@ const editor = (
     return open
       ? createElement(Editor, {
           ...{ state: now, target },
-          ...{ onClose: go("closed"), onSaved: go("saved"), onDetails: go("details") },
+          ...{
+            onClose: go("closed"),
+            onSaved: go("saved"),
+            onDetails: go("details"),
+            onRecovered: go("details"),
+          },
         })
       : null;
   };
@@ -620,6 +625,34 @@ describe("a routine's sheet", () => {
     expect((await schedule()).value("e-text")).toBe("");
   });
 
+  it("#7562: after a restart a draft stays reachable only in its own chat when its team changes", async () => {
+    await (await schedule()).type("e-text", WORDS);
+    await restart();
+    const changed = inTeam({ leadBotId: "june", revision: 2 });
+    const at = { key: "newest" };
+    const page = await show(
+      () =>
+        createElement(TeamSchedule, {
+          key: at.key,
+          botId: "pip",
+          taskId: at.key,
+          onSaved: () => {},
+        }),
+      changed,
+    );
+    const open = "Schedule a message…";
+    expect(page.button(open)).toBeUndefined();
+    at.key = "here";
+    await page.now(changed);
+    await page.press(open);
+    expect(page.value("e-text")).toBe(WORDS);
+    expect(page.button(CREATE)!.props.disabled).toBe(true);
+    expect(madeBy(page)).toEqual([]);
+    await page.escape();
+    await page.press("Discard");
+    expect(page.button(open)).toBeUndefined();
+  });
+
   it("#6499 #7036: a create for a team's chat still out as the app closes is never sent again after the restart", async () => {
     const page = await schedule({ from: { text: WORDS } });
     await page.press(CREATE);
@@ -755,7 +788,7 @@ describe("a routine's sheet", () => {
     await restart();
     const back = await editor(NEW);
     expect(back.value("e-text")).toBe("Water.");
-    expect(back.text()).toContain("Look in Routines");
+    expect(back.text()).toContain("Your draft is still here.");
     expect(back.button("Check now") ?? back.button("Create routine")).toBeUndefined();
     await back.press("Discard");
     await restart();
@@ -776,10 +809,66 @@ describe("a routine's sheet", () => {
       { type: "readRoutineCreate", commandId: first.key, stamp: first.stamp },
     ]);
     await restart();
-    const confirmed = await editor(NEW, state, async () => "r9");
+    const confirmed = await editor(NEW, state, async ({ type }) =>
+      type === "readRoutineCreate" ? "r9" : { ...ROUTINE, id: "r9" },
+    );
     expect(confirmed.text()).toContain("This routine was created.");
-    expect(confirmed.sent).toEqual(back.sent);
+    expect(confirmed.sent).toEqual([
+      ...back.sent,
+      { type: "readRoutine", id: "r9", stamp: first.stamp },
+    ]);
     expect(confirmed.button("Save again") ?? confirmed.button("Create routine")).toBeUndefined();
+  });
+
+  it("#8662: Check again keeps a crashed draft and opens only its confirmed routine without a second create", async () => {
+    const state = stateOf({ routineGuards: true });
+    const page = await editor(NEW, state);
+    await page.type("e-name", ROUTINE.name);
+    await page.type("e-text", ROUTINE.text);
+    await page.press("Create routine");
+    const first = page.sent.find((each) => each.type === "createRoutine")!;
+    await restart();
+    let answer: Routine | undefined;
+    const back = await editor(NEW, state, async ({ type }) =>
+      type === "readRoutineCreate" ? (answer ? "r9" : null) : answer,
+    );
+    expect(back.value("e-text")).toBe(ROUTINE.text);
+    expect(back.button("Open in Routines")).toBeUndefined();
+    answer = { ...ROUTINE, id: "r9", botId: "june" };
+    await back.press("Check again");
+    expect(back.button("Open in Routines")).toBeUndefined();
+    answer = { ...ROUTINE, id: "r9", name: "Renamed" };
+    await back.press("Check again");
+    expect(back.sent.map((command) => command.type)).toEqual([
+      "readRoutineCreate",
+      "readRoutineCreate",
+      "readRoutine",
+      "readRoutineCreate",
+      "readRoutine",
+    ]);
+    for (const command of back.sent) {
+      if (command.type === "readRoutineCreate") expect(command.commandId).toBe(first.key);
+      if (command.type === "readRoutine") expect(command.id).toBe("r9");
+    }
+    await back.press("Open in Routines");
+    expect(back.gone).toEqual({ closed: 0, details: 1, saved: 0 });
+  });
+
+  it("#8662: a receipt for a deleted routine leaves the words and no way to send or open it", async () => {
+    const state = stateOf({ routineGuards: true });
+    const page = await editor(NEW, state);
+    await page.type("e-name", "Beds");
+    await page.type("e-text", "Water.");
+    await page.press("Create routine");
+    await restart();
+    const back = await editor(NEW, state, async ({ type }) =>
+      type === "readRoutineCreate" ? "removed" : null,
+    );
+    expect(back.text()).toContain("no longer available");
+    expect(back.value("e-text")).toBe("Water.");
+    expect(back.sent.map((command) => command.type)).toEqual(["readRoutineCreate", "readRoutine"]);
+    for (const label of ["Open in Routines", "Save again", "Create routine"])
+      expect(back.button(label)).toBeUndefined();
   });
 
   it("#7036: an unwritable create marker leaves no draft to send again", async () => {
@@ -871,6 +960,53 @@ describe("a routine's sheet", () => {
     expect(back.value("e-name")).toBe("Beds");
     expect(back.value("e-text")).toBe("Water the beds.");
     expect(back.text()).not.toContain("Choose the files again");
+  });
+
+  it.each([false, true])(
+    "#8500: a restored routine warns about an interrupted file search (finished: %s)",
+    async (finished) => {
+      const main = { botId: "pip", key: "main", isMain: true } as Task;
+      const state = stateOf({ routineFiles: true }, { tasksByBot: { pip: [main] } });
+      const lookup = Promise.withResolvers<object>();
+      const page = await editor(NEW, state, () => lookup.promise);
+      await page.type("e-name", "Beds");
+      await page.type("e-text", "Read Beds.txt");
+      await vi.waitFor(() =>
+        expect(page.sent).toMatchObject([{ type: "readRoutineFiles", text: "Read Beds.txt" }]),
+      );
+      if (finished) await act(async () => lookup.resolve({ uses: [], choose: [] }));
+      expect(page.byId("editor-files-unchecked")).toHaveLength(0);
+      await restart();
+      vi.useFakeTimers();
+      try {
+        const back = await editor(NEW, state);
+        await act(async () => void vi.advanceTimersByTime(400));
+        expect(back.value("e-text")).toBe("Read Beds.txt");
+        const warning =
+          "Clawtrate couldn't look up files in the chat. If the instructions name any, check the list and add what's missing.";
+        expect(back.byId("editor-files-unchecked").map(textOf)).toEqual(finished ? [] : [warning]);
+        expect(back.text()).not.toContain("Choose the files again");
+        expect(back.button("Remove Beds.txt")).toBeUndefined();
+        expect(back.sent).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("#8500: a restored routine warns about files its words name when its own were still being read", async () => {
+    const main = { botId: "pip", key: "main", isMain: true } as Task;
+    const routine = { ...ROUTINE, fileIds: ["p1"] };
+    const routines = { ...initialRoutinesState, status: "loaded" as const, routines: [routine] };
+    const state = stateOf({ routineFiles: true }, { tasksByBot: { pip: [main] }, routines });
+    const target: EditorTarget = { mode: "edit", routine };
+    const page = await editor(target, state);
+    await page.type("e-text", "Read Beds.txt");
+    expect(page.sent.some(({ type }) => type === "readRoutineFiles")).toBe(false);
+    await restart();
+    const back = await editor(target, state);
+    expect(back.value("e-text")).toBe("Read Beds.txt");
+    expect(back.byId("editor-files-unchecked")).toHaveLength(1);
   });
 
   it("#7036: after a restart the form says when a file needs choosing again", async () => {
@@ -1150,6 +1286,35 @@ describe("a message scheduled in a bot team's chat", () => {
     for (const [when, state] of NOT_OFFERED)
       if ((await button(state)).button(OPEN)) offered.push(when);
     expect(offered).toEqual([]);
+  });
+
+  it("#8077: a switch after the receipt keeps a team routine unconfirmed until checked on the original computer", async () => {
+    let switched = false;
+    let first = true;
+    const page = await button(inTeam(), undefined, async (command) => {
+      if (command.type === "readTeamRoutine") return { guard: guardOf(command.teamRevision) };
+      if (command.type === "createTeamRoutine") throw new Error("The reply was lost.");
+      if (command.type === "readRoutineCreate") {
+        switched = first;
+        first = false;
+        return "r9";
+      }
+      if (command.type === "readRoutine") {
+        // The host changed computers after answering the receipt, before the next call.
+        if (switched && command.stamp?.gatewayId === "e1") throw new Error("Computer changed.");
+        return switched ? null : { ...ROUTINE, id: command.id };
+      }
+      return new Promise(() => {});
+    });
+    await page.press(OPEN);
+    await page.type("e-text", WORDS);
+    await page.press(CREATE);
+    await page.press("Check now");
+    expect(page.text()).toContain("Not confirmed.");
+    expect(page.value("e-text")).toBe(WORDS);
+    await page.press("Check again");
+    expect(page.byId("routine-editor")).toHaveLength(0);
+    expect(madeBy(page)).toHaveLength(1);
   });
 
   it("#6499: another chat coming on screen keeps the words for the chat they were written in, not for one with the same name", async () => {

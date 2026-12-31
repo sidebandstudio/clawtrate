@@ -200,7 +200,7 @@ it("a bot's own setting says it where the bot lives, and only as far as it goes 
   expect(cantGoHere(accounts, bot, "codex")).toBeNull();
 });
 
-it("a bot's own setting says it also while its computer is away, names the one way on where that computer has a limit, and tells someone who can't change the bot whom to ask", () => {
+it("a bot's own setting says it also while its computer is away, names the one way on where that computer has a limit, and says who can change the bot", () => {
   const says = (
     permissions: "ask" | "full",
     { limited, canManage = true }: { limited?: true; canManage?: boolean } = {},
@@ -217,14 +217,14 @@ it("a bot's own setting says it also while its computer is away, names the one w
     );
   };
   const limited = `${NOT_YET} This computer doesn't allow full access, so choose another agent for Ada.`;
-  const others = `${NOT_YET} Ask a Manager or the owner to choose another agent for Ada`;
+  const others = `${NOT_YET} A Manager or the owner can choose another agent for Ada`;
   expect(says("ask")).toBe(CHOOSE);
   expect(says("full")).toBe(NOT_YET);
   for (const permissions of ["ask", "full"] as const) {
     expect(says(permissions, { limited: true })).toBe(limited);
     expect(says(permissions, { limited: true, canManage: false })).toBe(`${others}.`);
   }
-  expect(says("ask", { canManage: false })).toBe(`${others}, or to give Ada full access.`);
+  expect(says("ask", { canManage: false })).toBe(`${others} or give Ada full access.`);
   expect(says("full", { canManage: false })).toBe(NOT_YET);
 });
 

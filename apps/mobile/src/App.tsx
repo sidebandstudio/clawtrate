@@ -14,6 +14,7 @@ import {
   type Bot,
   type ClawtrateState,
   type ConnectionError,
+  type ConnectionState,
   type Task,
   type ThreadLink,
 } from "@clawtrate/core";
@@ -79,6 +80,10 @@ import { useAppActions } from "./app-actions.ts";
 import { APPS_WORDS, keptApps } from "./presentation/apps.ts";
 import { HISTORY_BACK } from "./presentation/routines.ts";
 import { Chat, NoChat } from "./screens/Chat.tsx";
+import { DeletedChat, HeldChat, LeftWordsNotice } from "./screens/DeletedChat.tsx";
+import { useHeldChats } from "./held-chats.ts";
+import { useLeftWords } from "./left-words.ts";
+import type { Place as UnsentPlace } from "./unsent.ts";
 import type { SetUpBot } from "./components/BotProposal.tsx";
 import { ConversationList } from "./screens/ConversationList.tsx";
 import {
@@ -144,7 +149,8 @@ import {
   type WorkList,
 } from "./navigation.ts";
 import { chatPane, panes, setupWindowInsets } from "./presentation/panes.ts";
-import { connectingMachine, phoneMachine } from "./presentation/gateway-state.ts";
+import { ENGINE_CODE_WORDS } from "./presentation/connect-words.ts";
+import { connectingMachine } from "./presentation/gateway-state.ts";
 import { SEARCH_SCREEN_WORDS, type SearchPlace } from "./presentation/search.ts";
 import type { ReadingPlace } from "./presentation/reading-place.ts";
 import type { MenuActions } from "./presentation/chat-menu.ts";
@@ -164,6 +170,7 @@ import { askJoins } from "./join-requests.ts";
 import { sayMarks } from "./own-mark.ts";
 import { TaskVisit, useTaskVisit } from "./gateway-read.ts";
 import {
+  lostMachine,
   RuntimeContext,
   sampleRuntime,
   shownRuntime,
@@ -171,7 +178,7 @@ import {
   useRuntime,
   type Runtime,
 } from "./runtime.ts";
-import { machineLabel, useMachines } from "./machine.ts";
+import { endedMachineInside, machineInside, machineLabel, useMachines } from "./machine.ts";
 import { dismissSheet, showSheet } from "./system-sheet.ts";
 import { openedJson, whenFileCanOpen } from "./host/index.ts";
 import type { PickedFile } from "./host/pickers.ts";
@@ -217,6 +224,7 @@ type StackParams = {
   newBot: undefined;
   import: { file?: PickedFile } | undefined;
   deleteBot: { bot: Bot; name: string; open: string | null };
+  unsent: UnsentPlace;
 };
 type StackRoute = { name: keyof StackParams; key?: string; params?: object | undefined };
 /** The open Duo's list pane: its root shows Home or the list beside the chat, its pages go over it. */
@@ -274,6 +282,17 @@ function jump(nav: Nav, route: Route, split: boolean, state: ClawtrateState) {
   nav.resetRoot({ index: routes.length - 1, routes });
 }
 
+/** Whether a page was opened: one not there before, or shown anew. A chat's key put right is neither. */
+function opensPage(
+  before: NavigationState | PartialState<NavigationState> | undefined,
+  next: NavigationState | undefined,
+): boolean {
+  return !!next?.routes.some((route) => {
+    const was = before?.routes.find((each) => each.key === route.key);
+    return !was || (route.name !== "task" && was.params !== route.params);
+  });
+}
+
 /** The screen under the one at `key`, which Back goes to. */
 function below(routes: readonly { key: string }[], key: string): StackRoute | undefined {
   return routes[routes.findIndex((route) => route.key === key) - 1] as StackRoute | undefined;
@@ -284,6 +303,13 @@ function screenGone(route: StackRoute, state: ClawtrateState): boolean {
   if (route.name === "appAccess" || route.name === "appHistory") {
     const { appId } = route.params as StackParams["appAccess" | "appHistory"];
     return appId !== null && !!state.apps && !state.apps.some((app) => app.id === appId);
+  }
+  // The words of a deleted chat are in its message box again once the chat is back.
+  if (route.name === "unsent") {
+    const { taskKey } = route.params as StackParams["unsent"];
+    return Object.values(state.tasksByBot).some((tasks) =>
+      tasks.some(({ key }) => key === taskKey),
+    );
   }
   if (!["bot", "task", "new", "profile", "routines", "apps"].includes(route.name)) return false;
   const params = route.params as Route;
@@ -349,6 +375,7 @@ function Screens({
 }) {
   const runtime = useRuntime();
   const multiple = machines.length > 1;
+  const others = useMemo(() => machines.filter((each) => each !== runtime), [machines, runtime]);
   const state = useClawtrateState();
   const taskSync = useTaskSync(state);
   const {
@@ -374,9 +401,6 @@ function Screens({
   // The navigator's state outlives a visit to the connection screens.
   const kept = useRef<NavigationState | PartialState<NavigationState> | undefined>(undefined);
   const [routeShown, setShown] = useState<Route>(HOME);
-  // A task the list has not sent yet shows its bot's tasks until it arrives.
-  const shown =
-    routeShown.name === "task" && !routeTask(state, routeShown) ? back(routeShown) : routeShown;
   const [overApps, setOverApps] = useState(false);
   const deletions = useDeleteNotices(state.connection.gatewayId);
   const [stackName, setStackName] = useState<string>("home");
@@ -389,6 +413,18 @@ function Screens({
   const leftNav = useNavigationContainerRef<LeftParams>();
   const leftKept = useRef<NavigationState | PartialState<NavigationState> | undefined>(undefined);
   const [left, setLeft] = useState<LeftPage[]>([]);
+  const { lists, held } = useHeldChats(runtime, state, () => [
+    ...((nav.isReady() && nav.getRootState()?.routes) || []).flatMap(({ params }) => {
+      const route = params as Route | undefined;
+      return (route?.name === "task" || route?.name === "new") && route.key
+        ? [{ botId: route.botId, key: route.key }]
+        : [];
+    }),
+    ...left.flatMap((page) => (page.name === "read" ? [page.task] : [])),
+  ]);
+  // A task the list has not sent yet shows its bot's tasks until it arrives.
+  const shown =
+    routeShown.name === "task" && !routeTask(lists, routeShown) ? back(routeShown) : routeShown;
   const [paneSearching, setPaneSearching] = useState(false);
   const [listHidden, setListHidden] = useState(false);
   const reduceMotion = useReduceMotion(shape?.hasHinge === true);
@@ -420,6 +456,11 @@ function Screens({
   // On iPhone Duo, Settings covers the whole window and keeps the Duo's own layout.
   const settingsOnStack = shape?.hasHinge !== true;
   const settingsInline = settingsOpen && (verticalBar || shape?.hasHinge === true);
+  const openSearch = () => {
+    if (!split) return nav.dispatch(StackActions.push("search"));
+    goneOn();
+    setPaneSearching(true);
+  };
   const openSettings = (atMark: boolean) => {
     setSettingsAtMark(atMark);
     if (settingsOnStack) nav.dispatch(StackActions.push("settings"));
@@ -427,6 +468,7 @@ function Screens({
       // Settings covers the screens without leaving them, so the field under it would keep the
       // keyboard over Settings. A push takes the field off screen, and its keyboard with it.
       Keyboard.dismiss();
+      goneOn();
       setSettingsOpen(true);
     }
   };
@@ -494,6 +536,8 @@ function Screens({
   // Folding or unfolding moves the same screens to the other posture before it is drawn.
   const [posture, setPosture] = useState(split);
   const moving = useRef(false);
+  // The posture the navigators last changed in: the first change in another is the app's own move.
+  const arranged = useRef(split);
   // The folded screens an unfold replaced, and what the open Duo showed in their place.
   const unfolded = useRef<{ folded: StackRoute[]; open: string } | null>(null);
   if (posture !== split) {
@@ -666,26 +710,36 @@ function Screens({
       visitMachine(target, { name: "tap", tap });
     }
   }, [receiveTap, tap, target, missing, runtime, visitMachine]);
-  // With several computers, Home stays up instead of the connection screen.
-  const warned = useRef<Shortcut | null>(null);
+  // With several computers, Home stays up instead of the connection screen. Only a try to connect
+  // that failed since the tap says so: the app's own pause in the background, or a drop, is none.
+  const tried = useRef<{ tap: Tap | Shortcut; last: ConnectionState; said: boolean } | null>(null);
   useEffect(() => {
-    if (
-      !shortcut ||
-      missing ||
-      !multiple ||
-      target !== runtime ||
-      engineView !== "cant-reach" ||
-      warned.current === shortcut
-    )
-      return;
-    warned.current = shortcut;
-    Alert.alert(`Can’t reach ${machineLabel(target)}.`, "The chat will open when it reconnects.");
-  }, [shortcut, missing, multiple, target, runtime, engineView]);
+    if (!receiveTap || !tap || missing || !multiple || target !== runtime) return;
+    const { connection } = state;
+    const { status, retryAt, error } = connection;
+    const refused = status === "error" && error?.code !== DEVICE_SESSION_ENDED;
+    if (tried.current?.tap !== tap) {
+      tried.current = { tap, last: connection, said: false };
+      if (refused || status === "reconnecting") void send({ type: "retry" }).catch(() => {});
+    }
+    const { last, said } = tried.current;
+    tried.current.last = connection;
+    const failed = refused
+      ? last.error !== error
+      : status === "reconnecting" && last.status !== "connected" && last.retryAt !== retryAt;
+    if (said || !failed || engineView !== "cant-reach") return;
+    tried.current.said = true;
+    Alert.alert(`Can’t reach ${machineInside(target)}.`, "The chat will open when it reconnects.");
+  }, [receiveTap, tap, missing, multiple, target, runtime, state, engineView, send]);
   const tappedTo = missing
     ? HOME
     : receiveTap && tap && (!target || target === runtime) && ready && nav.isReady()
       ? tappedRoute(tap, state)
       : null;
+  /** A tap still waiting for its computer never moves a person who has gone on. */
+  const goneOn = () => {
+    if (stackName !== "deleteBot" && (!target || target === runtime) && !tappedTo) setTap(null);
+  };
   useEffect(() => {
     if (!tappedTo) return;
     if (tappedTo.name === "home" && shortcut)
@@ -739,16 +793,31 @@ function Screens({
     for (const route of nav.getRootState()?.routes ?? []) {
       const params = route.params as Route | undefined;
       if (!params) continue;
-      const found = settled(params, state);
+      const found = settled(params, lists);
       if (found !== params && found.name === "task")
         nav.dispatch({ ...CommonActions.setParams(found), source: route.key });
     }
-    drop((route) => screenGone(route, state));
+    drop((route) =>
+      screenGone(route, route.name === "task" || route.name === "new" ? lists : state),
+    );
   });
   // Left pages whose task or bot is gone leave the left stack.
   useEffect(() => {
-    if (left.some((page) => leftPageGone(page, state, visiting ?? null))) navigateLeft("home");
+    const gone = (page: LeftPage) =>
+      leftPageGone(page, page.name === "read" ? lists : state, visiting ?? null);
+    if (left.some(gone)) navigateLeft("home");
   });
+
+  const leftWords = useLeftWords(
+    runtime,
+    state,
+    ["home", "none", "all"].includes(stackName) &&
+      !settingsOpen &&
+      !paneSearching &&
+      !duplicating &&
+      deletions.notices.length === 0,
+  );
+  const leftPlace = leftWords.place && !held.has(leftWords.place.taskKey) ? leftWords.place : null;
 
   const sheet = useRef({});
   useEffect(() => {
@@ -851,7 +920,7 @@ function Screens({
       };
       if (waiting) {
         const computer = waiting.engineSession
-          ? machineLabel(waiting)
+          ? machineInside(waiting)
           : waiting.client.store.get().connection.computer;
         return showSheet(
           file,
@@ -912,7 +981,7 @@ function Screens({
         );
         return (
           <SessionEnded
-            computer={phoneMachine(connection, engineSession)}
+            computer={endedMachineInside(runtime)}
             onScan={() => setCodeSource("scan")}
             onAnother={other && (() => visitMachine(other, HOME))}
           />
@@ -990,6 +1059,15 @@ function Screens({
         fromSearch: true,
         ...here,
       });
+    // As its row on Home opens it, Back leads to that computer's Home.
+    if (target.kind === "away") {
+      const { machine, botId, key } = target;
+      const there = machine.client.store.get();
+      return visitMachine(
+        machine,
+        key ? conversationRoute(there, { botId, key }, "home") : mainRoute(there, botId),
+      );
+    }
     if (duo || target.kind === "app") return selectTask(target);
     if (target.kind === "bot") {
       setKeptBot(keptAfterOpening(state, keptBot, target.botId));
@@ -1115,7 +1193,7 @@ function Screens({
       }
     : undefined;
   const shownTask =
-    shown.name === "task" || shown.name === "new" ? routeTask(state, shown) : undefined;
+    shown.name === "task" || shown.name === "new" ? routeTask(lists, shown) : undefined;
   const listBot = "botId" in shown ? state.bots.find((bot) => bot.id === shown.botId) : undefined;
   const searching = stackName === "search";
   const sections = duo && verticalBar;
@@ -1173,6 +1251,7 @@ function Screens({
     (!beside || !left.length) &&
     !settingsOpen &&
     show.chat !== "task" &&
+    stackName !== "unsent" &&
     !(ownList && show.chat === show.list) &&
     !(shown.name === "profile" && shown.page === "files");
   const profileUsesRail = verticalBar && listBarActive;
@@ -1228,19 +1307,17 @@ function Screens({
       firstBot={all || multiple ? undefined : firstBot}
       {...(multiple &&
         !all && {
-          otherMachines: machines
-            .filter((each) => each !== runtime)
-            .map((other) => (
-              <RuntimeContext.Provider value={other} key={other.generation}>
-                <OtherHome
-                  active={active && !settingsOpen}
-                  now={now}
-                  recent={appearance.recent}
-                  onNewBot={newBot}
-                  visitMachine={visitMachine}
-                />
-              </RuntimeContext.Provider>
-            )),
+          otherMachines: others.map((other) => (
+            <RuntimeContext.Provider value={other} key={other.generation}>
+              <OtherHome
+                active={active && !settingsOpen}
+                now={now}
+                recent={appearance.recent}
+                onNewBot={newBot}
+                visitMachine={visitMachine}
+              />
+            </RuntimeContext.Provider>
+          )),
         })}
       seen={seen}
       now={now}
@@ -1281,7 +1358,7 @@ function Screens({
       onProfile={(botId) => openProfile(botId, true)}
       onNewTask={(botId) => newForBot(botId)}
       onSettings={() => openSettings(false)}
-      onSearch={() => (split ? setPaneSearching(true) : nav.dispatch(StackActions.push("search")))}
+      onSearch={openSearch}
     />
   );
   const botTasks = (
@@ -1366,90 +1443,109 @@ function Screens({
     const arrive = route.name === "task" ? route.arrive : undefined;
     return (
       <ThreadLinksContext.Provider value={threadLinks}>
-        <Chat
+        <HeldChat
           key={task.key}
+          taskKey={task.key}
+          held={held.get(task.key) ?? null}
           state={state}
-          bot={bot}
-          task={task}
-          syncPhase={taskSync.has(task.key) ? "dropped" : "none"}
-          now={now}
-          duo={shape?.hasHinge === true}
           onBack={goBack}
-          backMenu={backMenu}
-          places={workFirst ? places : undefined}
-          resume={route.from === "home" && !("question" in route) && !("service" in route)}
-          service={"service" in route ? route.service : undefined}
-          question={"question" in route ? route.question : undefined}
-          onRead={onRead}
+          backLabel={chatBackLabel(route, task, under) ?? "Back"}
           covered={!focused}
-          autoFocus={
-            route.name === "new" ||
-            route.compose === true ||
-            ("write" in route && route.write && !openedFile) ||
-            ("app" in route && !!route.app)
-          }
-          edit={
-            "app" in route && route.app && removeApp
-              ? { id: route.app, remove: removeApp }
-              : undefined
-          }
-          at={at?.key === task.key ? at : null}
-          arrive={arrive?.key === task.key ? arrive : null}
-          onOpenTask={(target: OpenTarget) => {
-            if (target.key === task.key) return;
-            if (target.messageId || target.compose) {
-              const { key, messageId } = target;
-              return push({
-                ...conversationRoute(client.store.get(), target, "message"),
-                ...(target.compose && { compose: true }),
-                at: messageId ? { key, messageId, said: "Showing the answer" } : null,
-              });
-            }
-            if (
-              (under?.name === "task" || under?.name === "new") &&
-              (under.params as TaskRoute | NewRoute).key === target.key
-            )
-              return goBack();
-            const next = {
-              ...conversationRoute(state, target, "message"),
-              arrive: target.runId !== null ? { key: target.key, runId: target.runId } : null,
-            };
-            if (route.name === "task" && route.from === "message") {
-              const base = conversationRoute(state, task);
-              const routes = stackOf(base, split, state);
-              routes[routes.length - 1] = { ...nav.getCurrentRoute(), name: "task", params: base };
-              routes.push({ name: "task", params: next });
-              nav.resetRoot({ index: routes.length - 1, routes });
-            } else push(next);
-          }}
-          onProfile={() => openProfile(bot.id, undefined, route)}
-          onRules={() => openProfile(bot.id, undefined, route, true)}
-          onNewChat={() => newForBot(bot.id)}
-          onOwnMark={() => openSettings(true)}
-          onSetUpBot={setUpBot}
-          setupAsk={setupAsks.forTask(task, state)}
-          sidebar={
-            split && under?.name !== "apps" ? { hidden: listHidden, toggle: toggleList } : undefined
-          }
-          onInfo={
-            duo
-              ? (opened, file, model) =>
-                  pushLeft(
-                    file
-                      ? { name: "file", task, opened, file }
-                      : { name: "info", task, opened, ...(model && { model }) },
-                  )
-              : undefined
-          }
-          onTasks={
-            split
-              ? () => pushLeft({ name: "bot", botId: bot.id })
-              : task.isMain
-                ? () => push({ name: "bot", botId: bot.id })
-                : undefined
-          }
-          {...withLabel(chatBackLabel(route, task, under))}
-        />
+          pane={split && !listHidden ? "detail" : undefined}
+        >
+          {(gone) => (
+            <Chat
+              state={state}
+              bot={bot}
+              task={task}
+              gone={gone}
+              syncPhase={taskSync.has(task.key) ? "dropped" : "none"}
+              now={now}
+              duo={shape?.hasHinge === true}
+              onBack={goBack}
+              backMenu={backMenu}
+              places={workFirst ? places : undefined}
+              resume={route.from === "home" && !("question" in route) && !("service" in route)}
+              service={"service" in route ? route.service : undefined}
+              question={"question" in route ? route.question : undefined}
+              onRead={onRead}
+              covered={!focused}
+              autoFocus={
+                route.name === "new" ||
+                route.compose === true ||
+                ("write" in route && route.write && !openedFile) ||
+                ("app" in route && !!route.app)
+              }
+              edit={
+                "app" in route && route.app && removeApp
+                  ? { id: route.app, remove: removeApp }
+                  : undefined
+              }
+              at={at?.key === task.key ? at : null}
+              arrive={arrive?.key === task.key ? arrive : null}
+              onOpenTask={(target: OpenTarget) => {
+                if (target.key === task.key) return;
+                if (target.messageId || target.compose) {
+                  const { key, messageId } = target;
+                  return push({
+                    ...conversationRoute(client.store.get(), target, "message"),
+                    ...(target.compose && { compose: true }),
+                    at: messageId ? { key, messageId, said: "Showing the answer" } : null,
+                  });
+                }
+                if (
+                  (under?.name === "task" || under?.name === "new") &&
+                  (under.params as TaskRoute | NewRoute).key === target.key
+                )
+                  return goBack();
+                const next = {
+                  ...conversationRoute(state, target, "message"),
+                  arrive: target.runId !== null ? { key: target.key, runId: target.runId } : null,
+                };
+                if (route.name === "task" && route.from === "message") {
+                  const base = conversationRoute(state, task);
+                  const routes = stackOf(base, split, state);
+                  routes[routes.length - 1] = {
+                    ...nav.getCurrentRoute(),
+                    name: "task",
+                    params: base,
+                  };
+                  routes.push({ name: "task", params: next });
+                  nav.resetRoot({ index: routes.length - 1, routes });
+                } else push(next);
+              }}
+              onProfile={() => openProfile(bot.id, undefined, route)}
+              onRules={() => openProfile(bot.id, undefined, route, true)}
+              onNewChat={() => newForBot(bot.id)}
+              onOwnMark={() => openSettings(true)}
+              onSetUpBot={setUpBot}
+              setupAsk={setupAsks.forTask(task, state)}
+              sidebar={
+                split && under?.name !== "apps"
+                  ? { hidden: listHidden, toggle: toggleList }
+                  : undefined
+              }
+              onInfo={
+                duo
+                  ? (opened, file, model) =>
+                      pushLeft(
+                        file
+                          ? { name: "file", task, opened, file }
+                          : { name: "info", task, opened, ...(model && { model }) },
+                      )
+                  : undefined
+              }
+              onTasks={
+                split
+                  ? () => pushLeft({ name: "bot", botId: bot.id })
+                  : task.isMain
+                    ? () => push({ name: "bot", botId: bot.id })
+                    : undefined
+              }
+              {...withLabel(chatBackLabel(route, task, under))}
+            />
+          )}
+        </HeldChat>
       </ThreadLinksContext.Provider>
     );
   };
@@ -1478,9 +1574,9 @@ function Screens({
   });
   // The titles the system's Back shows from the page above.
   const taskTitle = ({ route }: { route: { params: TaskRoute | NewRoute } }) => {
-    const task = routeTask(state, route.params);
+    const task = routeTask(lists, route.params);
     const title = task?.isMain
-      ? state.bots.find((each) => each.id === task.botId)?.name
+      ? lists.bots.find((each) => each.id === task.botId)?.name
       : task?.title;
     return { title: title === undefined ? COMPOSER_WORDS.newTask : redact(title) };
   };
@@ -1526,7 +1622,7 @@ function Screens({
       selectedKey={shownTask?.key ?? null}
       onOpen={selectTask}
       onBack={workFirst ? popLeft : undefined}
-      onSearch={() => (split ? setPaneSearching(true) : nav.dispatch(StackActions.push("search")))}
+      onSearch={openSearch}
       onNew={
         canOperate(state.connection) && state.bots.length
           ? () => newForBot(listBot?.id ?? state.bots[0]!.id)
@@ -1622,6 +1718,7 @@ function Screens({
           kept={keptBot}
           now={now}
           covered={false}
+          others={others}
           onCancel={() => setPaneSearching(false)}
           onOpen={openResult}
         />
@@ -1686,6 +1783,7 @@ function Screens({
           theme={navigationTheme}
           {...(leftKept.current ? { initialState: leftKept.current } : {})}
           onStateChange={(next) => {
+            if (arranged.current === split && opensPage(leftKept.current, next)) goneOn();
             leftKept.current = next;
             setLeft((next?.routes.slice(1).map((route) => route.params) ?? []) as LeftPage[]);
           }}
@@ -1710,25 +1808,38 @@ function Screens({
             <LeftStack.Screen name="read">
               {({ navigation, route }) =>
                 leftPage(navigation, (front) => {
-                  const listed = leftBot(route.params, state);
-                  const selected = leftTask(route.params, state);
+                  const listed = leftBot(route.params, lists);
+                  const selected = leftTask(route.params, lists);
                   return (
                     selected &&
                     listed && (
-                      <Chat
+                      <HeldChat
                         key={selected.key}
+                        taskKey={selected.key}
+                        held={held.get(selected.key) ?? null}
                         state={state}
-                        bot={listed}
-                        task={selected}
-                        now={now}
-                        onRead={onRead}
                         onBack={popLeft}
                         backLabel="Back"
                         covered={!front}
-                        onNewChat={() => newForBot(listed.id)}
-                        onOwnMark={() => openSettings(true)}
-                        onSetUpBot={setUpBot}
-                      />
+                        pane="list"
+                      >
+                        {(gone) => (
+                          <Chat
+                            state={state}
+                            bot={listed}
+                            task={selected}
+                            gone={gone}
+                            now={now}
+                            onRead={onRead}
+                            onBack={popLeft}
+                            backLabel="Back"
+                            covered={!front}
+                            onNewChat={() => newForBot(listed.id)}
+                            onOwnMark={() => openSettings(true)}
+                            onSetUpBot={setUpBot}
+                          />
+                        )}
+                      </HeldChat>
                     )
                   );
                 })
@@ -1779,6 +1890,8 @@ function Screens({
           {...(kept.current ? { initialState: kept.current } : {})}
           onReady={() => {
             becameReady();
+            arranged.current = split;
+            kept.current = nav.getRootState();
             const to = arriving.current;
             arriving.current = undefined;
             if (to?.name === "newBot") nav.dispatch(StackActions.push("newBot"));
@@ -1787,6 +1900,9 @@ function Screens({
             followShown();
           }}
           onStateChange={(next) => {
+            const moved = arranged.current !== split;
+            arranged.current = split;
+            if (!moved && opensPage(kept.current, next)) goneOn();
             kept.current = next;
             followShown();
           }}
@@ -1821,6 +1937,7 @@ function Screens({
                       now={now}
                       besideChat={split}
                       covered={!focused}
+                      others={others}
                       onCancel={() => navigation.goBack()}
                       onOpen={openResult}
                     />
@@ -1857,12 +1974,12 @@ function Screens({
               options={(props) => ({
                 ...paneOptions(props),
                 ...taskTitle(props),
-                headerShown: stackBar && !!routeTask(state, props.route.params),
+                headerShown: stackBar && !!routeTask(lists, props.route.params),
               })}
             >
               {({ navigation, route }) => {
-                const bot = state.bots.find((each) => each.id === route.params.botId);
-                const task = routeTask(state, route.params);
+                const bot = lists.bots.find((each) => each.id === route.params.botId);
+                const task = routeTask(lists, route.params);
                 return screen(
                   (focused) =>
                     bot &&
@@ -1903,8 +2020,8 @@ function Screens({
               {({ navigation, route }) => {
                 const params = route.params;
                 const under = below(navigation.getState().routes, route.key);
-                const bot = state.bots.find((each) => each.id === params.botId);
-                const task = routeTask(state, params);
+                const bot = lists.bots.find((each) => each.id === params.botId);
+                const task = routeTask(lists, params);
                 const goBack = () => navigation.goBack();
                 return screen(
                   (focused) =>
@@ -1958,6 +2075,24 @@ function Screens({
                   true,
                 );
               }}
+            </Stack.Screen>
+            <Stack.Screen name="unsent" options={barOptions}>
+              {({ navigation, route }) =>
+                screen(
+                  (focused) => (
+                    <DeletedChat
+                      place={route.params}
+                      state={state}
+                      onBack={() => navigation.goBack()}
+                      backLabel="Back"
+                      covered={!focused}
+                      pane={split && !hidden ? "detail" : undefined}
+                    />
+                  ),
+                  navigation,
+                  true,
+                )
+              }
             </Stack.Screen>
             <Stack.Screen name="profile" options={barOptions}>
               {({ navigation, route }) => {
@@ -2297,6 +2432,16 @@ function Screens({
             </Stack.Screen>
           </Stack.Navigator>
         </NavigationContainer>
+        {leftPlace && (
+          <LeftWordsNotice
+            key={leftPlace.taskKey}
+            onShow={() => {
+              nav.dispatch(StackActions.push("unsent", leftPlace));
+              leftWords.dismiss();
+            }}
+            onDismiss={leftWords.dismiss}
+          />
+        )}
         {workClient &&
           deletions.notices.map((notice, index) => (
             <DeleteNotice
@@ -2615,6 +2760,20 @@ export function App() {
       ),
     [machines, base, theme.scheme],
   );
+  // With another computer left, no screen says why this one is gone.
+  useEffect(() => {
+    const say = () => {
+      const lost = lostMachine.get();
+      if (!lost) return;
+      lostMachine.set(null);
+      const name = endedMachineInside(lost);
+      Alert.alert(ENGINE_CODE_WORDS.ended(name), ENGINE_CODE_WORDS.endedWhy, undefined, {
+        userInterfaceStyle: theme.scheme,
+      });
+    };
+    say();
+    return lostMachine.subscribe(say);
+  }, [theme.scheme]);
   return (
     <RuntimeContext.Provider value={sample ?? runtime}>
       <ThemeContext.Provider value={theme}>

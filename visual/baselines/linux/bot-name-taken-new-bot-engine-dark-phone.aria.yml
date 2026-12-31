@@ -128,6 +128,6 @@
       - radio "Magenta"
     - button "Use your own picture"
   - contentinfo:
-    - button "Next" [disabled]
-  - status: Could not create the bot
+    - button "Next"
+  - status
 - status

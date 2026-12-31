@@ -188,6 +188,12 @@ export function draftKeys(start: string): string[] {
   }
   return [...keys].filter((key) => key.startsWith(start));
 }
+/** A return interrupted in another window needs the old draft before this window writes. */
+let beforeWrite: ((key: string) => void) | undefined;
+export function beforeDraftWrite(check: (key: string) => void): void {
+  beforeWrite = check;
+}
+
 /** Two drafts for one box, one under the other. */
 export const both = (first: string, then: string): string =>
   first && then ? `${first}\n${then}` : first || then;
@@ -272,6 +278,7 @@ function write(
   const memoryOnly = secret || (unkept.get(key) ?? Infinity) < Infinity;
   let since = memoryOnly && text ? Date.now() : 0;
   try {
+    beforeWrite?.(key);
     keep(memoryOnly ? earlier : both(earlier, text));
   } catch {
     // Storage may be full or unavailable; the draft still lives for this page.
@@ -311,6 +318,13 @@ const PARTS = [
 ] as const;
 const MOVED = [...PARTS, "-why"] as const;
 const partAt = (part: (typeof MOVED)[number], key: string) => `clawtrate.draft${part}.${key}`;
+
+/** A read-only snapshot for comparing a draft after restart. A failed read must stay a failure. */
+export function storedDraftParts(key: string) {
+  const store = storage();
+  const [legacy, entry, ...rest] = PARTS.map((part) => store.getItem(partAt(part, key)));
+  return { legacy, entry, rest: [...rest, store.getItem(`clawtrate.draft-quotes.${key}`)] };
+}
 
 /** Two versions left words for one box. Its one saved recipient can't speak for both.
  * A stored null in place of the bot means the person still has to pick one with @. */

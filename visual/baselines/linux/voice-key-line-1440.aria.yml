@@ -123,7 +123,7 @@
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - region "Speech key":
-      - status: In Voice settings, paste your OpenAI API key and press Use OpenAI.
+      - status: Dictate needs a key for OpenAI on this device.
       - button "Open Voice settings"
       - button "Close"
     - status

@@ -319,7 +319,9 @@ describe("Rename on the engine (F-056)", () => {
     expect(one(renderer, `task-${key}`).props.accessibilityLabel).toBe(
       `Disk check, ${timeOf(renderer, key)}`,
     );
-    expect(chat.sent("task.rename")).toEqual([{ taskId: key, title: "Disk check" }]);
+    expect(chat.sent("task.rename")).toEqual([
+      { taskId: key, title: "Disk check", seen: "Disk space" },
+    ]);
     await act(() => chat.held.release());
     await settle(() => title() === "Disk check");
     expect(titleOf(renderer, key)).toBe("Disk check");
@@ -389,16 +391,78 @@ describe("Rename on the engine (F-056)", () => {
     await settle(() => chat.sent("task.rename").length === 2);
     expect(titleOf(renderer, key)).toBe("Disk report");
     // The first is refused, the second still on its way: it keeps its name.
-    await act(() =>
-      chat.held.releaseUntil(() => native.announced.some((words) => words.startsWith("Couldn't"))),
-    );
-    await settle(() => all(renderer, "task-notice-text").length === 1);
-    expect(notice(renderer)).toBe("Couldn't rename Disk space. That task does not exist.");
-    expect(title()).toBe("Disk space");
-    expect(titleOf(renderer, key)).toBe("Disk report");
     await act(() => chat.held.release());
     await settle(() => title() === "Disk report");
     expect(titleOf(renderer, key)).toBe("Disk report");
+  });
+
+  it("#8744: a refused name that a newer one replaced says nothing, and leaves no Try again once the newer one is kept", async () => {
+    const { chat, renderer, title } = await listed();
+    const first = Promise.withResolvers<never>();
+    const apply = chat.session.apply;
+    chat.session.apply = ((command) =>
+      command.type === "renameTask" && command.label === "Disk check"
+        ? first.promise
+        : apply(command)) as typeof apply;
+    await rename(renderer, chat.key, "Disk check");
+    await rename(renderer, chat.key, "Disk report");
+    await act(async () => first.reject(new Error("The disk is full.")));
+    expect(all(renderer, "task-notice")).toHaveLength(0);
+    await settle(() => title() === "Disk report");
+    expect(all(renderer, "task-notice")).toHaveLength(0);
+    expect(native.announced.filter((words) => words.startsWith("Couldn't"))).toEqual([]);
+  });
+
+  it("#8481: a name changed on the Mac while Rename is open stays, and Save works once it was seen", async () => {
+    const { chat, renderer, title } = await listed();
+    const key = chat.key;
+    const mac = await peer(chat.address);
+    await connected(mac.client);
+    await rename(renderer, key);
+    await act(() =>
+      mac.apply({
+        type: "renameTask",
+        key,
+        label: "Disk space on the server",
+        stamp: stamp(mac.client),
+      }),
+    );
+    await settle(() => titleOf(renderer, key) === "Disk space on the server");
+    await act(async () => one(renderer, "rename-field").props.onChangeText("Disk check"));
+    await press(one(renderer, "rename-save"));
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    expect(notice(renderer)).toBe(
+      "Couldn't rename Disk space. The chat name changed elsewhere. Check the new name before renaming it.",
+    );
+    expect(title()).toBe("Disk space on the server");
+    expect(titleOf(renderer, key)).toBe("Disk space on the server");
+
+    await rename(renderer, key);
+    expect(one(renderer, "rename-field").props.value).toBe("Disk check");
+    await press(one(renderer, "rename-save"));
+    await settle(() => title() === "Disk check");
+  });
+
+  it("#8481: a name of one's own that was refused after Rename opened doesn't stop the next one", async () => {
+    const { chat, renderer, title } = await listed();
+    const key = chat.key;
+    const answer = Promise.withResolvers<never>();
+    const apply = chat.session.apply;
+    const sent: unknown[] = [];
+    chat.session.apply = ((command: { type: string }) => {
+      if (command.type !== "renameTask") return apply(command as never);
+      sent.push(command);
+      return sent.length === 1 ? answer.promise : apply(command as never);
+    }) as typeof apply;
+    await rename(renderer, key);
+    await act(async () => one(renderer, "rename-field").props.onChangeText("Disk check"));
+    await press(one(renderer, "rename-save"));
+    await rename(renderer, key);
+    await act(async () => answer.reject(new Error("No.")));
+    await act(async () => one(renderer, "rename-field").props.onChangeText("Disk plan"));
+    await press(one(renderer, "rename-save"));
+    await settle(() => title() === "Disk plan");
+    expect(sent[1]).not.toHaveProperty("seen");
   });
 
   it("F-678: on a folded Duo the field starts below the clock and connection mark, not under them", async () => {

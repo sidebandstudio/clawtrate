@@ -98,7 +98,7 @@ import {
 } from "./ActionCards.tsx";
 import { useEngineMachine } from "../bridge.tsx";
 import { callSelector, type CallRef } from "../work/links.tsx";
-import { callsClawtrateTool, failedCallEndedOn, failedCallKept } from "../live.ts";
+import { appToRetry, callsClawtrateTool, failedCallEndedOn, failedCallKept } from "../live.ts";
 import { WidgetCard } from "../widgets/WidgetCard.tsx";
 import { MemoryReceipts } from "../memory/MemoryReceipt.tsx";
 import { BriefReply } from "../brief/BriefReply.tsx";
@@ -810,6 +810,10 @@ export function ActionScope({
   const { selected, rawState } = scope.cards;
   const { placement, startedTasks, lateQuestions } = scope;
 
+  const retryApp = useMemo(
+    () => (onEngine ? appToRetry(transcript.runs.at(-1)) : undefined),
+    [onEngine, transcript.runs],
+  );
   const feeds = useMemo(() => {
     const index = callSteps(transcript);
     // On the engine a card goes where it arrived among the rows (`placeCards`), one a call names
@@ -1009,6 +1013,8 @@ export function ActionScope({
       endedOn.set(run.id, kept.callId);
       if (kept.reasonShown && toolRuns.has(run.id)) reasonsInView.add(run.id);
     }
+    const keepCall = (runId: string, callId: string) =>
+      endedOn.get(runId) === callId || (retryApp?.runId === runId && retryApp.callId === callId);
     const inChat = new Map<FeedEntry<FeedRef>[], Groups>();
     for (const run of transcript.runs) {
       const lists = blocks.has(run.id) ? listsOf.get(run.id) : undefined;
@@ -1020,13 +1026,13 @@ export function ActionScope({
           entries.filter(
             (entry) =>
               entry.type !== "action" ||
-              endedOn.get(run.id) === entry.call.id ||
+              keepCall(run.id, entry.call.id) ||
               cards.card(entry.call.id, run.id) === null,
           ),
         ),
         { thinking: thinkingShown, live: !isTerminal(run.state) },
         ctx,
-        (call) => endedOn.get(run.id) === call.id,
+        (call) => keepCall(run.id, call.id),
       );
       lists.forEach((entries, i) => inChat.set(entries, shown[i]!));
       if (block.length) hidden.set(run.id, { groups: block, revision: run.reasoningRevision });
@@ -1045,7 +1051,7 @@ export function ActionScope({
         groupFeed(entries, ctx),
         { commands: !quiet, thinking: thinkingShown, live },
         ctx,
-        (call) => runId !== undefined && endedOn.get(runId) === call.id,
+        (call) => runId !== undefined && keepCall(runId, call.id),
       );
       // History with no run has no run line to hold its cards: like a run's, they are not drawn
       // while commands are not shown (#3888).
@@ -1077,6 +1083,7 @@ export function ActionScope({
       widgets: widgetsByRun(transcript.runs),
     } satisfies Feeds;
   }, [
+    retryApp,
     transcript,
     engineRuns,
     selected,
@@ -1131,6 +1138,7 @@ export function ActionScope({
     return {
       taskKey,
       sessionKey: transcript.sessionKey,
+      retryApp,
       ctx,
       stepOf: (call) => {
         const found = index.of(call);
@@ -1154,6 +1162,7 @@ export function ActionScope({
     };
   }, [
     on,
+    retryApp,
     quick,
     taskKey,
     transcript.runs,

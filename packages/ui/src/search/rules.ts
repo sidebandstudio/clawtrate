@@ -66,7 +66,7 @@ export const SEARCH_WORDS = {
   notConnectedOn: (on: string, sources = "Messages and files") =>
     `${sources} weren't searched. Clawtrate isn't connected to ${on}.`,
   /** With several computers, whose bots and chats are found by name everywhere (#7325). */
-  onlyOn: (on: string) => `Only messages and files on ${on} were searched.`,
+  onlyOn: (on: string, sources = "messages and files") => `Only ${sources} on ${on} were searched.`,
   placeholder: "Search bots, tasks, messages, files, links, routines and settings",
   /** On the engine, which can't search routines yet (`asksRoutines`). */
   placeholderOnEngine: "Search bots, tasks, messages, files, links and settings",
@@ -85,6 +85,8 @@ export const SEARCH_WORDS = {
   /** After the bot or sender of a result in a settled chat, and after its title as it is read. */
   settled: "Settled",
   settledTitle: (title: string) => `${title}, settled`,
+  moreSettled: "Show more settled chats",
+  settledFailed: "Couldn't load more settled chats.",
   /** The person's saved answers, listed by the button beside the field. */
   savedLoading: "Loading saved answers…",
   savedNone: "No saved answers yet. Choose Save answer from a reply’s More menu.",
@@ -194,6 +196,7 @@ export type MessagesState =
       each: { bots: EachBot[] } | null;
       /** On the engine, what was read after `reply`, older each time, and whether more is on its way. */
       older?: SearchedOlder;
+      settledMore?: "loading" | "failed" | null;
       /** New rows above the phone's cut since the last change of query. */
       added?: number;
     };
@@ -264,12 +267,30 @@ export function refreshedMessages(
   const older = first.searchedTo && { replies, reading: false };
   const fresh = wholeReply(first, older);
   const held = known(now);
+  // A message refresh reads only the first page of titles. Once we have asked
+  // for more, keep the titles and their cursor together, even across a gap in messages.
+  const settledMore = now.status === "done" ? now.settledMore : undefined;
+  const titles = now.status === "done" && settledMore !== undefined ? now.reply : first;
+  const withTitles = (page: MessageSearch) => {
+    const reply = { ...page };
+    if (titles.settled) reply.settled = titles.settled;
+    if (titles.settledNext) reply.settledNext = titles.settledNext;
+    else delete reply.settledNext;
+    return reply;
+  };
   // Nothing in common: there may be a gap between the two, so the list starts over.
   if (
     now.status !== "done" ||
     ((older || !fresh.truncated) && !fresh.hits.some((hit) => held.has(hitKey(hit))))
   )
-    return { status: "done", reply: first, listed, each: null, ...(older && { older }) };
+    return {
+      status: "done",
+      reply: withTitles(first),
+      listed,
+      each: null,
+      ...(older && { older }),
+      ...(settledMore !== undefined && { settledMore }),
+    };
 
   const found = new Map(fresh.hits.map((hit) => [hitKey(hit), hit]));
   const update = (page: MessageSearch): MessageSearch => ({
@@ -284,11 +305,10 @@ export function refreshedMessages(
     ...(older || now.older ? now.reply : first),
     hits: now.reply.hits,
     titles: now.reply.titles,
-    ...(first.settled && { settled: first.settled }),
   });
   return {
     ...now,
-    reply: { ...reply, hits: [...added, ...reply.hits] },
+    reply: withTitles({ ...reply, hits: [...added, ...reply.hits] }),
     listed: new Set([...now.listed, ...listed]),
     added: (now.added ?? 0) + added.length,
     ...(now.older && { older: { ...now.older, replies: now.older.replies.map(update) } }),

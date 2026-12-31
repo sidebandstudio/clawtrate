@@ -392,6 +392,29 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     askedNothing(drawn);
   });
 
+  it("#8896: folded, Hidden bots says that a bot in it has something to read, and unfolded the bot's row does", async () => {
+    const chat = await engineWithBots();
+    const drawn = await home(chat);
+    await choose(await hold(drawn, "bot-otto"), "Hide from sidebar");
+    await settle(() => has(drawn, "hidden-toggle"));
+    const { client } = chat.me;
+    const dots = () =>
+      one(drawn, "hidden-toggle").findAll(
+        (node) => (node.type as unknown) === "View" && node.props.style?.width === 8,
+      ).length;
+    expect(dots()).toBe(0);
+    const { key } = client.state.tasksByBot["otto"]![0]!;
+    const mark = { type: "markTask", key, unread: true, opened: false } as const;
+    await act(() => chat.session.apply({ ...mark, stamp: stamp(client) }));
+    await settle(() => client.state.tasksByBot["otto"]![0]!.unread);
+    expect(one(drawn, "hidden-toggle").props.accessibilityLabel).toBe("Hidden bots, 1, unread");
+    expect(dots()).toBe(1);
+    await press(one(drawn, "hidden-toggle"));
+    expect(one(drawn, "hidden-toggle").props.accessibilityLabel).toBe("Hidden bots, 1");
+    expect(dots()).toBe(0);
+    expect(one(drawn, "bot-otto").props.accessibilityLabel).toContain("unread");
+  });
+
   it("F-027: with every bot hidden, Show hidden bots opens them, and Unhide brings one back", async () => {
     const chat = await engineWithBots();
     const store = settings();
@@ -605,7 +628,7 @@ it("#8155: Home opens the first team chat once, then returns to that chat by its
   const chat = await engineWithBots();
   const { me, botId } = chat;
   const onOpenChat = vi.fn();
-  const drawn = await home(chat, settings(), {
+  const shown: Partial<ComponentProps<typeof Home>> = {
     onOpenChat,
     work: {
       needs: [],
@@ -616,7 +639,8 @@ it("#8155: Home opens the first team chat once, then returns to that chat by its
       start: vi.fn(),
       toggle: vi.fn(),
     },
-  });
+  };
+  const drawn = await home(chat, settings(), shown);
   expect(textOf(drawn.renderer.root)).not.toContain("Bot teams");
   let id = "";
   await act(async () => {
@@ -637,6 +661,9 @@ it("#8155: Home opens the first team chat once, then returns to that chat by its
   await settle(() => has(drawn, id));
   expect(textOf(drawn.renderer.root)).toContain("Bot teams");
   expect(one(drawn, id).props.accessibilityLabel).toContain("Studio, Otto, Pip");
+  const name = (on: Drawn) =>
+    one(on, id).find((node) => String(node.type) === "Text" && textOf(node) === "Studio");
+  expect(name(drawn).props.numberOfLines).toBe(1);
   await press(one(drawn, id));
   await settle(() => onOpenChat.mock.calls.length === 1);
   const key = me.client.state.botTeams![0]!.chatKey;
@@ -644,4 +671,9 @@ it("#8155: Home opens the first team chat once, then returns to that chat by its
   await press(one(drawn, id));
   expect(onOpenChat).toHaveBeenNthCalledWith(2, expect.objectContaining({ key, botId }));
   expect(chat.commands.filter((each) => each.type === "openBotTeamChat")).toHaveLength(1);
+  // #8957: whole at the largest text sizes, one word longer than its line too: only `Name` cuts it.
+  native.window = { ...native.window, fontScale: 3.12 };
+  const large = await home(chat, settings(), shown);
+  native.window = { ...native.window, fontScale: 1 };
+  expect(name(large).props.numberOfLines).toBeUndefined();
 });

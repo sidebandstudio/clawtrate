@@ -15,6 +15,7 @@ import {
 } from "./OtherComputer.tsx";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -23,6 +24,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { DraftReturn } from "./draft-return.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { modalOver } from "./bots/on-top.ts";
 import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
@@ -36,7 +38,7 @@ import { designerProgress } from "./appearance/designer/progress.ts";
 import { ignoreHeldKeys } from "./held-keys.ts";
 import { screenFor } from "./screen.ts";
 import { keepsSend } from "./kept-sends.ts";
-import { chatStillSending, restartWaitingMessages } from "./update-restart.ts";
+import { chatStillSending, misplacedLines, restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
 import { Settings, type SettingsSection } from "./Settings.tsx";
 import type { Machine } from "./setup/MachinesSection.tsx";
@@ -46,7 +48,13 @@ import type { OpenTask } from "./settings/BotTeams.tsx";
 import { DialogsWait, FromSettings } from "./bots/Dialog.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
-import { ChatCovered, OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
+import {
+  AppUpdateOffered,
+  ChatCovered,
+  OpenSettings,
+  returnFocus,
+  settingsReturn,
+} from "./settings-close.ts";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
 import { GetHelp } from "./GetHelp.tsx";
 import { ComputerQuestionProvider } from "./joining/ComputerQuestion.tsx";
@@ -54,7 +62,8 @@ import { JoinQuestionProvider } from "./joining/JoinQuestion.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
-import { ArrivedQuestion } from "./Updates.tsx";
+import { FeatureUpdates, type FeatureUpdateReading } from "./feature-update.tsx";
+import { ArrivedQuestion, offersBackgroundDownload, shownUpdateAction } from "./Updates.tsx";
 import { TrustComputer } from "./TrustComputer.tsx";
 import { UnclaimedCover, useMarkCode, useUnclaimed } from "./setup/Unclaimed.tsx";
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
@@ -104,20 +113,28 @@ function firstControl(): HTMLElement | undefined {
  * whether Settings covers the chat.
  */
 function ShellContexts({
+  appUpdate,
   openClaw,
   openSettings,
+  updates,
   covered,
   children,
 }: {
+  appUpdate: boolean;
   openClaw: () => void;
   openSettings: (section?: SettingsSection, openClaw?: boolean, row?: string | null) => void;
+  updates: FeatureUpdateReading;
   covered: boolean;
   children: ReactNode;
 }) {
   return (
     <OpenOpenClawUpdates.Provider value={openClaw}>
       <OpenSettings.Provider value={openSettings}>
-        <ChatCovered.Provider value={covered}>{children}</ChatCovered.Provider>
+        <AppUpdateOffered.Provider value={appUpdate}>
+          <FeatureUpdates.Provider value={updates}>
+            <ChatCovered.Provider value={covered}>{children}</ChatCovered.Provider>
+          </FeatureUpdates.Provider>
+        </AppUpdateOffered.Provider>
       </OpenSettings.Provider>
     </OpenOpenClawUpdates.Provider>
   );
@@ -163,7 +180,11 @@ export function App({
 }) {
   const state = useClawtrateState();
   const bridge = useBridge();
-  const { desktopUpdates } = bridge;
+  const returning = useContext(DraftReturn);
+  const desktopUpdates = useMemo(
+    () => returning?.withRestart(bridge.desktopUpdates) ?? bridge.desktopUpdates,
+    [bridge.desktopUpdates, returning],
+  );
   // Only the window going away can interrupt Studio. Remember that fact once at next launch,
   // never the question, its pictures or any subscription details.
   useEffect(() => {
@@ -219,6 +240,7 @@ export function App({
   const settingsOpener = useRef<HTMLElement | null>(null);
   const openSettings = useCallback(
     (section?: SettingsSection, openClaw = false, row: string | null = null) => {
+      if (section === "updates") returning?.leaving();
       setOpenSection(section ?? null);
       setAtOpenClaw(openClaw);
       setOpenRow(row);
@@ -233,7 +255,7 @@ export function App({
       });
       setSettingsOpened((n) => n + 1);
     },
-    [],
+    [returning],
   );
   const openConnections = useCallback(
     (asked: AskedService) => {
@@ -353,7 +375,11 @@ export function App({
   // connection (#592).
   const lost = status !== "connected";
   const unsentHere = useUnsentHere();
-  const waitingMessages = restartWaitingMessages(state, unsentHere, keepsSend);
+  // Move asks about a waiting recording with other draft losses before copying and checks
+  // again before quitting. Restart to Update asks about it here in the window.
+  const moving = updated.snapshot && misplacedLines(updated.snapshot.install);
+  const atRisk = moving ? { ...unsentHere, recording: null } : unsentHere;
+  const waitingMessages = restartWaitingMessages(state, atRisk, keepsSend);
   const openUpdates = useCallback(
     (row?: "update-changes") => openSettings("updates", false, row),
     [openSettings],
@@ -473,7 +499,7 @@ export function App({
                   {!settingsOpen &&
                     (updated.snapshot?.state.kind === "preparing" ||
                       updated.snapshot?.state.kind === "handing-off") && (
-                      <Restarting state={state} />
+                      <Restarting state={state} platform={bridge.info.setup?.platform} />
                     )}
                   {helpOpen && (
                     <GetHelp
@@ -507,6 +533,17 @@ export function App({
                   {drawn !== "shell" && settings}
                   {drawn === "shell" ? (
                     <ShellContexts
+                      appUpdate={
+                        offersBackgroundDownload(updated.snapshot) ||
+                        shownUpdateAction(updated.snapshot, updated.pending) !== null
+                      }
+                      updates={{
+                        connection: state.connection,
+                        app:
+                          !updated.working &&
+                          shownUpdateAction(updated.snapshot, updated.pending) !== null,
+                        engine: updated.engine,
+                      }}
                       openClaw={openOpenClawUpdates}
                       openSettings={openSettings}
                       covered={!!settings}

@@ -21,6 +21,7 @@ import {
   LINK_GONE,
   type AppRecord,
   type AskEndKind,
+  type BotEdit,
   type ClientFrame,
   type Payload,
   type RefusalKind,
@@ -49,6 +50,7 @@ export class EngineRefusal extends Error {
   readonly kind: RefusalKind | AskEndKind | undefined;
   readonly connectionId: string | undefined;
   readonly weekLimit: WeekLimitRefused | undefined;
+  readonly briefId: string | undefined;
   readonly oldest: string | undefined;
   /** With `app-record-changed`: the record that moved on, as it is now. */
   readonly record: { id: string; now: AppRecord | null } | undefined;
@@ -62,6 +64,7 @@ export class EngineRefusal extends Error {
     weekLimit?: WeekLimitRefused,
     oldest?: string,
     record?: { id: string; now: AppRecord | null },
+    briefId?: string,
   ) {
     super(reason);
     this.name = "EngineRefusal";
@@ -73,6 +76,7 @@ export class EngineRefusal extends Error {
     this.weekLimit = weekLimit;
     this.oldest = oldest;
     this.record = record;
+    this.briefId = briefId;
   }
 }
 
@@ -82,6 +86,7 @@ const kindOf = (kind: unknown): RefusalKind | undefined =>
   kind === "new-messages" ||
   kind === "bot-kept" ||
   kind === "undo-blocked" ||
+  kind === "undo-rules-full" ||
   kind === "undo-unfinished" ||
   kind === "undo-unknown" ||
   kind === "group-unavailable" ||
@@ -163,9 +168,14 @@ const SETTINGS = new Set([
 /** Fields that already hold a command to what the person saw. */
 const HELD = ["effortWas", "labelWas", "was", "seen", "ifChange", "removedAt"];
 
-/** Whether it could put back an old choice. A list's `edit` changes only what was pressed in it. */
-const overwrites = ({ kind, payload }: Pick<Request, "kind" | "payload">): boolean =>
-  SETTINGS.has(kind) && payload.edit === undefined;
+/**
+ * Whether it could put back an old choice. A list's `edit` changes only what was pressed in it, but
+ * for the folders a bot may write in, which it gives whole.
+ */
+const overwrites = ({ kind, payload }: Pick<Request, "kind" | "payload">): boolean => {
+  const edit = payload.edit as BotEdit | undefined;
+  return SETTINGS.has(kind) && (edit === undefined || edit.rules?.writeOnly !== undefined);
+};
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
 export function canRepeat(
@@ -430,6 +440,8 @@ export function createRequests(
       if (!frame.ok) {
         const unknown = frame.reason === `unknown ${entry.frame.t}`;
         if (unknown) return entry.reject(new NotAvailable());
+        if (frame.t === "result" && frame.kind === "unconfirmed")
+          return entry.reject(new OutcomeUnknownError());
         const taskId = frame.t === "result" ? frame.taskId : undefined;
         const kind =
           frame.t === "result"
@@ -459,6 +471,7 @@ export function createRequests(
             frame.t === "result" && frame.recordId !== undefined && frame.record !== undefined
               ? { id: frame.recordId, now: frame.record }
               : undefined,
+            frame.t === "result" && typeof frame.briefId === "string" ? frame.briefId : undefined,
           ),
         );
       }

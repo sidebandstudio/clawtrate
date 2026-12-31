@@ -5,7 +5,10 @@ import type { ScriptStep } from "@clawtrate/agents";
 import { NOT_OPEN_IN_VIEW } from "@clawtrate/core";
 import { MAX_STOP_ERRORS } from "../src/client.ts";
 import { PING_AFTER_MS } from "../src/clock.ts";
+import { OutcomeUnknownError } from "../src/errors.ts";
 import { NOT_CONNECTED } from "../src/requests.ts";
+import { WRITE_AGAIN_MS } from "../../engine/src/turns/runner.ts";
+import { refuse } from "../../engine/test/full-disk.ts";
 import { bot, connected, engine, peer, until } from "./engine.ts";
 
 const REFUSED = "That turn does not exist.";
@@ -21,8 +24,8 @@ async function atWork(last: ScriptStep = { type: "say", pieces: ["Done."] }) {
   const sleep = () => new Promise<void>((resolve) => waits.push(resolve));
   const turn = [{ type: "pause", ms: 1 } as const, last];
   const turns = Array.from({ length: MAX_STOP_ERRORS + 1 }, () => turn);
-  const { address } = await engine(turns, { agent: { clock: { sleep } } });
-  const wrong = { turn: false, silent: false };
+  const { address, clock: engineClock } = await engine(turns, { agent: { clock: { sleep } } });
+  const wrong = { turn: false, silent: false, older: false };
   const me = await peer(address, {
     liveness: true,
     // A silent engine gets neither the Stop nor what asks whether it is there.
@@ -30,6 +33,13 @@ async function atWork(last: ScriptStep = { type: "say", pieces: ["Done."] }) {
     rewrite: (frame) => {
       if (wrong.turn && frame.kind === "turn.stop")
         (frame.payload as { turnId: string }).turnId = "gone";
+    },
+    // An older engine says it took a Stop it hasn't saved, which is nowhere in its record.
+    reshape: (frame) => {
+      if (!wrong.older || frame.t !== "result" || frame.kind !== "unconfirmed") return;
+      delete frame.reason;
+      delete frame.kind;
+      Object.assign(frame, { ok: true, committed: false, sequence: 0, made: [] });
     },
   });
   const ada = await bot(me, "Ada");
@@ -48,7 +58,7 @@ async function atWork(last: ScriptStep = { type: "say", pieces: ["Done."] }) {
     me.client.state.transcripts[key]?.runs.find((run) => run.id === runId);
   const stop = ({ key, runId }: typeof one) => me.apply({ type: "stopRun", key, runId });
   return {
-    ...{ address, me, wrong, start, one, runOf, stop },
+    ...{ address, engineClock, me, wrong, start, one, runOf, stop },
     ends: () => waits.splice(0).forEach((resolve) => resolve()),
     /** A Stop the engine never gets, given up on; then the engine is back and the chat caught up. */
     async unanswered(it: typeof one) {
@@ -241,6 +251,30 @@ describe("a Stop that didn't go through", () => {
     expect(run).not.toHaveProperty("stopUnconfirmed");
   };
 
+  it.each([
+    ["", false],
+    [", also where an older engine says that it took it", true],
+  ])(
+    "#8691: is unconfirmed until the engine has saved it, and can be pressed again%s",
+    async (_, older) => {
+      const { engineClock, me, wrong, one, runOf, stop, ended } = await atWork();
+      wrong.older = older;
+      const room = refuse((command) => command !== undefined);
+      for (let press = 0; press < 2; press += 1) {
+        await expect(stop(one)).rejects.toThrow(OutcomeUnknownError);
+        expect(runOf(one)).toMatchObject({
+          ...{ state: "running", stopError: UNKNOWN, stopUnconfirmed: true },
+        });
+      }
+      room();
+      engineClock.advance(WRITE_AGAIN_MS);
+      const run = await ended(one);
+      expect(run.state).toBe("stopped");
+      over(run);
+      expect(me.client.state.connection.status).toBe("connected");
+    },
+  );
+
   it("#1313: is over with an unconfirmed run that then finished, and a Stop of it again leaves the run that started since", async () => {
     const { me, one, runOf, stop, unanswered, ends, ended } = await atWork();
     await unanswered(one);
@@ -306,4 +340,39 @@ describe("a Stop that didn't go through", () => {
     expect(run.state).toBe("completed");
     over(run);
   });
+});
+
+it("#6218: a Stop of a run that only waits leaves its message in the chat, on each device and after a reconnect", async () => {
+  const { address, me, one, stop, ended } = await atWork();
+  const { key } = one;
+  const text = "And the roses";
+  await me.apply({ type: "sendMessage", key, text, mode: "queue", attachmentIds: [] });
+  const waits = await until(me.client, (state) =>
+    state.transcripts[key]?.runs.find((run) => run.state === "queued"),
+  );
+  const other = await peer(address);
+  await connected(other.client);
+  await other.apply({ type: "openSession", key });
+  await until(other.client, (state) => state.transcripts[key]?.runs.length === 2);
+
+  // As two apps that still show it at work.
+  const it = { key, runId: waits.id };
+  await Promise.all([stop(it), other.apply({ type: "stopRun", ...it })]);
+  expect(await ended(it)).toMatchObject({ state: "stopped" });
+  other.client.pause();
+  other.client.retry();
+  await connected(other.client);
+  for (const { client } of [me, other]) {
+    const { items, outbox } = await until(client, (state) => {
+      const chat = state.transcripts[key];
+      return chat?.runs[1]?.state === "stopped" && chat;
+    });
+    expect(outbox).toEqual([]);
+    const said = items.flatMap((item) =>
+      item.role === "user"
+        ? item.blocks.map((block) => (block.kind === "text" ? block.text : block.kind))
+        : [],
+    );
+    expect(said).toEqual(["Water the ferns", text]);
+  }
 });

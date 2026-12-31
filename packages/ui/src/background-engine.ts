@@ -13,6 +13,7 @@ import {
   type BotHome,
   type ClawtrateState,
   type ConnectionState,
+  type MissedWhy,
   letInWay,
   type LetInWay,
 } from "@clawtrate/core";
@@ -65,7 +66,16 @@ export const BACKGROUND_WORDS = {
   heldWhy: {
     failing: "The new version didn't start. Your data was put back.",
     "no-copy": "Your data couldn't be backed up first, so the update wasn't installed.",
+    /** Where the engine didn't say which file. */
+    blocked: "A file the update needs is in use by another program, or can't be changed.",
   },
+  heldSafe: "Your data is safe.",
+  /** Its service starts it again: `BLOCKED_MS` in the engine's `service.ts`. */
+  heldRetries:
+    "The update tries again by itself every five minutes. If this keeps happening, restart this Mac.",
+  /** With no service that does. */
+  heldByHand:
+    "Once that is fixed, start your bots again the way they were set up, then press Try again.",
   heldBack: (to: string) => `You can go back to version ${to}.`,
   /** Its next start tries the update again. */
   heldRestart: "Restart this Mac, then press Try again.",
@@ -314,6 +324,11 @@ function stateRow(engine: BackgroundEngine, on: boolean, app: string): Backgroun
       return row(W.stopped, service ? W.stoppedService : W.stoppedByHand, LOOK_AGAIN);
     }
     case "held": {
+      if (engine.why === "blocked") {
+        const next = engine.retries ? W.heldRetries : W.heldByHand;
+        const line = [engine.reason ?? W.heldWhy.blocked, W.heldSafe, next].join(" ");
+        return row(W.held, line, LOOK_AGAIN);
+      }
       const why = engine.why === undefined ? null : W.heldWhy[engine.why];
       const said = (...next: string[]) => [why, ...next].filter((each) => each !== null).join(" ");
       const noCopy = engine.why === "no-copy";
@@ -541,14 +556,24 @@ export const onBackground = ({ backgroundEngine: engine, otherComputer }: Connec
   engine?.app === "on" && !otherComputer?.current;
 /** Whether this computer's own bots run inside the app, so that they stop with it. */
 export const botsInApp = ({ backgroundEngine }: ConnectionState) => backgroundEngine?.app !== "on";
+/** The same of the bots shown now: those of another computer don't stop with this app. */
+const stopsWithApp = (connection: ConnectionState) =>
+  connection.scopes.includes("owner") && botsInApp(connection);
 /**
  * Why nothing ran at a routine's time, after the computer's name. An engine inside this app can't
  * tell the computer's sleep from the app being closed.
  */
 export const awayWords = (connection: ConnectionState): string =>
-  connection.scopes.includes("owner") && botsInApp(connection)
-    ? "was asleep or Clawtrate was closed"
-    : "was away";
+  stopsWithApp(connection) ? "was asleep or Clawtrate was closed" : "was away";
+/** Why nothing ran at a routine's time, as a sentence says it after a colon: `why` where it is known. */
+export function awayLine(connection: ConnectionState, why?: MissedWhy): string {
+  const computer = connection.computer ?? "this computer";
+  if (why === "closed")
+    return stopsWithApp(connection)
+      ? "Clawtrate was closed"
+      : `Clawtrate wasn't running on ${computer}`;
+  return `${computer} ${why === undefined ? awayWords(connection) : `was ${why}`}`;
+}
 /**
  * Why a message promised for a plan's reset didn't go then: the same for a computer asleep, a closed
  * app and a stopped engine. Another computer than this one is named.

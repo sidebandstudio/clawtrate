@@ -24,7 +24,8 @@ const row = (agent: EngineAgent["agent"], state: EngineAgent["state"]): EngineAg
   state,
   canInstall: agent !== "opencode",
   canSignIn: agent !== "opencode",
-  installCommand: agent === "opencode" ? "npm install -g opencode-ai@1" : null,
+  installCommand:
+    agent === "opencode" ? "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1" : null,
   ...(agent === "opencode" ? { signInCommand: "opencode auth login" } : {}),
   installing: false,
   installUnfinished: false,
@@ -167,9 +168,7 @@ describe("OpenCode on the first-run page", () => {
     const shown = openCodeRow(page("not-signed-in", true))!.replaceAll("&#x27;", "'");
     expect(shown).toContain("Couldn't load OpenCode's models.");
     expect(shown).not.toMatch(/<details[^>]* open/);
-    expect(shown).toContain(
-      "To use another provider, run this command in Terminal, then press Check again.",
-    );
+    expect(shown).toContain("After signing in to another provider, press Check again.");
     const other = shown.indexOf(W.otherWays);
     expect(other).toBeGreaterThan(-1);
     expect(shown.indexOf("<code>")).toBeGreaterThan(other);
@@ -322,7 +321,7 @@ describe("OpenCode too old for any bot", () => {
         }),
       );
       const shown = openCodeRow(html)!;
-      expect(shown).toContain("Update OpenCode on this Mac to use it.");
+      expect(shown).toContain("OpenCode on this Mac needs an update.");
       expect(shown).toContain(`>${W.checkAgain}<`);
       for (const no of [W.ready, W.installed, W.setUp, W.useFreeModels, "<code>"])
         expect(shown, `${state} ${no}`).not.toContain(no);
@@ -347,7 +346,7 @@ describe("OpenCode too old for any bot", () => {
             }),
           }),
         );
-        expect(html).toContain(`Update ${name} on this Mac to use it.`);
+        expect(html).toContain(`${name} on this Mac needs an update.`);
         expect(html).toContain(`>${W.checkAgain}<`);
         for (const no of [W.unchecked(name), `>${W.ready}<`, `>${W.signIn}<`])
           expect(html, `${agent} ${state} ${no}`).not.toContain(no);
@@ -357,6 +356,88 @@ describe("OpenCode too old for any bot", () => {
   it("#5467: too old only for one that asks, it is ready", () => {
     const html = page("ready", false, {}, { programNeeds: "asks" });
     expect(openCodeRow(html)).toContain(`>${W.ready}<`);
+  });
+});
+
+describe("#8657: an install by npm's command, on a Windows computer", () => {
+  const shown = (
+    agent: "opencode" | "copilot" | "kiro",
+    installCommand: string,
+    computer: string,
+  ) => {
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(FirstRun, {
+          agents: [{ ...row(agent, "not-found"), canInstall: false, installCommand }],
+          accounts: [],
+          computer,
+          machine: null,
+          first: false,
+          opened: agent,
+          onStart: () => {},
+          onClose: () => {},
+        }),
+      }),
+    ).replaceAll("&#x27;", "'");
+    const own = html.slice(html.indexOf(`data-agent="${agent}"`));
+    const at = own.indexOf("<details");
+    const plain = (part: string) => part.replace(/<[^>]+>/gu, "");
+    // The row as it opens, and what is folded under Other ways.
+    return at < 0
+      ? { row: own, says: plain(own), folded: "" }
+      : { row: own, says: plain(own.slice(0, at)), folded: plain(own.slice(at)) };
+  };
+  const COPILOT = "npm.cmd install -g @github/copilot@1";
+  const NODE = "If you don't have Node.js, install it from nodejs.org first.";
+
+  it("#8657: OpenCode's row leads with the command under Install OpenCode, with no Get, also from another computer", () => {
+    const command = "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1";
+    for (const computer of ["this PC", "studio"]) {
+      const { row: own, says, folded } = shown("opencode", command, computer);
+      expect(own).toContain('<p class="fr-name">Install OpenCode</p>');
+      expect(says).toContain(
+        `Clawtrate can't install it on ${computer}.${NODE} Then run OpenCode's command in PowerShell and press Check again.${command}CopyCheck again`,
+      );
+      expect(own).toContain('href="https://nodejs.org"');
+      expect(says).not.toContain("Get OpenCode");
+      expect(folded).toBe("");
+    }
+  });
+
+  it("#8657: npm's line from an older engine, which gave it on a Mac too, leaves OpenCode's row as it was, and names Terminal there", () => {
+    const command = "npm install -g opencode-ai@1";
+    for (const [computer, shell] of [
+      ["studio", "Terminal"],
+      ["this PC", "PowerShell"],
+    ] as const) {
+      const { row: own, says, folded } = shown("opencode", command, computer);
+      expect(says).toContain("Get OpenCode");
+      expect(own).not.toMatch(/nodejs|Install OpenCode/u);
+      expect(folded).toContain(
+        `Run OpenCode's command in ${shell}, then press Check again.${command}`,
+      );
+    }
+  });
+
+  it("#8657: GitHub Copilot's says to install Node.js first too, under Other ways, and keeps Get", () => {
+    const { says, folded } = shown("copilot", COPILOT, "this PC");
+    expect(says).toContain("Get GitHub Copilot");
+    expect(folded).toContain(
+      `${NODE} Then run GitHub's command in PowerShell and press Check again.${COPILOT}`,
+    );
+  });
+
+  it("#8657: a command that isn't npm's says nothing of Node.js, and OpenCode's row on a Mac is as it was", () => {
+    for (const computer of ["this PC", "studio"]) {
+      const kiro = shown("kiro", "irm 'https://cli.kiro.dev/install.ps1' | iex", computer);
+      expect(kiro.folded).toContain("Run Kiro's command in PowerShell, then press Check again.");
+      expect(kiro.row).not.toContain("nodejs");
+    }
+    const mac = shown("opencode", "curl -fsSL https://opencode.ai/install | bash", "this Mac");
+    expect(mac.says).toContain("Get OpenCode");
+    expect(mac.row).not.toMatch(/nodejs|Install OpenCode/u);
+    expect(mac.folded).toContain("Run OpenCode's command in Terminal, then press Check again.");
   });
 });
 
@@ -391,7 +472,9 @@ describe("Kiro and GitHub Copilot, signed out", () => {
       expect(shown(agent, by), agent).toContain(`>${W.signIn}<`);
       expect(shown(agent, by), agent).not.toContain("<code>");
       // An engine from before it says nothing of a way.
-      expect(shown(agent), agent).toContain(W.signInByHand);
+      expect(shown(agent), agent).toContain(W.otherWays);
+      expect(shown(agent), agent).not.toMatch(/<details[^>]* open/);
+      expect(shown(agent).indexOf("<code>")).toBeGreaterThan(shown(agent).indexOf(W.otherWays));
       expect(shown(agent), agent).not.toContain(`>${W.signIn}<`);
     }
   });
@@ -522,7 +605,7 @@ describe("#6640: what each choice costs and needs, before one is chosen", () => 
         `${needs} Not signed in.`,
       );
     const byHand = { ...row("kiro", "not-signed-in"), canSignIn: false };
-    expect(line(shown([byHand]), "kiro")).toBe(`${NEEDS.kiro} ${W.signInByHand}`);
+    expect(line(shown([byHand]), "kiro")).toBe(W.signInThere("Kiro"));
   });
 
   it("lists models that need no account first, where the engine found them and nothing else can run a bot", () => {

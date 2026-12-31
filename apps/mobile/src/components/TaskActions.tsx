@@ -119,7 +119,7 @@ import { ChevronIcon, SettleIcon } from "./icons.tsx";
 import { TaskTitleRow } from "./PriorityRow.tsx";
 import { StateMark } from "./StateMark.tsx";
 import { SwipeRow, type SwipeAction } from "./SwipeRow.tsx";
-import { Button, Name, SHEET_TURNS, Txt } from "./ui.tsx";
+import { Button, Name, SHEET_TURNS, Txt, foldState } from "./ui.tsx";
 
 /** How long a finger holds a task before its sheet opens, as iOS's own long press. */
 export const HOLD_MS = 500;
@@ -131,7 +131,7 @@ type Notice = {
   text: string;
   tone: "danger" | "info";
   /** The way back from a settle, offered once the list no longer has the task. */
-  restore?: { task: { key: string; title: string }; held: HeldTask; at: GatewayStamp };
+  restore?: { task: Pick<Task, "key" | "title" | "unread">; held: HeldTask; at: GatewayStamp };
   /** The list no longer has the task: Restore can be offered; listed again, the line goes. */
   left?: boolean;
   /** What Try again does, when the line offers it. */
@@ -155,7 +155,16 @@ type Handed = { botId: string; at: GatewayStamp; notice: Notice; until: number }
 // line goes to the bot's task list shown next on the same gateway, until the line's time is up.
 const handedByClient = new WeakMap<PhoneClient, readonly Handed[]>();
 
-type OpenRename = { task: Task; held: HeldTask; at: GatewayStamp; nameKey: string };
+type OpenRename = {
+  task: Task;
+  held: HeldTask;
+  at: GatewayStamp;
+  nameKey: string;
+  /** The name the person saw when they chose Rename. */
+  seen: string;
+  /** That name was their own, still on its way: it may be refused, so the engine may not have it. */
+  own: boolean;
+};
 /** A bot's open rename sheet, shown by the list that has it, or by none since `left`. */
 type SharedRename = { open: OpenRename; owner: object | null; left: number };
 // A rename sheet stays with its bot, not with the list that opened it: folding the Duo moves the
@@ -342,6 +351,10 @@ export function useHostedTaskActions({
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [renames, setRenames] = useState<Renaming[]>([]);
+  const ownOnItsWay = (key: string) =>
+    renames.some((each) => each.key === key && each.status === "sending");
+  /** The last rename sent of each task: a refusal of one it replaced is over. */
+  const lastRename = useRef(new Map<string, Renaming>());
   const { sheets, names } = renameSheets(client);
   const setRenaming = (open: OpenRename | null) =>
     putRename(sheets, bot.id, open && { open, owner: owner.current, left: 0 });
@@ -420,9 +433,9 @@ export function useHostedTaskActions({
     if (!listed && !notice.left) setNotice({ ...notice, left: true });
     else if (listed && notice.left) setNotice(null);
   }
-  // Every line goes after the desktop's time for it.
+  // Every line goes after the desktop's time for it, but one with Try again: it says what is left to do.
   useEffect(() => {
-    if (!notice) return;
+    if (!notice || notice.retry) return;
     const timer = setTimeout(() => setNotice(null), NOTICE_MS);
     return () => clearTimeout(timer);
   }, [notice?.text, notice?.restore]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -455,7 +468,7 @@ export function useHostedTaskActions({
     }
   }, [bot.id, client, nameRequests, notice, opened, pendingNames, state.connection, tell]);
   /** Run an action; a refusal is said in the notice, scrubbed and cut as the composer's are. */
-  const run = async (what: string, action: () => Promise<void>) => {
+  const run = async (what: string, action: () => Promise<void>, retry?: () => void) => {
     try {
       await action();
     } catch (failure) {
@@ -465,7 +478,7 @@ export function useHostedTaskActions({
       const text = lost
         ? unconfirmed(engineMachine(client.store.get().connection))
         : `Couldn't ${what}. ${refusalWords(failure, redact)}`;
-      tell({ text, tone: "danger" });
+      tell({ text, tone: "danger", ...(retry && { retry }) });
     }
   };
   /** Why a choice opened on `at` sends nothing now: the list gone, behind, elsewhere, or reading only. */
@@ -578,7 +591,7 @@ export function useHostedTaskActions({
     });
 
   const visit = useContext(TaskVisit);
-  const mark = (task: Task, unread: boolean, at: GatewayStamp) =>
+  const mark = (task: Pick<Task, "key">, unread: boolean, at: GatewayStamp) =>
     void run(TASK_FAILED.mark(unread), async () => {
       const kept = visit?.key === task.key ? visit.keptUnread : null;
       const before = kept?.current;
@@ -682,7 +695,7 @@ export function useHostedTaskActions({
         text: stoppedRun ? TASK_SAID.stoppedByArchive : TASK_SAID.archived(task.title),
         tone: "info",
         restore: {
-          task: { key: task.key, title: task.title },
+          task: { key: task.key, title: task.title, unread: task.unread },
           held: { ...held, archived: true },
           at,
         },
@@ -793,7 +806,7 @@ export function useHostedTaskActions({
    * nothing against it; one that lists another session there does.
    */
   const restore = (
-    task: { key: string; title: string; archivedAt?: number | null },
+    task: { key: string; title: string; archivedAt?: number | null; unread?: boolean },
     held: HeldTask,
     at: GatewayStamp,
     archivedHere = false,
@@ -811,6 +824,8 @@ export function useHostedTaskActions({
       if (handing.current?.notice.restore?.task.key === task.key) handing.current = null;
       if (mounted.current) setNotice((was) => (was?.restore?.task.key === task.key ? null : was));
       say(TASK_SAID.restored(task.title));
+      // The engine reads a task it settles: Undo gives back the mark it had.
+      if (task.unread) mark(task, true, at);
       if (open && mounted.current) latest.current.onOpen?.(task.key);
     });
   };
@@ -974,6 +989,8 @@ export function useHostedTaskActions({
           held,
           at,
           nameKey: JSON.stringify([at.target, at.gatewayId, task.key, task.sessionId]),
+          seen: shownTitle(task, renames),
+          own: ownOnItsWay(task.key),
         });
       case "regenerate":
         return void regenerate(held, at);
@@ -1133,7 +1150,7 @@ export function useHostedTaskActions({
     sheet: renaming && (
       <RenameSheet
         key={renaming.task.key}
-        title={redact(renaming.task.title)}
+        title={redact(renaming.seen)}
         draft={names.get(renaming.nameKey)?.text}
         onDraft={(text) => names.set(renaming.nameKey, { text })}
         say={say}
@@ -1142,7 +1159,7 @@ export function useHostedTaskActions({
           setRenaming(null);
         }}
         onSave={(label, text) => {
-          const { task, held, at, nameKey } = renaming;
+          const { task, held, at, nameKey, seen, own } = renaming;
           // As Send does: while the list waits for its gateway, the words stay in the field; and
           // they stay while the list is behind, reads only, or the task is another now.
           const waits = sendWait(at, latest.current.state);
@@ -1163,10 +1180,23 @@ export function useHostedTaskActions({
             status: "sending",
           };
           setRenames((all) => [...all.filter((each) => each.key !== task.key), attempt]);
-          void run(W.renameFailed(task.title), async () => {
+          lastRename.current.set(task.key, attempt);
+          // The name typed is kept (`names`), and Try again opens the sheet with it.
+          const again = () => {
+            setNotice(null);
+            latestActions.choose("rename", held, false, false, at);
+          };
+          const sent = async () => {
             try {
-              await send({ type: "renameTask", key: task.key, label, stamp: at });
+              await send({
+                type: "renameTask",
+                key: task.key,
+                label,
+                ...(!own && !ownOnItsWay(task.key) && { seen }),
+                stamp: at,
+              });
             } catch (failure) {
+              if (lastRename.current.get(task.key) !== attempt) return;
               // Refused: the old name comes back, and the gateway's words say why.
               if (mounted.current) setRenames((all) => all.filter((each) => each !== attempt));
               throw failure;
@@ -1177,7 +1207,8 @@ export function useHostedTaskActions({
                 all.map((each) => (each === attempt ? { ...each, status: "sent" } : each)),
               );
             say(TASK_SAID.renamed(label));
-          });
+          };
+          void run(W.renameFailed(task.title), sent, again);
           return null;
         }}
       />
@@ -1213,29 +1244,16 @@ export function useHostedTaskActions({
 /** The line under a list after an action: its words, Undo when it has one, and Dismiss. */
 export function TaskNotice({
   notice,
-  pinned = false,
   undo,
   onDismiss,
 }: {
   notice: Pick<Notice, "text" | "tone" | "retry">;
-  /** It stands over a screen, not in a list: its words scroll, so its buttons stay in reach. */
-  pinned?: boolean;
-  undo?: { spoken: string; onPress: () => void } | undefined;
+  undo?: { spoken: string; onPress: () => void; label?: string } | undefined;
   onDismiss: () => void;
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
   const { fontScale, height } = useWindowDimensions();
-  const words = (
-    <Txt
-      testID="task-notice-text"
-      size={S["text-sm"]}
-      color={notice.tone === "danger" ? "danger" : "text"}
-      style={pinned ? undefined : { flexGrow: 1, flexShrink: 1, flexBasis: 160 }}
-    >
-      {notice.text}
-    </Txt>
-  );
   return (
     <View
       testID="task-notice"
@@ -1251,22 +1269,25 @@ export function TaskNotice({
         backgroundColor: c["bg-bubble"],
       }}
     >
-      {pinned ? (
-        <ScrollView
-          testID="task-notice-words"
-          alwaysBounceVertical={false}
-          style={{
-            ...(accessibilitySize(fontScale)
-              ? { flexGrow: 0, flexShrink: 0, width: "100%" }
-              : { flexGrow: 1, flexShrink: 1, flexBasis: 160 }),
-            maxHeight: height / 3,
-          }}
+      {/* The words scroll, so the buttons stay in reach. */}
+      <ScrollView
+        testID="task-notice-words"
+        alwaysBounceVertical={false}
+        style={{
+          ...(accessibilitySize(fontScale)
+            ? { flexGrow: 0, flexShrink: 0, width: "100%" }
+            : { flexGrow: 1, flexShrink: 1, flexBasis: 160 }),
+          maxHeight: height / 3,
+        }}
+      >
+        <Txt
+          testID="task-notice-text"
+          size={S["text-sm"]}
+          color={notice.tone === "danger" ? "danger" : "text"}
         >
-          {words}
-        </ScrollView>
-      ) : (
-        words
-      )}
+          {notice.text}
+        </Txt>
+      </ScrollView>
       {notice.retry && (
         <Button
           testID="task-notice-retry"
@@ -1278,7 +1299,7 @@ export function TaskNotice({
       {undo && (
         <Button
           testID="task-notice-restore"
-          label={UNDO_SETTLE}
+          label={undo.label ?? UNDO_SETTLE}
           spoken={redact(undo.spoken)}
           style={{ minHeight: TOUCH.taskRow }}
           onPress={undo.onPress}
@@ -1597,7 +1618,7 @@ function ArchivedGroup({
           counted ? `${SETTLED_WORDS.group}, ${SETTLED_WORDS.count(count)}` : SETTLED_WORDS.group
         }
         accessibilityHint={W.archivedOpen(redact(bot.name))}
-        accessibilityState={{ expanded: open }}
+        {...foldState(open)}
         onPress={() => setOpen((was) => !was)}
         style={({ pressed }) => ({
           minHeight: TOUCH.taskRow,

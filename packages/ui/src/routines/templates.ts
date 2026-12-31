@@ -11,6 +11,8 @@ export type RoutineTemplate = {
   /** One short line under its title. */
   caption: string;
   text: string;
+  /** Its text where the bot's runs can read the person's calendar (`calendarFor`). */
+  calendarText?: string;
   when: WhenKind;
   /** "08:00". */
   time: string;
@@ -18,7 +20,23 @@ export type RoutineTemplate = {
   days: number[];
 };
 
+// The morning brief asks only for what a run can read (#3541): the bot's own chats and memory, and
+// the calendar once the bot may read it. It isn't called a brief in its text: a bot asked for one
+// writes the card of its bots' work, which has no calendar.
+const WORTH =
+  "tell me the one thing most worth my time today and why, then anything we left unfinished. If nothing is open, suggest one small thing you could do for me today. Keep it to a few sentences";
+
 export const ROUTINE_TEMPLATES: readonly RoutineTemplate[] = [
+  {
+    art: "dawn",
+    title: "Morning brief",
+    caption: "What's worth your time today.",
+    text: `Look through our recent chats and what you remember about my work, then ${WORTH}, and don't list what you couldn't see.`,
+    calendarText: `Read today's calendar, our recent chats and what you remember about my work. Tell me what's on today and what to prepare. Then ${WORTH}. If you can't read the calendar, say so in one line.`,
+    when: "weekdays",
+    time: "08:00",
+    days: [1],
+  },
   {
     art: "city",
     title: "Reading roundup",

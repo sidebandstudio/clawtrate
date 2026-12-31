@@ -9,7 +9,9 @@ import { join, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
 import { findAcpProgram } from "../src/acp/launch.ts";
 import { OPENCODE } from "../src/acp/opencode.ts";
+import { ClaudeAdapter } from "../src/claude/adapter.ts";
 import { findClaude } from "../src/claude/launch.ts";
+import { CodexAdapter } from "../src/codex/adapter.ts";
 import {
   CODEX_NOT_INSTALLED,
   CODEX_SIGN_IN,
@@ -821,6 +823,103 @@ describe("#2108: a PATH folder that doesn't answer", () => {
       expect(Buffer.from((await reading)!).toString("latin1")).toBe("MZ");
     },
   );
+});
+
+describe("#5684: a launcher on Windows that Clawtrate doesn't start", () => {
+  const FOLDER = "C:\\Tools\\bin";
+
+  /** Each agent's look with `path` over `files`; it fails the test when it would start anything. */
+  function looks(files: WindowsFiles, path = FOLDER, platform: NodeJS.Platform = "win32") {
+    let started = 0;
+    const never = () => {
+      started += 1;
+      throw new Error("nothing may be started");
+    };
+    const adapters = {
+      claude: new ClaudeAdapter({ platform, files, startProgram: never }),
+      codex: new CodexAdapter({
+        version: "0.0.0",
+        host: { ...codexHost(files), platform },
+        start: never,
+      }),
+    };
+    return async (name: "claude" | "codex", signal = new AbortController().signal) => {
+      const answer = await adapters[name].look({ env: { Path: path }, cwd: BOT, signal });
+      expect(started).toBe(0);
+      return answer;
+    };
+  }
+
+  for (const name of ["claude", "codex"] as const) {
+    it(`#5684: ${name}: a .cmd someone else wrote is said to be there, with nothing asked twice and nothing started`, async () => {
+      const files = madeUp({ [`${FOLDER}\\${name}.cmd`]: "@echo made up\r\n" });
+      const path = `${FOLDER};C:\\Other`;
+      expect(await looks(files, path)(name)).toEqual({ found: false, launcherRefused: true });
+      // What the search for the program asks anyway, and nothing for the launcher on top of it: the
+      // second time its .cmd is opened, to see whether npm or pnpm wrote it.
+      expect(files.asked).toEqual([
+        `${FOLDER}\\${name}.exe`,
+        `${FOLDER}\\${name}.cmd`,
+        `${FOLDER}\\${name}.cmd`,
+        `C:\\Other\\${name}.exe`,
+        `C:\\Other\\${name}.cmd`,
+      ]);
+      expect(files.heads.map(([path]) => path)).toEqual([`${FOLDER}\\${name}.cmd`]);
+    });
+
+    it(`#5684: ${name}: npm's own launcher whose program is gone is said to be there`, async () => {
+      const npm = name === "claude" ? npmGlobal("C:\\Users\\sam") : npmCodex("C:\\Users\\sam");
+      const { [npm.program]: _, ...rest } = npm.files as Record<string, string | Uint8Array>;
+      expect(await looks(madeUp(rest), npm.folder)(name)).toEqual({
+        found: false,
+        launcherRefused: true,
+      });
+    });
+
+    it(`#5684: ${name}: with no launcher at all it is only not found, as before`, async () => {
+      const other = name === "claude" ? "codex" : "claude";
+      const files = madeUp({
+        [`${FOLDER}\\${other}.cmd`]: "made up",
+        [`${FOLDER}\\${name}.ps1`]: "made up",
+        [`${FOLDER}\\${name}.bat`]: "made up",
+        [`${FOLDER}\\${name}`]: "made up",
+        [`C:\\Elsewhere\\${name}.cmd`]: "made up",
+      });
+      expect(await looks(files)(name)).toEqual({ found: false });
+    });
+
+    it(`#5684: ${name}: a launcher in a folder that doesn't name its drive or share is never looked for`, async () => {
+      const files = madeUp({ [`${BOT}\\${name}.cmd`]: "made up" });
+      expect(await looks(files, ".;bin;\\tools")(name)).toEqual({ found: false });
+      expect(files.asked).toEqual([]);
+    });
+  }
+
+  it("#5684: a program that can be started, in a folder after it, is the one found", async () => {
+    const claude = npmGlobal("C:\\Users\\sam");
+    const codex = npmCodex("C:\\Users\\sam");
+    const files = madeUp({
+      [`${FOLDER}\\claude.cmd`]: "made up",
+      [`${FOLDER}\\codex.cmd`]: "made up",
+      ...claude.files,
+      ...codex.files,
+    });
+    expect(await look(`${FOLDER};${claude.folder}`, files)).toBe(claude.program);
+    expect((await lookForCodex(`${FOLDER};${codex.folder}`, files))?.path).toBe(codex.program);
+  });
+
+  it("#5684: macOS and Linux never look for one", async () => {
+    const files = madeUp({
+      [`${FOLDER}\\claude.cmd`]: "made up",
+      [`${FOLDER}\\codex.cmd`]: "made up",
+    });
+    for (const platform of ["darwin", "linux"] as const) {
+      const on = looks(files, FOLDER, platform);
+      expect(await on("claude")).toEqual({ found: false });
+      expect(await on("codex")).toEqual({ found: false });
+    }
+    expect(files.asked).toEqual([]);
+  });
 });
 
 describe("#2108: Codex on macOS and Linux", () => {

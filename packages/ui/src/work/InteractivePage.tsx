@@ -26,7 +26,7 @@ import { HandedNote, handedNote, useHandedText, type HandedRead } from "../Hande
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { draftScopeOf } from "../legacy-drafts.ts";
 import { stillMotion } from "../rail-motion.ts";
-import { pressedIn } from "../reading-line.ts";
+import { pressedIn, resized } from "../reading-line.ts";
 import { pageEditsHere } from "../unsent-here.ts";
 import { useLiveFrame } from "./live-frame.ts";
 import { useOnScreen } from "./PageFrame.tsx";
@@ -238,7 +238,11 @@ export function PageSurface({
   );
   // A page met again goes on as it began: only a new frame starts from newer values.
   const [begunSynced] = useState(synced);
-  const refresh = useEffectEvent((offer?: (() => void) | null) => onRefresh?.(offer));
+  const offered = useRef<(() => void) | null>(null);
+  const refresh = useEffectEvent((offer?: (() => void) | null) => {
+    if (offer) offered.current?.();
+    onRefresh?.(offer);
+  });
   const session = useRef(app);
   const isAway = useRef(putAway);
   // Before the rest: a page met again has its records before its clocks go on.
@@ -337,6 +341,7 @@ export function PageSurface({
       reportEdit(value);
     };
     function closeFrame() {
+      refreshing = false;
       edited(false);
       records.close();
       refresh();
@@ -351,9 +356,14 @@ export function PageSurface({
     // What this page stored itself, now and when nothing in it was unfinished.
     let own: PageValues = [];
     let before = own;
+    let refreshing = false;
     const tellTyped = () => {
       if (typed?.length === 0) before = own;
-      typedNow(typed, typed && onlyTyped(typed, before, own));
+      typedNow(typed, typed && onlyTyped(typed, before, own, refreshing ? values() : undefined));
+    };
+    offered.current = () => {
+      refreshing = true;
+      tellTyped();
     };
     function open() {
       const kept = started ? undefined : values();
@@ -466,8 +476,8 @@ export function PageSurface({
         const to = session.current;
         const kept = to && !to.keepsValues ? changes(values(), data.kept) : data.kept;
         if (result !== undefined) keepPageValues(result, kept);
-        else records.receive({ kept });
-        // What it just stored isn't lost by a quit or a refresh.
+        else records.receive({ kept, full: data.full === true });
+        // A refresh can still replace a value the page itself stored.
         if (to?.keepsValues) {
           own = pageValuesOf(kept) ?? own;
           tellTyped();
@@ -529,6 +539,7 @@ export function PageSurface({
     scheme.addEventListener("change", update);
     window.addEventListener("message", receive);
     return () => {
+      offered.current = null;
       closeFrame();
       clearTimeout(timeout);
       theme.disconnect();
@@ -909,6 +920,14 @@ function PageSheet({
     if (expanded) modal.scrollTop = 0;
     if (expanded || closing) expand.current?.focus({ preventScroll: true });
   }, [expanded, host]);
+  // A new version drawn grows once it is seen, which can be as a button under it is pressed. As the
+  // page is first drawn nothing is said: the chat finds its own place among new messages (#7275).
+  const toldHeight = useRef(height);
+  useLayoutEffect(() => {
+    if (!inline.current || toldHeight.current === height) return;
+    toldHeight.current = height;
+    resized(inline.current);
+  }, [height]);
   if (expanded && drawn === null) setExpanded(false);
   // A note from another version points at nothing here: the frame is never asked about it.
   const boxOf = (each: MarkedEdit) => (each.on === version ? pinned.get(each.id) : undefined);

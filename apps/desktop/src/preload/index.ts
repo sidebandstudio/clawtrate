@@ -17,6 +17,7 @@ import type {
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
 import type { DesktopHostApi } from "./host-api.ts";
+import { draftPlace } from "./draft-place.ts";
 import { desktopCall } from "./call.ts";
 import { desktopSpeech, dictatePress } from "./dictate.ts";
 import { desktopServices } from "./speech-services.ts";
@@ -135,9 +136,10 @@ const api: DesktopHostApi = {
     ? { call: desktopCall(ipcRenderer, callPress()) }
     : {}),
   zoomFactor: () => webFrame.getZoomFactor(),
+  openTailscaleCertificates: () => ipcRenderer.invoke("clawtrate:tailscale:certificates"),
   notifications: {
     openSystem: () => ipcRenderer.invoke("clawtrate:notifications:system"),
-    get: () => ipcRenderer.invoke("clawtrate:notifications:get"),
+    get: (retry) => ipcRenderer.invoke("clawtrate:notifications:get", retry),
     setEnabled: (on) => ipcRenderer.invoke("clawtrate:notifications:enabled", on),
     setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on, homeId),
     setQuiet: (quiet) => ipcRenderer.invoke("clawtrate:notifications:quiet", quiet),
@@ -150,7 +152,8 @@ const api: DesktopHostApi = {
       ipcRenderer.on("clawtrate:notifications:changed", changed);
       return () => ipcRenderer.removeListener("clawtrate:notifications:changed", changed);
     },
-    showing: (botId) => ipcRenderer.send("clawtrate:notifications:showing", botId),
+    showing: (botId, taskKey) =>
+      ipcRenderer.send("clawtrate:notifications:showing", botId, taskKey),
     calling: (taskKey) => ipcRenderer.send("clawtrate:notifications:calling", taskKey),
     onOpen(listener) {
       const subscribed = (target: NoticeTarget) => listener(target);
@@ -217,6 +220,7 @@ const api: DesktopHostApi = {
       return () => ipcRenderer.removeListener("clawtrate:update:changed", changed);
     },
   },
+  ...(draftPlace && { draftPlace: draftPlace(() => origin) }),
   async hello() {
     const reply = await ipcRenderer.invoke("clawtrate:hello");
     origin ??= reply.origin;
@@ -235,6 +239,8 @@ const api: DesktopHostApi = {
   saveHandedFiles: (files) => ipcRenderer.invoke("clawtrate:saveHandedFiles", files),
   openPicture: (file) => ipcRenderer.invoke("clawtrate:openPicture", file),
   showPicture: (id) => ipcRenderer.invoke("clawtrate:showPicture", id),
+  localWork: (request) => ipcRenderer.invoke("clawtrate:localWork", request),
+  joinWork: (text) => ipcRenderer.invoke("clawtrate:joinWork", text),
   pasteSetupLink: () => ipcRenderer.invoke("clawtrate:pasteSetupLink"),
   chooseFolder: () => ipcRenderer.invoke("clawtrate:chooseFolder"),
   gatewayWelcomeSeen: () => ipcRenderer.invoke("clawtrate:gatewayWelcomeSeen"),
@@ -335,12 +341,6 @@ const api: DesktopHostApi = {
   ...(process.platform === "darwin"
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
-        setUnsent: (
-          unsent: boolean | number,
-          lost: readonly string[],
-          entries: number,
-          edits: PageEdits,
-        ) => ipcRenderer.send("clawtrate:unsent", unsent, lost, entries, edits),
         macPermissions: {
           read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),
           open: (permission: MacPermission) =>
@@ -348,6 +348,14 @@ const api: DesktopHostApi = {
         },
       }
     : {}),
+  ...((process.platform === "darwin" || process.platform === "win32") && {
+    setUnsent: (
+      unsent: boolean | number,
+      lost: readonly string[],
+      entries: number,
+      edits: PageEdits,
+    ) => ipcRenderer.send("clawtrate:unsent", unsent, lost, entries, edits),
+  }),
   onChatLink(listener) {
     // Each subscription is its own, even for a listener given twice.
     const subscribed = (link: ChatLinkDelivery) => listener(link);

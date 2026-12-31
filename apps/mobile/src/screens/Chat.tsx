@@ -57,6 +57,7 @@ import {
 } from "@clawtrate/core";
 import { runningTurn } from "@clawtrate/engine-client";
 import { teamTitle } from "../presentation/bot-teams.ts";
+import { tasksToCome } from "../presentation/access.ts";
 import { useTeamHistory, useTeamRead } from "../../../../packages/ui/src/team-chat/reads.ts";
 import { OPEN_CHAT_WORDS, TEAM_CHAT_WORDS } from "../../../../packages/ui/src/team-chat/words.ts";
 import { whoMaySee } from "../../../../packages/ui/src/team-chat/at-team.ts";
@@ -119,6 +120,8 @@ import {
   type LayoutChangeEvent,
 } from "react-native";
 import { ClockRow, ScreenFrame, useScreenInsets } from "../components/ScreenFrame.tsx";
+import { SettledChat } from "../components/SettledChat.tsx";
+import type { GoneChat } from "../../../../packages/ui/src/gone-chat.ts";
 import { RoutineEditor } from "../components/RoutineEditor.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { newDraft, type Draft } from "../../../../packages/ui/src/routines/draft.ts";
@@ -137,12 +140,13 @@ import {
   type SetupAsk,
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { BotFile, BotFiles } from "../components/BotFiles.tsx";
+import { ChatFileLinks } from "../components/ChatFileLinks.tsx";
 import { ServiceCard, useServiceCards } from "../components/ServiceCard.tsx";
 import { ApprovalCard } from "../components/ApprovalCard.tsx";
 import { AppTag } from "../components/AppTile.tsx";
 import { Composer, type AppEdit, type ComposerNotice } from "../components/Composer.tsx";
 import { useKeyboardHeight, useOutside } from "../components/ComposerMenu.tsx";
-import { useInFront, useReduceMotion } from "../components/motion.ts";
+import { mayMove, useInFront, useReduceMotion } from "../components/motion.ts";
 import { ChatHeader, TitlePill } from "../components/ChatHeader.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
@@ -174,6 +178,7 @@ import {
   type AppField,
   type AppFieldReport,
   createFileLinks,
+  ChatInFrontContext,
   FileLinksContext,
   ShowPageContext,
 } from "../file-links.ts";
@@ -226,7 +231,7 @@ import {
 } from "../components/RunEnd.tsx";
 import { RunActivity } from "../components/RunActivity.tsx";
 import { ThoughtLine } from "../components/ThoughtLine.tsx";
-import { Button, EmptyPane, Txt } from "../components/ui.tsx";
+import { Button, EmptyPane, say, Txt } from "../components/ui.tsx";
 import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
 import { generationOf } from "../host/secrets.ts";
 import { redactCall, scrubAction } from "../presentation/action-details.ts";
@@ -242,9 +247,11 @@ import {
 } from "../presentation/messaged.ts";
 import {
   chatHere,
+  COMPOSER_WORDS,
   chatStop,
   composerView,
   elsewhere,
+  fieldMaxHeight,
   refusalWords,
   sendWait,
   waitWords,
@@ -832,7 +839,7 @@ function RowView({
         </ThreadLinksContext.Provider>
       );
     case "ending":
-      return <StopNote row={row} />;
+      return <StopNote row={row} env={ending?.env} />;
     case "turn-error":
       return ending ? <TurnError row={row} env={ending.env} onToggle={toggled} /> : null;
     case "run-line":
@@ -1302,10 +1309,13 @@ export function Chat({
   backSwipe,
   sidebar,
   duo = false,
+  gone = null,
 }: {
   state: ClawtrateState;
   bot: Bot;
   task: Task;
+  /** It left the engine's list while it was open here: what became of it. */
+  gone?: GoneChat | null;
   now: number;
   onBack: () => void;
   /** The task has been read as of what it now shows. */
@@ -1433,6 +1443,12 @@ export function Chat({
   // What the keyboard and the composer riding on it cover of the chat above the composer.
   const keyboardInset = Math.max(0, keyboardHeight - footGap);
   const [footHeight, setFootHeight] = useState(0);
+  const [fixedParts, setFixedParts] = useState<Readonly<Record<string, number>>>({});
+  const fixPart = useCallback(
+    (part: string, height: number) =>
+      setFixedParts((all) => (all[part] === height ? all : { ...all, [part]: height })),
+    [],
+  );
   const underfoot = hasComposer ? footHeight + footGap : 0;
   // Leave a reading area beside the keyboard, even with a multi-line draft at AX5.
   const tightChat =
@@ -1525,7 +1541,8 @@ export function Chat({
   // The gateway this chat was opened on: Send, Resend and a question card's press go only to it
   // (`sendWait`).
   const opened = useOpenedOn(state.connection);
-  const wait = sendWait(opened, state);
+  const wait =
+    sendWait(opened, state) ?? (gone && (gone.how === "settled" ? "settled" : "unlisted"));
   const modelStore = modelChanges(runtime);
   const receipts = useSyncExternalStore(modelStore.subscribe, modelStore.get);
   const [lastVisibleChanges] = useState(() => createLast<ReturnType<typeof changesHere>>());
@@ -1571,6 +1588,14 @@ export function Chat({
   };
   const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
   const obscured = covered || showingInfo;
+  const refusal = setupAsk?.refused === undefined ? null : refusalWords(setupAsk.refused, redact);
+  const refusalHeard = useRef(refusal);
+  useEffect(() => {
+    // It waits for the chat to be in view again.
+    if (refusal && obscured) return;
+    if (refusal && refusal !== refusalHeard.current) say(refusal);
+    refusalHeard.current = refusal;
+  }, [refusal, obscured]);
   // Under Task info, another screen or Control Center, the engine must leave replies unread.
   // Follow the other way first so the engine never sees the task unfollowed.
   const foreground = useInFront(true);
@@ -1657,7 +1682,9 @@ export function Chat({
       state.bots.some((each) => each.id === botId)
         ? botMainConversationKey(botId, state.tasksByBot[botId])
         : null,
-    listed: (botId, key) => (state.tasksByBot[botId] ?? []).some((each) => each.key === key),
+    listed: (botId, key) =>
+      (state.tasksByBot[botId] ?? []).some((each) => each.key === key) ||
+      (tasksToCome(state) ? null : false),
     approvals: transcript?.approvals ?? [],
     questions: transcript?.questions ?? [],
     redact,
@@ -2544,7 +2571,7 @@ export function Chat({
         const to = Math.max(0, scrollY.current + shift);
         if (to === scrollY.current) return;
         rewrap.current.place = null;
-        void scroller.current?.scrollToOffset({ offset: to, animated: true });
+        void scroller.current?.scrollToOffset({ offset: to, animated: mayMove() });
         scrollY.current = to;
       }),
     );
@@ -2574,7 +2601,7 @@ export function Chat({
       });
       if (y === scrollY.current) return;
       rewrap.current.place = null;
-      void scroller.current?.scrollToOffset({ offset: y, animated: true });
+      void scroller.current?.scrollToOffset({ offset: y, animated: mayMove() });
       scrollY.current = y;
     });
   };
@@ -3252,6 +3279,7 @@ export function Chat({
       selected,
       state.bots,
       state.tasksByBot,
+      tasksToCome(state),
       transcript?.runs,
       widgets,
       byId,
@@ -3269,7 +3297,7 @@ export function Chat({
     setUnseenAt(null);
     openedEvent.current = null;
     setHolding(false);
-    void scroller.current?.scrollToEnd({ animated: true });
+    void scroller.current?.scrollToEnd({ animated: mayMove() });
   };
 
   const listed = state.tasksByBot[bot.id] ?? [];
@@ -3311,7 +3339,12 @@ export function Chat({
     });
   const menu = {
     offer: offer.number,
-    rows: chatMenuRows(taskCount, !showingInfo && !elsewhere(opened, menuGateway), redact),
+    rows: chatMenuRows(
+      taskCount,
+      !showingInfo && !elsewhere(opened, menuGateway),
+      redact,
+      tasksToCome(state),
+    ),
   };
   const chooseMore = (choice: ChatMenuChoice) => {
     const now = runtime.client.store.get();
@@ -3341,6 +3374,26 @@ export function Chat({
   );
   const reply = chatReplyIdentity(rows, transcript);
   const faceEnding = chatFaceEnding(transcript?.runs);
+  // Never taller than what the header and the keyboard leave, less a line of the chat to read and
+  // to drag: what stands over the message box scrolls instead. Where even that is too little, the
+  // chat's line goes before the box, Send or a button (`fixedParts`).
+  const footRoom = Math.max(0, viewHeight + footHeight - keyboardInset - readingTop);
+  const footFixed = Object.values(fixedParts).reduce((sum, height) => sum + height, 0);
+  const chatLine = Math.max(TOUCH.taskRow, fieldMaxHeight(fontScale, windowHeight, 1));
+  const footMost = actions.inlineQuote
+    ? footRoom
+    : Math.max(footRoom - chatLine, Math.min(footRoom, footFixed));
+  const settledLine = (asked: boolean) =>
+    gone && (
+      <SettledChat
+        gone={gone}
+        connection={state.connection}
+        opened={opened}
+        canReopen={writes && may.writes && !task.cantChange}
+        heard={!obscured}
+        asked={asked}
+      />
+    );
   const statusStrip = (compact = false) => (
     <View style={{ paddingHorizontal: S["space-3"] }}>
       <StatusStrip state={state} taskKey={task.key} phase={phase} retry={retry} compact={compact} />
@@ -3745,7 +3798,7 @@ export function Chat({
                 const box = boxOf(quoteBack.key);
                 void scroller.current?.scrollToOffset({
                   offset: (box?.y ?? 0) + quoteBack.offset,
-                  animated: true,
+                  animated: mayMove(),
                 });
                 setQuoteBack(null);
               }}
@@ -3756,6 +3809,7 @@ export function Chat({
       <KeyboardStickyView
         offset={{ opened: footGap }}
         onLayout={({ nativeEvent }) => setFootHeight(nativeEvent.layout.height)}
+        style={{ flexShrink: 1, ...(viewHeight > 0 && footHeight > 0 && { maxHeight: footMost }) }}
       >
         {/* The chat fades under the message box, down to the keyboard or the screen's foot. */}
         {hasComposer && (
@@ -3787,10 +3841,17 @@ export function Chat({
           </Txt>
         )}
         {hasComposer && actions.inlineQuote && <ClockRow>{actions.inlineQuote}</ClockRow>}
+        {(!hasComposer || actions.inlineQuote) && settledLine(false)}
         {hasComposer && (
-          <View style={actions.inlineQuote ? { display: "none" } : undefined}>
-            <NeedsSubscriptionLine bot={bot} state={state} />
+          <View style={actions.inlineQuote ? { display: "none" } : { flexShrink: 1 }}>
             <Composer
+              over={(asked) => (
+                <>
+                  {!actions.inlineQuote && settledLine(asked)}
+                  <NeedsSubscriptionLine bot={bot} state={state} />
+                </>
+              )}
+              onFixed={fixPart}
               team={
                 team && task.teamChat
                   ? { chat: task.teamChat, info: team, bots: state.bots }
@@ -3821,12 +3882,16 @@ export function Chat({
                   ready && (
                     <View
                       testID="secret-closed"
-                      style={{ flexDirection: "row", alignItems: "center", gap: S["space-3"] }}
+                      style={{
+                        flexDirection: stacked(fontScale) ? "column" : "row",
+                        alignItems: stacked(fontScale) ? "flex-start" : "center",
+                        gap: S["space-3"],
+                      }}
                     >
                       <View
                         accessible
                         accessibilityLabel={`${CLOSED_SECRET.title} ${CLOSED_SECRET.text}`}
-                        style={{ flex: 1 }}
+                        style={!stacked(fontScale) && { flex: 1 }}
                       >
                         <Txt size={S["text-sm"]} weight="medium">
                           {CLOSED_SECRET.title}
@@ -3849,7 +3914,10 @@ export function Chat({
                       // The card shows the question: the bar only says what Send answers.
                       answering
                         ? { title: redact(`Answering ${bot.name}`) }
-                        : { title: "Unsent answer", text: "This question is unavailable." }
+                        : {
+                            title: COMPOSER_WORDS.unsentAnswer,
+                            text: COMPOSER_WORDS.questionGone,
+                          }
                     }
                     disabled={sendingAnswer || secret}
                     onClear={() => switchAnswer(previewId, false)}
@@ -3944,13 +4012,18 @@ export function Chat({
   );
   const conversation = (
     <FileLinksContext.Provider value={fileLinks}>
-      <ShowPageContext.Provider value={pageShower}>
-        <OpenExchange.Provider value={canShowInfo ? setInfo : null}>
-          <AppFieldContext.Provider value={reportAppField}>
-            <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
-          </AppFieldContext.Provider>
-        </OpenExchange.Provider>
-      </ShowPageContext.Provider>
+      <ChatInFrontContext.Provider value={!obscured}>
+        {transcript && files && (
+          <ChatFileLinks taskKey={task.key} items={transcript.items} opening={files} />
+        )}
+        <ShowPageContext.Provider value={pageShower}>
+          <OpenExchange.Provider value={canShowInfo ? setInfo : null}>
+            <AppFieldContext.Provider value={reportAppField}>
+              <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
+            </AppFieldContext.Provider>
+          </OpenExchange.Provider>
+        </ShowPageContext.Provider>
+      </ChatInFrontContext.Provider>
     </FileLinksContext.Provider>
   );
 

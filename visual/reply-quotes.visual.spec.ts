@@ -413,7 +413,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await select(page);
       await quote(page).click();
       await comment(page).fill("Keep this");
-      await comment(page).press("Control+f");
+      await comment(page).press("ControlOrMeta+f");
       const find = page.getByPlaceholder("Find in conversation");
       await expect(find).toBeFocused();
       await page.keyboard.press("Escape");

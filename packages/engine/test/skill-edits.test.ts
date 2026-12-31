@@ -11,7 +11,7 @@ import {
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { createBot, linkAfterSkillEdit } from "../src/bots/index.ts";
+import { createBot, linkAfterSkillEdit, ownSkillsSince } from "../src/bots/index.ts";
 import {
   NO_REMOVED_SKILL,
   removeSkill,
@@ -31,7 +31,7 @@ import { testRecord } from "./helpers.ts";
 function setUp() {
   const botsRoot = join(tempDir("skill-edits-"), "bots");
   mkdirSync(botsRoot);
-  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex" });
+  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex", at: 0 });
   const record = testRecord();
   const calls = botCallers({ record, botsRoot });
   const reads = botReaders({ record, botsRoot });
@@ -58,6 +58,43 @@ function setUp() {
 const TIDE = { name: "tide-table", description: "Read the harbour's tide table", text: "Steps." };
 
 describe("a bot's own skills, changed from its settings", () => {
+  it.each([
+    ["user-invocable: false", false],
+    ['user-invocable: "false" # the agent alone', false],
+    ["user-invocable: true", true],
+    ["description: user-invocable: false", true],
+  ])("#8903: a skill with `%s` is offered by name: %s", (line, offered) => {
+    const { botsRoot, folder } = setUp();
+    mkdirSync(join(folder, "skills/tide"), { recursive: true });
+    const text = `---\nname: tide\n${line}\n---\n\nuser-invocable: false\n`;
+    writeFileSync(join(folder, "skills/tide/SKILL.md"), text);
+    expect(ownSkillsSince(botsRoot, "bot-1", null)).toHaveLength(offered ? 1 : 0);
+  });
+
+  it("#8903: those that came, changed or were put back since a time are told from the others", async () => {
+    const { botsRoot, call } = setUp();
+    const since = (at: number | null) => ownSkillsSince(botsRoot, "bot-1", at);
+    const later = async () => {
+      const at = Date.now();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return at;
+    };
+    call("bot.skill.add", TIDE);
+    const first = [{ name: TIDE.name, kind: "skill", description: TIDE.description }];
+    expect(since(null)).toEqual(first);
+    await later();
+    const added = await later();
+    expect(since(added)).toEqual([]);
+
+    call("bot.skill.add", { ...TIDE, name: "moon" });
+    expect(since(added).map(({ name }) => name)).toEqual(["moon"]);
+    const { value } = call("bot.skill.remove", { name: TIDE.name }) as { value: object };
+    await later();
+    const removed = await later();
+    call("bot.skill.undo", { ...value });
+    expect(since(removed)).toEqual(first);
+  });
+
   function beforeEdit(action: string) {
     const { call, folder, commandsRev } = setUp();
     const link = vi.spyOn(skills, "linkSkills").mockReturnValue([]);

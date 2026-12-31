@@ -69,13 +69,15 @@ function NeedsRecording({ name, open }: { name: string; open: (() => void) | und
       <div role="status">
         <h2>Clawtrate needs Screen Recording on {name}</h2>
         <p>
-          Turn on Clawtrate in System Settings{open ? "" : " there"}. This only lets it see the
-          screen. Clicking and typing need Accessibility too.
+          {open
+            ? "This lets Clawtrate see the screen."
+            : `Turn on Screen Recording for Clawtrate on ${name}.`}{" "}
+          Clicking and typing need Accessibility too.
         </p>
       </div>
       {open && (
         <button type="button" className="button" data-variant="primary" onClick={open}>
-          Open System Settings
+          Turn on
         </button>
       )}
     </div>
@@ -154,6 +156,7 @@ function MacViewer({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [ownWindow, setOwnWindow] = useState(false);
+  const [missedKey, setMissedKey] = useState(false);
   const modal = useRef<HTMLDialogElement>(null);
   const revision = useRef(0);
   const pending = useRef<symbol | null>(null);
@@ -264,6 +267,7 @@ function MacViewer({
         if (frame) {
           if (frame.taken) {
             claimed.current = null;
+            setMissedKey(false);
             setFailed(false);
           }
           const until = requested + (frame.validForMs ?? 0);
@@ -354,6 +358,7 @@ function MacViewer({
     setBusy(true);
     setFailed(false);
     setOwnWindow(false);
+    setMissedKey(false);
     if (remote && take) {
       claimed.current = remote.view;
       // Protect typing even if the run ends while Take control is on its way.
@@ -390,20 +395,24 @@ function MacViewer({
     }
   };
   const send = async (frameId: string, input: MacInput) => {
-    if (
-      !remote ||
-      !modal.current?.open ||
-      claimed.current !== remote.view ||
-      busy ||
-      sending.current
-    )
+    if (!remote || !modal.current?.open || claimed.current !== remote.view) return;
+    const key = input.action === "type" || input.action === "key";
+    if (busy || sending.current) {
+      if (key) setMissedKey(true);
       return;
+    }
+    const before = revision.current;
+    const current = () => before === revision.current && claimed.current === remote.view;
     sending.current = true;
     try {
       const sent = await bridge.invoke({ type: "inputMac", remote, frameId, input, stamp });
-      setOwnWindow(sent === "own-window" && claimed.current === remote.view);
+      if (!current()) return;
+      setOwnWindow(sent === "own-window");
+      // A successful answer belongs to this press. A later key may already have been missed.
+      if (key && sent === false) setMissedKey(true);
     } catch {
-      // Drop a missed gesture. Never send it again on a different picture.
+      // Never replay a key against a different picture.
+      if (key && current()) setMissedKey(true);
     } finally {
       sending.current = false;
       if (claimed.current === remote.view) {
@@ -430,6 +439,7 @@ function MacViewer({
     setFull(false);
     setFailed(false);
     setOwnWindow(false);
+    setMissedKey(false);
     setWindowId(randomId());
   };
   /** Control goes back at once; the picture then goes back to its row. */
@@ -543,6 +553,11 @@ function MacViewer({
           </span>
         ) : (
           <>
+            {paired && (
+              <span className="screen-name" title={name}>
+                {name}
+              </span>
+            )}
             <div role="group" aria-label="Control">
               <button
                 type="button"
@@ -584,6 +599,7 @@ function MacViewer({
                 frameId={view.control && !view.occupied ? view.frameId : undefined}
                 until={view.until ?? 0}
                 send={(frameId, input) => void send(frameId, input)}
+                missedKey={() => setMissedKey(true)}
               />
             ) : view?.status === "recording" ? (
               <NeedsRecording
@@ -599,11 +615,13 @@ function MacViewer({
       {view?.taken ? (
         <span role="alert">Another device took control.</span>
       ) : (
-        (failed || ownWindow) && (
+        (failed || ownWindow || missedKey) && (
           <span role="alert">
             {failed
               ? "Couldn’t change control."
-              : "Clawtrate can’t be used through the screen. Use it on this device."}
+              : ownWindow
+                ? "Clawtrate can’t be used through the screen. Use it on this device."
+                : "A key may not have reached the Mac. Check what you typed."}
           </span>
         )
       )}

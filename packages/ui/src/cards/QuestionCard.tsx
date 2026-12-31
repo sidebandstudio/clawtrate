@@ -266,8 +266,9 @@ export function QuestionCardView({
   card: Question;
   domId: string;
   /**
-   * Drawn away from its task, where it is only answered (a brief): no ×, Esc is left to what holds
-   * it, and it is not one of the conversation's own waiting cards.
+   * Drawn away from its task, where it is only answered (a brief): Esc is left to what holds it, and
+   * it is not one of the conversation's own waiting cards. It has a × only where a question takes
+   * several answers: with one answer, Decline is among the choices.
    */
   answerOnly?: boolean;
 }) {
@@ -649,7 +650,7 @@ function PendingQuestion({
             <QuestionText text={pendingTitle(items, name)} plain={plain} />
           )}
         </h2>
-        {!readOnly && !answerOnly && (
+        {!readOnly && (!answerOnly || items.some((item) => item.multiSelect)) && (
           <DecideButton
             type="button"
             className="icon-button"

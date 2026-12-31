@@ -159,7 +159,13 @@ import {
   type RemovedApp,
   MAX_APPS,
 } from "./apps.ts";
-import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
+import type {
+  WorkCode,
+  LocalWorkRequest,
+  LocalWorkResult,
+  WorkJoinResult,
+  WorkMachineRemoval,
+} from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
 import type { ComputerAskAnswer } from "./computer-asks.ts";
 import type { JoinAnswer } from "./joining.ts";
@@ -287,7 +293,7 @@ import {
   type SearchedTo,
   type RoutineSearch,
 } from "./search.ts";
-import { MAX_MENU_QUERY_CHARS, type MenuRow } from "./composer-menus.ts";
+import { MAX_MENU_QUERY_CHARS, type MenuAnswer } from "./composer-menus.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
   MAX_ROUTINE_NAME_CHARS,
@@ -667,7 +673,7 @@ export type BridgeCommand =
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
   /** The "Turn time limit", in minutes, for every run this client starts (F-100). */
   // Direct paired sessions are already bound to one computer. A window must supply its stamp.
-  | { type: "setTurnLimit"; minutes: number; stamp?: HelloStamp }
+  | { type: "setTurnLimit"; minutes: number; stamp?: HelloStamp; seen?: number }
   /** Whether the bots of an engine that was copied from another computer work there (`engineCopied`). */
   | { type: "answerCopied"; here: boolean; stamp: HelloStamp }
   /**
@@ -1303,11 +1309,12 @@ export type BridgeCommand =
   | { type: "findAccounts" }
   /**
    * On the engine, an agent's program on its computer: install it with its maker's own installer,
-   * or start or stop the program's own sign-in there. Nothing the person types goes with them.
+   * or start or stop the program's own sign-in there. Only the phone's direct session installs or updates
+   * without a stamp. The window parser always requires one.
    */
-  | { type: "installAgent"; agent: EngineAgentKind }
+  | { type: "installAgent"; agent: EngineAgentKind; stamp?: HelloStamp }
   /** Its program there, too old for a bot, is updated where it is (`EngineAgent.canUpdate`). */
-  | { type: "updateAgent"; agent: EngineAgentKind }
+  | { type: "updateAgent"; agent: EngineAgentKind; stamp?: HelloStamp }
   /** Its bots may use OpenCode's free models: the person's choice, once told what that means. */
   | { type: "useFreeModels"; stamp?: GatewayStamp }
   /** Ask again for new bots on the computer this page showed. Existing bots stay as they were. */
@@ -1520,9 +1527,9 @@ export type BridgeCommand =
    */
   | { type: "disconnectAccount"; profileId: string; stamp: GatewayStamp; moveBotsTo?: string }
   /** On the engine: new bots of the account's agent start on it. */
-  | { type: "setNewBotsStart"; profileId: string }
+  | { type: "setNewBotsStart"; profileId: string; stamp: HelloStamp }
   /** On the engine, the owner's own app: the account's moved or changed folder is still theirs. */
-  | { type: "confirmAccountHome"; profileId: string }
+  | { type: "confirmAccountHome"; profileId: string; stamp: HelloStamp }
   /**
    * On the engine, from Settings › Providers: a named subscription of `agent`, in a new, empty
    * folder the engine makes for it. `stamp` is where the page was read.
@@ -2406,6 +2413,8 @@ export type BridgeCommand =
       readsOn?: true;
       settled?: true;
       after?: SearchedTo;
+      /** Read only the next page of settled titles. */
+      settledAfter?: SearchedTo;
       stamp?: HelloStamp;
     }
   /** One page of `cron.list` matching the query. */
@@ -2601,7 +2610,7 @@ export type BridgeResultByType = {
   undoSkillChange: { undone: boolean };
   setShowChannelChats: void;
   setShowGatewayBot: void;
-  readComposerMenu: MenuRow[];
+  readComposerMenu: MenuAnswer;
   linkTasks: LinkedThread[];
   attachLibrarySkill: { command: string | null };
   detachLibrarySkill: { detached: boolean };
@@ -3027,6 +3036,8 @@ export type HostInfo = {
   gatewayBefore?: GatewayBefore;
   /** The host runs on Clawtrate's engine, from its start: no gateway, address or token is asked. */
   engine?: true;
+  /** Only after the desktop host has installed the one-use draft place handlers. */
+  draftReturn?: true;
   /**
    * The update track this build runs on, as the desktop host's update service read it at start.
    * Here so a Beta numbered with three numbers says Beta before, or without, an update reading.
@@ -3066,11 +3077,14 @@ export type ClawtrateBridge = {
   save?(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
   saveAppExport?(file: AppExportFile): Promise<HandedSaveResult>;
   /**
-   * Paste in Connect to another computer: the setup link the clipboard holds, as the desktop host
+   * Paste in Connect to another computer: a work invitation or the setup link the clipboard holds, as the desktop host
    * writes it again, the start alone of one for a newer Clawtrate, or null for anything else.
    * Absent where the host has none.
    */
   pasteSetupLink?(): Promise<string | null>;
+  /** A local confirmation, never a command on the selected computer. */
+  joinWork?(text: string): Promise<WorkJoinResult>;
+  localWork?(request: LocalWorkRequest): Promise<LocalWorkResult>;
   /**
    * Choose folder in Bring your bots over: the system's folder picker, and the folder chosen, or
    * null when it was closed. Absent where the host has none, or isn't on the engine's computer.
@@ -3141,6 +3155,8 @@ export type ClawtrateBridge = {
    * the web preview and the iPhone app.
    */
   notifications?: DesktopNotifications;
+  /** Opens Tailscale's HTTPS certificate controls in the browser. Only the host knows the URL. */
+  openTailscaleCertificates?(): Promise<boolean>;
   /**
    * Trackpad feedback for a moment, by its kind alone: the desktop host on a Mac, which gives it
    * only to the window in front and never in quick succession. Absent everywhere else.
@@ -3377,6 +3393,15 @@ export function refusedUndoBlocked(error: unknown): boolean {
   );
 }
 
+/** Undo of Ask again was refused because the bot's Always allow list is full. */
+export function refusedRulesFull(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { kind?: unknown }).kind === "undo-rules-full"
+  );
+}
+
 /**
  * An Undo of a bot's own setting or skill that failed in a way that may pass, or that may have gone
  * through (`refusedUndoUnknown`): pressing it again may work, so the line keeps its Undo. Said by
@@ -3461,6 +3486,7 @@ export type RefusedKind =
   | "active-run"
   | "new-messages"
   | "undo-blocked"
+  | "undo-rules-full"
   | "undo-unfinished"
   | "undo-unknown"
   | "own-skill"
@@ -3549,17 +3575,19 @@ export function refusalFields(error: unknown): {
       ? "new-messages"
       : refusedUndoBlocked(error)
         ? "undo-blocked"
-        : refusedUndoUnknown(error)
-          ? "undo-unknown"
-          : refusedUndoUnfinished(error)
-            ? "undo-unfinished"
-            : refusedOwnSkill(error)
-              ? "own-skill"
-              : unsureSend(error)
-                ? "send-unsure"
-                : takenBackSend(error)
-                  ? "send-taken-back"
-                  : null;
+        : refusedRulesFull(error)
+          ? "undo-rules-full"
+          : refusedUndoUnknown(error)
+            ? "undo-unknown"
+            : refusedUndoUnfinished(error)
+              ? "undo-unfinished"
+              : refusedOwnSkill(error)
+                ? "own-skill"
+                : unsureSend(error)
+                  ? "send-unsure"
+                  : takenBackSend(error)
+                    ? "send-taken-back"
+                    : null;
   const files = refusedFiles(error);
   const weekLimit = refusedWeekLimit(error);
   const others = {
@@ -3725,11 +3753,16 @@ const MAX_CALL_VOICE_CHARS = 100;
 
 /** The longest file path a command may name. */
 const MAX_FILE_PATH_CHARS = 4096;
+export const SKILL_NEEDS_CHECK =
+  "Update Clawtrate on your bots' machine to check this skill before removing it.";
+
 /** The engine's own bounds on a skill: its name, description and file (`skill-edits.ts`). */
 export const MAX_SKILL_DESCRIPTION_CHARS = 1024;
 export const MAX_SKILL_FILE_BYTES = 1024 * 1024;
 /** Bots one share may name at once. */
 const MAX_BOTS_SHARED_WITH = 200;
+
+export const REFERENCE_NEEDS_CHECK = "Update Clawtrate on your bots' machine before adding a file.";
 
 /** The longest file a person gives a bot to use (#3857), as the engine takes it. */
 export const MAX_REFERENCE_BYTES = 1024 * 1024;
@@ -4424,8 +4457,12 @@ function replyQuotes(value: unknown): ReplyQuote[] {
 }
 
 function messageText(value: unknown): string {
-  if (typeof value !== "string" || value.length > MAX_MESSAGE_CHARS)
-    throw new Error("invalid text");
+  if (typeof value !== "string") throw new Error("invalid text");
+  // The box shows this under the words it puts back.
+  if (value.length > MAX_MESSAGE_CHARS)
+    throw new Error(
+      `A message can have up to ${MAX_MESSAGE_CHARS.toLocaleString("en-US")} characters. Shorten it, or add the text as a file.`,
+    );
   return value;
 }
 
@@ -4433,7 +4470,13 @@ function messageText(value: unknown): string {
 const MAX_PROTOCOL_OPTIONS = 64;
 
 function answer(item: unknown): QuestionAnswer {
-  if (typeof item === "string" && item.length <= MAX_ANSWER_CHARS) return item;
+  if (typeof item === "string") {
+    if (item.length > MAX_ANSWER_CHARS)
+      throw new Error(
+        `An answer can have up to ${MAX_ANSWER_CHARS.toLocaleString("en-US")} characters. Shorten it.`,
+      );
+    return item;
+  }
   if (item !== null && typeof item === "object" && !Array.isArray(item)) {
     const entries = Object.entries(item as Record<string, unknown>);
     const option = (item as { option?: unknown }).option;
@@ -4760,6 +4803,7 @@ function routineFields(value: Record<string, unknown>): RoutineFields {
     target: oneOf(value.target, ["isolated", "main", "other"] as const, "target"),
     delivery: oneOf(value.delivery, ["none", "announce", "webhook", "other"] as const, "delivery"),
     ...(value.files === undefined ? {} : { files: routineFiles(value.files) }),
+    ...(value.fileIds === undefined ? {} : { fileIds: routineFileIds(value.fileIds) }),
   };
 }
 
@@ -5252,7 +5296,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         agent !== "copilot"
       )
         throw new Error("invalid agent");
-      return { type: command.type, agent };
+      return { type: command.type, agent, stamp: phoneStampOf(command.stamp) };
     }
     case "signInAgent":
     case "stopAgentSignIn":
@@ -5921,9 +5965,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.moveBotsTo === undefined ? {} : { moveBotsTo: profileId(command.moveBotsTo) }),
       };
     case "setNewBotsStart":
-      return { type: "setNewBotsStart", profileId: profileId(command.profileId) };
     case "confirmAccountHome":
-      return { type: "confirmAccountHome", profileId: profileId(command.profileId) };
+      return {
+        type: command.type,
+        profileId: profileId(command.profileId),
+        stamp: phoneStampOf(command.stamp),
+      };
     case "addSubscription":
       if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
       return {
@@ -6445,7 +6492,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setTurnLimit":
       if (typeof command.minutes !== "number" || !Number.isInteger(command.minutes))
         throw new Error("invalid turn limit");
-      return { type: "setTurnLimit", minutes: command.minutes, stamp: phoneStampOf(command.stamp) };
+      if (
+        command.seen !== undefined &&
+        (typeof command.seen !== "number" || !Number.isSafeInteger(command.seen))
+      )
+        throw new Error("invalid previous turn limit");
+      return {
+        type: "setTurnLimit",
+        minutes: command.minutes,
+        stamp: phoneStampOf(command.stamp),
+        ...(command.seen !== undefined && { seen: command.seen }),
+      };
     case "answerCopied":
       only(command, ["type", "here", "stamp"]);
       if (typeof command.here !== "boolean") throw new Error("invalid answer");
@@ -7654,6 +7711,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     case "searchMessages":
+      if (
+        command.settledAfter !== undefined &&
+        (command.settled !== true || command.botId !== null || command.after !== undefined)
+      )
+        throw new Error("invalid search");
       return {
         type: "searchMessages",
         query: searchQuery(command.query),
@@ -7661,6 +7723,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.readsOn === true && { readsOn: true }),
         ...(command.settled === true && { settled: true }),
         ...(command.after === undefined ? {} : { after: searchedTo(command.after) }),
+        ...(command.settledAfter === undefined
+          ? {}
+          : { settledAfter: searchedTo(command.settledAfter) }),
         ...(command.stamp === undefined ? {} : { stamp: phoneStampOf(command.stamp) }),
       };
     case "searchRoutines":

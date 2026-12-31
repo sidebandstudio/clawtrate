@@ -90,6 +90,8 @@ const ALLOWED: Record<string, string> = {
     "static, the fields a request may have",
   "apps/desktop/src/host/computer-requests.ts:ADD_CALLS":
     "static, the calls an add makes, in order",
+  "packages/core/src/engine-address.ts:LOOPBACK":
+    "static, the three host spellings that identify this device",
   "packages/core/src/people.ts:PERSON_ROLES": "static, the three roles a person can have",
   "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
   "packages/core/src/bridge.ts:SERVICE_WAIT_DECISIONS":
@@ -293,6 +295,10 @@ const ALLOWED: Record<string, string> = {
     "one recording's sound, at most `MAX_RECORDING_BYTES` (ten minutes), gone with that recording",
   "apps/desktop/src/main/speech-request.ts:TOO_FAST":
     "static, the services' codes for a pace that is too fast",
+  "apps/desktop/src/main/opening-window.ts:openingWindow>placed":
+    "per window, the logo and at most one line; both go with the cover, once its page is there",
+  "apps/desktop/src/main/opening-window.ts:openingWindow>timers":
+    "per window, its two waits; cleared once its page is there, a start fails or the window closes",
   "apps/desktop/src/main/window-used.ts:MODIFIERS": "static, the four keys held with another",
   "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.bots":
     "static, an empty list copied on write",
@@ -304,6 +310,8 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_TASK_NOTIFY_CHOICES` tasks' own settings, three ids of at most `MAX_NOTIFY_GATEWAY_ID_CHARS` and `MAX_NOTIFY_TASK_ID_CHARS` each; a new one beyond it is refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>shown":
     "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed, closed or its request no longer waits, but on Windows a closed one stays as it stays in Action Center; on macOS also at most `MAX_REQUESTS_KEPT` questions' and approvals', an earlier launch's included",
+  "apps/desktop/src/main/notifications.ts:startNotifications>early":
+    "at most `MAX_REQUESTS_KEPT` notices while the switches are unread, oldest dropped first, cleared on a successful read or quit",
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast; one whose request no longer waits is dropped",
   "apps/desktop/src/main/notifications.ts:startNotifications>ending":
@@ -324,6 +332,7 @@ const ALLOWED: Record<string, string> = {
     "the missed requests on computers that answered, kept only while choosing what to notify in this pass",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
   "packages/core/src/routines.ts:ROUTINE_SKIPS": "static, the five reasons an engine skips a run",
+  "packages/core/src/routines.ts:MISSED_WHYS": "static, the two reasons nothing ran a routine",
   "packages/core/src/routines.ts:RUN_WAITS": "static, the five things a run waits for",
   "packages/core/src/routines.ts:ROUTINE_FAILURES": "static, the eleven kinds of failed run",
   "packages/core/src/routines.ts:initialRoutinesState.routines":
@@ -396,8 +405,6 @@ const ALLOWED: Record<string, string> = {
   // Hosts.
   "apps/desktop/src/main/dock-count.ts:dockCount>counts":
     "rebuilt with at most one count per computer still listed, cleared before taking a window's count",
-  "apps/desktop/src/main/index.ts:<anonymous>>agreed":
-    "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
   "apps/desktop/src/main/menu-bar.ts:restartQuestion>covered":
     "one restart's; the lost drafts and app entries its last question named, replaced with each answer",
   "apps/desktop/src/main/index.ts:startInterface>sessions":
@@ -416,11 +423,19 @@ const ALLOWED: Record<string, string> = {
     "one per stopped typing request until the Mac replies or its 250 ms timer fires",
   "apps/desktop/src/engine/computer.ts:computerOnPort>retired":
     "weak keys disappear when the engine drops each session’s Stop callback",
+  "apps/desktop/src/engine/process.ts:startEngineProcess>pausing":
+    "one per pause of the runs the engine hasn't confirmed, removed on its confirmation, the two-second timeout, exit or once the runs are let go",
+  "apps/desktop/src/engine/process.ts:startEngineProcess>pendingWork":
+    "at most two local work replies so Leave can overlap a read, removed on reply, failed post, ten-second timeout, stop or exit",
   "apps/desktop/src/engine/scripted-agents.ts:openSession>turns":
     "the engine mode's scripted agent: one session's scripts, one a turn it starts, gone with the session",
   "apps/desktop/src/engine/scripted-agents.ts:SCRIPTED_TOOLS":
     "static, the nine made-up tools a scripted session says it has",
   "apps/desktop/src/engine/login-path.ts:NAMES": "static, the four names read from a login shell",
+  "apps/desktop/src/engine/login-path.ts:KEPT":
+    "static, the three names kept of a login shell's answer",
+  "apps/desktop/src/engine/login-path.ts:STARTS":
+    "static, the calls of an adapter that start its program or look for it",
   "apps/desktop/src/engine/login-path.ts:DEBUG_TRAP_SHELLS": "static, five shell names",
   "apps/desktop/src/engine/mode.ts:REAL_KINDS": "static, the two agent kinds a run may name",
   "apps/desktop/src/main/update/computer-versions.ts:computerVersions>saved":

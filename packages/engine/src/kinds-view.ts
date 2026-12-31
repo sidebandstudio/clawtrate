@@ -45,6 +45,7 @@ export function shellForKinds<T extends KindsCarried>(shell: T, kinds: ReadonlyS
       connections: shell.connections.map((account) => ({
         ...account,
         grants: account.grants.filter((grant) => !left.has(grant.botId)),
+        ...(account.heldBots && { heldBots: account.heldBots.filter((id) => !left.has(id)) }),
       })),
     }),
     tasks: shell.tasks.filter((task) => !left.has(task.botId)),

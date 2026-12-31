@@ -101,13 +101,17 @@ test("#3890: with the bot's routines past the list, a Turn on that crossed a bri
     expect(byBot.omitted).toBe(1);
     expect(byBot.routines.some((each) => each.id === made.routine.id)).toBe(false);
     release!();
-    // The engine's answer to the press: refused, said in the card's place, with nothing to press.
+    // Only the refusal can identify the routine missing from both lists.
     await expect(proposal).toHaveText(
-      "Couldn't turn it on. This chat already has a brief routine. Change it in Routines.",
+      "Couldn't turn it on. This chat already has a brief routine.Open in Routines",
     );
-    await expect(proposal.getByRole("button")).toHaveCount(0);
+    await expect(proposal.getByRole("button", { name: "Open in Routines" })).toBeVisible();
     await expect(proposal.getByTestId("proposal-turned-on")).toHaveCount(0);
     expect(reads).toEqual([]);
+    await proposal.getByRole("button", { name: "Open in Routines" }).click();
+    await expect(
+      page.getByTestId("routines-view").getByRole("heading", { name: "Weekday brief" }),
+    ).toBeVisible();
     // The brief made elsewhere is as it was made.
     expect(
       await seedCommand(url, (stamp) => ({ type: "readRoutine", stamp, id: made.routine.id })),

@@ -247,6 +247,31 @@ describe("a write", () => {
     );
   });
 
+  it("#7317: an update from the wrong list leaves both lists and their history alone", async () => {
+    const s = await appSetUp();
+    const fields = [{ key: "note", type: "text", label: "Note" }];
+    const appId = s.make({
+      collections: [
+        { key: "walks", label: "Walks", one: "walk", fields },
+        { key: "meals", label: "Meals", one: "meal", fields },
+      ],
+    });
+    const walk = { op: "add", id: "a", collection: "walks", values: { note: "early" } };
+    const meal = { ...walk, id: "b", collection: "meals" };
+    expect(s.write(appId, walk).error).toBeNull();
+    const before = [s.records(appId), s.activity(appId), s.get(appId)];
+    const edit = set("a", { note: "later" }, walk.values);
+    for (const collection of ["meals", "absent", null]) {
+      expect(s.write(appId, meal, { ...edit, collection }).error).toBe(
+        "That entry belongs to another list.",
+      );
+      expect([s.records(appId), s.activity(appId), s.get(appId)]).toEqual(before);
+    }
+    expect(s.write(appId, { ...edit, collection: "walks" }).error).toBeNull();
+    expect(s.write(appId, set("a", walk.values, edit.set)).error).toBeNull();
+    expect(s.records(appId).records[0]).toMatchObject({ values: walk.values, revision: 3 });
+  });
+
   it("#6634: lands whole or not at all", async () => {
     const s = await appSetUp();
     const appId = s.make();

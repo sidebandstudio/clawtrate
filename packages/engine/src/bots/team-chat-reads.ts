@@ -57,8 +57,8 @@ const chatOf = (db: DatabaseSync, { taskId }: Payload) => {
 /**
  * The chats of other bots an answer of the bot ?1 is still to come to, from each run of its that is
  * waiting or going and that nobody asked to stop. A `message_bot` call that kept no way back
- * (`reply_back` 0) holds for the answer, unless its run answers a reply itself: then it may have
- * asked without waiting, and it counts only while its item says it is still open.
+ * (`reply_back` 0) holds for the answer, unless its run answers a reply itself: an older engine kept
+ * the same for one that didn't wait there, so it counts only while its item says it is still open.
  */
 const WAITING_FOR = `SELECT source.id AS task_id, source.bot_id, h.tool
   FROM tasks AS target JOIN handoffs h ON h.task_id = target.id
