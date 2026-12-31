@@ -21,6 +21,7 @@ import fs, {
 import { syncBuiltinESMExports } from "node:module";
 import { spawn } from "node:child_process";
 import { createServer, connect as connectTcp } from "node:net";
+import { constants as system } from "node:os";
 import { basename, join } from "node:path";
 import { Writable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
@@ -85,7 +86,13 @@ import {
 } from "../src/start.ts";
 import { sendBack } from "../src/update.ts";
 import { killedAt, WAIT_MS } from "./held-start-kill.ts";
-import { BEFORE_LAST_MIGRATION, noRoomToMigrate, othersKept } from "./helpers.ts";
+import {
+  BEFORE_LAST_MIGRATION,
+  FIRST_WRITE,
+  noRoomAt,
+  noRoomToMigrate,
+  othersKept,
+} from "./helpers.ts";
 import { freePort, manualClock, owner, SECRET } from "./socket.ts";
 
 const BEFORE = SCHEMA_VERSION - 1;
@@ -1061,6 +1068,148 @@ describe("an engine held closed past its copy's date", () => {
   });
 });
 
+describe("a disk that is full at a start with no update under way", () => {
+  const FULL = {
+    ...{ code: "ENGINE_HELD", why: "blocked", detail: "The disk is full.", record: true },
+    message: "The engine is staying closed. The disk is full.",
+  };
+  const newHome = () => join(tempDir("full-"), "h");
+  /** `call` fails with `code` for a path that `matches`, until what it gives is called. */
+  function refusing(call: "mkdirSync" | "writeFileSync", matches: RegExp, code: string) {
+    const real = fs[call] as (...args: unknown[]) => unknown;
+    const tried: string[] = [];
+    const set = (to: unknown) => {
+      Object.assign(fs, { [call]: to });
+      syncBuiltinESMExports();
+    };
+    set((...args: unknown[]) => {
+      if (!matches.test(basename(String(args[0])))) return real(...args);
+      tried.push(String(args[0]));
+      // Node knows a full quota by its number alone.
+      const errno = code === "EDQUOT" ? system.errno.EDQUOT : undefined;
+      if (errno === undefined) throw Object.assign(new Error(`${code}: refused`), { code });
+      const unknown = `Unknown system error -${errno}`;
+      throw Object.assign(new Error(unknown), { code: unknown, errno: -errno });
+    });
+    const free = () => set(real);
+    onTestFinished(free);
+    return { tried, free };
+  }
+  /** SQLite can't make the file it writes to first: a folder has its name. */
+  function noJournal(home: string): () => void {
+    const path = join(home, `${HOME_LOCK}-journal`);
+    mkdirSync(join(path, "in-the-way"), { recursive: true });
+    return () => rmSync(path, { recursive: true });
+  }
+  const opens = async (home: string) => {
+    const engine = await startEngine(options(home));
+    await engine.close();
+    return engine.engineId;
+  };
+
+  it.each(["ENOSPC", "EDQUOT"])(
+    "#8836: the first start says so when its folder can't be made for %s, and opens once there is room",
+    async (code) => {
+      const home = newHome();
+      const { free } = refusing("mkdirSync", /^bots$/, code);
+      for (let press = 1; press <= 2; press += 1)
+        await expect(startEngine(options(home))).rejects.toMatchObject(FULL);
+      free();
+      await opens(home);
+    },
+  );
+
+  it("#8836: the first start says so when the record finds no room, and opens once there is", async () => {
+    const home = newHome();
+    const free = noRoomAt(FIRST_WRITE);
+    for (let press = 1; press <= 2; press += 1)
+      await expect(startEngine(options(home))).rejects.toMatchObject(FULL);
+    free();
+    await opens(home);
+  });
+
+  it("#8836: a later start says so too, and the next one with room has every chat", async () => {
+    const home = newHome();
+    const engineId = await opens(home);
+    const record = join(home, "record.sqlite");
+    const db = new DatabaseSync(record);
+    db.exec(`INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence)
+        VALUES ('task', 'bot', 'A question', 'open', 1, 1, 1);
+      INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+        VALUES ('message', 'task', 'user', 'Keep this message', 'sent', 1, 1);`);
+    db.close();
+    const before = rowsAt(record);
+    const free = noRoomAt(FIRST_WRITE);
+    for (let press = 1; press <= 2; press += 1) {
+      await expect(startEngine(options(home))).rejects.toMatchObject(FULL);
+      expect(rowsAt(record)).toEqual(before);
+    }
+    free();
+    expect(await opens(home)).toBe(engineId);
+    const { tasks, messages } = rowsAt(record);
+    expect({ tasks, messages }).toEqual({ tasks: before.tasks, messages: before.messages });
+  });
+
+  it.each(["ENOSPC", "EDQUOT"])(
+    "#8836: a file SQLite can't make counts as a full disk once a small one is refused with %s too",
+    async (code) => {
+      const home = newHome();
+      const clear = noJournal(home);
+      const { tried, free } = refusing("writeFileSync", /^\.room-/, code);
+      await expect(startEngine(options(home))).rejects.toMatchObject(FULL);
+      expect(tried).toHaveLength(1);
+      free();
+      clear();
+      await opens(home);
+    },
+  );
+
+  it("#8836: a write SQLite can't do counts as a full disk only once a small file is refused for want of room", async () => {
+    const home = newHome();
+    const { exec } = DatabaseSync.prototype;
+    const spy = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (sql !== FIRST_WRITE) return exec.call(this, sql);
+      // What SQLite says of a full quota, and of a disk that fails.
+      const said = { code: "ERR_SQLITE_ERROR", errcode: 778 };
+      throw Object.assign(new Error("disk I/O error"), said);
+    });
+    onTestFinished(() => spy.mockRestore());
+    const { free } = refusing("writeFileSync", /^\.room-/, "EDQUOT");
+    await expect(startEngine(options(home))).rejects.toMatchObject(FULL);
+    free();
+    await expect(startEngine(options(home))).rejects.toMatchObject({ message: "disk I/O error" });
+    spy.mockRestore();
+    await opens(home);
+  });
+
+  it("#8836: a file SQLite can't make for another reason keeps its own words, and the small one is gone", async () => {
+    const home = newHome();
+    noJournal(home);
+    const own = { code: "ERR_SQLITE_ERROR", message: "unable to open database file" };
+    await expect(startEngine(options(home))).rejects.toMatchObject(own);
+    expect(readdirSync(home).filter((name) => name.startsWith(".room-"))).toEqual([]);
+    // Not allowed there, read-only, and gone.
+    for (const code of ["EACCES", "EPERM", "EROFS", "ENOENT"]) {
+      const { tried, free } = refusing("writeFileSync", /^\.room-/, code);
+      await expect(startEngine(options(home))).rejects.toMatchObject(own);
+      expect(tried).toHaveLength(1);
+      free();
+    }
+  });
+
+  it.each(["EACCES", "EROFS", "ENOENT"])(
+    "#8836: a folder that can't be made for %s keeps its own words",
+    async (code) => {
+      const { free } = refusing("mkdirSync", /^bots$/, code);
+      await expect(startEngine(options(newHome()))).rejects.toMatchObject({ code });
+      free();
+    },
+  );
+});
+
 describe("a disk that is full while a start changes the record", () => {
   const full = { code: "NO_SPACE", message: NO_SPACE_LINE };
   /** No room for the file a restore makes from its copy, until what it gives is called. */
@@ -2002,7 +2151,6 @@ describe("a start while another program has the record", () => {
     ["this user may not open it, on Windows", { code: "EPERM" }],
     ["this user may not open it", { code: "EACCES" }],
     ["SQLite can't open it and the system can", { code: null }],
-    ["the disk is full", { errcode: 13, code: null }],
     ["it is damaged", { errcode: 11, code: null }],
   ])("#8820: names no other program when that isn't why: %s", async (_why, how) => {
     const { home, record } = openHome();
@@ -2010,6 +2158,15 @@ describe("a start while another program has the record", () => {
     const { free } = refuseRecord(record, how);
     const said = await appsOwn(home);
     expect(said).toMatchObject({ code: "ERR_SQLITE_ERROR", message: "unable to open" });
+    free();
+    expect(files(home)).toEqual(before);
+  });
+
+  it("#8820: names no other program when that isn't why: the disk is full, which it says", async () => {
+    const { home, record } = openHome();
+    const before = files(home);
+    const { free } = refuseRecord(record, { errcode: 13, code: null });
+    expect(await appsOwn(home)).toMatchObject({ ...held, detail: "The disk is full." });
     free();
     expect(files(home)).toEqual(before);
   });

@@ -26,7 +26,12 @@ import {
 } from "../../../packages/engine/src/record-switch.ts";
 import { NO_SPACE_LINE } from "../../../packages/engine/src/record-copy.ts";
 import { openDatabase } from "../../../packages/engine/src/schema.ts";
-import { BEFORE_LAST_MIGRATION, noRoomToMigrate } from "../../../packages/engine/test/helpers.ts";
+import {
+  BEFORE_LAST_MIGRATION,
+  FIRST_WRITE,
+  noRoomAt,
+  noRoomToMigrate,
+} from "../../../packages/engine/test/helpers.ts";
 import { EARLY_GOOGLE_FILE } from "../../../packages/engine/src/connections/mac.ts";
 import { ENGINE_PROTOCOL } from "../../../packages/engine/src/wire/frames.ts";
 import { EARLY_BUILD, googleFrom } from "../../../packages/engine/test/google-module.ts";
@@ -709,6 +714,30 @@ describe("the app's own engine after an app update that changes its record", () 
     await again.main.ready();
     again.main.emit("close");
     await again.closed;
+  });
+
+  it("#8836: sends that the disk is full at a start with no update, the first or a later one, and opens at the next with room", async () => {
+    const where = home();
+    let engineId: string | undefined;
+    for (const start of ["the first", "a later one"]) {
+      const free = noRoomAt(FIRST_WRITE);
+      for (let press = 1; press <= 2; press += 1) {
+        const full = serve({ home: where, secret: secret() });
+        // An end with nothing sent fails here at once.
+        expect(await Promise.race([full.main.answer(), full.closed]), start).toEqual({
+          ...{ type: "failed", code: "HELD", why: "blocked", failures: 0 },
+          ...{ reason: "The disk is full.", record: true },
+        });
+        full.main.emit("message", { data: { type: "stop" } });
+        await expect(full.closed).rejects.toMatchObject({ code: "ENGINE_HELD", why: "blocked" });
+      }
+      free();
+      const again = serve({ home: where, secret: secret() });
+      const ready = await again.main.ready();
+      expect(ready.engineId).toBe((engineId ??= ready.engineId));
+      again.main.emit("close");
+      await again.closed;
+    }
   });
 
   it("#5672: sends which file keeps it closed, and opens at the next start once it is let go", async () => {
