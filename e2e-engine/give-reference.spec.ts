@@ -646,10 +646,17 @@ async function missingFile(page: Page, name: string, lists: { late: boolean }) {
   rmSync(join(folder, "references", name));
   const options = row(page, name).getByRole("button", { name: `Options for ${name}` });
   await options.click();
-  await row(page, name).getByRole("button", { name: "View file" }).click();
-  await expect(row(page, name)).toHaveAttribute("data-missing", "");
-  await row(page, name).getByRole("button", { name: "Close file" }).click();
-  await options.click();
+  const close = row(page, name).getByRole("button", { name: "Close file" });
+  // The page can read the list once more by itself just then: the row says so already, with no View.
+  await expect(async () => {
+    if ((await row(page, name).getAttribute("data-missing")) === null)
+      await row(page, name).getByRole("button", { name: "View file" }).click({ timeout: 1_000 });
+    await expect(row(page, name)).toHaveAttribute("data-missing", "", { timeout: 5_000 });
+  }).toPass();
+  if (await close.isVisible()) {
+    await close.click();
+    await options.click();
+  }
   await row(page, name).getByRole("button", { name: "Remove" }).click();
   const confirm = row(page, name).getByRole("group", { name: `Remove ${name}?` });
   await expect(confirm).toContainText(
