@@ -244,27 +244,30 @@ export function page(
 
 /**
  * The ids of the task's turns from those of a page to the one it was read before, whichever way, in
- * their order: a message sent ahead leaves it other than the messages'. `before` is the ordinal of the
- * message the page was read before.
+ * their order: a message sent ahead leaves it other than the messages'. `before` is the message the
+ * page was read before, and its ordinal.
  */
 export function orderOf(
   db: DatabaseSync,
   taskId: string,
   turns: readonly Turn[],
-  before: number,
+  before: { id: string; ordinal: number },
 ): string[] {
   return stmt(
     db,
     `WITH ends AS (
        SELECT rowid AS place FROM turns WHERE id IN (SELECT value FROM json_each(?2))
        UNION ALL
+       -- The app's messages can begin inside a run, with none after them that starts another.
+       SELECT rowid FROM turns WHERE id = (SELECT turn_id FROM messages WHERE id = ?3)
+       UNION ALL
        SELECT * FROM (SELECT turns.rowid FROM turns JOIN messages ON messages.id = turns.message_id
-         WHERE turns.task_id = ?1 AND messages.ordinal >= ?3 ORDER BY messages.ordinal LIMIT 1))
+         WHERE turns.task_id = ?1 AND messages.ordinal >= ?4 ORDER BY messages.ordinal LIMIT 1))
      SELECT id FROM turns WHERE task_id = ?1
        AND rowid BETWEEN (SELECT MIN(place) FROM ends) AND (SELECT MAX(place) FROM ends)
      ORDER BY rowid`,
   )
-    .all(taskId, JSON.stringify(turns.map((turn) => turn.id)), before)
+    .all(taskId, JSON.stringify(turns.map((turn) => turn.id)), before.id, before.ordinal)
     .map((row) => String(row.id));
 }
 

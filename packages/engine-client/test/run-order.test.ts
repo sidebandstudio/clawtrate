@@ -192,6 +192,33 @@ it("#6412: a run sent ahead that never began stays before the one it went ahead 
   expect(pages).toEqual([[ahead.turnId], [ahead.turnId, waits]]);
 });
 
+it("#6412: a run the app has only the replies of stays after one sent ahead of it that never began", () => {
+  const e = chat();
+  const waits = e.send("One").turnId;
+  const ahead = e.send("Two");
+  e.commit("queued.send-now", { messageId: ahead.messageId });
+  e.commit("turn.end", { turnId: ahead.turnId, ...NEVER });
+  e.commit("turn.begin", { turnId: waits, canSteer: false });
+  for (const n of [1, 2]) {
+    const reply = { messageId: `${waits}/${n}`, text: "Done.", whole: true };
+    e.commit("turn.message", { turnId: waits, ...reply });
+  }
+  e.commit("turn.end", { turnId: waits, ...LIMIT, resetsAt: 50_000 });
+  const kept = [ahead.turnId, waits];
+  expect(idsOf(e.record.snapshot(e.taskId))).toEqual(kept);
+  const [opened] = loaded(e, 2);
+  let held = opened!;
+  expect(held.messages.map(({ turnId }) => turnId)).toEqual([waits, waits]);
+  const pages: string[][] = [];
+  while (held.earlier) {
+    const read = { taskId: e.taskId, before: earlierFrom(held), limit: 1 };
+    const { value } = e.record.readers()["task.history"]!(read) as { value: EarlierPage };
+    held = withEarlier(held, value);
+    pages.push(idsOf(held));
+  }
+  expect(pages).toEqual([kept, kept]);
+});
+
 it.each([true, false])(
   "#6412: two runs stay in order when the clock went back between them, engine says the order: %s",
   (withOrder) => {
