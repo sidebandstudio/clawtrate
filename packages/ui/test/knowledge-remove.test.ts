@@ -126,7 +126,6 @@ async function page(steps: "knowledge" | "skill" | null = null) {
     until,
     press,
     button,
-    root: tree.root,
     choose: async (label: string) => {
       const radio = await until(() =>
         tree.root.findAllByProps({ role: "radio" }).find((node) => words(node).startsWith(label)),
