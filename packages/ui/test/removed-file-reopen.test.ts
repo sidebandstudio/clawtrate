@@ -133,7 +133,9 @@ async function start(dir: string | null, task = "t1") {
     ...{ ...initialState, connection: { ...initialState.connection, gatewayId: "garden", ...may } },
     bots: [{ id: "ada", name: "Ada" }],
     tasksByBot: {
-      ada: ["t1", "t2"].map((key) => ({ key, botId: "ada", title: "Garden" })),
+      ada: ["t1", "t2"].map((key) => ({
+        ...{ key, botId: "ada", title: "Garden", isMain: key === "t1" },
+      })),
     },
   } as unknown as ClawtrateState;
   const bridge = {
@@ -221,7 +223,7 @@ async function start(dir: string | null, task = "t1") {
     async follow(to: string) {
       await act(() => {
         // Joined to a draft there, both show in a box drawn anew, as the conversation does it.
-        const isSame = followDraft("engine:garden", "garden", "t1", to);
+        const isSame = followDraft("engine:garden", "garden", task, to);
         shown = { ...shown, key: isSame ? shown.key : to, taskKey: to };
         tree.update(page());
       });
@@ -1934,3 +1936,126 @@ it.each([
     await later.exit();
   },
 );
+
+/** Where a new bot's chat stands until the engine lists its main conversation. */
+const STAND_IN = "agent:ada:main";
+/**
+ * A message pressed in the stand-in of a new bot's chat, whose draft moves to that chat before the
+ * engine refuses it. `fault` comes in between.
+ */
+async function backAfterMove(dir: string, fault: () => void) {
+  const app = await start(dir, STAND_IN);
+  await app.type("Water these");
+  await app.add("plan.txt", "The old plan.");
+  await app.add("beds.txt", "Beds first.");
+  const list = LIST.replace("|t1", `|${STAND_IN}`);
+  const saved = () => JSON.parse(kept.get(list) ?? "[]") as AttachmentInfo[];
+  await waitUntil(() => saved().length === 2 && saved().every(({ id }) => app.has(id)), "saved");
+  await settled();
+  const answer = Promise.withResolvers<unknown>();
+  engine = ({ type }) =>
+    type === "sendMessage"
+      ? answer.promise
+      : type === "findSent"
+        ? { found: "not-sent" }
+        : undefined;
+  await app.press();
+  await app.follow("t1");
+  fault();
+  await act(async () => answer.reject(new Error("Your bot has no room for this.")));
+  await settled();
+  expect([app.typed(), app.chips().length]).toEqual(["Water these", 2]);
+  expect([...kept.keys()].filter(isCopy)).toEqual([expect.stringContaining(`|${STAND_IN}|`)]);
+  return app;
+}
+
+it.each([
+  ["can be deleted", false],
+  ["is held by another program", true],
+])(
+  "#8642: after a new bot's draft moved to its chat, a file the copy from before would bring back stays on the message until it can be taken off, and its contents never go (the file on the disk %s)",
+  async (_, isHeld) => {
+    const dir = join(tempDir("removed-file-"), "waiting-files");
+    const app = await backAfterMove(dir, () => {
+      locks = refuses = isCopy;
+    });
+    disk.held = isHeld;
+    await app.takeOff("plan.txt");
+    expect(app.chips()).toHaveLength(2);
+    expect(app.lost()).toEqual([REFUSED]);
+    await app.press();
+    working();
+    disk.held = isHeld;
+    await app.choose("Try again");
+    expect([app.chips().length, app.lost(), copies()]).toEqual([1, [], []]);
+    await app.type("Water these today");
+    await app.exit();
+    working();
+
+    engine = () => undefined;
+    const later = await start(dir);
+    expect(later.typed()).toBe("Water these today");
+    expect(later.chips()).toEqual([expect.stringContaining("beds.txt")]);
+    await later.press();
+    expect(later.sent).toEqual([{ text: "Water these today", files: ["Beds first."] }]);
+    await later.exit();
+  },
+);
+
+it.each([
+  ["can be deleted", false],
+  ["is held by another program", true],
+])(
+  "#8642: after a new bot's draft moved to its chat, a file taken off while the engine is asked about the message from before stays off, and its contents never go (the file on the disk %s)",
+  async (_, isHeld) => {
+    const dir = join(tempDir("removed-file-"), "waiting-files");
+    const before = await backAfterMove(dir, () => {
+      locks = isCopy;
+      refuses = (name, value) =>
+        isCopy(name) && (value.includes('"said"') || copies().join().includes('"back"'));
+    });
+    await before.exit();
+    working();
+
+    const answer = Promise.withResolvers<unknown>();
+    engine = ({ type }) => (type === "findSent" ? answer.promise : undefined);
+    const app = await start(dir);
+    expect(app.chips()).toHaveLength(2);
+    disk.held = isHeld;
+    await app.takeOff("plan.txt");
+    expect([app.chips().length, app.lost()]).toEqual([1, []]);
+    await act(async () => answer.resolve({ found: "not-sent" }));
+    await settled();
+    expect([app.typed(), app.lost()]).toEqual(["Water these", []]);
+    expect(app.chips()).toEqual([expect.stringContaining("beds.txt")]);
+    await app.press();
+    expect(app.sent).toEqual([{ text: "Water these", files: ["Beds first."] }]);
+    await app.exit();
+  },
+);
+
+it("#8642: a message from before the start is back once, also where the box is drawn again meanwhile and its copy can't be changed", async () => {
+  const dir = join(tempDir("removed-file-"), "waiting-files");
+  let was: [string, string][] = [];
+  // What an app leaves that ends while the message is on its way.
+  const before = await backInBox(dir, "a send that failed", () => {
+    was = [...kept];
+  });
+  await before.exit();
+  kept.clear();
+  for (const [name, value] of was) kept.set(name, value);
+  expect(copies()).toHaveLength(1);
+  locks = refuses = isCopy;
+
+  const answer = Promise.withResolvers<unknown>();
+  engine = ({ type }) => (type === "findSent" ? answer.promise : undefined);
+  const app = await start(dir);
+  await app.reopenChat();
+  await act(async () => answer.resolve({ found: "not-sent" }));
+  await settled();
+  expect(app.typed()).toBe("Water these");
+  await app.reopenChat();
+  expect(app.typed()).toBe("Water these");
+  expect(copies()).toHaveLength(1);
+  await app.exit();
+});

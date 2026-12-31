@@ -414,7 +414,10 @@ describe("#8642: the copy of a message that is over, which the storage doesn't l
     copy.settled();
     expect(leavesSends(HERE, { ...plan, id: "e-9" })).toBe(false);
     expect(leavesSends(HERE, { ...plan, id: "e-9", fileName: "beds.txt" })).toBe(true);
-    expect(leavesSends("engine:copies|other", plan)).toBe(true);
+    // In another chat, as after a new bot's draft moved, it is that very file, not one of its name.
+    const other = "engine:copies|other";
+    expect(leavesSends(other, plan)).toBe(false);
+    expect(leavesSends(other, { ...plan, id: "e-9" })).toBe(true);
     expect(keepsSend("s-1")).toBe(false);
     state.closed = false;
     expect(leavesSends(HERE, { ...plan, id: "e-9" })).toBe(true);
@@ -436,6 +439,60 @@ describe("#8642: the copy of a message that is over, which the storage doesn't l
     expect(keepsSend("s-2")).toBe(true);
     again.settled();
     expect(state.kept.size).toBe(0);
+  });
+
+  it("is still over after a while in which nothing can be read", () => {
+    const state = storage();
+    const copy = keepSend(HERE, send("s-8"));
+    state.locked = state.closed = true;
+    copy.settled();
+    const { getItem } = localStorage;
+    localStorage.getItem = () => {
+      throw new Error("SecurityError");
+    };
+    endStale();
+    localStorage.getItem = getItem;
+    expect(keepsSend("s-8")).toBe(false);
+    state.locked = false;
+    endStale();
+    expect(state.kept.size).toBe(0);
+  });
+
+  it.each([
+    ["was overwritten", false],
+    ["couldn't be overwritten either", true],
+  ])("leaves what another window keeps under its name by now, where it %s", async (_, closed) => {
+    const state = storage();
+    const copy = keepSend(HERE, send("s-5"));
+    state.locked = true;
+    state.closed = closed;
+    copy.settled();
+    state.locked = state.closed = false;
+    vi.resetModules();
+    const elsewhere = await import("../src/kept-sends.ts");
+    const theirs = elsewhere.keepSend(HERE, { ...send("s-5"), at: 2 });
+    expect(keepsSend("s-5")).toBe(true);
+    endStale();
+    expect(JSON.parse(state.kept.get(nameOf("s-5"))!)).toMatchObject({ at: 2 });
+    expect(keepsSend("s-5")).toBe(true);
+    theirs.settled();
+  });
+
+  it("has another window look at what waited for it, whether it was deleted or overwritten", async () => {
+    const state = storage();
+    let hear: (event: object) => void = () => {};
+    vi.stubGlobal("addEventListener", (type: string, listener: typeof hear) => {
+      if (type === "storage") hear = listener;
+    });
+    vi.resetModules();
+    const { sendsBack } = await import("../src/kept-sends.ts");
+    const waits = { ...send("s-6"), edit: "m2", said: { title: "Back", reason: null } };
+    state.kept.set(nameOf("s-6"), JSON.stringify(waits));
+    for (const newValue of [null, "null"]) {
+      const looks = sendsBack();
+      hear({ key: nameOf("s-7"), newValue });
+      expect(sendsBack()).toBe(looks + 1);
+    }
   });
 
   it("doesn't keep the host from hearing which files are still named", async () => {

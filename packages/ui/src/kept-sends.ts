@@ -170,7 +170,8 @@ export const lookAgain = () => {
 // Another window's change: all of the storage, or one of these.
 globalThis.addEventListener?.("storage", ({ key, newValue }) => {
   if (key !== null && !isKeptSend(key)) return;
-  if (newValue === null) {
+  // One that couldn't be deleted is over as well (`remove`).
+  if (newValue === null || newValue === "null") {
     for (const name of uploading.keys()) if (key === null || name === key) holdUpload(name);
     removed();
   } else changed();
@@ -342,18 +343,31 @@ function put(name: string, send: KeptSend): boolean {
 }
 
 /**
- * Those that are over while the storage doesn't let go of them: a start would give each back once more
- * (#8642). None counts here any more, and each is tried again.
+ * Those that are over while the storage doesn't let go of them, each with what is there: a start would
+ * give it back once more (#8642). None counts here any more, and each is tried again. With anything
+ * else there by now, another window keeps a message under that name.
  */
-const stale = new Set<string>();
+const stale = new Map<string, string | null | undefined>();
+/** One that can't be read for a while still is. */
+const isStale = (name: string) =>
+  stale.has(name) && [stale.get(name), undefined].includes(valueOf(name));
 export const endStale = (): void => {
-  for (const name of [...stale]) remove(name);
+  for (const name of [...stale.keys()])
+    if (isStale(name)) remove(name);
+    else stale.delete(name);
 };
+function valueOf(name: string): string | null | undefined {
+  try {
+    return storage().getItem(name);
+  } catch {
+    return undefined;
+  }
+}
 
 function remove(name: string, retrying = false): void {
   if (!retrying) {
     holdUpload(name);
-    stale.add(name);
+    stale.set(name, valueOf(name));
   }
   whole.delete(name);
   try {
@@ -364,6 +378,7 @@ function remove(name: string, retrying = false): void {
     try {
       // No message, and shorter than any: a full storage takes it, and the next start finds none.
       storage().setItem(name, "null");
+      stale.set(name, "null");
     } catch {
       return;
     }
@@ -373,18 +388,18 @@ function remove(name: string, retrying = false): void {
 
 /**
  * The person takes `file` off the draft `key`: a copy of a message that is back there must not put it
- * on again (#8642). False where one that the storage doesn't let change would.
+ * on again (#8642), also one from before the draft moved there. False where one that the storage
+ * doesn't let change would.
  */
 export function leavesSends(key: string, { id, fileName }: AttachmentInfo): boolean {
   endStale();
   const isIt = ({ info, held }: KeptSendFile) => (info ?? held)?.id === id;
-  // The engine names a file it gives back by an id of its own, so its name counts as well.
-  let leaves = ![...stale].some(
-    (name) =>
-      name.startsWith(`${START}${key}|`) &&
-      read(name)?.files.some((file) => isIt(file) || file.name === fileName),
-  );
-  for (const { name, send } of keptFor([key]))
+  // The engine names a file it gives back by an id of its own, so in this chat its name counts too.
+  let leaves = ![...stale.keys()].some((name) => {
+    const isHere = name.startsWith(`${START}${key}|`);
+    return read(name)?.files.some((file) => isIt(file) || (isHere && file.name === fileName));
+  });
+  for (const { name, send } of keptWhere(() => true))
     if (send.files.some(isIt))
       leaves = put(name, { ...send, files: send.files.filter((file) => !isIt(file)) }) && leaves;
   return leaves;
@@ -429,7 +444,7 @@ function keptWhere(is: (name: string) => boolean): { name: string; send: KeptSen
   try {
     const store = storage();
     return Array.from({ length: store.length }, (_, at) => store.key(at) ?? "")
-      .filter((name) => isKeptSend(name) && !stale.has(name) && is(name))
+      .filter((name) => isKeptSend(name) && !isStale(name) && is(name))
       .flatMap((name) => {
         const send = read(name);
         return send === null ? [] : [{ name, send }];
@@ -720,7 +735,7 @@ async function recoverOnce(
       known = await over(name, send);
     }).catch(() => {});
     // That connection came before this answer, or its box was free meanwhile.
-    const now = again.delete(send.id) ? read(name) : null;
+    const now = again.delete(send.id) && !isStale(name) ? read(name) : null;
     return now === null ? known : recover(name, now);
   };
   const all = await Promise.all(keptFor(keys).map(({ name, send }) => recover(name, send)));
