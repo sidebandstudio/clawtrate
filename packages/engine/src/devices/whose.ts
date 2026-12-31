@@ -173,8 +173,8 @@ const isOwn = (state: StateView, messageId: string, person: string | null): bool
   person !== null && state.writersOf([messageId]).get(messageId)?.person === person;
 
 /**
- * The message a request would change: a Stop of a turn that waits takes its message back, and a
- * retry that waits is of its message too.
+ * The message a request would change: after a Stop of a turn that waits, its message never runs, and
+ * a retry that waits is of its message too.
  */
 function messageOf(state: StateView, kind: string, payload: Payload): string | undefined {
   if (MESSAGE_KINDS.has(kind)) return String(payload.messageId);

@@ -487,12 +487,15 @@ export class EngineHeldError extends Error {
   readonly room: { needed: number; free: number } | undefined;
   /** The record is as the migration left it: the copy to put back is gone (`failing`). */
   readonly copyGone: boolean;
+  /** Another program has the record itself (`blocked`): no update need be under way. */
+  readonly record: boolean;
   constructor(
     why: HeldWhy,
     failures: number,
     detail: string,
     room?: { needed: number; free: number },
     copyGone = false,
+    record = false,
   ) {
     super(
       why === "failing"
@@ -507,6 +510,7 @@ export class EngineHeldError extends Error {
     this.detail = detail;
     this.room = room;
     this.copyGone = copyGone;
+    this.record = record;
   }
 }
 
@@ -1652,7 +1656,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   } catch (error) {
     await shutDown();
     // What is blocked is the record itself, so nothing holds it: said all the same.
-    if (error instanceof HeldStart) throw new EngineHeldError(error.why, 0, error.message);
+    if (error instanceof HeldStart)
+      throw new EngineHeldError(error.why, 0, error.message, undefined, false, error.record);
     throw error;
   }
 

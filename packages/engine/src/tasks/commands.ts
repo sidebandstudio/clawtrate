@@ -73,7 +73,7 @@ function notifySender(
 }
 
 /**
- * Stops what the task has running or queued, each as `turn.stop` does, but an answer about to run:
+ * Stops what the task has running or queued, each as `stopTurn` does, but an answer about to run:
  * that is set aside, its question kept answered, never taken back (`setAside`).
  */
 function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effects: NewEffect[] } {

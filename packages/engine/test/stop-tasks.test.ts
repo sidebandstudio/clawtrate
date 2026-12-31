@@ -59,7 +59,7 @@ function frames() {
 }
 
 interface Opened {
-  readonly prompts: { uuid: string }[];
+  readonly prompts: { uuid: string; said: string }[];
   readonly stopped: string[];
   closed: boolean;
   say(frame: Frame): void;
@@ -86,7 +86,9 @@ function engine() {
     };
     queries.push(opened);
     void (async () => {
-      for await (const message of prompt) opened.prompts.push({ uuid: message.uuid! });
+      for await (const message of prompt) {
+        opened.prompts.push({ uuid: message.uuid!, said: JSON.stringify(message.message) });
+      }
     })();
     return {
       [Symbol.asyncIterator]: () => out[Symbol.asyncIterator](),
@@ -143,62 +145,75 @@ function engine() {
 }
 
 describe("a Stop that waits for Claude Code's helpers (#4312)", () => {
-  it("#4312: a message sent meanwhile waits as any queued one, Stop on it cancels it, and the next one opens the program again", async () => {
-    const e = engine();
-    e.commit("message.send", { taskId: e.taskId, text: "Research this" });
-    await until(() => e.queries.length === 1 && e.query().prompts.length === 1);
-    const first = e.query().prompts[0]!.uuid;
-    const turnId = e.turns()[0]!.id;
-    e.query().say({ type: "command_lifecycle", state: "started", command_uuid: first });
-    e.query().say({
-      type: "system",
-      subtype: "task_started",
-      task_id: "helper",
-      description: "helper",
-      task_type: "local_agent",
-      is_backgrounded: true,
-    });
-    await flush();
-    e.commit("turn.stop", { turnId });
-    await until(() => e.query().stopped.length === 1);
-    expect(e.query().stopped).toEqual(["helper"]);
-    e.query().say({
-      type: "result",
-      subtype: "error_during_execution",
-      is_error: true,
-      errors: [],
-      user_message_uuids: [first],
-    });
-    await flush();
-    // The run is still stopping: what the person sends now waits behind it.
-    expect(e.turns()[0]).toMatchObject({ id: turnId, status: "running" });
-    e.commit("message.send", { taskId: e.taskId, text: "Never mind" });
-    expect(e.turns().map((turn) => turn.status)).toEqual(["running", "queued"]);
-    e.commit("turn.stop", { turnId: e.turns()[1]!.id });
-    expect(e.turns().map((turn) => turn.id)).toEqual([turnId]);
-    e.commit("message.send", { taskId: e.taskId, text: "Try again" });
-    expect(e.turns().map((turn) => turn.status)).toEqual(["running", "queued"]);
-    // Claude Code never says the helper ended: its program is ended, and the run with it.
-    e.agentClock.pass(STOP_TASKS_WAIT_MS);
-    await until(() => e.turns()[0]!.status === "stopped");
-    expect(e.queries[0]!.closed).toBe(true);
-    // The message that waited opens the program again, and runs.
-    await until(() => e.queries.length === 2 && e.query().prompts.length === 1);
-    // Never given to the program that was closed.
-    expect(e.queries[0]!.prompts).toHaveLength(1);
-    const next = e.query().prompts[0]!.uuid;
-    e.query().say({ type: "command_lifecycle", state: "started", command_uuid: next });
-    e.query().say({
-      type: "result",
-      subtype: "success",
-      is_error: false,
-      result: "ok",
-      user_message_uuids: [next],
-    });
-    await until(() => e.turns()[1]?.status === "finished");
-    expect(e.turns().map((turn) => turn.status)).toEqual(["stopped", "finished"]);
-    expect(e.record.snapshot(e.taskId).messages.map((message) => message.text)).toContain(
-      "Try again",
-    );
-  }, 60_000);
+  it.each([
+    ["Cancel takes it back", "queued.cancel"],
+    ["a Stop of its own keeps it, never given", "turn.stop"],
+  ] as const)(
+    "#4312: a message sent meanwhile waits as any queued one, %s, and the next one opens the program again",
+    async (_, kind) => {
+      const e = engine();
+      e.commit("message.send", { taskId: e.taskId, text: "Research this" });
+      await until(() => e.queries.length === 1 && e.query().prompts.length === 1);
+      const first = e.query().prompts[0]!.uuid;
+      const turnId = e.turns()[0]!.id;
+      e.query().say({ type: "command_lifecycle", state: "started", command_uuid: first });
+      e.query().say({
+        type: "system",
+        subtype: "task_started",
+        task_id: "helper",
+        description: "helper",
+        task_type: "local_agent",
+        is_backgrounded: true,
+      });
+      await flush();
+      e.commit("turn.stop", { turnId });
+      await until(() => e.query().stopped.length === 1);
+      expect(e.query().stopped).toEqual(["helper"]);
+      e.query().say({
+        type: "result",
+        subtype: "error_during_execution",
+        is_error: true,
+        errors: [],
+        user_message_uuids: [first],
+      });
+      await flush();
+      // The run is still stopping: what the person sends now waits behind it.
+      expect(e.turns()[0]).toMatchObject({ id: turnId, status: "running" });
+      e.commit("message.send", { taskId: e.taskId, text: "Never mind" });
+      expect(e.turns().map((turn) => turn.status)).toEqual(["running", "queued"]);
+      const { id: waits, messageId } = e.turns()[1]!;
+      const isStop = kind === "turn.stop";
+      e.commit(kind, isStop ? { turnId: waits } : { messageId });
+      const left = isStop ? ["stopped"] : [];
+      // The first run is still stopping either way.
+      expect(e.turns().map((turn) => turn.status)).toEqual(["running", ...left]);
+      e.commit("message.send", { taskId: e.taskId, text: "Try again" });
+      expect(e.turns().map((turn) => turn.status)).toEqual(["running", ...left, "queued"]);
+      // Claude Code never says the helper ended: its program is ended, and the run with it.
+      e.agentClock.pass(STOP_TASKS_WAIT_MS);
+      await until(() => e.turns()[0]!.status === "stopped");
+      expect(e.queries[0]!.closed).toBe(true);
+      // The message that waited opens the program again, and runs.
+      await until(() => e.queries.length === 2 && e.query().prompts.length === 1);
+      // Never given to the program that was closed.
+      expect(e.queries[0]!.prompts).toHaveLength(1);
+      const next = e.query().prompts[0]!.uuid;
+      e.query().say({ type: "command_lifecycle", state: "started", command_uuid: next });
+      e.query().say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "ok",
+        user_message_uuids: [next],
+      });
+      await until(() => e.turns().at(-1)?.status === "finished");
+      expect(e.turns().map((turn) => turn.status)).toEqual(["stopped", ...left, "finished"]);
+      expect(JSON.stringify(e.query().prompts)).not.toContain("Never mind");
+      expect(e.query().prompts[0]!.said).toContain("Try again");
+      const said = e.record.snapshot(e.taskId).messages.map((message) => message.text);
+      expect(said).toContain("Try again");
+      expect(said.includes("Never mind")).toBe(isStop);
+    },
+    60_000,
+  );
 });

@@ -1115,9 +1115,53 @@ for (const what of ["a message that waits for Start", "a run that waits its turn
     expect(again.chat.outcome(seq)).toBe("ended");
     expect(again.chat.waiting(SAM)).toEqual([]);
     expect(again.given.map((turn) => turn.text).join()).not.toContain(text);
-    if (waits) expect(again.words(taskId)).not.toContain(text);
-    else expect(again.turns(taskId)).not.toContain("queued");
+    // What the bot hasn't had goes, a run's message as one that waits for Start.
+    expect(again.words(taskId)).not.toContain(text);
+    if (!waits) expect(again.turns(taskId)).not.toContain("queued");
     expect(again.posts).toEqual([]);
+  });
+}
+
+for (const [how, end, stays] of [
+  [
+    "Stop in the thread keeps",
+    (f: Engine, { id }: ChatLink) => f.chat.stop({ ...SLACK, threadId: "1.1" }, id),
+    true,
+  ],
+  [
+    "Stop there while the engine was away keeps",
+    (f: Engine, { id }: ChatLink) => f.chat.stopped(id, "1.1"),
+    true,
+  ],
+  ["unlinking takes back", (f: Engine, { id }: ChatLink) => f.chat.unlink(SAM, id), false],
+  ["a move takes back", (f: Engine, { id }: ChatLink) => f.chat.move(SAM, id, "cedar"), false],
+  [
+    "a role lost takes back",
+    (f: Engine) => {
+      f.role("sam", "member");
+      f.chat.sweep();
+    },
+    false,
+  ],
+] as const) {
+  it(`#6218: ${how} a message whose run waits its turn, and it never runs`, async () => {
+    const f = await open();
+    const link = f.link();
+    await f.take(f.message(link, { threadId: "1.1" }));
+    const taskId = f.taskOf(link);
+    f.steps = [HOLD];
+    f.commit("message.send", { taskId, text: "Wait here" }, SAM);
+    await vi.waitFor(() => expect(f.given.length).toBe(2));
+    const text = "Sink the ferry";
+    const received = f.chat.receive(f.message(link, { threadId: "1.1", text }));
+    expect(f.turns(taskId).at(-1)).toBe("queued");
+    end(f, link);
+    expect("seq" in received && f.chat.outcome(received.seq)).toBe("ended");
+    expect(f.words(taskId).includes(text)).toBe(stays);
+    expect(f.turns(taskId)).not.toContain("queued");
+    expect(f.turns(taskId).at(-1)).toBe(stays ? "stopped" : "running");
+    await tick();
+    expect(f.given.map((turn) => turn.text).join()).not.toContain(text);
   });
 }
 

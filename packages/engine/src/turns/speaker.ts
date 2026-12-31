@@ -854,20 +854,20 @@ export function chatUsesOwners(state: StateView, taskId: string): boolean {
 
 /**
  * Who a bot team's open chat is from, for the note a bot is given of it (`turns/chat-note.ts`), but
- * for the messages `waiting` there: everyone who spoke in it, `SEVERAL` for two or more, and the
- * lowest right any of it was said with, at most `manage`. All of the chat counts, also what the
- * note leaves out for its size, as the bots' answers in it were given with all of that read. A
- * word with no person counts as in `peopleBehind`. Where the chat holds anything not known to be
- * that person's (`allFrom`), or what the note calls it (`called`) isn't, the note says so
+ * for the messages there that no bot was given (`ungiven`): everyone who spoke in it, `SEVERAL` for
+ * two or more, and the lowest right any of it was said with, at most `manage`. All else in the chat
+ * counts, also what the note leaves out for its size, as the bots' answers in it were given with all
+ * of that read. A word with no person counts as in `peopleBehind`. Where the chat holds anything not
+ * known to be that person's (`allFrom`), or what the note calls it (`called`) isn't, the note says so
  * (`unproven`).
  */
 export function chatSpeaker(
   state: StateView,
   taskId: string,
-  waiting: readonly string[],
+  ungiven: readonly string[],
   called: string,
 ): { speaker?: Payload; said: SaidThere } {
-  const words = state.wordsInChat(taskId, waiting);
+  const words = state.wordsInChat(taskId, ungiven);
   const owner = state.ownerPerson();
   const team = state.team();
   const person = personOf(
@@ -1092,13 +1092,18 @@ const nameOf = (state: StateView, people: readonly (string | null)[], taskId: st
 
 /**
  * Whose words the first of the chats that holds a Member's has; undefined for none. With no team,
- * only those from Slack or Discord are said with less than the owner's rights.
+ * only those from Slack or Discord are said with less than the owner's rights. `butStopped` is as in
+ * `StateView.membersIn`.
  */
-export function memberIn(state: StateView, taskIds: readonly string[]): string | undefined {
+export function memberIn(
+  state: StateView,
+  taskIds: readonly string[],
+  butStopped = false,
+): string | undefined {
   if (!wordsCount(state)) return undefined;
   const team = state.team();
   for (const taskId of taskIds) {
-    const there = state.membersIn(taskId).filter((each) => team || each === SEVERAL);
+    const there = state.membersIn(taskId, butStopped).filter((each) => team || each === SEVERAL);
     if (there.length > 0) return nameOf(state, there, taskId);
   }
   return undefined;
