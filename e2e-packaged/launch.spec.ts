@@ -311,6 +311,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "onThermalState",
     "onWindowMenuKey",
     "openPicture",
+    "openTailscaleCertificates",
     "pasteSetupLink",
     "platform",
     "save",
