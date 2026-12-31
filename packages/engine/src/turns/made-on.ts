@@ -13,9 +13,6 @@ import type { BotSetup } from "./runner.ts";
 export const madeOn = (subscription: string, machine: string | undefined): string =>
   machine === undefined ? subscription : `${subscription}@${machine}`;
 
-/** In the order the start text has them. */
-const KINDS: readonly GivenKind[] = ["instructions", "job", "memory"];
-
 /** Each part of the bot's memory hashed apart, named as a line names one that could not be read. */
 const MEMORY: Readonly<Record<string, string>> = {
   personal: "the person's profile",
@@ -161,8 +158,9 @@ export function givenSaved(
 
 /**
  * What changed of the bot's own text since its conversation was given what `given` hashes: each
- * kind as it is now. A part it has no hash of counts as changed unless it is "" now; one not known
- * now is told nothing, and its hash is kept. Undefined when there is nothing to tell or keep.
+ * kind as it is now, of its memory only the files that changed while another stands. A part it has
+ * no hash of counts as changed unless it is "" now; one not known now is told nothing, and its hash
+ * is kept. Undefined when there is nothing to tell or keep.
  * `profile` false: as one who may not see the person's profile is shown it, its memory decided
  * and told without the profile.
  */
@@ -178,13 +176,18 @@ export function changedText(
     const hash = had[PARTS.indexOf(name)];
     return text === undefined ? false : hash ? hash !== hashOf(text) : text !== "";
   };
-  const told = {
-    instructions: differs("instructions"),
-    job: differs("job"),
-    memory: Object.keys(MEMORY).some((name) => (profile || name !== "personal") && differs(name)),
+  const files = Object.keys(MEMORY).filter((name) => profile || name !== "personal");
+  const changed = files.filter(differs);
+  const stands = files.some((name) => now.parts[name] && !differs(name));
+  const parts = changed.map((name) => now.parts[name] || `[Now empty: ${MEMORY[name]}.]`);
+  return {
+    ...(differs("instructions") && { instructions: now.texts.instructions }),
+    ...(differs("job") && { job: now.texts.job }),
+    ...(changed.length > 0 &&
+      (stands
+        ? { memoryParts: parts.join("\n\n") }
+        : { memory: profile ? now.texts.memory : now.shared })),
   };
-  const text = (kind: GivenKind) => (kind === "memory" && !profile ? now.shared : now.texts[kind]);
-  return Object.fromEntries(KINDS.filter((kind) => told[kind]).map((kind) => [kind, text(kind)]));
 }
 
 /** Stands in the task's row between the subscription and the hash; no subscription's id holds a `#`. */

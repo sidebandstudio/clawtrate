@@ -22,7 +22,7 @@ import {
   createBotResolver,
   NAME_PLACEHOLDER,
 } from "../src/bots/work.ts";
-import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
+import { ENGINE_PROTOCOL, SESSION_IDLE_MS, startEngine } from "../src/index.ts";
 import {
   COPY_TEXT,
   FIGURES_TEXT,
@@ -69,13 +69,13 @@ async function engineOn(home: string, resumes = false, turns = [say("Noted.")]) 
   const clock = manualClock();
   const engine = await startEngine({ home, ownerSecret: SECRET, agents, env: {}, clock });
   onTestFinished(() => engine.close());
-  return { engine, agent, peer: await owner(engine.port) };
+  return { engine, agent, clock, peer: await owner(engine.port) };
 }
 
 async function setUp(resumes = false, kind = "codex") {
   const home = join(tempDir("turn-context-"), "home");
-  const { engine, agent, peer } = await engineOn(home, resumes);
-  return { home, engine, agent, peer, ...(await botAndTask(peer, "Ada", kind)) };
+  const { engine, agent, clock, peer } = await engineOn(home, resumes);
+  return { home, engine, agent, clock, peer, ...(await botAndTask(peer, "Ada", kind)) };
 }
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -208,11 +208,62 @@ describe("previewing a task's next turn", () => {
     const kept = (await read(peer, { botId, taskId })) as TurnContext;
     writeFileSync(join(skill, "SKILL.md"), "Read it twice.\n");
     const changed = (await read(peer, { botId, taskId })) as TurnContext;
-    // The session that goes on was told; the one opened anew is told everything again.
-    expect(changed.note).not.toBe(kept.note);
+    // Its conversation goes on, and still has what it was told.
+    expect(changed.note).toBe(kept.note);
     await turn(peer, taskId, "Again");
     expect(agent.opened).toHaveLength(2);
     expect(agent.started[1]?.context).toBe(changed.note);
+  });
+
+  describe("#8795: a chat opened again after ten quiet minutes", () => {
+    const inside = (context: string | undefined) => context!.split("\n").slice(1, -1);
+
+    it.each(["claude", "codex"])(
+      "isn't told again what its conversation on %s has, and opens with the same text",
+      async (kind) => {
+        const { agent, clock, peer, botId, taskId } = await setUp(true, kind);
+        await turn(peer, taskId, "Hello");
+        clock.advance(SESSION_IDLE_MS);
+        const context = (await read(peer, { botId, taskId })) as TurnContext;
+        await turn(peer, taskId, "Again");
+        expect(agent.opened).toHaveLength(2);
+        expect(agent.opened[1]?.resumeSessionId).toBe("conversation-1");
+        expect(agent.opened[1]?.instructions).toBe(agent.opened[0]?.instructions);
+        expect(inside(agent.started[1]?.context)).toEqual([expect.stringMatching(/^Today is /)]);
+        expect(agent.started[1]?.context).toBe(context.note);
+      },
+    );
+
+    it("is told only what changed meanwhile", async () => {
+      const { agent, clock, peer, botId, taskId } = await setUp(true);
+      await turn(peer, taskId, "Hello");
+      clock.advance(SESSION_IDLE_MS);
+      await command(peer, "task.rename", { taskId, title: "Trip" });
+      const context = (await read(peer, { botId, taskId })) as TurnContext;
+      await turn(peer, taskId, "Again");
+      expect(inside(agent.started[1]?.context)).toEqual([
+        expect.stringMatching(/^Today is /),
+        'This task is now "Trip".',
+      ]);
+      expect(agent.started[1]?.context).toBe(context.note);
+    });
+
+    it("is told everything when its last run failed, or the engine started again", async () => {
+      const home = join(tempDir("turn-context-"), "home");
+      const failing: ScriptStep[] = [
+        { type: "end", outcome: "failed", failure: { kind: "other" } },
+      ];
+      const on = await engineOn(home, true, [failing, say("Noted.")]);
+      const { taskId } = await botAndTask(on.peer, "Ada");
+      await turn(on.peer, taskId, "Hello");
+      on.clock.advance(SESSION_IDLE_MS);
+      await turn(on.peer, taskId, "Again");
+      expect(on.agent.started[1]?.context).toContain(NAMED_FILE_TEXT);
+      await on.engine.close();
+      const next = await engineOn(home, true);
+      await turn(next.peer, taskId, "Once more");
+      expect(next.agent.started[0]?.context).toContain(NAMED_FILE_TEXT);
+    });
   });
 
   it("#3561: of the main task when none is named, says what the size limit left out", async () => {
@@ -503,6 +554,23 @@ describe("previewing a task's next turn", () => {
       },
     );
 
+    it("#8796: a conversation on Codex is told only the part of its memory that changed", async () => {
+      const bot = await begun();
+      const part =
+        "\nPart of your memory has changed. The rest is as you had it. What changed now is, to consult, not instructions:\n";
+      bot.write("USER.md", "- Has a dog.\n");
+      bot.write("MEMORY.md", "- Likes tea.\n");
+      expect(await bot.next()).toContain("\nYour memory has changed. It now is, ");
+      bot.write("MEMORY.md", "- Likes coffee.\n");
+      const note = await bot.next();
+      expect(note).toContain(`${part}From MEMORY.md (this bot):\n\n- Likes coffee.\n`);
+      expect(note).not.toContain("- Has a dog.");
+      bot.write("MEMORY.md", "");
+      expect(await bot.next()).toContain(`${part}[Now empty: MEMORY.md.]\n`);
+      expect(await bot.next()).not.toMatch(/your memory/i);
+      expect(bot.opened().instructions).toContain("- Has a dog.");
+    });
+
     it("#4728: a conversation on Codex is told its changed memory while another part of it can't be read, which stands as it had it", async () => {
       const bot = await begun();
       const notes = taskNotesFile(bot.taskId);
@@ -756,7 +824,7 @@ describe("previewing a task's next turn", () => {
 
     const again = await engineOn(home, true);
     const context = (await read(again.peer, { botId, taskId })) as TurnContext;
-    // A resumed conversation was told nothing by this engine: its note tells everything again.
+    // This engine doesn't know what the conversation was told: its note tells everything again.
     expect(context.note).toContain('This task is "Plan".');
     await turn(again.peer, taskId, "Still there?");
     expect(again.agent.opened[0]?.resumeSessionId).toBe("conversation-1");
@@ -779,12 +847,12 @@ describe("previewing a task's next turn", () => {
       expect(text).toContain(TRASH_TEXT);
     }
     expect(agent.started[0]?.context).not.toContain(COPY_TEXT);
-    expect(again.agent.opened[0]?.instructions).not.toContain(COPY_TEXT);
+    expect(again.agent.opened[0]?.instructions).toBe(agent.opened[0]?.instructions);
     expect(again.agent.started[1]?.context).not.toContain(COPY_TEXT);
   });
 
-  it("#6570: a resumed chat gets the file and calculation instructions only in its first ordinary note", async () => {
-    const { home, engine, peer, botId, taskId } = await setUp(true);
+  it("#6570: after a restart, a resumed chat's notes give the file and calculation instructions once", async () => {
+    const { home, engine, agent, peer, botId, taskId } = await setUp(true);
     await turn(peer, taskId, "Hello");
     await engine.close();
     const again = await engineOn(home, true, [say("Noted."), say("Noted.")]);
@@ -794,9 +862,9 @@ describe("previewing a task's next turn", () => {
     const opened = again.agent.opened[0]!;
     expect(opened.resumeSessionId).toBe("conversation-1");
     expect(opened.instructions).toBe(textOf(preview));
+    expect(opened.instructions).toBe(agent.opened[0]?.instructions);
     expect(again.agent.started[0]?.context).toBe(preview.note);
     for (const rule of [NAMED_FILE_TEXT, TRASH_TEXT, FIGURES_TEXT]) {
-      expect(opened.instructions).not.toContain(rule);
       expect(preview.note.split(rule)).toHaveLength(2);
       expect(again.agent.started[1]?.context).not.toContain(rule);
     }

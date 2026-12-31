@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { CLAUDE_NAME_MODEL } from "../src/claude/launch.ts";
-import { CODEX_LIGHT_FAMILIES } from "../src/codex/launch.ts";
+import { CODEX_LIGHT_FAMILIES, CODEX_NO_TOOLS } from "../src/codex/launch.ts";
 import {
   ClaudeAdapter,
   CodexAdapter,
@@ -12,6 +12,7 @@ import {
   type ProgramResult,
   type StartProgram,
 } from "../src/index.ts";
+import { NAME_INSTRUCTIONS } from "../src/name.ts";
 import { claude } from "./claude/harness.ts";
 
 afterAll(() => claude.remove());
@@ -71,7 +72,14 @@ const ADAPTERS = {
 const env = { PATH: claude.dir, HOME: "/nonexistent", TOKEN: SECRET };
 const input = { text: "Person: why does login fail?", env, cwd: "/bots/ada" };
 /** What each program's call runs with besides. */
-const MORE = { claude: { CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" }, codex: {} };
+const MORE = {
+  claude: {
+    CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+    CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+  },
+  codex: {},
+};
 
 const CLAUDE_ARGS = [
   "-p",
@@ -84,6 +92,8 @@ const CLAUDE_ARGS = [
   "--settings",
   '{"disableAllHooks":true,"fastMode":false}',
   "--disable-slash-commands",
+  "--system-prompt",
+  NAME_INSTRUCTIONS,
   "--no-session-persistence",
   "--strict-mcp-config",
   "--permission-mode",
@@ -112,6 +122,25 @@ describe("a task's name under a subscription", () => {
       );
     },
   );
+});
+
+describe("#8797: a task's name costs what naming needs", () => {
+  it("asks Claude Code without its own instructions, the person's and the bot's", async () => {
+    const { start, calls } = standIn({ code: 0, stdout: claudeJson("Login failure") });
+    await ADAPTERS.claude.adapter(start).nameTask(input);
+    const { args, env: given } = calls[0]!;
+    expect(args[args.indexOf("--system-prompt") + 1]).toBe(NAME_INSTRUCTIONS);
+    expect(given).toMatchObject({
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    });
+  });
+
+  it("asks Codex without its tools", async () => {
+    const { start, named } = standIn({ code: 0, stdout: "Login failure\n" });
+    await ADAPTERS.codex.adapter(start).nameTask(input);
+    expect(named()[0]?.args.join("\n")).toContain(CODEX_NO_TOOLS.join("\n"));
+  });
 });
 
 describe("a task's name from the Claude Code program", () => {
@@ -208,6 +237,7 @@ const codexArgs = (servers: string[] = []) => [
   "features.hooks=false",
   "-c",
   "notify=[]",
+  ...CODEX_NO_TOOLS,
   "-",
 ];
 const NO_PLUGIN_ARGS = CODEX_LIST_ARGS.slice(0, 6);

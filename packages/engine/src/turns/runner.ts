@@ -1305,7 +1305,7 @@ interface Held {
   carriedTo?: string | undefined;
   sessionId: string | null;
   closeIdle?: (() => void) | undefined;
-  /** What the session was last told of what can change; nothing yet when it resumed a conversation. */
+  /** What its conversation was last told of what can change; nothing while that isn't known. */
   told?: Told | undefined;
   /** Ends the session's tool token. */
   revoke?: () => void;
@@ -1596,6 +1596,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * its conversation is opened again, and `close()` waits for all of them.
    */
   const ending = new Map<string, Promise<void>>();
+  /** By task: what its conversation was last told, for the session that next carries it on. */
+  const lastTold = new Map<string, { conversation: string; told: Told }>();
   /** Each bot's last step on its skills, until it has ended: `close()` stops and waits for them. */
   const linking = new Map<string, Promise<void>>();
   const unlinked = new Map<string, Map<string, Set<string>>>();
@@ -2272,6 +2274,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     if (active.size === 0) stopLimitCheck();
     const held = turn.session;
+    // How much of a turn that didn't finish its conversation kept isn't known. Work from a private
+    // chat is told less than the task's own turns.
+    if (held?.ownFolder === undefined) {
+      if (status === "finished" && held?.sessionId && held.told?.others !== undefined)
+        lastTold.set(turn.taskId, { conversation: held.sessionId, told: held.told });
+      else lastTold.delete(turn.taskId);
+    }
     if (held?.ownFolder !== undefined) void closeSession(turn.taskId, held);
     else if (held !== undefined && sessions.get(turn.taskId) === held) {
       held.closeIdle = clock.after(SESSION_IDLE_MS, () => void closeSession(turn.taskId, held));
@@ -3477,12 +3486,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     bot: BotSetup,
     adapter: AgentAdapter | undefined,
     machine: string | undefined,
-    resumed: boolean,
   ) => {
     // An agent that asks as its own settings say is given no mode, and its start text names none.
     const ownPermissions = adapter?.capabilities().ownPermissions === true;
     const { permissions: _permissions, ...unmoded } = bot;
-    return situation?.start(task, messages, ownPermissions ? unmoded : bot, machine, resumed);
+    return situation?.start(task, messages, ownPermissions ? unmoded : bot, machine);
   };
 
   // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
@@ -3545,7 +3553,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         !conversationGoesOn(bot.home !== undefined, saved.made, openedIn));
     const resume = moved ? null : earlier;
     const given = resume === null ? text?.hash : (saved.given ?? undefined);
-    return { saved, subscription, moved, resume, text, given };
+    const last = lastTold.get(task.id);
+    const told = resume !== null && last?.conversation === resume ? last.told : undefined;
+    return { saved, subscription, moved, resume, text, given, told };
   };
 
   /**
@@ -3638,7 +3648,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // What was read before the wait may be of a folder replaced and confirmed meanwhile.
     checkHome(turn, bot);
     const openedIn = confirmedHome(bot);
-    const { saved, subscription, moved, resume, text, given } = carriedOn(
+    const { saved, subscription, moved, resume, text, given, told } = carriedOn(
       task,
       bot,
       adapter,
@@ -3648,9 +3658,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const onlyAnswers = bot.onlyAnswers !== undefined;
     const ownPermissions = adapter.capabilities().ownPermissions === true;
     const elsewhere = worksElsewhere(machine);
-    const start = onlyAnswers
-      ? undefined
-      : startOf(task, messages, bot, adapter, machine, resume !== null);
+    const start = onlyAnswers ? undefined : startOf(task, messages, bot, adapter, machine);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session. Its calls of the engine's
     // tools are told to this session's turns alone.
@@ -3821,8 +3829,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ran: granted?.ran,
         };
         if (granted !== undefined) kept.revoke = granted.revoke;
-        // A resumed conversation keeps what it was told when it began: it is told everything again.
-        if (!resume) kept.told = start?.told;
+        // A resumed conversation has what it was told. After a restart of the engine, or a turn
+        // that didn't finish, that isn't known: it is told everything again.
+        kept.told = resume ? told : start?.told;
         held = kept;
         sessions.set(task.id, kept);
         session.subscribe((event) => onEvent(task.id, kept, event));
@@ -5106,6 +5115,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     const held = sessions.get(taskId);
     if (held !== undefined) void closeSession(taskId, held);
+    lastTold.delete(taskId);
     // What waited to be written of it goes with it.
     saveNow(taskId);
   });
@@ -5148,8 +5158,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const adapter = bot && agents.get(bot.agent);
       const machine = record.view((state) => state.bot(task.botId)?.worksOn) ?? undefined;
       if (bot === undefined || adapter === undefined || !situation) return undefined;
-      // As `sessionFor` decides, opening nothing: a session kept goes on from what it was told; a
-      // resumed one was told nothing, so its note tells everything; a new one, since its start.
+      // As `sessionFor` decides, opening nothing: a session kept or resumed goes on from what its
+      // conversation was told; a new one, since its start.
       const kept = sessions.get(task.id);
       const { choice } = choiceFor(task, bot, modelsOf(bot));
       const skillsNow = kept && marksOf(machine, readSkills(task.botId));
@@ -5157,11 +5167,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         kept !== undefined && keeps(kept, bot, adapter, choice, machine, skillsNow)
           ? kept
           : carriedOn(task, bot, adapter, confirmedHome(bot), machine);
-      const resumed = "resume" in goesOn ? goesOn.resume !== null : goesOn.resumed;
-      const start = startOf(task, messages, bot, adapter, machine, resumed);
+      const start = startOf(task, messages, bot, adapter, machine);
       if (start === undefined) return undefined;
-      const told =
-        "resume" in goesOn ? (goesOn.resume === null ? start.told : undefined) : goesOn.told;
+      const told = "resume" in goesOn && goesOn.resume === null ? start.told : goesOn.told;
       const changed = changedText(goesOn.given, goesOn.text, profile);
       const note = situation.note(task, told, machine, title, changed);
       return { bot, parts: start.parts, note: note.context };
