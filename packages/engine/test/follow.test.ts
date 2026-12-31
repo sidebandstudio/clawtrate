@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -73,6 +74,23 @@ describe("follow", () => {
   });
 });
 
+it("#8986: a big deletion's write-ahead file is cut again while the record stays open", () => {
+  const path = recordPath();
+  const record = testRecord(path);
+  const text = "x".repeat(1024 * 1024);
+  const taskId = taskIdOf(createTask(record));
+  for (let n = 0; n < 20; n++)
+    record.commit({
+      id: `big-${n}`,
+      kind: "message.send",
+      payload: { taskId, text },
+      at: 2000 + n,
+    });
+  record.commit({ id: "delete", kind: "task.delete", payload: { taskId }, at: 3000 });
+  createTask(record, "after");
+  expect(statSync(`${path}-wal`).size).toBeLessThanOrEqual(16 * 1024 * 1024);
+});
+
 describe("thin", () => {
   const LATER = EVENT_RETENTION_MS + 10_000;
   /** A task with a run at work. */
@@ -130,6 +148,62 @@ describe("thin", () => {
     );
     expect({ ...again.snapshot(taskId), task: null }).toEqual({ ...chat, task: null });
     expect(again.commit(piece("xx", 2003))).toMatchObject({ committed: false, receipt });
+  });
+
+  it("#8984: a day-old thought keeps its first piece and its whole text, one at work its last, and the chat reads the same", () => {
+    const record = testRecord();
+    const { taskId, turnId } = working(record, "a");
+    let n = 0;
+    const item = (itemId: string, kind: string, status: string, detail: string) => {
+      const payload = { turnId, itemId, kind, title: "Step", status, detail };
+      record.commit({ id: `item-${++n}`, kind: "turn.item", payload, at: 2001 + n });
+    };
+    item("command", "command", "running", "one");
+    for (const detail of ["I", "I look", "I look around"]) {
+      item("thought", "thinking", "running", detail);
+      item("command", "command", "running", detail);
+      item("open", "thinking", "running", detail);
+    }
+    item("thought", "thinking", "completed", "I look around.");
+    const chat = record.snapshot(taskId);
+    const details = (itemId: string) =>
+      record
+        .eventsAfter(0, { taskId })
+        .filter((event) => event.payload.itemId === itemId)
+        .map((event) => event.payload.detail);
+    all(record, 2000 + EVENT_RETENTION_MS);
+    expect(details("thought")).toHaveLength(4);
+    all(record);
+    expect(details("thought")).toEqual(["I", "I look around."]);
+    expect(details("open")).toEqual(["I", "I look around"]);
+    expect(details("command")).toEqual(["one", "I", "I look", "I look around"]);
+    expect(record.snapshot(taskId)).toEqual(chat);
+  });
+
+  it("#8984: a record an earlier engine went through, which passed over thoughts, is gone through once more", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const { taskId, turnId } = working(record, "a");
+    ["I", "I look", "I look around", "I look around."].forEach((detail, n) => {
+      const status = n === 3 ? "completed" : "running";
+      const payload = {
+        turnId,
+        itemId: "thought",
+        kind: "thinking",
+        title: "Step",
+        status,
+        detail,
+      };
+      record.commit({ id: `item-${n}`, kind: "turn.item", payload, at: 2001 + n });
+    });
+    const db = new DatabaseSync(path);
+    db.exec("INSERT INTO meta (key, value) VALUES ('events_thinned_through', '1000')");
+    db.close();
+    all(record);
+    const thoughts = record
+      .eventsAfter(0, { taskId })
+      .filter((event) => event.payload.itemId === "thought");
+    expect(thoughts.map((event) => event.payload.detail)).toEqual(["I", "I look around."]);
   });
 
   it("#8298: a device that had some of the reply reads on, and one in another chat loses nothing", () => {

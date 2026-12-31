@@ -570,6 +570,10 @@ const LOCAL_CHANGES = new Set([
   "request.answered",
   "request.closed",
   "request.skipped",
+  "file.put",
+  "file.sent",
+  "file.dropped",
+  "files.kept",
 ]);
 
 interface ListedTask {
