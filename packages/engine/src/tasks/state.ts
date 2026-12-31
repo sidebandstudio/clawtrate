@@ -1143,7 +1143,8 @@ export const TASK_READERS: Record<string, Reader> = {
     if (botId === undefined || text === undefined || (botId ?? text) === null || !pages) {
       return { refused: "Bad read." };
     }
-    const named = text === null ? null : fold(text);
+    // An accent by itself folds to nothing, which every name holds: it is looked for as typed.
+    const named = text === null ? null : fold(text) || text;
     const rows = withFold(db)
       .prepare(
         `SELECT * FROM tasks WHERE archived_at IS NOT NULL

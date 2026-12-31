@@ -1558,6 +1558,19 @@ describe("reads", () => {
     ]);
   });
 
+  it("#8091: a lone combining accent finds no unrelated settled titles or further pages", () => {
+    const record = testRecord();
+    const garden = newTask(record, 1000, "bot-1", "Garden plán");
+    const trip = newTask(record, 2000, "bot-1", "Trip");
+    run(record, "task.archive", { taskId: garden }, 3000);
+    run(record, "task.archive", { taskId: trip }, 4000);
+    const read = (text?: string) =>
+      record.readers()["tasks.archived"]!({ botId: "bot-1", limit: 1, ...(text && { text }) });
+    expect(read()).toMatchObject({ value: { tasks: [{ id: trip }], next: { id: trip } } });
+    expect(read("plan")).toMatchObject({ value: { tasks: [{ id: garden }], next: null } });
+    expect(read("\u0301")).toEqual({ value: { tasks: [], next: null } });
+  });
+
   it("scans a bounded number of messages a search, and says when it stopped early", () => {
     const path = recordPath();
     const record = testRecord(path);
