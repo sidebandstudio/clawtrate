@@ -148,6 +148,7 @@ import {
   writeEntry,
 } from "./kept-drafts.ts";
 import { asPressed, cameBack, inOrder } from "./came-back.ts";
+import { hasRead } from "./kept-file-lists.ts";
 import { pastedFrom } from "./pasted.ts";
 import { LINK_OFFER, onlyLink, usePastedLinks } from "./pasted-links.ts";
 import {
@@ -587,7 +588,7 @@ export function followDraft(
     // The words are there. Only what is still kept here follows them.
     const files = box.files.filter((file) => isSavedFile(was, file));
     const tasks = readDraftList(`clawtrate.draft-tasks.${was}`);
-    Object.assign(box, { text: "", handTo: null, app: null, files, tasks });
+    Object.assign(box, { text: "", handTo: null, app: null, files, tasks, names: [] });
   }
   if (!isTold && !(holds(box) || earlierWords(was) || quotesKeptAt(gatewayId, from))) {
     movePrivate(was, now);
@@ -606,9 +607,10 @@ export function followDraft(
   if (answers !== null) putAside(was, others);
   const mine = { text: answers === null ? joined(box.text, others) : box.text, handTo: box.handTo };
   // What all of it is for in one draft, read before any of it moves.
-  const own = isTold
-    ? draftAnswers(now)
-    : together(draftAnswers(was), ...(others.trim() === "" ? [] : [keptAnswers(was)]));
+  const own =
+    arrived || isTold
+      ? draftAnswers(now)
+      : together(draftAnswers(was), ...(others.trim() === "" ? [] : [keptAnswers(was)]));
   const marks = privateCopies(was, now);
   const canRead = [was, now].every(canReadFiles);
   // Storage can't speak for words it didn't take.
@@ -622,8 +624,7 @@ export function followDraft(
   }
   if (holds(there)) theirs.push(draftAnswers(now));
   const meant = together(own, ...theirs);
-  // A part copied there before the app closed is no reason to show less than both.
-  if (!moved && !holds(there)) {
+  if (!moved) {
     arrivedAt.delete(was);
     arrivedAt.set(now, was);
     takeOver(was);
@@ -672,22 +673,30 @@ export function followDraft(
   };
   const ids = fileIds(there.files);
   const files = [...there.files, ...box.files.filter((file) => !ids.includes(fileIds([file])[0]!))];
-  const canKeep = moveFiles(was, now, files) && canRead && moved !== false;
+  const canKeep = moveFiles(was, now, files) && canRead;
+  // No name stays behind for a file that is taken off later. A full store has room for them once.
+  const names = [...new Set([...there.names, ...box.names])];
+  const isNamed = writeDraftList(`clawtrate.draft-files.${now}`, names);
+  writeDraftList(`clawtrate.draft-files.${was}`, []);
+  if (!isNamed) writeDraftList(`clawtrate.draft-files.${now}`, names);
   choose(now, goesTo);
   if (canKeep) write();
   else hereOnly(write);
+  // With no storage at all, this window is all there is.
   const isKept =
-    canKeep && unkeptDrafts().get(now) !== Infinity && (!isSecretDraft(now) || keepsOwn(now));
+    !hasRead ||
+    (canKeep && unkeptDrafts().get(now) !== Infinity && (!isSecretDraft(now) || keepsOwn(now)));
   const added = box.chips.filter(
     (chip) => !there.chips.some((each) => each.insert === chip.insert),
   );
   writeDraftChips(now, [...there.chips, ...added], false);
   writeDraftTasks(now, [...new Set([...there.tasks, ...box.tasks])], false);
-  markTaken(was, isKept);
+  markTaken(was, false);
   letGoTyped(was);
   const empty = () => {
-    if (!isTaken(was)) return;
-    markTaken(was, true);
+    if (hasRead && !isTaken(was)) return;
+    if (keptDraft(was) !== "") markTaken(was, true);
+    changeChoices(now, {});
     takeOver(was);
     // The words first: what else is left there is known by itself, and follows them.
     writeEntry(was, "", false, "", null);
@@ -697,9 +706,6 @@ export function followDraft(
     writeDraftChips(was, []);
     writeDraftTasks(now, readDraftTasks(now));
     writeDraftTasks(was, []);
-    const names = [was, now].flatMap((key) => readDraftList(`clawtrate.draft-files.${key}`));
-    writeDraftList(`clawtrate.draft-files.${now}`, [...new Set(names)]);
-    writeDraftList(`clawtrate.draft-files.${was}`, []);
     settleFiles(was, now);
     if (keptDraft(was) === "") markArrived(was);
   };

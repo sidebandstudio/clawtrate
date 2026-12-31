@@ -1660,6 +1660,10 @@ it.each([
 const THERE = (name: string) => name.replace("|t1", "|t2");
 /** The files the storage names in the other chat. */
 const namedThere = () => JSON.parse(kept.get(THERE(LIST)) ?? "[]") as AttachmentInfo[];
+/** All the storage keeps but the names alone, which go to the other chat at once (`namesOf`). */
+const allButNames = () =>
+  [...kept].filter(([name]) => name !== NAMES && name !== THERE(NAMES)).toSorted();
+const namesOf = (list: string) => JSON.parse(kept.get(list) ?? "[]") as string[];
 /** An unsent draft in the other chat, with hedge.txt saved. */
 async function draftThere(dir: string, words: string) {
   const app = await start(dir, "t2");
@@ -1723,6 +1727,12 @@ it.each([
     Object.assign(localStorage, { setItem, removeItem });
     await app.exit();
     expect(ends.length).toBeGreaterThan(5);
+    // Also as the files are saved there and the words aren't yet.
+    const has = (end: Map<string, string>, name: string, words: string) =>
+      end.get(THERE(name))?.includes(words) === true;
+    const entry = `clawtrate.draft-entry.${DRAFT}`;
+    if (asks)
+      expect(ends.some((e) => has(e, LIST, "plan.txt") && !has(e, entry, "Water"))).toBe(true);
     for (const [at, end] of ends.entries()) {
       kept.clear();
       for (const [name, value] of end) kept.set(name, value);
@@ -1749,7 +1759,7 @@ it.each([
   ["the question", ORDER, 1],
   ["the words", `clawtrate.draft-entry.${DRAFT}`, 3],
 ])(
-  "#8676: both drafts stay whole where they are while the storage doesn't take %s, and are one once it does",
+  "#8676: both drafts show as one and stay kept where they are while the storage doesn't take %s, and are kept as one once it does",
   async (_, part, count) => {
     const dir = join(tempDir("moved-draft-"), "waiting-files");
     const there = await start(dir, "t2");
@@ -1763,13 +1773,17 @@ it.each([
       app = await start(dir);
     }
     const says = [count === 1 ? CHECK_ONE : CHECK];
-    const was = [...kept].toSorted();
+    const was = allButNames();
     if (part === null) full = true;
     else refuses = (name) => name === THERE(part);
     await app.follow("t2");
     expect(app.chips()).toHaveLength(count);
     expect(app.lost()).toEqual(says);
-    expect([...kept].toSorted()).toEqual(was);
+    expect(allButNames()).toEqual(was);
+    expect(namesOf(NAMES)).toEqual([]);
+    // Each file is back once, and one taken off now is off for good: no name asks for it.
+    if (count > 1) await app.takeOff("plan.txt");
+    expect(app.lost()).toEqual(says);
     await app.exit();
     full = false;
     working();
@@ -1778,7 +1792,7 @@ it.each([
     await later.follow("t2");
     expect(named()).toEqual([]);
     expect(later.lost()).toEqual(says);
-    if (count > 1) await later.takeOff("plan.txt");
+    expect(later.chips()).toHaveLength(count === 1 ? 1 : 2);
     await later.keepThese();
     await later.press();
     expect(later.sent[0]!.text).toBe("And the hedge\n\nWater these");
@@ -1819,15 +1833,16 @@ it.each([
   },
 );
 
-it("#8676: a draft whose files can't be read doesn't move until they can", async () => {
+it("#8676: a draft whose files can't be read shows in the other chat, and stays kept where it is until they can", async () => {
   const dir = join(tempDir("moved-draft-"), "waiting-files");
   const { first, second } = await twoWindows(dir);
   await first.exit();
-  const was = [...kept].toSorted();
+  const was = allButNames();
   const readable = unreadable((name) => name === ORDER);
   await second.follow("t2");
   readable();
-  expect([...kept].toSorted()).toEqual(was);
+  expect(second.chips()).toHaveLength(2);
+  expect(allButNames()).toEqual(was);
   await second.exit();
 
   const later = await start(dir);
@@ -1836,4 +1851,59 @@ it("#8676: a draft whose files can't be read doesn't move until they can", async
   await later.press();
   expect(later.sent[0]!.files.toSorted()).toEqual(["Beds first.", "The old plan."]);
   await later.exit();
+});
+
+it.each([
+  ["an empty chat", ""],
+  ["a chat with a draft", "And the hedge"],
+])(
+  "#8676: a file taken off after one window moved the draft to %s isn't back with a second window",
+  async (_, words) => {
+    const dir = join(tempDir("moved-draft-"), "waiting-files");
+    if (words) {
+      const there = await start(dir, "t2");
+      await there.type(words);
+      await there.exit();
+    }
+    const { first, second } = await twoWindows(dir);
+    await first.follow("t2");
+    await first.takeOff("plan.txt");
+    await second.follow("t2");
+    expect(second.chips()).toEqual([expect.stringContaining("beds.txt")]);
+    expect(namedThere().map(({ fileName }) => fileName)).toEqual(["beds.txt"]);
+    expect(second.lost()).toEqual([]);
+    await second.press();
+    const text = words ? `${words}\n\nWater these` : "Water these";
+    expect(second.sent).toEqual([{ text, files: ["Beds first."] }]);
+    await first.exit();
+    await second.exit();
+  },
+);
+
+it("#8676: Send after a refused save empties both chats, and a second window can't send any of it again", async () => {
+  const dir = join(tempDir("moved-draft-"), "waiting-files");
+  const there = await start(dir, "t2");
+  await there.type("And the hedge");
+  await there.exit();
+  const { first, second } = await twoWindows(dir);
+  refuses = (name) => name === THERE(`clawtrate.draft-entry.${DRAFT}`);
+  await first.follow("t2");
+  await first.press();
+  expect(first.sent).toEqual([
+    { text: "And the hedge\n\nWater these", files: ["The old plan.", "Beds first."] },
+  ]);
+  working();
+  expect([named(), namedThere(), namesOf(NAMES), namesOf(THERE(NAMES))]).toEqual([[], [], [], []]);
+  for (const key of [DRAFT, THERE(DRAFT)])
+    expect(kept.has(`clawtrate.draft-entry.${key}`)).toBe(false);
+  await first.exit();
+
+  const later = await start(dir);
+  for (const window of [second, later]) {
+    await window.follow("t2");
+    expect(window.chips()).toEqual([]);
+    await window.press();
+    expect(window.sent).toEqual([]);
+    await window.exit();
+  }
 });

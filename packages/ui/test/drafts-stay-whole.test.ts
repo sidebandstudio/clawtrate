@@ -561,19 +561,116 @@ describe("#8676: a draft that moves to a chat with a draft of its own", () => {
     }
   });
 
-  it("#8676: words only this window has stay in the box, and the saved ones wait until those are kept", async () => {
+  it("#8676: words the storage has only at the stand-in stay kept there until both are kept as one", async () => {
     const window = await openWindow();
     window.writeDraft(FROM, "Water the beds");
     room = used();
     window.writeDraft(TO, "Trim the hedge");
     expect(arrive(window)).toBe(false);
-    expect(shown(window)).toBe("Trim the hedge");
+    expect(shown(window)).toBe("Trim the hedge\n\nWater the beds");
     expect((await openWindow()).keptDraft(FROM)).toBe("Water the beds");
     room = Infinity;
-    window.writeDraft(TO, "Trim the hedge now");
-    arrive(window);
-    for (const each of [window, await openWindow()])
+    window.writeDraft(TO, "Trim the hedge now\n\nWater the beds");
+    const next = await openWindow();
+    expect(next.keptDraft(FROM)).toBe("");
+    arrive(next);
+    for (const each of [window, next])
       expect(shown(each)).toBe("Trim the hedge now\n\nWater the beds");
+  });
+
+  it("#8676: a move the storage refuses leaves the command and the passages of both chats whole", async () => {
+    const window = await openWindow();
+    const command = JSON.stringify([{ kind: "skill", name: "tides", insert: "/tides" }]);
+    const other = JSON.stringify([{ kind: "skill", name: "moon", insert: "/moon" }]);
+    window.writeDraft(TO, "Trim the hedge");
+    window.writeDraft(FROM, "Water the beds");
+    kept.set(`clawtrate.draft-chips.${TO}`, command);
+    kept.set(`clawtrate.draft-chips.${FROM}`, other);
+    for (const [taskKey, text] of [
+      [LISTED, "Hedge first"],
+      [STAND_IN, "Beds first"],
+    ] as const)
+      window.addQuote({ gatewayId: ENGINE, taskKey }, passage(text));
+    room = used();
+    arrive(window);
+    expect([kept.get(`clawtrate.draft-chips.${TO}`), window.keptDraft(TO)]).toEqual([
+      command,
+      "Trim the hedge",
+    ]);
+    const { readDraftChips } = await import("../src/draft-chips.ts");
+    expect(readDraftChips(TO).map(({ insert }) => insert)).toEqual(["/tides", "/moon"]);
+    room = Infinity;
+    const next = await openWindow();
+    arrive(next);
+    for (const each of [window, next]) {
+      expect(shown(each)).toBe("Trim the hedge\n\nWater the beds");
+      const quotes = each.quotesAt({ gatewayId: ENGINE, taskKey: LISTED });
+      expect(quotes.map(({ text }) => text)).toEqual(["Hedge first", "Beds first"]);
+    }
+    expect(JSON.parse(kept.get(`clawtrate.draft-chips.${TO}`)!)).toHaveLength(2);
+  });
+
+  it("#8676: once the move is marked, two windows' words and the chat's own are there once each at every start", async () => {
+    const [a, b] = [await openWindow(), await openWindow()];
+    for (const window of [a, b]) window.drawnWith(FROM, "");
+    a.writeDraft(TO, "Trim the hedge");
+    a.writeDraft(FROM, "Water the beds");
+    b.writeDraft(FROM, "Pick the beans");
+    const ends = endsOf(() => arrive(a));
+    const isMarked = (end: Map<string, string>) => end.has(`clawtrate.draft-arrived.${FROM}`);
+    expect(ends.filter(isMarked).length).toBeGreaterThan(1);
+    for (const [at, end] of ends.entries()) {
+      kept.clear();
+      for (const [key, value] of end) kept.set(key, value);
+      for (let start = 0; start < 2; start += 1) {
+        const again = await openWindow();
+        arrive(again);
+        const lines = shown(again).split("\n").filter(Boolean);
+        const all = ["Trim the hedge", "Water the beds", "Pick the beans"];
+        // Right before the mark they may be there twice, and never less than once.
+        expect([at, isMarked(end) ? lines : [...new Set(lines)]]).toEqual([at, all]);
+      }
+    }
+  });
+
+  it("#8676: words written at the stand-in again once the first went are a new draft", async () => {
+    const window = await openWindow();
+    window.writeDraft(TO, "Trim the hedge");
+    window.writeDraft(FROM, "Water the beds");
+    arrive(window);
+    window.writeDraft(TO, "");
+    window.writeDraft(FROM, "Water the beds");
+    const next = await openWindow();
+    arrive(next);
+    expect(shown(next)).toBe("Water the beds");
+  });
+
+  it("#8676: a bot chosen before any words is still chosen after the move and a restart", async () => {
+    const window = await openWindow();
+    window.writeDraftTasks(TO, ["t9"]);
+    window.changeChoices(FROM, { to: toBot("Bo") });
+    arrive(window);
+    const { to } = (await openWindow()).keptChoices(TO);
+    expect(JSON.parse(to ?? "null")).toMatchObject({ botId: "bo", name: "Bo" });
+  });
+
+  it("#8676: words set aside for a secret answer are kept once in a chat that has only a linked task", async () => {
+    const window = await openWindow();
+    const { earlierWords, writeWords } = await import("../src/secret-draft.ts");
+    const secret = "made-up-gate-key";
+    window.writeDraftTasks(TO, ["t9"]);
+    writeWords(FROM, "Water the beds", { answers: null });
+    writeWords(FROM, secret, { answers: "q1", at: { from: 0, to: secret.length } });
+    const ends = endsOf(() => arrive(window));
+    expect([shown(window), earlierWords(TO)]).toEqual([secret, "Water the beds"]);
+    for (const [at, end] of ends.entries()) {
+      kept.clear();
+      for (const [key, value] of end) kept.set(key, value);
+      expect([at, [...kept.values()].join().includes(secret)]).toEqual([at, false]);
+      const again = await openWindow();
+      arrive(again);
+      expect([at, shown(again), again.allDraftTasks(TO)]).toEqual([at, "Water the beds", ["t9"]]);
+    }
   });
 
   it("#8676: two drafts that the storage has nothing of are one in the window, and another window's words stay kept", async () => {
