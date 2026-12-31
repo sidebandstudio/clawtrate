@@ -179,7 +179,7 @@ export function connectionsScene(
 ): ClawtrateState {
   answers = params;
   // Sending is offered wherever a sign-in for Gmail is.
-  const google = params.get("google") ?? (params.get("sendchoice") === "on" ? "mail" : "");
+  const google = params.get("google") ?? (params.get("sendchoice") === "on" ? "mail,calendar" : "");
   const groups = (["mail", "calendar"] as const).filter((group) =>
     google.split(",").includes(group),
   );

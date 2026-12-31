@@ -4,6 +4,7 @@
 // shell.
 import {
   CHANGED_WHILE_CHOOSING,
+  CONNECTION_CHANGED,
   gatewayStamp,
   randomId,
   sameStamp,
@@ -108,10 +109,12 @@ function stopAway(client: EngineClient, page: Away): Promise<void> | void {
 }
 
 export const AGENT_COMMANDS = {
-  async installAgent({ agent }, { client }) {
+  async installAgent({ agent, stamp }, { client }) {
+    if (stamp !== undefined) heldToHello(client, stamp, CONNECTION_CHANGED);
     return (await client.call("agent.install", { agent })) as AgentInstallEnd;
   },
-  async updateAgent({ agent }, { client }) {
+  async updateAgent({ agent, stamp }, { client }) {
+    if (stamp !== undefined) heldToHello(client, stamp, CONNECTION_CHANGED);
     return (await client.call("agent.update", { agent })) as AgentInstallEnd;
   },
   // Then its list as it is now: one read right after an install can still have models that are gone.

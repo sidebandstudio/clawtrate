@@ -66,6 +66,7 @@ const COPIED = [
   "kept-drafts.ts store.setItem(name",
   "kept-files.ts localStorage.setItem(name",
   "kept-sends.ts storage().setItem(name",
+  "kept-sends.ts storage().setItem(writingAt(home)",
   "memory/EngineMemory.tsx usePageDraft(ABOUT_YOU_DRAFT",
   "memory/EngineMemory.tsx usePageDraft(MEMORY_DRAFT",
   "private-files.ts storage().setItem(name",
@@ -161,7 +162,16 @@ it("#6853: all that is kept on this device is named here, as in the copy or with
 const NAMES = {
   copied: [
     ...["", "-app", "-arrived", "-chips", "-engine-files", "-entry", "-file-order", "-files"],
-    ...["-hand-to", "-held-files", "-private-files", "-quotes", "-tasks", "-unread-files", "-why"],
+    ...[
+      "-hand-to",
+      "-held-files",
+      "-private-files",
+      "-quotes",
+      "-tasks",
+      "-unread-files",
+      "-why",
+      "-writing",
+    ],
   ].map((part) => `clawtrate.draft${part}.engine:e1|t1`),
   "copied, of its own shape": [
     "clawtrate.draft-sending.engine:e1|t1|s1",

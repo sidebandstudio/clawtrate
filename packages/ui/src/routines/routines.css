@@ -1846,6 +1846,11 @@
   overflow-y: auto;
 }
 
+.r-editor-foot .r-local-runs {
+  flex: 0 0 100%;
+  margin: 0;
+}
+
 .r-next-answer .link-button + .link-button {
   margin-left: 6px;
 }

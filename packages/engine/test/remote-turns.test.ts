@@ -2405,6 +2405,33 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
   });
 
+  it("#6256: a question on another computer that takes several answers says so here, and its program gets each one chosen", async () => {
+    const told: unknown[] = [];
+    const options = ["North", "South", "East"].map((label, at) => ({ id: `${at + 1}`, label }));
+    const at = await machineAndHome(
+      scripted([
+        {
+          ...{ type: "ask", id: "q1", kind: "question", prompt: "Which beds?", options },
+          several: true,
+          reply: (answer) => {
+            told.push(answer);
+            return "Planted.";
+          },
+        },
+      ]),
+    );
+    await at.send("Plan the beds.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([
+        { status: "open", several: true },
+      ]),
+    );
+    const [turn] = await at.turns();
+    const payload = { turnId: turn!.id, requestId: "q1", answer: { optionIds: ["1", "3"] } };
+    expect(await command(at.me, "request.answer", payload)).toMatchObject({ ok: true });
+    await settle(async () => expect(told).toEqual([{ text: "North, East" }]));
+  });
+
   it("#2531: a start the machine never confirms frees the task's lane once its Stop ends the turn", async () => {
     let starts = 0;
     const program = scripted(
@@ -3917,7 +3944,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       expect((await at.turns()).at(-1)).toMatchObject({
         status: "failed",
         failureKind: "machine-away",
-        failureMessage: cutOffLine(),
+        failureMessage: cutOffLine("Pip"),
       }),
     );
     expect(agent.started).toHaveLength(1);
@@ -3983,7 +4010,9 @@ function sessionsOf(...sessions: ScriptStep[][][]): AgentAdapter {
 const CUT_OFF = {
   status: "failed",
   failureKind: "machine-away",
-  failureMessage: "Spare laptop disconnected. We couldn't confirm how this run ended.",
+  failureMessage:
+    "Spare laptop disconnected. We couldn't confirm how this run ended. " +
+    "Check what Pip did before you send it again.",
 };
 
 describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
@@ -5766,6 +5795,18 @@ describe("the home's remote adapter", () => {
       { ...place, asGiven: 1 },
     ].entries())
       expect(said(`bad-${at_}`, bad)).toBeUndefined();
+  });
+
+  it("#6256: a question from another computer that says anything but yes to several answers is shown on no card", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const options = [{ id: "1", label: "North" }];
+    const about = { kind: "question", status: "open", prompt: "Which beds?", options };
+    for (const several of [true, "yes", 1])
+      at.event({ type: "request", turnId: "t1", id: `q-${several}`, ...about, several });
+    expect(at.seen.filter(({ type }) => type === "request")).toMatchObject([
+      { id: "q-true", several: true },
+    ]);
   });
 
   it("#2531: a call a rule stopped there is said in the home's words, and only for a rule of that bot's own", async () => {

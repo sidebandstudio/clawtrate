@@ -2221,6 +2221,25 @@ describe("Setting up an agent in New bot", () => {
     expect(ui.send.mock.calls.filter(([cmd]) => cmd.type === "useFreeModels")).toHaveLength(1);
   });
 
+  it("#8931: free models that take one press come before the agents still to install", async () => {
+    const ui = await open([
+      missing,
+      { agent: "opencode", state: "unknown", freeModels: "offered" } as EngineAgent,
+    ]);
+    await ui.setAccounts([
+      {
+        ...codex,
+        provider: "opencode",
+        id: "opencode:opencode",
+        status: "unknown",
+        freeModels: "offered",
+      },
+    ]);
+    const text = ui.text();
+    expect(text).toContain("setup-install-codex");
+    expect(text.indexOf("setup-free-models")).toBeLessThan(text.indexOf("setup-install-codex"));
+  });
+
   it("#8262: manual setup names the computer, offers both commands and checks again, while a manager sees who can set it up", async () => {
     dimensions.fontScale = 3;
     const rows = [

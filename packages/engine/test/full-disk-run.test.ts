@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
+import { ENGINE_UNCONFIRMED } from "@clawtrate/core";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -342,16 +343,18 @@ async function started(home: string, turns: ScriptStep[][]) {
   const engine = await startEngine({ home, ownerSecret: SECRET, agents, env: {}, clock });
   onTestFinished(() => engine.close());
   const peer = await owner(engine.port);
-  let ids = 0;
-  const command = async (kind: string, payload: Record<string, unknown>) => {
-    const id = `c-${++ids}`;
+  const answered = async (kind: string, payload: Record<string, unknown>) => {
+    const id = randomUUID();
     peer.send({ t: "command", id, kind, payload });
     for (;;) {
       const frame = await peer.next();
-      if (frame.t !== "result" || frame.id !== id) continue;
-      expect(frame).toMatchObject({ ok: true });
-      return (frame.made as string[])[0]!;
+      if (frame.t === "result" && frame.id === id) return frame;
     }
+  };
+  const command = async (kind: string, payload: Record<string, unknown>) => {
+    const frame = await answered(kind, payload);
+    expect(frame).toMatchObject({ ok: true });
+    return (frame.made as string[])[0]!;
   };
   /** The chat's one run, as an app that opens it is told. */
   const turnOf = async (taskId: string) => {
@@ -361,7 +364,7 @@ async function started(home: string, turns: ScriptStep[][]) {
       if (frame.t === "task.snapshot") return (frame.turns as { id: string }[])[0]!.id;
     }
   };
-  return { engine, agent, held, clock, command, turnOf };
+  return { engine, agent, held, clock, answered, command, turnOf };
 }
 
 /** What the record at `home` holds of a chat, read once its engine has closed. */
@@ -442,13 +445,16 @@ async function asked(turns: ScriptStep[][], refuses?: (command: Command | undefi
   return { ...app, home, taskId, turnId, fillUp, makeRoom: () => room?.(), again };
 }
 
+/** What a Stop is answered that reached its bot and isn't saved. */
+const UNCONFIRMED = { ok: false, kind: "unconfirmed", reason: ENGINE_UNCONFIRMED };
+
 it("#5906: a Stop while nothing can be written stops the bot at once, and the chat says so once there is room", async () => {
   const more: ScriptStep = { type: "work", id: "w-1", kind: "command", title: "rm notes" };
   const app = await asked([[HOLD, more, ...SAID]]);
   expect(app.held).toHaveLength(1);
   app.fillUp();
-  // Taken, so the app says nothing of a Stop that failed.
-  await app.command("turn.stop", { turnId: app.turnId });
+  // Nothing of it is saved, so the app is never told that it is done (#8691).
+  expect(await app.answered("turn.stop", { turnId: app.turnId })).toMatchObject(UNCONFIRMED);
   app.held.shift()!();
   await settled();
   await app.again();
@@ -477,7 +483,7 @@ it.each([
   async (_, kinds, { roles, turns }) => {
     const app = await asked([SAID, SAID], (command) => kinds.includes(command?.kind ?? ""));
     app.fillUp();
-    await app.command("turn.stop", { turnId: app.turnId });
+    expect(await app.answered("turn.stop", { turnId: app.turnId })).toMatchObject(UNCONFIRMED);
     await app.again();
     app.makeRoom();
     for (let second = 0; second < 4; second += 1) await app.again();
@@ -488,6 +494,27 @@ it.each([
     expect(now.turns).toEqual(turns);
   },
 );
+
+it("#8691: a Stop that a restart loses before it is saved is never answered as done, and pressed again with room it is", async () => {
+  const app = await asked([[HOLD, ...SAID]], ({ kind } = {} as Command) =>
+    ["turn.hand", "turn.requeue"].includes(kind),
+  );
+  app.fillUp();
+  const { turnId } = app;
+  for (let press = 0; press < 2; press += 1)
+    expect(await app.answered("turn.stop", { turnId })).toMatchObject(UNCONFIRMED);
+  await app.engine.close();
+  app.makeRoom();
+  expect(app.agent.prompts).toEqual([]);
+
+  // Its message still waited for the bot, which is given it now.
+  const next = await started(app.home, [[HOLD, ...SAID]]);
+  await vi.waitFor(() => expect(next.held).toHaveLength(1));
+  expect(next.agent.prompts).toHaveLength(1);
+  expect(await next.answered("turn.stop", { turnId })).toMatchObject({ ok: true, committed: true });
+  await next.engine.close();
+  expect(kept(app.home, app.taskId).turns).toEqual([["stopped", null]]);
+});
 
 it("#5906: the tries end with a deleted chat, and with the engine's close", async () => {
   for (const end of ["delete", "close"]) {
