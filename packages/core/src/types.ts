@@ -135,6 +135,8 @@ export type ConnectionState = {
   routineRestore?: boolean;
   /** The engine can send a message again at its plan's reset (its welcome's `sendsAtReset`). */
   sendsAtReset?: boolean;
+  /** Try again takes along all the person said into a run (its welcome's `sendsRunAgain`). */
+  sendsRunAgain?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
   /**
@@ -369,6 +371,8 @@ export type ConnectionState = {
   profileRev?: number;
   /** On an engine with a team: this person's role may not change the turn limit. */
   cantSetTurnLimit?: true;
+  /** The engine will compare the new reply limit with the number the device reviewed. */
+  checksTurnLimit?: true;
   /**
    * On an engine with a team: its computer is an Owner's to run, with its subscriptions, programs,
    * updates, codes, devices and other computers, and this person is none.
@@ -1006,6 +1010,11 @@ export type Task = {
    */
   loadsTools?: true;
   /**
+   * On the engine, how many whole minutes are left before the time limit stops its run, as the
+   * engine counts them: present only in the last few, and not while the run waits for the person.
+   */
+  limitIn?: number;
+  /**
    * On the engine, its bot has the engine's Mac: present and true only meanwhile, and only on a
    * connection that may watch it.
    */
@@ -1489,6 +1498,8 @@ export type TranscriptItem = {
    */
   settingChange?: {
     changeId: string;
+    /** The program on an install line. Its result can arrive after the bot stopped. */
+    installAgent?: string;
     setting?: string;
     undone: boolean;
     replaced: boolean;

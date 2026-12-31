@@ -11,6 +11,7 @@ import { ChevronIcon, CopyIcon } from "./icons.tsx";
 import { CommandText } from "./CommandText.tsx";
 import { GetHelpButton } from "./help-context.tsx";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
+import { shortcutKeys } from "./shortcut-keys.ts";
 import { MACHINE_WORDS } from "./setup/machine-words.ts";
 
 const PRODUCT_NAME = "Clawtrate";
@@ -26,7 +27,7 @@ export function CommandLine({ command, label }: { command: string; label: string
     if (result === "manual" && codeRef.current) selectContents(codeRef.current);
     setManual(result === "manual");
   };
-  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘C" : "Ctrl+C";
+  const shortcut = shortcutKeys("⌘C");
   return (
     <>
       <div className="command">

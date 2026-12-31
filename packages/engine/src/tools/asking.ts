@@ -54,7 +54,7 @@ export { DECLINED, NOT_ANSWERED, STOPPED };
  */
 export const ACCESS_ENDED =
   "Access to save Gmail drafts on this account ended before this was answered.\n" +
-  "This call saved nothing. The owner can allow it again in Settings › Connections.";
+  "This call saved nothing. Only the owner can restore access.";
 export const CHANGED =
   "What this would do changed while the person was deciding, so their yes doesn't cover it. " +
   `${NOTHING_DONE} Ask again if it should still happen.`;

@@ -738,6 +738,37 @@ describe("bringing bots over", () => {
     );
   });
 
+  it("#8563: each note Hermes parts with a § line is one of its own, also where an import kept them as one", async () => {
+    const made = makeHermesHome();
+    const notes = ["Likes tea.", "The server is in Oslo.", "The cat is Mo."];
+    write(join(made.dir, "memories/MEMORY.md"), notes.join("\n§\n"));
+    const e = await engine({ home: made.root, env: {} });
+    const { bots } = await importAll(e);
+    const botId = bots[0]!.botId!;
+    const place = { record: e.record, botsRoot: e.botsRoot };
+    const listed = () =>
+      listMemory(place, botId)
+        .items.filter(({ file }) => file === "MEMORY.md")
+        .map(({ text, source, broughtFrom, updatedAt }) => [
+          ...[text, source.by, broughtFrom, updatedAt],
+        ]);
+    const came = listed();
+    expect(came.map(([text]) => text)).toEqual(notes);
+    expect(came.map(([, by, from]) => [by, from])).toEqual(notes.map(() => ["earlier", "hermes"]));
+
+    // As the engine kept them before it knew the sign: one note, looked at once.
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    const file = `bot/${botId}/MEMORY.md`;
+    db.prepare("DELETE FROM memory_items WHERE file = ? AND text <> ?").run(file, notes[0]!);
+    db.prepare("UPDATE memory_items SET text = ? WHERE file = ?").run(notes.join("\n§\n"), file);
+    db.close();
+
+    const taskId = e.record.shell().tasks.find((task) => task.botId === botId)!.id;
+    const by = { by: "bot" as const, botId, taskId, turnId: null };
+    expect(forget(place, botId, taskId, "bot", notes[1]!, by, T0)?.text).toBe(notes[1]);
+    expect(listed()).toEqual([came[0], came[2]]);
+  });
+
   describe("#6692: what came with an import", () => {
     async function broughtFacts(facts0 = "- The gate opens at six.\n- The barn is red.\n") {
       const made = makeHome();

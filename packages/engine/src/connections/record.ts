@@ -52,14 +52,15 @@ export function connectionHash(kind: string, payload: Payload): string | null {
     .digest("hex");
 }
 
-// Only simple mailbox addresses. In particular, never accept a URL or its user information.
+// Only simple mailbox addresses, with the apostrophe of an O'Brien: Google Workspace allows one.
+// In particular, never accept a URL or its user information.
 export function mailbox(address: unknown): address is string {
   if (typeof address !== "string" || address.length > 254) return false;
   const [local, domain, extra] = address.split("@");
   return (
     !!local &&
     local.length <= 64 &&
-    /^[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*$/i.test(local) &&
+    /^[a-z0-9_'+-]+(?:\.[a-z0-9_'+-]+)*$/i.test(local) &&
     extra === undefined &&
     !!domain &&
     domain.includes(".") &&

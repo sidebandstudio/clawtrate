@@ -943,6 +943,78 @@ describe("routines on the engine", () => {
     ).toEqual(["First", "Renamed"]);
   });
 
+  it("#6346: says the list couldn't be read when only the look at a running routine fails, until the next read, and nothing once the connection changed", async () => {
+    const { address } = await engine([[{ type: "pause", ms: 1 }]], {
+      agent: { clock: { sleep: () => new Promise(() => {}) } },
+    });
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-1",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    await me.apply({ type: "runRoutineNow", id, listedOn: listedOn(me), stamp: stamp(me.client) });
+    const running = () => listed(me)[0]?.lastTurn === "running";
+    await until(me.client, running);
+    const reload = () => me.apply({ type: "refreshRoutines" });
+    const read = me.client.read.bind(me.client);
+    const kinds: string[] = [];
+    let look: (() => Promise<never>) | null = null;
+    vi.spyOn(me.client, "read").mockImplementation((kind, payload) => {
+      kinds.push(kind);
+      return kind === "checkin.get" && look ? look() : read(kind, payload);
+    });
+    // Once a read of its own is all that goes on, the list reads the same from then on: only the
+    // running routine is looked at again.
+    await vi.waitFor(async () => {
+      kinds.length = 0;
+      await reload();
+      expect(kinds).toEqual(["checkins.list", "checkin.get", "checkin.runs"]);
+    });
+    kinds.length = 0;
+    look = () => Promise.reject(new Error("The connection failed."));
+    await reload();
+    expect(kinds).toEqual(["checkins.list", "checkin.get"]);
+    expect(me.client.state.routines).toMatchObject({
+      ...{ status: "error", error: "The connection failed." },
+      routines: [{ id, lastTurn: "running" }],
+    });
+    look = null;
+    await reload();
+    expect(me.client.state.routines).toMatchObject({ status: "loaded", error: null });
+    expect(running()).toBe(true);
+
+    // One that fails only once the app is connected anew says nothing of the new connection.
+    const asked = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<never>();
+    look = () => {
+      asked.resolve();
+      return answer.promise;
+    };
+    const late = reload();
+    await asked.promise;
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status !== "connected");
+    me.clock.advance(RETRY_FIRST_MS);
+    await connected(me.client);
+    const said: unknown[] = [];
+    me.client.store.subscribe(() => said.push(me.client.state.routines.error));
+    look = null;
+    answer.reject(new Error("The connection failed."));
+    await late;
+    await until(
+      me.client,
+      ({ routines }) => routines.listedOn === me.client.state.connection.hello,
+    );
+    expect(said.filter(Boolean)).toEqual([]);
+    expect(running()).toBe(true);
+  });
+
   it("shows a routine brought over as paused, and turns it on", async () => {
     const first = await engine([]);
     const maker = await peer(first.address);

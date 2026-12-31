@@ -69,13 +69,15 @@ function NeedsRecording({ name, open }: { name: string; open: (() => void) | und
       <div role="status">
         <h2>Clawtrate needs Screen Recording on {name}</h2>
         <p>
-          Turn on Clawtrate in System Settings{open ? "" : " there"}. This only lets it see the
-          screen. Clicking and typing need Accessibility too.
+          {open
+            ? "This lets Clawtrate see the screen."
+            : `Turn on Screen Recording for Clawtrate on ${name}.`}{" "}
+          Clicking and typing need Accessibility too.
         </p>
       </div>
       {open && (
         <button type="button" className="button" data-variant="primary" onClick={open}>
-          Open System Settings
+          Turn on
         </button>
       )}
     </div>
@@ -551,6 +553,11 @@ function MacViewer({
           </span>
         ) : (
           <>
+            {paired && (
+              <span className="screen-name" title={name}>
+                {name}
+              </span>
+            )}
             <div role="group" aria-label="Control">
               <button
                 type="button"

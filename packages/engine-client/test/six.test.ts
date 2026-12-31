@@ -106,6 +106,21 @@ describe("the turn time limit, on the engine", () => {
     ]);
   });
 
+  it("#7517: the engine refuses a limit changed since the device last saw it", async () => {
+    const { e, me } = await task();
+    const other = await peer(e.address);
+    await until(other.client, (state) => state.turnLimitMinutes === 50);
+    await me.apply({ type: "setTurnLimit", minutes: 90, stamp: held(me) });
+    const save = { type: "setTurnLimit", minutes: 10, stamp: held(other) };
+    await expect(other.apply(parseBridgeCommand({ ...save, seen: 50 }))).rejects.toThrow(
+      "90 minutes",
+    );
+    await until(other.client, (state) => state.turnLimitMinutes === 90);
+    expect(other.client.state.connection.checksTurnLimit).toBe(true);
+    await other.apply(parseBridgeCommand({ ...save, seen: 90 }));
+    await until(me.client, (state) => state.turnLimitMinutes === 10);
+  });
+
   it("#3617: whether this person's role may set it is in the state while the engine says so", async () => {
     const { e, me } = await task();
     let member = true;

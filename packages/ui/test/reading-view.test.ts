@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { pillMenu, selectAllKey, stepKey } from "../src/work/ReadingBar.tsx";
 import { pagedText } from "../src/work/reading-ask.ts";
+import { shortcutKeys } from "../src/shortcut-keys.ts";
 
 const facts: Array<[string, string]> = [
   ["Name", "reviews-draft.pdf"],
@@ -30,8 +31,8 @@ describe("F-307: the reading view's title pill", () => {
     // The facts once: the title names it, so its name isn't a line again.
     expect(entries[0]).toMatchObject({ kind: "head", lines: ["Type: PDF", "Size: 861 B"] });
     expect(entries.slice(2).map((entry) => ("hint" in entry ? entry.hint : null))).toEqual([
-      "⌥⌘←",
-      "⌥⌘→",
+      shortcutKeys("⌥⌘←"),
+      shortcutKeys("⌥⌘→"),
     ]);
   });
 

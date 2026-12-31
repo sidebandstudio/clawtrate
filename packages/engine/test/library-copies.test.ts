@@ -302,7 +302,7 @@ function setUp() {
   db.close();
   mkdirSync(join(home, "bots"));
   for (const id of ["bot-1", "bot-2"]) {
-    createBot(join(home, "bots"), { id, name: id, agent: "codex" });
+    createBot(join(home, "bots"), { id, name: id, agent: "codex", at: 0 });
   }
   const at = open(home);
   at.put("skills/tide/SKILL.md", main("One."), 0o644, "bot-1");
@@ -768,7 +768,9 @@ describe("a shared skill in the folder of each bot it is on for", () => {
     const time = vi.spyOn(performance, "now").mockImplementation(() => now);
     onTestFinished(() => time.mockRestore());
     onTestFinished(() => (disk.before = undefined));
-    disk.before = () => void (now = LIBRARY_PLACE_MAX_MS + 1);
+    disk.before = (what) => {
+      if (what !== "openSync") now = LIBRARY_PLACE_MAX_MS + 1;
+    };
     await run();
     disk.before = undefined;
     expect(Object.keys(skills())).toEqual(["moon/SKILL.md"]);
