@@ -6,6 +6,7 @@
 
 import {
   initialState,
+  STOPPED_BEFORE_IT_REACHED,
   type BotBinding,
   type BridgeCommand,
   type CatalogModel,
@@ -20,8 +21,14 @@ import { transcriptOf } from "../../../packages/engine-client/src/fold/transcrip
 import { writeView } from "../../../packages/ui/src/actions/view-state.ts";
 import { RUNS_ON_WORDS, untilWords } from "../../../packages/ui/src/bots/runs-on-words.ts";
 import { WarnIcon } from "../src/components/icons.tsx";
-import { TurnError } from "../src/components/RunEnd.tsx";
-import { endingRows, type TurnErrorRow } from "../src/presentation/endings.ts";
+import { StopNote, TurnError } from "../src/components/RunEnd.tsx";
+import {
+  endingRows,
+  withoutSendAgain,
+  type StopNoteRow,
+  type TurnErrorRow,
+} from "../src/presentation/endings.ts";
+import { withTeam } from "../src/presentation/outbox.ts";
 import { chatRows } from "../src/transcript.ts";
 import type * as MobileRuntime from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -722,5 +729,100 @@ describe("#5258: the used-up card, on iPhone", () => {
         expect(drawnIds()).not.toContain("turn-error-try-at-reset");
       }
     });
+  });
+});
+
+describe("#8692: a run stopped before its bot had the message, on iPhone", () => {
+  const NEVER = "Stopped before it reached the bot.";
+  const STOPPED = { status: "stopped", failureKind: null, failureMessage: null } as Partial<Turn>;
+  /** The chat with that run, its message `asked` as well. */
+  const early = (handed = false, asked: object = {}, more: object = {}) => {
+    const state = stateWith(handed, OPENED, { ...STOPPED, stopRequested: true, startedAt: null });
+    const { items, runs, ...rest } = state.transcripts[KEY]!;
+    const transcript = {
+      ...rest,
+      items: items.map((item) => ({ ...item, ...asked })),
+      runs: runs.map((run) => ({ ...run, ...more })),
+    };
+    return { ...state, transcripts: { [KEY]: transcript } } as ClawtrateState;
+  };
+  const noteOf = (state: ClawtrateState, writes = true) => {
+    const transcript = state.transcripts[KEY]!;
+    return endingRows(transcript.runs[0]!, transcript, "Ada", writes, [], "Garden Mac").find(
+      (row): row is StopNoteRow => row.kind === "ending",
+    )!;
+  };
+  const drawn = async (state: ClawtrateState, send: (command: BridgeCommand) => Promise<void>) => {
+    runtime.mockReturnValue({
+      client: { store: { get: () => state, subscribe: () => () => {} } },
+      ...{ send, redact: (text: string) => text, engine: true },
+    });
+    const env = { taskKey: KEY, botId: "ada", bot: "Ada", opened: OPENED };
+    await act(async () => {
+      view = create(
+        createElement(
+          ThemeContext.Provider,
+          { value: themeFor("dark") },
+          createElement(StopNote, { row: noteOf(early()), env }),
+        ),
+      );
+    });
+    const button = view!.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "stop-note-send-again",
+    );
+    return () => act(async () => button.props.onPress({ nativeEvent: {} }));
+  };
+
+  it("#8692: says so and offers Send again, and one the bot had reads as before", () => {
+    expect(noteOf(early())).toMatchObject({
+      ...{ lead: NEVER, text: STOPPED_BEFORE_IT_REACHED, sendAgain: true },
+    });
+    const had = noteOf(early(true));
+    expect(had.text).toBe("Stopped. Completed actions are not undone.");
+    expect(had.sendAgain).toBeUndefined();
+  });
+
+  it.each([
+    ["it went again", {}, { sentAgain: true }],
+    ["a routine sent it", { sender: "check-in" }, {}],
+    ["another bot sent it", { sender: "bot" }, {}],
+    ["someone else sent it", { from: { name: "Sam" } }, {}],
+    ["it came from Slack", { via: "slack" }, {}],
+    ["it came from Discord", { via: "discord" }, {}],
+  ])("#8692: offers nothing once or where %s", (_, asked, more) => {
+    const note = noteOf(early(false, asked, more));
+    expect(note.text).toBe(NEVER);
+    expect(note.sendAgain).toBeUndefined();
+  });
+
+  it("#8692: offers nothing to who can't write there, or to whose messages the bot doesn't take", () => {
+    expect(noteOf(early(), false)).toEqual(withoutSendAgain(noteOf(early())));
+    const [row] = withTeam([noteOf(early())], { cantChat: true });
+    expect(row).toEqual(withoutSendAgain(noteOf(early())));
+    expect(row).toMatchObject({ text: NEVER });
+    expect(row).not.toHaveProperty("sendAgain");
+    expect(withTeam([noteOf(early())], {})[0]).toHaveProperty("sendAgain", true);
+  });
+
+  it("#8692: a press sends the message by its id, once while it goes, and says why when refused", async () => {
+    const sent: BridgeCommand[] = [];
+    const going = Promise.withResolvers<void>();
+    const press = await drawn(early(), (command) => (sent.push(command), going.promise));
+    await press();
+    await press();
+    expect(sent).toEqual([{ type: "sendAgain", key: KEY, messageId: "m1" }]);
+    await act(async () => going.reject(new Error("That file is gone.")));
+    expect(textOf("stop-note-refused")).toBe("Couldn't send it again: That file is gone.");
+    await press();
+    expect(sent).toHaveLength(2);
+  });
+
+  it("#8692: a press sends nothing once another device sent it", async () => {
+    const sent: BridgeCommand[] = [];
+    const press = await drawn(early(false, {}, { sentAgain: true }), async (command) => {
+      sent.push(command);
+    });
+    await press();
+    expect(sent).toEqual([]);
   });
 });
