@@ -82,6 +82,42 @@ const everybodysDayIsUsedUp = async () => {
 };
 
 describe("A mention in a server", () => {
+  it("#5897: a bare mention gets one hint in the channel without opening a thread or starting a run", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "channel");
+    await server.ready(server.listen());
+    const message = server.message({ content: `  <@!${ME}>  ` });
+    server.gateway.happen("MESSAGE_CREATE", message);
+    await soon(() => expect(server.gateway.texts(CHANNEL)).toEqual([LINES.askQuestion()]));
+    expect(server.gateway.asked.some(({ call }) => call.endsWith("/threads"))).toBe(false);
+    expect(engine.deliveries).toEqual([]);
+  });
+
+  it("#5897: a mention with just a file still reaches the bot in a thread", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "channel");
+    await server.ready(server.listen());
+    const id = "710000000000000001";
+    const message = server.message({
+      content: `<@${ME}>`,
+      attachments: [
+        {
+          id,
+          filename: "notes.txt",
+          size: 1,
+          url: "https://cdn.discordapp.com/attachments/1/2/notes.txt",
+        },
+      ],
+    });
+    server.gateway.happen("MESSAGE_CREATE", message);
+    expect(await engine.seen("event")).toMatchObject({
+      kind: "message",
+      threadId: message.id,
+      text: "",
+      files: [{ id }],
+    });
+  });
+
   it("#4187: opens a thread, says it works, and only its person sees the answer before Post", async () => {
     const at = await ready();
     const { delivery, engine, thread } = at;

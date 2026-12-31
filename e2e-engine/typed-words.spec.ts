@@ -286,7 +286,9 @@ test("#7284: a send still on its way leaves Enter and Review unable to send the 
     const box = page.getByTestId("composer-input");
     await box.fill("Save this message");
     await ownAnswer(page).fill("Near the gate");
-    await sendAnswer(page);
+    // The run that asked was stopped: Enter alone doesn't send its answer.
+    await expect(card(page).getByRole("button", { name: "Send as new message" })).toBeEnabled();
+    await ownAnswer(page).press("ControlOrMeta+Enter");
     await expect.poll(() => !!release).toBe(true);
     await other.call({
       type: "answerQuestion",

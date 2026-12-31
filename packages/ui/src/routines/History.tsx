@@ -7,14 +7,16 @@ import {
   CLOCK_HOURS,
   withOlderRuns,
   type Bot,
+  type ClawtrateState,
   type RoutineHistory,
   type RoutineHistoryRun,
   type RoutineRun,
 } from "@clawtrate/core";
 import { useState } from "react";
 import { Avatar } from "../Avatar.tsx";
+import { awayLine } from "../background-engine.ts";
 import { awayWait } from "../bots/works-on-words.ts";
-import { useBridge, useClawtrateSelector } from "../bridge.tsx";
+import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { ChevronIcon, ClockIcon } from "../icons.tsx";
 import { useKeyedRead } from "./read.ts";
 import { runTime } from "./runHistory.ts";
@@ -32,15 +34,28 @@ const clock = (ms: number) =>
 /** Where a run is named: that a person's Run now started it, or tried to. */
 export const STARTED_BY_HAND = "Started by hand";
 
+const awayOf = ({ connection }: ClawtrateState) => ({
+  asleep: awayLine(connection, "asleep"),
+  closed: awayLine(connection, "closed"),
+  unknown: awayLine(connection),
+});
+/**
+ * Why nothing ran on the computer in use, by what is known of it. Its words alone: the connection can
+ * be a new object each time a bot writes, and nothing is drawn again for that.
+ */
+export const useAway = () => useClawtrateSelector(awayOf, shallowEqual);
+
 /** How a run went, in a few words, and the tone it takes; once it went well, `reply` if given. */
 export function outcomeOf(
   run: RoutineRun,
   wait: string | undefined,
   reply: string | null = null,
+  /** Why nothing ran, for a missed one (`awayLine`). */
+  away?: string,
 ): { text: string; tone?: "warn" | "danger" } {
   if (run.waiting) return { text: "Waiting for you", tone: "warn" };
   if (run.status !== "ok") {
-    const { text, mark } = runOutcome(run, true);
+    const { text, mark } = runOutcome(run, true, wait, away);
     return { text, ...(mark === "failed" ? { tone: "danger" as const } : {}) };
   }
   if (run.turn === "running") return { text: wait ?? ENGINE_RUN.running };
@@ -72,6 +87,7 @@ export function History({
 }) {
   const bridge = useBridge();
   const workMachines = useClawtrateSelector((state) => state.workMachines);
+  const away = useAway();
   const readKey = `${gateway}:${target}:${bot ?? ""}:${revision}`;
   const [first, retry] = useKeyedRead(readKey, () =>
     bridge.invoke({ type: "readRoutineHistory", botId: bot, offset: 0 }),
@@ -150,7 +166,7 @@ export function History({
               const owner = ownerOf(run.botId);
               const wait = awayWait(workMachines, run);
               // A run's reply, as its bot began it; else how its turn ended.
-              const outcome = outcomeOf(run, wait, run.summary);
+              const outcome = outcomeOf(run, wait, run.summary, away[run.missed ?? "unknown"]);
               // Pages follow the time recorded. A miss may have been due on an earlier day.
               const earlier =
                 run.skip === "missed" &&

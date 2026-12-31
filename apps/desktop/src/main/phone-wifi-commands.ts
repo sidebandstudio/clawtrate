@@ -4,6 +4,8 @@
 // app's own page while it is still there (`caller`), on this computer's own engine, and always as a
 // value with a kind. Nothing is thrown out of the IPC handler.
 
+import { lstatSync, type Stats } from "node:fs";
+import { win32 } from "node:path";
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
 import type { PhoneWifiHost } from "../host/phone-wifi.ts";
 
@@ -79,6 +81,45 @@ export async function openTailscaleCertificates(
   try {
     await open("https://login.tailscale.com/admin/dns");
     return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Fixed install locations only. As for the engine's own starter, no PATH or Windows junctions. */
+export function tailscaleApp(
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+  inspect: (path: string) => Pick<Stats, "isSymbolicLink" | "isDirectory" | "isFile"> = lstatSync,
+): string | undefined {
+  if (platform === "darwin") return "/Applications/Tailscale.app";
+  if (platform !== "win32") return;
+  const folder = env.ProgramW6432 || env.ProgramFiles;
+  if (!folder || !/^[a-z]:\\/i.test(folder)) return;
+  const path = win32.join(folder, "Tailscale", "tailscale-ipn.exe");
+  const parts = path.split("\\");
+  try {
+    for (let n = 2; n <= parts.length; n++) {
+      const entry = inspect(parts.slice(0, n).join("\\"));
+      if (entry.isSymbolicLink() || !(n === parts.length ? entry.isFile() : entry.isDirectory()))
+        return;
+    }
+  } catch {
+    return;
+  }
+  return path;
+}
+
+/** Electron answers with an empty string on success. Never pass a path from the page. */
+export async function openTailscaleApp(
+  fromApp: boolean,
+  open: (path: string) => Promise<string>,
+  installed = () => tailscaleApp(process.platform, process.env),
+): Promise<boolean> {
+  if (!fromApp) return false;
+  try {
+    const path = installed();
+    return !!path && (await open(path)) === "";
   } catch {
     return false;
   }

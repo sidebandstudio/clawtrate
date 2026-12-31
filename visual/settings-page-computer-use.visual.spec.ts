@@ -427,6 +427,59 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           expect((await bots.boundingBox())!.y).toBeCloseTo(before, 0);
         });
 
+      if (theme === "dark")
+        test("#8694: Computer use shows an unanswered screen check beside the known answer and checks again without opening a pane", async ({
+          page,
+        }) => {
+          const section = await computerUse(
+            page,
+            theme,
+            "&mac-permissions=accessibility",
+            "otto",
+            () =>
+              page.evaluate(() => {
+                const win = window as unknown as {
+                  clawtrateFixture: { macPermissions: { read(): Promise<unknown> } };
+                  reply: (answer: unknown) => void;
+                };
+                win.clawtrateFixture.macPermissions.read = () =>
+                  new Promise((resolve) => (win.reply = resolve));
+              }),
+          );
+          const group = section.getByRole("group", { name: "Mac permissions" });
+          const recording = section.getByTestId("computer-use-recording");
+          const answer = (recording: boolean | null) =>
+            page.evaluate(
+              (recording) =>
+                (window as unknown as { reply(answer: unknown): void }).reply({
+                  recording,
+                  accessibility: true,
+                }),
+              recording,
+            );
+          await expect(recording).toHaveAccessibleName("Screen Recording Checking…");
+          await expect(recording).toBeDisabled();
+          await picture(group, name("checking"));
+          await answer(null);
+          await expect(recording).toHaveAccessibleName("Screen Recording Couldn't check");
+          await expect(recording).toBeDisabled();
+          await expect(section.getByTestId("computer-use-accessibility")).toHaveAccessibleName(
+            "Accessibility On",
+          );
+          await expect(section.getByTestId("computer-use-set-up")).toHaveCount(0);
+          await picture(group, name("unanswered"));
+          await group.getByRole("button", { name: "Check again" }).click();
+          await expect(recording).toHaveAccessibleName("Screen Recording Checking…");
+          await answer(true);
+          await expect(recording).toHaveAccessibleName("Screen Recording On");
+          await expect(group.getByRole("button", { name: "Check again" })).toHaveCount(0);
+          expect(
+            await page.evaluate(
+              () => (window as unknown as { clawtratePanesOpened: string[] }).clawtratePanesOpened,
+            ),
+          ).toEqual([]);
+        });
+
       test("#5649: when macOS can't be asked, the two rows and the bots under them stay in place, without On or Off", async ({
         page,
       }) => {
@@ -444,9 +497,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         });
         await expect(rows.filter({ hasText: /\b(On|Off)$/u })).toHaveCount(0);
         for (const [index, name] of ["Screen Recording", "Accessibility"].entries())
-          await expect(rows.nth(index)).toHaveAccessibleName(
-            `${name} Clawtrate can’t tell right now whether ${name} is on.`,
-          );
+          await expect(rows.nth(index)).toHaveAccessibleName(`${name} Couldn't check`);
         expect((await bots.boundingBox())!.y).toBeCloseTo(before, 0);
       });
 

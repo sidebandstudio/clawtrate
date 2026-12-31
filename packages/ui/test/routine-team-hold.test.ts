@@ -419,6 +419,20 @@ describe("an open routine menu", () => {
     expect(!!view.named("Delete routine")).toBe(false);
   });
 
+  it("#6698: the menu closes when a routine's file changes or goes missing without a revision", async () => {
+    const row = { ...paused, fileIds: ["a"] };
+    const view = await shown(stateOf([row]));
+    await view.press(view.named(more));
+    await view.become(stateOf([{ ...row, fileIds: ["a"] }]));
+    expect(!!view.named("Run once now")).toBe(true);
+    const replaced = { ...row, fileIds: ["b"] };
+    await view.become(stateOf([replaced]));
+    expect(!!view.named("Run once now")).toBe(false);
+    await view.press(view.named(more));
+    await view.become(stateOf([{ ...replaced, lostFiles: 1 }]));
+    expect(!!view.named("Run once now")).toBe(false);
+  });
+
   it("#7211: without a revision a change of instruction closes More too", async () => {
     const view = await shown(stateOf([paused]));
     await view.press(view.named(more));
@@ -467,8 +481,10 @@ describe("an open routine menu", () => {
       expect(run.props["aria-disabled"]).toBe(true);
       expect(run.props.onClick).toBeUndefined();
       // Only Run now waits: the menu is still there, and says why.
-      expect(run.props["aria-description"]).toMatch(
-        detail === first ? /^Update Clawtrate on / : /^This routine just changed\.$/,
+      expect(run.props["aria-description"]).toBe(
+        detail === first
+          ? "The engine on this Mac needs an update to run this routine from here."
+          : "This routine just changed.",
       );
       expect(view.named("Delete routine").props.onClick).toBeDefined();
     }

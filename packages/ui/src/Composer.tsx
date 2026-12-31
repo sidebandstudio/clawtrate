@@ -42,6 +42,7 @@ import {
   type ClawtrateBridge,
   type LinkedThread,
   type Bot,
+  type ClawtrateState,
   type MenuRow,
   type MeantFor,
   type OutgoingMessage,
@@ -649,6 +650,19 @@ export function followDraft(
   moveQuotes(gatewayId, from, to);
   return text === drawn;
 }
+
+/** Whether a question is open in the chat of the draft `home`, as its engine lists that. */
+const asksIn = ({ botHomes, connection, tasksByBot }: ClawtrateState, home: string): boolean =>
+  (botHomes ?? [{ gatewayId: connection.gatewayId, tasksByBot }]).some((on) =>
+    Object.values(on.tasksByBot)
+      .flat()
+      .some(
+        (task) => task.waitingFor === "question" && home === `engine:${on.gatewayId}|${task.key}`,
+      ),
+  );
+
+/** A question the list alone tells of: which one it is, and whether it asks for a secret, isn't said. */
+const LISTED_ASK = { question: null, secret: false };
 
 /** What Edit gives back of a waiting message. */
 type TakenBack = Pick<
@@ -1376,6 +1390,7 @@ export function Composer({
     name: string;
     atWork: boolean;
     members: readonly string[];
+    paused?: readonly string[];
     open?: OpenChatBox | null;
     /** Who gets what is written here, where the team has changed since the chat began. */
     receives?: string | null;
@@ -2053,6 +2068,10 @@ export function Composer({
   // it does as this is first drawn: a chat not open yet has no list to read. A read that failed is
   // asked again only once either changes; until then the chip stays.
   const chipsBack = useRef(tokens);
+  const teamHeld = useClawtrateSelector(
+    (state) => state.tasksByBot[bot.id]?.find((task) => task.key === taskKey)?.teamHeld,
+  );
+  const teamWait = teamHeld ? `${bot.name} is paused on this team. Sends after Resume.` : null;
   const taskListed = useClawtrateSelector(
     (state) => state.tasksByBot[bot.id]?.some((task) => task.key === taskKey) === true,
   );
@@ -2089,23 +2108,30 @@ export function Composer({
   );
   /**
    * Whether a message put in the box would be the answer to a question there. One that was queued
-   * behind that question goes in as that again, where the box has no answer yet.
+   * behind that question goes in as that again, where the box has no answer yet. One the person took
+   * out themselves (`edited`) goes ahead of an answer whose question has gone, as Edit puts it there.
    */
-  const boxAnswers = useCallback((queuedOn: string | null) => {
-    const home = draftHome(draftNow.current);
-    const words = readDraft(home).trim() !== "";
-    if (words && isSecretDraft(home)) return true;
-    const asks = asksNow.current;
-    if (asks === null) return false;
-    return words || asks.secret || queuedOn === null || asks.question !== queuedOn;
-  }, []);
+  const boxAnswers = useCallback(
+    (queuedOn: string | null, edited = false) => {
+      const home = draftHome(draftNow.current);
+      const words = readDraft(home).trim() !== "";
+      if (words && isSecretDraft(home)) return true;
+      // Once this box is gone it no longer hears of a question: the engine's list says.
+      const listed = !here.current && asksIn(bridge.getState(), home);
+      const asks = here.current ? asksNow.current : listed ? LISTED_ASK : null;
+      // An answer that was begun is one still with its question gone, or begun in another box.
+      if (asks === null) return words && !edited && draftAnswers(home) !== null;
+      return words || asks.secret || queuedOn === null || asks.question !== queuedOn;
+    },
+    [bridge],
+  );
   /**
    * Whether the box holds what a message for `to` can't go in with: an answer, or anything for
    * another bot, as either would then go where the other does.
    */
   const boxTaken = useCallback(
-    (to: HandTo | null, queuedOn: string | null, apart = false) => {
-      if (boxAnswers(queuedOn)) return true;
+    (to: HandTo | null, queuedOn: string | null, apart = false, edited = false) => {
+      if (boxAnswers(queuedOn, edited)) return true;
       const home = draftHome(draftNow.current);
       // A send empties this window's box. Another window may since have filled it for a
       // different bot or a question. Leave the return beside that draft, also on a later retry.
@@ -2206,7 +2232,8 @@ export function Composer({
         keptOut.current = true;
         return why;
       }
-      if (!there && (behind || boxTaken(send.handTo, queuedOn, send.checking))) return why;
+      const edited = send.edit !== undefined;
+      if (!there && (behind || boxTaken(send.handTo, queuedOn, send.checking, edited))) return why;
       // A completed write already had its recipient. Another window may have chosen one since.
       if (!there) {
         returnDraftApp(home, send.app);
@@ -2758,14 +2785,21 @@ export function Composer({
   // While a secret is asked for, whatever else keeps the box from answering now.
   const asks = secret !== null || (view.answers !== null && view.mode === "hold");
   const { queueQuestion } = view;
+  // Until the chat is read on this connection, the engine's list says whether a question is open.
+  const notRead = transcript?.status !== "ready" || transcript.behind === true;
+  const listAsks = useClawtrateSelector(
+    (state) => engine && notRead && asksIn(state, draftHome(draftKey)),
+  );
   useLayoutEffect(() => {
-    asksNow.current = asks ? { question: queueQuestion, secret: secret !== null } : null;
-  }, [asks, queueQuestion, secret]);
+    if (asks) asksNow.current = { question: queueQuestion, secret: secret !== null };
+    else asksNow.current = listAsks ? LISTED_ASK : null;
+  }, [asks, listAsks, queueQuestion, secret]);
   // What came back and waits for the box goes in once that is free. Also with no connection: the
   // host may have it on its way still, or have seen its end.
   const boxFree =
     !answering &&
     !asks &&
+    !listAsks &&
     handTo === null &&
     !holdsContent({ text, files, tokens, quotes, linked: taskKeys });
   const cameToWait = useSyncExternalStore(onKeptSends, sendsBack, sendsBack);
@@ -3194,6 +3228,7 @@ export function Composer({
             type: "answerQuestion",
             key: taskKey,
             questionId: question.id,
+            ...(engine && !view.asMessage && { liveOnly: true as const }),
             answers: answersOf(question.questions, {
               [question.questions[0]!.id]: typedDraft(words),
             }),
@@ -3627,7 +3662,7 @@ export function Composer({
           open.onSent();
         }
         if (view.mode === "hold") onAnnounce(engine ? "Message accepted" : "Held until you answer");
-        else if (how === "queue" || view.stopping) onAnnounce(queuedWords(runsHeld));
+        else if (how === "queue" || view.stopping) onAnnounce(teamWait ?? queuedWords(runsHeld));
       } catch (error) {
         // The engine took it, and its message is in the conversation or on its way there: it isn't
         // given back to be sent twice. A new task's says so here, since none of it shows in this one.
@@ -3747,6 +3782,7 @@ export function Composer({
       view,
       behind,
       mayStop,
+      teamWait,
       teamName,
       stop,
       runId,
@@ -4059,6 +4095,7 @@ export function Composer({
     const line = openChat
       ? TEAM_BOX_WORDS.goesTo(name, whoMaySee(openChat.botIds, team!.members))
       : HAND_TO_WORDS.line(name, bot.name);
+    if (team?.paused?.includes(botId)) return `${name} is paused. This message will wait. ${line}`;
     return outsideTeam(botId) ? `${TEAM_BOX_WORDS.outsideLine(name)} ${line}` : line;
   };
   const choose = (row: MenuRow) => {
@@ -4734,6 +4771,7 @@ export function Composer({
       <ShelfRow
         key={message.id}
         message={message}
+        teamWait={teamWait}
         by={namedAfter(message, shelf[index - 1])}
         machines={workMachines}
         runsHeld={runsHeld}
@@ -4964,7 +5002,9 @@ export function Composer({
   } else if (team?.receives && connected)
     rows.push(
       <div className="shelf-row" data-wrap="" key="team-receives" data-testid="team-receives">
-        <span className="shelf-text">{team.receives}</span>
+        <span className="shelf-text" role={team.paused?.length ? "status" : undefined}>
+          {team.receives}
+        </span>
       </div>,
     );
   else if (openChat?.empty && connected)
@@ -6202,6 +6242,7 @@ function SendWith({
  */
 export function ShelfRow({
   message,
+  teamWait = null,
   by = null,
   machines,
   runsHeld = false,
@@ -6219,6 +6260,7 @@ export function ShelfRow({
   takesBack = true,
 }: {
   message: OutgoingMessage;
+  teamWait?: string | null;
   /** With a team, someone else's name, over the first of their messages in a row. */
   by?: string | null;
   machines?: readonly WorkMachine[] | undefined;
@@ -6259,7 +6301,7 @@ export function ShelfRow({
   const wait = waitingComputer(machines, message.waitsFor, canEdit);
   // Nothing can be told on a computer that isn't connected, nor while it asks where to go.
   const meantFor = message.onItsWay ? undefined : message.meantFor;
-  const waits = wait !== undefined || meantFor !== undefined;
+  const waits = wait !== undefined || meantFor !== undefined || teamWait !== null;
   const noRoom = useNoRoom(message);
   useLayoutEffect(() => {
     if (waits && steering.current) {
@@ -6391,8 +6433,8 @@ export function ShelfRow({
       ? "Held until you answer"
       : meantFor
         ? null
-        : (wait?.label ?? queuedWords(runsHeld));
-  const explained = meantFor !== undefined || wait?.removed === true;
+        : (teamWait ?? wait?.label ?? queuedWords(runsHeld));
+  const explained = meantFor !== undefined || wait?.removed === true || teamWait !== null;
   const edit = (
     <button
       ref={canEdit ? recovery : undefined}

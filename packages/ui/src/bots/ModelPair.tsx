@@ -229,6 +229,7 @@ export function ModelPair({
   list,
   model,
   effort,
+  savedEffort,
   disabled,
   onModel,
   onEffort,
@@ -246,6 +247,8 @@ export function ModelPair({
   model: string | null;
   /** The effort as the screen resolved it from the model's row: what it shows and what it sends. */
   effort: string | null;
+  /** In Settings, choosing the displayed fallback replaces a level the model dropped. */
+  savedEffort?: string | null;
   disabled: boolean;
   /** The model's row, when the agent lists it: its levels decide the effort. */
   onModel: (model: string, row: CatalogModel | undefined) => void;
@@ -358,6 +361,7 @@ export function ModelPair({
   const levels = menu.row?.levels ?? [];
   // A model with no levels has no Effort control: Model takes the row.
   const noEffort = levels.length === 0;
+  const replace = savedEffort != null && effort !== null && savedEffort !== effort;
   return (
     <>
       <div
@@ -406,6 +410,7 @@ export function ModelPair({
             value={levels.length > 0 && effort ? effort : "Not offered"}
             choices={levels.map((level) => ({ value: level, label: levelWord(level) }))}
             onChoose={onEffort}
+            {...(replace && { onKeep: () => onEffort(effort) })}
             disabled={disabled || levels.length === 0}
             testId="effort-select"
           />

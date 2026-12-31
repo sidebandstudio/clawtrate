@@ -55,8 +55,16 @@ export class DayRoom implements DayPort {
 
   #today(): Used & { day: number } {
     const day = dayOf(this.#now());
-    const kept = this.#kept.get<Used & { day: number }>("today");
-    return kept?.day === day ? kept : { day, worker: 0, rooms: 0, awake: 0, written: 0, read: 0 };
+    const kept = this.#kept.get<Partial<Used> & { day: number }>("today");
+    const today = { day, worker: 0, rooms: 0, awake: 0, written: 0, read: 0 };
+    if (kept?.day === day) {
+      // A counter added during the day can be missing or have already been added to undefined.
+      for (const kind of KINDS) {
+        const count = kept[kind];
+        if (typeof count === "number" && Number.isFinite(count)) today[kind] = count;
+      }
+    }
+    return today;
   }
   async report(used: Partial<Used>): Promise<boolean> {
     const today = this.#today();

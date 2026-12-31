@@ -355,6 +355,92 @@ async function mount(
 }
 
 describe("#4657: Settings › Computer use's Mac permissions", () => {
+  it("#8694: Check again reads the Mac without opening a pane, and a late denial cannot replace a newer answer", async () => {
+    const mac = macOf([]);
+    const answers: ((read: MacPermissions) => void)[] = [];
+    mac.macPermissions.read = () => new Promise<MacPermissions>((resolve) => answers.push(resolve));
+    const page = await mount(stateOf([PIP]), mac);
+    const recording = () => page.find("computer-use-recording")[0]!;
+    const answer = (n: number, value: MacPermissions) =>
+      act(async () => {
+        answers[n]!(value);
+      });
+    expect(page.text(recording())).toContain("Checking…");
+    expect(recording().props.onClick).toBeUndefined();
+    await answer(0, { recording: null, accessibility: true });
+    expect(page.text(recording())).toContain("Couldn't check");
+    expect(page.text(page.find("computer-use-accessibility")[0]!)).toContain(W.on);
+    expect(page.find("computer-use-set-up")).toEqual([]);
+    expect(recording().props.onClick).toBeUndefined();
+    await act(() => (page.find("computer-use-check-again")[0]!.props.onClick as () => void)());
+    expect(page.text(recording())).toContain("Checking…");
+    expect(page.text(page.find("computer-use-accessibility")[0]!)).toContain(W.checking);
+    expect(page.find("computer-use-check-again")).toEqual([]);
+    await page.focus();
+    await answer(2, { recording: true, accessibility: true });
+    await answer(1, { recording: false, accessibility: true });
+    expect(page.text(recording())).toContain(W.on);
+    expect(page.find("computer-use-set-up")).toEqual([]);
+    expect(mac.opened).toEqual([]);
+    expect(page.calls).toEqual([]);
+    vi.unstubAllGlobals();
+  });
+
+  it("#8694: focus keeps On and Off on the page and in setup until the Mac gives a new answer", async () => {
+    const mac = macOf([{ recording: true, accessibility: false }]);
+    const page = await mount(stateOf([PIP]), mac, { openBot: () => {} });
+    await page.press("computer-use-set-up");
+    const next = Promise.withResolvers<MacPermissions>();
+    mac.macPermissions.read = () => next.promise;
+    await page.focus();
+    const row = (id: string) => page.text(page.find("computer-use-" + id)[0]!);
+    expect(row("recording")).toContain(W.on);
+    expect(row("accessibility")).toContain(W.off);
+    expect(row("setup-recording")).toContain(W.on);
+    expect(page.find("computer-use-setup-accessibility-open")).toHaveLength(1);
+    await act(async () => {
+      next.resolve({ recording: false, accessibility: true });
+    });
+    expect(row("recording")).toContain(W.off);
+    expect(row("accessibility")).toContain(W.on);
+    expect(page.find("computer-use-setup-recording-open")).toHaveLength(1);
+    expect(row("setup-accessibility")).toContain(W.on);
+    vi.unstubAllGlobals();
+  });
+
+  it("#8694: focus shows Checking… for missing or failed answers and keeps any known answer", async () => {
+    for (const before of [
+      { recording: null, accessibility: true },
+      { accessibility: true },
+      new Error("failed"),
+    ]) {
+      const mac = macOf([before]);
+      const page = await mount(stateOf([PIP]), mac);
+      const next = Promise.withResolvers<MacPermissions>();
+      mac.macPermissions.read = () => next.promise;
+      const row = (id: string) => page.text(page.find("computer-use-" + id)[0]!);
+      expect(row("recording")).toContain(W.couldntCheck);
+      await page.focus();
+      expect(row("recording")).toContain(W.checking);
+      expect(row("accessibility")).toContain(before instanceof Error ? W.checking : W.on);
+      expect(page.find("computer-use-check-again")).toHaveLength(0);
+      await act(async () => {
+        next.resolve({ recording: false, accessibility: true });
+      });
+      expect(row("recording")).toContain(W.off);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("#8694: a timed-out screen check never suggests setting up both permissions even when Accessibility is off", async () => {
+    const page = await mount(stateOf([PIP]), macOf([{ recording: null, accessibility: false }]));
+    expect(page.text(page.find("computer-use-accessibility")[0]!)).toContain(W.off);
+    expect(page.text(page.find("computer-use-recording")[0]!)).toContain(W.couldntCheck);
+    expect(page.find("computer-use-set-up")).toEqual([]);
+    expect(page.find("computer-use-check-again")).toHaveLength(1);
+    vi.unstubAllGlobals();
+  });
+
   it("#4657: drawing the page reads them, and opens nothing in System Settings", async () => {
     const mac = macOf([{ recording: true, accessibility: false }]);
     const page = await mount(stateOf([PIP]), mac);
@@ -392,10 +478,10 @@ describe("#4657: Settings › Computer use's Mac permissions", () => {
     expect(mac.reads()).toBe(0);
   });
 
-  it("#4657: one the app can't tell shows no state, never Off, and says so to a screen reader; an empty answer shows no group", async () => {
+  it("#4657: an unknown permission says so on screen, never Off, and an unavailable host shows no group", async () => {
     const one = await mount(stateOf([PIP]), macOf([{ recording: true }]));
     expect(one.text(one.find("computer-use-accessibility")[0]!)).toBe(
-      `${W.accessibility}${W.accessibilityLine}${W.unknown(W.accessibility)}`,
+      `${W.accessibility}${W.accessibilityLine}${W.couldntCheck}`,
     );
     vi.unstubAllGlobals();
     const none = await mount(stateOf([PIP]), macOf([{}]));
@@ -420,7 +506,7 @@ describe("#4657: Settings › Computer use's Mac permissions", () => {
   });
 
   it("#5649: a read that fails, the first or a later one, keeps the two rows without On or Off, and the next good one says it again", async () => {
-    const row = (name: string, line: string) => `${name}${line}${W.unknown(name)}`;
+    const row = (name: string, line: string) => `${name}${line}${W.couldntCheck}`;
     for (const before of [[], [{ recording: true, accessibility: false }]]) {
       const mac = macOf([...before, new Error("failed"), { recording: true, accessibility: true }]);
       const page = await mount(stateOf([PIP]), mac);
@@ -594,9 +680,23 @@ describe("#4657: Settings › Computer use's Set up this Mac", () => {
     // A read that fails claims nothing: no tick is kept, it says so, and the card is still there.
     await page.focus();
     expect(done(page, "permissions")).toBe(false);
-    for (const permission of [W.recording, W.accessibility])
-      expect(said(page, "computer-use-setup-permissions")).toContain(W.unknown(permission));
+    for (const key of ["recording", "accessibility"])
+      expect(said(page, `computer-use-setup-${key}`)).toContain(W.couldntCheck);
+    expect(said(page, "computer-use-setup-permissions")).not.toContain(W.turnOn);
     expect(canTry(page)).toBe(false);
+  });
+
+  it("#8694: an unanswered screen check in setup offers only a new check until the Mac answers", async () => {
+    const mac = macOf([NONE, { recording: null, accessibility: true }, BOTH]);
+    const page = await mount(stateOf([PIP]), mac, { openBot: () => {} });
+    await page.press("computer-use-set-up");
+    await page.focus();
+    expect(said(page, "computer-use-setup-recording")).toContain(W.couldntCheck);
+    expect(page.find("computer-use-setup-recording-open")).toEqual([]);
+    expect(canTry(page)).toBe(false);
+    await page.press("computer-use-setup-check-again");
+    expect(mac.opened).toEqual([]);
+    expect(canTry(page)).toBe(true);
   });
 
   it("#4657: a permission the app can't tell is said to be so, never ticked, and Try it stays off", async () => {
@@ -606,10 +706,11 @@ describe("#4657: Settings › Computer use's Set up this Mac", () => {
     await page.press("computer-use-set-up");
     await page.focus();
     // By its name: only the one that can't be told.
-    expect(said(page, "computer-use-setup-permissions")).toContain(W.unknown(W.accessibility));
-    expect(said(page, "computer-use-setup-permissions")).not.toContain(W.unknown(W.recording));
+    expect(said(page, "computer-use-setup-accessibility")).toContain(W.couldntCheck);
+    expect(said(page, "computer-use-setup-recording")).not.toContain(W.couldntCheck);
     expect(done(page, "permissions")).toBe(false);
-    expect(page.find("computer-use-setup-accessibility-open")).toHaveLength(1);
+    expect(page.find("computer-use-setup-accessibility-open")).toHaveLength(0);
+    expect(said(page, "computer-use-setup-check-again")).toBe(W.checkAgain);
     expect(canTry(page)).toBe(false);
   });
 

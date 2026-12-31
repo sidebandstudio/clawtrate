@@ -20,7 +20,7 @@ import {
   usedUpOf,
 } from "./bots/runs-on-words.ts";
 import { canChangeBots } from "./bots/line-words.ts";
-import { ENGINE_AGENT_NAMES, modelsOf } from "./bots/words.ts";
+import { cantStart, ENGINE_AGENT_NAMES, modelsOf } from "./bots/words.ts";
 import { useRetryUpdate } from "./bots/retry-update.tsx";
 import { shouldRetryAsRun, retryPlace, retryTarget } from "./bots/retry-target.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
@@ -1463,7 +1463,9 @@ function RunEndingCard({
             {unpaid
               ? NO_PLAN_WORDS.line
               : missing
-                ? FR.notOn(name, where)
+                ? there === undefined && cantStart(accounts.accounts, agent)
+                  ? FR.cantStartOn(name, where)
+                  : FR.notOn(name, where)
                 : FR.notSignedInOn(name, where)}
           </p>
         )}
@@ -1531,7 +1533,7 @@ function RunEndingCard({
   }
   // On the engine, a turn its subscription's usage limit stopped, as the record says: which one is
   // used up and until when, then a move to another of the agent's, then Try again.
-  const used = binding ? usedUpOf(run, accounts.accounts, now) : null;
+  const used = binding ? usedUpOf(run, accounts.accounts, now, { modelLimits: true }) : null;
   if (connection && binding && used) {
     // Only the person's unanswered message goes with a choice in this sheet. After any
     // action or partial reply, leave the decision to Try again on the moved card.
@@ -1944,7 +1946,10 @@ function RunEndingCard({
           The full text of this message isn't available here. To try again, send it again in full.
         </p>
       )}
-      {updates && <AgentUpdate agent={binding?.provider} className="turn-error-reason" />}
+      {/* Kept through a look, where it shows nothing: it knows its Check again was answered. */}
+      {(updates || program?.state === "looking") && (
+        <AgentUpdate agent={binding?.provider} className="turn-error-reason" />
+      )}
       {tries && <SendsAll count={sendsAll} className="turn-error-reason" />}
       {runNow?.under}
       {continueError && (

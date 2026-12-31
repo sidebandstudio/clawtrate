@@ -8,6 +8,7 @@ import {
   SKILL_NEEDS_CHECK,
   REFERENCE_NEEDS_CHECK,
   type CopyOrigin,
+  type ProjectFolder,
   CHANGED_WHILE_CHOOSING,
   EFFORT_CHANGED_ELSEWHERE,
   JOB_CHANGED,
@@ -22,6 +23,7 @@ import {
   renamedElsewhere,
   gatewayStamp,
   sameStamp,
+  sameHello,
   type GatewayStamp,
   type HelloStamp,
   type InstructionFile,
@@ -39,11 +41,9 @@ import {
   type SharedSkill,
   type DeletedSkill,
   MEMORY_FORMAT_UPDATE,
-  type MemoryEntry,
   type MemoryItems,
   type MemoryItemSource,
   type MemoryCut,
-  type MemoryUnread,
   type MemoryFile,
   type TurnContext,
 } from "@clawtrate/core";
@@ -152,9 +152,12 @@ export function heldTo(client: EngineClient, stamp: GatewayStamp): void {
  * client's: the same engine, target and hello. Another engine at the same address, or the same
  * engine welcomed again, refuses it.
  */
-export function heldToHello(client: EngineClient, stamp: HelloStamp): void {
-  heldTo(client, stamp);
-  if (client.state.connection.hello !== stamp.hello) throw new Error(CHANGED_WHILE_CHOOSING);
+export function heldToHello(
+  client: EngineClient,
+  stamp: HelloStamp,
+  why = CHANGED_WHILE_CHOOSING,
+): void {
+  if (!sameHello(stamp, client.state.connection)) throw new Error(why);
 }
 
 /** The agent kind `provider` names: one this app knows; the engine refuses one it doesn't offer. */
@@ -334,11 +337,18 @@ async function instruction(client: EngineClient, botId: string, name: Instructio
 const isNote = (name: string) => /^memory\/.+\.md$/i.test(name);
 
 export const BOT_COMMANDS = {
+  async previewBotFolder(command, { client }) {
+    heldToHello(client, command.stamp);
+    const preview = await client.read("bot.folder.preview", { path: command.path });
+    heldToHello(client, command.stamp);
+    return preview as ProjectFolder;
+  },
   async createBot(command, { client }) {
     heldTo(client, command.stamp);
     const payload = {
       name: command.name,
       job: command.job ?? "",
+      ...(command.instructions === undefined ? {} : { instructions: command.instructions }),
       ...runsOn(client, command.account, command.provider),
       model: modelOf(command.model),
       effort: command.effort,
@@ -599,11 +609,32 @@ export const BOT_COMMANDS = {
     return { files: memory, notesError: null, truncated: false };
   },
   async listMemoryItems(command, { client }) {
-    const { items, unread = [] } = (await client.read("bot.memory", { botId: command.botId })) as {
-      items: MemoryEntry[];
-      unread?: MemoryUnread[];
+    const {
+      items,
+      unread = [],
+      shareTeams,
+      missingShares,
+    } = (await client.read("bot.memory", { botId: command.botId })) as MemoryItems;
+    return {
+      items,
+      unread,
+      ...(shareTeams && { shareTeams }),
+      ...(missingShares && { missingShares }),
     };
-    return { items, unread };
+  },
+  async shareMemoryItem(command, { client }) {
+    heldTo(client, command.stamp);
+    await client
+      .call("bot.memory.share", {
+        botId: command.botId,
+        teamId: command.teamId,
+        ...listedAs(command),
+      })
+      .catch(asChanged);
+  },
+  async unshareMemoryItem({ teamId, entryId, stamp }, { client }) {
+    heldTo(client, stamp);
+    await client.call("bot.memory.unshare", { teamId, entryId });
   },
   async readTurnContext(command, { client }) {
     return (await client.read("task.context", { botId: command.botId })) as TurnContext;

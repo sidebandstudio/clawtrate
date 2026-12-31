@@ -265,6 +265,7 @@ async function preload() {
   const waiting: { resolve(link: ChatLinkDelivery | null): void; reject(error: Error): void }[] =
     [];
   const events = Object.assign(new EventEmitter(), {
+    send: vi.fn(),
     invoke: vi.fn(
       (..._args: unknown[]) =>
         new Promise<ChatLinkDelivery | null>((resolve, reject) =>
@@ -290,6 +291,27 @@ async function preload() {
   };
   return { api, events, waiting, answer };
 }
+
+it("#8669: a window takes the menu press at startup and while open, only on the connection that offered it", async () => {
+  const { api, events } = await preload();
+  const state = { connection: { gatewayId: "here", target: 1, hello: 3 } };
+  const bridge = await createDesktopBridge({
+    ...api,
+    hello: async () => ({ state }),
+  } as unknown as DesktopHostApi);
+  const listener = vi.fn();
+  const stop = bridge.onConnectDevice!(listener);
+  expect(events.send).toHaveBeenCalledWith("clawtrate:device-menu:take");
+  events.emit("clawtrate:device-menu:show", {}, JSON.stringify([null, "here", 1, 2]));
+  expect(listener).not.toHaveBeenCalled();
+  events.emit("clawtrate:device-menu", {});
+  expect(events.send).toHaveBeenCalledTimes(2);
+  events.emit("clawtrate:device-menu:show", {}, JSON.stringify([null, "here", 1, 3]));
+  expect(listener).toHaveBeenCalledTimes(1);
+  stop();
+  events.emit("clawtrate:device-menu", {});
+  expect(events.send).toHaveBeenCalledTimes(2);
+});
 
 describe("links in the page", () => {
   it("F-248: the page takes a link waiting from before it loaded, then each one announced", async () => {

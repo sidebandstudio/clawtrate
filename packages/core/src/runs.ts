@@ -269,10 +269,11 @@ export type Step = {
     files?: MessageFile[];
     /**
      * `waiting` while the call runs; `refused` when the engine sent the message to no bot. Once the
-     * bot was given it: its run `failed` or was `stopped`, or the call failed (`timed-out`) or was
-     * ended with its run (`cut-off`) before a reply came. Absent once it is sent with no more said.
+     * bot was given it: its run `failed`, was `stopped` or finished with nothing said (`no-reply`),
+     * or the call failed (`timed-out`) or was ended with its run (`cut-off`) before a reply came.
+     * Absent once it is sent with no more said.
      */
-    outcome?: "waiting" | "refused" | "failed" | "stopped" | "timed-out" | "cut-off";
+    outcome?: "waiting" | "refused" | "failed" | "stopped" | "no-reply" | "timed-out" | "cut-off";
     /** With `refused`, for its files: why, as the person reads it. The call's result is the bot's. */
     refusal?: string;
     /**
@@ -492,7 +493,8 @@ export type RunError = {
   /**
    * On the engine, for an `auth-required` run: the model choice the agent said needs signing in.
    * It is about that choice alone; no subscription is signed out by it. For a `model-refused` run:
-   * the model the run asked its agent for, by the agent's id for it.
+   * the model the run asked its agent for, by the agent's id for it. For a `usage-limit` run,
+   * the weekly window when the engine confirmed a single model family reached its limit.
    */
   choice?: string;
   /** On the engine, for an `other` run: a rule of the bot's that its agent can't be held to stopped it. */
@@ -694,13 +696,16 @@ export type Run = {
   stopError: string | null;
   /** With `stopError`: when it came. A person dismisses that one, never the next in the same words. */
   stopErrorAt?: number;
-  /** With `stopError`: no answer came to that Stop, so the run may be stopped all the same. */
+  /** With `stopError`: no answer came to that Stop, or it isn't saved: the run may be stopped or not. */
   stopUnconfirmed?: true;
   /** On the engine: the run's message went again, from any device, and that one is in its task. */
   sentAgain?: true;
   /** On the engine: stopped before its message was given to the bot's program, as the record says. */
   notGiven?: true;
-  /** On the engine: how many of the person's messages Try again sends, when more than one. */
+  /**
+   * On the engine: how many of the person's messages Try again sends, when more than one. 0: maybe
+   * more than one, as those after it aren't all loaded.
+   */
   sendsAgain?: number;
   /** The other computer the failed run ran on, even when its error doesn't name one. */
   failedOn?: string;

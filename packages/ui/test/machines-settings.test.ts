@@ -884,7 +884,9 @@ describe("#3973: several computers over SSH", () => {
     "#4551: a computer added by %s that showed %s in place of its key says so in the list and on its page, in use or not, with what to do",
     (kind, found) => {
       const way =
-        kind === "code" ? "make a setup code there and paste it here" : "press Connect again";
+        kind === "code"
+          ? "get a new setup code. On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code"
+          : "press Connect again";
       const then =
         kind === "code"
           ? ". If that doesn't help, make a new key there, in Settings › Computers. Then paste a new setup code here."
@@ -894,7 +896,7 @@ describe("#3973: several computers over SSH", () => {
           ? [
               "Key changed",
               "studio shows a new key",
-              `Clawtrate checks a computer's key before it signs in, and this isn't the one it knows. If a new key was made on studio, ${way}. If not, another computer may be answering at its address, so don't connect.`,
+              `Clawtrate checks a computer's key before it signs in, and this isn't the one it knows. If a new key was made on studio, ${way}. ${kind === "code" ? "If no new key was made" : "If not"}, another computer may be answering at its address, so don't connect.`,
             ]
           : [
               "No key",

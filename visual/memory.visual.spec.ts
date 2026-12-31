@@ -57,6 +57,20 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
   test.describe(size.name, () => {
     test.use(contextFor(size));
 
+    test("#7154: a memory saved before a team joins no longer names the reader", async ({
+      page,
+    }) => {
+      const memory = await openMemory(page);
+      await expect(memory.getByText("You · Fri")).toBeVisible();
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({ ...state, hasTeam: true }));
+      });
+      await expect(memory.getByText("A person · Fri")).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-team-${size.name}.png`);
+    });
+
     test("F-211: a bot's memory is About you, what it remembers and each conversation's notes, each with who saved it and when", async ({
       page,
     }) => {

@@ -30,6 +30,8 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
+import { Menu } from "../Menu.tsx";
 import { composing } from "../held-keys.ts";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
@@ -44,6 +46,7 @@ import {
   EditIcon,
   LockIcon,
   MessageIcon,
+  MoreIcon,
   PlusIcon,
   SparkIcon,
   TryIcon,
@@ -52,7 +55,7 @@ import { DISCARD_WORDS, keepSheet, keptSheet, sheetKey } from "../kept-sheets.ts
 import { addLinkWords } from "../link-words.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
-import { CloseSettings, CoveredBot } from "../settings-close.ts";
+import { CloseSettings, CoveredBot, OpenNewBot } from "../settings-close.ts";
 import { sameShown, screenStamp, shownStamp } from "../stamp.ts";
 import { couldnt } from "../task-menu.ts";
 import { useOpenTeamChat } from "../team-chat/useOpenTeamChat.ts";
@@ -78,6 +81,8 @@ import "./bot-teams.css";
 export const TEAM_PAGE_WORDS = {
   none: "No bot teams",
   noneLine: "Choose two or more bots and give each a part of the job.",
+  needsBots: "A team needs at least two bots.",
+  makeNew: "Make a new bot first.",
   permissions:
     "Each bot keeps its own permissions. Joining a team shares no logins or private chats.",
   leadHint: "The lead coordinates the work and replies to you.",
@@ -346,6 +351,11 @@ export function BotTeamsSection({
     const keptAs = sheetKey(engineId, null, ...(of ? ["team", of.id] : ["new-team"]));
     setSheet({ team: teamToOpen(keptAs, of), step, keptAs });
   };
+  // Too few bots for a team: New bot is offered instead of a form that can't be finished, unless
+  // one was left with words in it.
+  const tooFew = bots.length < BOT_TEAM_MIN_BOTS;
+  const newTeamKept = keptSheet(sheetKey(connection.gatewayId ?? "", null, "new-team")) !== null;
+  const openNewBot = useContext(OpenNewBot);
   const [describing, setDescribing] = useState(false);
   const [changing, setChanging] = useState(false);
   const notices = useActionRunner(announce);
@@ -358,6 +368,11 @@ export function BotTeamsSection({
   useLayoutEffect(() => cancelOpen, [cancelOpen, describing, sheet]);
   const rows = team === null ? [] : botTeamRows(team, bots);
   const lead = rows.find((row) => row.lead && row.bot !== null) ?? null;
+  // A removed bot still counts while it's on the team, so the team can be changed without another.
+  const canFinish =
+    bots.length + rows.filter((row) => row.bot === null).length >= BOT_TEAM_MIN_BOTS ||
+    (team !== null &&
+      keptSheet(sheetKey(connection.gatewayId ?? "", null, "team", team.id)) !== null);
 
   const stamp = () => screenStamp(bridge, shownStamp(connection));
   /** The title, which stays while what was pressed may go: the keyboard goes there, and the page. */
@@ -454,6 +469,7 @@ export function BotTeamsSection({
   };
 
   const { canManage, gatewayId } = connection;
+  const makesBot = canManage ? openNewBot : null;
   const asked = botToAsk(bots, tasksByBot, useContext(CoveredBot));
   const proposals =
     canManage &&
@@ -505,6 +521,12 @@ export function BotTeamsSection({
       Remove team
     </button>
   );
+  const newBot = makesBot && (
+    <button type="button" className="button" data-testid="teams-new-bot" onClick={() => makesBot()}>
+      <PlusIcon />
+      New bot
+    </button>
+  );
   return (
     <SettingsPage>
       {canManage && botTeams && (
@@ -522,15 +544,17 @@ export function BotTeamsSection({
               {DESCRIBE_TEAM_WORDS.title}
             </button>
           )}
-          <button
-            type="button"
-            className="button"
-            data-testid="new-team"
-            onClick={() => openSheet(null, "bots")}
-          >
-            <PlusIcon />
-            New team
-          </button>
+          {(!tooFew || newTeamKept) && (
+            <button
+              type="button"
+              className="button"
+              data-testid="new-team"
+              onClick={() => openSheet(null, "bots")}
+            >
+              <PlusIcon />
+              New team
+            </button>
+          )}
         </PageAction>
       )}
       <div className="sp-teams" data-testid="bot-teams">
@@ -555,7 +579,11 @@ export function BotTeamsSection({
               <ChatsIcon />
             </span>
             <h4>{TEAM_PAGE_WORDS.none}</h4>
-            <p>{TEAM_PAGE_WORDS.noneLine}</p>
+            <p>
+              {tooFew ? TEAM_PAGE_WORDS.needsBots : TEAM_PAGE_WORDS.noneLine}
+              {tooFew && makesBot && ` ${TEAM_PAGE_WORDS.makeNew}`}
+            </p>
+            {tooFew && newBot}
           </div>
         )}
         {team !== null && (
@@ -609,7 +637,8 @@ export function BotTeamsSection({
                         Open chat
                       </button>
                     )
-                  : canManage && (
+                  : canManage &&
+                    canFinish && (
                       <button
                         type="button"
                         className="button"
@@ -626,10 +655,23 @@ export function BotTeamsSection({
                     )}
               </div>
             </section>
+            {tooFew && canManage && (
+              <div className="sp-teams-few">
+                <SettingsCard>
+                  <SettingsRow
+                    title={TEAM_PAGE_WORDS.needsBots}
+                    line={makesBot && TEAM_PAGE_WORDS.makeNew}
+                  >
+                    {newBot}
+                  </SettingsRow>
+                </SettingsCard>
+              </div>
+            )}
             <SettingsGroup
               heading="How they work"
               action={
-                canManage && (
+                canManage &&
+                canFinish && (
                   <button
                     type="button"
                     className="link-button sp-team-link"
@@ -645,7 +687,35 @@ export function BotTeamsSection({
               {team.goal && <p className="sp-team-goal">{team.goal}</p>}
               <SettingsCard testId="team-roles">
                 {rows.map((row) => (
-                  <TeamBot key={row.botId} row={row} lead={lead} />
+                  <TeamBot
+                    key={`${team.id}:${row.botId}`}
+                    row={row}
+                    lead={lead}
+                    busy={busy}
+                    onPause={
+                      canManage &&
+                      connection.botTeamPause &&
+                      connection.status === "connected" &&
+                      !connection.saved &&
+                      !row.lead &&
+                      (row.bot || row.paused)
+                        ? () =>
+                            void once(
+                              row.paused ? "resume this bot" : "pause this bot",
+                              async () => {
+                                await bridge.invoke({
+                                  type: "pauseBotTeamHelper",
+                                  teamId: team.id,
+                                  revision: team.revision,
+                                  botId: row.botId,
+                                  paused: !row.paused,
+                                  stamp: await stamp(),
+                                });
+                              },
+                            )
+                        : null
+                    }
+                  />
                 ))}
               </SettingsCard>
               {lead?.bot && (
@@ -771,7 +841,90 @@ export function BotTeamsSection({
   );
 }
 
-function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
+/** Keep one button in the row so the keyboard stays there when Pause becomes Resume. */
+function HelperActions({
+  name,
+  paused,
+  busy,
+  onChange,
+}: {
+  name: string;
+  paused: boolean;
+  busy: boolean;
+  onChange: () => void;
+}) {
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
+  const more = `More for ${name}`;
+  const close = (refocus: boolean) => {
+    if (refocus) trigger?.focus();
+    setTrigger(null);
+  };
+  // Another device can pause the bot while this menu is open.
+  useLayoutEffect(() => {
+    if (paused && trigger) {
+      trigger.focus();
+      setTrigger(null);
+    }
+  }, [paused, trigger]);
+  const rect = trigger?.getBoundingClientRect();
+  return (
+    <>
+      <button
+        type="button"
+        className={paused ? "button" : "icon-button"}
+        data-size={paused ? "sm" : undefined}
+        aria-label={paused ? `Resume ${name} in this team` : more}
+        aria-disabled={busy || undefined}
+        aria-haspopup={paused ? undefined : "menu"}
+        aria-expanded={paused ? undefined : trigger !== null}
+        onClick={({ currentTarget }) => {
+          if (busy) return;
+          if (paused) onChange();
+          else setTrigger(trigger ? null : currentTarget);
+        }}
+      >
+        {paused ? "Resume" : <MoreIcon />}
+      </button>
+      {trigger &&
+        rect &&
+        !paused &&
+        createPortal(
+          <Menu
+            label={more}
+            className="b-menu"
+            trigger={trigger}
+            fitWindow
+            style={{ right: Math.max(8, innerWidth - rect.right), top: rect.bottom + 6 }}
+            entries={[
+              {
+                kind: "item",
+                label: "Pause",
+                disabled: busy,
+                onSelect: () => {
+                  close(true);
+                  onChange();
+                },
+              },
+            ]}
+            onClose={close}
+          />,
+          document.body,
+        )}
+    </>
+  );
+}
+
+function TeamBot({
+  row,
+  lead,
+  busy,
+  onPause,
+}: {
+  row: BotTeamRow;
+  lead: BotTeamRow | null;
+  busy: boolean;
+  onPause: (() => void) | null;
+}) {
   const close = useContext(CloseSettings);
   const bridge = useBridge();
   const connection = useClawtrateSelector((state) => state.connection);
@@ -797,12 +950,17 @@ function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
     close();
     requestBotSettings(row.botId, "messages");
   };
+  const control = onPause && (
+    <HelperActions name={row.name} paused={row.paused === true} busy={busy} onChange={onPause} />
+  );
   if (row.bot === null)
     return (
       <SettingsRow
         icon={<span className="sp-team-gone" />}
         title={<span className="sp-team-why">{TEAM_PAGE_WORDS.botRemoved(row.name)}</span>}
-      />
+      >
+        {control}
+      </SettingsRow>
     );
   const why =
     lead === null || row.unreachable === undefined
@@ -818,6 +976,12 @@ function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
           {row.name}
           {row.lead && " "}
           {row.lead && <small className="sp-team-tag">Lead</small>}
+          {row.paused && (
+            <small className="sp-team-tag" role="status">
+              {" "}
+              Paused
+            </small>
+          )}
         </>
       }
       beside={
@@ -843,7 +1007,9 @@ function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
           row.bot.theme
         )
       }
-    />
+    >
+      {control}
+    </SettingsRow>
   );
 }
 
@@ -1022,6 +1188,12 @@ export function BotTeamSheet({
   );
   const members = picked.flatMap((botId) => offered.find((each) => each.id === botId) ?? []);
   const mayLead = members.filter((each) => each.bot !== null);
+  const addingBots = kept && mayLead.some((bot) => !kept.members.some((m) => m.botId === bot.id));
+  const sharedNotes = addingBots && (
+    <p className="b-hint" role="status">
+      Bots you add get any notes shared with this team.
+    </p>
+  );
   // Who led and was removed is asked for again, and so is a suggested lead the person took out; else
   // a lead left out of the team gives way to its first.
   const [leadId, setLeadId] = useState<string | null>(
@@ -1323,6 +1495,7 @@ export function BotTeamSheet({
                     </button>
                   )}
                 </div>
+                {sharedNotes}
                 {problem("bots")}
                 <div className="sp-card">
                   {offered.map((each) => {
@@ -1379,6 +1552,7 @@ export function BotTeamSheet({
               ) : (
                 <p className="b-hint">{TEAM_PAGE_WORDS.leadHint}</p>
               )}
+              {sharedNotes}
               <div className="sp-team-lead">
                 {review && <span aria-hidden="true">Lead bot</span>}
                 <Select

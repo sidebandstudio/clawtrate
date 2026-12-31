@@ -1,9 +1,8 @@
 // "Where do I get one?" in the setup code's sheet, unfolded: where the other computer's own Clawtrate
 // makes one, then signing in over SSH, which needs no code, and under Other ways the command. And the
 // same for Add a computer where nothing names another one: said from the start, SSH as the other way.
-import { ENGINE_PROGRAM } from "./setup/machine-words.ts";
+import { ENGINE_PROGRAM, whereToMakeCode } from "./setup/machine-words.ts";
 import { ChevronIcon } from "./icons.tsx";
-import { OTHER_WORDS } from "./OtherComputer.tsx";
 
 export const WHERE_WORDS = {
   ssh: "You can sign in to it over SSH",
@@ -11,22 +10,21 @@ export const WHERE_WORDS = {
   connectSsh: "Connect over SSH",
   otherWays: "Other ways",
   get: "Where to get the code",
-  getLine:
-    "In Clawtrate on the other computer, use Connect a phone or computer to make and copy a code.",
+  openThere: "Clawtrate is open on that computer",
   getThere: "No Clawtrate there yet? Get it at clawtrate.dev.",
   overSsh: "Over SSH",
   overSshLine: "For a server, or a computer you already use with ssh.",
 } as const;
 
 /** `onSsh`: goes on to adding a computer over SSH; none for a code that connects one again. */
-export function WhereCode({ onSsh }: { onSsh?: (() => void) | undefined }) {
+export function WhereCode({ here, onSsh }: { here: string; onSsh?: (() => void) | undefined }) {
   return (
     <>
       <div className="facts settings-card other-where" data-testid="other-where">
         <div className="settings-card-row">
           <span className="settings-card-text">
-            <span className="settings-card-title">{OTHER_WORDS.openThere}</span>
-            <small>{OTHER_WORDS.openThereLine}</small>
+            <span className="settings-card-title">{WHERE_WORDS.openThere}</span>
+            <small>{whereToMakeCode(here)}</small>
           </span>
         </div>
         {onSsh && (
@@ -55,14 +53,14 @@ export function WhereCode({ onSsh }: { onSsh?: (() => void) | undefined }) {
 }
 
 /** Add a computer where nothing names another one: where to get a code, then SSH. */
-export function CodeFirst({ onSsh }: { onSsh?: (() => void) | undefined }) {
+export function CodeFirst({ here, onSsh }: { here: string; onSsh?: (() => void) | undefined }) {
   return (
     <>
       <div className="facts settings-card other-where" data-testid="other-where">
         <div className="settings-card-row">
           <span className="settings-card-text">
             <span className="settings-card-title">{WHERE_WORDS.get}</span>
-            <small>{WHERE_WORDS.getLine}</small>
+            <small>{whereToMakeCode(here)}</small>
             <small>{WHERE_WORDS.getThere}</small>
           </span>
         </div>

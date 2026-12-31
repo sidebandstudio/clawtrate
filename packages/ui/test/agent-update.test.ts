@@ -2,7 +2,9 @@
 // the update waits for bots at work or runs, and after one that failed, the person's own command behind Other ways, the line
 // for a copy from Homebrew, and who sees none of it; on the first-run page and on a failed run's card.
 import {
+  CONNECTION_CHANGED,
   emptyActivity,
+  helloStamp,
   initialAccountsState,
   initialState,
   newRun,
@@ -106,6 +108,7 @@ async function drawn(
     buttons: () => texts("button"),
     lines: () => texts("p"),
     states: () => texts("span"),
+    folds: () => texts("summary"),
     /** The blocks drawn with nothing in them. */
     empty: () =>
       tree.root.findAll(
@@ -126,7 +129,21 @@ async function drawn(
       }),
     end: (end: End) => act(async () => ends.shift()!.resolve(end)),
     /** The connection is gone before the update's answer. */
-    cutOff: () => act(async () => ends.shift()!.reject(new Error("not connected"))),
+    cutOff: (why = "not connected") => act(async () => ends.shift()!.reject(new Error(why))),
+    move: () =>
+      act(async () => {
+        state = {
+          ...state,
+          connection: { ...state.connection, gatewayId: "engine-b", target: 5, hello: 9 },
+        };
+        for (const listener of listeners) listener();
+      }),
+    joinsAgain: () =>
+      act(async () => {
+        const { hello } = state.connection;
+        state = { ...state, connection: { ...state.connection, hello: hello + 1 } };
+        for (const listener of listeners) listener();
+      }),
     /** The engine says OpenCode's row is now `next`. */
     turns: (next: EngineAgent) =>
       act(async () => {
@@ -134,6 +151,19 @@ async function drawn(
         for (const listener of listeners) listener();
       }),
   };
+}
+
+const OLD_COPY =
+  "Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.";
+
+/** Check again as the engine does it: the row looks until the look is over, then is `next`. */
+async function looksAgain(shown: Awaited<ReturnType<typeof drawn>>, next: EngineAgent) {
+  await shown.press("Check again");
+  expect(shown.sent.at(-1)).toEqual({ type: "refreshAccounts", fresh: true });
+  const { programNeeds: _needs, updateCommand: _line, sameCopy: _same, ...looking } = next;
+  await shown.turns({ ...looking, state: "looking" });
+  await shown.end(undefined as never);
+  await shown.turns(next);
 }
 
 const update = createElement(AgentUpdate, { agent: "opencode" });
@@ -150,12 +180,26 @@ const losesOn = (computer: string) =>
   `Any chats you had in OpenCode itself won't show there after this update. Their files stay on ${computer}.`;
 
 describe("Update under the line of an old OpenCode", () => {
+  it("#7948: Update says nothing was sent and Try again uses the computer now shown", async () => {
+    const shown = await drawn(old, update);
+    await shown.press("Update");
+    await shown.move();
+    await shown.cutOff(CONNECTION_CHANGED);
+    expect(shown.lines()).toContain(CONNECTION_CHANGED);
+    await shown.press("Try again");
+    expect(shown.sent[1]).toMatchObject({ stamp: { gatewayId: "engine-b", target: 5, hello: 9 } });
+    await shown.end({ result: "installed" });
+    expect(shown.lines()).toEqual([]);
+  });
+
   it("#5658: one press updates it, says so while it runs, and leaves nothing once it worked", async () => {
     const shown = await drawn(old, update);
     expect(shown.buttons()).toEqual(["Update"]);
     expect(shown.commands()).toEqual([]);
     await shown.press("Update");
-    expect(shown.sent).toEqual([{ type: "updateAgent", agent: "opencode" }]);
+    expect(shown.sent).toEqual([
+      { type: "updateAgent", agent: "opencode", stamp: helloStamp(connection) },
+    ]);
     expect(shown.lines()).toEqual([UPDATING]);
     expect(shown.buttons()).toEqual([]);
     await shown.end({ result: "installed" });
@@ -281,6 +325,79 @@ describe("Update under the line of an old OpenCode", () => {
     const shown = await drawn(claude, createElement(AgentUpdate, { agent: "claude" }));
     expect(shown.lines()).toEqual([line]);
     expect(shown.buttons()).toEqual(["Get Claude Code", "Check again"]);
+  });
+
+  it("#8992: on Windows the command that updates this copy stands open, with no Get and nothing folded", async () => {
+    const claude = {
+      ...{ ...byHand, agent: "claude" as const, canInstall: false },
+      installCommand: "irm https://claude.ai/install.ps1 | iex",
+    };
+    const line = "Run this in PowerShell to update it, then press Check again.";
+    const bots = await drawn(claude, createElement(AgentUpdate, { agent: "claude" }));
+    expect(bots.lines()).toEqual([line]);
+    expect(bots.commands()).toEqual([COMMAND]);
+    expect(bots.buttons()).toEqual(["Copy", "Check again"]);
+    const setup = await drawn(claude, page(claude));
+    expect(setup.lines()).toContain(line);
+    expect(setup.commands()).toEqual([COMMAND]);
+    expect(setup.buttons()).not.toContain("Get Claude Code");
+    expect([...bots.folds(), ...setup.folds()]).toEqual([]);
+    // How it came can't be told: Get and Check again, and no command.
+    const { updateCommand: _command, ...told } = claude;
+    const without = await drawn(told, createElement(AgentUpdate, { agent: "claude" }));
+    expect(without.commands()).toEqual([]);
+    expect(without.buttons()).toEqual(["Get Claude Code", "Check again"]);
+  });
+
+  it("#8992: on a bot's page too, Check again names an old copy found again, until a look finds another", async () => {
+    const codex = {
+      ...{ ...byHand, agent: "codex" as const, canInstall: false, programNeeds: "asks" as const },
+      installCommand: "irm https://chatgpt.com/codex/install.ps1 | iex",
+    };
+    const same = { ...codex, sameCopy: true as const };
+    const shown = await drawn(same, createElement(AgentUpdate, { agent: "codex" }));
+    // Another look found it again: nobody pressed here.
+    expect(shown.lines()).not.toContain(OLD_COPY);
+    await looksAgain(shown, same);
+    expect(shown.lines()).toContain(OLD_COPY);
+    expect(shown.commands()).toEqual([COMMAND]);
+    // What was answered on another connection, as after a change of computer, counts no more.
+    await shown.joinsAgain();
+    expect(shown.lines()).not.toContain(OLD_COPY);
+    await looksAgain(shown, same);
+    expect(shown.lines()).toContain(OLD_COPY);
+    // One that didn't answer says nothing of the copy.
+    await looksAgain(shown, codex);
+    expect(shown.lines()).not.toContain(OLD_COPY);
+    await shown.press("Check again");
+    await shown.cutOff();
+    await shown.turns(same);
+    expect(shown.lines()).not.toContain(OLD_COPY);
+  });
+
+  // Engines up to v0.2.243 gave npm's line for OpenCode there too.
+  it("#8992: an old engine on a Mac keeps today's words, for an OpenCode that is missing or too old", async () => {
+    const npm = "npm install -g opencode-ai@1";
+    const tooOld = { ...byHand, canInstall: false, installCommand: npm, updateCommand: npm };
+    const { programNeeds: _needs, updateCommand: _command, ...rest } = tooOld;
+    const missing = { ...rest, state: "not-found" as const };
+    // Opened at its row, which is folded away while it is missing.
+    const opened = createElement(FirstRun, {
+      ...{ agents: [missing], accounts: [], computer: "this Mac", first: false, machine: null },
+      ...{ opened: "opencode" as const, onStart: () => {}, onClose: () => {} },
+    });
+    for (const [row, drawnAs, line] of [
+      [tooOld, update, BY_HAND],
+      [tooOld, page(tooOld), BY_HAND],
+      [missing, opened, "Run OpenCode's command in Terminal, then press Check again."],
+    ] as const) {
+      const shown = await drawn(row, drawnAs);
+      expect(shown.lines()).toContain(line);
+      expect(shown.lines().join()).not.toMatch(/PowerShell|Node\.js/u);
+      expect(shown.commands()).toEqual([npm]);
+      expect(shown.buttons()).toEqual(expect.arrayContaining(["Get OpenCode", "Check again"]));
+      expect(shown.folds()).toEqual(["Other ways"]);
+    }
   });
 
   it("#5741: an agent no bot runs on says so on the first-run page, whichever it is", async () => {
@@ -428,6 +545,14 @@ describe("the card of a run an old OpenCode couldn't start", () => {
     expect((await drawn(old, card({}, later))).buttons()).not.toContain("Update");
     const { programNeeds: _needs, ...current } = old;
     expect((await drawn(current, card())).buttons()).not.toContain("Update");
+  });
+
+  it("#8992: names an old copy that Check again on it found again", async () => {
+    const same = { ...byHand, canInstall: false, sameCopy: true as const };
+    const shown = await drawn(same, card());
+    expect(shown.lines()).not.toContain(OLD_COPY);
+    await looksAgain(shown, same);
+    expect(shown.lines()).toContain(OLD_COPY);
   });
 
   it("#5658: has no empty block where the engine says no way to update, as for an old Claude Code", async () => {

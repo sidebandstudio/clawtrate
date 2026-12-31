@@ -95,7 +95,7 @@ import "./connect.css";
 type Page =
   | { page: "list" }
   | { page: "account"; provider: "google"; id: string }
-  | { page: "bot"; id: string }
+  | { page: "bot"; id: string; sequence?: number | undefined }
   | { page: "activity" };
 /** What is open over the list, an account's page or a bot's. */
 type Over =
@@ -187,6 +187,7 @@ const firstBot = (account: GoogleAccount | undefined, bots: readonly Bot[]) =>
 
 export function useConnectionsSection({
   bots: listedBots,
+  initialBot = null,
   back,
   announce,
   shown,
@@ -201,6 +202,7 @@ export function useConnectionsSection({
   openBot,
 }: {
   bots: readonly Bot[];
+  initialBot?: Bot | null;
   back: ReactNode;
   announce: (text: string) => void;
   shown: boolean;
@@ -229,12 +231,16 @@ export function useConnectionsSection({
   const stamp: HelloStamp = { gatewayId, target, hello };
   const sendOffered = useContext(SendAskOffered);
 
-  const [page, setPage] = useState<Page>({ page: "list" });
+  const [page, setPage] = useState<Page>(
+    initialBot
+      ? { page: "bot", id: initialBot.id, sequence: initialBot.botSequence }
+      : { page: "list" },
+  );
   // The list by app or by bot, kept while Settings is open.
-  const [by, setBy] = useState<By>("app");
+  const [by, setBy] = useState<By>(initialBot ? "bot" : "app");
   // The bot whose page was opened last from the list by bot: By bot's own for setting up a task or
   // linking.
-  const [byBotOwn, setByBotOwn] = useState<string | null>(null);
+  const [byBotOwn, setByBotOwn] = useState<string | null>(initialBot?.id ?? null);
   // Else the one whose chat is open behind Settings.
   const cameFrom = (by === "bot" ? byBotOwn : null) ?? chatBotId(state.botHomeId ?? "");
   const services = useServiceLinks({
@@ -262,7 +268,14 @@ export function useConnectionsSection({
   // (null), the first to come is the one.
   const [botId, setBotId] = useState<string | null>(null);
   const bot = botId === null ? bots[0] : bots.find((each) => each.id === botId);
-  const pageBot = page.page === "bot" ? bots.find((each) => each.id === page.id) : undefined;
+  const pageBot =
+    page.page === "bot"
+      ? bots.find(
+          (each) =>
+            each.id === page.id &&
+            (page.sequence === undefined || each.botSequence === page.sequence),
+        )
+      : undefined;
   // Opened to give a bot the calendar: on that, or on connecting an account first. Whatever ends it
   // leads back to where it was asked, and anything else the person goes on to is no longer about it.
   const [calendar, setCalendar] = useState<{ botId: string; accountId: string | null } | null>(
@@ -767,7 +780,7 @@ export function useConnectionsSection({
       if (text !== null) announce(text);
       return;
     }
-    if (page.page === "account" && account?.id === id) setOver(null);
+    if (page.page === "bot" || (page.page === "account" && account?.id === id)) setOver(null);
     else {
       go({ page: "account", provider: "google", id });
       // After the card gave the keyboard back to what opened it.
@@ -853,7 +866,7 @@ export function useConnectionsSection({
       fallbackFocus={page.page === "list" ? addButton : moreButton}
       onDone={signedIn}
       onAgain={(accountId, asked) => {
-        if (page.page !== "account" || account?.id !== accountId)
+        if (page.page !== "bot" && (page.page !== "account" || account?.id !== accountId))
           go({ page: "account", provider: "google", id: accountId });
         openSignIn({ kind: "reconnect", accountId, asked });
       }}
@@ -1039,7 +1052,16 @@ export function useConnectionsSection({
             onPlace={openService}
             onToggle={(of, ability, on) => toggle(of, pageBot, ability, on)}
             onRemove={(of) => askRemove(of.id, pageBot.id)}
+            onConnect={
+              page.page === "bot" && page.sequence !== undefined && connects
+                ? () => openSignIn({ kind: "connect" })
+                : undefined
+            }
             onSignInAgain={(of) => {
+              if (page.page === "bot" && page.sequence !== undefined) {
+                openSignIn({ kind: "reconnect", accountId: of.id });
+                return;
+              }
               // Back from there leads to the account's row, which the list by app has.
               setBy("app");
               showOn(of, pageBot);
@@ -1054,6 +1076,7 @@ export function useConnectionsSection({
               })
             }
           />
+          {signInCard}
           {draftsConfirm}
           {removeConfirm}
           {allAsked && !allGone && (

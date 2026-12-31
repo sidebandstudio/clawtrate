@@ -37,6 +37,7 @@
           - textbox "Paste the code"
           - button "Sign in"
           - paragraph: No paid Claude plan? Codex works with any ChatGPT plan, even the free one.
+          - button "Cancel"
           - status: Waiting for the code
     - listitem:
       - paragraph: Codex

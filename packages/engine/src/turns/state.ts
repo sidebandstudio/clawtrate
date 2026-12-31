@@ -42,6 +42,7 @@ import { PROGRAM_ENDED_WAIT_MS } from "./recovery.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { STILL_ASKS } from "./still-asks.ts";
 import { forgetAgain, passAgain } from "./again-kept.ts";
+import { keepLeftOut } from "./left-out.ts";
 import { runsOnOf } from "./runs-on.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
@@ -100,6 +101,16 @@ export const latestAttempt = (h: string) => `(SELECT latest.id FROM turns AS fir
 export const HANDED_REPLY = `EXISTS (SELECT 1 FROM messages
   WHERE messages.task_id = h.source_task_id AND messages.from_task = h.task_id)`;
 
+// SQLite trims only spaces by default. Match String.trim() in message_bot and replyWords.
+const REPLY_WHITESPACE =
+  "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007" +
+  "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+
+/** In SQL, whether the bot said any words in the run `turn` of the task `task`. */
+export const saidWords = (task: string, turn: string) => `EXISTS (SELECT 1 FROM messages m
+  WHERE m.task_id = ${task} AND m.turn_id = ${turn}
+    AND m.role = 'bot' AND trim(m.text, '${REPLY_WHITESPACE}') <> '')`;
+
 /** The failed turn's retry, as one JSON object; null with none. */
 const RETRY = `(SELECT json_object('at', at, 'subscriptionId', subscription_id, 'state', state,
     'why', why, 'retryTurnId', retry_turn_id, 'week', json(week_json), 'triedAt', (SELECT CAST(value AS INTEGER)
@@ -123,13 +134,17 @@ export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handof
 
 /**
  * How the run a `message_bot` call's message started ended (`WorkItem.targetEnd`), from the handoff
- * `h` and its task `t`: its first turn's end; `replied` only once a call was given its words. One a
- * Stop cancelled before it began left no turn.
+ * `h` and its task `t`: its first turn's end; `replied` only once a call was given its words, and
+ * `no-reply` once it finished with no words and no file. One a Stop cancelled before it began left no
+ * turn.
  */
 const TARGET_END = `CASE WHEN h.tool <> 'message_bot' OR t.id IS NULL THEN NULL
     WHEN h.stop = 'cancelled' THEN 'stopped'
     ELSE (SELECT CASE WHEN r.status IN ('failed', 'stopped') THEN r.status
-      WHEN r.status = 'finished' AND h.reply_back = ${REPLY_GIVEN} THEN 'replied' END
+      WHEN r.status = 'finished' AND h.reply_back = ${REPLY_GIVEN} THEN 'replied'
+      WHEN r.status = 'finished' AND NOT ${saidWords("h.task_id", "r.id")}
+        AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.task_id = h.task_id AND m.turn_id = r.id
+          AND m.role = 'bot' AND m.file_json IS NOT NULL) THEN 'no-reply' END
       FROM turns r WHERE r.id = h.turn_id) END`;
 
 /**
@@ -511,6 +526,7 @@ type TurnView = Pick<
   | "attempt"
   | "finishedOn"
   | "firstAttempt"
+  | "awakeAt"
   | "recoveriesSince"
   | "turnStart"
   | "turnOutput"
@@ -899,6 +915,10 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId);
       return row === undefined ? undefined : toAttempt(row);
     },
+    awakeAt(turnId) {
+      const at = readMeta(db, AWAKE_TURN + turnId);
+      return at === undefined ? undefined : Number(at);
+    },
     recoveriesSince: (turnId, since) =>
       Number(
         db
@@ -1231,7 +1251,11 @@ const asksNoMore = (db: DatabaseSync, turnId: string): void =>
   void db.prepare("DELETE FROM meta WHERE key = ?").run(ASKS_TURN + turnId);
 export const dropSentFor = (db: DatabaseSync, turnId: string): void => {
   asksNoMore(db, turnId);
-  db.prepare("DELETE FROM meta WHERE key IN (?, ?)").run(SENT_TURN + turnId, BEGAN_TURN + turnId);
+  db.prepare("DELETE FROM meta WHERE key IN (?, ?, ?)").run(
+    SENT_TURN + turnId,
+    BEGAN_TURN + turnId,
+    AWAKE_TURN + turnId,
+  );
 };
 /**
  * Kept of a turn an attempt of which began while its bot's settings file couldn't be opened
@@ -1246,6 +1270,12 @@ export const keepTriedAt = (db: DatabaseSync, turnId: string, at: number): void 
   writeMeta(db, TRIED_TURN + turnId, String(at));
 /** What a turn began on, until it ends: what tells that a message is for something else. */
 const BEGAN_TURN = "began-turn:";
+/** How long this computer had been awake as a turn first began, until it ends (`awakeAt`). */
+const AWAKE_TURN = "awake-turn:";
+export const keepAwakeAt = (db: DatabaseSync, turnId: string, at: number): void => {
+  const runs = db.prepare("SELECT 1 FROM turns WHERE id = ? AND status = 'running'");
+  if (runs.get(turnId) !== undefined) writeMeta(db, AWAKE_TURN + turnId, Math.round(at));
+};
 /**
  * What a turn begins on: what its message was sent for, or, for one that keeps none (a routine's, a
  * bot's), its own computer and the subscription and model it `begins` on, wherever its bot is now.
@@ -1321,7 +1351,15 @@ export const dropHeldIn = (db: DatabaseSync, taskId: string): void => {
   const drop = db.prepare(
     "DELETE FROM meta WHERE key IN (SELECT ? || id FROM turns WHERE task_id = ?)",
   );
-  for (const kept of [HELD_TURN, SENT_TURN, ASKS_TURN, BEGAN_TURN, TRIED_TURN, FOLDER_HELD_TURN])
+  for (const kept of [
+    HELD_TURN,
+    SENT_TURN,
+    ASKS_TURN,
+    BEGAN_TURN,
+    AWAKE_TURN,
+    TRIED_TURN,
+    FOLDER_HELD_TURN,
+  ])
     drop.run(kept, taskId);
 };
 
@@ -1523,13 +1561,18 @@ const projectors: Record<string, Projector> = {
     // know whether the agent has it.
     attemptTo(db, value(event, "turnId"), "sending", event.occurredAt);
     // The replies that came back late, given with the turn, and the lines its note told of.
-    const { replies = [], lines = [] } = event.payload as Record<string, string[] | undefined>;
+    const {
+      replies = [],
+      lines = [],
+      leftOut = [],
+    } = event.payload as Record<string, string[] | undefined>;
     for (const id of [...replies, ...lines]) {
       db.prepare("UPDATE messages SET handed_at = ? WHERE id = ?").run(
         event.occurredAt,
         String(id),
       );
     }
+    if (leftOut.length > 0) keepLeftOut(db, String(value(event, "turnId")), leftOut);
   },
   /** With `reason` when the engine asked, not a person. */
   "turn.stopping"(db, event) {
@@ -1694,6 +1737,7 @@ const projectors: Record<string, Projector> = {
     db.prepare(
       "UPDATE turns SET status = 'queued', started_at = NULL, can_steer = 0 WHERE id = ?",
     ).run(turnId);
+    db.prepare("DELETE FROM meta WHERE key = ?").run(AWAKE_TURN + turnId);
     // Its attempt gave nothing, so it doesn't count as begun: the time limit counts from the begin
     // whose input goes. Kept, ended, so the next attempt is a new one with ids of its own.
     db.prepare(

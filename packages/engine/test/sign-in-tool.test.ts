@@ -1455,6 +1455,28 @@ it("#4442: a bot that lists the subscriptions reads that a program isn't on the 
   expect(list).not.toContain("this computer");
 });
 
+it("#5684: list_subscriptions, refresh_models and sign_in_agent say that Codex is there and can't be started", async () => {
+  const e = await engineWith({
+    [ASK]: [
+      tool("models", "refresh_models", { subscription: "codex" }),
+      signIn("sign"),
+      tool("list", "list_subscriptions", {}),
+    ],
+  });
+  e.stand.looks.codex = { found: false, launcherRefused: true };
+  await e.say(ASK);
+  const cant = "Codex is on the bot's computer, but Clawtrate can't start that copy.";
+  const [models, signedIn, list] = replies(await e.ended(1));
+  expect([models, signedIn]).toEqual([
+    withSetup(e, `${cant} Nothing changed.`),
+    withSetup(e, cant),
+  ]);
+  expect(list).toContain(
+    "id codex: its program is on the bot's computer, but Clawtrate can't start that copy.",
+  );
+  expect(e.stand.launches).toEqual([]);
+});
+
 it("#8570: a model check reports a missing program without suggesting sign-in", async () => {
   const e = await engineWith({
     [ASK]: [tool("models", "refresh_models", { subscription: "codex" })],

@@ -32,7 +32,8 @@ import {
   readInFull,
 } from "./rich-copy.ts";
 import { MERMAID_WORDS } from "./work/mermaid/words.ts";
-import { parsePlaceAddress, parseSettingAddress } from "@clawtrate/engine/wire";
+import { ReplyMainChat } from "./MainChatButton.tsx";
+import { MAIN_CHAT_LINK, parsePlaceAddress, parseSettingAddress } from "@clawtrate/engine/wire";
 import { SettingLinkButton } from "./bots/SettingLink.tsx";
 import { ThreadLinkChip } from "./ThreadLink.tsx";
 import { WebLink, WithoutLinkSites } from "./LinkSites.tsx";
@@ -227,6 +228,14 @@ const componentsFor = (reply: boolean): Components => ({
     const { dataFootnoteRef, dataFootnoteBackref } = (node as Node | undefined)?.properties ?? {};
     if (dataFootnoteRef !== undefined || dataFootnoteBackref !== undefined)
       return <span data-generated="">{children}</span>;
+    if (href === MAIN_CHAT_LINK.href)
+      return reply ? (
+        <span data-counted={node ? textOf(node as Node) : ""}>
+          <ReplyMainChat />
+        </span>
+      ) : (
+        <>{children}</>
+      );
     const setting = href ? (parseSettingAddress(href) ?? parsePlaceAddress(href)) : null;
     if (setting) return reply ? <SettingLinkButton link={setting} /> : <>{children}</>;
     const link = href ? parseThreadLink(href) : null;
@@ -485,7 +494,8 @@ function useCleanCopy() {
 /** Only the custom anchor sees a local path. It never becomes an href or an image source. */
 const keepLinks = (url: string, key: string) =>
   key === "href" &&
-  (parseThreadLink(url) ||
+  (url === MAIN_CHAT_LINK.href ||
+    parseThreadLink(url) ||
     parseSettingAddress(url) ||
     parsePlaceAddress(url) ||
     isFileLink(url) ||

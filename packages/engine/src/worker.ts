@@ -75,6 +75,7 @@ export interface WorkerHost {
   db: DatabaseSync;
   commitInside(command: Command, alsoInside: (result: CommitResult) => void): void;
   onQueued(wake: () => void): () => void;
+  held?(effect: Effect): boolean;
 }
 
 /** Put the effect back as it was, without counting the attempt. */
@@ -185,6 +186,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     }
   };
 
+  const isPaused = (effect: Effect) => paused.includes(effect.kind) || host.held?.(effect);
   const run = async (effect: Effect, rest: (resting: boolean) => void): Promise<void> => {
     const handler = options.handlers[effect.kind];
     if (handler === undefined) {
@@ -196,7 +198,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     let report: EffectReport | undefined;
     try {
       report = await handler(effect, rest, () => {
-        if (paused.includes(effect.kind)) throw new EffectDeferredError();
+        if (isPaused(effect)) throw new EffectDeferredError();
       });
     } catch (error) {
       const deferred = error instanceof EffectDeferredError;
@@ -306,7 +308,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
           let waits = false;
           for (const next of laneHeads(db)) {
             if (busy.has(laneOf(next))) continue;
-            if (paused.includes(next.kind)) {
+            if (isPaused(next)) {
               waits = true;
               continue;
             }

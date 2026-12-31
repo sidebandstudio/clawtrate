@@ -4,10 +4,11 @@
 // and nowhere else, since a pairing step's output holds a one-time code.
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { constants, existsSync } from "node:fs";
 import { glob, lstat, mkdir, mkdtemp, open, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, normalize, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
 
 import {
   ANSWER_LIMIT_BYTES,
@@ -79,6 +80,65 @@ const PROGRAM_DATA = "__PROGRAMDATA__";
 /** How long an ended process has after TERM before it is killed. */
 const END_GRACE_MS = 2000;
 
+/** Read only a small, regular public companion. Never follow a link to another file. */
+async function publicFile(path: string): Promise<string> {
+  try {
+    const before = await lstat(path);
+    if (!before.isFile() || before.nlink !== 1 || before.size > 16_384) return "";
+    const file = await open(
+      path,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+    );
+    try {
+      const after = await file.stat();
+      if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino) return "";
+      const buffer = Buffer.alloc(before.size + 1);
+      const { bytesRead } = await file.read(buffer);
+      return bytesRead === before.size ? buffer.toString("utf8", 0, bytesRead) : "";
+    } finally {
+      await file.close();
+    }
+  } catch {
+    return "";
+  }
+}
+
+/** No options, certificates, comments or second line go on the clipboard. */
+function matchingKey(text: string, fingerprint: string): string | null {
+  const match =
+    /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)|sk-(?:ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)[ \t]+([A-Za-z0-9+/]{32,16384}={0,2})(?:[ \t]+[^\r\n]*)?(?:\r?\n)?$/.exec(
+      text,
+    );
+  if (!match?.[2]) return null;
+  const bytes = Buffer.from(match[2], "base64");
+  const algorithm = match[1]!;
+  if (
+    bytes.toString("base64") !== match[2] ||
+    bytes.readUInt32BE(0) !== algorithm.length ||
+    bytes.toString("utf8", 4, 4 + algorithm.length) !== algorithm
+  )
+    return null;
+  const hash = createHash("sha256").update(bytes).digest("base64").slice(0, -1);
+  return fingerprint === "SHA256:" + hash ? algorithm + " " + match[2] : null;
+}
+
+/** Have the system parse the public line, never a path to a key. */
+async function verified(line: string, fingerprint: string, here: Here, call: CallOptions) {
+  const print = await callProgram(
+    "ssh-keygen",
+    ["-l", "-E", "sha256", "-f", "-"],
+    here,
+    call,
+    line + "\n",
+  );
+  return (
+    print.code === 0 &&
+    !print.cut &&
+    !print.timedOut &&
+    /^\d+ (SHA256:\S+) [^\r\n]+$/.exec(print.stdout.trimEnd())?.[1] === fingerprint
+  );
+}
+
 export function machineTransport(options: MachineTransportOptions): Transport {
   const { env, home, platform = process.platform } = options;
   const here: Here = { env, home, windows: platform === "win32" };
@@ -124,6 +184,55 @@ export function machineTransport(options: MachineTransportOptions): Transport {
     localHome: home,
     run: runWith((call) => (call.onCheck ? SSH_CHECK_OPTIONS : [])),
     ...((here.windows || platform === "darwin") && { triedKeys: runWith(() => SSH_KEYS_OPTIONS) }),
+
+    async publicIdentity(settings, fingerprint, call, agent) {
+      throwIfAborted(call.signal);
+      const deadline = Date.now() + call.timeoutMs;
+      const remaining = () => ({ ...call, timeoutMs: Math.max(0, deadline - Date.now()) });
+      // Only the local settings can name a file. A path or comment from a diagnostic
+      // or banner is never read, sent to a program or shown in the window.
+      const root = await realpath(home).catch(() => null);
+      const files = settings.split("\n").filter((line) => line.startsWith("identityfile "));
+      for (const entry of files.slice(0, 32)) {
+        throwIfAborted(call.signal);
+        if (Date.now() >= deadline) return null;
+        const identity = entry.slice("identityfile ".length).trimEnd();
+        if (!identity || identity.length > 1024 || /[%$]/.test(identity)) continue;
+        const path = normalize(tilde(identity.endsWith(".pub") ? identity : identity + ".pub"));
+        if (
+          !isAbsolute(path) ||
+          !path.startsWith(home + sep) ||
+          (here.windows && path.slice(home.length).includes(":"))
+        )
+          continue;
+        const directory = await realpath(dirname(path)).catch(() => null);
+        if (!root || directory !== join(root, dirname(path).slice(home.length))) continue;
+        const line = matchingKey(await publicFile(path), fingerprint);
+        if (!line) continue;
+        const file = basename(path);
+        if (!(await verified(line, fingerprint, here, remaining()))) return null;
+        return { line, ...(/^[A-Za-z0-9_. -]{1,120}$/.test(file) && { file }) };
+      }
+      // An agent can offer an identity with no file on this computer. Ask only for
+      // public lines, and only accept the very same fingerprint.
+      if (!agent || Date.now() >= deadline) return null;
+      // ssh-add inherits the default socket but doesn't read the host's IdentityAgent.
+      // Only use the local settings, never an agent name from the remote diagnostic.
+      const configured = /^identityagent (.+)$/m.exec(settings)?.[1];
+      let source = here;
+      if (configured && configured !== "SSH_AUTH_SOCK" && configured !== "$SSH_AUTH_SOCK") {
+        const socket = tilde(configured);
+        if (!isAbsolute(socket) || /[%$]/.test(socket) || socket.includes("\0")) return null;
+        source = { ...here, env: { ...env, SSH_AUTH_SOCK: socket } };
+      }
+      const listed = await callProgram("ssh-add", ["-L"], source, remaining());
+      if (listed.code !== 0 || listed.cut || listed.timedOut) return null;
+      for (const entry of listed.stdout.split("\n")) {
+        const line = matchingKey(entry.trimEnd(), fingerprint);
+        if (line && (await verified(line, fingerprint, here, remaining()))) return { line };
+      }
+      return null;
+    },
 
     async resolve(name, call) {
       if (badName(name)) return notStarted();

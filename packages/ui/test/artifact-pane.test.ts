@@ -460,6 +460,59 @@ describe("F-307: the read, through the host", () => {
     return { bridge, invoked };
   };
 
+  it("#1411: closing the reader while it waits for the computer stops the file request", async () => {
+    const { bridge, invoked } = host(new Error("Unexpected file read"));
+    let current = true;
+    const reading = readArtifact(bridge, request(note), () => current);
+    current = false;
+    expect(await reading).toBeNull();
+    expect(invoked).toEqual([]);
+  });
+
+  const transfer = (leaveAt?: number) => {
+    let current = true;
+    const requested: number[] = [];
+    const sent: unknown[] = [];
+    const bridge = {
+      getState: () => ({ connection: SHOWN }),
+      subscribe: () => () => {},
+      invoke: async ({ index = 0 }: { index?: number }) => {
+        requested.push(index);
+        if (index === leaveAt) current = false;
+        const data = Buffer.from(["abc", "def", "ghi"][index]!).toString("base64");
+        return index === 0
+          ? {
+              status: "content",
+              mimeType: "text/plain",
+              bytes: 9,
+              transfer: { id: "transfer", chunks: 3, data },
+            }
+          : { data };
+      },
+      send: async (command: unknown) => {
+        sent.push(command);
+      },
+    } as unknown as ClawtrateBridge;
+    return { requested, sent, reading: readArtifact(bridge, request(note), () => current) };
+  };
+
+  it.each([0, 1, 2])(
+    "#1411: leaving a preview at chunk %i stops the read and releases an unfinished transfer",
+    async (last) => {
+      const { requested, sent, reading } = transfer(last);
+      expect(await reading).toBeNull();
+      expect(requested).toEqual([0, 1, 2].slice(0, last + 1));
+      expect(sent).toEqual(last === 2 ? [] : [{ type: "releaseFile", id: "transfer" }]);
+    },
+  );
+
+  it("#1411: an open preview joins every chunk in order without releasing the finished transfer", async () => {
+    const { requested, sent, reading } = transfer();
+    expect(await reading).toMatchObject({ status: "content", preview: { text: "abcdefghi" } });
+    expect(requested).toEqual([0, 1, 2]);
+    expect(sent).toEqual([]);
+  });
+
   it("F-307: reads the row's task and id with the stamp of the gateway that drew it, and makes the body from the bytes", async () => {
     const data = bytes("Fine.\n");
     const { bridge, invoked } = host({

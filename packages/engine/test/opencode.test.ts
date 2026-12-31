@@ -180,7 +180,7 @@ describe("OpenCode, offered", () => {
     });
     expect(OPENCODE_LINES).toEqual({
       posix: "curl -fsSL https://opencode.ai/install | bash -s -- --version 1.19.6",
-      windows: "npm install -g opencode-ai@1",
+      windows: "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1",
     });
     expect(fetched).toEqual([]);
     const asked = await send(peer, "call", "agent.install", { agent: "opencode" });

@@ -40,6 +40,7 @@ import {
   type ComputersRequest,
   type DevicePaired,
   type MachineModels,
+  type Message,
   type Payload,
   type ServiceLink,
   type ShellBot,
@@ -78,13 +79,23 @@ import {
   runningTurn,
   shownQuotes,
   shownRecord,
+  newestPart,
   newestRun,
+  olderAgain,
+  olderPart,
+  onlyNewest,
+  PART,
+  passedBelow,
   withEarlier,
+  withPageAbove,
+  withPageBelow,
   withSkipped,
   withoutOwn,
   withoutTrying,
   type EarlierPage,
+  type PageBelow,
   type TaskRecord,
+  type Way,
 } from "./fold/record.ts";
 import { accountsOn, foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
@@ -136,9 +147,14 @@ export type Shown = {
 
 /**
  * The row a message on its way shows in, which the command that sends it names (`command`); `now`
- * when Tell it now ended its wait here, so it goes without `queue`.
+ * when Tell it now ended its wait here, so it goes without `queue`. `over` rejects once it is taken
+ * back or given up on, for what it still waits for.
  */
-export type Outgoing = { readonly id: string; readonly now?: true };
+export type Outgoing = {
+  readonly id: string;
+  readonly now?: true;
+  readonly over: Promise<never>;
+};
 
 /**
  * How long after its press, by the clock on the wall, a message whose answer a lost connection cut
@@ -327,6 +343,12 @@ export type EngineClientOptions = {
    * long list comes a part at a time. Without it the list comes whole.
    */
   showsPartList?: boolean;
+  /**
+   * The app reads a routine's files as its page or editor opens (`readRoutine`), so its state holds
+   * only their ids (`Routine.fileIds`). An app says so for itself: without it the state holds the
+   * files (`Routine.files`).
+   */
+  readsRoutineFiles?: boolean;
   /** Whether the app has the people of a shared engine: `PEOPLE`, and only a test says otherwise. */
   people?: boolean;
   /**
@@ -340,6 +362,12 @@ export type EngineClientOptions = {
    * which keeps it even if the app quits.
    */
   holdsQueued?: boolean;
+  /**
+   * The app draws a chat in two parts, an older one and the newest messages, with what is between
+   * them let go (`Transcript.gapBefore`). An app says so for itself: without it a chat ends at the
+   * most it keeps, as with an engine that can't read a chat downwards.
+   */
+  readsBack?: boolean;
   /**
    * For the local owner's client (#2576): an engine that sends nothing on an open connection is
    * asked with a `ping` after `PING_AFTER_MS`, and again as long after while it stays silent; one
@@ -384,6 +412,8 @@ export type EngineClientOptions = {
 
 export interface EngineClient extends HostClient {
   readonly store: Store<ClawtrateState>;
+  /** `EngineClientOptions.readsRoutineFiles`. */
+  readonly readsRoutineFiles: boolean;
   /**
    * Whether the state published now is news as it happens, which may notify, rather than what a
    * read on connecting, on connecting again or to catch up brought.
@@ -415,7 +445,7 @@ export interface EngineClient extends HostClient {
   /**
    * A person's Stop of a turn. One that didn't go through is told on its run (`Run.stopError`), in
    * the refusal's own words, until the next Stop of it is pressed, a Stop takes, or the run ends;
-   * one no answer came to is marked so (`Run.stopUnconfirmed`).
+   * one no answer came to, or that isn't saved yet, is marked so (`Run.stopUnconfirmed`).
    */
   stopTurn(taskId: string, turnId: string): Promise<void>;
   /**
@@ -499,6 +529,16 @@ export interface EngineClient extends HostClient {
    * it goes now, or never, refused with `how`. False when none waits under that id.
    */
   endWait(taskId: string, rowId: string, how: "now" | Error): boolean;
+  /**
+   * A message of the task still on its way, by its row's id, that the engine says is in it though
+   * not among what is held: its row goes.
+   */
+  landed(taskId: string, rowId: string): void;
+  /**
+   * The id of the message `is` takes among those let go between the two parts of a task, read from
+   * the engine; null when there is none. Throws when one of them is too large to look at.
+   */
+  findLetGo(taskId: string, is: (message: Message) => boolean): Promise<string | null>;
   read(kind: string, payload: Payload): Promise<unknown>;
   /**
    * Whether a socket takes a frame now: open, not closing, and its engine's welcome folded into
@@ -540,8 +580,12 @@ export interface EngineClient extends HostClient {
   present(taskId: string | null): void;
   /** Reads a followed task again, whole. */
   reload(taskId: string): void;
-  /** Joins the page before a followed task's oldest message to what it holds, when there is one. */
-  loadEarlier(taskId: string): Promise<void>;
+  /**
+   * Joins the page before a followed task's oldest message to what it holds, when there is one.
+   * With `way`, on a client that `readsBack`, also once no more fits: `up`, above all it holds;
+   * `down`, below the older part; `newest`, above the newest one. What is farthest is let go.
+   */
+  loadEarlier(taskId: string, way?: Way): Promise<void>;
   /** What the client holds of a followed task. */
   record(taskId: string): TaskRecord | undefined;
   /**
@@ -699,9 +743,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsServiceWaits = false,
     showsWorkspaces = false,
     showsPartList = false,
+    readsRoutineFiles = false,
     people = PEOPLE,
     showsMarkCode = false,
     holdsQueued = false,
+    readsBack = false,
     liveness = false,
     here,
     waits,
@@ -763,8 +809,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   // Reads share a page size for as long as we keep this task. A reload or a new follow can
   // start at the same message, even with the very same cached record.
   const earlierPages = new Map<string, { limit: number | undefined }>();
+  /** Whether messages may be let go here: only where the engine reads them again from any place. */
+  let letsGo = false;
+  /** The older parts being read again after a snapshot, by their task. */
+  const readingAgain = new Map<string, Promise<void>>();
   const clearRecords = () => {
     records.clear();
+    readingAgain.clear();
     cachedRecords.clear();
     earlierPages.clear();
   };
@@ -775,6 +826,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     if (
       record.messages.length === 0 ||
       record.messages.length > MAX_CACHED_MESSAGES ||
+      record.gap !== undefined ||
       record.messages.some(
         (message) => message.links.length > 0 || message.line?.kind === "branched-from",
       )
@@ -1042,6 +1094,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       ...(connection.computer && { runsOn: connection.computer }),
       // Followed on this connection and not yet answered: what it holds is from before.
       ...(unanswered.has(taskId) && { behind: true as const }),
+      ...(letsGo &&
+        transcript.earlierLimit &&
+        record.earlier &&
+        typeof earlierFrom(record) === "string" && { readsBack: true as const }),
     });
   };
   /**
@@ -1184,6 +1240,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         watch(socket!);
         if (engineId !== null && frame.engineId !== engineId) forgetEngine();
         engineId = frame.engineId;
+        letsGo = readsBack && frame.historyBelow === true;
+        if (!letsGo) for (const [taskId, held] of records) records.set(taskId, onlyNewest(held));
         shellRead = true;
         unanswered.clear();
         sendsInTurn = false;
@@ -1490,8 +1548,27 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (frame.messages.some((message) => message.commandId === undefined))
           namesCommands = false;
         else if (frame.messages.length > 0) showedIds = true;
-        if (follows.has(frame.taskId))
-          setRecord(frame.taskId, fromSnapshot(frame, records.get(frame.taskId)), caughtUp);
+        if (follows.has(frame.taskId)) {
+          const held = records.get(frame.taskId);
+          // A long disconnect can replace the whole newest page before the reader
+          // has gone far enough to let anything go. Refresh that earlier page too.
+          const first = frame.messages[0]?.ordinal;
+          const last = held?.messages.at(-1)?.ordinal;
+          const refresh =
+            letsGo &&
+            held?.paged &&
+            !held.gap &&
+            !frame.upToDate &&
+            frame.earlier &&
+            first !== undefined &&
+            last !== undefined &&
+            held.messages.some(({ id, ordinal }) => ordinal < first && !held.apart?.includes(id))
+              ? { ...held, gap: { after: Math.min(last, first - 1), before: first } }
+              : held;
+          const next = fromSnapshot(frame, refresh);
+          setRecord(frame.taskId, next, caughtUp);
+          if (refresh?.gap && next.task && !frame.upToDate) readAgain(frame.taskId, refresh);
+        }
         return;
       }
       case "task.events":
@@ -2072,9 +2149,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       (message) => message.commandId === sent.went.id || message.id === going.messageId,
     );
     if (there !== undefined) return { sequence: 0, made: [there.id] };
-    const from = messages.findIndex((message) => message.id === going.after);
+    // Only the newest part says what came since: above it, messages may have been let go.
+    const newest = newestPart(record);
+    const more = record.earlier || record.gap !== undefined;
+    const from = newest.findIndex((message) => message.id === going.after);
     const before = new Set(going.before.map(({ went }) => went.id));
-    const newer = messages
+    const newer = newest
       .slice(from + 1)
       .some(
         (message) =>
@@ -2085,10 +2165,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           !before.has(message.commandId ?? ""),
       );
     // Where it was pressed isn't in what was read: never told by the time, as two clocks may differ.
-    const placed = going.read && (going.after === undefined ? !record.earlier : from >= 0);
+    const placed = going.read && (going.after === undefined ? !more : from >= 0);
     if (!namesCommands && !never) throw unsure();
     // Then it may be further up, or something newer be there: it never goes again.
-    const inPart = !placed && (record.earlier || newer);
+    const inPart = !placed && (more || newer);
     const lost = inPart || cameBack || !repeats;
     const why = old ? BACK.old : lost ? BACK.lost : newer ? BACK.newer : null;
     if (why === null && refused === undefined) return undefined;
@@ -2144,6 +2224,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
 
   const client: EngineClient = {
     store,
+    readsRoutineFiles,
     get state() {
       return store.get();
     },
@@ -2313,7 +2394,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (stopErrors.delete(turnId)) show(taskId);
       const kept = stopErrors;
       try {
-        await client.command("turn.stop", { turnId });
+        const { committed, sequence } = await client.command("turn.stop", { turnId });
+        // An older engine's word for one it hasn't saved: it is nowhere in the record.
+        if (committed === false && sequence === 0) throw new OutcomeUnknownError();
       } catch (error) {
         const unknown = error instanceof OutcomeUnknownError;
         // Once taken it went through, though the shell never caught up to it. And nothing is kept
@@ -2437,7 +2520,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           throw new NotAvailable();
         // Taken back, or its engine left, while it waited.
         if (going.ended) return going.over;
-        return send({ id, ...(how && { now: true as const }) });
+        return send({ id, over: going.over, ...(how && { now: true as const }) });
       });
       const answer = Promise.race([sending, going.over]).then(
         (made) => {
@@ -2595,9 +2678,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         client.unfollow(taskId, true);
       });
       if (record === null) return null;
-      const { messages, earlier } = record;
+      const { messages, earlier, gap } = record;
       if (messages.some((message) => message.commandId === id)) return true;
-      const whole = !earlier || messages.some((message) => message.id === after);
+      const whole =
+        (!earlier && gap === undefined) || newestPart(record).some(({ id }) => id === after);
       // No task: it is gone, or this device may not see it, which looks the same.
       return namesCommands && whole && record.task !== null ? false : null;
     },
@@ -2618,6 +2702,25 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (going?.taskId !== taskId || !going.wait) return false;
       going.wait(how);
       return true;
+    },
+    landed(taskId, rowId) {
+      const going = sendings.get(rowId);
+      if (going?.taskId !== taskId) return;
+      going.arrived = true;
+      sendings.delete(rowId);
+      show(taskId);
+    },
+    async findLetGo(taskId, is) {
+      const { gap } = records.get(taskId) ?? {};
+      for (let after = gap?.after; gap && after! < gap.before - 1;) {
+        const read = await readBelow(taskId, after!, MAX_HISTORY_ITEMS, false);
+        if ("passed" in read) throw new OutcomeUnknownError();
+        const found = read.page.messages.find(is);
+        if (found) return found.id;
+        if (!read.page.later) break;
+        after = read.page.through;
+      }
+      return null;
     },
     read: (kind, payload) => tracked(requests.add("read", kind, payload, sender())),
     // Ready means this engine has welcomed this connection, as the state shows it now: not while a
@@ -2695,8 +2798,24 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       show(taskId);
       if (ready) send(followFrame(taskId));
     },
-    async loadEarlier(taskId) {
-      if (!records.get(taskId)?.earlier) return;
+    async loadEarlier(taskId, way) {
+      const back = letsGo ? way : undefined;
+      if (back !== undefined) {
+        await readingAgain.get(taskId);
+        // Every message of the older part was deleted meanwhile: there is only the newest.
+        const held = records.get(taskId);
+        if (held?.gap && olderPart(held).length === 0) setRecord(taskId, onlyNewest(held));
+        if (back === "down") return readDown(taskId);
+      }
+      const held = records.get(taskId);
+      if (held === undefined || (held.gap !== undefined && back === undefined)) return;
+      const above = back === "newest" && held.gap !== undefined ? "newest" : "up";
+      if (above === "up" && !held.earlier) return;
+      /** The message the page is read from. */
+      const edge = (record: TaskRecord) =>
+        above === "up"
+          ? earlierFrom(record)
+          : record.gap && earlierFrom(record, newestPart(record)[0]?.id);
       const pages = earlierPages.get(taskId) ?? { limit: undefined };
       earlierPages.set(taskId, pages);
       const current = () => (earlierPages.get(taskId) === pages ? records.get(taskId) : undefined);
@@ -2706,10 +2825,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       // Each try reads what the task shows now: it can be closed or loaded again meanwhile.
       for (;;) {
         const shown = current();
-        const before = shown && earlierFrom(shown);
-        // A transcript keeps at most `MAX_HISTORY_ITEMS` messages: past them nothing is read.
-        const room = MAX_HISTORY_ITEMS - (shown?.messages.length ?? 0);
-        if (!ready || shown?.earlier !== true || typeof before !== "string" || room <= 0) return;
+        const before = shown && edge(shown);
+        // A transcript keeps at most `MAX_HISTORY_ITEMS` messages: past them nothing is read, or
+        // what is read takes the place of others.
+        const free = MAX_HISTORY_ITEMS - (shown?.messages.length ?? 0);
+        const room = back === undefined ? free : Math.max(free, PART);
+        const more = above === "newest" || shown?.earlier === true;
+        if (!ready || !more || typeof before !== "string" || room <= 0) return;
         const limit = Math.min(room, bare ?? pages.limit ?? room);
         const steps = bare === undefined ? {} : { steps: false };
         let page: EarlierPage;
@@ -2720,7 +2842,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           if (!(error instanceof EngineRefusal) || error.reason !== ANSWER_TOO_LARGE) throw error;
           refused = true;
           const held = current();
-          if (held === undefined || earlierFrom(held) !== before) return;
+          if (held === undefined || edge(held) !== before) return;
+          const below = above === "up" ? undefined : newestPart(held)[0]?.id;
           if (limit > 1) {
             if (bare === undefined) pages.limit = Math.floor(limit / 2);
             else bare = Math.floor(limit / 2);
@@ -2728,14 +2851,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           else {
             // Too large without its steps too, or from an engine that can't leave them out, which
             // names no message to go on from either.
-            setRecord(taskId, withSkipped(held, error.oldest, true));
+            setRecord(taskId, withSkipped(held, error.oldest, true, below));
             bare = undefined;
           }
           continue;
         }
         // Joined once, and only to the record it was read before.
         const held = current();
-        if (held === undefined || earlierFrom(held) !== before) return;
+        if (held === undefined || edge(held) !== before) return;
         // A size that fit at once is doubled for the next page; one just found is kept for it, so
         // a stretch of large messages isn't refused at every page.
         if (!refused && pages.limit !== undefined) {
@@ -2744,10 +2867,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         }
         if (page.messages.length > 0 || !page.earlier) {
           const { oldest: _, ...rows } = bare === undefined ? page : newestRun(page);
-          return setRecord(taskId, withEarlier(held, rows));
+          const joined =
+            back === undefined ? withEarlier(held, rows) : withPageAbove(held, rows, above);
+          return setRecord(taskId, letsGo ? { ...joined, paged: true } : joined);
         }
         // Only lines this person isn't sent: what is above them is read at once.
-        setRecord(taskId, withSkipped(held, page.oldest, false));
+        const below = above === "up" ? undefined : newestPart(held)[0]?.id;
+        setRecord(taskId, withSkipped(held, page.oldest, false, below));
         bare = undefined;
       }
     },
@@ -2828,6 +2954,81 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     engineUpdate: updates,
   };
+
+  /**
+   * The messages of a task after the ordinal `below`, at most `limit`: fewer when they are too large
+   * together, and one alone without its run's steps. `passed`: one too large even so.
+   */
+  async function readBelow(
+    taskId: string,
+    below: number,
+    limit: number,
+    steps = true,
+  ): Promise<{ page: PageBelow } | { passed: string; through: number }> {
+    for (;;) {
+      try {
+        const payload = { taskId, below, limit, ...(steps ? {} : { steps }) };
+        const page = (await client.read("task.history", payload)) as PageBelow;
+        // Only lines this person isn't sent: what is below them is read at once.
+        if (page.messages.length > 0 || !page.later) return { page };
+        below = page.through;
+      } catch (error) {
+        if (!(error instanceof EngineRefusal) || error.reason !== ANSWER_TOO_LARGE) throw error;
+        const { oldest, through } = error;
+        if (limit > 1) limit = Math.floor(limit / 2);
+        else if (steps) steps = false;
+        else if (oldest !== undefined && through !== undefined) return { passed: oldest, through };
+        else throw error;
+      }
+    }
+  }
+
+  /** Reads the page below a task's older part, past any message too large to send. */
+  async function readDown(taskId: string): Promise<void> {
+    for (;;) {
+      const after = records.get(taskId)?.gap?.after;
+      if (!ready || after === undefined) return;
+      const read = await readBelow(taskId, after, PART);
+      // Joined only to the part it was read after.
+      const held = records.get(taskId);
+      if (held?.gap?.after !== after) return;
+      if ("page" in read) return setRecord(taskId, withPageBelow(held, read.page));
+      setRecord(taskId, passedBelow(held, read.through, read.passed));
+    }
+  }
+
+  /**
+   * Reads the older part `held` had again, where a snapshot can't say what became of it. Its places
+   * are read, not its messages: one that is gone leaves the others next to it.
+   */
+  function readAgain(taskId: string, held: TaskRecord): void {
+    const older = olderPart(held);
+    const range = { from: older[0]?.ordinal ?? 0, through: held.gap!.after };
+    const read = async () => {
+      const pages: PageBelow[] = [];
+      try {
+        for (let below = range.from - 1; below < range.through;) {
+          const part = await readBelow(taskId, below, PART);
+          if ("page" in part) pages.push(part.page);
+          below = "page" in part ? part.page.through : part.through;
+          if ("page" in part && !part.page.later) break;
+        }
+      } catch (error) {
+        // Refused: this person may not read it any more. Any other end leaves it to the next follow.
+        if (!(error instanceof EngineRefusal)) return;
+        pages.length = 0;
+      }
+      const now = records.get(taskId);
+      if (now === undefined || readingAgain.get(taskId) !== reading) return;
+      setRecord(taskId, olderAgain(now, range, pages));
+    };
+    const reading: Promise<void> = Promise.resolve()
+      .then(read)
+      .finally(() => {
+        if (readingAgain.get(taskId) === reading) readingAgain.delete(taskId);
+      });
+    readingAgain.set(taskId, reading);
+  }
 
   /** What answers the engine's request `requestId`, only on the connection it came on. */
   function answerTo(requestId: string, id: string, kind: string): (value: unknown) => void {

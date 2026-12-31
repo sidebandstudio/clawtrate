@@ -672,13 +672,14 @@ export async function tryAgainWhenHeld(
 /**
  * Starts the engine with `start`, and says so when it can't. When another program holds its port,
  * "Try again" starts it again (each start with a secret of its own); the other button, or any
- * other failure after its message, resolves null for the app to leave. Nothing is said once the
- * app is `leaving`.
+ * other failure after its message, resolves null for the app to leave. Reopen schedules a fresh
+ * launch after that exit. Nothing is said once the app is `leaving`.
  */
 export async function startSayingWhy<T>(
   start: () => Promise<T>,
   dialog: StartFailureDialog,
   leaving: () => boolean,
+  reopen: () => void,
   openExternal?: (url: string) => Promise<void>,
 ): Promise<T | null> {
   for (;;) {
@@ -693,7 +694,22 @@ export async function startSayingWhy<T>(
         continue;
       }
       if (!(error instanceof EnginePortTakenError)) {
-        dialog.showErrorBox(START_FAILED, "Open Clawtrate again.");
+        const choice = dialog.showMessageBoxSync({
+          type: "error",
+          title: START_FAILED,
+          message: START_FAILED,
+          detail: "The engine couldn't start on this computer.",
+          buttons: ["Reopen Clawtrate", quitWord(process.platform)],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        if (choice === 0 && !leaving()) {
+          try {
+            reopen();
+          } catch {
+            dialog.showErrorBox(START_FAILED, "Clawtrate couldn't reopen.");
+          }
+        }
         return null;
       }
       if (!tryAgainOnTakenPort(dialog, error.port) || leaving()) return null;
