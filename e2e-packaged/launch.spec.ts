@@ -261,7 +261,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // folder, by its task or bot and its path, with the engine it was opened on: the main process
   // checks those again, reads the file from that engine alone and asks the person where to save it,
   // so the page gives no bytes and no place to write, `openPicture` hands it a PNG the
-  // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link and
+  // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link or work invitation and
   // nothing else from the clipboard, `chooseFolder` has it show a folder picker and hands back
   // only the chosen path, `gatewayWelcomeSeen` records that the first launch after a gateway was
   // shown, `setBadge` gives it the number of
@@ -296,6 +296,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "gatewayWelcomeSeen",
     ...(process.platform === "darwin" ? ["haptic"] : []),
     "hello",
+    "joinWork",
+    "localWork",
     ...(process.platform === "darwin" ? ["macPermissions"] : []),
     "notifications",
     "onAppSetting",

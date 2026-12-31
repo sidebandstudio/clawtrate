@@ -2,6 +2,7 @@
 // for each start, hands it over the process's parent port, follows the engine where it listens,
 // starts it again when it ends unasked, and stops it when the app quits.
 import { serveComputer, type ComputerReply } from "./computer.ts";
+import type { LocalWorkRequest, LocalWorkResult, WorkJoinResult } from "@clawtrate/core";
 import type { ComputerHost } from "@clawtrate/engine";
 import { FILE_NOT_REMOVED_LINE } from "@clawtrate/engine/file-not-removed";
 import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engine-client";
@@ -16,6 +17,10 @@ import type {
   EngineReady,
   EngineStart,
   EngineStop,
+  JoinWork,
+  LocalWork,
+  LocalWorkReply,
+  WorkJoined,
   PauseRuns,
   RunsPaused,
 } from "./utility.ts";
@@ -30,7 +35,7 @@ export interface EngineChild<Port> {
 /** What is used of the main process's end of a `MessageChannelMain`. */
 export interface EngineChannelPort {
   on(event: "message", listener: (event: { data: unknown }) => void): unknown;
-  postMessage(message: EngineStop | PauseRuns | ComputerReply): void;
+  postMessage(message: EngineStop | PauseRuns | ComputerReply | JoinWork | LocalWork): void;
   start(): void;
   close(): void;
 }
@@ -79,6 +84,8 @@ export interface EngineProcess {
   ready: Promise<ListeningEngine>;
   /** The engine listening now; null while its process is starting, down or stopping. */
   running(): ListeningEngine | null;
+  localWork(request: LocalWorkRequest): Promise<LocalWorkResult>;
+  joinWork(text: string): Promise<WorkJoinResult>;
   /**
    * For an update about to end the engine: with `true`, resolves once it starts no run, or without
    * that when none listens. A live process that fails to confirm returns false. Turning it off releases waiting runs.
@@ -237,6 +244,9 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
   } | null = null;
   /** Takes the engine's word that its runs are paused. */
   let paused = () => {};
+  let requestId = 0;
+  const pendingWork = new Map<number, (result: LocalWorkResult) => void>();
+  let joining: ((result: WorkJoinResult) => void) | undefined;
   let attempt = 0;
   let cancelRestart: (() => void) | null = null;
   let stopping: Promise<void> | null = null;
@@ -258,6 +268,10 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     void exited.then(() => {
       if (child?.process === forked) child = null;
       up = null;
+      for (const answer of pendingWork.values()) answer("unavailable");
+      pendingWork.clear();
+      joining?.("unconfirmed");
+      joining = undefined;
       endComputer?.();
       port1.close();
       if (stopping !== null) return;
@@ -289,6 +303,21 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       // A sweep left a stored file it can't remove: said in the app's log in these words alone,
       // whenever it comes, before the engine listens too.
       if (isFileNotRemoved(data)) return sayFileNotRemoved();
+      const reply = data as Partial<WorkJoined | LocalWorkReply> | null;
+      if (
+        reply?.type === "local-work-result" &&
+        child?.process === forked &&
+        typeof reply.id === "number"
+      ) {
+        pendingWork.get(reply.id)?.(reply.result === undefined ? "unavailable" : reply.result);
+        pendingWork.delete(reply.id);
+        return;
+      }
+      if (reply?.type === "work-joined" && child?.process === forked) {
+        joining?.(reply.result ?? "unconfirmed");
+        joining = undefined;
+        return;
+      }
       if ((data as Partial<RunsPaused> | null)?.type === "runs-paused" && child?.process === forked)
         return paused();
       if (isHeld(data) && child?.process === forked) {
@@ -335,6 +364,33 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
   return {
     ready,
     running: () => up,
+    async localWork(request) {
+      if (!up || !child || !options.reachesHome || stopping) return "unavailable";
+      const { port } = child;
+      const id = ++requestId;
+      return new Promise<LocalWorkResult>((resolve) => {
+        pendingWork.set(id, resolve);
+        try {
+          port.postMessage({ type: "local-work", id, request });
+        } catch {
+          pendingWork.delete(id);
+          resolve("unavailable");
+        }
+      });
+    },
+    async joinWork(text) {
+      if (!up || !child || joining || !options.reachesHome || stopping) return "unavailable";
+      const { port } = child;
+      return new Promise<WorkJoinResult>((resolve) => {
+        joining = resolve;
+        try {
+          port.postMessage({ type: "join-work", text });
+        } catch {
+          joining = undefined;
+          resolve("unconfirmed");
+        }
+      });
+    },
     startNow: () => {
       if (stopping !== null || cancelRestart === null) return;
       cancelRestart();
@@ -377,6 +433,8 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
 }
 
 export interface DesktopEngine {
+  localWork?: EngineProcess["localWork"];
+  joinWork?: EngineProcess["joinWork"];
   /** The runtime, once its client is on the engine; rejects when that never comes or a stop did. */
   started: Promise<EngineHostRuntime>;
   /** As the process's (`EngineProcess.pauseRuns`). */
@@ -449,6 +507,8 @@ export function startDesktopEngine<Port>(
   return {
     started,
     pauseRuns: engine.pauseRuns,
+    joinWork: engine.joinWork,
+    localWork: engine.localWork,
     stop: () =>
       (stopping ??= (async () => {
         await runtime?.stop();

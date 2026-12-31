@@ -288,10 +288,12 @@ export interface StartEngineOptions {
   /**
    * This computer's `work` home (`work.ts`), for an engine started for the person at this
    * computer: once it has joined another engine there, this engine moves its own bots there when a
-   * person asks, on a link it holds only while the move runs (`bots.move`, `keep-work.ts`). Without
+   * person asks, on the link it holds for work or the move (`bots.move`, `keep-work.ts`). Without
    * it, the shell has no `work` and `bots.move` is refused.
    */
   workHome?: string;
+  /** Accept and maintain work invitations from the local desktop process only. */
+  desktopWork?: boolean;
   /**
    * Starts `clawtrate-engine update` outside the engine's service, for `engine.update.check` and
    * `engine.update`: given by the program a release package runs. Without it, both answer
@@ -348,6 +350,8 @@ export interface Engine {
    * the link there (`startWork`'s `own`); none while it holds its record closed.
    */
   own?: OwnBots;
+  localWork?: KeptWork["localWork"];
+  joinWork?: KeptWork["join"];
   /**
    * With `true`, starts no run until `false` or for `RUNS_PAUSED_MS`: for what is about to end this
    * engine, an update or the end of the Windows session. A run going on goes on, one whose agent
@@ -1096,6 +1100,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     if (options.workHome !== undefined) {
       ownWork = keepWork({
         home: options.workHome,
+        ...(options.desktopWork && { desktopEngineId: record.engineId }),
         agents,
         env,
         own,
@@ -1617,6 +1622,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     engineId: record.engineId,
     ...(from !== undefined && { copiedFrom: from }),
     ...(own && { own }),
+    ...(options.desktopWork && ownWork && { joinWork: ownWork.join, localWork: ownWork.localWork }),
     pauseRuns(on, startsOnly) {
       const pause = (now: boolean) => {
         worker?.pause(now ? ["turn.start"] : []);
