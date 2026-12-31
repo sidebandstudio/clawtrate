@@ -18,15 +18,18 @@
 //
 // - `idle-upgrade` and `busy-upgrade`: the predecessor, with a bot, its main task and a second task
 //   with history, is offered the candidate, downloads it and restarts into it, idle or with a run
-//   going. The installer reopens the app as a person's own start, which keeps the account's
-//   ordinary data folder, so the predecessor starts on that folder of the runner's account, with
-//   no automation marker in what it passes on. Before the trial starts anything, the window the
-//   installer opened must be the app's one window, answering, on that folder, showing the bot,
-//   its task and its messages (first-window.ts). A second open must hand over to it, a close must
-//   quit it, and a later open as a person opens the app must show the same. Those starts are not
-//   scripted, so the trial sends nothing in them. Then a start of the trial's own must find the
-//   candidate on Beta with its engine at the same version, with the same data folder, bot, tasks,
-//   messages and the run's final state, and the bot must still answer.
+//   going. A predecessor that asks before a restart stops a bot must ask about that run, and gets
+//   the button a person would press; one from before that question, and any idle one, must ask
+//   nothing. Its own installed files say which it is (quit-question.ts). The installer reopens the
+//   app as a person's own start, which keeps the account's ordinary data folder, so the predecessor
+//   starts on that folder of the runner's account, with no automation marker in what it passes on.
+//   Before the trial starts anything, the window the installer opened must be the app's one window,
+//   answering, on that folder, showing the bot, its task and its messages (first-window.ts). A
+//   second open must hand over to it, a close must quit it, and a later open as a person opens the
+//   app must show the same. Those starts are not scripted, so the trial sends nothing in them. Then
+//   a start of the trial's own must find the candidate on Beta with its engine at the same version,
+//   with the same data folder, bot, tasks, messages and the run's final state, and the bot must
+//   still answer.
 // - `changed-installer-refused`, `bad-signature-refused`: the predecessor is offered the candidate
 //   with other installer bytes, or with feed bytes its signature does not cover, and must refuse
 //   before anything installs. `older-version-refused`: the candidate, installed, is offered the
@@ -78,6 +81,7 @@ import {
   type UpdateSnapshot,
 } from "./app.ts";
 import {
+  followRestart,
   installerStart,
   kept,
   list,
@@ -85,6 +89,10 @@ import {
   lookUntil,
   ordinaryProfile,
   parseLook,
+  parseQuestions,
+  pressScript,
+  questionsScript,
+  readOut,
   restartStates,
   runState,
   settled,
@@ -92,7 +100,9 @@ import {
   trialSwitches,
   walkWindow,
   withoutMarkers,
+  type Press,
 } from "./first-window.ts";
+import { asksBeforeQuit, workingQuestion } from "./quit-question.ts";
 import { feedReadBy, staging, uncovered } from "./staging.ts";
 
 export const CASES = [
@@ -540,6 +550,10 @@ async function walk(which: string, pid: number, busy: boolean) {
   for (const each of seen) check(each.what, each.ok, each.seen);
 }
 
+/** The dialogs of Windows that process `pid` shows now. */
+const questions = async (pid: number) =>
+  parseQuestions(await powershellAsync(questionsScript(pid)));
+
 /** Closes window `main` as a person does and waits for the app to quit, or stops it. */
 async function closeWindow(which: string, location: string, main: Main) {
   // Asked through a handle on it, only while it is still that process: an ID whose process ended
@@ -550,7 +564,10 @@ async function closeWindow(which: string, location: string, main: Main) {
         appMains(location).some((each) => same(each, main)) ? null : true,
       ).catch(() => false)
     : false;
-  check(`${which} quits when it is closed`, quit === true, { asked });
+  // Nothing runs in it, so a question that keeps it open is wrong too: the record says which.
+  const question =
+    asked && quit !== true ? await questions(main.pid).then(readOut, () => "unread") : undefined;
+  check(`${which} quits when it is closed`, quit === true, { asked, question });
   if (quit !== true) log(`stopping ${which}: ${stopOwned(location, main)}`);
   await sleep(2000);
 }
@@ -639,6 +656,9 @@ async function upgrade(busy: boolean) {
     first.displayVersion === builds.predecessor,
     first.displayVersion,
   );
+  // Read before the update replaces those files.
+  const asks = asksBeforeQuit(first.location);
+  result.asksBeforeQuit = asks;
   const opened = await open(first.location, profile, withoutMarkers(process.env));
   const before = await facts(opened.running.page);
   check(
@@ -697,9 +717,24 @@ async function upgrade(busy: boolean) {
     `asked to restart; panel said ${JSON.stringify(panel)}, prompt ${JSON.stringify(result.prompt)}`,
   );
   await opened.browser.close().catch(() => {});
-  await until("the predecessor to quit", 180_000, () =>
-    opened.running.child.exitCode !== null ? true : null,
-  );
+  const { pid, child } = opened.running;
+  const restarted = await followRestart({
+    version: builds.predecessor,
+    because: !busy
+      ? "nothing was running"
+      : asks
+        ? `${BOT} was working`
+        : "this version has no question before a restart",
+    question: busy && asks ? workingQuestion(BOT) : null,
+    look: () => questions(pid),
+    press: async (dialog, button) =>
+      (await powershellAsync(pressScript(pid, dialog, button))) as Press,
+    quit: () => child.exitCode !== null,
+    limits: { ask: 60_000, quit: 180_000 },
+  });
+  check(restarted.what, restarted.ok, restarted.seen);
+  // Nothing after this would say more, and an app that still asks would wait for ever.
+  if (!restarted.ok) return stop(opened.running);
   const replaced = await until("the installer to finish", 300_000, () => {
     try {
       return installation().displayVersion === builds.candidate ? installation() : null;

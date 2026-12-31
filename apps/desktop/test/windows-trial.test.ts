@@ -4,10 +4,19 @@
 
 import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createPackage } from "@electron/asar";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   ending,
@@ -26,11 +35,15 @@ import {
   type Main,
 } from "../../../e2e-packaged/windows-beta/app.ts";
 import {
+  followRestart,
   installerStart,
   lookScript,
   lookUntil,
   ordinaryProfile,
   parseLook,
+  parseQuestions,
+  pressScript,
+  questionsScript,
   restartEndings,
   restartStates,
   row,
@@ -40,9 +53,15 @@ import {
   trialSwitches,
   walkWindow,
   withoutMarkers,
+  type Asked,
   type Look,
+  type Press,
   type Walk,
 } from "../../../e2e-packaged/windows-beta/first-window.ts";
+import {
+  asksBeforeQuit,
+  workingQuestion,
+} from "../../../e2e-packaged/windows-beta/quit-question.ts";
 import { feedReadBy, TWO_FILES_CASE } from "../../../e2e-packaged/windows-beta/staging.ts";
 import { restartNoteOf } from "../../../packages/ui/src/live.ts";
 import { sha512Base64 } from "../packaging/feed.ts";
@@ -1535,5 +1554,229 @@ describe("the first window after the installer reopens the app", () => {
     expect(fresh).toContain("[Environment]::GetFolderPath('UserProfile')");
     expect(fresh).toContain("defaultServeHome(account.home)");
     expect(fresh).not.toMatch(/homedir\(\)|process\.env\.(APPDATA|USERPROFILE)/);
+  });
+});
+
+describe("the question before a restart stops a working bot", () => {
+  const STOP = "Quit and stop";
+  const box = (dialog: number, message: string, buttons = [STOP, "Cancel"]): Asked => ({
+    dialog,
+    words: ["Clawtrate", message],
+    buttons: buttons.map((name, index) => ({ id: 100 + index, name })),
+  });
+  const QUESTION = box(1, "Fern is still working. Quit and stop it?");
+  const WORDS =
+    '"Clawtrate" "Fern is still working. Quit and stop it?", buttons "Quit and stop" "Cancel"';
+  const WORKING = "Fern was working, and Clawtrate 9.9.9";
+  const IDLE = "nothing was running, and Clawtrate 9.9.9";
+  const NOT_ASKED = `${WORKING} didn't ask before it restarted`;
+
+  /**
+   * Follows a restart in which each look sees the next of `looks`, the last one again and again.
+   * "quits" is an app that has quit, which no look can read. `press` is what each press gives.
+   */
+  async function follow(
+    looks: (Asked[] | "fails" | "quits")[],
+    { asks = true, press = ["pressed"] as (Press | "fails")[] } = {},
+  ) {
+    let at = 0;
+    let clock = 0;
+    const presses: [number, number][] = [];
+    const next = () => looks[Math.min(at, looks.length - 1)]!;
+    const { what, ok } = await followRestart({
+      version: "9.9.9",
+      because: asks ? "Fern was working" : "nothing was running",
+      question: asks ? workingQuestion("Fern") : null,
+      look: async () => {
+        const seen = next();
+        at += 1;
+        if (typeof seen === "string") throw new Error("the look failed");
+        return seen;
+      },
+      press: async (dialog, button) => {
+        const did = press[Math.min(presses.length, press.length - 1)]!;
+        presses.push([dialog, button]);
+        if (did === "fails") throw new Error("the press failed");
+        return did;
+      },
+      quit: () => next() === "quits",
+      limits: { ask: 10, quit: 20 },
+      now: () => clock,
+      wait: async () => void (clock += 1),
+    });
+    return { what, ok, presses };
+  }
+
+  it("#8609: presses Quit and stop once when a bot works, also when the question comes late, and the restart goes on", async () => {
+    const passed = { what: `${WORKING} asked before it restarted`, ok: true, presses: [[1, 100]] };
+    expect(await follow([[QUESTION], [], "quits"])).toEqual(passed);
+    expect(await follow([...Array<[]>(9).fill([]), [QUESTION], [], "quits"])).toEqual(passed);
+    // An app that quits on the press, a look that fails, and one that came as the box was drawn.
+    expect(await follow([[QUESTION], "quits"])).toEqual(passed);
+    expect(await follow(["fails", [QUESTION], "fails", "quits"])).toEqual(passed);
+    expect(await follow([[box(1, "")], [QUESTION], [], "quits"])).toEqual(passed);
+    // The buttons are found by name, whichever comes first.
+    const turned = { ...QUESTION, buttons: QUESTION.buttons.toReversed() };
+    expect(await follow([[turned], "quits"])).toEqual(passed);
+    // The quit has its own time, from the answer on.
+    expect(await follow([[QUESTION], ...Array<[]>(15).fill([]), "quits"])).toEqual(passed);
+  });
+
+  it("#8609: fails with one line when a bot works and no question comes", async () => {
+    const failed = { what: NOT_ASKED, ok: false, presses: [] };
+    expect(await follow([[], "quits"])).toEqual(failed);
+    expect(await follow([[]])).toEqual(failed);
+    // Windows that can't be read say nothing of the question.
+    expect(await follow(["fails"])).toEqual({
+      ...failed,
+      what: "the trial could not read what Clawtrate 9.9.9 asks",
+    });
+  });
+
+  it("#8609: fails when a question comes though none may, says what it read, and presses nothing", async () => {
+    expect(await follow([[], "quits"], { asks: false })).toEqual({
+      what: `${IDLE} restarted without a question`,
+      ok: true,
+      presses: [],
+    });
+    const failed = { what: `${IDLE} asked all the same: ${WORDS}`, ok: false, presses: [] };
+    expect(await follow([[QUESTION]], { asks: false })).toEqual(failed);
+    // Also one that has gone, or whose app has quit, by the next look.
+    expect(await follow([[QUESTION], [], "quits"], { asks: false })).toEqual(failed);
+    expect(await follow([[QUESTION], "quits"], { asks: false })).toEqual(failed);
+    expect(await follow([[]], { asks: false })).toEqual({
+      ...failed,
+      what: "Clawtrate 9.9.9 didn't quit for the update within 0.02 seconds",
+    });
+  });
+
+  it("#8609: presses nothing in a question with other words or buttons, and says what it read", async () => {
+    const asked = 'Clawtrate 9.9.9 asked something other than "Fern is still working.';
+    for (const [other, words] of [
+      [box(1, "Quit and lose changes on 1 page?"), '"Quit and lose changes on 1 page?"'],
+      [box(1, "Fern is still working. Quit and stop it?", ["Quit"]), 'buttons "Quit"'],
+      [box(1, "Can't open C:\\Users\\someone"), '"words left out"'],
+    ] as const) {
+      const said = await follow([[other]]);
+      expect(said).toMatchObject({ ok: false, presses: [] });
+      expect(said.what).toContain(asked);
+      expect(said.what).toContain(words);
+      expect(said.what).not.toContain("someone");
+    }
+    // Nor in the right one while another dialog is up.
+    expect(await follow([[QUESTION, box(2, "Oops")]])).toMatchObject({ ok: false, presses: [] });
+  });
+
+  it("#8609: fails when the question comes again after the answer", async () => {
+    const again = `Clawtrate 9.9.9 asked again after "Quit and stop": ${WORDS}`;
+    const second = { ...QUESTION, dialog: 2 };
+    const failed = { what: again, ok: false, presses: [[1, 100]] };
+    expect(await follow([[QUESTION], [], [second]])).toEqual(failed);
+    expect(await follow([[QUESTION], [second], "quits"])).toEqual(failed);
+    // The first went late, and the second came before the next look.
+    expect(await follow([[QUESTION], [second]], { press: ["still open"] })).toEqual(failed);
+  });
+
+  it("#8609: fails when the question goes away before the answer, and counts only a press that reached it", async () => {
+    const gone = "Clawtrate 9.9.9's question went away before the trial answered it";
+    const early = await follow([[QUESTION], [], "quits"], { press: ["gone before"] });
+    expect(early).toMatchObject({ what: gone, ok: false });
+    // A press that failed may not have reached it, whatever happens next.
+    for (const next of [[], "quits" as const, [{ ...QUESTION, dialog: 2 }]]) {
+      const said = await follow([[QUESTION], next], { press: ["fails"] });
+      expect(said).toMatchObject({ what: gone, ok: false });
+    }
+    // One that did reach it counts once it has gone, and is tried again while it stays.
+    const reached = { press: ["still open"] as Press[] };
+    expect(await follow([[QUESTION], [], "quits"], reached)).toMatchObject({ ok: true });
+    expect(await follow([[QUESTION], "quits"], reached)).toMatchObject({ ok: true });
+    const tried = await follow([[QUESTION], [QUESTION], "quits"], { press: ["fails", "pressed"] });
+    expect(tried).toMatchObject({
+      ok: true,
+      presses: [
+        [1, 100],
+        [1, 100],
+      ],
+    });
+    expect(await follow([[QUESTION]], { press: ["still open"] })).toMatchObject({
+      what: `"Quit and stop" in Clawtrate 9.9.9's question could not be pressed`,
+      ok: false,
+    });
+  });
+
+  it("#8609: reads from the older version's own files whether it asks, and never guesses", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "clawtrate-trial-asks-"));
+    try {
+      const installed = async (name: string, main: string) => {
+        mkdirSync(join(dir, name, "app", "out", "main"), { recursive: true });
+        writeFileSync(join(dir, name, "app", "out", "main", "index.js"), main);
+        mkdirSync(join(dir, name, "resources"));
+        await createPackage(join(dir, name, "app"), join(dir, name, "resources", "app.asar"));
+        return join(dir, name);
+      };
+      const words = "let b=[`Keep working`,`Quit and stop`,`Cancel`];";
+      expect(asksBeforeQuit(await installed("before", words))).toBe(false);
+      expect(asksBeforeQuit(await installed("since", `${words}o={noLink:!0}`))).toBe(true);
+      const unknown = await installed("unknown", "o={noLink:!0}");
+      expect(() => asksBeforeQuit(unknown)).toThrow("no words for a quit");
+      expect(() => asksBeforeQuit(join(dir, "nowhere"))).toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    // The app's code has that option in the Windows question and nowhere else.
+    const main = readFileSync(new URL("../src/main/index.ts", import.meta.url), "utf8");
+    const at = main.indexOf("async function showWindowsQuit(");
+    expect(main.slice(at, main.indexOf("\n}\n", at))).toContain("noLink: true");
+    const src = new URL("../src/", import.meta.url);
+    const uses = readdirSync(src, { recursive: true, encoding: "utf8" })
+      .filter((path) => /\.tsx?$/.test(path))
+      .flatMap(
+        (path) =>
+          readFileSync(new URL(path.replaceAll("\\", "/"), src), "utf8").match(/\bnoLink\b/g) ?? [],
+      );
+    expect(uses).toHaveLength(1);
+  });
+
+  it("#8609: takes the question's words from the app, and reads and presses only the predecessor's own dialog", () => {
+    expect(workingQuestion("Fern")).toEqual({
+      message: "Fern is still working. Quit and stop it?",
+      press: STOP,
+      stay: "Cancel",
+    });
+    const look = questionsScript(4242);
+    expect(look).toContain("$null = Get-Process -Id 4242");
+    expect(look).toContain("PropertyCondition($ae::ProcessIdProperty, 4242)");
+    expect(look).not.toMatch(/TrueCondition|SetFocus|SendKeys|Invoke\(/);
+    const press = pressScript(4242, 77, 100);
+    expect(press).toContain("$dialog = [IntPtr]77");
+    expect(press).toContain("[DialogPress]::Click($dialog, 4242, 100)");
+    expect(press).toContain("return Open(dialog, process) &&");
+    expect(press).not.toMatch(/SetForegroundWindow|SetFocus|SendKeys/);
+    // PowerShell can print a list of one as that one.
+    expect(
+      parseQuestions(
+        '{"questions":{"dialog":77,"words":"Hello","buttons":{"id":100,"name":"Cancel"}}}',
+      ),
+    ).toEqual([{ dialog: 77, words: ["Hello"], buttons: [{ id: 100, name: "Cancel" }] }]);
+    expect(parseQuestions('{"questions":[]}')).toEqual([]);
+  });
+
+  it("#8609: an upgrade must be asked only for a bot at work in a version that asks, and ends when that fails", () => {
+    const trial = readFileSync(
+      new URL("../../../e2e-packaged/windows-beta/trial.ts", import.meta.url),
+      "utf8",
+    );
+    const upgrade = trial.slice(
+      trial.indexOf("async function upgrade("),
+      trial.indexOf("async function refuse("),
+    );
+    // Read while the older version's files are still there.
+    const read = upgrade.indexOf("const asks = asksBeforeQuit(first.location)");
+    expect(read).toBeGreaterThan(upgrade.indexOf("install(join(inputs"));
+    expect(read).toBeLessThan(upgrade.indexOf("await open(first.location"));
+    expect(upgrade).toContain("question: busy && asks ? workingQuestion(BOT) : null,");
+    const ends = upgrade.indexOf("if (!restarted.ok) return stop(opened.running);");
+    expect(ends).toBeGreaterThan(upgrade.indexOf("check(restarted.what, restarted.ok"));
+    expect(ends).toBeLessThan(upgrade.indexOf('"the installer to finish"'));
   });
 });

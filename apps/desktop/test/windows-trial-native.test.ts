@@ -7,7 +7,7 @@
 // another app holds, or has an error dialog open, beside it, owned by it or in its page. No
 // installer, signing key, feed or network is used, and nothing presses a key or moves the mouse: a
 // press is UI Automation's Invoke, or Expand on a row that also opens a menu, on a button in the
-// page.
+// page, or a click message to a message box of this file's own.
 //
 // It opens windows on the desktop, so it runs only on a disposable GitHub-hosted Windows runner,
 // and only when CLAWTRATE_WINDOWS_TRIAL_NATIVE_TESTS=1 asks for it. The variable also makes another
@@ -34,15 +34,20 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { powershellAsync, stoppable } from "../../../e2e-packaged/windows-beta/app.ts";
 import {
+  followRestart,
   lookScript,
   lookUntil,
   ordinaryProfile,
   parseLook,
+  parseQuestions,
+  pressScript,
+  questionsScript,
   row,
   shows,
   summary,
   walkWindow,
   type Look,
+  type Press,
   type Seen,
 } from "../../../e2e-packaged/windows-beta/first-window.ts";
 import { PRODUCT_NAME } from "../src/main/identity.ts";
@@ -193,7 +198,14 @@ async function show() {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   await win.loadFile(job.page);
-  if (job.dialog) {
+  if (job.dialog && job.dialog.buttons) {
+    // The options the app asks with on Windows (showWindowsQuit in src/main/index.ts).
+    const ids = { defaultId: 1, cancelId: 1, noLink: true, signal: new AbortController().signal };
+    void dialog.showMessageBox(win, { ...job.dialog, ...ids }).then(({ response }) => {
+      writeFileSync(job.answer, String(response));
+      app.quit();
+    });
+  } else if (job.dialog) {
     const box = {
       type: "error",
       title: job.dialog.title,
@@ -218,7 +230,8 @@ try {
 }
 `;
 
-type Dialog = { owned: boolean; title: string };
+/** An error the window's process shows, or a question whose answer it writes down before it quits. */
+type Dialog = { owned: boolean; title: string } | { message: string; buttons: string[] };
 type Bounds = { x: number; y: number; width: number; height: number };
 
 interface App {
@@ -227,6 +240,9 @@ interface App {
   profile: string;
   /** Where its window is on the screen. */
   bounds: Bounds;
+  child: ChildProcess;
+  /** The file that holds the number of the button its question was answered with. */
+  answer: string;
 }
 
 describe.skipIf(!electron)("the first window's probe against real Electron windows", () => {
@@ -281,6 +297,7 @@ describe.skipIf(!electron)("the first window's probe against real Electron windo
       crashDumps: join(dir, "crash-dumps"),
       page: join(dir, "page.html"),
       ready: join(dir, "ready.json"),
+      answer: join(dir, "answer.txt"),
       title: PRODUCT_NAME,
       dialog,
       side,
@@ -328,7 +345,8 @@ describe.skipIf(!electron)("the first window's probe against real Electron windo
     expect(ready.failed, "Electron's main script").toBeUndefined();
     // The process the probe reads is the one this file started.
     expect(ready.pid).toBe(child.pid);
-    return { pid: ready.pid!, profile: job.userData, bounds: ready.bounds! };
+    const { userData: profile, answer } = job;
+    return { pid: ready.pid!, profile, bounds: ready.bounds!, child, answer };
   }
 
   /** One look at `app`'s window and at the data folder `profile`, as the trial takes it. */
@@ -447,23 +465,17 @@ describe.skipIf(!electron)("the first window's probe against real Electron windo
   );
 
   it(
-    "#4005: fails a window while its process shows the error dialog the app shows when it can't start",
-    { timeout: 240_000 },
+    "#4005: fails a window while the error dialog of a start that failed, one it owns, or one in its page, is open",
+    { timeout: 480_000 },
     async () => {
+      // As the app shows it when it can't start.
       const app = await start("dialog", RAIL, { owned: false, title: DIALOG });
       await until(app, "the dialog", (seen) =>
         seen.windows.some((each) => each.className === "#32770"),
       );
-      const seen = await walk(app);
-      expect(failing(seen), said(seen)).toEqual([ONE_WINDOW, SHOWS_BOT]);
-      expect((seen[0]!.seen as { fault: string }).fault).toBe("a dialog is open");
-    },
-  );
-
-  it(
-    "#4005: fails a window while a dialog it owns, or one in its page, is open",
-    { timeout: 240_000 },
-    async () => {
+      const failed = await walk(app);
+      expect(failing(failed), said(failed)).toEqual([ONE_WINDOW, SHOWS_BOT]);
+      expect((failed[0]!.seen as { fault: string }).fault).toBe("a dialog is open");
       const owned = await start("owned-dialog", RAIL, { owned: true, title: DIALOG });
       // UI Automation may list a dialog a window owns beside that window or under it: the probe
       // must see it either way, as that process's.
@@ -488,6 +500,28 @@ describe.skipIf(!electron)("the first window's probe against real Electron windo
       const inPage = await walk(drawn);
       expect(failing(inPage), said(inPage)).toEqual([ONE_WINDOW, SHOWS_BOT]);
       expect((inPage[0]!.seen as { fault: string }).fault).toBe("a dialog is open");
+    },
+  );
+
+  it(
+    "#8609: reads a question like the one before a restart, presses Quit and stop in it, and the app gets that answer and quits",
+    { timeout: 240_000 },
+    async () => {
+      const message = `${BOT} is still working. Quit and stop it?`;
+      const [press, stay] = ["Quit and stop", "Cancel"];
+      const app = await start("question", RAIL, { message, buttons: [press!, stay!] });
+      const restarted = await followRestart({
+        version: "9.9.9",
+        because: `${BOT} was working`,
+        question: { message, press: press!, stay: stay! },
+        look: async () => parseQuestions(await powershellAsync(questionsScript(app.pid))),
+        press: async (dialog, button) =>
+          (await powershellAsync(pressScript(app.pid, dialog, button))) as Press,
+        quit: () => app.child.exitCode !== null,
+        limits: { ask: 60_000, quit: 60_000 },
+      });
+      expect(restarted.ok, JSON.stringify(restarted, null, 1)).toBe(true);
+      expect(readFileSync(app.answer, "utf8")).toBe("0");
     },
   );
 
