@@ -228,7 +228,8 @@ describe("an install on Windows", () => {
       const path = link === "installs" ? join(pc.cwd, link) : join(pc.home, link);
       mkdirSync(dirname(path), { recursive: true });
       symlinkSync(elsewhere, path, "dir");
-      expect(await pc.install("claude")).toEqual(failed("cannot-start"));
+      const answer = pc.install("claude");
+      expect(await Promise.race([answer, pc.begun(SETUP)])).toEqual(failed("cannot-start"));
       expect(pc.started).toEqual([]);
       expect(readdirSync(elsewhere)).toEqual([]);
     },
