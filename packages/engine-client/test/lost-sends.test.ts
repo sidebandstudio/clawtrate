@@ -1162,6 +1162,17 @@ describe("a file that goes again in a chat that is almost full", () => {
     expect(await kept()).toEqual([]);
   });
 
+  it("#8761: an engine from before gives the upload an id of its own, and the file goes up under that", async () => {
+    const { me, key } = await idle({
+      rewrite: ({ kind, payload }) => {
+        if (kind === "file.put.begin") delete (payload as Frame).uploadId;
+      },
+    });
+    const { session, id } = await withFile(me, key);
+    const command = { type: "sendMessage", key, text: "Next", mode: "auto" } as const;
+    expect(await endOf(session.apply({ ...command, attachmentIds: [id] }))).toBeNull();
+  });
+
   it("#8761: a routine's file waits for it too", async () => {
     const { me, key, disk, ended, store, session, connection } = await lostAt("end", "chat");
     connection.end();
