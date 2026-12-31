@@ -3,6 +3,7 @@
 // through a fetch stand-in. Nothing is fetched from anywhere; the service's programs and
 // `codesign` are stand-ins; only `tar` is the system's own.
 import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import fs, {
   chmodSync,
@@ -913,17 +914,17 @@ describe("#8908: a start while the engine goes back", () => {
   /** `update --back` with 2.0.0 started again right before the links move, or before the restart. */
   const goingBack = (s: Stand, when: "links" | "restart", start = () => startsAgain(s)) => {
     let met = false;
-    const once = () => {
+    const startOnce = () => {
       if (!met) start();
       met = true;
     };
     return s.update(["--back", "--json"], {
-      critical: (on) => void (on && when === "links" && once()),
+      critical: (on) => void (on && when === "links" && startOnce()),
       service: {
         unitFolder: s.unitFolder,
         uid: 501,
         starter: (command) => {
-          if (command.includes("restart") && when === "restart") once();
+          if (command.includes("restart") && when === "restart") startOnce();
           return s.starter(command);
         },
       },
@@ -945,6 +946,64 @@ describe("#8908: a start while the engine goes back", () => {
         expect(await s.update(["--back", "--json"], { version: "1.0.0" })).toBeUndefined();
         expect(s.engine).toBe("2.0.0");
       });
+
+  for (const held of [false, true])
+    it(`#8908: a refusal lets the next start in: ${held ? "held closed" : "not running"}`, async () => {
+      const { s, path } = await unchanged(held);
+      mkdirSync(join(s.root, ".install-lock"));
+      expect(await goingBack(s, "links", () => {})).toBe("busy");
+      expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+      stopEngine(s);
+      startsAgain(s);
+      expect(s.engine).toBe("2.0.0");
+      stopEngine(s);
+      expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    });
+
+  for (const [when, current] of [
+    ["before the links move", "2.0.0"],
+    ["once they have moved", "1.0.0"],
+  ] as const)
+    it(`#8908: a run killed ${when} leaves no lock, and the version in use starts`, async () => {
+      const { s, path, before } = await unchanged(false);
+      const child = spawn(
+        process.execPath,
+        [
+          ...["--input-type=module", "--eval"],
+          `const { takeHomeLock, RETURN_LOCK } = await import(process.argv[1]);
+const locks = [takeHomeLock(process.argv[2], RETURN_LOCK), takeHomeLock(process.argv[2])];
+process.stdout.write("held");
+setInterval(() => locks, 1000);`,
+          ...[new URL("../src/record-switch.ts", import.meta.url).href, s.home],
+        ],
+        { stdio: ["ignore", "pipe", "inherit"] },
+      );
+      onTestFinished(() => void child.kill("SIGKILL"));
+      await once(child.stdout, "data");
+      // As that run left it: its switch written, and `current` at either version.
+      const pending = { from: "2.0.0", to: "1.0.0", kept: "1.0.0", home: s.home };
+      writeSwitch({ ...pending, schema: SCHEMA_VERSION, migrates: false });
+      swapLink(s.root, "current", current);
+      startsAgain(s);
+      expect(s.engine).toBeUndefined();
+      expect(rowsAt(path)).toEqual(before);
+      const closed = once(child, "close");
+      child.kill("SIGKILL");
+      await closed;
+      s.engine = engineOn(s, current);
+      expect(s.engine).toBe(current);
+      stopEngine(s);
+      expect(schemaAt(path)).toBe(current === "2.0.0" ? SCHEMA_VERSION : BEFORE);
+    });
+
+  it("#8908: an engine that knows neither lock can still change the record, and 2.0.0 then runs on it", async () => {
+    const { s, path, before } = await unchanged(false);
+    expect(await goingBack(s, "links", () => openDatabase(path).close())).toBe("rolled-back");
+    expect(s.engine).toBe("2.0.0");
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    stopEngine(s);
+    expect(rowsAt(path).bots).toEqual(before.bots);
+  });
 });
 
 describe("update", () => {
