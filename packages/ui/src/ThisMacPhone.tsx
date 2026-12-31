@@ -18,6 +18,7 @@ import type {
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { PAIRED_LINES } from "@clawtrate/engine/paired-words";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { composing } from "./held-keys.ts";
 import { useMachineChange } from "./machine-change.ts";
 import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
@@ -749,6 +750,7 @@ export function ThisMacPhoneSheet({
     };
   }, []);
   const [address, setAddress] = useState<AddressState>(null);
+  const [typed, setTyped] = useState("");
   /** Make a new key's question, open, with what to ask for again once there is one (`AskNewKey`). */
   const [newKey, setNewKey] = useState<{
     then: () => void;
@@ -757,17 +759,24 @@ export function ThisMacPhoneSheet({
   /** A code for the secure address the person typed; the sheet stays on the Wi-Fi while it is made. */
   const askAddress = (text: string) => {
     const mine = ++asked.current;
+    setTyped(text);
     setAddress("busy");
+    // No code: back to the ways from this address's sheet, so the reason shows under its field.
+    const refused = (state: AddressState) => {
+      setMaking(false);
+      setAddress(state);
+      setScreen((now) => (now !== "recorded" && now.kind === "made" ? { kind: "offer" } : now));
+    };
     bridge.invoke({ type: "phoneAddressCode", address: text }).then(
       (answer) => {
         if (mine !== asked.current) return;
-        setMaking(false);
         if (answer.kind !== "made")
-          return setAddress(answer.kind === "no-key" ? askedAgain(address, answer) : "failed");
+          return refused(answer.kind === "no-key" ? askedAgain(address, answer) : "failed");
+        setMaking(false);
         setAddress(null);
         setScreen({ kind: "made", code: answer, host: new URL(text.trim()).host });
       },
-      () => mine === asked.current && setAddress("failed"),
+      () => mine === asked.current && refused("failed"),
     );
   };
   const engineId = connection.gatewayId;
@@ -867,6 +876,7 @@ export function ThisMacPhoneSheet({
           forPhone={forPhone}
           here={here}
           address={address}
+          typed={typed}
           wifi={connection.lan !== undefined}
           wifiOn={connection.lan?.listening === true}
           busy={busy}
@@ -939,6 +949,7 @@ export function WifiOffer({
   screen,
   here,
   address = null,
+  typed = "",
   wifi = true,
   wifiOn = false,
   busy = false,
@@ -952,6 +963,8 @@ export function WifiOffer({
   screen: WifiScreen;
   here: string;
   address?: AddressState;
+  /** The address last asked for, there again when the sheet comes back from its code. */
+  typed?: string;
   /** Whether the same Wi-Fi is offered, and whether it listens already. */
   wifi?: boolean;
   wifiOn?: boolean;
@@ -973,8 +986,8 @@ export function WifiOffer({
 }) {
   const info = useId();
   const tailscaleInfo = useId();
-  const [unfolded, setUnfolded] = useState(false);
-  const [text, setText] = useState("");
+  const [unfolded, setUnfolded] = useState(address !== null);
+  const [text, setText] = useState(typed);
   const turning = screen.kind === "turning";
   const wifiMain = useRef<HTMLButtonElement>(null);
   const tailscaleMain = useRef<HTMLButtonElement>(null);
@@ -1240,6 +1253,7 @@ export function AddressFields({
           value={text}
           onChange={(event) => onText(event.target.value)}
           onKeyDown={(event) => {
+            if (composing(event)) return;
             if (event.key !== "Enter") return;
             // The press is this field's alone, and a held key makes no code (#5578).
             event.preventDefault();

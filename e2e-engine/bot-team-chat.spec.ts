@@ -94,15 +94,16 @@ test("#4322: a team's chat names the team, takes a helper's approval and questio
     ...{ type: "openBotTeamChat", teamId, stamp: stamp() },
   });
 
-  // It stands under its lead in the sidebar, named after the team.
+  // It stands under its lead in the sidebar, with the chosen team name.
   await page.goto(own.url);
   await page
     .getByTestId("bot-list")
     .getByRole("button", { name: /^Pip(,|$)/ })
+    .and(page.getByTestId("bot"))
     .click();
   await page
     .getByRole("list", { name: "Pip's tasks" })
-    .getByRole("button", { name: /^Homes/ })
+    .getByRole("button", { name: "Homes", exact: true })
     .click();
   await expect(page.getByTestId("team-heading")).toHaveAccessibleName(
     "Homes, Pip leads. Who can see this?",
@@ -126,7 +127,7 @@ test("#4322: a team's chat names the team, takes a helper's approval and questio
   await expect(asked).toHaveCount(0);
   await page.reload();
   await expect(card(page, "June", 0)).toContainText("Which part of town?");
-  await card(page, "June", 0).getByRole("radio", { name: "The north" }).click();
+  await card(page, "June", 0).getByRole("button", { name: "The north" }).click();
   await expect(card(page, "June", 0)).toContainText("Replied");
   await expect.poll(waits).toEqual([]);
 
@@ -146,4 +147,28 @@ test("#4322: a team's chat names the team, takes a helper's approval and questio
       .flat()
       .filter((each) => ["running", "queued", "waiting"].includes(each!.status));
   await expect.poll(atWork).toEqual([]);
+
+  // #6796: a new team name is the chat's too, and a name typed for the chat stays.
+  const rename = async (name: string) => {
+    const { revision, goal, example, route, members } = viewer
+      .state()
+      .botTeams!.find((team) => team.id === teamId)!;
+    const words = { name, goal: goal ?? "", example: example ?? "" };
+    const team = { ...words, leadBotId: bots.Pip!, route, members };
+    await viewer.call({ type: "updateBotTeam", teamId, revision, team, stamp: stamp() });
+    const named = () => viewer.state().botTeams!.find((each) => each.id === teamId)!.name;
+    await expect.poll(named).toBe(name);
+  };
+  const row = page.locator(`[data-testid="task"][data-key="${key}"] .task-title`);
+  const title = page.getByTestId("team-heading").locator(".title-pill-name");
+  for (const name of ["Flats", "Homes"]) {
+    await rename(name);
+    await expect(row).toHaveText(name);
+    await expect(title).toHaveText(name);
+  }
+  await viewer.call({ type: "renameTask", key, label: "Friday visits", stamp: stamp() });
+  await expect(title).toHaveText("Friday visits");
+  await rename("Flats");
+  await expect(row).toHaveText("Friday visits");
+  await expect(title).toHaveText("Friday visits");
 });

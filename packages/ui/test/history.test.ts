@@ -53,10 +53,22 @@ describe("the places a person has been", () => {
   it("F-625: a place that is gone is skipped", () => {
     const task = place("pip", "agent:pip:dashboard:1");
     const visits = through(place("otto"), task, place("gone"), place("marlow"));
-    const exists = (each: Place) => each.botId !== "gone" && each.key !== task.key;
+    const exists = (each: Place) =>
+      JSON.stringify(each) !== JSON.stringify(place("gone")) &&
+      JSON.stringify(each) !== JSON.stringify(task);
     expect(stepped(visits, -1, exists)?.place).toEqual(place("otto"));
     expect(stepped({ ...visits, at: 0 }, 1, exists)?.place).toEqual(place("marlow"));
     expect(stepped(through(place("gone"), place("otto")), -1, exists)).toBeNull();
+  });
+
+  it("#6634: an app and the library of them are places beside the chats", () => {
+    const visits = through(place("otto"), { app: null }, { app: "gym" }, { app: "gym" });
+    expect(visits.places).toEqual([place("otto"), { app: null }, { app: "gym" }]);
+    const back = stepped(visits, -1, all)!;
+    expect(back.place).toEqual({ app: null });
+    const chat = stepped(visits, -1, (each) => !("app" in each))!;
+    expect(chat.place).toEqual(place("otto"));
+    expect(visited(chat.visits, { app: null }).places).toEqual([place("otto"), { app: null }]);
   });
 
   it("F-625: belong to the gateway they were made on, and are emptied on another", () => {

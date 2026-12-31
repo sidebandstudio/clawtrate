@@ -1,0 +1,9 @@
+- status
+- main "Apps":
+  - button "Back to apps"
+  - status:
+    - heading "This app isn't here" [level=1]
+    - paragraph: It was deleted, or its bot was.
+    - button "Back to apps"
+  - status
+- status

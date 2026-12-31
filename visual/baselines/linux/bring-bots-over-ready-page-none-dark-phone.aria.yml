@@ -19,10 +19,10 @@
     - listitem:
       - paragraph: Codex
       - paragraph: Works with any ChatGPT plan, even the free one. Not on homelab.
-      - button "Set up"
+      - button "Set up Codex": Set up
   - heading "Bring your bots over" [level=3]
   - paragraph: No bots found in OpenClaw on homelab.
   - button "Type a folder path"
-  - paragraph: You're set. Start makes your first bot.
-  - button "Start"
+  - paragraph: You're set.
+  - button "Set up your first bot"
 - status

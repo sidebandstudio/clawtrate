@@ -2,27 +2,47 @@
 // or the window moved to another engine. Each goes again by itself once the window is on its
 // engine, under its own id, so the engine answers with the bot it made, never a second one.
 
-import { gatewayStamp, type ClawtrateBridge, type ClawtrateState } from "@clawtrate/core";
+import {
+  gatewayStamp,
+  HostReplyLost,
+  type ClawtrateBridge,
+  type ClawtrateState,
+} from "@clawtrate/core";
 import { useEffect, useSyncExternalStore } from "react";
 import { sameShown } from "../stamp.ts";
 import {
+  COST_CHANGED,
+  costChanged,
+  createCommand,
+  createOutcome,
+  requestGiven,
+  requestText,
+  type CreateAttempt,
+} from "./first-request.ts";
+import {
   answeredAway,
+  attemptAfter,
   canFinish,
   choiceGoneAway,
+  closeCreate,
   comesDue,
   connectionKey,
-  createCommand,
+  endLost,
   createGoing,
   createHeld,
   createsAway,
+  formIsBack,
   createsVersion,
   goAgain,
   keptAttempt,
   madeAlready,
   onCreates,
-  type CreateAttempt,
-} from "./first-request.ts";
+} from "./first-request-window.ts";
+import { requestFound, requestIdOf } from "./request-kept.ts";
+import { askedAlone, endForm, freeForm, pressedForms } from "./bot-forms.ts";
+import { awaitsLook } from "./words.ts";
 
+type PressedForm = ReturnType<typeof pressedForms>[number];
 type Bridge = Pick<ClawtrateBridge, "getState" | "invoke" | "send">;
 
 /** The Create to finish on this engine now, if this connection may make bots there. */
@@ -45,7 +65,11 @@ const accountsRead = ({ accounts, connection }: ClawtrateState, { choices }: Cre
   accounts.modelsStatus === "ready" &&
   accounts.readOn !== null &&
   sameShown(accounts.readOn, connection) &&
-  accounts.accounts.find((each) => each.id === choices.account)?.status !== "unchecked";
+  accounts.accounts.every(
+    (each) =>
+      each.id !== choices.account ||
+      (each.status !== "unchecked" && !awaitsLook(each, connection.computer ?? "this computer")),
+  );
 
 async function finish(bridge: Bridge): Promise<void> {
   const state = bridge.getState();
@@ -54,6 +78,8 @@ async function finish(bridge: Bridge): Promise<void> {
   const { attempt, first } = due;
   const { choices } = attempt;
   const computer = state.connection.computer ?? "this computer";
+  if (attempt.made === undefined && (attempt.ending || costChanged(choices, state.accounts)))
+    return askWhatBecame(bridge, state, attempt, first);
   // Never a bot that can't answer: that is said, and what was typed is kept.
   if (!canFinish(attempt, state.accounts, computer)) return void choiceGoneAway(attempt, first);
   const already = madeAlready(attempt, state.accounts, computer);
@@ -69,7 +95,56 @@ async function finish(bridge: Bridge): Promise<void> {
         (made) => ({ made }),
         (error: unknown) => ({ error }),
       );
-  answeredAway(tried, first, answer, bridge.getState().connection, true);
+  const now = bridge.getState();
+  answeredAway(tried, first, answer, now.connection, true, costChanged(choices, now.accounts));
+}
+
+/** One whose model costs other than its press showed never goes again: its engine closes its id (`endLost`). */
+async function askWhatBecame(
+  bridge: Bridge,
+  state: ClawtrateState,
+  attempt: CreateAttempt,
+  first: boolean,
+): Promise<void> {
+  const bots = state.bots.map((bot) => bot.id);
+  const asked = goAgain(attempt, bots, connectionKey(state.connection), first);
+  const changed = () => costChanged(asked.choices, bridge.getState().accounts);
+  const became = await endLost(bridge, asked, first, () => (changed() ? COST_CHANGED : null));
+  const now = keptAttempt(asked.on, first);
+  if (now?.id !== asked.id) return;
+  // Asked again once a bot is listed, or on the next connection.
+  if (became === null) return void attemptAfter(now, new HostReplyLost(), first);
+  const answer = "made" in became ? became : { error: new Error(became.refused) };
+  answeredAway(asked, first, answer, bridge.getState().connection, true, changed());
+}
+
+/** The forms an earlier start left whose Create is asked about now, by their ids. */
+const asking = new Set<string>();
+/**
+ * Asks the engine which bot the Create of `form` made (#6638), by its id (`closeCreate`).
+ */
+async function findMade(bridge: Bridge, on: string, form: PressedForm): Promise<void> {
+  const { id, create } = form;
+  if (asking.has(id)) return;
+  asking.add(id);
+  try {
+    const { botId, createdAt: made } = await bridge.invoke(
+      closeCreate(create.id, create.provider, gatewayStamp(bridge.getState().connection)),
+    );
+    // As it was last written, also since its press.
+    const words = [form.request, create.request].map(requestText).find(requestGiven);
+    // With no room to keep it for its bot, the form stands, and is asked about at the next start.
+    if (!words || requestFound({ on, botId, made }, form.send ?? requestIdOf(id), words))
+      endForm(on, id);
+  } catch (error) {
+    // Not said yet: asked again on the next connection. Else it made none that is there.
+    if (createOutcome(error) === "refused") {
+      freeForm(on, id);
+      formIsBack();
+    }
+  } finally {
+    asking.delete(id);
+  }
 }
 
 export function useHeldCreates(bridge: Bridge, state: ClawtrateState): void {
@@ -78,11 +153,26 @@ export function useHeldCreates(bridge: Bridge, state: ClawtrateState): void {
   useEffect(() => {
     if (engine !== null) createsAway(engine);
   }, [engine]);
+  const { connection, discovery } = state;
+  const asks =
+    connection.engine === true &&
+    connection.status === "connected" &&
+    connection.saved === undefined &&
+    connection.canManage &&
+    connection.canOperate &&
+    discovery.botsRead?.gatewayId === engine
+      ? connectionKey(connection)
+      : null;
+  useEffect(() => {
+    if (asks === null || engine === null) return;
+    for (const form of pressedForms(engine))
+      void askedAlone(form.id, () => findMade(bridge, engine, form)).catch(() => {});
+  }, [bridge, engine, asks]);
   const due = dueAway(state)?.attempt ?? null;
   const ready = due !== null && accountsRead(state, due);
   const looks = due !== null && !ready ? connectionKey(state.connection) : null;
   useEffect(() => {
-    if (looks !== null) void bridge.send({ type: "refreshAccounts" }).catch(() => {});
+    if (looks !== null) void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
   }, [bridge, looks]);
   useEffect(() => {
     if (ready) void finish(bridge);

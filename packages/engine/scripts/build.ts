@@ -12,11 +12,13 @@
 // `CLAWTRATE_ENGINE_CHAT_URL` names the service between Slack or Discord and an engine, and
 // `CLAWTRATE_ENGINE_DISCORD_KEY` the key Discord signs the app's commands with; without the first,
 // the built engine offers neither, and nothing in its environment changes that.
+// `CLAWTRATE_APPS=off` builds an engine without apps; `on`, or none, one with them.
 import { computerDefines, requireOrdinaryBuild, type ComputerTrial } from "./computer-build.ts";
 import { dirname, join } from "node:path";
 import { build } from "vite";
 import { pageDefines } from "../pages/build.ts";
 import { ADDRESS_MAX_CHARS, httpsAddressProblem } from "../src/address.ts";
+import { appsDefines } from "../src/apps/on.ts";
 import { chatDefines } from "../src/chat/service-config.ts";
 import { TEAM_ID_PATTERN, VERSION_PATTERN } from "../src/version.ts";
 
@@ -38,6 +40,7 @@ export async function buildEngine(
   push?: string,
   proof?: ComputerTrial,
   chat?: { origin: string | undefined; discordKey: string | undefined },
+  apps?: string,
 ): Promise<string> {
   if (proof) {
     if (
@@ -73,6 +76,7 @@ export async function buildEngine(
       ...(await pageDefines()),
       ...computerDefines(team),
       ...chatDefines(chat?.origin, chat?.discordKey),
+      ...appsDefines(apps),
       __CLAWTRATE_ENGINE_VERSION__: JSON.stringify(version ?? "unversioned"),
       __CLAWTRATE_ENGINE_TEAM_ID__: JSON.stringify(team ?? ""),
       __CLAWTRATE_ENGINE_FEED__: JSON.stringify(feed ?? ""),
@@ -101,9 +105,11 @@ if (import.meta.main) {
   const feed = process.env.CLAWTRATE_ENGINE_FEED_URL?.trim() || undefined;
   const push = process.env.CLAWTRATE_ENGINE_PUSH_URL?.trim() || undefined;
   const out = join(dirname(import.meta.dirname), "dist");
-  const file = await buildEngine(out, version, team, feed, push, undefined, {
+  const chat = {
     origin: process.env.CLAWTRATE_ENGINE_CHAT_URL?.trim() || undefined,
     discordKey: process.env.CLAWTRATE_ENGINE_DISCORD_KEY?.trim() || undefined,
-  });
+  };
+  const apps = process.env.CLAWTRATE_APPS;
+  const file = await buildEngine(out, version, team, feed, push, undefined, chat, apps);
   process.stdout.write(`${file}\n`);
 }

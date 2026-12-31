@@ -2,6 +2,7 @@
 import {
   initialAccountsState,
   initialState,
+  JOB_TOO_LONG,
   writeBotFile,
   type AccountsState,
   type ClawtrateBridge,
@@ -11,6 +12,7 @@ import { createElement } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ImportBot } from "../src/bots/ImportBot.tsx";
+import { forgetSheets } from "../src/kept-sheets.ts";
 import { act, create, type Instance, setUpRailWorld, textOf } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -88,6 +90,8 @@ it("a bot from a file whose agent can't ask before changes yet says so, and Add 
   };
   const invoked: { type: string }[] = [];
   const drawnOn = async (cant: boolean) => {
+    // Each its own dialog: what the one before was left with is no part of it.
+    forgetSheets("gw");
     const opencode = { ...account("opencode:opencode", true), provider: "opencode" };
     const accounts: AccountsState = {
       ...{ ...initialAccountsState, status: "ready", modelsStatus: "ready", readOn: read },
@@ -160,4 +164,76 @@ it("a bot from a file whose agent can't ask before changes yet says so, and Add 
   await can.press(can.add());
   await vi.waitFor(() => expect(invoked).toHaveLength(2));
   expect(invoked[1]).not.toHaveProperty("permissions");
+});
+
+it("#8490: the import review keeps all of a job that is too long and says so, and Add Bot waits until it fits", async () => {
+  const read = { gatewayId: "gw", target: 1, connectedAt: 1 };
+  const connection = {
+    ...{ ...initialState.connection, ...read, status: "connected" as const },
+    ...{ engine: true as const, computer: "PC", canOperate: true, canManage: true },
+  };
+  const accounts: AccountsState = {
+    ...{ ...initialAccountsState, status: "ready", modelsStatus: "ready", readOn: read },
+    accounts: [account("codex:codex", true)],
+  };
+  const jobs: unknown[] = [];
+  const bridge = {
+    getState: () => initialState,
+    subscribe: () => () => {},
+    send: async () => {},
+    attach: async () => ({ id: "file-1" }),
+    invoke: async (command: { type: string; job?: string }) => {
+      if (command.type === "importBot") {
+        jobs.push(command.job);
+        return { kind: "not-sent", message: "Not now.", why: "unsent" };
+      }
+      const runsOn = { agent: "codex", model: null, effort: null };
+      return { model: "none", effort: "none", defaultModel: null, runsOn };
+    },
+  } as unknown as ClawtrateBridge;
+  forgetSheets("gw");
+  let tree!: ReturnType<typeof create>;
+  await act(async () => {
+    const drawn = createElement(ImportBot, { connection, accounts, onClose: () => {} });
+    tree = create(createElement(BridgeProvider, { bridge, children: drawn }), {
+      createNodeMock: () => null,
+    });
+  });
+  const long = `${"Keeps my list. ".repeat(40)}Never the shop's.`;
+  const file = writeBotFile({
+    ...{ writtenBy: null, name: "Wren", label: null, picture: null, model: null },
+    ...{ effort: null, job: null, instructions: {} },
+  });
+  const input = tree.root.findAll(({ type, props }) => type === "input" && props.type === "file");
+  await act(async () => {
+    const picked = new File([new Uint8Array(file)], "wren.json");
+    const event = { target: { files: [picked], value: "" } };
+    (input[0]!.props.onChange as (event: unknown) => void)(event);
+  });
+  const field = () => tree.root.findAll(({ type }) => type === "textarea")[0]!;
+  const alerts = () =>
+    tree.root.findAll(({ type, props }) => type === "p" && props.role === "alert").map(textOf);
+  const add = () =>
+    act(async () =>
+      (
+        tree.root.findAll(
+          ({ type, props }) => type === "button" && props["data-testid"] === "import-add",
+        )[0]!.props.onClick as () => void
+      )(),
+    );
+  const type = (value: string) =>
+    act(async () => (field().props.onChange as (event: unknown) => void)({ target: { value } }));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(field()).toBeDefined();
+  });
+  await type(long);
+  expect(alerts()).toEqual([JOB_TOO_LONG]);
+  expect(field().props.value).toBe(long);
+  await add();
+  expect(jobs).toEqual([]);
+  await type("Keeps my list.");
+  expect(alerts()).toEqual([]);
+  await add();
+  expect(jobs).toEqual(["Keeps my list."]);
 });

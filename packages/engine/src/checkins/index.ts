@@ -37,3 +37,4 @@ export {
   type PauseReason,
   type RunStatus,
 } from "./state.ts";
+export type { TeamChange, TeamCheck } from "./team-check.ts";

@@ -1,0 +1,32 @@
+- status
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Edit with bot" [pressed]
+  - button "More for Workouts"
+  - iframe
+  - status
+- button "Close chat"
+- dialog "Conversation":
+  - banner:
+    - button "Pip, Workout log. Show details.": Pip
+    - button "Close chat"
+  - region "Transcript":
+    - heading "Workout log" [level=1]
+    - paragraph: "Context: 5,619 of 128,000 tokens"
+    - text: Yesterday 3:38 PM
+    - group "You":
+      - paragraph: "Make me an app: Log my workouts, with a chart of how each exercise is going."
+    - group "Pip":
+      - paragraph: It's ready. Tell me what to change, or start logging.
+    - status
+  - contentinfo:
+    - list "App":
+      - listitem:
+        - text: Workouts
+        - button "Remove Workouts"
+    - button "Attach files"
+    - textbox "Message Pip"
+    - button "Send" [disabled]
+  - status
+- status

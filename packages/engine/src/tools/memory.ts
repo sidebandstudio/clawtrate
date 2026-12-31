@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   forget,
   isLeftOut,
+  keepRemembered,
   MEMORY_ITEM_MAX_CHARS,
   placeChange,
   remember,
@@ -124,9 +126,11 @@ export const rememberTool = defineTool({
       .describe(`What to remember: one plain line, at most ${MEMORY_ITEM_MAX_CHARS} characters.`),
   },
   run({ scope, text }, context) {
-    const { botId, taskId } = context;
+    const { botId, taskId, turnId } = context;
     const place = placeFor(context, scope);
-    const saved = remember(place, botId, taskId, scope, text, sourceOf(context), Date.now());
+    const entryId = randomUUID();
+    const source = sourceOf(context);
+    const saved = remember(place, botId, taskId, scope, text, source, Date.now(), entryId);
     if (saved.existed) {
       return {
         text: answered(
@@ -140,7 +144,15 @@ export const rememberTool = defineTool({
       };
     }
     const said = `Remembered in ${WHERE[scope]}: ${saved.text}`;
-    return { text: answered(context, scope, said, saved.text), title: saved.text };
+    return {
+      text: answered(context, scope, said, saved.text),
+      title: saved.text,
+      // The chat's row finds the item by the call's work item, never by its words.
+      ...(turnId !== undefined && {
+        placed: (itemId: string) =>
+          keepRemembered(place, { botId, taskId, turnId, itemId }, scope, entryId, saved.text),
+      }),
+    };
   },
 });
 
@@ -158,11 +170,17 @@ export const forgetTool = defineTool({
       .describe("The item's text, or its id."),
   },
   run({ scope, item }, context) {
-    const { botId, taskId } = context;
+    const { botId, taskId, itemId } = context;
     const place = placeFor(context, scope, false);
-    const gone = forget(place, botId, taskId, scope, item, sourceOf(context), Date.now());
+    const gone = forget(place, botId, taskId, scope, item, sourceOf(context), Date.now(), itemId);
     if (gone === undefined) return refuse(`Nothing like that is in ${WHERE[scope]}.`);
-    return { text: `Forgot from ${WHERE[scope]}: ${gone}`, title: gone };
+    return {
+      text: `Forgot from ${WHERE[scope]}: ${gone.text}`,
+      title: gone.text,
+      ...(itemId === undefined && {
+        placed: (row: string) => placeChange(place, botId, gone.id, row, scope),
+      }),
+    };
   },
 });
 

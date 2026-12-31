@@ -8,6 +8,8 @@ import {
   QUIET_HOURS_DEFAULT,
   type Bot,
   type ClawtrateBridge,
+  type ClawtrateState,
+  type ConnectionState,
   type DesktopNotifications,
   type NotificationsSnapshot,
   type OffForAWhile,
@@ -88,10 +90,21 @@ const words = (node: Instance | string): string =>
   typeof node === "string" ? node : node.children.map(words).join("");
 
 let open: Renderer | null = null;
-async function draw(host: DesktopNotifications, child: ReactNode) {
+async function draw(
+  host: DesktopNotifications,
+  child: ReactNode,
+  { start = initialState, answer = null }: { start?: ClawtrateState; answer?: unknown } = {},
+) {
+  let state = start;
+  const watching = new Set<() => void>();
   const bridge = {
     ...{ notifications: host, info: { platform: "desktop", version: "0" } },
-    ...{ getState: () => initialState, subscribe: () => () => {}, invoke: async () => null },
+    getState: () => state,
+    subscribe: (listener: () => void) => {
+      watching.add(listener);
+      return () => void watching.delete(listener);
+    },
+    invoke: async () => answer,
   } as unknown as ClawtrateBridge;
   await act(async () => {
     open = create(createElement(BridgeProvider, { bridge, children: child }));
@@ -105,11 +118,19 @@ async function draw(host: DesktopNotifications, child: ReactNode) {
     choices: () => all((props) => props["data-testid"] === "off-for-a-while"),
     byId: (id: string) => all((props) => props["data-testid"] === id),
     menu: () => all((props) => props["role"] === "menuitem"),
+    now: (next: ClawtrateState) =>
+      act(() => {
+        state = next;
+        for (const heard of watching) heard();
+      }),
   };
 }
-const page = (announce: (text: string) => void = () => {}) =>
+const page = (
+  announce: (text: string) => void = () => {},
+  connection: ConnectionState = initialState.connection,
+) =>
   createElement(NotificationsPage, {
-    ...{ bots: [OTTO, bot("pip", "Pip")], connection: initialState.connection, announce },
+    ...{ bots: [OTTO, bot("pip", "Pip")], connection, announce },
   });
 
 beforeEach(() => {
@@ -127,6 +148,25 @@ afterEach(async () => {
   open = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("#7235: an unread file replaces the switches with Try again until the read succeeds", async () => {
+  const unread = snapshot({}, { enabled: false, unread: true });
+  const { host, tell, sent } = hostOf(unread);
+  const get = vi.fn(async (_retry?: boolean) => unread);
+  const shown = await draw({ ...host, get }, page());
+  expect(shown.switches()).toHaveLength(0);
+  expect(shown.text()).toContain(
+    "The notification settings saved on this device couldn't be read.",
+  );
+  const retry = shown.byId("retry-notifications")[0]!;
+  await act(() => retry.props.onClick());
+  expect(get).toHaveBeenLastCalledWith(true);
+  expect(sent).toEqual([]);
+  expect(shown.switches()).toHaveLength(0);
+  await tell(snapshot({}, { enabled: false }));
+  expect(shown.text()).not.toContain("Try again");
+  expect(shown.switches()[0]!.props["aria-checked"]).toBe(false);
 });
 
 describe("a switch that is off for a while", () => {
@@ -249,6 +289,85 @@ describe("a switch that is off for a while", () => {
     expect(shown.byId("off-until-time")).toHaveLength(0);
   });
 
+  const home = (id: string, target: number): ClawtrateState => ({
+    ...initialState,
+    botHomeId: id,
+    connection: { ...initialState.connection, gatewayId: id, target },
+  });
+
+  it("#8106: a bot's Until field and late error stay off another computer's bot row", async () => {
+    const off = snapshot({ bots: [{ id: "otto", until: MORNING }] });
+    const { host } = hostOf(off);
+    const first = Promise.withResolvers<NotificationsSnapshot>();
+    host.setOffFor = () => first.promise;
+    const shown = await draw(host, page(), { start: home("first", 1) });
+    await choose(shown, shown.choices()[0]!, 2);
+    expect(shown.byId("off-until-time")).toHaveLength(1);
+
+    await shown.now(home("second", 2));
+    expect(shown.byId("off-until-time")).toHaveLength(0);
+    await act(() => first.reject(new Error("not kept")));
+    expect(shown.text()).not.toContain("Couldn't keep this for Otto.");
+    expect(shown.text()).toContain(TOMORROW);
+
+    await shown.now(home("first", 3));
+    expect(shown.byId("off-until-time")).toHaveLength(0);
+    expect(shown.text()).toContain("Couldn't keep this for Otto.");
+  });
+
+  const botViews = [
+    ["Settings", (announce: (text: string) => void) => page(announce), 2],
+    [
+      "the bot's row",
+      (announce: (text: string) => void) =>
+        createElement(NotificationsRow, { botId: "otto", name: "Otto", announce }),
+      0,
+    ],
+  ] as const;
+
+  it.each(botViews)(
+    "#8106: a late switch save in %s stays quiet after switching computers",
+    async (_where, render, switchIndex) => {
+      const off = snapshot({}, { off: ["otto"] });
+      const { host } = hostOf(off);
+      const first = Promise.withResolvers<NotificationsSnapshot>();
+      host.setBot = () => first.promise;
+      const said: string[] = [];
+      const shown = await draw(
+        host,
+        render((text) => said.push(text)),
+        { start: home("first", 1) },
+      );
+      await act(() => shown.switches()[switchIndex]!.props.onClick());
+
+      await shown.now(home("second", 2));
+      await act(() => first.resolve(snapshot()));
+      expect(said).toEqual([]);
+    },
+  );
+
+  it.each(botViews)(
+    "#8106: a late pause in %s stays quiet after the same-ID bot on another computer is turned on",
+    async (_where, render, switchIndex) => {
+      const off = snapshot({ bots: [{ id: "otto", until: MORNING }] });
+      const { host } = hostOf(off);
+      const first = Promise.withResolvers<NotificationsSnapshot>();
+      host.setOffFor = () => first.promise;
+      const said: string[] = [];
+      const shown = await draw(
+        host,
+        render((text) => said.push(text)),
+        { start: home("first", 1) },
+      );
+      await choose(shown, shown.choices()[0]!, 0);
+
+      await shown.now(home("second", 2));
+      await act(() => shown.switches()[switchIndex]!.props.onClick());
+      await act(() => first.resolve(off));
+      expect(said).toEqual(["Notifications on for Otto"]);
+    },
+  );
+
   it("#5081: a time field goes with its task, and doesn't come back with it", async () => {
     const off = snapshot({ tasks: [{ ...TASK, until: MORNING }] });
     const { host, tell } = hostOf(snapshot(), off);
@@ -360,4 +479,24 @@ describe("a switch that is off for a while", () => {
     await tell(snapshot());
     expect(described()).toEqual(["device-notify-note"]);
   });
+});
+
+it.each<[string, object[], boolean]>([
+  [
+    "renamed, as the engine tells it",
+    [{ name: "Studio" }, { name: "Kitchen", iphone: true }],
+    true,
+  ],
+  ["by its name, from an engine that doesn't tell", [{ name: "iPhone 17 Pro" }], true],
+  ["none, only a computer", [{ name: "Studio" }], false],
+])("#7085: Notifications knows a paired iPhone: %s", async (_, devices, known) => {
+  const connection: ConnectionState = {
+    ...{ ...initialState.connection, engine: true, status: "connected", canManage: true },
+  };
+  const { host } = hostOf(snapshot({}, { quiet: { ...QUIET_HOURS_DEFAULT, on: true } }));
+  const shown = await draw(host, page(undefined, connection), {
+    answer: { kind: "listed", devices },
+  });
+  for (const words of ["Phone notifications", "Quiet hours here don't apply to your iPhone."])
+    expect(shown.text().includes(words), words).toBe(known);
 });

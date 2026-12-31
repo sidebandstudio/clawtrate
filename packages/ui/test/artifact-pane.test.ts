@@ -33,6 +33,7 @@ import {
 } from "../src/work/ArtifactReader.tsx";
 import { ARTIFACT_WORDS, bodyOf, languageOf, metaLine, typeWords } from "../src/work/artifact.ts";
 import { linesOf, MAX_HIGHLIGHT_CHARS } from "../src/work/code-lines.ts";
+import { CodeBlock } from "../src/work/CodeBlock.tsx";
 import { colourLines, highlightLines, type Node } from "../src/work/highlight.ts";
 import { WorkLinksContext, type WorkLinks } from "../src/work/links.tsx";
 import { shownLevels, type Level } from "../src/work/FilesTab.tsx";
@@ -67,6 +68,7 @@ function viewProps(phase: ArtifactPhase, f: ChatFile = note, extra: { wide?: boo
   return {
     file: f,
     bot: "Pip",
+    sender: "Pip",
     sentAt: null,
     phase,
     view: "preview",
@@ -95,7 +97,7 @@ const words = (html: string) =>
     .trim();
 
 describe("F-307: what body a handed-over file's bytes get", () => {
-  it("F-307: a PDF only when its bytes start as one, text only when they are UTF-8, a picture only when its bytes match its type", () => {
+  it("F-307: a PDF only when its bytes start as one, text only when it decodes, a picture only when its bytes match its type", () => {
     expect(bodyOf("reviews-draft.pdf", "application/pdf", bytes("%PDF-1.4\n%%EOF"))).toBe("pdf");
     // Named a PDF, but not one: no preview, never the PDF reader.
     expect(bodyOf("reviews-draft.pdf", "application/pdf", bytes("<html>"))).toBe("none");
@@ -103,7 +105,7 @@ describe("F-307: what body a handed-over file's bytes get", () => {
     expect(bodyOf("page.html", "text/html", bytes("<p>hi</p>"))).toBe("html");
     expect(bodyOf("job.py", "text/x-python", bytes("print(1)\n"))).toBe("code");
     expect(bodyOf("reviews.txt", "text/plain", bytes("Fine.\n"))).toBe("code");
-    // A text type whose bytes are not UTF-8, or carry a NUL, is not drawn as text.
+    // Truncated UTF-16 and text with a NUL have no preview.
     expect(bodyOf("reviews.txt", "text/plain", new Uint8Array([0xff, 0xfe, 0x41]))).toBe("none");
     expect(bodyOf("reviews.txt", "text/plain", new Uint8Array([0x41, 0x00, 0x42]))).toBe("none");
     // Unknown type, text bytes: text. Unknown type, binary bytes: nothing.
@@ -220,6 +222,26 @@ describe("F-307: the pane's words for each state", () => {
     const wide = view({ status: "loading" }, note, { wide: true });
     expect(wide).toContain('aria-label="Show beside the conversation"');
     expect(wide).toContain('title="Show beside the conversation (Esc)"');
+  });
+
+  it.each<[string, string, boolean]>([
+    ["an empty file", "", false],
+    ["a byte order mark alone", "\uFEFF", false],
+    ["one character", "a", true],
+  ])("#7138: a file a bot sent has Save, and Copy only with text: %s", (_, text, copy) => {
+    const shown = view(contentPhase(note, "text/plain", bytes(text)));
+    expect(shown).toContain('aria-label="Save reviews.txt"');
+    expect(shown.includes('aria-label="Copy the text of reviews.txt"')).toBe(copy);
+  });
+
+  it("#7138: a code file in the chat has Copy only with text", () => {
+    const card = (text: string) =>
+      renderToStaticMarkup(
+        createElement(CodeBlock, { text, language: null, name: "a.py" }, "Open"),
+      );
+    expect(card("")).toContain("Open");
+    expect(card("")).not.toContain("Copy");
+    expect(card("a")).toContain('aria-label="Copy the text of a.py"');
   });
 
   it("F-307: text shows in the code view with line numbers, Copy and Save; Markdown shows rendered with Source beside it", () => {
@@ -485,15 +507,19 @@ describe("F-307: the read, through the host", () => {
   });
 });
 
-// A made-up one-page PDF with a script that runs when it opens and a link to an outside address.
+// A made-up one-page PDF with an opening script, an outside link and a filled text field.
 function hostilePdf(): Uint8Array {
+  const field = "BT /F1 12 Tf 2 4 Td (Chicago) Tj ET";
   const objects = [
-    "<< /Type /Catalog /Pages 2 0 R /OpenAction 5 0 R /Names << /JavaScript << /Names [(boot) 5 0 R] >> >> >>",
+    "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [7 0 R] >> /OpenAction 5 0 R /Names << /JavaScript << /Names [(boot) 5 0 R] >> >> >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Annots [6 0 R] /AA << /O 5 0 R >> >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Annots [6 0 R 7 0 R] /AA << /O 5 0 R >> >>",
     "<< /Length 21 >>\nstream\n0 0 1 rg 10 10 50 50 re f\nendstream",
     "<< /S /JavaScript /JS (globalThis.__pdfRan = 1; app.launchURL\\('https://outside.example/run'\\);) >>",
     "<< /Type /Annot /Subtype /Link /Rect [10 10 60 60] /A << /S /URI /URI (https://outside.example/page) >> >>",
+    "<< /Type /Annot /Subtype /Widget /FT /Tx /T (City) /V (Chicago) /Rect [10 80 110 100] /AP << /N 8 0 R >> >>",
+    `<< /Type /XObject /Subtype /Form /BBox [0 0 100 20] /Resources << /Font << /F1 9 0 R >> >> /Length ${field.length} >>\nstream\n${field}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
   ];
   let out = "%PDF-1.7\n";
   const offsets: number[] = [];
@@ -535,7 +561,7 @@ describe("F-307: a PDF's content is untrusted", () => {
       expect(text(await doc.getJSActions())).toContain("__pdfRan");
       expect(text(await page.getJSActions())).toContain("__pdfRan");
       const links = await page.getAnnotations();
-      expect(links.map((a: { url?: string }) => a.url)).toEqual(["https://outside.example/page"]);
+      expect(links.map((a: { url?: string }) => a.url)).toContain("https://outside.example/page");
       // ... and drawing the page's content runs neither: nothing ran, nothing was fetched.
       await page.getOperatorList();
       expect((globalThis as { __pdfRan?: unknown }).__pdfRan).toBeUndefined();
@@ -546,7 +572,7 @@ describe("F-307: a PDF's content is untrusted", () => {
     }
   });
 
-  it("F-307: every PDF opens with no address for anything and draws without its annotation layer", async () => {
+  it("F-307: every PDF opens with no address for anything and with XFA off", () => {
     expect(PDF_OPTIONS).toMatchObject({
       cMapUrl: undefined,
       standardFontDataUrl: undefined,
@@ -557,20 +583,31 @@ describe("F-307: a PDF's content is untrusted", () => {
       enableXfa: false,
       docBaseUrl: undefined,
     });
-    const rendered: Array<{ annotationMode: number }> = [];
-    const page = {
-      getViewport: ({ scale }: { scale: number }) => ({ width: 200 * scale, height: 100 * scale }),
-      render: (options: { annotationMode: number }) => {
-        rendered.push(options);
-        return { promise: Promise.resolve(), cancel: () => {} };
-      },
-    };
-    const canvas = { width: 0, height: 0, style: {} as Record<string, string> };
-    await drawPage(page as never, canvas as never, 400).done;
-    // 0 is pdf.js's AnnotationMode.DISABLE: no link, form or widget is drawn or made live.
-    expect(rendered.map((options) => options.annotationMode)).toEqual([0]);
-    expect(canvas.width).toBe(400);
-    expect(canvas.style.aspectRatio).toBe("200 / 100");
+  });
+
+  it("#8420: pages and strip thumbnails draw saved appearances on the canvas alone", async () => {
+    // @ts-expect-error pdf.js ships no types for its worker's module.
+    vi.stubGlobal("pdfjsWorker", await import("pdfjs-dist/build/pdf.worker.mjs"));
+    const pdfjs = await import("pdfjs-dist");
+    const { doc, close } = await loadPdf(pdfjs, hostilePdf(), null);
+    try {
+      const page = await doc.getPage(1);
+      // Node has no canvas. Ask the real worker for the drawing commands with the reader's options.
+      const render = vi
+        .spyOn(page, "render")
+        .mockReturnValue({ promise: Promise.resolve() } as never);
+      const canvas = { width: 0, height: 0, style: {} as Record<string, string> };
+      await drawPage(page, canvas as never, 400).done;
+      const [options] = render.mock.calls[0]!;
+      const ops = await page.getOperatorList(options);
+      expect(ops.fnArray).toContain(pdfjs.OPS.beginAnnotation);
+      expect(ops.fnArray).toContain(pdfjs.OPS.showText);
+      expect((await page.getTextContent()).items).toEqual([]);
+      expect(canvas.width).toBe(400);
+      expect(canvas.style.aspectRatio).toBe("200 / 200");
+    } finally {
+      close();
+    }
   });
 });
 
@@ -632,6 +669,15 @@ describe("F-307: what a PDF may make the app hold", () => {
     pages,
     page: () => new Promise(() => {}),
     close: () => {},
+  });
+
+  it("#8420: a form warns that fields may be missing and are outside the page text", () => {
+    const html = renderToStaticMarkup(
+      createElement(PdfPageList, { file: { ...fakeFile(1), hasForm: true }, name: "form.pdf" }),
+    );
+    expect(words(html)).toContain(
+      "Some form fields may be missing. Find, Copy and quotes skip form fields.",
+    );
   });
 
   it("F-307: a PDF that says it has very many pages lists and draws at most the bound, and says how many of how many", async () => {

@@ -1,14 +1,20 @@
 // Settings' Bot teams page on an engine that keeps teams: the page, New team and its roles, Edit
 // team, Remove team with its Undo, and the team's chat. Wide and at phone width, dark and light.
 import { test, type Locator, type Page } from "@playwright/test";
-import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { RAIL_NOTICE_MS } from "../packages/ui/src/task-menu.ts";
+import type { ClawtrateState, NoticeTarget } from "../packages/core/src/index.ts";
 import {
   contextFor,
+  escapeSettings,
   expect,
+  moveTarget,
   openFixture,
+  NOW,
   OTTO_DISK,
   picture,
+  pictureOnly,
   settingsPage,
+  settle,
   SIZES,
 } from "./fixture.ts";
 
@@ -90,6 +96,34 @@ async function toTeams(page: Page) {
   return settings;
 }
 
+for (const size of [
+  SIZES.find((each) => each.name === "1440")!,
+  { name: "short", width: 900, height: 560 },
+  PHONE,
+]) {
+  test.describe(`Bot teams shortcut ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#6467: show Bot teams in the sidebar only on computers with teams", async ({ page }) => {
+      await openFixture(page, `${ENGINE}&teams=one`, "dark");
+      const back = page.getByRole("button", { name: "Back to bots" });
+      if (await back.isVisible()) await back.click();
+      const rail = page.getByRole("navigation", { name: "Bots" });
+      const teams = rail.getByRole("button", { name: "Bot teams", exact: true });
+      const routines = rail.getByRole("button", { name: "Routines", exact: true });
+      await expect(routines).toBeInViewport();
+      await expect(teams).toBeInViewport();
+      await teams.click();
+      await expect(settingsPage(page).getByRole("button", { name: "Open chat" })).toBeVisible();
+      await escapeSettings(page);
+      await expect(teams).toBeVisible();
+      await changes(page, "keeps-none");
+      await expect(teams).toHaveCount(0);
+      await expect(routines).toBeInViewport();
+    });
+  });
+}
+
 for (const [size, theme] of [
   [WIDE, "dark"],
   [WIDE, "light"],
@@ -115,6 +149,52 @@ for (const [size, theme] of [
         await settings.getByTestId("remove-team").scrollIntoViewIfNeeded();
         await shot(page, "one-end");
       }
+    });
+
+    test("#8112: a ready team fills New team and its roles follow a new lead until edited", async ({
+      page,
+    }) => {
+      if (size.phone) await page.emulateMedia({ reducedMotion: "reduce" });
+      const settings = await open(page, theme, "none");
+      await settings.getByTestId("new-team").click();
+      const sheet = page.getByTestId("bot-team-sheet");
+      const choices = sheet.getByRole("group", { name: "Start with" });
+      await expect(choices.getByRole("button")).toHaveCount(3);
+      await shot(page, "start-with");
+      await choices.getByRole("button", { name: "Research and write" }).click();
+      await expect(choices).toHaveCount(0);
+      await expect(sheet.getByLabel("Team name")).toHaveValue("Research and write");
+      await expect(sheet.getByLabel("Shared goal")).toHaveValue(/draft/);
+      await expect(sheet.getByLabel("Example task")).toHaveValue(/growing herbs/);
+      await expect(sheet.getByRole("checkbox", { checked: true })).toHaveCount(2);
+      await shot(page, "ready");
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      const roles = sheet.getByRole("textbox");
+      await expect(roles.first()).toHaveValue(/Write the draft/);
+      await expect(roles.last()).toHaveValue(/Find reliable sources/);
+      await expect
+        .poll(() =>
+          roles.evaluateAll((fields) =>
+            fields.every((field) => field.scrollHeight <= field.clientHeight + 1),
+          ),
+        )
+        .toBe(true);
+      await shot(page, "ready-roles");
+      await sheet.getByTestId("team-lead").click();
+      await page.getByRole("menuitemradio", { checked: false }).click();
+      await expect(roles.first()).toHaveValue(/Find reliable sources/);
+      await expect(roles.last()).toHaveValue(/Write the draft/);
+      await roles.first().fill("Check the dates.");
+      await sheet.getByRole("button", { name: "Back" }).click();
+      await sheet.getByLabel("Team name").clear();
+      await expect(choices).toHaveCount(0);
+      await sheet.getByLabel("Shared goal").clear();
+      await expect(sheet.getByLabel("Example task")).toHaveValue("");
+      await choices.getByRole("button", { name: "Look after my website" }).click();
+      await expect(sheet.getByLabel("Team name")).toHaveValue("Look after my website");
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      await expect(roles.first()).toHaveValue("Check the dates.");
+      await expect(roles.last()).toHaveValue(/visitors/);
     });
 
     test("#4322: New team asks for a name and two bots, then who leads and each one's role, and shows the team", async ({
@@ -146,7 +226,7 @@ for (const [size, theme] of [
       await shot(page, "roles");
       await messages.getByRole("radio", { name: "Team chat" }).check();
       await expect(messages).toContainText("Uses more of your plans.");
-      await expect(messages).toContainText("Everyone on the team reads what is said here");
+      await expect(messages).toContainText("Any bot on the team may see messages here");
       await shot(page, "roles-open");
       await messages.getByRole("radio", { name: "Through the lead" }).check();
       await sheet.getByRole("button", { name: "Create team" }).click();
@@ -161,6 +241,45 @@ for (const [size, theme] of [
       await shot(page, "created");
     });
 
+    for (const editing of [false, true]) {
+      test(`#6471: Open chat stays put after ${editing ? "editing" : "creating"} a team`, async ({
+        page,
+      }) => {
+        await page.clock.install({ time: NOW });
+        const settings = await open(page, theme, editing ? "many" : "one");
+        await settings.getByTestId(editing ? "edit-team" : "new-team").click();
+        const sheet = page.getByTestId("bot-team-sheet");
+        await sheet.getByLabel("Team name").fill("Supplier invoices");
+        if (!editing) {
+          await sheet.getByLabel("Shared goal").fill("Check weekly invoices.");
+          await sheet.getByRole("checkbox", { name: "Otto" }).check();
+          await sheet.getByRole("checkbox", { name: "Marlow" }).check();
+        }
+        await sheet.getByRole("button", { name: "Set roles" }).click();
+        await sheet.getByRole("button", { name: editing ? "Save changes" : "Create team" }).click();
+        const notice = settings.getByTestId("rail-notice");
+        await expect(notice).toContainText(`${editing ? "Updated" : "Created"} Supplier invoices`);
+        const button = settings.getByTestId("open-team-chat");
+        await expect(button).toBeInViewport();
+        const pos = await button.boundingBox();
+        await page.mouse.move(0, 0);
+        await page.clock.runFor(RAIL_NOTICE_MS.alone + 500);
+        await expect(button).toBeInViewport();
+        expect(await button.boundingBox()).toEqual(pos);
+        if (editing && theme === "light") {
+          await changes(page, "renamed");
+          await expect(settings.locator("#sp-team-name")).toHaveText("Homes");
+        } else if (editing) {
+          await notice.getByRole("button", { name: "Dismiss notice" }).click();
+        } else {
+          await settings.getByTestId("choose-team").click();
+          await page.getByRole("menuitemradio", { name: "Real estate" }).click();
+          await expect(settings.locator("#sp-team-name")).toHaveText("Real estate");
+        }
+        await expect(notice).toHaveCount(0);
+      });
+    }
+
     test("#5506: Describe a team is a sheet with whom to ask, what they should do and three examples", async ({
       page,
     }) => {
@@ -173,6 +292,19 @@ for (const [size, theme] of [
       await sheet.getByRole("button", { name: "Cancel" }).click();
       await expect(sheet).toHaveCount(0);
       await expect(settings.getByTestId("describe-team")).toBeFocused();
+      // With words of the person's own it asks first, starting on the answer that keeps them.
+      await settings.getByTestId("describe-team").click();
+      await sheet.getByRole("textbox").fill("Find a flat");
+      await page.keyboard.press("Escape");
+      const question = page.getByRole("alertdialog", { name: "Discard changes?" });
+      await expect(question.getByRole("button", { name: "Keep editing" })).toBeFocused();
+      await shot(page, "describe-discard");
+      await page.keyboard.press("Escape");
+      await expect(sheet.getByRole("textbox")).toHaveValue("Find a flat");
+      await page.keyboard.press("Escape");
+      await question.getByRole("button", { name: "Discard" }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(settings.getByTestId("describe-team")).toBeFocused();
     });
 
     test("#4322: Edit team changes the lead, and Remove team can be undone", async ({ page }) => {
@@ -183,6 +315,17 @@ for (const [size, theme] of [
       const sheet = page.getByTestId("bot-team-sheet");
       await expect(sheet.getByLabel("Team name")).toHaveValue("Real estate");
       await shot(page, "edit");
+      // Something is changed: it asks first, starting on the answer that keeps it.
+      await sheet.getByLabel("Team name").fill("Homes");
+      await page.keyboard.press("Escape");
+      const question = page.getByRole("alertdialog", { name: "Discard changes?" });
+      await expect(question).toBeInViewport({ ratio: 1 });
+      await expect(question.getByRole("button", { name: "Keep editing" })).toBeFocused();
+      await shot(page, "discard");
+      await page.keyboard.press("Escape");
+      await expect(question).toHaveCount(0);
+      await expect(sheet.getByLabel("Team name")).toHaveValue("Homes");
+      await sheet.getByLabel("Team name").fill("Real estate");
       await sheet.getByRole("button", { name: "Set roles" }).click();
       await sheet.getByTestId("team-lead").click();
       await page.getByRole("menuitemradio", { name: "Marlow" }).click();
@@ -196,6 +339,39 @@ for (const [size, theme] of [
       await shot(page, "removed");
       await notice.getByRole("button", { name: "Undo" }).click();
       await expect(settings.locator("#sp-team-name")).toHaveText("Real estate");
+    });
+
+    test("#6490: a lead that asks first is let work on its own from Set roles after a question, the role being written kept", async ({
+      page,
+    }) => {
+      const settings = await open(page, theme, "asks");
+      const onPage = settings.getByTestId("lead-permission");
+      await expect(onPage.getByRole("radio", { name: "Ask me first" })).toBeChecked();
+      await settings.getByTestId("edit-team").click();
+      const sheet = page.getByTestId("bot-team-sheet");
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      const role = sheet.getByRole("textbox", { name: "Otto" });
+      await role.fill("Find three homes near a school.");
+      const own = sheet.getByRole("radio", { name: "Work on its own" });
+      await expect(own).toBeInViewport();
+      await own.click();
+      const question = page.getByRole("alertdialog", { name: "Let Pip work on its own?" });
+      await expect(question).toBeInViewport({ ratio: 1 });
+      await expect(question.getByRole("button", { name: "Cancel" })).toBeFocused();
+      await shot(page, "lead-question");
+      await page.keyboard.press("Escape");
+      await expect(question).toHaveCount(0);
+      await expect(own).toBeFocused();
+      await expect(own).not.toBeChecked();
+      await own.click();
+      await question.getByRole("button", { name: "Work on its own" }).click();
+      await expect(own).toBeChecked();
+      await expect(own).toBeFocused();
+      await expect(role).toHaveValue("Find three homes near a school.");
+      await shot(page, "lead-works");
+      await sheet.getByRole("button", { name: "Save changes" }).click();
+      await expect(onPage).toContainText("Pip messages the team without asking you.");
+      await expect(onPage.getByRole("radio", { name: "Work on its own" })).toBeChecked();
     });
 
     test("#4322: a team whose lead was removed asks for a new one", async ({ page }) => {
@@ -237,6 +413,51 @@ for (const size of [WIDE, PHONE]) {
       await expect(sheet.getByRole("heading", { name: "Set roles" })).toBeVisible();
       await sheet.getByRole("button", { name: "Create team" }).click();
       await expect(settings.getByText("2 bots · Otto leads")).toBeVisible();
+    });
+  });
+}
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`a late Undo, ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test(`#6594: the team chosen while Undo finishes stays shown, ${size.name}`, async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark", "many");
+      // The team is listed again at once, and the answer waits for `answerUndo`.
+      await page.evaluate(() => {
+        type Host = {
+          clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+          answerUndo(): void;
+        };
+        const host = window as unknown as Host;
+        const { invoke } = host.clawtrateFixture;
+        const { promise, resolve } = Promise.withResolvers<void>();
+        host.answerUndo = resolve;
+        host.clawtrateFixture.invoke = async (command) => {
+          const answer = await invoke(command);
+          if (command.type === "restoreBotTeam") await promise;
+          return answer;
+        };
+      });
+      const name = settings.locator("#sp-team-name");
+      await settings.getByTestId("remove-team").click();
+      await expect(name).toHaveText("Release check");
+      await settings.getByTestId("rail-notice").getByRole("button", { name: "Undo" }).click();
+      await settings.getByTestId("choose-team").click();
+      await page.getByRole("menuitemradio", { name: "Release check" }).click();
+      await expect(name).toHaveText("Release check");
+      await expect(settings.getByTestId("remove-team")).toBeDisabled();
+      await page.evaluate(() => (window as unknown as { answerUndo(): void }).answerUndo());
+      await expect(settings.getByTestId("remove-team")).toBeEnabled();
+      await expect(name).toHaveText("Release check");
+      await settings.getByTestId("choose-team").click();
+      await expect(page.getByRole("menuitemradio")).toHaveText(["Real estate", "Release check"]);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      const pictureName = `settings-bot-teams-late-undo-dark-${size.name}.png`;
+      await pictureOnly(page).toHaveScreenshot(pictureName);
     });
   });
 }
@@ -324,7 +545,7 @@ test.describe("bot teams, one size", () => {
     await expect(settings.getByText("No bot teams")).toHaveCount(0);
     await expect(settings.getByTestId("new-team")).toHaveCount(0);
     await changes(page, "keeps-none");
-    await expect(settings.locator("#b-section-title")).toHaveText("Usage");
+    await expect(settings.locator("#b-section-title")).toHaveText("General");
   });
 
   test("#4322: by keyboard a team is changed to a Team chat, which says what becomes of the chat it has", async ({
@@ -423,6 +644,21 @@ test.describe("bot teams, one size", () => {
     await expect(box).toHaveValue(example);
   });
 
+  test("#4746: Try in chat keeps an unsent draft and appends the same example only once", async ({
+    page,
+  }) => {
+    await (await open(page, "dark", "one")).getByTestId("open-team-chat").click();
+    const box = page.locator(".composer-input");
+    const draft = "Compare these with my other two listings.";
+    const example = "Compare 14 Willow Lane with recent sales and tell me whether to book a tour.";
+    await box.fill(draft);
+    for (let press = 0; press < 2; press++) {
+      await (await toTeams(page)).getByTestId("try-in-chat").click();
+      await expect(box).toBeFocused();
+      await expect(box).toHaveValue(`${draft}\n\n${example}`);
+    }
+  });
+
   test("#4746: a save refused because the team changed says what changed, and the next press saves only what this person changed, over it", async ({
     page,
   }) => {
@@ -501,7 +737,9 @@ test.describe("bot teams, one size", () => {
     await sheet.getByLabel("Team name").fill("Homes");
     await sheet.getByRole("button", { name: "Set roles" }).click();
     await sheet.getByRole("button", { name: "Save changes" }).click();
-    await expect(sheet.getByRole("alert")).toHaveText("The engine didn't confirm it.");
+    await expect(sheet.getByRole("alert")).toHaveText(
+      "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+    );
     await sheet.getByRole("button", { name: "Save changes" }).click();
     await expect(sheet).toHaveCount(0);
     await expect(settings.getByTestId("rail-notice")).toContainText("Updated Homes");
@@ -518,7 +756,9 @@ test.describe("bot teams, one size", () => {
     await sheet.getByRole("checkbox", { name: "Marlow" }).check();
     await sheet.getByRole("button", { name: "Set roles" }).click();
     await sheet.getByRole("button", { name: "Create team" }).click();
-    await expect(sheet.getByRole("alert")).toHaveText("The engine didn't confirm it.");
+    await expect(sheet.getByRole("alert")).toHaveText(
+      "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+    );
     await sheet.getByRole("button", { name: "Create team" }).click();
     await expect(sheet).toHaveCount(0);
     await expect(settings.getByTestId("rail-notice")).toContainText("Created Release check");
@@ -575,6 +815,47 @@ test.describe("bot teams, one size", () => {
     await expect(page.getByRole("menuitemradio")).toHaveText(["Second", "Third"]);
   });
 
+  for (const way of ["pressing ⌘,", "returning from a notification"])
+    test(`#5912: Set roles keeps the whole new team after ${way}`, async ({ page }) => {
+      const settings = await open(page, "dark", "one&notify=on");
+      const sheet = page.getByTestId("bot-team-sheet");
+      await settings.getByTestId("new-team").click();
+      await sheet.getByLabel("Team name").fill("Release check");
+      await sheet.getByLabel("Shared goal").fill("Say whether this week's version is ready.");
+      for (const name of ["Otto", "Marlow"]) await sheet.getByRole("checkbox", { name }).check();
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      const role = sheet.getByRole("textbox", { name: "Marlow" });
+      await role.fill("Reads the notes.");
+      if (way === "returning from a notification") {
+        await page.evaluate(() => {
+          const { clawtrateFixture, clawtrateNotifications } = window as unknown as {
+            clawtrateFixture: { getState(): ClawtrateState };
+            clawtrateNotifications: { choose(target: NoticeTarget): void };
+          };
+          const { connection, tasksByBot } = clawtrateFixture.getState();
+          const { key, sessionId } = tasksByBot.otto!.find((task) => task.sessionId)!;
+          clawtrateNotifications.choose({
+            ...{ gatewayId: connection.gatewayId!, botId: "otto", taskKey: key },
+            ...{ sessionId: sessionId!, card: null },
+          });
+        });
+        await expect(sheet).toHaveCount(0);
+        await toTeams(page);
+        await settings.getByTestId("new-team").click();
+      } else {
+        await page.keyboard.press("ControlOrMeta+,");
+        await expect(role).toBeFocused();
+      }
+      await expect(sheet.getByRole("heading", { name: "Set roles" })).toBeVisible();
+      await expect(role).toHaveValue("Reads the notes.");
+      await sheet.getByRole("button", { name: "Back" }).click();
+      await expect(sheet.getByLabel("Team name")).toHaveValue("Release check");
+      await expect(sheet.getByLabel("Shared goal")).toHaveValue(
+        "Say whether this week's version is ready.",
+      );
+      await expect(sheet.getByText("2 selected")).toBeVisible();
+    });
+
   const describe = async (settings: Locator, goal = "") => {
     await settings.getByTestId("describe-team").click();
     const sheet = settings.page().getByRole("dialog", { name: "Describe a team" });
@@ -619,7 +900,7 @@ test.describe("bot teams, one size", () => {
     await expect(box).toHaveValue("Set up a bot team: Compare flats and bring me three");
   });
 
-  test("#5506: a description takes the place of the last one left as it was, nothing else does, and it goes after a draft", async ({
+  test("#5912: a second description goes after the first one, nothing takes either away, and the same one goes in once", async ({
     page,
   }) => {
     const settings = await open(page, "dark", "one");
@@ -635,14 +916,18 @@ test.describe("bot teams, one size", () => {
     await expect(box).toHaveValue("Set up a bot team: Find a flat");
     await again();
     await describe(settings, "Find a house");
-    await expect(box).toHaveValue("Set up a bot team: Find a house");
-    // Only a description does: neither an empty one nor a change to a team takes it away.
+    const both = /^Set up a bot team: Find a flat\s+Set up a bot team: Find a house$/;
+    await expect(box).toHaveValue(both);
+    await again();
+    await describe(settings, "Find a house");
+    await expect(box).toHaveValue(both);
+    // Neither an empty one nor a change to a team takes them away.
     await again();
     await describe(settings);
-    await expect(box).toHaveValue("Set up a bot team: Find a house");
+    await expect(box).toHaveValue(both);
     await again();
     await settings.getByTestId("ask-team-change").click();
-    await expect(box).toHaveValue("Set up a bot team: Find a house");
+    await expect(box).toHaveValue(both);
     await box.fill("Half a thought");
     await again();
     await describe(settings, "Find a boat");
@@ -704,6 +989,244 @@ test.describe("bot teams, one size", () => {
     await expect(box).toHaveValue("Change the bot team Release check so that Pip leads");
   });
 
+  const mainChat = (botId: string) =>
+    `scene=main&bot=${botId}&access=admin&panel=closed&engine=on&teams=many`;
+
+  type ChatFixture = {
+    clawtrateFixture: {
+      sent: { type: string }[];
+      getState(): ClawtrateState;
+      setState(update: (state: ClawtrateState) => ClawtrateState): void;
+      refuse(type: string): void;
+      holdRail(type: string): void;
+      releaseRail(): void;
+    };
+  };
+
+  // Include commands that could send the words or open the team's shared chat instead.
+  const chatCommands = (page: Page) =>
+    page.evaluate(() =>
+      (window as unknown as ChatFixture).clawtrateFixture.sent.filter(
+        ({ type }) =>
+          type.startsWith("send") ||
+          ["newTask", "newMainTask", "createTask", "openBotTeamChat"].includes(type),
+      ),
+    );
+
+  const newChatKey = (page: Page, botId: string) =>
+    page.evaluate((botId) => {
+      const { tasksByBot } = (window as unknown as ChatFixture).clawtrateFixture.getState();
+      return tasksByBot[botId]?.find((task) => task.title === "New task")?.key;
+    }, botId);
+
+  const askPip = async (page: Page, goal: string) => {
+    const settings = await toTeams(page);
+    await settings.getByTestId("describe-team").click();
+    const sheet = page.getByRole("dialog", { name: "Describe a team" });
+    await sheet.getByTestId("describe-team-bot").click();
+    await page.getByRole("menuitemradio", { name: "Pip" }).click();
+    await sheet.getByRole("textbox").fill(goal);
+    return sheet;
+  };
+
+  const checkFreshChat = async (page: Page, bot: string, words: string) => {
+    await expect(settingsPage(page)).toHaveCount(0);
+    await expect(page.locator(".title-pill-task")).toHaveText("New task");
+    const box = page.getByTestId("composer-input");
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue(words);
+    const tasks = page.getByRole("list", { name: `${bot}'s tasks` });
+    const key = await newChatKey(page, bot.toLowerCase());
+    expect(key).toBeDefined();
+    await expect(tasks.locator('[data-testid="task"][aria-current="true"]')).toHaveAttribute(
+      "data-key",
+      key!,
+    );
+    await expect(page.locator(".composer .attachments .chip")).toHaveCount(0);
+    // Return by the main row, without asking for any more words from Settings.
+    const main = tasks.getByTestId("main-task");
+    if ((await main.count()) === 0) await tasks.locator(".show-all").click();
+    await main.click();
+    await expect(main).toHaveAttribute("aria-current", "true");
+  };
+
+  test("#6514: describing a team in a new chat keeps both bots' drafts and sends nothing", async ({
+    page,
+  }) => {
+    await openFixture(page, mainChat("otto"));
+    const box = page.getByTestId("composer-input");
+    await box.fill("Otto's unfinished note");
+    // Leave the last description in Pip's main chat, unchanged.
+    const first = await askPip(page, "Find a flat");
+    await first.getByRole("button", { name: "Open chat", exact: true }).click();
+    await expect(box).toHaveValue("Set up a bot team: Find a flat");
+    const otto = page.locator('[data-testid="bot"][data-bot="otto"]');
+    await otto.click();
+    await expect(box).toHaveValue("Otto's unfinished note");
+    const sheet = await askPip(page, "Check the release");
+    await sheet.getByTestId("describe-new-chat").click();
+    await checkFreshChat(page, "Pip", "Set up a bot team: Check the release");
+    await expect(box).toHaveValue("Set up a bot team: Find a flat");
+    await otto.click();
+    await expect(box).toHaveValue("Otto's unfinished note");
+    expect(await chatCommands(page)).toEqual([{ type: "newTask", botId: "pip", label: null }]);
+  });
+
+  // The bot whose chat is covered by Settings differs from the lead in both cases.
+  for (const [bot, team] of [
+    ["Otto", "Real estate"],
+    ["Pip", "Release check"],
+  ] as const) {
+    test(`#6514: a change to ${team} opens unsent with ${bot} and leaves the file in Main`, async ({
+      page,
+    }) => {
+      const botId = bot.toLowerCase();
+      await openFixture(page, mainChat(botId));
+      const names = page.locator(".composer .attachments .chip b");
+      await page.locator('.composer input[type="file"]').setInputFiles({
+        name: "notes.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("Keep this here"),
+      });
+      await expect(names).toHaveText(["notes.txt"]);
+      await expect(page.getByTestId("send")).toBeEnabled();
+      const settings = await toTeams(page);
+      if (team === "Release check") {
+        await settings.getByTestId("choose-team").click();
+        await page.getByRole("menuitemradio", { name: team }).click();
+      }
+      await expect(settings.locator("#sp-team-name")).toHaveText(team);
+      await settings.getByTestId("ask-team-new-chat").click();
+      await checkFreshChat(page, bot, `Change the bot team ${team} so that `);
+      await expect(page.getByTestId("composer-input")).toHaveValue("");
+      await expect(names).toHaveText(["notes.txt"]);
+      expect(await chatCommands(page)).toEqual([{ type: "newTask", botId, label: null }]);
+    });
+  }
+
+  test("#6514: a refused new chat keeps the chosen bot and description without sending", async ({
+    page,
+  }) => {
+    await page.clock.install({ time: NOW });
+    await openFixture(page, `${ENGINE}&teams=one`);
+    const sheet = await askPip(page, "Check the release");
+    await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+    await page.evaluate(() =>
+      (window as unknown as ChatFixture).clawtrateFixture.refuse("newTask"),
+    );
+    const fresh = sheet.getByTestId("describe-new-chat");
+    await fresh.click();
+    await expect.poll(() => chatCommands(page)).toHaveLength(1);
+    // The fixture refuses after 120 ms.
+    await page.clock.runFor(200);
+    await expect(fresh).toBeEnabled();
+    await expect(sheet.getByTestId("describe-team-bot")).toContainText("Pip");
+    await expect(sheet.getByRole("textbox")).toHaveValue("Check the release");
+    expect(await newChatKey(page, "pip")).toBeUndefined();
+    expect(await chatCommands(page)).toEqual([{ type: "newTask", botId: "pip", label: null }]);
+  });
+
+  for (const lost of ["missing", "read-only"] as const) {
+    test(`#6514: a ${lost} new chat keeps the description with its chosen bot`, async ({
+      page,
+    }) => {
+      await page.clock.install({ time: NOW });
+      await openFixture(page, `${ENGINE}&teams=one`);
+      await page.evaluate(() =>
+        (window as unknown as ChatFixture).clawtrateFixture.holdRail("newTask"),
+      );
+      const sheet = await askPip(page, "Check the release");
+      await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+      await sheet.getByTestId("describe-new-chat").click();
+      await expect.poll(() => chatCommands(page)).toHaveLength(1);
+      await page.clock.runFor(200);
+      const key = await newChatKey(page, "pip");
+      expect(key).toBeDefined();
+      await page.evaluate(
+        ({ key, lost }) => {
+          const fixture = (window as unknown as ChatFixture).clawtrateFixture;
+          fixture.setState((state) => {
+            const tasks = state.tasksByBot.pip!;
+            const pip =
+              lost === "missing"
+                ? tasks.filter((task) => task.key !== key)
+                : tasks.map((task) =>
+                    task.key === key ? { ...task, cantWrite: true as const } : task,
+                  );
+            return { ...state, tasksByBot: { ...state.tasksByBot, pip } };
+          });
+          fixture.releaseRail();
+        },
+        { key, lost },
+      );
+      await page.clock.runFor(2500);
+      await expect(sheet.getByRole("alert")).toContainText(
+        lost === "missing"
+          ? "Couldn't confirm a new chat with Pip"
+          : "A new chat with Pip was made, but this request couldn't be put in it.",
+      );
+      await expect(sheet.getByRole("textbox")).toHaveValue("Check the release");
+      await expect(sheet.getByTestId("describe-team-bot")).toContainText("Pip");
+      expect(await chatCommands(page)).toEqual([{ type: "newTask", botId: "pip", label: null }]);
+    });
+  }
+
+  for (const change of ["another target", "Pip removed"] as const) {
+    test(`#6514: a late new chat answer after ${change} opens nothing and sends nothing`, async ({
+      page,
+    }) => {
+      await openFixture(page, `${ENGINE}&teams=one`);
+      const box = page.getByTestId("composer-input");
+      await box.fill("Still working on this");
+      await page.evaluate(() =>
+        (window as unknown as ChatFixture).clawtrateFixture.holdRail("newTask"),
+      );
+      const target = change === "another target";
+      const botId = target ? "otto" : "pip";
+      const action = target
+        ? (await toTeams(page)).getByTestId("ask-team-new-chat")
+        : (await askPip(page, "Check the release")).getByTestId("describe-new-chat");
+      await action.click();
+      // The task is listed before the held answer. The change must precede that answer.
+      await expect.poll(() => newChatKey(page, botId)).toBeDefined();
+      if (target) await moveTarget(page);
+      else await changes(page, "pip-deleted");
+      await settle(page);
+      await page.evaluate(() => (window as unknown as ChatFixture).clawtrateFixture.releaseRail());
+      await settle(page);
+      await expect(page.getByTestId("bot-teams")).toBeVisible();
+      if (!target) {
+        // The description is in no chat: its sheet asks before it goes.
+        await page.keyboard.press("Escape");
+        const question = page.getByRole("alertdialog", { name: "Discard changes?" });
+        await question.getByRole("button", { name: "Discard" }).click();
+        await expect(question).toHaveCount(0);
+      }
+      await escapeSettings(page);
+      await expect(box).toHaveValue("Still working on this");
+      if (target) {
+        await page.getByTestId("task").filter({ hasText: "New task" }).click();
+        await expect(box).toHaveValue("");
+      }
+      expect(await chatCommands(page)).toEqual([{ type: "newTask", botId, label: null }]);
+    });
+  }
+
+  test("#6514: losing permission to manage teams removes both new chat actions", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "one");
+    const ask = settings.getByTestId("ask-team-new-chat");
+    await expect(ask).toBeVisible();
+    await settings.getByTestId("describe-team").click();
+    const fresh = page.getByTestId("describe-new-chat");
+    await expect(fresh).toBeVisible();
+    await changes(page, "member");
+    await expect(fresh).toHaveCount(0);
+    await expect(ask).toHaveCount(0);
+    expect(await chatCommands(page)).toEqual([]);
+  });
+
   test("#4322: neither shows to someone who may not manage teams, nor on an engine whose bots can't propose", async ({
     page,
   }) => {
@@ -739,6 +1262,46 @@ test.describe("bot teams, one size", () => {
       await expect(dialog.getByTestId("delete-teams")).toHaveText(line);
       await expect(dialog).toHaveAccessibleDescription(new RegExp(line));
     }
+  });
+
+  test("#6595: with Ask me first turned off, the keyboard reaches Work on its own, which asks and is canceled", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "asks");
+    // Pip's agent can't ask where it runs.
+    await page.evaluate(() => {
+      type Fixture = { setState: (update: (state: ClawtrateState) => ClawtrateState) => void };
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const agent = state.accounts.bindings.find((each) => each.botId === "pip")!.provider;
+        const accounts = state.accounts.accounts.map((each) =>
+          each.provider === agent ? { ...each, asksNotYet: true as const } : each,
+        );
+        return { ...state, accounts: { ...state.accounts, accounts } };
+      });
+    });
+    const choice = settings.getByTestId("lead-permission");
+    const ask = choice.getByRole("radio", { name: "Ask me first" });
+    const own = choice.getByRole("radio", { name: "Work on its own" });
+    await expect(ask).toBeDisabled();
+    await expect(ask).toBeChecked();
+    await settings.getByTestId("edit-team").focus();
+    const inChoice = () => choice.evaluate((node) => node.contains(document.activeElement));
+    for (let presses = 0; presses < 12 && !(await inChoice()); presses++)
+      await page.keyboard.press("Tab");
+    await expect(own).toBeFocused();
+    const question = page.getByRole("alertdialog", { name: "Let Pip work on its own?" });
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowLeft");
+    await expect(own).toBeFocused();
+    await expect(question).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    await expect(question.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(question).toHaveCount(0);
+    await expect(own).toBeFocused();
+    await expect(own).not.toBeChecked();
+    await expect(ask).toBeChecked();
   });
 
   test("#4322: an engine that keeps no teams lists no Bot teams page", async ({ page }) => {

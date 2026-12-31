@@ -147,5 +147,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto couldn't finish
+  - status
 - status

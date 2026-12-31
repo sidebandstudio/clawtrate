@@ -73,7 +73,7 @@ const hkdf = (salt: Buffer, ikm: Buffer, info: Buffer, length: number): Buffer =
  */
 export function sealBrief(
   key: PushKey,
-  text: string,
+  text: string | Buffer,
   own: Ecdh = freshKey(),
   salt: Buffer = randomBytes(16),
 ): string {
@@ -91,13 +91,15 @@ export function sealBrief(
   const cipher = createCipheriv("aes-128-gcm", cek, nonce);
   // 0x02 marks the last record, with no padding after it.
   const sealed = Buffer.concat([
-    cipher.update(Buffer.concat([Buffer.from(text, "utf8"), Buffer.from([2])])),
+    cipher.update(
+      Buffer.concat([typeof text === "string" ? Buffer.from(text) : text, Buffer.from([2])]),
+    ),
     cipher.final(),
     cipher.getAuthTag(),
   ]);
   const header = Buffer.alloc(21);
   salt.copy(header, 0);
-  header.writeUInt32BE(RECORD_SIZE, 16);
+  header.writeUInt32BE(Math.max(RECORD_SIZE, sealed.length + 1), 16);
   header.writeUInt8(ours.length, 20);
   return Buffer.concat([header, ours, sealed]).toString("base64url");
 }
@@ -186,6 +188,7 @@ function approval(action: RequestAction | undefined): string {
       if (action.draft !== undefined) return "Needs your approval.";
       if (action.computer === "consent")
         return `Wants to ${action.macLevel === "view" ? "see" : "use"} the Mac it runs on`;
+      if (action.macBlocked !== undefined) return "Can't use the Mac it runs on yet";
       if (action.macControl !== undefined) return "Wants to control the Mac it runs on";
       if (action.computer === "accessibility") return "Needs Accessibility permission";
       if (action.computer === "recording") return "Needs Screen Recording permission";

@@ -3,10 +3,10 @@
 // engine they are the engine's own facts (`engine-client`'s `commands/help.ts`).
 
 import { scrubHeld } from "./diagnostic-words.ts";
-export { gatewayWords, MAX_HELP_WORDS_CHARS, scrubHeld } from "./diagnostic-words.ts";
+export { gatewayWords, heldSpans, MAX_HELP_WORDS_CHARS, scrubHeld } from "./diagnostic-words.ts";
 import type { ConnectAttempt } from "./connect-errors.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
-import type { Transcript, TranscriptItem } from "./types.ts";
+import type { EngineAgentKind, Transcript, TranscriptItem } from "./types.ts";
 
 /**
  * The checks, in the order they are shown. `engine` to `folder`, with `attempt`, on an engine
@@ -58,6 +58,12 @@ export type HelpOutcome = "ok" | "note" | "problem" | "waiting" | "unknown";
 export type HelpCheck = {
   id: HelpCheckId;
   outcome: HelpOutcome;
+  /** The engine's facts for a report. A check's words can include private names. */
+  agent?: EngineAgentKind;
+  version?: string;
+  failureKind?: string;
+  /** This run failed without a specific reason in the engine's check. */
+  unexplained?: true;
   /** One of the check's fixed sentences. */
   line: string;
   /** Why, in fixed words. */

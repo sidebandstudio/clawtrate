@@ -146,14 +146,16 @@ export function CodeBlock({
             <ChevronIcon className="unfold-chevron" />
           </button>
         )}
-        <button
-          type="button"
-          className="link-button code-copy"
-          aria-label={`Copy the text of ${name}`}
-          onClick={() => void copy()}
-        >
-          <CopyFace copied={copied}>Copy</CopyFace>
-        </button>
+        {whole !== "" && (
+          <button
+            type="button"
+            className="link-button code-copy"
+            aria-label={`Copy the text of ${name}`}
+            onClick={() => void copy()}
+          >
+            <CopyFace copied={copied}>Copy</CopyFace>
+          </button>
+        )}
         {children}
         {said !== null && (
           <span className="code-card-said" role="status">
@@ -237,10 +239,13 @@ export function ReplyCodeBlock({
   language,
   preview,
   page,
+  tags = false,
 }: {
   text: string;
   language: string | null;
   page?: ReplyPage | undefined;
+  /** Tags the bot wrote outside a fence (`readReplyTags`). */
+  tags?: boolean;
   /** Markdown's Preview, drawn from the source; without it a Markdown block has no Preview. */
   preview?: (source: string) => React.ReactNode;
 }) {
@@ -266,11 +271,11 @@ export function ReplyCodeBlock({
   const { copied, copy: copyNow } = useCopied();
   const pre = useRef<HTMLPreElement>(null);
 
-  // What a search reads of the message (`newerMention`) is all of it.
+  // What a search (`newerMention`) and Find read of the message is all of it.
   useLayoutEffect(() => {
     const cut = foldedCount === null ? null : pre.current;
     if (!cut) return;
-    cutBlocks.set(cut, text);
+    cutBlocks.set(cut, { text, showAll: () => setAll(true) });
     return () => void cutBlocks.delete(cut);
   }, [foldedCount, text]);
 
@@ -309,6 +314,7 @@ export function ReplyCodeBlock({
     <div
       className="reply-code"
       data-testid="reply-code"
+      data-reply-tag={tags ? "" : undefined}
       data-page={page?.kind}
       data-plain={block.name === null || undefined}
       data-wraps={wraps || undefined}

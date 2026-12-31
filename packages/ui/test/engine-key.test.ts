@@ -48,9 +48,10 @@ vi.stubGlobal("document", { activeElement: null });
 const { BridgeProvider } = await import("../src/bridge.tsx");
 const { KEY_WORDS } = await import("../src/EngineKey.tsx");
 const { OtherPhone } = await import("../src/OtherComputer.tsx");
+const { MACHINES_WORDS } = await import("../src/setup/machine-words.ts");
 const { OWN_MARK_WORDS } = await import("../src/setup/own-mark-words.ts");
 const { AddPage } = await import("../src/setup/WorkMachines.tsx");
-const { refusalOf } = await import("../src/setup/MachinesSection.tsx");
+const { MachinePage, machinesOf, refusalOf } = await import("../src/setup/MachinesSection.tsx");
 const phoneScreens = await import("../src/ThisMacPhone.tsx");
 const { ThisMacPhoneCards, ThisMacPhoneSheet, ThisMacSharing } = phoneScreens;
 
@@ -72,6 +73,8 @@ const theirs: ConnectionState = { ...mine, scopes: ["read", "operate", "manage"]
 
 let shown: Renderer;
 let asked: string[];
+/** The same commands, whole. */
+let sent: BridgeCommand[];
 /** The titles given the keyboard, each by its class. */
 let focused: unknown[];
 /** Another `screen` in the place of the one mounted, on the same bridge. */
@@ -83,15 +86,17 @@ async function mount(
   connection = mine,
 ) {
   asked = [];
+  sent = [];
   focused = [];
   const state = { ...initialState, connection, botsElsewhere: true as const };
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" } as HostInfo,
     getState: () => state,
     subscribe: () => () => {},
-    invoke: async ({ type }: BridgeCommand) => {
-      asked.push(type);
-      return answers[type]!.shift();
+    invoke: async (command: BridgeCommand) => {
+      asked.push(command.type);
+      sent.push(command);
+      return answers[command.type]!.shift();
     },
   } as unknown as ClawtrateBridge;
   const on = (children: React.ReactElement) => createElement(BridgeProvider, { bridge, children });
@@ -117,6 +122,8 @@ const boxes = () =>
       command: textOf(box.findAll((node) => node.type === "code")[0]!),
       button: box.findAll((node) => node.type === "button")[0]!,
     }));
+/** What stands behind Other ways, closed until it is pressed. */
+const ways = () => shown.root.findAll((node) => node.type === "details").map(textOf);
 /** Presses the last button that reads `label`: in the question while it is open. */
 const press = (label: string) =>
   act(async () => {
@@ -173,7 +180,7 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
     expect(text()).toContain(KEY_GONE);
   });
 
-  it("#4551: a key that can't be read has its own words, and one the engine can't move the command that does", async () => {
+  it("#4551: a key that can't be read has its own words, and one the engine can't move the command that does behind Other ways", async () => {
     const command =
       "sudo mv /Volumes/Bots/engine/lan/key.pem /Volumes/Bots/engine/lan/key-unreadable-1.pem";
     await mount(sheet({ kind: "no-key", why: "unreadable" }), {
@@ -183,10 +190,10 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
     expect(text()).toContain(KEY_UNREADABLE);
     await press("Make a new key");
     await press("Make a new key");
-    expect(text()).toContain(
-      "Clawtrate can't move the old key. Run this in Terminal on this Mac, then press Try again.",
-    );
-    expect(text()).toContain(command);
+    expect(text()).toContain("Clawtrate can't move the old key. Its file or folder may be locked.");
+    expect(ways()).toEqual([expect.stringContaining(command)]);
+    expect(ways()[0]).toContain("Run this in Terminal on this Mac, then press Try again.");
+    expect(boxes()).toEqual([]);
     await press("Try again");
     expect(text()).toContain("Couldn't make a new key. Press Try again.");
     expect(text()).not.toContain(command);
@@ -216,6 +223,36 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
     expect(asked).toEqual(["phoneAddressCode", "engineKeyRenew", "phoneAddressCode"]);
     expect(text()).toContain("mac.example.com, the address you gave.");
   });
+
+  it.each(["failed", "rejected"])(
+    "#8532: a new code for an address that isn't made (%s) leaves the old code's sheet, with the address and why under its field",
+    async (how) => {
+      const answer = how === "failed" ? { kind: "failed" } : Promise.reject(new Error("Gone"));
+      if (answer instanceof Promise) answer.catch(() => {});
+      await mount(
+        createElement(ThisMacPhoneSheet, {
+          connection: mine,
+          initial: { kind: "offer" },
+          onClose() {},
+        }),
+        { phoneAddressCode: [{ ...made, expiresAtMs: Date.now() - 60_000 }, answer] },
+      );
+      const field = () => shown.root.findAll((node) => node.type === "input")[0]!;
+      await press("Have a secure address?");
+      await act(async () =>
+        field().props.onChange!({ target: { value: "https://mac.example.com" } }),
+      );
+      await press("Make a code");
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(text()).toContain("This code has expired.");
+      });
+      await press("Make a new code");
+      expect(text()).not.toContain("Making a code…");
+      expect(text()).toContain("Couldn't make a code. Press Try again.");
+      expect(field().props.value).toBe("https://mac.example.com");
+    },
+  );
 
   it("#4551: the Sharing card has Make a new key in place of Try again, and turns nothing on itself", async () => {
     await mount(createElement(ThisMacSharing, { connection: mine }), {
@@ -289,11 +326,12 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
       );
       await press("Make a code");
       expect(text()).toContain(KEY_WORDS.there[why]("studio"));
-      expect(buttons()).toEqual(["Make a code"]);
-      expect(refusalOf(`key-${why}`, "studio")).toEqual({
-        line: [KEY_WORDS.there[why]("studio")],
-        button: "again",
-      });
+      expect(buttons()).toContain("Make a code");
+      expect(buttons()).not.toContain("Make a new key");
+      expect(KEY_WORDS.there[why]("studio")).not.toContain("clawtrate-engine");
+      expect(ways()).toEqual([
+        expect.stringContaining("~/.local/bin/clawtrate-engine pair --new-key"),
+      ]);
       if (why === "gone") await act(() => shown.unmount());
     }
   });
@@ -377,10 +415,150 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
         await act(() => shown.unmount());
       }
       expect(KEY_WORDS.there[why]("studio")).toContain(
-        "make a new key there, in Clawtrate or with ~/.local/bin/clawtrate-engine pair --new-key in Terminal. Then make a new code here.",
+        "make a new key there, in Settings › Computers. Then make a new code here.",
       );
     }
     await mount(phone("studio"), {}, elsewhere);
+  });
+});
+
+describe("#7445: a computer reached over SSH has its key made again from here", () => {
+  const TITLE = "Make a new key on homelab?";
+  const LINE =
+    "Every other device that knows the old key has to be connected again. Clawtrate connects this one by itself.";
+  const kept = {
+    ...{ id: "homelab-1", target: "homelab", name: "homelab" },
+    ...{ current: true, revoked: false, removal: null },
+  };
+  /** The bots of a computer over SSH, connected. */
+  const box: ConnectionState = {
+    ...theirs,
+    computer: "homelab",
+    otherComputer: { name: "homelab", host: "homelab", current: true, here: "this Mac" },
+    machine: { kept, list: [kept], run: null },
+  };
+  /** Its engine has no key to show, so the app isn't connected. */
+  const lost: ConnectionState = {
+    ...box,
+    status: "disconnected",
+    wait: { since: 1, failed: 1, gaveUp: { why: "key", found: "none" } },
+  };
+  const page = (connection: ConnectionState) =>
+    createElement(MachinePage, {
+      machine: machinesOf(connection, [])[0]!,
+      connection,
+      ...{ here: "this Mac", hereState: null, onDetails: null, phoneAsk: 0 },
+      other: connection.otherComputer ?? null,
+      pages: { open() {} },
+      ...{ onRemove() {}, onConnectAgain() {}, onInstall() {}, onTurnedAway() {} },
+      ...{ onGone() {}, onClose() {}, onPhoneAsked() {} },
+    });
+  const renewals = () => sent.filter(({ type }) => type === "machineConnectAgain");
+
+  it("#7445: with no key to show, its page has Make a new key beside Connect again and no command, and asks before it makes one", async () => {
+    await mount(page(lost), { machineConnectAgain: [{ state: "done" }] }, lost);
+    expect(text()).toContain("homelab has no key to show");
+    expect(buttons()).toEqual(expect.arrayContaining(["Make a new key", "Connect again"]));
+    expect(text()).not.toContain("clawtrate-engine");
+    await press("Make a new key");
+    expect(text()).toContain(TITLE);
+    expect(text()).toContain(LINE);
+    expect(renewals()).toEqual([]);
+    await press("Cancel");
+    expect(text()).not.toContain(TITLE);
+    expect(renewals()).toEqual([]);
+    await press("Make a new key");
+    await press("Make a new key");
+    expect(renewals()).toEqual([
+      expect.objectContaining({ type: "machineConnectAgain", newKey: true, homeId: "homelab-1" }),
+    ]);
+    expect(text()).not.toContain(TITLE);
+  });
+
+  it("#7445: a replacement on the same computer needs a separate Connect again", async () => {
+    await mount(page(lost), { machineConnectAgain: [{ state: "other-installation" }] }, lost);
+    await press("Make a new key");
+    await press("Make a new key");
+    expect(text()).toContain("Did you reinstall Clawtrate on homelab?");
+    expect(buttons()).not.toContain("Try again");
+    expect(text()).toContain("Connect again");
+    expect(renewals()).toHaveLength(1);
+    expect(ways()).toEqual([]);
+  });
+
+  it("#7445: when the key check also gets no answer, the question leaves the result open", async () => {
+    await mount(page(lost), { machineConnectAgain: [{ state: "key-unconfirmed" }] }, lost);
+    await press("Make a new key");
+    await press("Make a new key");
+    expect(text()).toContain("Couldn't check the key on homelab.");
+    expect(text()).not.toContain("Couldn't make a new key");
+    expect(ways()).toEqual([]);
+  });
+
+  it("#7445: what stopped it is said where it was asked, with Try again and the command behind Other ways", async () => {
+    const answers = [{ state: "busy" }, { state: "no-new-key" }, { state: "ssh-failed" }];
+    await mount(page(lost), { machineConnectAgain: answers }, lost);
+    await press("Make a new key");
+    await press("Make a new key");
+    expect(text()).toContain(MACHINES_WORDS.busy);
+    expect(ways()).toEqual([]);
+    await press("Try again");
+    expect(text()).toContain("Couldn't make a new key on homelab. Press Try again.");
+    expect(ways()).toEqual([
+      expect.stringContaining("~/.local/bin/clawtrate-engine pair --new-key"),
+    ]);
+    // A connection that then fails is the page's to say.
+    await press("Try again");
+    expect(text()).not.toContain(TITLE);
+    expect(renewals()).toHaveLength(3);
+  });
+
+  it("#7445: a device's code goes on by itself once a lost key was made again there", async () => {
+    await mount(
+      page(box),
+      { otherComputerPhoneCode: [gone, made], machineConnectAgain: [{ state: "done" }] },
+      box,
+    );
+    await press("Make a code");
+    expect(text()).toContain(KEY_WORDS.overSsh.gone("homelab"));
+    expect(text()).not.toContain("clawtrate-engine");
+    await press("Make a new key");
+    expect(text()).toContain(TITLE);
+    await press("Make a new key");
+    const flow = ["otherComputerPhoneCode", "machineConnectAgain"];
+    expect(asked.filter((type) => flow.includes(type))).toEqual([...flow, flow[0]]);
+    expect(text()).not.toContain(TITLE);
+    expect(text()).toContain("Scan this with Clawtrate on your iPhone");
+  });
+
+  it("#7445: a key that can't be read there keeps Try again as the main button, with Make a new key under it", async () => {
+    const unreadable = { kind: "no-key", why: "unreadable" };
+    await mount(page(box), { otherComputerPhoneCode: [unreadable, made] }, box);
+    await press("Make a code");
+    expect(text()).toContain(KEY_WORDS.overSsh.unreadable("homelab"));
+    const main = shown.root.findAll(
+      (node) => node.type === "button" && node.props["data-variant"] === "primary",
+    );
+    expect(main.map(textOf)).toEqual(["Try again"]);
+    expect(buttons()).toContain("Make a new key");
+    // The paired devices list has its own Try again below this one.
+    await act(async () => {
+      main[0]!.props.onClick!();
+    });
+    expect(renewals()).toEqual([]);
+    expect(text()).toContain("Scan this with Clawtrate on your iPhone");
+  });
+
+  it("#7445: a computer added with a setup code has no Make a new key, and its command only behind Other ways", async () => {
+    const { machine: _machine, ...joined } = lost;
+    await mount(page(joined), {}, joined);
+    expect(text()).toContain("homelab has no key to show");
+    expect(buttons()).toContain("Paste a setup code");
+    expect(buttons()).not.toContain("Make a new key");
+    expect(boxes()).toEqual([]);
+    expect(ways()).toEqual([
+      expect.stringContaining("~/.local/bin/clawtrate-engine pair --new-key"),
+    ]);
   });
 });
 

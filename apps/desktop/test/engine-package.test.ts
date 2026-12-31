@@ -1017,6 +1017,19 @@ describe("an unsigned package", () => {
     },
   );
 
+  it("refuses an engine that doesn't have apps off when CLAWTRATE_APPS asks for that, and writes nothing", async () => {
+    const w = world({ platform: "linux" });
+    w.deps.env = { ...w.deps.env, CLAWTRATE_APPS: "off" };
+    await expect(
+      packageEngine(parseOptions(["--version", VERSION, "--unsigned"], w.root), w.deps),
+    ).rejects.toThrow("does not have apps on or off as CLAWTRATE_APPS asks");
+    // The bundler was given the setting; what it built just didn't have it.
+    expect(w.calls.find(({ command }) => command === "pnpm")?.env).toMatchObject({
+      CLAWTRATE_APPS: "off",
+    });
+    expect(existsSync(outOf(w.root))).toBe(false);
+  });
+
   it("writes the feed and the sums under the engine's own names", async () => {
     const { root, deps } = world({ platform: "linux" });
     await packageEngine(

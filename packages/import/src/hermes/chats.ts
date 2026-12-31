@@ -9,6 +9,7 @@
 // marker "\u0000json:" a JSON list or object of parts (_store/messages.py).
 import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
+import { messages } from "../chats.ts";
 import { WHY } from "../files.ts";
 import { withDatabase, type GaveUp } from "../database.ts";
 import { ReadFailed, failedRead } from "../streams.ts";
@@ -245,6 +246,7 @@ async function* readPages(reading: Reading): AsyncGenerator<OpenClawMessage> {
   // Put in order once, for the chat as it is now; what is written meanwhile comes the next time.
   const shown = page(reading, shownRows(reading, indexed));
   let yielded = 0;
+  const gone: unknown[] = [];
   for (let at = 0; at < shown.length; at += PAGE) {
     const part = shown.slice(at, at + PAGE);
     const rows = page(
@@ -258,7 +260,10 @@ async function* readPages(reading: Reading): AsyncGenerator<OpenClawMessage> {
     for (const { id, first_id } of part) {
       const row = byId.get(id);
       // Taken back in Hermes since.
-      if (row === undefined) continue;
+      if (row === undefined) {
+        gone.push(first_id);
+        continue;
+      }
       yielded += 1;
       const source = { ...reading.owner, session: reading.key, seq: Number(first_id) };
       const message = toMessage(row, source);
@@ -268,12 +273,22 @@ async function* readPages(reading: Reading): AsyncGenerator<OpenClawMessage> {
       yield { ...message, ...(writer && { writer }) };
     }
   }
-  const count = Number(total[0]?.n ?? 0) - yielded;
-  if (count > 0)
+  // One taken back that Hermes still shows, by an older copy, is left out: the next import brings it.
+  let changed = 0;
+  if (gone.length > 0) {
+    const still = new Set(page(reading, shownRows(reading, indexed)).map((row) => row.first_id));
+    changed = gone.filter((id) => still.has(id)).length;
+  }
+  const where = `${reading.path} (${reading.key})`;
+  const count = Number(total[0]?.n ?? 0) - yielded - changed;
+  if (count > 0) reading.skipped.push({ what: messages(count), where, why: HERMES_WHY.notShown });
+  if (changed > 0)
     reading.skipped.push({
-      what: `${count} ${count === 1 ? "message" : "messages"}`,
-      where: `${reading.path} (${reading.key})`,
-      why: HERMES_WHY.notShown,
+      what: messages(changed),
+      where,
+      why: HERMES_WHY.changedWhileRead,
+      left: "messagesNotReadYet",
+      count: changed,
     });
 }
 

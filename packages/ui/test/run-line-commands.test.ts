@@ -102,7 +102,7 @@ const env = (quiet: boolean): ActionEnv => ({
   },
   lost: false,
   readOnly: false,
-  effort: null,
+  effort: "medium",
   arriving: () => "first",
   drew: () => {},
   on: "this Mac",
@@ -126,6 +126,42 @@ const draw = (quiet: boolean, notes: readonly SkillNoteItem[] = [], drawn: Run =
       ),
     }),
   );
+
+it("#6491: shows the run's own report only inside its disclosure and keeps Copy run id without one", () => {
+  const saved = { ...run, model: "gpt-5.4-2026-03-05", reportedEffort: "high" };
+  const line = draw(false, [], saved);
+  expect(line.split("</summary>")[0]).not.toContain(saved.model);
+  expect(line).toContain(saved.model + " · high effort");
+  expect(line).not.toContain("medium");
+  expect(draw(true, [], saved)).not.toContain(saved.model);
+  const effort = draw(false, [], { ...saved, model: null });
+  expect(effort).toContain("high effort");
+  expect(effort).not.toContain(saved.model);
+  const missing = draw(false, [], { ...saved, reportedEffort: null });
+  expect(missing).not.toContain("effort");
+  expect(missing).toContain("Copy run id");
+});
+
+it("#6788: the details name the model asked for only where it isn't the one reported, and never as the one used", () => {
+  const words = (more: Partial<Run>) =>
+    draw(false, [], { ...run, reportedEffort: null, ...more })
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .replaceAll("&#x27;", "'");
+  const asked = { model: "opencode/fern-1:free" };
+  expect(words({ asked: { ...asked, unrecorded: true } })).toContain(
+    "Asked for: opencode/fern-1:free · The model used wasn't recorded",
+  );
+  const both = words({ model: "moss-2", reportedEffort: "low", asked });
+  expect(both).toContain("moss-2 · low effort · Asked for: opencode/fern-1:free ");
+  expect(both).not.toContain("recorded");
+  expect(words({ asked })).toMatch(/Asked for: opencode\/fern-1:free (?!· The model)/);
+  expect(words({ model: "moss-2" })).not.toContain("Asked for");
+  // The task's effort now isn't this run's.
+  expect(words({ asked })).not.toContain("medium");
+  // With commands hidden there is no such line at all.
+  expect(draw(true, [], { ...run, asked })).not.toContain("Asked for");
+});
 
 /** A `remember` the engine recorded; `existed` when it found the item already there. */
 const remembered = (id: string, title: string, existed?: true): Step => ({

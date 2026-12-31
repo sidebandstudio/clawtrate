@@ -189,7 +189,7 @@ export class DayMeter {
     this.count("rooms");
     this.count("written");
     this.count("read", 2);
-    return this.#hear(this.#port.report(used)).then(() => {});
+    return this.#hear(this.#now(), this.#port.report(used)).then(() => {});
   }
   /** Whether today is used up, as far as this instance has heard. A used up day stays so. */
   async full(): Promise<boolean> {
@@ -198,13 +198,14 @@ export class DayMeter {
     if (day === dayOf(now) && (full || now - at < ASK_MS)) return full;
     this.count("rooms");
     this.count("read");
-    return this.#hear(this.#port.full());
+    return this.#hear(now, this.#port.full());
   }
-  async #hear(asked: Promise<boolean>): Promise<boolean> {
+  async #hear(askedAt: number, asked: Promise<boolean>): Promise<boolean> {
     // Without an answer everything goes on as before: the host itself has the last word.
     const full = await asked.catch(() => false);
     const now = this.#now();
-    this.#heard = { day: dayOf(now), at: now, full };
+    const day = dayOf(askedAt);
+    if (day === dayOf(now)) this.#heard = { day, at: now, full };
     return full;
   }
 }

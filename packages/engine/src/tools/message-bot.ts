@@ -1,12 +1,20 @@
 import { z } from "zod";
-import { engineToolPrompt } from "@clawtrate/agents";
+import { denyingRule, engineToolPrompt, TOOL_SERVER_NAME } from "@clawtrate/agents";
 import { botCanReceive } from "../bots/index.ts";
-import { sameName, whyNotReady } from "../bots/record.ts";
+import { neverMade, sameName, whyNotReady } from "../bots/record.ts";
 import { cantPassOn, keptFromCall } from "../connections/google-models.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { answersReply, cameBack, MAX_TASK_CHAIN } from "./record.ts";
-import { type OutgoingFile, readOutgoing, takeOutgoing } from "./outgoing.ts";
+import { keysReviewed } from "./key-review.ts";
+import {
+  MESSAGE_THERE,
+  type OutgoingFile,
+  outgoingParts,
+  readOutgoing,
+  takeOutgoing,
+} from "./outgoing.ts";
+import { chatGoing } from "../turns/chat-note.ts";
 import type { StoredEvent } from "../types.ts";
 import {
   defineTool,
@@ -39,17 +47,23 @@ const MAX_FILE_PATH_CHARS = 4096;
 
 /**
  * The bot `bot` names, as `message_bot` sends to it: the bot with that id, else the one bot with
- * that name in any case; undefined for none or several. A removed bot is named only when no other
- * is. A card names the bot from this too.
+ * that name in any case; undefined for none or several. A bot that was never made is named only when
+ * no other is, and a removed one only then too. A card names the bot from this too.
  */
 export function botNamed<
-  Bot extends { readonly id: string; readonly name: string; readonly status?: string },
+  Bot extends {
+    readonly id: string;
+    readonly name: string;
+    readonly status?: string;
+    readonly failure?: string | null;
+  },
 >(bots: readonly Bot[], bot: string): Bot | undefined {
   const among = (each: readonly Bot[]) => {
     const named = each.filter(({ name }) => sameName(name, bot));
     return each.find(({ id }) => id === bot) ?? (named.length === 1 ? named[0] : undefined);
   };
-  return among(bots.filter(({ status }) => status !== "removed")) ?? among(bots);
+  const listed = bots.filter(({ status }) => status !== "removed");
+  return among(listed.filter((each) => !neverMade(each))) ?? among(listed) ?? among(bots);
 }
 
 /**
@@ -81,6 +95,8 @@ function personWrote(context: ToolContext, event: StoredEvent): boolean {
   if (event.taskId !== context.taskId) return false;
   if (event.kind === "message.steered") return event.payload.late !== true;
   if (event.kind !== "message.sent" || event.payload.byClient !== true) return false;
+  // The chat keeps a copy of a message handed to another bot. Only that bot gets a turn.
+  if (event.payload.handedTo !== undefined) return false;
   if (event.payload.status === "steered") return true;
   return context.record.view((state) => state.runningTurn(context.taskId)?.canSteer) === false;
 }
@@ -133,7 +149,10 @@ function recipient(context: ToolContext, bot: string, withFiles: boolean) {
   if (target.id === context.botId) return { refused: "You cannot message yourself." };
   if (target.status !== "ready") return { refused: whyNotReady(target) };
   if (withFiles && target.worksOn !== null) {
-    return refuse(filesElsewhere(target.name), { why: "to-elsewhere" });
+    if (context.elsewhere || !context.takesBotFiles?.(target.worksOn)) {
+      return refuse(filesElsewhere(target.name), { why: "to-elsewhere" });
+    }
+    return { target, carrier: MESSAGE_THERE };
   }
   if (withFiles && !botCanReceive(context.botsRoot, target.id)) {
     return refuse(`Files can't be put in ${target.name}'s folder. Nothing was sent.`, {
@@ -146,7 +165,7 @@ function recipient(context: ToolContext, bot: string, withFiles: boolean) {
 /** Why nothing goes out once the call's run is over. */
 const RUN_OVER = "This run was stopped or ended first. Nothing was sent.";
 
-/** Why a message to a bot that works on another computer carries no files. */
+/** An older computer would tell the bot the person sent these files. */
 const filesElsewhere = (name: string): string =>
   `${name} works on another computer. Files can't go with a message there yet.`;
 
@@ -164,10 +183,10 @@ const startOf = (
 export const messageBot = defineTool({
   name: "message_bot",
   description:
-    "Sends a message to another bot: it starts a new task of that bot, marked as coming from you, " +
-    "which that bot works on by itself. On another computer you can only message bots working " +
-    "on that same computer. Your message is all it is given of this task, so say " +
-    "what it needs. files sends that bot its own copies of files, from your folder or from what " +
+    "Sends a message from you as a new task for another bot to do on its own. On another " +
+    "computer you can only message bots on that computer. Include the details the bot needs " +
+    "each time. Only in an open team chat may it also get recent messages, sometimes just the " +
+    "new ones. files sends that bot its own copies of files, from your folder or from what " +
     `the person gave you in this chat: at most ${MAX_MESSAGE_FILES}, and when one can't go, ` +
     "neither do the others nor the message. " +
     "With wait, holds until that bot's first turn ends and returns its reply; " +
@@ -189,11 +208,26 @@ export const messageBot = defineTool({
       .optional()
       .describe(
         "Files to send with it: each a path inside your folder, such as out/report.pdf, or the " +
-          "path you were told of a file the person gave you in this chat.",
+          "path you were told of a file the person gave you in this chat. Naming a file in message " +
+          "doesn't send it.",
       ),
   },
-  async outgoing({ files = [] }, context) {
-    return files.length === 0 ? undefined : readOutgoing(context, files);
+  async outgoing({ bot, files = [] }, context) {
+    if (files.length === 0) return undefined;
+    const target = context.record.view((state) => botNamed(state.bots(), bot));
+    return readOutgoing(
+      context,
+      files,
+      undefined,
+      target?.worksOn != null ? MESSAGE_THERE : undefined,
+    );
+  },
+  sends({ bot }, { record, taskId, turnId }) {
+    return record.view((state) => {
+      const [source, target] = [state.task(taskId), botNamed(state.bots(), bot)];
+      if (source === undefined || target === undefined || turnId === undefined) return undefined;
+      return chatGoing(state, { source, target, turnId });
+    });
   },
   refusal({ bot, message, wait = false }, context) {
     const files = context.approved;
@@ -222,13 +256,35 @@ export const messageBot = defineTool({
             files !== undefined,
           );
         // Refused before any bytes are kept, unless an earlier attempt sent these very files.
-        const refused = why() === undefined ? undefined : why(await readOutgoing(context, paths));
+        const refused =
+          why() === undefined
+            ? undefined
+            : why(await readOutgoing(context, paths, undefined, to.carrier));
         if (refused !== undefined) return refuse(refused);
-        taken = await takeOutgoing(context, paths);
+        taken = await takeOutgoing(context, paths, to.carrier);
+        await keysReviewed(
+          context,
+          taken.files.map(({ hash, size }, at) => ({
+            parts: outgoingParts(context, paths[at]!),
+            bytes: () => context.files.read(hash, 0, size),
+          })),
+          { bot: target.name },
+        );
+        const current = recipient(context, target.id, true);
+        if ("refused" in current) return refuse(current.refused);
+        if (
+          current.target.botSequence !== target.botSequence ||
+          current.target.name !== target.name ||
+          current.target.worksOn !== target.worksOn
+        )
+          return refuse("That bot changed. Nothing was sent.");
         // Reading them takes time: nothing goes out for a run that was stopped or ended meanwhile.
         if (context.signal.aborted || !goesOn(context)) return refuse(RUN_OVER);
       }
-      const payload = startOf(target.id, message, release === undefined, taken?.files);
+      const payload = {
+        ...startOf(target.id, message, release === undefined, taken?.files),
+        ...(context.approvedChat && { chatApproved: context.approvedChat }),
+      };
       asked = startCounted(context, payload, "message_bot");
       if (!asked.found) context.tellStarted?.(asked.taskId);
       const turnId = asked.firstTurnId;
@@ -308,12 +364,20 @@ export const messageBot = defineTool({
     if (reply.trim() !== "") context.commit("handoff.replied", { taskId });
     const preview = cutAtWord(reply, MAX_REPLY_CHARS);
     const first = messages[0];
-    if (caller && first && (preview !== reply || reply.length > MAX_TOOL_RESULT_CHARS)) {
+    const cut = preview !== reply || reply.length > MAX_TOOL_RESULT_CHARS;
+    if (caller && first && cut) {
       // A waited reply never lands in the sender's history. Keep just that reply for this turn.
       (caller.replies ??= new Map()).set(first.id, { ...first, text: reply, fromBot: target.id });
       return naming(
         `For the full reply, call read_task with message_id "${first.id}" and no task_id this turn.\n${preview}`,
       );
+    }
+    if (cut && !context.elsewhere) {
+      const deny = context.record.view((state) => state.bot(context.botId)?.rules?.deny) ?? [];
+      const read =
+        !context.work && denyingRule(deny, `mcp__${TOOL_SERVER_NAME}__read_task`) === undefined;
+      const more = read ? ` For the full reply, call read_task with task_id "${taskId}".` : "";
+      return naming(`Only the beginning of the reply is shown.${more}\n${preview}`);
     }
     return naming(preview);
   },

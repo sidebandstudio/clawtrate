@@ -84,7 +84,7 @@ const drawn = () =>
         typeof n.type === "string" &&
         ["sent-picture", "sent-file", "words"].includes(n.props.testID as string),
     )
-    .map((n) => (n.props.accessibilityLabel as string).replace(/, \d+ KB$/, ""));
+    .map((n) => (n.props.accessibilityLabel as string).replace(/, \d+ K?B$/, ""));
 
 it("#4640: every file comes above your words in the order sent, pictures, videos, PDFs and the rest alike, while its pictures load and once they are shown", async () => {
   let finish!: () => void;
@@ -133,7 +133,7 @@ it("#4640: a picture whose read failed is read again by Try again and shows in i
   );
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   await show(true);
-  expect(drawn()[2]).toBe("second.png, 1 KB. The picture didn't load.");
+  expect(drawn()[2]).toBe("second.png, 9 B. The picture didn't load.");
   const [retry] = tree!.root.findAll((n) => n.props.testID === "sent-picture-retry");
   await act(async () => retry!.props.onPress({ nativeEvent: {} }));
   expect(drawn()).toEqual([

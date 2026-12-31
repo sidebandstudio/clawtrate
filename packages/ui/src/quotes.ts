@@ -10,12 +10,22 @@ import {
   MAX_QUOTED_DRAFTS,
   MAX_QUOTES,
   splitQuotes,
+  trimTyped,
   type Quote,
   type ReplyQuote,
 } from "@clawtrate/core";
 import { useCallback, useSyncExternalStore } from "react";
 import { inOrder } from "./came-back.ts";
-import { onDropped, storage } from "./kept-drafts.ts";
+import {
+  keepWords,
+  keptWords,
+  letGoTyped,
+  onDropped,
+  readDraft,
+  removeStoredDraft,
+  storage,
+  storedNames,
+} from "./kept-drafts.ts";
 
 /**
  * Where a passage belongs: the gateway, by its identity, the task, and the gateway's id of the
@@ -27,8 +37,37 @@ export type QuotePlace = {
   taskKey: string;
   sessionId?: string | undefined;
 };
-type DraftQuote = Quote & { reply?: Pick<ReplyQuote, "at" | "messageId" | "comment"> };
+type DraftQuote = Quote & { reply?: Pick<ReplyQuote, "at" | "messageId" | "comment" | "tags"> };
 export type HeldQuote = DraftQuote & { id: string };
+
+/** A passage and what was said about it, as words to copy. */
+export const quoted = ({ text, reply }: HeldQuote): string =>
+  [text.replace(/^/gm, "> "), reply?.comment].filter(Boolean).join("\n\n");
+
+// A comment before Add is separate from the passages a message can send. Two occurrences of
+// the same words in a reply, or different selections starting there, can each have a comment.
+type Passage = Pick<ReplyQuote, "messageId" | "at" | "text" | "cut">;
+function commentKey({ gatewayId, taskKey, sessionId }: QuotePlace, part: Passage) {
+  const at = [sessionId, part.messageId, part.at, part.text.length, !!part.cut];
+  return gatewayId ? `engine:${gatewayId}|${taskKey}|quote-comment|${JSON.stringify(at)}` : null;
+}
+
+export function quoteComment(place: QuotePlace, part: Passage): string {
+  const key = commentKey(place, part);
+  const words = key && keptWords(key);
+  if (!words) return "";
+  try {
+    const saved = JSON.parse(words) as { text: unknown; comment: unknown };
+    return saved.text === part.text && typeof saved.comment === "string" ? saved.comment : "";
+  } catch {
+    return "";
+  }
+}
+
+export function keepQuoteComment(place: QuotePlace, part: Passage, comment: string): void {
+  const key = commentKey(place, part);
+  if (key) keepWords(key, comment && JSON.stringify({ text: part.text, comment }));
+}
 
 const NONE: readonly HeldQuote[] = [];
 type Held = { session: string | undefined; quotes: readonly HeldQuote[] };
@@ -122,6 +161,11 @@ function bound(): void {
     looked.delete(key);
   }
 }
+/** Writes the passages of `place` once more, if storage had no room for them: there may be now. */
+export function storeQuotes(place: QuotePlace): void {
+  const key = keyOf(place);
+  if (key !== null && unkept.has(key)) keep(key, NONE);
+}
 /** What waits at `key`: what an earlier window left there is read once. */
 function entryAt(key: string | null): Held | undefined {
   if (key === null) return undefined;
@@ -136,16 +180,25 @@ function entryAt(key: string | null): Held | undefined {
   return held.get(key);
 }
 
+const isSame = (one: HeldQuote, other: HeldQuote) => JSON.stringify(one) === JSON.stringify(other);
 /**
  * What waits at `key` before it is changed, moved or sent: a passage the browser's storage no longer
- * holds was sent or removed in another window, and goes from this one too.
+ * holds was sent or removed in another window, and goes from this one too. One whose comment was
+ * changed there is here as it is there.
  */
 function stillAt(key: string | null): Held | undefined {
   const entry = entryAt(key);
   if (key === null || !entry || unkept.has(key)) return entry;
-  const kept = new Set(storedAt(key).quotes.map(({ id }) => id));
-  const quotes = entry.quotes.filter(({ id }) => kept.has(id));
-  if (quotes.length === entry.quotes.length) return entry;
+  const kept = new Map(storedAt(key).quotes.map((each) => [each.id, each]));
+  const quotes = entry.quotes.flatMap((each) => {
+    const there = kept.get(each.id);
+    return there === undefined ? [] : [isSame(there, each) ? each : there];
+  });
+  if (
+    quotes.length === entry.quotes.length &&
+    quotes.every((each, at) => each === entry.quotes[at])
+  )
+    return entry;
   if (quotes.length > 0) held.set(key, { ...entry, quotes });
   else held.delete(key);
   tell(null);
@@ -193,7 +246,7 @@ function keptForAnother(place: QuotePlace): boolean {
  * shows or sends them.
  */
 export function bindQuotes(place: QuotePlace): void {
-  const entry = entryAt(keyOf(place));
+  const entry = stillAt(keyOf(place));
   if (!entry || entry.session || !place.sessionId) return;
   entry.session = place.sessionId;
   keep(keyOf(place)!, entry.quotes);
@@ -232,11 +285,29 @@ export const quotePlaces = (): { gatewayId: string; taskKey: string }[] =>
     return { gatewayId: key.slice(0, at), taskKey: key.slice(at + 1) };
   });
 
+/** The tasks of `gatewayId` that passages wait in, another window's too. */
+export const tasksWithQuotes = (gatewayId: string): string[] => {
+  const start = `${gatewayId}\n`;
+  const stored = storedNames(keptAt(start)).map((name) => start + name.slice(keptAt(start).length));
+  return [...unkept, ...stored]
+    .filter((key) => key.startsWith(start) && (unkept.has(key) || storedAt(key).quotes.length > 0))
+    .map((key) => key.slice(start.length));
+};
+
 /** Whether passages wait under `taskKey`, for whichever session: a draft holds them there. */
 export const quotesKeptAt = (gatewayId: string | null, taskKey: string): boolean => {
   const key = keyOf({ gatewayId, taskKey });
   return entryAt(key) !== undefined;
 };
+
+export function quoteCopy(gatewayId: string | null, from: string, to: string) {
+  const key = keyOf({ gatewayId, taskKey: from });
+  if (!key || sending.has(key)) return [];
+  const target = `${gatewayId}\n${to}`;
+  stayed.delete(target);
+  const { quotes } = storedAt(key);
+  return quotes.length ? [[keptAt(target), JSON.stringify({ quotes })] as const] : [];
+}
 
 /**
  * A draft that follows its conversation to another key (`followDraft`): the passages waiting at
@@ -244,7 +315,7 @@ export const quotesKeptAt = (gatewayId: string | null, taskKey: string): boolean
  * send of them is on its way. When storage has no room for that they stay kept at `from`, until the
  * next start. A composer reads them at its own key as it draws.
  */
-export function moveQuotes(gatewayId: string | null, from: string, to: string): void {
+export function moveQuotes(gatewayId: string | null, from: string, to: string, stay = false): void {
   const fromKey = keyOf({ gatewayId, taskKey: from });
   const toKey = keyOf({ gatewayId, taskKey: to });
   if (!fromKey || !toKey) return;
@@ -252,8 +323,9 @@ export function moveQuotes(gatewayId: string | null, from: string, to: string): 
   if (!entry || sending.has(fromKey)) return;
   const before = there?.quotes ?? NONE;
   const added = entry.quotes.filter(({ id }) => !before.some((each) => each.id === id));
-  held.delete(fromKey);
   held.set(toKey, { session: there?.session, quotes: [...before, ...added] });
+  if (stay && !unkept.has(fromKey)) return void stayed.set(toKey, fromKey);
+  held.delete(fromKey);
   const [name, kept] = [keptAt(fromKey), unkept.has(fromKey) ? null : storedAt(fromKey)];
   // Taken away first: a full store has room for them once, not twice.
   keep(fromKey, entry.quotes);
@@ -280,6 +352,16 @@ export function addQuote(place: QuotePlace, quote: DraftQuote): "added" | "full"
   if (now.length >= MAX_QUOTES) return "full";
   made += 1;
   store(place, [...now, { ...quote, id: `quote-${born}-${made}` }], true);
+  if (quote.reply?.comment) {
+    const part = { ...quote.reply, text: quote.text, cut: quote.cut };
+    const key = commentKey(place, part);
+    if (key && quoteComment(place, part) === part.comment) {
+      // The comment just added can be this window's copy while a newer one waits on disk.
+      const at = `kept/${key}`;
+      removeStoredDraft(at, readDraft(at));
+      letGoTyped(at);
+    }
+  }
   return "added";
 }
 
@@ -293,9 +375,10 @@ export function editQuote(place: QuotePlace, id: string, comment: string) {
   );
 }
 
-export function removeQuote(place: QuotePlace, id: string): void {
+/** Removes the passage `id` as it was `shown`: with a newer comment from another window it stays. */
+export function removeQuote(place: QuotePlace, id: string, shown = quotesAt(place)): void {
   const now = quotesStillAt(place);
-  if (now.some((each) => each.id === id))
+  if (now.some((each) => each.id === id && shown.some((was) => isSame(was, each))))
     store(
       place,
       now.filter((each) => each.id !== id),
@@ -309,22 +392,32 @@ export type QuoteSend = { quotes: readonly HeldQuote[]; settle: (went: boolean) 
 const NOTHING_TAKEN: QuoteSend = { quotes: NONE, settle: () => {} };
 
 /**
- * Take every passage in `place` to send it: none are left there. Null, and nothing taken, while a
+ * Take every passage in `place` to send it, as it is shown: none are left there, but one with a
+ * newer comment from another window, which is shown next. Null, and nothing taken, while a
  * send of this place's passages is still on its way, unless this one goes `behind` it, only after
  * it and only if it goes, and so comes back before it. A send with no passages takes nothing and
  * holds nothing, so settling it ends no other send's hold. `at`: when it was pressed.
  */
 export function takeQuotes(place: QuotePlace, behind = false, at?: number): QuoteSend | null {
   const key = keyOf(place);
+  const shown = quotesAt(place);
   // Bound to the session they go to before they go.
   bindQuotes(place);
-  const now = quotesStillAt(place);
+  const newer: HeldQuote[] = [];
+  const now = quotesStillAt(place).map((each) => {
+    const was = shown.find(({ id }) => id === each.id);
+    if (!was || isSame(was, each)) return each;
+    newer.push(each);
+    made += 1;
+    // Another passage from now on, should it come back.
+    return { ...was, id: `quote-${born}-${made}` };
+  });
   if (!key || now.length === 0) return NOTHING_TAKEN;
   const owners = sending.get(key) ?? new Set<object>();
   if (owners.size > 0 && !behind) return null;
   const owner = {};
   sending.set(key, owners.add(owner));
-  store(place, NONE, false);
+  store(place, newer, false);
   return {
     quotes: now,
     // Once: after it, the place is no longer this send's.
@@ -368,15 +461,14 @@ export function recalled(text: string): { words: string; quotes: Quote[] } {
   const { command, quotes, words } = splitQuotes(text);
   if (quotes.length === 0) return { words: text, quotes: [] };
   // The command keeps its own line, so the message sent again is the same message.
-  return { words: [command, words.trim()].filter(Boolean).join("\n"), quotes };
+  return { words: [command, trimTyped(words)].filter(Boolean).join("\n"), quotes };
 }
 
-/** A recalled message's passages, back in `place` ahead of any there, as a failed send's are. */
-export function bringBack(
-  place: QuotePlace,
+/** A recalled message's passages as a draft holds them, those of replies first. */
+export function heldAgain(
   work: readonly Quote[],
   replies: readonly ReplyQuote[] = [],
-): void {
+): HeldQuote[] {
   const quotes: DraftQuote[] = [
     ...replies.map(({ from, text, cut, ...reply }) => ({
       title: from ?? "Bot",
@@ -387,13 +479,19 @@ export function bringBack(
     })),
     ...work,
   ];
-  putQuotesBack(
-    place,
-    quotes.map((quote) => {
-      made += 1;
-      return { ...quote, id: `quote-${born}-${made}` };
-    }),
-  );
+  return quotes.map((quote) => {
+    made += 1;
+    return { ...quote, id: `quote-${born}-${made}` };
+  });
+}
+
+/** Those, back in `place` ahead of any there, as a failed send's are. */
+export function bringBack(
+  place: QuotePlace,
+  work: readonly Quote[],
+  replies?: readonly ReplyQuote[],
+): void {
+  putQuotesBack(place, heldAgain(work, replies));
 }
 
 /** Every passage a restart would end, in every place (`quotePlaces`). */

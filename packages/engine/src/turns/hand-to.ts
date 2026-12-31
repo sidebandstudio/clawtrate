@@ -16,7 +16,7 @@ import { personPastWeek } from "./week-limit.ts";
 export const CARRIES_ONLY = "A message to another bot can carry only words and links.";
 
 /** What a message to its own task may carry and one handed to another bot can't, yet. */
-const NOT_CARRIED = ["files", "quotes", "replyTo", "call"] as const;
+const NOT_CARRIED = ["files", "quotes", "replyTo", "call", "app"] as const;
 
 /** Why a message is not handed to the bot of the task it is sent from. */
 export const ownBotLine = (name: string): string =>

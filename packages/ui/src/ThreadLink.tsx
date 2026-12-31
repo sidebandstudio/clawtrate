@@ -26,8 +26,12 @@ import { THREAD_STATE_WORDS } from "./thread-links.ts";
  */
 export type ThreadLinks = {
   gatewayId: string | null;
-  tasks: readonly Pick<Task, "key" | "botId" | "title" | "updatedAt">[];
-  open: (botId: string, key: string) => void;
+  tasks: readonly Pick<Task, "key" | "botId" | "title" | "updatedAt" | "startedByBot">[];
+  /**
+   * `from`: the message box whose own draft the link is in, to look at the task from there. The way
+   * back then names the draft's chat (#6479), and Back returns to the place in its words (#6488).
+   */
+  open: (botId: string, key: string, from?: HTMLTextAreaElement | null) => void;
   bot: (botId: string) => Bot | null;
   /** Connected to the engine, whose person's message says which threads it links. */
   engine?: boolean;
@@ -151,7 +155,7 @@ export function ThreadLinkChip({ link, title }: { link: ThreadLink; title: strin
         .catch((error: unknown) => {
           if (unlinked === which) unlinked = null;
           actions.notice({
-            title: "Couldn't unlink this thread.",
+            title: "Couldn't unlink this chat.",
             reason: error instanceof Error ? error.message : String(error),
           });
         });

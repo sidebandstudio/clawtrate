@@ -13,7 +13,9 @@
 // one still waiting for the person at the end.
 
 import {
+  isTerminal,
   serviceWaitId,
+  standsAt,
   takesAnswer,
   type BotMessageCard,
   type InterSessionMessage,
@@ -25,6 +27,7 @@ import {
   type T3CodeCard,
   type TaskActivity,
   type TranscriptItem,
+  type Run,
 } from "@clawtrate/core";
 
 export type CardRef =
@@ -69,7 +72,7 @@ type PlacedWait = Pick<ServiceWaitCard, "seq" | "messageId" | "turnId"> & { seen
 /**
  * `inTime` (the desktop's conversation on the engine): a card still waiting for the person goes at
  * the end, as it did, until it is answered; any other goes where it arrived, after the last of its
- * run's rows stamped at or before it, never grouped under the message that started its run; one
+ * run's rows that stood there by then (`standsAt`), never grouped under the message that started its run; one
  * whose time is not known stays after that message. Without it, a run's cards follow that message,
  * in order.
  *
@@ -194,7 +197,7 @@ export function placeCards(
       // One whose time is not known keeps its place after the run's message.
       const at = arrived.get(refKey(ref)) ?? Number.POSITIVE_INFINITY;
       const row = Number.isFinite(at)
-        ? rows.findLast((item) => item.timestamp !== null && item.timestamp <= at)
+        ? rows.findLast((item) => item.timestamp !== null && standsAt(item)! <= at)
         : undefined;
       after(row?.id ?? run.anchorItemId, ref);
     }
@@ -237,20 +240,41 @@ export function oldestPending(
   return pendingCards(input, may)[0] ?? null;
 }
 
+/**
+ * A question marked secret whose run is over: only that run could take its answer, so it stays to be
+ * read and dismissed, and nothing sends the person to it.
+ */
+export const secretOver = (
+  card: Pick<QuestionCard, "questions">,
+  asker: Pick<Run, "state"> | undefined,
+): boolean =>
+  asker !== undefined && isTerminal(asker.state) && card.questions.some((item) => item.secret);
+
 type PendingInput = Pick<TaskActivity, "approvals" | "questions"> & {
+  /** The task's runs, which say whether a secret question still takes an answer (`secretOver`). */
+  runs?: readonly Run[];
   /** What waits from Slack and Discord: the engine tells of it only to who may answer it. */
   services?: readonly { id: string; at: number }[];
 };
 
 /** The pending cards this connection can act on, the oldest first, as `oldestPending` picks from. */
 export const pendingCards = (
-  { approvals, questions, ...rest }: PendingInput,
+  { approvals, questions, runs = [], ...rest }: PendingInput,
   may: { canApprove: boolean; canAnswer: boolean },
 ): CardRef[] =>
   openCards({
     ...rest,
     approvals: may.canApprove ? approvals.filter(takesAnswer) : [],
-    questions: may.canAnswer ? questions.filter(takesAnswer) : [],
+    questions: may.canAnswer
+      ? questions.filter(
+          (card) =>
+            takesAnswer(card) &&
+            !secretOver(
+              card,
+              runs.find(({ id }) => id === card.runId),
+            ),
+        )
+      : [],
   });
 
 /** Every pending card, the oldest first, also one that is someone else's to answer. */

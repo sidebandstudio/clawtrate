@@ -44,7 +44,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { expect, onTestFinished, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
-import { tempDir } from "../../../test/temp-dir.ts";
+import { OWN_HOME, tempDir } from "../../../test/temp-dir.ts";
 import type { ChatServiceConfig } from "../src/chat/service-config.ts";
 import type { GoogleOptions } from "../src/connections/accounts.ts";
 import { startEngine, type ServerClock } from "../src/index.ts";
@@ -66,6 +66,19 @@ export const DIRECT: ChatServicePlace = {
   audience: "private",
 };
 export const CHANNEL: ChatServicePlace = { ...DIRECT, placeId: "C1", audience: "shared" };
+/** The same person's in another workspace, where they have another id. */
+export const OTHER_DIRECT: ChatServicePlace = {
+  ...DIRECT,
+  installationId: "slack:W2",
+  workspaceId: "W2",
+  placeId: "U2",
+  senderId: "U2",
+};
+export const OTHER_CHANNEL: ChatServicePlace = {
+  ...OTHER_DIRECT,
+  placeId: "C2",
+  audience: "shared",
+};
 
 /** A person's own conversation on Discord goes by their own id, and is in no server. */
 export const DISCORD_DIRECT: ChatServicePlace = {
@@ -174,6 +187,8 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
     signedIn: [] as string[],
     /** The same at Slack; undefined from a service that doesn't say it. */
     appId: "A0CLAWTRATE" as string | undefined,
+    /** The Slack workspace the person signs in to: its name, and their own conversation there. */
+    slack: { workspace: "Harbour", direct: DIRECT },
     /** What the place a person uses the app in is called there. */
     placeName: "",
     /** What it answers once a place is linked: with a Discord channel, its server's name. */
@@ -421,10 +436,10 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         return void say(
           request.service === "slack"
             ? {
-                workspace: "Harbour",
+                workspace: s.slack.workspace,
                 person: "",
                 ...(s.appId !== undefined && { appId: s.appId }),
-                places: [{ place: DIRECT, name: "" }],
+                places: [{ place: s.slack.direct, name: "" }],
               }
             : {
                 ...{ workspace: "", person: "Ana", appId: DISCORD_APP },
@@ -434,7 +449,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       }
       case "link": {
         const request = asked.get(call.request);
-        const own = request?.service === "slack" ? DIRECT : DISCORD_DIRECT;
+        const own = request?.service === "slack" ? s.slack.direct : DISCORD_DIRECT;
         const places = [request?.through === undefined ? own : undefined, request?.shared?.place];
         const place = places.find((one) => one?.placeId === call.placeId);
         if (request === undefined) return refuse("expired");
@@ -637,7 +652,7 @@ function talk(peer: Peer) {
       ).filter(({ isMain }) => !isMain),
     /** A task as it is now. */
     snapshot: (taskId: string) =>
-      new Promise<Pick<Snapshot, "messages" | "turns">>((resolve) => {
+      new Promise<Pick<Snapshot, "messages" | "turns" | "items">>((resolve) => {
         answers.set(`task ${taskId}`, (frame) => resolve(frame as never));
         peer.send({ t: "follow", stream: "task", taskId });
         peer.send({ t: "unfollow", stream: "task", taskId });
@@ -717,7 +732,7 @@ export async function chatEngine(
     home,
     ownerSecret: SECRET,
     agents: new Map([["codex", agent]]),
-    env: {},
+    env: OWN_HOME,
     clock,
     ...(pushUrl !== undefined && { pushUrl }),
     ...(google !== undefined && { google }),
@@ -767,7 +782,7 @@ export async function chatEngine(
     waiting: () => call<ServiceWaiting[]>("waiting"),
     /** Links the bot to `placeId`, step by step as a person does, and gives the link's id. */
     async link(placeId = DIRECT.placeId, botId = "maple", replaces: string | null = null) {
-      const place = [CHANNEL, DISCORD_DIRECT, DISCORD_CHANNEL].find(
+      const place = [CHANNEL, OTHER_CHANNEL, DISCORD_DIRECT, DISCORD_CHANNEL].find(
         (each) => each.placeId === placeId,
       );
       const { request } = await call<{ request: string; url: string }>("start", {

@@ -1,0 +1,24 @@
+- text: desk@example.com Google account
+- button "Switch, desk@example.com": Switch
+- group "Permissions":
+  - heading "Permissions" [level=4]
+  - tablist "Bot":
+    - tab "main"
+    - tab "Juniper"
+    - tab "Marlow"
+    - tab "Otto"
+    - tab "Pip" [selected]
+    - tab "Quartermaster of the Family Calendar and Errands"
+  - tabpanel "Pip":
+    - text: Read Gmail, Pip, desk@example.com Reads messages without asking each time.
+    - switch "Read Gmail, Pip, desk@example.com"
+    - text: Save drafts, Pip, desk@example.com
+    - button "About Save drafts" [expanded]
+    - text: Write drafts in Gmail without sending them.
+    - switch "Save drafts, Pip, desk@example.com" [checked]
+    - note: "Google has one permission for drafts and sending, so it mentions sending. Save drafts alone never sends: a draft stays in Gmail until you send it. An email goes only when Send email is on Ask and you approve that email."
+    - text: Read calendar, Pip, desk@example.com Reads events without asking each time.
+    - switch "Read calendar, Pip, desk@example.com"
+    - text: Send email Requires your approval every time. Ask
+    - button "Remove Pip's access, desk@example.com": Remove Pip's access
+    - paragraph: Only the person who connected this account can approve an email. Every send needs a separate review.
