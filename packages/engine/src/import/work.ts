@@ -676,26 +676,14 @@ function holdFolder(record: EngineRecord, botsRoot: string, botId: string): Held
   return held;
 }
 
-/** SQLite's codes for a row it won't take: too large, against the record's rules, of another kind. */
-const ROW_REFUSED: ReadonlySet<number> = new Set([18, 19, 20]);
+/** Thrown when a chat's page isn't kept because a step's id is already in its turn. */
+class StepIdTaken extends Error {}
 
-/**
- * Whether what ended a chat is of that chat alone, so the others can go on. A stop, the bot's
- * folder, the engine closing, and a disk or a record that takes no write or is damaged are not.
- */
-function isOfTheChat(error: unknown): boolean {
-  if (
-    error instanceof Stopped ||
-    error instanceof FolderInDoubt ||
-    error instanceof EngineClosingError
-  )
-    return false;
-  const { code, errcode, syscall } = (error ?? {}) as Record<string, unknown>;
-  // The low byte is SQLite's code; the rest of it says more.
-  if (typeof errcode === "number") return ROW_REFUSED.has(errcode & 0xff);
-  // The computer's own error, or a record that is closed.
-  return syscall === undefined && code !== "ERR_INVALID_STATE";
-}
+/** Whether a write was refused for that alone. Any other error isn't known to be the chat's. */
+const isStepIdTaken = (error: unknown): boolean =>
+  error instanceof Error &&
+  (error as { errcode?: unknown }).errcode === 1555 && // SQLite's code for a primary key
+  error.message.includes("items.turn_id, items.id");
 
 /** Whether a bot can be given more: it is ready, or only its folder is missing, which is said apart. */
 const isStillHere = (row: BotRow | undefined): boolean =>
@@ -767,8 +755,8 @@ export function importEffectHandlers(options: {
         bots: results,
         ...(routineWarning && { routineWarning }),
       });
-      const report = (): void => {
-        if (now() - reported < PROGRESS_EVERY_MS) return;
+      const report = (always = false): void => {
+        if (!always && now() - reported < PROGRESS_EVERY_MS) return;
         reported = now();
         commit("import.progress", `progress:${++commits}`, counted());
       };
@@ -1071,6 +1059,7 @@ export function importEffectHandlers(options: {
        */
       const copyChat = async (
         chat: OpenClawChat,
+        messages: AsyncIterator<OpenClawMessage>,
         source: string,
         botId: string,
         result: ImportedBot,
@@ -1126,12 +1115,22 @@ export function importEffectHandlers(options: {
         let page: ChatEntry[] = [];
         let first = "";
         let bytes = 0;
-        /** Writes the page; `ends`, for the last page of a chat read to its end, its line. */
-        const flush = (ends?: Payload) => {
+        const sizeOf = (entries: readonly ChatEntry[]) =>
+          entries.reduce((total, entry) => total + ("text" in entry ? entry.text.length : 0), 0);
+        /** Where the page's last message is, and its place in the chat. */
+        let last = { at: 0, source: "" };
+        /**
+         * Writes the page, or its first `count`; `ends`, for the last page of a chat read to its
+         * end, its line.
+         */
+        const flush = (ends?: Payload, count = page.length) => {
           folder.confirm();
-          const entries = page;
-          page = [];
-          bytes = 0;
+          const entries = page.slice(0, count);
+          const key = hash(`${source}\n${first}`);
+          page = page.slice(count);
+          bytes = sizeOf(page);
+          first = last.source;
+          last = { at: 0, source: "" };
           // A page the task already has is not written again.
           const { placed, end } = record.view((state) => newEntries(state, taskId, entries, carry));
           if (placed.length === 0) {
@@ -1139,12 +1138,17 @@ export function importEffectHandlers(options: {
             if (ends !== undefined) commit("import.line", `line:${taskId}`, { taskId, ...ends });
             return;
           }
-          const written = commit("import.messages", hash(`${source}\n${first}`), {
-            taskId,
-            entries,
-            carry,
-            ...(ends === undefined ? {} : { line: ends }),
-          });
+          let written: CommitResult;
+          try {
+            written = commit("import.messages", key, {
+              taskId,
+              entries,
+              carry,
+              ...(ends === undefined ? {} : { line: ends }),
+            });
+          } catch (error) {
+            throw isStepIdTaken(error) ? new StepIdTaken() : error;
+          }
           wrote();
           const payload = written.events[0]?.payload ?? {};
           carry = (payload.carry as Carry | undefined) ?? end;
@@ -1160,7 +1164,6 @@ export function importEffectHandlers(options: {
         // A chat whose read fails part way is cut short: what was read is kept, and no closing line
         // is written. The next import finds the same task by the chat's source, reads the chat
         // again from its start, and `newEntries` leaves out each message the task already has.
-        const messages = chat.messages()[Symbol.asyncIterator]();
         let whole = true;
         for (;;) {
           let next: IteratorResult<OpenClawMessage>;
@@ -1186,9 +1189,11 @@ export function importEffectHandlers(options: {
           );
           if (entries.length === 0) continue;
           const entry = entries[0];
-          // A full page is cut before a message. Steps alone at a page's start aren't known again by
-          // the import after the next, so a chat that ended there would get them twice.
-          if (isFull(1) && (entry?.type === "message" || isFull(LONGEST_PAGE))) flush();
+          const isMessage = entry?.type === "message";
+          // A full page ends before a message, so each message's steps stay with it. Steps alone at
+          // a page's start aren't known again by the import after the next, which adds them twice.
+          const upTo = isMessage || (last.at === 0 && isFull(LONGEST_PAGE)) ? page.length : last.at;
+          if (isFull(1) && upTo > 0) flush(undefined, upTo);
           if (older.size && entry?.type === "message") {
             const { role, text, at } = entry;
             const session = next.value.source.session ?? "";
@@ -1203,11 +1208,9 @@ export function importEffectHandlers(options: {
             }
           }
           if (page.length === 0) first = messageSource(next.value);
+          if (isMessage) last = { at: page.length, source: messageSource(next.value) };
           page.push(...entries);
-          bytes += entries.reduce(
-            (total, entry) => total + ("text" in entry ? entry.text.length : 0),
-            0,
-          );
+          bytes += sizeOf(entries);
         }
         // A chat read to its end closes with a line.
         flush(whole ? { importId, product } : undefined);
@@ -1301,17 +1304,24 @@ export function importEffectHandlers(options: {
           const main = isMain(chat);
           const { came } = result;
           const { chats: before, messages, workItems } = came;
+          const from = chatSource(source, chat);
+          const read = chat.messages();
           try {
-            await copyChat(chat, chatSource(source, chat), botId, result, product, main, folder);
+            await copyChat(chat, read, from, botId, result, product, main, folder);
           } catch (error) {
-            if (!isOfTheChat(error)) throw error;
-            // It is named, and the others go on. The next import adds what its task lacks.
+            if (!(error instanceof StepIdTaken)) throw error;
+            // It is named, and the others go on. The next import tries it again.
             leave(result, "chatsFailed", chatName(chat));
             // One that nothing came of isn't counted as brought over.
             if (came.messages === messages && came.workItems === workItems) {
               delete came.chats;
               add(came, "chats", before ?? 0);
             }
+            // Kept now: a restart right after has nothing else to know it by.
+            report(true);
+          } finally {
+            // Its file is closed before the next chat's is opened. An error of that hides none.
+            await read.return(undefined).catch(() => {});
           }
           progress.chats.done += 1;
           report();

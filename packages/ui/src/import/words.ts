@@ -419,6 +419,12 @@ export const LEFT_GROUPS: readonly {
     codes: ["messagesNotReadYet", "chatsCutShort"],
   },
   {
+    title: "Chats Clawtrate couldn't save completely",
+    line: (product) =>
+      `Nothing in ${PRODUCT_NAMES[product]} was changed. The next time you bring the bot over, Clawtrate tries them again.`,
+    codes: ["chatsFailed"],
+  },
+  {
     title: "Skills with what looks like a key in SKILL.md",
     line: "Take the key out of that file, then bring the skill over again.",
     codes: ["skillsWithKey"],

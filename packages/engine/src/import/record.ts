@@ -456,6 +456,8 @@ function leftBy(
     }
     return part;
   };
+  // A chat that failed can leave its bot with no event here: the saved counts name it.
+  for (const { botId, left } of row.bots) if (botId !== null && left.chatsFailed) partOf(botId);
   const count = (counts: Counts, code: string, by: number) => {
     if (by > 0) counts[code] = (counts[code] ?? 0) + by;
   };

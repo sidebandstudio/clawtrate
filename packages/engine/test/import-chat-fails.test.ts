@@ -1,22 +1,60 @@
-// A chat that can't be brought over: it is named, the other chats and bots still come, and the next
-// import finishes it once nothing is in the way.
+// A chat whose page holds a step with an id already in its turn can't be saved: it is named, the
+// other chats and bots still come, and the next import finishes it once nothing is in the way.
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it } from "vitest";
+import type * as Import from "@clawtrate/import";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { HERMES_TABLES } from "../../import/test/hermes/hermes-tables.ts";
-import { treeHash, write } from "../../import/test/make-home.ts";
+import { makeHome, treeHash, write } from "../../import/test/make-home.ts";
 import {
   botEffectHandlers,
+  CHAT_BATCH_BYTES,
   CHAT_BATCH_MESSAGES,
   checkBots,
+  checkImports,
   importEffectHandlers,
   importReaders,
+  RESULT_MAX_CHARS,
+  type ImportFrom,
   type ImportRow,
 } from "../src/index.ts";
 import { openTestRecord } from "./helpers.ts";
+
+// Each chat's read as it is opened and closed. One that is given up can't be closed cleanly either.
+const reads = vi.hoisted(() => [] as string[]);
+const cantClose = vi.hoisted(() => (): never => {
+  throw new Error("It can't be closed.");
+});
+vi.mock("@clawtrate/import", async (importOriginal) => {
+  const original = await importOriginal<typeof Import>();
+  return {
+    ...original,
+    readHermesHome(...args: Parameters<typeof original.readHermesHome>) {
+      const home = original.readHermesHome(...args);
+      for (const chat of home.bots.flatMap((bot) => bot.chats)) {
+        const messages = chat.messages;
+        chat.messages = async function* () {
+          let ended = false;
+          reads.push(`open ${chat.title}`);
+          try {
+            yield* messages();
+            ended = true;
+          } finally {
+            reads.push(`close ${chat.title}`);
+            if (!ended) cantClose();
+          }
+        };
+      }
+      return home;
+    },
+  };
+});
+beforeEach(() => {
+  reads.length = 0;
+});
 
 const T0 = 1_764_500_000;
 
@@ -65,15 +103,15 @@ function hermesHome() {
   return { root, add };
 }
 
-/** An engine that brings over every bot of the one home there is. */
-function engine(root: string) {
-  const home = tempDir("engine-");
+/** An engine that brings over every bot of the one home there is, opened as a start opens it. */
+function engine(root: string, env: ImportFrom["env"] = {}, home = tempDir("engine-")) {
   const botsRoot = join(home, "bots");
-  mkdirSync(botsRoot);
+  mkdirSync(botsRoot, { recursive: true });
   const path = join(home, "record.sqlite");
   const record = openTestRecord(path, { newId: randomUUID });
   checkBots({ record, botsRoot });
-  const options = { record, botsRoot, importFrom: { home: root, env: {} }, engineHome: home };
+  checkImports({ record });
+  const options = { record, botsRoot, importFrom: { home: root, env }, engineHome: home };
   const worker = record.startWorker({
     handlers: { ...botEffectHandlers(record, botsRoot), ...importEffectHandlers(options) },
   });
@@ -87,13 +125,17 @@ function engine(root: string) {
     };
     return { home: found!.id, bots };
   };
-  const bring = async (): Promise<ImportRow> => {
+  const result = (importId: string) => read("import.result", { importId }) as ImportRow;
+  const start = (): string => {
     const { home, bots } = listed();
     const payload = { home, bots: bots.map((bot) => bot.source), agent: "codex" };
     const command = { id: randomUUID(), kind: "import.start", payload, at: Date.now() };
-    const { receipt } = record.commit(command);
+    return record.commit(command).receipt.made[0]!;
+  };
+  const bring = async (): Promise<ImportRow> => {
+    const importId = start();
     await worker.drain();
-    return read("import.result", { importId: receipt.made[0]! }) as ImportRow;
+    return result(importId);
   };
   /** The chat's words, then its steps with their results, `…` for one with none. */
   const chat = (title: string): string[] => {
@@ -111,12 +153,24 @@ function engine(root: string) {
     db.exec(text);
     db.close();
   };
-  return { record, bring, chat, unfinished, sql };
+  /** Refuses the step `title` for its id, as when another in its turn has it, until `allow`. */
+  const refuse = (title: string) =>
+    sql(`CREATE TRIGGER taken BEFORE INSERT ON items WHEN new.title = '${title}' BEGIN
+           INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal)
+           VALUES (new.turn_id, new.id, new.task_id, new.kind, new.status, new.title,
+             new.detail_json, new.ordinal);
+         END`);
+  const allow = () => sql("DROP TRIGGER taken");
+  return { home, record, start, bring, result, chat, unfinished, sql, refuse, allow };
 }
 
-const steps = (...names: string[]) => names.map((name) => `${name}: Result of ${name}`);
+/** A chat's lines as `chat` gives them once all of it is here. */
+const allOf = (lines: Line[]) => [
+  ...lines.flatMap(([role, text]) => (role !== "tool" && text ? [text] : [])),
+  ...lines.flatMap(([role, text, , name]) => (role === "tool" ? [`${name}: ${text}`] : [])),
+];
 
-describe("a chat that can't be brought over", () => {
+describe("a chat that can't be saved", () => {
   it("#6391: a result that came later, then a step with the same id, stops that chat alone", async () => {
     const { root, add } = hermesHome();
     add("root", "Garden", [asks("Look around."), ["assistant", "", "call_0", "look"]]);
@@ -167,25 +221,20 @@ describe("a chat that can't be brought over", () => {
     says("Counted."),
     ...more.flatMap((n) => [asks(`Ask ${n}`), ...step(`then-${n}`), says(`Told ${n}`)]),
   ];
-  const whole = [
-    ...lines.flatMap(([role, text]) => (role !== "tool" && text ? [text] : [])),
-    ...steps(...many, ...more.map((n) => `then-${n}`)),
-  ];
 
   it.each([
-    ["first", "Count them.", 0],
-    ["middle", "Counted.", 1],
-    ["last", `Told ${more.length - 1}`, 2],
+    ["first", "first-0", 0],
+    ["middle", "then-0", 1],
+    ["last", `then-${more.length - 1}`, 2],
   ])(
-    "#6391: one that fails in its %s commit is finished by the next import, with nothing twice",
-    async (_, text, written) => {
+    "#6391: one that fails in its %s commit is closed before the next, and finished by the next import with nothing twice",
+    async (_, title, written) => {
       const { root, add } = hermesHome();
       add("root", "Garden", lines);
       add("root", "Kitchen", [asks("Cook."), says("Done.")]);
       add("otto", "Cellar", [asks("Anything?"), says("Nothing.")]);
       const e = engine(root);
-      e.sql(`CREATE TRIGGER refused BEFORE INSERT ON messages WHEN new.text = '${text}'
-             BEGIN SELECT RAISE(ABORT, 'refused'); END`);
+      e.refuse(title);
       let commits = 0;
       const stop = e.record.subscribe((event) => {
         const task = event.taskId && e.record.view((state) => state.task(event.taskId as string));
@@ -198,26 +247,104 @@ describe("a chat that can't be brought over", () => {
       expect(first.bots.map((bot) => bot.left)).toEqual([{ chatsFailed: 1 }, {}]);
       // Not counted as brought over when nothing of it was.
       expect(first.bots.map((bot) => bot.came.chats)).toEqual([written === 0 ? 1 : 2, 1]);
-      expect(e.chat("Garden")).not.toContain(text);
+      expect(reads).toEqual(
+        ["Garden", "Kitchen", "Cellar"].flatMap((name) => [`open ${name}`, `close ${name}`]),
+      );
+      expect(e.chat("Garden")).not.toContain(`${title}: Result of ${title}`);
       expect(e.chat("Kitchen")).toEqual(["Cook.", "Done."]);
       expect(e.chat("Cellar")).toEqual(["Anything?", "Nothing."]);
 
-      e.sql("DROP TRIGGER refused");
+      e.allow();
       expect((await e.bring()).bots.map((bot) => bot.left)).toEqual([{}, {}]);
-      expect(e.chat("Garden")).toEqual(whole);
+      expect(e.chat("Garden")).toEqual(allOf(lines));
       expect(e.unfinished()).toEqual([false, false]);
       expect((await e.bring()).bots.map((bot) => bot.came)).toEqual([{}, {}]);
-      expect(e.chat("Garden")).toEqual(whole);
+      expect(e.chat("Garden")).toEqual(allOf(lines));
     },
   );
 
+  // A page once ended inside such an answer, and its last steps came again with each import.
+  const pairs = (name: string, count: number) =>
+    Array.from({ length: count }, (_, n) => `${name}-${n}`);
+  it.each([
+    [
+      "after many messages",
+      [
+        asks("Start."),
+        asks("Go on."),
+        ...pairs("early", 198).flatMap(step),
+        ...pairs("Ask", 198).map(asks),
+        ...pairs("long", 402).flatMap(step),
+      ],
+    ],
+    [
+      "after much text",
+      [
+        asks("a".repeat(0.95 * CHAT_BATCH_BYTES)),
+        asks("b".repeat(3.5 * CHAT_BATCH_BYTES)),
+        ...pairs("long", 450).flatMap((name): Line[] => [
+          ["assistant", "", name, name],
+          ["tool", "c".repeat(RESULT_MAX_CHARS), name, name],
+        ]),
+      ],
+    ],
+  ])(
+    "#6391: one that fails after an answer of hundreds of steps %s gets none of them twice",
+    async (_, before) => {
+      const { root, add } = hermesHome();
+      const lines = [...before, says("Done."), asks("One more."), ...step("last")];
+      add("root", "Garden", lines);
+      const e = engine(root);
+      e.refuse("last");
+      expect((await e.bring()).bots[0]!.left).toEqual({ chatsFailed: 1 });
+      e.allow();
+      expect((await e.bring()).bots[0]!.left).toEqual({});
+      // Whether each is there once is all that is said of texts this long.
+      const isWhole = () => e.chat("Garden").join("\n") === allOf(lines).join("\n");
+      expect(isWhole()).toBe(true);
+      expect((await e.bring()).bots[0]!.came).toEqual({});
+      expect(isWhole()).toBe(true);
+    },
+  );
+
+  it("#6391: a restart right after one failed still offers its bot again, and says why", async () => {
+    const { root, add } = hermesHome();
+    add("root", "Garden", [asks("Look around."), ["assistant", "", "call_0", "look"]]);
+    add("otto", "Cellar", [asks("Anything?"), says("Nothing.")]);
+    const e = engine(root);
+    await e.bring();
+    add("root", "Garden", [
+      ["tool", "Roses", "call_0", "look"],
+      ["assistant", "", "call_0", "look"],
+    ]);
+    const closed = new Promise<void>((resolve) => {
+      e.record.subscribe(({ kind, payload }) => {
+        const { bots } = payload as Partial<ImportRow>;
+        if (kind !== "import.counted" || !bots?.[0]?.left.chatsFailed) return;
+        queueMicrotask(() => {
+          e.record.close();
+          resolve();
+        });
+      });
+    });
+    const importId = e.start();
+    await closed;
+    const again = engine(root, {}, e.home);
+    const { status, bots } = again.result(importId);
+    expect(status).toBe("stopped");
+    expect(bots.map((bot) => [bot.botId !== null, bot.came, bot.left])).toEqual([
+      [true, {}, { chatsFailed: 1 }],
+      [false, {}, {}],
+    ]);
+    expect(bots[0]!.items).toEqual([{ code: "chatsFailed", where: "Garden" }]);
+    expect(again.unfinished()).toEqual([true, false]);
+  });
+
   it.each([
     ["a full disk", { errcode: 13 }],
-    ["a disk that fails", { errcode: 778 }],
     ["a damaged record", { errcode: 11 }],
-    ["a record that is no database", { errcode: 26 }],
-    ["a closed record", { code: "ERR_INVALID_STATE" }],
-    ["a file the computer refuses", { code: "ENOSPC", syscall: "write" }],
+    ["an id taken in another table", { errcode: 1555 }],
+    ["an error nobody expected", {}],
   ])("#6391: %s still ends the import", async (_, error) => {
     const { root, add } = hermesHome();
     add("root", "Garden", [asks("Hello?")]);
@@ -225,11 +352,24 @@ describe("a chat that can't be brought over", () => {
     const e = engine(root);
     const commit = e.record.commit.bind(e.record);
     e.record.commit = (command) => {
-      if (command.kind === "import.messages") throw Object.assign(new Error("refused"), error);
+      if (command.kind === "import.messages")
+        throw Object.assign(new TypeError("UNIQUE constraint failed: messages.id"), error);
       return commit(command);
     };
     const { status, failure, bots } = await e.bring();
     expect({ status, failure }).toEqual({ status: "failed", failure: "interrupted" });
     expect(bots.map((bot) => bot.left)).toEqual([{}, {}]);
+  });
+
+  it("#6391: a damaged message in the engine's own record still ends the import", async () => {
+    const { root, dir } = makeHome();
+    const e = engine(root, { OPENCLAW_STATE_DIR: dir });
+    expect((await e.bring()).status).toBe("done");
+    // The main task as if only used here: bringing the main chat over reads its messages.
+    e.sql(`UPDATE messages SET links_json = '{' WHERE task_id IN (SELECT id FROM tasks WHERE main = 1);
+           UPDATE tasks SET source = NULL WHERE main = 1`);
+    const { status, failure, bots } = await e.bring();
+    expect({ status, failure }).toEqual({ status: "failed", failure: "interrupted" });
+    expect(bots.map((bot) => bot.left.chatsFailed)).toEqual(bots.map(() => undefined));
   });
 });
