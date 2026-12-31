@@ -454,9 +454,10 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
   let inFlight: AbortController | undefined;
   /**
    * An input was given up without the Mac's own answer: until it answers something asked later, the
-   * Mac may not have heard of it and still be typing.
+   * Mac may not have heard of it and still be typing. `refused`: the bot's own check was given the
+   * answer that Take control has to have.
    */
-  let unconfirmed = false;
+  let unconfirmed: boolean | "refused" = false;
   let halting: Promise<void | "unconfirmed"> | undefined;
   /** The task whose bot waits while the person uses the Mac. Never in the record. */
   const person = keptTask();
@@ -503,7 +504,9 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       // A display change can interrupt typing with an uncertain count and a stale picture.
       if (sends && (!answer || answer.status === "failed" || answer.typed?.unsure))
         unconfirmed = true;
-      else if (answer && answer.status !== "failed") unconfirmed = false;
+      // An added Mac says `capture-failed` for a picture it refused because of that input too.
+      else if (answer && answer.status !== "failed" && answer.status !== "capture-failed")
+        unconfirmed = false;
     }
   }
   /** Asks the Mac for one thing. While Take control waits for it to stop, the next one waits too. */
@@ -527,9 +530,13 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     const confirm = async () => {
       await dispatch?.catch(() => undefined);
       if (!host || !unconfirmed) return;
-      const check = await host.perform({ action: "check" }, late.signal).catch(() => undefined);
+      const check =
+        unconfirmed === "refused"
+          ? undefined
+          : await host.perform({ action: "check" }, late.signal).catch(() => undefined);
       if (late.signal.aborted) return;
       if (!check || check.status === "failed" || performance.now() >= deadline) {
+        unconfirmed = true;
         (activity?.stop ?? stopUse)();
         return "unconfirmed" as const;
       }
@@ -804,6 +811,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
                 ? await askMac(() => host.perform({ action: "check" }, signal))
                 : undefined;
             if (signal.aborted) return cutOff();
+            if (state?.status === "failed" && unconfirmed) unconfirmed = "refused";
             if (
               state?.status === "locked" ||
               state?.status === "display" ||

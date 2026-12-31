@@ -2485,6 +2485,28 @@ if (process.argv[2] === "serve") {
     expect((await text).error).toBe(true);
   });
 
+  it("#7298: a picture an added Mac refuses after such an input doesn't count as its answer to Take control", async () => {
+    const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) =>
+      action === "screenshot"
+        ? { status: "picture", png: "AA==", width: 10, height: 10 }
+        : { status: "ready" },
+    );
+    const preview = async () => ({ status: "frame", jpeg: "screen" }) as const;
+    const e = await engine({ computerHost: { perform, preview, close: vi.fn() } });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { call } = await e.client((await e.working()).token);
+    expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+    perform.mockImplementation(async ({ action }) => ({
+      status: action === "screenshot" ? "capture-failed" : "failed",
+    }));
+    expect((await call("computer", { action: "key", keys: "enter" })).error).toBe(true);
+    await call("computer", { action: "screenshot" });
+    const control = e.tools.computer!["computer.control"] as DirectCall;
+    expect(await control({ take: true }, new AbortController().signal)).toEqual({
+      refused: "The Mac couldn't confirm that the keys and mouse buttons were released.",
+    });
+  });
+
   it("#6835: a click on its way when control is taken never arrives, and the bot is told it may not have", async () => {
     const { e, mac, call, typed } = await typing();
     const socket = new AbortController().signal;

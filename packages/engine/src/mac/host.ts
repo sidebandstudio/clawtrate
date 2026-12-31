@@ -350,9 +350,10 @@ export function macComputer(
     async perform(action, signal, until): Promise<ComputerResult> {
       // An answer after a stop says that nothing more goes in: whoever stopped it waits for one.
       if (leaving) await leaving;
-      // Take control asks for a check after interrupting the driver. Refuse that handoff.
+      // Take control asks for a check after interrupting the driver. Refuse that handoff. While the
+      // bot's run goes on, its own steps are refused too, and leave that answer for Take control.
       if (releaseFailed) {
-        releaseFailed = false;
+        if (viewer || !begun || action.action === "check") releaseFailed = false;
         return { status: "failed" };
       }
       if (active || signal.aborted) return { status: "failed" };

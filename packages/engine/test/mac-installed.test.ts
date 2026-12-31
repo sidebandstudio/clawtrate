@@ -40,7 +40,7 @@ ${source}`,
 if (args.length === 1 && args[0] === "release") {
   const bytes = fs.readFileSync(0);
   record("release " + [...bytes].join(","));
-  if (status() === "refused") process.exit(1);
+  if (["refused", "broken"].includes(status())) process.exit(1);
   if (status() === "timeout") { setInterval(() => {}, 1000); return; }
   process.exit(0);
 }
@@ -77,7 +77,7 @@ process.stdin.on("data", data => {
   record(command);
   if (status() === "waiting" && command === "s") return;
   if (status() === "dialog" && command === "i") return console.log("dialog");
-  console.log(["holding", "behind", "dialog", "during", "confirmation", "failure", "front", "used"].includes(status()) ? "ready" : status());
+  console.log(["holding", "behind", "broken", "dialog", "during", "confirmation", "failure", "front", "used"].includes(status()) ? "ready" : status());
 });`,
   );
   stub(
@@ -109,6 +109,8 @@ if (args[0] === "serve") {
       if (params.name === "get_screen_size" && status() === "during") fs.writeFileSync(state, "dialog");
       if (params.name === "click" && status() === "behind") {
         result = {isError:true, content:[], structuredContent:{code:"background_unavailable"}};
+      } else if (params.name === "click" && status() === "broken") {
+        result = {isError:true, content:[]};
       } else if (params.name === "get_desktop_state" && ["failure","confirmation"].includes(status())) {
         const reason = status() === "confirmation" ? "direct_capture_consent_required: " : "";
         result = {isError:true, content:[{type:"text",text:reason + "private detail"}]};
@@ -441,6 +443,31 @@ describe.runIf(process.platform !== "win32")(
       expect(commands().some((each) => each.startsWith("release"))).toBe(false);
       expect(warn).not.toHaveBeenCalled();
     }, 15000);
+
+    it.each(["Take control", "the end of the run"])(
+      "#7298: after a click whose release can't be confirmed nothing more of the bot's goes in before %s",
+      async (until) => {
+        const { host, change, commands, begin, warn } = desktop();
+        const drivers = () => commands().filter((each) => each === "driver").length;
+        begin();
+        await host.perform(shot, signal);
+        change("broken");
+        expect(await host.perform(click, signal)).toEqual({ status: "failed" });
+        await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce(), { timeout: 5000 });
+        change("ready");
+        expect(await host.perform(shot, signal)).toEqual({ status: "capture-failed" });
+        expect(await host.perform(key, signal)).toEqual({ status: "failed" });
+        expect(await host.perform(shot, signal)).toEqual({ status: "capture-failed" });
+        expect(drivers()).toBe(1);
+        // Those steps left the refusal for whoever asks next.
+        if (until !== "Take control") host.close();
+        expect(await host.perform({ action: "check" }, signal)).toEqual({ status: "failed" });
+        expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
+        expect(commands().filter((each) => each.startsWith("release"))).toEqual(["release 128"]);
+        expect(warn).toHaveBeenCalledOnce();
+      },
+      15000,
+    );
 
     it("#3348: stopping the paired stream cancels setup and cannot reconnect the same session", async () => {
       const { host, commands, change, begin, show, stop } = desktop();
