@@ -137,10 +137,10 @@ export type Committed = {
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
 /**
- * A command or call longer than this can take a slow connection seconds to carry, a piece of a file
- * above all. What is sent behind it, and its answer, wait for it.
+ * A command or call longer than this can take a slow connection seconds to carry: over four at
+ * 30 kbit/s. What is sent behind it, and its answer, wait for it.
  */
-export const LARGE_FRAME_CHARS = 64 * 1024;
+export const LARGE_FRAME_CHARS = 16 * 1024;
 
 type Support = Pick<
   ConnectionState,
@@ -427,11 +427,16 @@ export function createRequests(
      * read that went once may go once more.
      */
     silenced: () => fail((entry) => entry.frame.t === "read" && entry.went.sends < 2),
-    /** Whether a large command or call went out and has no answer yet: the connection may be slow. */
+    /**
+     * Whether a large command or call, or a piece of a file, went out and has no answer yet: the
+     * connection may be slow. A piece counts whatever its size, as it is smaller the slower it goes.
+     */
     carriesLarge: () =>
       [...pending.values()].some(
         ({ frame, went }) =>
-          went.sends > 0 && frame.t !== "read" && JSON.stringify(frame).length > LARGE_FRAME_CHARS,
+          went.sends > 0 &&
+          frame.t !== "read" &&
+          (frame.kind === "file.put.piece" || JSON.stringify(frame).length > LARGE_FRAME_CHARS),
       ),
     /** Whether a read went out and has no answer yet. */
     reads: () =>

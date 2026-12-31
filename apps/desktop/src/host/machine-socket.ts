@@ -11,9 +11,12 @@ import { WebSocket } from "ws";
 function counted(socket: WebSocket, timed = false): EngineSocket {
   let received = 0;
   // Only from `open` on: what came in one piece with the engine's answer goes to the first reader,
-  // which has to be `ws`.
+  // which has to be `ws`. From then on ahead of `ws`: counted after it, a message's own bytes would
+  // look like more that came in since.
   socket.once("upgrade", ({ socket: way }) =>
-    socket.once("open", () => way.on("data", (chunk: Buffer) => (received += chunk.length))),
+    socket.once("open", () =>
+      way.prependListener("data", (chunk: Buffer) => (received += chunk.length)),
+    ),
   );
   return Object.assign(socket, { received: () => received, timed }) as unknown as EngineSocket;
 }

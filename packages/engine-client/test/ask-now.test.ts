@@ -281,7 +281,7 @@ describe("a connection that is slow, not dead", () => {
     return keys as [string, string];
   }
   const TURNS = Array.from({ length: 4 }, () => [{ type: "say" as const, pieces: ["Yes."] }]);
-  /** A message with a file of `bytes`, sent in the chat: its last piece is on its way once `gone`. */
+  /** A message with a file of `bytes`, sent in the chat: its first piece is on its way after this. */
   async function upload(me: Peer, key: string, bytes: number) {
     const store = new (class extends AttachmentStore {
       override check(meta: { fileName: unknown; mimeType: unknown }) {
@@ -325,39 +325,53 @@ describe("a connection that is slow, not dead", () => {
       item.role === "user" && item.blocks[0]?.kind === "text" ? [item.blocks[0].text] : [],
     );
 
-  it("#5870: while a piece of a file has no answer it is kept, and the file and a message sent meanwhile arrive once", async () => {
-    const { address } = await engine(TURNS);
-    const me = await peerOn(address);
-    const [first, second] = await chats(me);
-    const { sent: uploading } = await upload(me, first, 100_000);
-    const sending = send(me, second, "Water the roses");
-    // Well past both waits, and short of the 45 seconds.
-    await pass(me, SILENT_MS - 10_000);
-    expect(status(me)).toBe("connected");
-    expect(me.sockets).toHaveLength(1);
-    me.hold.when = null;
-    for (const { deliver } of me.hold.frames.splice(0)) deliver();
-    await Promise.all([uploading, sending]);
-    await until(me.client, () => texts(me, first).length === 2 && texts(me, second).length === 2);
-    expect(texts(me, first)).toEqual(["Hi", "Here is the plan"]);
-    expect(texts(me, second)).toEqual(["Hello", "Water the roses"]);
-    expect(pieces(me)).toHaveLength(1);
-    expect(me.sockets).toHaveLength(1);
-  });
+  it.each([
+    ["the first piece of a file", 100_000],
+    ["a short piece of a file", 3_000],
+  ])(
+    "#5870: while %s has no answer it is kept, and the file and a message sent meanwhile arrive once",
+    async (_piece, bytes) => {
+      const { address } = await engine(TURNS);
+      const me = await peerOn(address);
+      const [first, second] = await chats(me);
+      const { sent: uploading } = await upload(me, first, bytes);
+      const sending = send(me, second, "Water the roses");
+      // Well past both waits, and short of the 45 seconds.
+      await pass(me, SILENT_MS - 10_000);
+      expect(status(me)).toBe("connected");
+      expect(me.sockets).toHaveLength(1);
+      me.hold.when = null;
+      for (const { deliver } of me.hold.frames.splice(0)) deliver();
+      await Promise.all([uploading, sending]);
+      await until(me.client, () => texts(me, first).length === 2 && texts(me, second).length === 2);
+      expect(texts(me, first)).toEqual(["Hi", "Here is the plan"]);
+      expect(texts(me, second)).toEqual(["Hello", "Water the roses"]);
+      // Each piece went once, however many the file takes.
+      const offsets = pieces(me).map(({ payload }) => (payload as { offset: number }).offset);
+      expect(offsets).toEqual([...new Set(offsets)]);
+      expect(me.sockets).toHaveLength(1);
+    },
+  );
 
-  it("#5870: something large sent after the second connection opened keeps the first too", async () => {
-    const { address } = await engine([]);
-    const me = await peerOn(address);
-    die(me);
-    me.client.askNow();
-    me.clock.advance(ASK_MS);
-    await opened(me, 1);
-    await settle();
-    me.client.call("file.put.piece", { bytes: "a".repeat(70_000) }).catch(() => {});
-    me.clock.advance(BESIDE_MS);
-    expect(status(me)).toBe("connected");
-    await me.sockets[1]!.closed;
-  });
+  it.each([
+    ["a short piece of a file", "file.put.piece", 3_000],
+    ["a long message", "test.long", 20_000],
+  ])(
+    "#5870: %s sent after the second connection opened keeps the first too",
+    async (_what, kind, chars) => {
+      const { address } = await engine([]);
+      const me = await peerOn(address);
+      die(me);
+      me.client.askNow();
+      me.clock.advance(ASK_MS);
+      await opened(me, 1);
+      await settle();
+      me.client.call(kind, { bytes: "a".repeat(chars) }).catch(() => {});
+      me.clock.advance(BESIDE_MS);
+      expect(status(me)).toBe("connected");
+      await me.sockets[1]!.closed;
+    },
+  );
 
   it("#5870: one that died during an upload is still let go 45 seconds after the engine's last frame", async () => {
     const { address } = await engine(TURNS);
