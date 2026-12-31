@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +12,7 @@ import {
 } from "../../src/main/update/windows-room.ts";
 
 vi.mock("../../src/main/update-tree-fs.ts", { spy: true });
+vi.mock("node:fs/promises", { spy: true });
 
 const MB = 1024 * 1024;
 let dir: string;
@@ -181,6 +183,20 @@ describe("the drive that is named", () => {
   it("#8655: is the one a linked folder leads to", async () => {
     const roots = { "C:\\": 1, "D:\\": 2 };
     expect(await named(async () => "D:\\Temp", roots)).toEqual({ drive: "D:", bytes });
+  });
+
+  it("#8655: follows the links of this computer's own folders, for either full drive", async () => {
+    vi.mocked(realpath).mockImplementation(async (path) =>
+      path === temporary ? "D:\\Temp" : "E:\\Clawtrate",
+    );
+    const ids: Record<string, number> = { [app]: 5, "E:\\": 5, [temporary]: 4, "D:\\": 4 };
+    const full = (id: number) =>
+      updateShortfall(installer, app, temporary, async (folder) => ({
+        id: ids[folder],
+        free: ids[folder] === id ? 0 : Number.MAX_SAFE_INTEGER,
+      }));
+    expect((await full(4))!.drive).toBe("D:");
+    expect((await full(5))!.drive).toBe("E:");
   });
 
   it.each([
