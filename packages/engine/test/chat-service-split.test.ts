@@ -67,6 +67,12 @@ it("#8588: a long code block under a list item stays code in every post, and the
   }
 });
 
+it("#8588: every post of a code block with more marks than three fits, also where nothing ends it", () => {
+  for (const marks of ["`".repeat(4), "`".repeat(40), "~".repeat(40)])
+    for (const indent of ["", marks.startsWith("`") ? "    " : "  "])
+      fits(splitAnswer(`${indent}${marks}\n${"x".repeat(6000)}`, 1900), 1900);
+});
+
 it("#8588: code between lines too long to say again is cut as words, and every post fits", () => {
   for (const marks of ["`".repeat(100), "~".repeat(100)]) {
     const code = Array.from({ length: 400 }, (_, i) => `    line(${i});`);

@@ -135,6 +135,7 @@ export function splitAnswer(
     // Room to close whatever code block is open at the cut.
     const marks = Math.max(
       3,
+      open?.marks.length ?? 0,
       ...[...rest.matchAll(/^[ \t]*([`~]{3,})/gm)].map((m) => m[1]!.length),
     );
     const closing = 1 + Math.min(marks, FENCE_LINE_MAX);
