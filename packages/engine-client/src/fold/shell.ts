@@ -428,11 +428,12 @@ function keep<T extends object>(held: readonly T[] | undefined, next: T[], id: (
  * What the first-run page reads of an agent's program: not its models, and its sign-in's line only
  * where the engine starts no sign-in for it, for the person to run.
  */
-const agentOf = (agent: ShellAgent): EngineAgent => ({
+const agentOf = (agent: ShellAgent, windows: boolean): EngineAgent => ({
   agent: agent.agent,
   state: agent.state,
   ...(agent.canAskFirst === undefined ? {} : { canAskFirst: agent.canAskFirst }),
   ...(agent.asksNotYet === true && { asksNotYet: true }),
+  ...(windows && { windows: true }),
   canInstall: agent.canInstall,
   canSignIn: agent.canSignIn,
   ...(agent.signsInBy === undefined ? {} : { signsInBy: agent.signsInBy }),
@@ -633,7 +634,10 @@ export function foldShell(
   const t3Code = shell.settings?.t3Code === true;
   // Only the agents the engine offers that this app knows: a row for another is never listed here.
   const offers = offeredBy(shell);
-  const agents = shell.agents?.filter((agent) => offers(agent.agent)).map(agentOf);
+  const windows = state.connection.windows === true;
+  const agents = shell.agents
+    ?.filter((agent) => offers(agent.agent))
+    .map((agent) => agentOf(agent, windows));
   const sameAgents =
     agents === undefined || JSON.stringify(agents) === JSON.stringify(state.engineAgents);
   // To a connection that manages the engine alone; none otherwise.

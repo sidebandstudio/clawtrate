@@ -83,9 +83,13 @@ export const AGENT_FACTS: Readonly<
  */
 export const usesNpm = (command: string): boolean => /^npm\.cmd /u.test(command);
 
-/** Whether an install's command is for Windows' PowerShell: the row says nothing else of its system. */
+/** Whether an install's command is for Windows' PowerShell. */
 export const onWindows = (command: string | null): boolean =>
   command !== null && /^(?:npm\.cmd|winget) |\| iex$/u.test(command);
+
+/** Whether the engine's computer runs Windows. Where the row doesn't say, its command does. */
+export const isWindowsPc = (row: Pick<EngineAgent, "windows" | "installCommand">): boolean =>
+  row.windows === true || onWindows(row.installCommand);
 
 /** An agent's program that is there and doesn't start, while nothing installs it. */
 export const isBroken = (row: EngineAgent): boolean =>

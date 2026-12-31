@@ -149,6 +149,8 @@ export type ConnectionState = {
    * engine from before, which would ignore them: none is offered or sent there.
    */
   routineFiles?: boolean;
+  /** The engine's computer runs Windows (its welcome's `computer`). */
+  windows?: boolean;
   /** The engine can schedule a message in a bot team's own chat (its welcome's `teamRoutines`). */
   teamRoutines?: boolean;
   routineSkip?: boolean;
@@ -1751,6 +1753,8 @@ export type EngineAgent = {
   canAskFirst?: boolean;
   /** Its bots can't ask before changes on this computer yet: one that is to doesn't run. */
   asksNotYet?: true;
+  /** The engine's computer runs Windows, as its welcome says (`ConnectionState.windows`). */
+  windows?: true;
   canInstall: boolean;
   canSignIn: boolean;
   /**

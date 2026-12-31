@@ -22,7 +22,7 @@ import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { RunEnding } from "../src/LiveTurn.tsx";
-import { agentUpdate } from "../src/setup/agent-update.ts";
+import { agentUpdate, updateByHand } from "../src/setup/agent-update.ts";
 import { AgentUpdate, FirstRun } from "../src/setup/FirstRun.tsx";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
@@ -347,6 +347,20 @@ describe("Update under the line of an old OpenCode", () => {
     const without = await drawn(told, createElement(AgentUpdate, { agent: "claude" }));
     expect(without.commands()).toEqual([]);
     expect(without.buttons()).toEqual(["Get Claude Code", "Check again"]);
+  });
+
+  it("#2109: an update by hand names PowerShell on a Windows PC, whether the row or its command says so", () => {
+    const line = (row: Partial<EngineAgent>) => updateByHand({ ...byHand, ...row })?.line;
+    const powershell = "Run this in PowerShell to update it, then press Check again.";
+    const irm = "irm https://claude.ai/install.ps1 | iex";
+    expect(line({ windows: true, installCommand: null })).toBe(powershell);
+    expect(line({ windows: true, installCommand: irm })).toBe(powershell);
+    // From an engine that doesn't name its system.
+    expect(line({ installCommand: irm })).toBe(powershell);
+    expect(line({ installCommand: "curl -fsSL https://claude.ai/install.sh | bash" })).not.toBe(
+      powershell,
+    );
+    expect(line({ installCommand: null })).not.toBe(powershell);
   });
 
   it("#8992: on a bot's page too, Check again names an old copy found again, until a look finds another", async () => {

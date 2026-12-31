@@ -112,6 +112,7 @@ export function welcomed(
     sendsRunAgain: frame.sendsRunAgain === true,
     routineGuards: frame.routineGuards === true,
     routineFiles: frame.routineFiles === true,
+    windows: frame.computer?.os.startsWith("Windows") === true,
     teamRoutines: frame.teamRoutines === true,
     routineSkip: frame.routineSkip === true,
     checksBots: frame.checksBots === true,
