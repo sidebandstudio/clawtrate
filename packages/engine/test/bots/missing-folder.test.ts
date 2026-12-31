@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
+import { folderHeldNow } from "../../src/bots/look-at-folder.ts";
 import * as skills from "../../src/bots/skills.ts";
 import { claim, laneHeads, MAX_ATTEMPTS, recoverRunning, settle } from "../../src/effects.ts";
 import { reportCommandId } from "../../src/worker.ts";
@@ -879,19 +880,52 @@ it("#8612: a start that can't open bot.json keeps the bot from its accounts also
   expect([f.grants(), f.use()]).toEqual([MAY_READ, "allow"]);
 });
 
-it("#8612: one look finds a bot back that had lost its folder and then couldn't have bot.json opened", async () => {
+for (const platform of ["linux", "win32"])
+  for (const by of ["Check again", "a read of its file"])
+    it(`#8612: ${by} on ${platform} finds a bot back that had lost its folder and then couldn't have bot.json opened`, async () => {
+      const f = granted();
+      const is = () =>
+        f.record.view((s) => [s.bot(BOT_ID)?.failure, s.folderHeld(BOT_ID) !== undefined]);
+      await markMissingDuringWrite(f.record);
+      const scan = vi.spyOn(skills, "skillLinkCheck").mockResolvedValue("safe");
+      onTestFinished(() => void scan.mockRestore());
+      vi.stubGlobal("process", Object.create(process, { platform: { value: platform } }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      unavailable.file = f.file;
+      await checkBots(f);
+      expect(is()).toEqual(["missing", true]);
+      unavailable.file = "";
+      if (by === "Check again") await recheckFolder(f.record, f.botsRoot, BOT_ID);
+      else {
+        const read = botReaders(f)["bot.file"]!({ botId: BOT_ID, name: "AGENTS.md" });
+        expect(await read).toMatchObject({ value: { text: "Its own.\n" } });
+      }
+      expect(is()).toEqual([null, false]);
+      // What it was allowed ended when its folder was gone.
+      expect([f.grants(), f.use()]).toEqual([[], "off"]);
+    });
+
+it("#8612: on Windows only a full look finds a bot back that was missing its folder when bot.json opens again", async () => {
   const f = granted();
   const is = () =>
     f.record.view((s) => [s.bot(BOT_ID)?.failure, s.folderHeld(BOT_ID) !== undefined]);
   await markMissingDuringWrite(f.record);
+  const scan = vi.spyOn(skills, "skillLinkCheck").mockResolvedValue("unchecked");
+  onTestFinished(() => void scan.mockRestore());
+  vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+  onTestFinished(() => void vi.unstubAllGlobals());
   unavailable.file = f.file;
   await checkBots(f);
   expect(is()).toEqual(["missing", true]);
   unavailable.file = "";
+  expect(folderHeldNow(f.record, f.botsRoot, BOT_ID)).toBe(false);
+  expect(is()).toEqual(["missing", false]);
+  expect(await f.resolve(BOT_ID)).toBeUndefined();
+  await recheckFolder(f.record, f.botsRoot, BOT_ID);
+  expect(is()).toEqual(["missing", false]);
+  scan.mockResolvedValue("safe");
   await recheckFolder(f.record, f.botsRoot, BOT_ID);
   expect(is()).toEqual([null, false]);
-  // What it was allowed ended when its folder was gone.
-  expect([f.grants(), f.use()]).toEqual([[], "off"]);
 });
 
 it("#8612: a start that finds another bot's folder at the bot's path ends its access also while a change of it waits", async () => {

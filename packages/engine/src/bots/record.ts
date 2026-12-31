@@ -2310,8 +2310,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     if (payload.held) return row.status === "ready" && !marked ? heldChanged(botId, true) : NOTHING;
     if (!payload.missing && marked) {
       const open = heldChanged(botId, false);
-      // The same look finds a bot back that was missing its folder too, unless queued work has to.
-      if (row.failure !== "missing" || state.botWorkWaiting(botId)) return open;
+      // A full look finds a bot back that was missing its folder too, unless queued work has to.
+      if (row.failure !== "missing" || !payload.full || state.botWorkWaiting(botId)) return open;
       const back = { kind: "bot.settled", payload: { botId, status: "ready", failure: null } };
       return { ...open, events: [...open.events, back] };
     }

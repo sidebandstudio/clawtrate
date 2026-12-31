@@ -617,12 +617,12 @@ export function recheckFolder(
       if (current?.failure !== "missing" || current.createdAt !== row.createdAt) return;
       if (folderIdentity(botsRoot, current, botId, seen) !== "own") return;
       if (result === "unchecked") return "unchecked" as const;
-      folderChanged(record, botId, "own");
+      folderChanged(record, botId, "own", true);
     });
   }
   const identity = folderIdentity(botsRoot, row, botId, seen);
   if (identity === (row.failure === "missing" ? "own" : "missing"))
-    folderChanged(record, botId, identity);
+    folderChanged(record, botId, identity, true);
 }
 
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
@@ -1166,7 +1166,7 @@ export function botReaders(options: {
         )
           return { refused: BOT_REPLACED };
         const value = readBotFile(botsRoot, botId, payloadText(payload, "name"), own, seen);
-        if (row.failure === "missing") folderChanged(record, botId, "own");
+        if (row.failure === "missing") folderChanged(record, botId, "own", true);
         return { value };
       } catch (error) {
         if (error instanceof BotError && error.code === "not-found") {
