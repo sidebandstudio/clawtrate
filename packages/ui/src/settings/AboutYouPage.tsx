@@ -46,7 +46,7 @@ export function useAboutYou(
     return () => {
       active = false;
     };
-  }, [bridge, engine, online, shown, connection.connectedAt, hold]);
+  }, [bridge, engine, online, shown, connection.connectedAt, connection.profileRev, hold]);
   return [held !== null && held.engine === engine ? held.list : null, hold];
 }
 

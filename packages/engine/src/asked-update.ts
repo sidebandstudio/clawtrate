@@ -17,10 +17,14 @@ import type { Command, Decider, NewEvent, StateView } from "./types.ts";
 import { UPDATE_KEY, type EngineUpdates, type UpdateOutcome } from "./update-calls.ts";
 import {
   UPDATE_REASONS,
+  UPDATE_THE_APP,
   updateBusy,
+  updatedByApp,
   updateDiskFull,
   updateNoRoom,
+  updateTooOld,
   updateUnfinished,
+  updateUnsupported,
 } from "./update-words.ts";
 import { compareVersions } from "./version.ts";
 import type { SettingChange } from "./wire/frames.ts";
@@ -37,16 +41,12 @@ const at = (computer: string | undefined) => (computer === undefined ? "" : ` on
 /**
  * Why an update wasn't made, by the word `clawtrate-engine update` refuses with; the ones that name
  * the engine say Clawtrate, as the iPhone's update sheet does. `inApp`: the desktop app runs this
- * engine, and updates it. `program`: the engine's, as a person types it. `missing`: with `no-room`, the bytes more that have to be free.
+ * engine, and updates it. `missing`: with `no-room`, the bytes more that have to be free.
  */
 function why(
   reason: string,
   computer: string | undefined,
-  {
-    missing,
-    inApp = false,
-    program = "clawtrate-engine",
-  }: { missing?: number | undefined; inApp?: boolean; program?: string | undefined } = {},
+  { missing, inApp = false }: { missing?: number | undefined; inApp?: boolean } = {},
 ): string {
   const on = computer === undefined ? "there" : `on ${computer}`;
   if (Object.hasOwn(UPDATE_REASONS, reason))
@@ -67,14 +67,13 @@ function why(
       return updateUnfinished("there");
     case "root":
       return `Clawtrate runs as an administrator account ${on}, so it can't update itself.`;
+    case "not-available":
+      return updateTooOld(on);
     case "not-supported":
-      return (
-        `${computer ?? "That computer"} can't update Clawtrate from the app, so run ` +
-        `${program} update there.`
-      );
+      return updateUnsupported(on);
     case "not-packaged":
       return inApp
-        ? `The Clawtrate app${at(computer)} updates it. Update the app there.`
+        ? `${updatedByApp(at(computer))} ${UPDATE_THE_APP}`
         : "It wasn't installed from a release, so update it the way it was installed.";
     case "failed":
       return `A file of Clawtrate's ${on} couldn't be changed.`;
@@ -130,7 +129,6 @@ function endedWords(
   computer: string | undefined,
   { from, to }: { from: string; to: string },
   version: string,
-  program: string | undefined,
 ): string {
   const W = UPDATE_WORDS;
   if (ended.result === "restarted") {
@@ -143,7 +141,7 @@ function endedWords(
   if (ended.result === "updated") return W.atNextStart(computer, ended.to);
   if (ended.result === "failed" && ended.reason === "cut-off") return W.cutOff(computer);
   if (ended.result === "failed")
-    return W.notUpdated(computer, to, version, why(ended.reason, computer, { ...ended, program }));
+    return W.notUpdated(computer, to, version, why(ended.reason, computer, ended));
   return W.newest(computer, version);
 }
 
@@ -248,12 +246,7 @@ export const ASKED_UPDATE_DECIDERS: Record<string, Decider> = {
         ...state
           .updatesOwed()
           .map((owed) =>
-            line(
-              state,
-              owed.taskId,
-              newId(),
-              endedWords(ended, computer, owed, version, text(command, "program")),
-            ),
+            line(state, owed.taskId, newId(), endedWords(ended, computer, owed, version)),
           ),
       ],
       effects: [],
@@ -287,8 +280,6 @@ export function askedUpdates(options: {
   updates: Pick<EngineUpdates, "callers">;
   version: string;
   computer: () => string | undefined;
-  /** This engine's program as a person types it here (`typedProgram`); else its name alone. */
-  program?: string;
   /** Whether the desktop app runs this engine, and so updates it. */
   inApp: boolean;
   /** Whether an update's program runs, whichever start began it (`updateRuns`). */
@@ -303,7 +294,7 @@ export function askedUpdates(options: {
   sayRestarted(sentBack: string | undefined): void;
   close(): void;
 } {
-  const { record, updates, version, computer, program, inApp, runs, clock } = options;
+  const { record, updates, version, computer, inApp, runs, clock } = options;
   const { signal } = new AbortController();
   const call = async (kind: string, payload: { now?: true }): Promise<UpdateOutcome> => {
     const answer = await updates.callers[kind]!(payload, signal);
@@ -333,7 +324,6 @@ export function askedUpdates(options: {
       payload: {
         ...{ ended, version },
         ...(computer() !== undefined && { computer: computer() }),
-        ...(program !== undefined && { program }),
       },
       at: clock.now(),
     });
@@ -362,7 +352,7 @@ export function askedUpdates(options: {
   };
   return {
     check: () => call("engine.update.check", {}),
-    why: ({ reason, missing }) => why(reason, computer(), { missing, inApp, program }),
+    why: ({ reason, missing }) => why(reason, computer(), { missing, inApp }),
     standing() {
       if (stopLooking !== undefined) return "left";
       return asked === undefined ? undefined : asked.begun ? "begun" : "waiting";

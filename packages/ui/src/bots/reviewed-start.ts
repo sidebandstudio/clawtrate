@@ -15,7 +15,8 @@ import {
   type ReviewedStart,
 } from "@clawtrate/core";
 import { refusalWords } from "../live.ts";
-import { effortFor, modelsOf } from "./words.ts";
+import { agentName, RUNS_ON_WORDS, subscriptionName } from "./runs-on-words.ts";
+import { effortFor, firstModel, modelsOf } from "./words.ts";
 
 /** Ends each of the engine's refusals of a choice that is gone or changed (held equal by a test). */
 export const REVIEW_AGAIN = "Look again before you choose.";
@@ -72,6 +73,41 @@ export function leftOut(
   if (!known || there.some((each) => each.id === model)) return undefined;
   return on(binding.account).some((each) => each.id === model) ? "gone" : "ask";
 }
+
+/**
+ * What a bot moved to `account` starts on there where its own model is `gone`, and the line to say
+ * before the press, for a move that asks for no model (iPhone). Null where it keeps its own.
+ */
+export function startInstead(
+  accounts: AccountsState,
+  account: GatewayAccount,
+  binding: BotBinding,
+  { bot, held }: { bot: string; held: boolean },
+): { model: string; effort: string | null; line: string } | null {
+  if (leftOut(accounts, account, binding) !== "gone") return null;
+  const { provider } = account;
+  const offered = withModelsOf(accounts, account.id);
+  const row = rowOf(offered, provider, firstModel(offered, provider, false, held));
+  const own = rowOf(withModelsOf(accounts, binding.account), provider, binding.model);
+  if (row === undefined || own === undefined) return null;
+  const starts =
+    row.id === DEFAULT_MODEL
+      ? (row.today ?? `the model ${agentName(account)} picks`)
+      : (row.name ?? row.id);
+  return {
+    model: row.id,
+    effort: effortFor(row, binding.effort),
+    line: RUNS_ON_WORDS.modelInstead(
+      subscriptionName(account, accounts.accounts),
+      own.name ?? own.id,
+      bot,
+      starts,
+    ),
+  };
+}
+
+const rowOf = (accounts: AccountsState, provider: string, model: string | null) =>
+  modelsOf(accounts, provider).find((each) => each.id === model);
 
 /** What is on screen for a bot: `typed` where the person wrote a model the list doesn't have. */
 export type OnScreen = {

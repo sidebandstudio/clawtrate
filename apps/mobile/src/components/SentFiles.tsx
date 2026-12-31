@@ -30,7 +30,6 @@ import { useRuntime } from "../runtime.ts";
 import { useHeldPress, useHeldText } from "./MessageActions.tsx";
 import {
   drawsAsPicture,
-  fileSize,
   pictureLogLine,
   pictureRatio,
   sentPictureLine,
@@ -40,6 +39,7 @@ import {
 import { loadSentPicture } from "../sent-pictures.ts";
 import { createViewer, SHARE_WORDS } from "../host/share.ts";
 import { S, useTheme, type Theme } from "../theme/index.ts";
+import { attachedSize } from "../../../../packages/ui/src/file-limits.ts";
 import { messageFilePlaces } from "../../../../packages/ui/src/same-name-files.ts";
 import { sentDocument } from "../../../../packages/ui/src/work/file-kind.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
@@ -75,7 +75,7 @@ function FileLine({
 }) {
   const { c } = useTheme();
   const held = useHeldText();
-  const size = file.sizeBytes === null ? "" : fileSize(file.sizeBytes);
+  const size = file.sizeBytes === null ? "" : attachedSize(file.sizeBytes);
   return (
     <View
       style={{
@@ -143,7 +143,7 @@ export function PictureViewer({
   onClose: () => void;
 }) {
   const { c } = useTheme();
-  const { shareFile } = useRuntime();
+  const { shareFile, photosOff } = useRuntime();
   const picture = useMemo(() => pictureBytes(uri), [uri]);
   const [sharing, setSharing] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
@@ -259,7 +259,9 @@ export function PictureViewer({
               {shareError}
             </Txt>
           )}
-          {shareError === SHARE_WORDS.photosOff && <PhoneSettings />}
+          {shareError === SHARE_WORDS.photosOff && (
+            <PhoneSettings onReturn={() => photosOff() || setShareError(null)} />
+          )}
         </ClockRow>
         {/* Below Share and Close, so a zoomed picture never covers them. */}
         <ScrollView

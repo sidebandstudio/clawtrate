@@ -2,7 +2,7 @@
 // told which stay in Clawtrate. Stand-ins only, on loopback.
 import type { ChatSend } from "@clawtrate/core/chat-service";
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { EngineRecord } from "../src/index.ts";
@@ -69,6 +69,63 @@ it("#4187: at Slack an answer's files are handed over first and go in one post a
     { linkId, name: "plan.txt", text: "Nine boats." },
     { linkId, name: "list.txt", text: "Ten." },
   ]);
+});
+
+it("#8612: once a run can't open bot.json, no other file of an answer is handed over until it can be opened", async () => {
+  const { engine, linkId, service } = await handing({
+    "plan.txt": "Nine boats.",
+    "list.txt": "Ten.",
+  });
+  const file = join(engine.home, "bots", "maple", "bot.json");
+  service.filing = async () => {
+    service.filing = () => undefined;
+    chmodSync(file, 0o000);
+    const { made } = await engine.ask("command", "task.create", { botId: "maple", text: "Go" });
+    await soon(async () => {
+      const { turns } = await engine.snapshot((made as string[])[0]!);
+      expect(turns).toMatchObject([{ status: "finished" }]);
+    });
+    return undefined;
+  };
+  service.deliver(linkId, { threadId: "100.1" });
+  await soon(() =>
+    expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "failed", why: "kept" }),
+  );
+  expect(service.handed.map(({ name }) => name)).toEqual(["plan.txt"]);
+  chmodSync(file, 0o600);
+  expect(await engine.call("again", { seq: 1 })).toEqual({ outcome: "posted" });
+  // The words were there, and the files go together.
+  expect(service.texts()).toEqual(["Here it is."]);
+  expect(service.posted.filter(({ what }) => what.as === "files")).toMatchObject([
+    { what: { files: ["F-out-2", "F-out-3"] } },
+  ]);
+});
+
+it("#8612: files kept back as bot.json closed aren't said to be refused by Slack", async () => {
+  const { engine, linkId, service } = await handing(
+    { "plan.txt": "Nine boats.", "list.txt": "Ten." },
+    CHANNEL.placeId,
+  );
+  const file = join(engine.home, "bots", "maple", "bot.json");
+  service.filing = async () => {
+    service.filing = () => undefined;
+    chmodSync(file, 0o000);
+    const { made } = await engine.ask("command", "task.create", { botId: "maple", text: "Go" });
+    await soon(async () => {
+      const { turns } = await engine.snapshot((made as string[])[0]!);
+      expect(turns).toMatchObject([{ status: "finished" }]);
+    });
+    return undefined;
+  };
+  service.deliver(linkId, { threadId: "100.1" });
+  await soon(async () => expect(await engine.waiting()).toHaveLength(1));
+  const [{ reply, seq, taskId }] = (await engine.waiting()) as [ServiceWaiting];
+  expect(await engine.call("post", { seq, digest: reply!.digest })).toEqual({ outcome: "failed" });
+  chmodSync(file, 0o600);
+  // The words are there. Slack was asked for nothing more, so there is no reason of its own to show.
+  expect(service.texts()).toEqual(["Here it is."]);
+  const [kept] = await engine.call<ServiceWaiting[]>("waiting", { taskId });
+  expect(kept!.reply).toMatchObject({ part: true, why: null, again: true });
 });
 
 it("#5337: at Slack files whose answer was lost are asked for again, and handed over once", async () => {

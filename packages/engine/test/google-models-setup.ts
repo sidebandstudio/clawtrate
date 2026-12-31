@@ -22,7 +22,7 @@ import { retryEffectHandlers } from "../src/turns/retry.ts";
 import type { Payload } from "../src/types.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { googleServer } from "./google-server.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { botFolders, recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
 
 export const DESK = "desk@example.com";
@@ -176,10 +176,14 @@ export async function connected() {
       payload: { connectionId, botId, capability, mode, reviewed: record.shell().sequence },
     }).receipt.error;
   const tools = Object.fromEntries(googleTools(accounts.use).map((tool) => [tool.name, tool]));
+  const botsRoot = botFolders(["otto"], undefined, 1);
   /** What the bot is told by the tool, called in the task's running turn, if it has one. */
   const call = async (name: string, input: Frame = {}, taskId = "none", turnId?: string) => {
     const signal = new AbortController().signal;
-    const context = { ...{ botId: "otto", taskId, record, signal }, ...(turnId && { turnId }) };
+    const context = {
+      ...{ botId: "otto", taskId, record, botsRoot, signal },
+      ...(turnId && { turnId }),
+    };
     try {
       const given = { account: DESK, ...input };
       const result = await tools[name]!.run(given as never, context as unknown as ToolContext);

@@ -452,24 +452,28 @@ export function enabledToolServers(stdout: string): string[] {
  * its last message on stdout: from the same `codex` and environment a session uses, the model and
  * effort `codexNameModel` picks from the list (a fixed one may not run on their sign-in) at
  * standard speed, so a model whose own default tier is the faster one does not run in it, nothing
- * saved (`--ephemeral`), a
- * read-only sandbox, and no hooks, plugins, apps or connectors. No tool server is given to it, and
- * each of the person's own, `toolServers`, is turned off by name for this call: in one table
- * (which adds to theirs, never replaces it), and again one flag each for a name a flag can hold.
+ * saved (`--ephemeral`), a read-only sandbox, and no tools (`CODEX_NO_TOOLS`), hooks, plugins,
+ * apps or connectors. No tool server is given to it, and each of the person's own,
+ * `toolServers`, is turned off by name for this call: in one table (which adds to theirs, never
+ * replaces it), and again one flag each for a name a flag can hold.
  */
 export function codexNameCall(
   input: NameTaskInput,
   toolServers: readonly string[],
   codex: CodexProgram,
 ): ProgramCall {
-  const args = codexExecArgs(toolServers, codexNameModel(input), codexFolderArgs(input));
+  const args = codexExecArgs(toolServers, codexNameModel(input), [
+    ...codexFolderArgs(input),
+    ...CODEX_NO_TOOLS,
+  ]);
   return codexCall(args, input, namePrompt(input.text), codex);
 }
 
 /**
- * Codex's own tools, each turned off by its setting for a question: its shell (both kinds), its
- * freeform patch tool, image viewing, web search, its other agents and its code runner. The
- * read-only sandbox holds what is left: nothing is written. Only settings a released Codex loads
+ * Codex's own tools, each turned off by its setting for a question or a name: its shell (both
+ * kinds), its freeform patch tool, image viewing and making, web search, its other agents and its
+ * code runner.
+ * The read-only sandbox holds what is left: nothing is written. Only settings a released Codex loads
  * are here: it refuses the whole call for one it rejects (`include_apply_patch_tool`,
  * `features.view_image_tool` and `tools.view_image`, as a signed-in Codex showed), and a question
  * must never run without them.
@@ -485,6 +489,7 @@ export const CODEX_NO_TOOLS: readonly string[] = [
   "features.multi_agent=false",
   "features.collab=false",
   "features.js_repl=false",
+  "features.image_generation=false",
 ].flatMap((setting) => ["-c", setting]);
 
 /**
@@ -500,8 +505,6 @@ export function codexAskCall(
   const args = codexExecArgs(toolServers, input, [
     "--json",
     ...CODEX_NO_TOOLS,
-    "-c",
-    "features.image_generation=false",
     // Codex sends the prompt and reply to this command independently of hooks.
     ...(input.skillSample ? ["-c", "notify=[]"] : []),
     ...(input.images ?? []).flatMap((_, index) => ["--image", previewName(index)]),

@@ -2,7 +2,7 @@
 // are answered here and not by a window's session: only for the app's own page while it is still
 // there (`caller`), and always as a value. Nothing is thrown out of the IPC handler.
 
-import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
+import { readWorkInvitation, type BridgeCommand, type BridgeResultFor } from "@clawtrate/core";
 import {
   computerOf,
   engineLink,
@@ -51,6 +51,11 @@ export function givenSetupLink(text: string): string | null {
   return link === null
     ? null
     : engineLink(link.host, link.code, pinOn(link), isOnItself(link) ? link.key : undefined);
+}
+
+/** Only an explicit Paste takes a work invitation. OS links still use givenSetupLink alone. */
+export function pastedSetupCode(text: string): string | null {
+  return readWorkInvitation(text) ? text.trim() : givenSetupLink(text);
 }
 
 /**

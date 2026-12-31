@@ -382,6 +382,8 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
       runId: "run-r",
     });
     expect(viewOf(named, {}, { listed: () => false }).open).toEqual({ line: NOT_LISTED_LINE });
+    // Its task may still be on its way.
+    expect(viewOf(named, {}, { listed: () => null }).open).toBeNull();
     expect(NOT_LISTED_LINE).toBe(
       "This task is not in the task list here, so it can't be opened from this card.",
     );

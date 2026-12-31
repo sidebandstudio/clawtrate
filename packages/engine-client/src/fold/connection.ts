@@ -108,6 +108,7 @@ export function welcomed(
     botTeamOpen: frame.botTeams?.open === true,
     routineRestore: frame.routineRestore === true,
     sendsAtReset: frame.sendsAtReset === true,
+    sendsRunAgain: frame.sendsRunAgain === true,
     routineGuards: frame.routineGuards === true,
     routineFiles: frame.routineFiles === true,
     teamRoutines: frame.teamRoutines === true,

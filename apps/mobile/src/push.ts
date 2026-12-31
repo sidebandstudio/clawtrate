@@ -205,7 +205,7 @@ const phones = new WeakMap<
 
 export function createPush(
   host: PushHost,
-  engine: Pick<EngineClient, "call" | "store" | "onShell">,
+  engine: Pick<EngineClient, "bot" | "call" | "store" | "onShell">,
   kept: Pick<ReadsStore, "get" | "set">,
   engineId?: string,
 ): Push {
@@ -465,13 +465,13 @@ export function createPush(
       return false;
     });
   };
-  // A shell lists every bot the engine has: a bot switched off and since deleted is let go.
+  // A shell lists every bot the engine has, a deleted one too while Undo can put it back: a bot
+  // switched off and since gone for good is let go.
   const unshell = engine.onShell(() => {
     quietly(withdraw());
     const { off, bots: ends = [] } = choices.get();
-    const bots = new Set(engine.store.get().bots.map(({ id }) => id));
-    const left = off.filter((id) => bots.has(id));
-    const active = ends.filter(({ id, until }) => bots.has(id) && stillOff(until, Date.now()));
+    const left = off.filter((id) => engine.bot(id));
+    const active = ends.filter(({ id, until }) => engine.bot(id) && stillOff(until, Date.now()));
     if (left.length < off.length || active.length < ends.length)
       keep({ ...choices.get(), off: left, bots: active });
   });

@@ -8,6 +8,7 @@ import {
   isSpeechService,
   SPEECH_SERVICES,
   type SpeechLanguages,
+  type SpeechServiceId,
   type SpeechServices,
   type SpeechSource,
   type VoicePlayback,
@@ -109,10 +110,14 @@ export function VoicePage({
     ? SPEECH_SERVICES[services.dictation].name
     : null;
   const [showing, setShowing] = useState(false);
-  const [choosing, setChoosing] = useState<"list" | "own" | null>(null);
+  const [choosing, setChoosing] = useState<"list" | "own" | SpeechServiceId | null>(() => {
+    const id = openedAtRef?.current?.match(/^speech-service-(.+)$/u)?.[1];
+    return isSpeechService(id) && speech?.services?.now()?.offered.includes(id) ? id : null;
+  });
   /** A bot's chat opened Settings on a service's own sheet. */
   const [asked, setAsked] = useState<ReturnType<typeof askedKey>>(null);
   useEffect(() => {
+    if (openedAtRef?.current?.startsWith("speech-service-")) openedAtRef.current = null;
     const at = askedKey(openedAtRef?.current);
     if (!at) return;
     openedAtRef!.current = null;
