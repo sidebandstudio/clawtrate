@@ -1506,6 +1506,11 @@ describe("a start after an update while another program holds a file it needs", 
             // What stops it is that look, never a record it takes for one too new for it.
             if (refused !== undefined) expect(refused, at).toMatchObject({ code: "EBUSY" });
             else expect(schemaAt(record), at).toBe(BEFORE);
+            // Its one read decides: it looks at either note again only once the record is back.
+            if ((what === "note" || what === "switch") && nth > 1) {
+              expect([schemaAt(record), markAt(record)], at).toEqual([BEFORE, BEFORE]);
+              expect(rowsAt(record), at).toEqual(before);
+            }
           } else {
             const said = heldAt(home, start);
             if (!free()) break;
@@ -1523,10 +1528,13 @@ describe("a start after an update while another program holds a file it needs", 
           expect(rowsAt(record), at).toEqual(before);
         }
       }
-      // Each note is read once for one decision. The version before looks at the switch again to
-      // retire it, once the record is back.
-      expect([looks.note, looks.back]).toEqual([1, 1]);
-      expect(looks.switch).toBe(start === OLDER ? 2 : 1);
+      // Each note is read once for one decision. The version before then removes two of them, the
+      // record back: `rmSync` looks at a file before it removes it, and the switch is read once more
+      // before that, as only the one decided on is retired. One left there by a look that failed
+      // goes at a later start of it, as "each later start of the version before" below has it.
+      expect([looks.note, looks.switch, looks.back]).toEqual(
+        start === OLDER ? [2, 3, 1] : [1, 1, 1],
+      );
       // The same version goes on from the changed record, and looks at no copy.
       const again = times === 1 && start.version === "2.0.0";
       for (const what of ["list", "copy", "link"])
@@ -1768,6 +1776,8 @@ describe("a start after an update while another program holds a file it needs", 
     // 3.0.0 failed on it and its copy is back already; this is the version before it.
     const [from, to] = [SCHEMA_VERSION, SCHEMA_VERSION + 1];
     writeAttempt(home, { version: "3.0.0", from, to, failures: MAX_FAILED_STARTS, copy: "gone" });
+    const switched = { from: "2.0.0", to: "3.0.0", kept: undefined, home, schema: from };
+    writeSwitch(switched);
     const free = holdFile(["remove", NOTE]);
     for (const now of [1, 2])
       expect(heldAt(home, { version: "2.0.0", now })).toMatchObject({
@@ -1776,7 +1786,11 @@ describe("a start after an update while another program holds a file it needs", 
       });
     free();
     expect(heldAt(home, { version: "2.0.0", now: 3 }).mode).toBe("open");
-    expect(readAttempt(home)).toBeUndefined();
+    expect([readAttempt(home), readSwitch(home)]).toEqual([undefined, undefined]);
+    // The switch alone left there is no more in the way.
+    writeSwitch(switched);
+    expect(heldAt(home, { version: "2.0.0", now: 4 }).mode).toBe("open");
+    expect(readSwitch(home)).toBeUndefined();
   });
 
   it("#5672: names the file also while the record itself is held", async () => {
