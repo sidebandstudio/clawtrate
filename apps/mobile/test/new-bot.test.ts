@@ -2262,6 +2262,21 @@ describe("Setting up an agent in New bot", () => {
     }
   });
 
+  it("#5684: setup on iPhone says that a PC's Codex can't be started, with the maker's command and Check again", async () => {
+    const row = { ...missing, canInstall: false };
+    const ui = await open([{ ...row, launcherRefused: true }]);
+    expect(ui.text()).toContain(
+      "Clawtrate found Codex on Garden Mac but can't start this copy. Install Codex from OpenAI, then press Check again.",
+    );
+    expect(ui.text()).not.toContain("can't install it on");
+    expect(ui.text()).not.toContain("setup-install-codex");
+    await ui.press("setup-other-ways-codex");
+    expect(ui.host("setup-copy-codex").props.accessibilityLabel).toBe("Copy install codex");
+    expect(ui.host("setup-check").props.disabled).toBeFalsy();
+    const without = await open([row]);
+    expect(without.text()).toContain("Clawtrate can't install it on Garden Mac.");
+  });
+
   it("#8714: setting up an agent on iPhone leads with its button, and a command stands only under Other ways, closed", async () => {
     const ui = await open([
       { ...missing, installUnfinished: true },

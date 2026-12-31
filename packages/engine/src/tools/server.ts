@@ -394,8 +394,8 @@ export interface ToolEndpoint extends ToolGrants {
   readonly checkingApps?: Pick<LoadingTasks, "has" | "subscribe">;
   /** The task whose bot has the engine's Mac, where its screen can be watched. */
   readonly macSession?: MacSession;
-  /** Why the turn can't have the engine's Mac now: another run has it. */
-  macInUse?(turnId: string): string | undefined;
+  /** Why the turn can't have the engine's Mac now: another run has it. `named`: with its bot. */
+  macInUse?(turnId: string, named: boolean): string | undefined;
   /** Set by the engine server once it listens; until then no session gets a token. */
   listening(url: string | undefined): void;
   /** Answers one request to `/mcp` that passed the server's own checks. */

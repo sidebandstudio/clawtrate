@@ -497,6 +497,27 @@ describe("Get help on the engine", () => {
     expect(folder()).not.toHaveProperty("instead");
   });
 
+  it("#5684: a program Clawtrate can't start says so in the card's words, with the same repair, and one that isn't there reads as before", () => {
+    const row = (more: object) => {
+      const program = {
+        ...{ agent: "codex" as const, state: "not-found" as const, signInCommand: null },
+        ...more,
+      };
+      const checks = engineHelpChecks({ agents: [program], lowOnSpace: false }, OWNER);
+      return checks.find(({ id }) => id === "program")!;
+    };
+    expect(row({ launcherRefused: true })).toMatchObject({
+      line: "Clawtrate can't start Codex on this Mac.",
+      reason: "Bots on it can't answer until there's a copy Clawtrate can start.",
+      fix: "install",
+    });
+    expect(row({})).toMatchObject({
+      line: "Codex isn't installed on this Mac.",
+      reason: "Bots on it can't answer until it is.",
+      fix: "install",
+    });
+  });
+
   it("#3617: signing in and installing on the engine's computer is offered to who may change it, and the rest read where", () => {
     const line = (state: "not-signed-in" | "not-found", more: object) => {
       const { bot: _, ...answer } = {

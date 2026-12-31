@@ -2872,6 +2872,26 @@ if (process.argv[2] === "serve") {
     },
   );
 
+  it("#7300: the bot that has the Mac is one to answer only while it waits for an answer", async () => {
+    const e = await engine({ computerHost: standInMac(PNG.toString("base64")).host });
+    for (const botId of ["ada", "bo"]) e.commit("computer.permission", { botId, on: true });
+    const ada = await e.working();
+    const shot = { action: "screenshot" };
+    expect((await (await e.client(ada.token)).call("computer", shot)).error).toBe(false);
+    const bo = await e.client((await e.working("bo")).token);
+    const told = async () => (await bo.call("computer", shot)).text;
+    expect(await told()).toMatch(/^Ada is using .+\. Stop Ada first\.$/);
+    const request = { turnId: e.record.snapshot(ada.taskId).turns[0]!.id, requestId: "question" };
+    const options = [{ id: "yes", label: "Yes" }];
+    e.commit("turn.request", {
+      ...{ ...request, kind: "question", prompt: "Which one?", options },
+      status: "open",
+    });
+    expect(await told()).toMatch(/^Ada is using .+\. Answer or stop Ada first\.$/);
+    e.commit("request.answer", { ...request, answer: { optionId: "yes" } });
+    expect(await told()).toMatch(/^Ada is using .+\. Stop Ada first\.$/);
+  });
+
   /** An approval and a bot's access, both answered by any input that lands in Clawtrate. */
   async function clawtrateOnScreen(sendLabel: string) {
     const pressed = vi.fn(() => {
@@ -6817,6 +6837,164 @@ describe("proof that a call is the engine's own", () => {
         .items.map(({ id, engineTool, engineTitle }) => ({ id, engineTool, engineTitle }));
     return { turnId, report, marks };
   };
+
+  /** The tool call, the program ending and the Mac's last count are three separate events. */
+  async function stopDuringTyping(beforeInterrupt?: Promise<void>) {
+    const began = Promise.withResolvers<void>();
+    const stopped = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<{
+      status: "failed";
+      typed?: { count: number; unsure?: true };
+    }>();
+    const perform = vi.fn<ComputerHost["perform"]>(async (action, signal) => {
+      if (action.action === "screenshot")
+        return { status: "picture", png: "AA==", width: 10, height: 10 };
+      if (action.action !== "type") return { status: "ready" };
+      signal.addEventListener("abort", () => stopped.resolve(), { once: true });
+      began.resolve();
+      return answer.promise;
+    });
+    const e = await engine({
+      computerHost: { perform, close: vi.fn() },
+      ...(beforeInterrupt && { stop: () => beforeInterrupt }),
+    });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { taskId, input, token } = await e.working();
+    const { report, turnId } = reporter(e, taskId);
+    await vi.waitFor(() => expect(e.given).toHaveLength(1));
+    const { call } = await e.client(token);
+    await call("computer", { action: "screenshot" });
+    const title = "clawtrate: computer";
+    const id = "typing";
+    const args = {
+      action: "type",
+      text: "a paragraph with enough characters to be interrupted before the end",
+    };
+    report({ id, status: "running", title, input: args });
+    const typing = call("computer", {
+      ...args,
+      [ENGINE_TICKET_ARGUMENT]: input.toolServer!.ticket!(turnId, id),
+    });
+    await began.promise;
+    const ended = until(
+      e.record,
+      (event) => event.kind === "turn.ended" && event.payload.turnId === turnId,
+    );
+    e.commit("turn.stop", { turnId });
+    await stopped.promise;
+    const item = (record = e.record) =>
+      record.snapshot(taskId).items.find((each) => each.id === id && each.turnId === turnId);
+    return { e, taskId, turnId, id, title, report, typing, ended, answer, item };
+  }
+
+  it.each([
+    [{ count: 48 }, "Typing stopped after 48 characters."],
+    [{ count: 32, unsure: true }, "Typing stopped after at least 32 characters."],
+  ] as const)(
+    "#8704: when Stop ends the run first, only the original action gets the count and keeps it on restart (%j)",
+    async (typed, detail) => {
+      const { e, taskId, turnId, id, ended, typing, answer, item } = await stopDuringTyping();
+      await ended;
+      const before = e.record.snapshot(taskId);
+      expect(before.turns[0]?.status).toBe("stopped");
+      expect(item()).toMatchObject({ status: "interrupted", detail: null });
+      const endedAt = item()?.endedAt;
+      const seen: StoredEvent[] = [];
+      const off = e.record.subscribe((event) => {
+        if (event.taskId === taskId) seen.push(event);
+      });
+      e.clock.advance(1);
+      answer.resolve({ status: "failed", typed });
+      expect(await typing).toEqual({ error: true, text: "Computer use stopped." });
+      off();
+      const row = { status: "failed", engineTool: "computer", detail };
+      expect(seen.filter((event) => event.kind === "item.changed")).toMatchObject([
+        { payload: { turnId, itemId: id, kind: "tool_call", ...row } },
+      ]);
+      expect(
+        seen.some((event) => event.kind.startsWith("turn.") || event.kind === "bot.message"),
+      ).toBe(false);
+      expect(item()).toMatchObject({ ...row, endedAt });
+      const after = e.record.snapshot(taskId);
+      expect(after.turns).toEqual(before.turns);
+      expect(after.messages).toEqual(before.messages);
+      expect(after.items).toHaveLength(before.items.length);
+      expect(e.record.readers()["task.item"]!({ taskId, turnId, itemId: id })).toMatchObject({
+        value: { item: { detail: "Computer use stopped." } },
+      });
+      await e.runner.close();
+      e.record.close();
+      expect(item(testRecord(e.path))).toMatchObject({ ...row, endedAt });
+    },
+  );
+
+  it("#8704: a count before the end survives the program closing its open call as interrupted", async () => {
+    const release = Promise.withResolvers<void>();
+    const { e, taskId, id, title, report, ended, typing, answer, item } = await stopDuringTyping(
+      release.promise,
+    );
+    answer.resolve({ status: "failed", typed: { count: 1, unsure: true } });
+    await typing;
+    expect(e.record.snapshot(taskId).turns[0]?.status).toBe("running");
+    const row = { status: "failed", detail: "Typing stopped after at least 1 character." };
+    expect(item()).toMatchObject(row);
+    report({ id, title, status: "interrupted" });
+    release.resolve();
+    await ended;
+    expect(item()).toMatchObject(row);
+  });
+
+  it("#8704: an older Mac that gives no count leaves the stopped action without a result", async () => {
+    const { ended, answer, typing, item } = await stopDuringTyping();
+    await ended;
+    const before = item();
+    answer.resolve({ status: "failed" });
+    await typing;
+    expect(item()).toEqual(before);
+    expect(item()).toMatchObject({ status: "interrupted", detail: null });
+  });
+
+  it("#8704: a new run can reuse the item id before the old count arrives and receives no new work", async () => {
+    const { e, taskId, id, title, ended, answer, typing, item } = await stopDuringTyping();
+    await ended;
+    const began = until(
+      e.record,
+      (event) => event.kind === "turn.began" && event.taskId === taskId,
+    );
+    e.commit("message.send", { taskId, text: "Continue" });
+    const turnId = String((await began).payload.turnId);
+    await vi.waitFor(() => expect(e.given).toHaveLength(2));
+    for (const hear of e.listening.at(-1) ?? [])
+      hear({ type: "work_item", kind: "tool_call", turnId, id, title, status: "running" });
+    const row = () =>
+      e.record.snapshot(taskId).items.find((each) => each.turnId === turnId && each.id === id);
+    expect(row()).toMatchObject({ status: "running", detail: null });
+    const before = e.record.snapshot(taskId);
+    answer.resolve({ status: "failed", typed: { count: 16 } });
+    await typing;
+    expect(item()?.detail).toBe("Typing stopped after 16 characters.");
+    expect(row()).toMatchObject({ status: "running", detail: null });
+    expect(e.record.snapshot(taskId).turns).toEqual(before.turns);
+    expect(e.record.snapshot(taskId).messages).toEqual(before.messages);
+    expect(e.given).toEqual(["Hello", "Continue"]);
+  });
+
+  it("#8704: restarting the engine between Stop and the count leaves the saved action alone", async () => {
+    const { e, taskId, ended, answer, typing, item } = await stopDuringTyping();
+    await ended;
+    const before = item();
+    const closed = typing.catch(() => undefined);
+    await e.runner.close();
+    e.record.close();
+    const restarted = testRecord(e.path);
+    answer.resolve({ status: "failed", typed: { count: 16 } });
+    // Closing the old session can close its client before the handler returns.
+    // Drain the old handler's promise continuations before reading the new record.
+    await closed;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(item(restarted)).toEqual(before);
+    expect(restarted.snapshot(taskId).turns[0]?.status).toBe("stopped");
+  });
 
   it.each(["this Mac", "linked"] as const)(
     "#7987: a refused line on %s leaves the completed line on the card and out of the retry",

@@ -50,7 +50,7 @@ import { cutOf, itemText } from "../message-words.ts";
 import { transcriptInSync } from "../live-flags.ts";
 import { readRoster, rosterScope } from "../roster.ts";
 import { liveRead } from "../task-model.ts";
-import { awayWords } from "../background-engine.ts";
+import { awayLine } from "../background-engine.ts";
 import { missedRunWords } from "../routines/schedule.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
 import { quotedAs, sentBy } from "../whose.ts";
@@ -285,11 +285,7 @@ function Quote({ source, leaving }: { source: BriefSource; leaving: boolean }) {
           head: task.title,
           when: rowTime(task.updatedAt ?? null),
           words: task.missedRun
-            ? missedRunWords(
-                task.missedRun,
-                now,
-                `${state.connection.computer ?? "this computer"} ${awayWords(state.connection)}`,
-              )
+            ? missedRunWords(task.missedRun, now, awayLine(state.connection, task.missedRun.why))
             : task.preview,
           note: task.preview ? null : "Nothing in it yet.",
         }

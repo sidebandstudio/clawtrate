@@ -48,7 +48,14 @@ import {
 import { hashText, walk } from "../src/bots/files.ts";
 import { startEngine } from "../src/index.ts";
 import type * as offers from "../src/offer.ts";
-import { BYTES_A_DAY, dailyCount, FILES_A_DAY, offerFile, TAKE_MS } from "../src/offer.ts";
+import {
+  BYTES_A_DAY,
+  dailyCount,
+  FILES_A_DAY,
+  NotTakenError,
+  offerFile,
+  TAKE_MS,
+} from "../src/offer.ts";
 import { RECORD } from "../src/record-copy.ts";
 import { createMachineHub, NO_FILES_THERE } from "../src/remote.ts";
 import { TOOLS_RULES } from "../src/tools/index.ts";
@@ -1817,7 +1824,7 @@ describe("a file as it is offered", () => {
     onTestFinished(() => void (sentAll = false));
     sentAll = true;
     await at.send("Send it.");
-    await refusedAs(at, "Studio has sent as many files as it can in 24 hours. Try again later.");
+    await refusedAs(at, "Studio would exceed its 24-hour transfer limit. Nothing was sent.");
     expect((await at.task()).requests).toEqual([]);
     expect(at.parts()).toBe(0);
   });
@@ -2016,4 +2023,10 @@ describe("files as they are carried between two computers", () => {
     link.close();
     await expect(last).rejects.toThrow();
   });
+});
+
+it("#8635: a daily transfer refusal identifies the computer and confirms nothing was sent", () => {
+  expect(new NotTakenError("too-many", "notes.txt", "Studio").message).toBe(
+    "Studio would exceed its 24-hour transfer limit. Nothing was sent.",
+  );
 });

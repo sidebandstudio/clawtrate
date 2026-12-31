@@ -136,9 +136,14 @@ export type Shown = {
 
 /**
  * The row a message on its way shows in, which the command that sends it names (`command`); `now`
- * when Tell it now ended its wait here, so it goes without `queue`.
+ * when Tell it now ended its wait here, so it goes without `queue`. `over` rejects once it is taken
+ * back or given up on, for what it still waits for.
  */
-export type Outgoing = { readonly id: string; readonly now?: true };
+export type Outgoing = {
+  readonly id: string;
+  readonly now?: true;
+  readonly over: Promise<never>;
+};
 
 /**
  * How long after its press, by the clock on the wall, a message whose answer a lost connection cut
@@ -2449,7 +2454,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           throw new NotAvailable();
         // Taken back, or its engine left, while it waited.
         if (going.ended) return going.over;
-        return send({ id, ...(how && { now: true as const }) });
+        return send({ id, over: going.over, ...(how && { now: true as const }) });
       });
       const answer = Promise.race([sending, going.over]).then(
         (made) => {

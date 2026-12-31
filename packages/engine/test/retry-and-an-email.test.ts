@@ -48,7 +48,7 @@ const DECLINED = {
   error: false,
 };
 const UNKNOWN = {
-  text: `Gmail did not confirm whether the email from ${DESK} was sent. Don't send it again: ask the person to check the Sent folder in Gmail first.`,
+  text: `Gmail did not confirm whether the email from ${DESK} was sent. It may have gone. Don't send it again.`,
   error: true,
 };
 const CARD_CLOSED = "That question is no longer open.";

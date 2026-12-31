@@ -178,6 +178,26 @@ it.each(["archive", "remove", "role", "replace", "lead", "route", "goal", "delet
   },
 );
 
+it("#8103: picking the same helpers in another order keeps the original scheduled chat", () => {
+  const p = scheduled(true);
+  p.update({ members: [lead, other, checker] });
+  p.restart();
+  expect(p.due()).toEqual([1, 0]);
+  expect(p.get().taskId).toBe(p.taskId);
+  expect(p.last()?.status).toBe("queued");
+});
+
+it("#8103: a reordered team still has to restore every job before Run now", () => {
+  const p = scheduled(true);
+  p.update({ members: [lead, { ...other, role: checker.role }, { ...checker, role: other.role }] });
+  expect(p.due()).toEqual([0, 0]);
+  expect(p.run("checkin.run").status).toBe("refused");
+  p.update({ revision: 2, members: [lead, other, checker] });
+  expect(p.run("checkin.run").status).toBe("accepted");
+  expect(p.last()?.status).toBe("queued");
+  expect(p.get().enabled).toBe(false);
+});
+
 it("#6496: a name-only edit keeps the same team chat and one run after restart", () => {
   const p = scheduled();
   p.update({ name: "New name" });

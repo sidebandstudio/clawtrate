@@ -1190,6 +1190,11 @@ export function AwaySignIn({
         </div>
       </Step>
     );
+  const cancelCode = held && !(held.way === "paste" && held.sent) && (
+    <Button primary={false} onClick={cancel}>
+      {W.cancel}
+    </Button>
+  );
   if (held?.way === "device")
     return (
       <Step n={n} at="now" title={title} line={DEVICE_LINE[agent]}>
@@ -1205,11 +1210,7 @@ export function AwaySignIn({
           >
             {W.openThePage}
           </a>
-          {(row.signsInBy !== undefined || onBack) && (
-            <Button primary={false} onClick={cancel}>
-              {W.cancel}
-            </Button>
-          )}
+          {cancelCode}
           <span className="fr-sp" />
           {waiting(W.waitingForEntry)}
         </div>
@@ -1255,6 +1256,7 @@ export function AwaySignIn({
         {!held.sent && <PasteCode code={code} onChange={setCode} onSubmit={send} />}
         {instead}
         <div className="fr-acts">
+          {cancelCode}
           {waiting(held.sent ? W.waitingFor(facts.name) : W.waitingForCode)}
         </div>
       </Step>
@@ -1278,6 +1280,7 @@ export function AwaySignIn({
         >
           {W.openSignInPage}
         </Button>
+        {cancelCode}
       </div>
     </Step>
   );
@@ -2549,7 +2552,10 @@ export function FirstRun({
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
-    else if (missing) line = W.cantInstall(computer, facts.maker);
+    else if (missing)
+      line = row.launcherRefused
+        ? W.cantStartCopy(facts.name, computer, facts.maker)
+        : W.cantInstall(computer, facts.maker);
     else if (off) line = W.untried(facts.name, row.programUntried!);
     else if (signsIn) line = W.noFreeModels;
     else if (signedOut) line = W.signInThere(facts.name);

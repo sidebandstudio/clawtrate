@@ -842,7 +842,9 @@ for (const theme of ["dark", "light"] as const) {
           /New · 3 chats · 1 skill/,
         ]);
         await expect(opened.getByRole("checkbox").nth(1)).not.toBeChecked();
-        await expect(opened.getByRole("button", { name: "Bring over what's new" })).toBeVisible();
+        await expect(
+          opened.getByRole("button", { name: "Bring over what's new and add 1 bot", exact: true }),
+        ).toBeVisible();
         await picture(page, name("again"));
       });
 
@@ -1021,6 +1023,9 @@ for (const theme of ["dark", "light"] as const) {
         await expect(opened.getByRole("checkbox").nth(0)).not.toBeChecked();
         for (const at of [1, 2, 3])
           await expect(opened.getByRole("checkbox").nth(at)).toBeChecked();
+        await expect(
+          opened.getByRole("button", { name: "Bring over what's new and add 2 bots", exact: true }),
+        ).toBeVisible();
         await picture(page, name("stopped-partway-checked"));
       });
 
@@ -1540,7 +1545,9 @@ for (const theme of ["dark", "light"] as const) {
         page,
       }) => {
         const opened = await choose(page, theme, AGAIN);
-        await opened.getByRole("button", { name: "Bring over what's new" }).click();
+        await opened
+          .getByRole("button", { name: "Bring over what's new and add 1 bot", exact: true })
+          .click();
         await running(page, { ...RUNNING, bots: { done: 0, total: 2 } });
         await answers(page, {
           importResult: {

@@ -93,6 +93,21 @@ describe("#3537: why a run was skipped", () => {
     }
   });
 
+  it("#6703: a missed run says the computer was asleep or without Clawtrate only where the engine does", () => {
+    const status = "skipped-missed";
+    for (const [reason, missed] of [
+      ["The computer was asleep when it was due.", "asleep"],
+      ["Clawtrate was closed when it was due.", "closed"],
+    ])
+      expect(runOf({ ...run, status, reason } as never)).toMatchObject({ skip: "missed", missed });
+    const reason = "Its time was missed.";
+    expect(runOf({ ...run, status, reason } as never)).not.toHaveProperty("missed");
+    // Another skip's words never tell of it.
+    const asleep = "The computer was asleep when it was due.";
+    const busy = runOf({ ...run, status: "skipped-busy", reason: asleep } as never);
+    expect(busy).not.toHaveProperty("missed");
+  });
+
   it("#4319: a routine and its run skipped for the bot's daily run limit say so", () => {
     const status = "skipped-run-limit";
     const reason = "Its bot had used its 20 runs for the day.";

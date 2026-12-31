@@ -362,7 +362,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(page.getByText(/Choose channel|Read channel|Post a reply/)).toHaveCount(0);
         await expect(canDo).toContainText("Ask my bot");
         await expect(canDo).toContainText(
-          "On any message in Slack, open “…”, then Connect to apps. It works in every channel, and you alone see the answer.",
+          "On a Slack message, open “…”, then Connect to apps. Link the channel or your direct messages in that workspace first. Only you see the answer.",
         );
         await expect(canDo).toContainText(SEND_FILES);
         await expect(canDo).toContainText("Answers in Slack carry the bot's name.");

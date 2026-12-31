@@ -16,29 +16,45 @@ export type Shown = Extract<FileRead, { status: "content" }> & {
   text: string | null;
 };
 
-/**
- * Every chunk of a transfer, put together: exactly `bytes` of them, or a sentence
- * saying what went wrong. The transfer ends with its last chunk.
- */
+type Collected = Uint8Array | { status: "failed"; message: string };
+
+/** The last chunk ends a transfer. Release it sooner if the reader has moved on. */
+export function collectBytes(
+  bridge: ClawtrateBridge,
+  transfer: FileTransferStart,
+  bytes: number,
+): Promise<Collected>;
+export function collectBytes(
+  bridge: ClawtrateBridge,
+  transfer: FileTransferStart,
+  bytes: number,
+  current: () => boolean,
+): Promise<Collected | null>;
 export async function collectBytes(
   bridge: ClawtrateBridge,
   transfer: FileTransferStart,
   bytes: number,
-): Promise<Uint8Array | { status: "failed"; message: string }> {
+  current: () => boolean = () => true,
+): Promise<Collected | null> {
   const parts: Uint8Array[] = [];
-  const first = fromBase64(transfer.data);
-  if (!first) return { status: "failed", message: "The file's content could not be read." };
-  parts.push(first);
+  let received = 0;
   try {
-    for (let index = 1; index < transfer.chunks; index += 1) {
-      const chunk = await bridge.invoke({ type: "readFileChunk", id: transfer.id!, index });
+    for (let index = 0; index < transfer.chunks; index += 1) {
+      const chunk =
+        index === 0
+          ? transfer
+          : await bridge.invoke({ type: "readFileChunk", id: transfer.id!, index });
+      received = index + 1;
+      if (!current()) return null;
       const part = fromBase64(chunk.data);
       if (!part) throw new Error("The file's content could not be read.");
       parts.push(part);
     }
   } catch (error) {
-    if (transfer.id) void bridge.send({ type: "releaseFile", id: transfer.id });
     return { status: "failed", message: error instanceof Error ? error.message : String(error) };
+  } finally {
+    if (received < transfer.chunks && transfer.id)
+      void bridge.send({ type: "releaseFile", id: transfer.id });
   }
   const data = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
   let at = 0;

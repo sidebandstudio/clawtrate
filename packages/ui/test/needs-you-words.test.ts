@@ -614,6 +614,11 @@ describe("#3783: a plan's limit, apart from the runs counted", () => {
     expect(states.notThere.kind !== "shown" && states.notThere.line).toBe(
       "Claude Code isn't on this Mac, so its limits can't be read.",
     );
+    // #5684: a launcher of it is there, and can't be started.
+    const refused = plan([window()], { status: "not-found", refused: true });
+    expect(refused.kind !== "shown" && refused.line).toBe(
+      "Clawtrate can't start Claude Code on this Mac, so its limits can't be read.",
+    );
     expect(states.offline.kind !== "shown" && states.offline.line).toMatch(
       /^Can't reach this Mac, so no limits are shown now\. Last read \d+:\d\d\s[AP]M\.$/,
     );

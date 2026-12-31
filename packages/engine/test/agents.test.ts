@@ -4102,6 +4102,72 @@ async function windowsWork(
 }
 
 describe("a sign-in on Windows", () => {
+  it("#5684: a launcher Clawtrate doesn't start is said beside not-found, kept by a look cut short, and gone once a program is found", async () => {
+    let now: AgentLook = { found: false, launcherRefused: true };
+    let hangs = false;
+    const adapter = {
+      kind: "codex",
+      look: async () => (hangs ? new Promise<never>(() => {}) : now),
+    } as unknown as AgentAdapter;
+    const windows = windowsComputer({});
+    const agents = new Map([["codex", adapter]]);
+    const { work, clock, entry, call } = setUpWork({ platform: "win32", windows, agents });
+    await work.lookAll();
+    expect(entry("codex")).toMatchObject({ state: "not-found", launcherRefused: true });
+    // Nothing more is offered for it, and no path is told.
+    expect(entry("codex")).toMatchObject({ canInstall: false, canSignIn: false });
+    expect(JSON.stringify(entry("codex"))).not.toContain(".cmd");
+    hangs = true;
+    clock.advance(LOOK_AGAIN_MS);
+    const looked = call("agents.look", { subscription: "codex", fresh: true });
+    await settle();
+    // Kept while that look runs, for what reads the row then.
+    expect(entry("codex")).toMatchObject({ launcherRefused: true });
+    clock.advance(LOOK_DEADLINE_MS);
+    await looked;
+    expect(entry("codex")).toMatchObject({
+      state: "not-found",
+      launcherRefused: true,
+      checkFailed: "timed-out",
+    });
+    hangs = false;
+    for (const next of [{ found: false }, { found: true, signedIn: false }] as AgentLook[]) {
+      now = next;
+      clock.advance(LOOK_AGAIN_MS);
+      await call("agents.look", { subscription: "codex", fresh: true });
+      expect(entry("codex").state).toBe(next.found ? "not-signed-in" : "not-found");
+      expect(entry("codex")).not.toHaveProperty("launcherRefused");
+    }
+  });
+
+  it("#5684: a PATH folder that answers slowly still ends in not found, never in a check that timed out", async () => {
+    let asked = 0;
+    const isFile = () => {
+      asked += 1;
+      return new Promise<boolean>((resolve) => void clock.after(6_000, () => resolve(false)));
+    };
+    const files = { isFile, real: async () => undefined, head: async () => undefined };
+    const adapter = new CodexAdapter({
+      version: "0.0.0",
+      host: { platform: "win32", arch: "x64", files },
+    });
+    const { work, clock, entry } = setUpWork({
+      platform: "win32",
+      windows: windowsComputer({}),
+      env: { Path: "\\\\gone\\tools" },
+      agents: new Map([["codex", adapter]]),
+    });
+    const looked = work.lookAll();
+    for (let step = 0; step < 4; step += 1) {
+      await settle();
+      clock.advance(6_000);
+    }
+    await looked;
+    expect(asked).toBe(2);
+    expect(entry("codex")).toMatchObject({ state: "not-found" });
+    expect(entry("codex")).not.toHaveProperty("checkFailed");
+  });
+
   it("#8657: the command to copy names the `.cmd` of a program npm installed, and is the plain one for any other", async () => {
     const npm = `${PROFILE}AppData\\Roaming\\npm\\node_modules\\`;
     const byNpm = await windowsWork(

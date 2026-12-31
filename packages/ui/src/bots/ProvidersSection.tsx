@@ -34,7 +34,7 @@ import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import type { SectionView } from "./AccountsSection.tsx";
 import { Confirm } from "./Dialog.tsx";
 import { PROVIDERS_NAME, USAGE_NAME } from "../settings-meta.ts";
-import { ENGINE_AGENT_NAMES } from "./words.ts";
+import { cantStart, ENGINE_AGENT_NAMES } from "./words.ts";
 import { useUsedUpClock } from "./used-up-clock.ts";
 import { FreeModelChoice, PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
 import {
@@ -352,8 +352,9 @@ export function useProvidersSection({
   if (adding !== null && admin && connection.engine === true) return addPage(adding);
 
   const computer = connection.computer ?? "this computer";
+  const stuck = (agent: AddAgent) => cantStart(accounts.accounts, agent);
   const missing = (agent: AddAgent) =>
-    engineAgents?.find((each) => each.agent === agent)?.state === "not-found";
+    stuck(agent) || engineAgents?.find((each) => each.agent === agent)?.state === "not-found";
   // An agent with its Set up, which opens first run's page at that agent.
   const setUpRow = (agent: AddAgent, line: string) => (
     <SettingsRow key={agent} agent={agent} title={ENGINE_AGENT_NAMES[agent]} line={line}>
@@ -420,7 +421,7 @@ export function useProvidersSection({
                 (each) =>
                   each.provider === agent && isAgentsOwn(each) && each.status === "not-found",
               ),
-            ).map((agent) => setUpRow(agent, toSetUp(agent, computer)))
+            ).map((agent) => setUpRow(agent, toSetUp(agent, computer, stuck(agent))))
           }
         />
       ) : // None at all: each agent with its Set up.
@@ -429,7 +430,10 @@ export function useProvidersSection({
           <SettingsGroup heading={PROVIDERS_WORDS.subscriptions}>
             <SettingsCard testId="no-subscriptions">
               {SET_UP_AGENTS.map((agent) =>
-                setUpRow(agent, toSetUp(agent, missing(agent) ? computer : undefined)),
+                setUpRow(
+                  agent,
+                  toSetUp(agent, missing(agent) ? computer : undefined, stuck(agent)),
+                ),
               )}
             </SettingsCard>
           </SettingsGroup>
@@ -621,7 +625,7 @@ export function useProvidersSection({
     const removable = named && admin;
     // The machine its folder is on: the one the bots run on.
     const where = connection.computer ?? "this computer";
-    const plan = planWord(account);
+    const plan = account.namesNoPaidPlan ? W.needsPaidPlan : planWord(account);
     // The list's own used-up line, judged on its clock: a run's View in Providers lands here.
     const usedUp = usedUpLine(account, now);
     const on = botsOn(account, accounts.bindings).map(

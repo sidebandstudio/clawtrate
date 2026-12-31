@@ -390,7 +390,7 @@ for (const width of [1440, 390]) {
 
       await ask();
       await expect(line.getByRole("status")).toHaveText(
-        "In Voice settings, paste your OpenAI API key and press Use OpenAI.",
+        "Dictate needs a key for OpenAI on this device.",
       );
       await line.getByRole("button", { name: "Open Voice settings" }).click();
       await field.fill(KEY);
@@ -424,7 +424,7 @@ for (const width of [1440, 390]) {
       await host.store.leave("device");
       await ask();
       await expect(line.getByRole("status")).toHaveText(
-        "Your OpenAI key is saved. In Voice settings, press Use OpenAI.",
+        "Your OpenAI key is saved, but Dictate isn't using it.",
       );
       await line.getByRole("button", { name: "Open Voice settings" }).click();
       await sheet.getByRole("button", { name: "Use OpenAI" }).click();

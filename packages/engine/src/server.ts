@@ -1645,6 +1645,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         offered: [...AGENTS],
         runsOnItsOwn: options.runsOnItsOwn === true,
         reviewsStarts: true as const,
+        ...(managing &&
+          doesOwners(viewer.standing) &&
+          Object.hasOwn(readers, "bot.folder.preview") && { projectFolders: true as const }),
         sharing: devices.sharing(),
         ...(you !== undefined && { you }),
         ...((member || onlyReads) && { cantMakeBots: true as const }),
@@ -3295,7 +3298,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           // A press taken while another task has the Mac would end the wait with nothing looked at.
           const inUse =
             request.status === "open" && request.action?.macBlocked !== undefined && !declines
-              ? tools?.macInUse?.(request.turnId)
+              ? tools?.macInUse?.(request.turnId, watchesMac(connection))
               : undefined;
           if (inUse !== undefined) return { t: "result", id, ok: false, reason: inUse };
           // Its card stays as it is while the bot's settings file can't be opened, to be pressed again.

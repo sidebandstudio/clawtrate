@@ -61,6 +61,8 @@ type ComputerStatus =
   | { status: "behind" }
   /** System Settings didn't say in time whether it asks the person something, so it wasn't sent. */
   | { status: "slow" }
+  /** The Mac did not answer a check. Nothing about its grants can be inferred. */
+  | { status: "check-timeout" }
   /** It was sent, but the host could not verify where it landed. */
   | { status: "elsewhere" }
   /**

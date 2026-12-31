@@ -1,6 +1,4 @@
-import { execFile } from "node:child_process";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import {
   characters,
   macTime,
@@ -12,7 +10,13 @@ import {
   type Typed,
 } from "../computer.ts";
 import { macPipe, screenPreview } from "./preview.ts";
-import { CaptureConfirmationRequired, NotInFront, startDriver, type Driver } from "./driver.ts";
+import {
+  CaptureConfirmationRequired,
+  NotInFront,
+  screenState,
+  startDriver,
+  type Driver,
+} from "./driver.ts";
 import {
   askLast,
   keyboardOf,
@@ -44,6 +48,7 @@ const SETTINGS_STEP_MS = 100;
 type Availability =
   | "failed"
   | "slow"
+  | "check-timeout"
   | "dialog"
   | "ready"
   | "locked"
@@ -175,7 +180,7 @@ function typedOf(text: string, sent: string, sending: boolean): Typed | undefine
 }
 
 export function macComputer(
-  check: (botInput?: boolean, stop?: AbortSignal) => Promise<Availability>,
+  check: (botInput?: boolean, stop?: AbortSignal, initial?: boolean) => Promise<Availability>,
   outside: OutsideClawtrate,
   start: (signal: AbortSignal) => Promise<Driver>,
   open?: (permission: "recording" | "accessibility") => Promise<void>,
@@ -357,7 +362,7 @@ export function macComputer(
           action.action !== "settings" &&
           action.action !== "quiet" &&
           action.action !== "screenshot";
-        const status = await check(botInput, stop);
+        const status = await check(botInput, stop, true);
         stop.throwIfAborted();
         if (action.action === "settings") {
           if (status === action.permission) await open?.(status);
@@ -450,7 +455,7 @@ export function macComputer(
             Math.max(width, height) > 1440
           )
             throw new Error("Invalid screen geometry.");
-          const after = await check();
+          const after = await check(false, stop);
           stop.throwIfAborted();
           if (after !== "ready") {
             close();
@@ -594,21 +599,14 @@ export function macComputer(
   };
 }
 
-/** Started fresh each time: an old process can keep an earlier denial. It never asks macOS for access. */
-async function screenState(helpers: string): Promise<string> {
-  const { stdout } = await promisify(execFile)(join(helpers, "ClawtrateConsole"), [], {
-    timeout: 2000,
-  });
-  return stdout.trim();
-}
-
-/** Which of the two Mac permissions the app has, for its own Settings. One it can't tell is left out. */
+/** Which of the two Mac permissions the app has, for its own Settings. A timed-out read is unknown. */
 export async function macPermissions(
   helpers: string,
   accessible: () => boolean,
-): Promise<{ recording?: boolean; accessibility: boolean }> {
-  const state = await screenState(helpers).catch(() => "failed");
+): Promise<{ recording?: boolean | null; accessibility: boolean }> {
+  const state = await screenState(helpers);
   return {
+    ...(state === "check-timeout" && { recording: null }),
     ...((state === "ready" || state === "recording") && { recording: state === "ready" }),
     accessibility: accessible(),
   };
@@ -625,7 +623,20 @@ export async function openPermission(
   accessible: () => boolean,
   open: (url: string) => Promise<void>,
 ): Promise<void> {
-  if ((await macPermissions(helpers, accessible))[permission] === false) {
+  const given = (await macPermissions(helpers, accessible))[permission];
+  if (given === undefined || given === null) return;
+  return showPermission(helpers, permission, given, open);
+}
+
+// A press on the bot's card already checked this grant in perform. Use that answer
+// immediately, without a second read whose timeout could leave the old card up.
+async function showPermission(
+  helpers: string,
+  permission: "recording" | "accessibility",
+  given: boolean,
+  open: (url: string) => Promise<void>,
+): Promise<void> {
+  if (!given) {
     const helper = macPipe({ paired: join(helpers, "ClawtrateConsole") }, "check");
     const said = await helper.read(permission === "recording" ? "r" : "a");
     helper.close();
@@ -649,10 +660,10 @@ export function appComputer(
   const preview = screenPreview(join(helpers, "ClawtrateConsole"), userStopped);
   const helper = macPipe(join(helpers, "ClawtrateConsole"), "input");
   const host = macComputer(
-    async (botInput, stop) => {
-      const state = await screenState(helpers);
-      if (state === "locked" || state === "display") return state;
-      if (state !== "ready" && state !== "recording") return "locked";
+    async (botInput, stop, initial) => {
+      const state = await screenState(helpers, stop, initial === true);
+      if (state === "locked" || state === "display" || state === "check-timeout") return state;
+      if (state !== "ready" && state !== "recording") return "failed";
       if (!accessible()) return "accessibility";
       if (!botInput || state !== "ready") return state;
       // A prompt or a sheet in System Settings is only the person's, whether or not the bot saw it.
@@ -671,7 +682,7 @@ export function appComputer(
     },
     outsideClawtrate(helper),
     (signal) => startDriver(join(helpers, "cua-driver"), signal, { appId }),
-    (permission) => openPermission(helpers, permission, accessible, open),
+    (permission) => showPermission(helpers, permission, false, open),
     false,
     keyboardOf(held, helper),
     inputUse(helper),

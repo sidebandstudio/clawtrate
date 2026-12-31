@@ -33,7 +33,7 @@ import {
 } from "./kept-file-lists.ts";
 import { isKeptSend, savedUpload, type KeptSendFile } from "./kept-sends.ts";
 import { unnamed, type SavedFile } from "./private-files.ts";
-import { holdFiles, reachable } from "./unsent-here.ts";
+import { holdFiles, onReachable, reachable } from "./unsent-here.ts";
 
 export { restoredReading, type Attached } from "./kept-file-lists.ts";
 
@@ -758,8 +758,13 @@ function sweepFiles(bridge: Host): void {
 
 /** Since when the chat of a draft with files is gone, though Undo may still bring it back. */
 const goneSince = new Map<string, number>();
-function letGoOfGoneChats(now: number) {
+const endGone = () => {
   for (const key of goneSince.keys()) if (!kept.has(key) || reachable(key)) goneSince.delete(key);
+};
+// As Undo brings it back, not at the next look: deleted again before that, its time starts anew.
+onReachable(endGone);
+function letGoOfGoneChats(now: number) {
+  endGone();
   for (const [key, files] of [...kept]) {
     // What the disk has stays as long as the draft's words do.
     const ids = heldIds(files.filter(isOnlyHere));

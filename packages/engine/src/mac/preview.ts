@@ -20,14 +20,14 @@ export function macPipe(
     const lines = createInterface({ input: child.stdout });
     let pending: ((result: string) => void) | undefined;
     let timer: ReturnType<typeof setTimeout>;
-    const stop = () => {
+    const stop = (answer = "failed") => {
       if (active?.stop !== stop) return;
       active = undefined;
       clearTimeout(timer);
       lines.close();
       child.stdin.destroy();
       child.kill();
-      pending?.("failed");
+      pending?.(answer);
     };
     // Session loss must end input, including a helper crash or a missed reply.
     // An intentional close clears active first, so an old helper cannot stop a new turn.
@@ -67,7 +67,11 @@ export function macPipe(
         return new Promise((resolve) => {
           pending = resolve;
           clearTimeout(timer);
-          timer = setTimeout(lost, 4500);
+          // Only ? checks access alone. The installed app's i also checks for a
+          // prompt, even between pieces of text. Silence there must stop input
+          // without suggesting that the bot try the action again.
+          const checking = role === "check" && command === "?";
+          timer = setTimeout(checking ? () => stop("check-timeout") : lost, 4500);
           child.stdin.write(command);
         });
       },
