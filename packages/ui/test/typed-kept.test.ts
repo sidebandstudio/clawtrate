@@ -503,6 +503,19 @@ it("#7086: a message counts as unsent for its own engine alone, with words, with
   expect(at.unsentAt("e1")).toBe(true);
 });
 
+it("#8068: waiting for Undo keeps just that bot's drafts through the first complete list", async () => {
+  const at = await start(() => import("../src/bots/forget-typed.ts"));
+  await typeAll("e1", "moss", "beds");
+  await typeAll("e1", "fern", "pond");
+  at.forgetBotLater("e1", "moss", ["beds"]);
+  at.forgetBotLater("e1", "fern", ["pond"]);
+  at.endGone("e1", [], true, (id) => id === "moss");
+  expect(left("knowledge:moss")).not.toEqual([]);
+  expect([...left("fern"), ...left("pond")]).toEqual([]);
+  at.finishBotDelete("e1", "moss", false);
+  expect(storage.size).toBe(0);
+});
+
 it("#4124: a deleted bot takes along what was typed for it and its tasks, at the next start while Undo can bring it back", async () => {
   const load = () => import("../src/bots/forget-typed.ts");
   let at = await start(load);

@@ -66,6 +66,13 @@ function tasksIn(note: string): string[] {
     return [];
   }
 }
+/** The list settled Undo. Only a bot still missing takes its drafts with it. */
+export function finishBotDelete(engineId: string, botId: string, listed: boolean): void {
+  const key = goneAt(engineId) + botId;
+  if (!listed) forgetBot(engineId, botId, tasksIn(readDraft(key)));
+  writeDraft(key, "");
+}
+
 /** How the keys of the replies in an engine's threads start (`forgetWords`). */
 const threadsOf = (engineId: string) => `[${JSON.stringify(`engine:${engineId}`)},`;
 /** The tasks of an engine's bots with a reply typed in a thread, by the bot. */
@@ -89,16 +96,18 @@ export function endGone(
   engineId: string,
   bots: readonly Pick<Bot, "id" | "createdAt">[],
   whole = bots.length < MAX_BOTS,
+  mayReturn: (botId: string) => boolean = () => false,
 ): void {
   if (read.has(engineId)) return;
   adoptInstructions(engineId, bots);
   // One that isn't whole can identify those it includes, but says nothing about the rest.
   if (!whole) return;
   read.add(engineId);
-  const there = (botId: string) => bots.some((bot) => bot.id === botId);
+  const there = (botId: string) => mayReturn(botId) || bots.some((bot) => bot.id === botId);
   const start = goneAt(engineId);
   for (const key of draftKeys(start)) {
     const botId = key.slice(start.length);
+    if (mayReturn(botId)) continue;
     const tasks = tasksIn(readDraft(key));
     writeDraft(key, "");
     if (!there(botId)) forgetBot(engineId, botId, tasks);
@@ -151,13 +160,21 @@ export function unsentAt(engineId: string | null): boolean {
   return typed.some(hasWords) || heldKeys(`${engine}|`).length > 0;
 }
 
+const forgotten = new Set<(engineId: string) => void>();
+export function onComputerForgotten(listener: (engineId: string) => void): () => void {
+  forgotten.add(listener);
+  return () => forgotten.delete(listener);
+}
+
 /** The computer was removed from this app: all that was typed for its engine goes with it. */
 export function forgetComputer(engineId: string | null): void {
   if (engineId === null) return;
+  read.delete(engineId);
   forgetWords(engineId);
   forgetInstructionsOf(engineId);
   forgetAppWrites(engineId);
   forgetSheets(engineId);
+  for (const listener of forgotten) listener(engineId);
 }
 
 /**

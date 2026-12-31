@@ -763,7 +763,8 @@ describe("Undo of a delete that kept the bot's folder", () => {
     const { home, me, botId, undo, sent } = await deleted();
     const place = join(home, "bots", botId);
     mkdirSync(place);
-    const taken = { kind: "refused", message: "Another folder is in its place.", again: true };
+    const message = "Another folder is in its place.";
+    const taken = { kind: "refused", message, again: true, answered: true };
     expect(await undo()).toEqual(taken);
     // The same reason again is this try's own answer.
     expect(await undo()).toEqual(taken);
@@ -771,6 +772,34 @@ describe("Undo of a delete that kept the bot's folder", () => {
     rmSync(place, { recursive: true });
     expect(await undo()).toEqual({ kind: "restored" });
     expect(sent()).toHaveLength(3);
+  });
+
+  it("#8068: a final refusal of Undo asks once for the current list of bots", async () => {
+    const { home, me, undo } = await deleted();
+    rmSync(join(home, "bots", ".removed"), { recursive: true });
+    const follows = () =>
+      me.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.t === "follow" && frame.stream === "shell");
+    const before = follows().length;
+    const list = Promise.withResolvers<void>();
+    me.hold.when = (frame) => frame.t === "shell" && follows().length > before;
+    me.hold.onHeld = list.resolve;
+    const answer = undo();
+    expect(await Promise.race([list.promise.then(() => "list"), answer.then(() => "answer")])).toBe(
+      "list",
+    );
+    me.hold.frames[0]!.deliver();
+    expect(await answer).toMatchObject({ kind: "refused", again: false });
+    expect(follows()).toHaveLength(before + 1);
+  });
+
+  it("#8068: losing the list after a final refusal ends the wait without offering Undo again", async () => {
+    const { home, me, undo } = await deleted();
+    rmSync(join(home, "bots", ".removed"), { recursive: true });
+    me.cut.after = (frame) => frame.t === "follow" && frame.stream === "shell";
+    expect(await undo()).toEqual({ kind: "refused", message: "Its folder is gone.", again: false });
+    expect(me.cut.after).toBeNull();
   });
 
   it("#4726: with its folder gone, the bot stays deleted and Undo isn't offered again", async () => {
