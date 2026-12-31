@@ -498,14 +498,19 @@ describe("the first-run page on the engine", () => {
     run.opened();
     await until(run.client, (state) => row(state, "claude")?.state === "not-signed-in");
     const other = await peer(run.address);
-    expect(await run.apply({ type: "signInAgent", agent: "claude" })).toMatchObject({
-      link: ADDRESS,
-    });
+    const start = await run.apply({ type: "signInAgent", agent: "claude" });
+    expect(start).toMatchObject({ link: ADDRESS });
+    const attempt = (start as { id: string }).id;
     run.engineClock.advance(SIGN_IN_SLOW_MS);
     await until(other.client, (state) => row(state, "claude")?.signInSlow);
-    await run.apply({ type: "sendAgentSignInCode", agent: "claude", code: PASTED });
+    await run.apply({ type: "sendAgentSignInCode", agent: "claude", code: PASTED, attempt });
     expect(run.written).toEqual([`${PASTED}\n`]);
-    const refused = run.apply({ type: "sendAgentSignInCode", agent: "claude", code: PASTED });
+    const refused = run.apply({
+      type: "sendAgentSignInCode",
+      agent: "claude",
+      code: PASTED,
+      attempt,
+    });
     await expect(refused).rejects.toThrow("No sign-in of yours is waiting for a code.");
     run.signIns("claude")[0]!.exit(1);
     await until(run.client, (state) => row(state, "claude")?.lastSignIn === "code-refused");

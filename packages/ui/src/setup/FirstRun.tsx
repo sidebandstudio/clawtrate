@@ -686,7 +686,8 @@ function SigningIn({
           <i className="fr-dot" data-tone="wait" />
           {W.waitingFor(name)}
         </span>
-        {slow && link ? (
+        {/* Its own sign-in's alone: never while the engine says another runs. */}
+        {slow && link && link.id === row.signingInId ? (
           <PageAgain
             key={`page-${link.id}`}
             agent={agent}
@@ -773,6 +774,7 @@ function PageAgain({
         type: "sendAgentSignInCode",
         agent,
         code: given,
+        attempt: link.id,
         ...(profileId !== undefined && { profileId }),
       })
       .catch(() => {
@@ -1367,6 +1369,10 @@ function StopStep({
   );
 }
 
+/** The page holds a link whose sign-in isn't the one that runs now: seen running or not, it's over. */
+const linkIsOver = (row: EngineAgent, link: PageLink | undefined): boolean =>
+  link !== undefined && anotherRuns(row, link.id);
+
 /** A sign-in the page started is over, or its row shows another: its link goes too. */
 const GONE = { signIn: undefined, attempt: undefined, link: undefined } as const;
 
@@ -1424,6 +1430,7 @@ export function SubscriptionSignIn({
   );
   const stop = stops.of(agent);
   const was = mine.signIn;
+  if (linkIsOver(own, mine.link)) change({ link: undefined });
   if ((was === "pending" || was === "started" || was === "running") && endedOf(own, mine.attempt))
     change(GONE);
   // Seen running, and another runs now: this page shows that one.
@@ -1916,6 +1923,7 @@ export function FirstRun({
     )
       mark(each.agent, { missed: undefined });
     const was = done[each.agent]?.signIn;
+    if (linkIsOver(each, done[each.agent]?.link)) mark(each.agent, { link: undefined });
     const waiting = was === "pending" || was === "started" || was === "running";
     if (waiting && endedOf(each, done[each.agent]?.attempt) !== undefined) mark(each.agent, GONE);
     // Seen running, and another runs now: the row shows that one.

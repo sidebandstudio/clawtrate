@@ -188,6 +188,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(claude.getByText("Waiting for Claude Code")).toBeFocused();
       expect((await calls(page)).at(-1)).toEqual({
         ...{ type: "sendAgentSignInCode", agent: "claude", code: "made-up-code" },
+        attempt: "one",
       });
     });
 

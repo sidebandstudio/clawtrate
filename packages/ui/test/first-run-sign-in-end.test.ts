@@ -1224,7 +1224,7 @@ describe("a sign-in here whose page may not have opened", () => {
     expect(page.texts()).toContain(W.codeFromPage);
     await page.paste(" made-up-code ", 2);
     expect(page.codes).toEqual([
-      { type: "sendAgentSignInCode", agent: "claude", code: "made-up-code" },
+      { type: "sendAgentSignInCode", agent: "claude", code: "made-up-code", attempt: "attempt-1" },
     ]);
     expect(page.asksCode()).toBe(false);
     expect(page.status()).toBe(W.waitingFor("Claude Code"));
@@ -1283,6 +1283,43 @@ describe("a sign-in here whose page may not have opened", () => {
     expect(page.every()).not.toContain(W.openPageAgain);
     await page.give(slow());
     expect(page.every()).not.toContain(W.openPageAgain);
+  });
+
+  it("#8994: nor where this page never saw its own run: another that runs since shows neither its link nor its code field", async () => {
+    // The row of the sign-in here never came: the next one to come is another window's.
+    const page = await open(row({ ...CLAUDE, signingInId: null }));
+    await page.press(W.signIn);
+    await page.answer(0, { result: "started", id: "attempt-1", link: LINK, takesCode: true });
+    const since = { signingInId: "attempt-3", lastSignInId: "attempt-2" };
+    for (const change of [{ ...since, lastSignIn: "not-finished" } as const, { ...since }]) {
+      await page.give(slow({ ...CLAUDE, ...change }));
+      expect(page.every()).toEqual([W.startAgain, W.cancel, W.copy]);
+      expect(page.asksCode()).toBe(false);
+    }
+    // Gone for good, whatever a later row says.
+    await page.give(slow(CLAUDE));
+    expect(page.every()).not.toContain(W.openPageAgain);
+  });
+
+  it("#8994: nor on a named subscription's card", async () => {
+    const page = await subscription();
+    await page.press(W.signIn);
+    await page.answer(0, { result: "started", id: "attempt-1", link: LINK, takesCode: true });
+    const slowly = { ownSigningIn: true, ownSignInSlow: true } as const;
+    await page.giveOwn({ ...slowly, ownSigningInId: "attempt-3", ownLastSignInId: "attempt-2" });
+    expect(page.every()).toEqual([W.startAgain, W.signInWithCode, W.cancel]);
+    await page.giveOwn({ ...slowly, ownSigningInId: "attempt-1" });
+    expect(page.every()).toEqual([W.startAgain, W.signInWithCode, W.cancel]);
+  });
+
+  it("#8994: nor when the first row after the connection came back is another's", async () => {
+    const page = await open(row({ ...CLAUDE, signingInId: null }));
+    await page.press(W.signIn);
+    await page.answer(0, { result: "started", id: "attempt-1", link: LINK, takesCode: true });
+    await page.reconnect();
+    await page.give(slow({ ...CLAUDE, signingInId: "attempt-3", lastSignInId: null }));
+    expect(page.every()).toEqual([W.startAgain, W.cancel, W.copy]);
+    expect(page.asksCode()).toBe(false);
   });
 
   for (const [agent, command] of [
@@ -1523,7 +1560,10 @@ describe("a sign-in here whose page may not have opened", () => {
     await page.press(W.openPageAgain);
     await page.paste("made-up-code");
     expect(page.codes).toEqual([
-      { type: "sendAgentSignInCode", agent: "codex", code: "made-up-code", profileId: "codex:w" },
+      {
+        ...{ type: "sendAgentSignInCode", agent: "codex", profileId: "codex:w" },
+        ...{ code: "made-up-code", attempt: "attempt-1" },
+      },
     ]);
     await page.press(W.signInWithCode);
     const ended = { ownLastSignIn: "not-finished", ownLastSignInId: "attempt-1" } as const;

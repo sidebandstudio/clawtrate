@@ -1368,8 +1368,17 @@ export type BridgeCommand =
       ref?: string;
       attempt?: string;
     }
-  /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
-  | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string; profileId?: string }
+  /**
+   * The code a sign-in's page showed, for that sign-in alone: kept nowhere. One on the engine's own
+   * computer is named by its mark, `attempt`: without it, or once another runs, the engine refuses.
+   */
+  | {
+      type: "sendAgentSignInCode";
+      agent: EngineAgentKind;
+      code: string;
+      attempt?: string;
+      profileId?: string;
+    }
   /**
    * On the engine, one question asked of a subscription's own agent outside any bot or task, on
    * the model named, with the shape its answer must have when one is given; no task is made and
@@ -5355,13 +5364,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (account !== undefined && !account.startsWith(`${agent}:`))
         throw new Error("invalid account");
       const named = account === undefined ? {} : { profileId: account };
+      const attempt = command.attempt !== undefined && {
+        attempt: id(command.attempt, "sign-in attempt"),
+      };
       if (command.type === "sendAgentSignInCode")
-        return { type: command.type, agent, code: secretText(command.code), ...named };
-      if (command.away !== true)
-        return {
-          ...{ type: command.type, agent, ...named },
-          ...(command.attempt !== undefined && { attempt: id(command.attempt, "sign-in attempt") }),
-        };
+        return { type: command.type, agent, code: secretText(command.code), ...named, ...attempt };
+      if (command.away !== true) return { type: command.type, agent, ...named, ...attempt };
       const ref = command.ref === undefined ? {} : { ref: id(command.ref, "sign-in reference") };
       if (command.type === "signInAgent" && command.account !== undefined) {
         const kind = command.account;

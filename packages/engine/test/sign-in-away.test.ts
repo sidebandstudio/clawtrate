@@ -1065,13 +1065,14 @@ describe("a sign-in on this computer, with the link its program prints", () => {
     const engine = await awayEngine({ here: true });
     const { read } = claudeScript(engine.folder, ["Opening browser to sign in…", LINK, "Paste >"]);
     const phone = await engine.device();
-    expect(await startHere(engine, "claude")).toEqual({
+    const start = await startHere(engine, "claude");
+    expect(start).toEqual({
       ...{ result: "started", id: expect.any(String), link: LINK, takesCode: true },
     });
     // Its page opens as before: nothing stands in for the browser.
     expect(read("args")).toBe("auth login");
     expect(read("browser")).toBe("");
-    const code = { agent: "claude", code: PASTED };
+    const code = { agent: "claude", code: PASTED, attempt: start.id };
     expect(await ask(phone.peer, "agent.sign-in.code", code)).toEqual(NO_CODE_WAITED);
     expect(await ask(engine.me, "agent.sign-in.code", { ...code, code: "two words" })).toEqual(
       NOT_A_CODE,
@@ -1083,21 +1084,64 @@ describe("a sign-in on this computer, with the link its program prints", () => {
     expect(read("got")).toBe(PASTED);
   });
 
+  it("#8994: a late code for a sign-in that is over never reaches the one another window started since, which still takes its own", async () => {
+    const engine = await awayEngine({ here: true });
+    const { read } = claudeScript(engine.folder, [LINK]);
+    const other = await owner(engine.server.port);
+    const first = await startHere(engine, "claude");
+    expect(await ask(other, "agent.sign-in.stop", { agent: "claude" })).toEqual({
+      value: { result: "stopped" },
+    });
+    await until(() => expect(engine.entry("claude").signingIn).toBe(false));
+    const next = LINK.replace("claude.com", "claude.ai");
+    claudeScript(engine.folder, [next]);
+    const { value } = (await ask(other, "agent.sign-in", { agent: "claude" })) as { value: Frame };
+    expect(value).toMatchObject({ result: "started", link: next });
+    const send = (from: typeof other, code: string, attempt?: unknown) =>
+      ask(from, "agent.sign-in.code", { agent: "claude", code, ...(attempt ? { attempt } : {}) });
+    // The first window's page, whose sign-in the other one stopped; and one that names none.
+    for (const late of [first.id, randomUUID(), "x", undefined])
+      expect(await send(engine.me, "made-up-late", late)).toEqual(NO_CODE_WAITED);
+    engine.claude.state.signed = true;
+    expect(await send(other, PASTED, value.id)).toEqual({ value: { result: "sent" } });
+    await until(() => expect(engine.entry("claude").lastSignIn).toBe("finished"));
+    expect(read("got")).toBe(PASTED);
+  });
+
+  it("#8994: a late code for a sign-in here never reaches one from another computer that its owner started since", async () => {
+    const engine = await awayEngine({ here: true });
+    const { read } = claudeScript(engine.folder, [LINK]);
+    const id = (await startHere(engine, "claude")).id as string;
+    await ask(engine.me, "agent.sign-in.stop", { agent: "claude" });
+    await until(() => expect(engine.entry("claude").signingIn).toBe(false));
+    expect(await ask(engine.me, "agent.sign-in.away", { agent: "claude" })).toMatchObject({
+      value: { result: "started" },
+    });
+    const send = (code: string, attempt?: string) =>
+      ask(engine.me, "agent.sign-in.code", { agent: "claude", code, ...(attempt && { attempt }) });
+    expect(await send("made-up-late", id)).toEqual(NO_CODE_WAITED);
+    engine.claude.state.signed = true;
+    expect(await send(PASTED)).toEqual({ value: { result: "sent" } });
+    await until(() => expect(engine.entry("claude").lastSignIn).toBe("finished"));
+    expect(read("got")).toBe(PASTED);
+  });
+
   it("#8994: a code that doesn't sign in ends it as code-refused", async () => {
     const engine = await awayEngine({ here: true });
     claudeScript(engine.folder, [LINK], { status: 1 });
-    await startHere(engine, "claude");
-    await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED });
+    const { id } = await startHere(engine, "claude");
+    await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED, attempt: id });
     await until(() => expect(engine.entry("claude").lastSignIn).toBe("code-refused"));
   });
 
   it("#8994: answers with Codex's link, which signs in by itself: no code is taken", async () => {
     const engine = await awayEngine({ here: true });
     codexScript(engine.folder, ["Starting local login server.", "", CODEX_LINK, "", "Or --x"]);
-    expect(await startHere(engine, "codex")).toEqual({
+    const start = await startHere(engine, "codex");
+    expect(start).toEqual({
       ...{ result: "started", id: expect.any(String), link: CODEX_LINK },
     });
-    const code = { agent: "codex", code: PASTED };
+    const code = { agent: "codex", code: PASTED, attempt: start.id };
     expect(await ask(engine.me, "agent.sign-in.code", code)).toEqual(NO_CODE_WAITED);
   });
 
@@ -1188,13 +1232,13 @@ describe("a sign-in on this computer, with the link its program prints", () => {
   it("#8994: once its program has ended the row no longer says that it waits, before the look after it is in", async () => {
     const engine = await awayEngine({ here: true });
     claudeScript(engine.folder, [LINK], { status: 1 });
-    await startHere(engine, "claude");
+    const { id } = await startHere(engine, "claude");
     engine.clock.advance(SIGN_IN_SLOW_MS);
     expect(engine.entry("claude").signInSlow).toBe(true);
     await settle();
     const held = Promise.withResolvers<void>();
     engine.claude.state.hold = held.promise;
-    await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED });
+    await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED, attempt: id });
     await until(() => expect(engine.entry("claude")).not.toHaveProperty("signInSlow"));
     expect(engine.entry("claude").signingIn).toBe(true);
     held.resolve();
@@ -1248,23 +1292,23 @@ describe("the address and the codes", () => {
   const here: typeof runs = {
     "#8994: Claude Code on this computer, signed in": async (engine, phone) => {
       claudeScript(engine.folder, ["Opening…", LINK, "Paste code here if prompted >"]);
-      await startHere(engine, "claude");
-      await ask(phone, "agent.sign-in.code", { agent: "claude", code: PASTED });
+      const { id: attempt } = await startHere(engine, "claude");
+      await ask(phone, "agent.sign-in.code", { agent: "claude", code: PASTED, attempt });
       engine.claude.state.signed = true;
-      await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED });
+      await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED, attempt });
       await until(() => expect(engine.entry("claude").lastSignIn).toBe("finished"));
     },
     "#8994: Claude Code on this computer, its code refused": async (engine) => {
       claudeScript(engine.folder, [LINK], { status: 1 });
-      await startHere(engine, "claude");
-      await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED });
-      await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED });
+      const { id: attempt } = await startHere(engine, "claude");
+      await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED, attempt });
+      await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED, attempt });
       await until(() => expect(engine.entry("claude").lastSignIn).toBe("code-refused"));
     },
     "#8994: Codex on this computer, waited for and cancelled": async (engine) => {
       codexScript(engine.folder, [CODEX_LINK]);
-      await startHere(engine, "codex");
-      await ask(engine.me, "agent.sign-in.code", { agent: "codex", code: PASTED });
+      const { id: attempt } = await startHere(engine, "codex");
+      await ask(engine.me, "agent.sign-in.code", { agent: "codex", code: PASTED, attempt });
       engine.clock.advance(SIGN_IN_SLOW_MS);
       await ask(engine.me, "agent.sign-in.stop", { agent: "codex" });
       await until(() => expect(engine.entry("codex").lastSignIn).toBe("not-finished"));

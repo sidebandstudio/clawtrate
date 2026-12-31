@@ -190,11 +190,13 @@ describe.runIf(process.platform === "win32")("a sign-in on a Windows disk", () =
     const folder = realpathSync(tempDir("win-claude-"));
     standIn(folder, "claude.exe");
     const { call, probed, out } = await engineWith(folder, spawnSetUpProgram, PRINTS);
-    expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
+    const start = await call("agent.sign-in", { agent: "claude" });
+    expect(start).toEqual({
       value: { result: "started", id: expect.any(String), link: LINK, takesCode: true },
     });
     await probed();
-    const code = { agent: "claude", code: "made-up-code-73e1" };
+    const attempt = (start as { value: { id: string } }).value.id;
+    const code = { agent: "claude", code: "made-up-code-73e1", attempt };
     expect(await call("agent.sign-in.code", code)).toEqual({ value: { result: "sent" } });
     await until(() => expect(readFileSync(`${out}.code`, "utf8")).toBe(`${code.code}\n`));
   });

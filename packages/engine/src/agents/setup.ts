@@ -350,9 +350,9 @@ export const spawnSetUpProgram: StartSetUpProgram = setUpStarter();
 
 /**
  * The first line of `stream` that `pick` takes: only whole lines of at most
- * `SIGN_IN_ADDRESS_MAX_CHARS` are given to it, until it takes one, `SIGN_IN_OUTPUT_MAX_CHARS` have
- * come or `stop` is called; a line it does not take is dropped there, and everything after is
- * dropped unread.
+ * `SIGN_IN_ADDRESS_MAX_CHARS` that end within the first `SIGN_IN_OUTPUT_MAX_CHARS` are given to it,
+ * however the stream is cut into pieces, until it takes one or `stop` is called; a line it does not
+ * take is dropped there, and everything after is dropped unread.
  */
 function readAddress(
   stream: Readable,
@@ -363,6 +363,8 @@ function readAddress(
   let looking = true;
   let seen = 0;
   let line = "";
+  // A line's end, a line break of two characters, is let past the address's own length.
+  const longest = SIGN_IN_ADDRESS_MAX_CHARS + 2;
   /** The line under way is too long to be an address: it is dropped up to its end. */
   let dropping = false;
   const done = (given: string | undefined): void => {
@@ -378,18 +380,19 @@ function readAddress(
   stream.setEncoding("utf8");
   stream.on("data", (chunk: string) => {
     if (!looking) return;
-    seen += chunk.length;
     let rest = chunk;
     for (let end = rest.indexOf("\n"); end !== -1; end = rest.indexOf("\n")) {
       const whole = dropping ? undefined : line + rest.slice(0, end);
       line = "";
       dropping = false;
       rest = rest.slice(end + 1);
-      if (whole !== undefined && offer(whole)) return;
+      seen += end + 1;
+      if (seen > SIGN_IN_OUTPUT_MAX_CHARS) return done(undefined);
+      if (whole !== undefined && whole.length <= longest && offer(whole)) return;
     }
+    seen += rest.length;
     if (!dropping) line += rest;
-    // A line's end, a line break of two characters, is let past the address's own length.
-    if (line.length > SIGN_IN_ADDRESS_MAX_CHARS + 2) {
+    if (line.length > longest) {
       line = "";
       dropping = true;
     }
@@ -3131,8 +3134,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const code = typeof payload.code === "string" ? payload.code.trim() : "";
         if (code === "" || code.length > SIGN_IN_CODE_MAX_CHARS || /[\s\p{Cc}]/u.test(code))
           return NOT_A_CODE;
-        const waits = activeOf(target.id)?.code;
+        const going = activeOf(target.id);
+        const waits = going?.code;
         if (waits === undefined || waits.sent || waits.by !== starterOf(caller))
+          return NO_CODE_WAITED;
+        // One on this computer is any owner's app's to send to, so its code names the sign-in whose
+        // page showed it: a late one never reaches the sign-in after it.
+        const { attempt } = payload;
+        if (attempt === undefined ? going?.away === undefined : attempt !== going?.id)
           return NO_CODE_WAITED;
         if (!waits.write(`${code}\n`)) return NO_CODE_WAITED;
         waits.sent = true;

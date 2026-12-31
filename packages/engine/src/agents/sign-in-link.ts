@@ -29,11 +29,15 @@ function codexLink(line: string): string | undefined {
   if (!text.startsWith("https://auth.openai.com/oauth/authorize?")) return undefined;
   if (text.length > SIGN_IN_ADDRESS_MAX_CHARS || /[\s\p{Cc}]/u.test(text)) return undefined;
   const url = URL.parse(text);
-  const back = URL.parse(url?.searchParams.get("redirect_uri") ?? "");
-  return back?.protocol === "http:" &&
+  const ways = url?.searchParams.getAll("redirect_uri") ?? [];
+  const back = URL.parse(ways[0] ?? "");
+  return url !== null &&
+    url.href.length <= SIGN_IN_ADDRESS_MAX_CHARS &&
+    ways.length === 1 &&
+    back?.protocol === "http:" &&
     ["127.0.0.1", "localhost"].includes(back.hostname) &&
     back.pathname === "/auth/callback"
-    ? url!.href
+    ? url.href
     : undefined;
 }
 

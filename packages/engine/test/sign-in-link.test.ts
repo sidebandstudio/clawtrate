@@ -62,6 +62,8 @@ describe.each(AGENTS)("the link %s prints", (agent, link) => {
     ])
       expect(pick(line), line).toBeUndefined();
     expect(pick(`${link}${"a".repeat(20_000)}`)).toBeUndefined();
+    // Short as printed, but too long as the address it stands for.
+    expect(pick(`${link}${"é".repeat(9_000)}`)).toBeUndefined();
   });
 });
 
@@ -91,6 +93,10 @@ it("#8994: Codex's link is only one that leads back to its own server on this co
     "",
   ])
     expect(pick(back(other)), other).toBeUndefined();
+  // And to one place only.
+  const second = encodeURIComponent("https://example.com/auth/callback");
+  expect(pick(`${CODEX}&redirect_uri=${second}`)).toBeUndefined();
+  expect(pick(CODEX.replace("?", `?redirect_uri=${second}&`))).toBeUndefined();
 });
 
 /** The starter over a fake spawn; what it is told to read, and its three streams. */
@@ -145,6 +151,32 @@ describe("a sign-in's program on this computer", () => {
         expect(one[on].readableLength).toBe(0);
         expect(await one.program.address).toBe(link);
       }
+    },
+  );
+
+  it.each(AGENTS)(
+    "#8994: how the pipe cuts %s's output never decides whether its link counts",
+    async (agent, link) => {
+      const long = " ".repeat(20_000);
+      const much = `${"x".repeat(1_000)}\n`.repeat(70);
+      for (const [text, taken] of [
+        [`${long}${link}\n`, undefined],
+        [`${long}\n${link}\n`, link],
+        [`${much}${link}\n`, undefined],
+        [`${much.slice(0, 60_000)}\n${link}\n`, link],
+      ] as const)
+        for (const cuts of [[], [long.length], [50, text.length - 10], [text.length - 1]]) {
+          const one = started(agent);
+          let from = 0;
+          for (const to of [...cuts, text.length]) {
+            one.stdout.write(text.slice(from, to));
+            await new Promise((resolve) => setImmediate(resolve));
+            from = to;
+          }
+          one.stdout.end();
+          one.stderr.end();
+          expect(await one.program.address, `${text.length} at ${cuts.join()}`).toBe(taken);
+        }
     },
   );
 
