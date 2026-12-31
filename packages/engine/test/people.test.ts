@@ -997,7 +997,7 @@ it.each(["a run that didn't start", "a bot that moved here"])(
     for (const _ of [1, 2]) expect(await pages()).toEqual([]);
     expect(await role("member")).toMatchObject({ ok: true });
     const [others, ...more] = await pages();
-    expect(others).toMatch(/Ask a Manager or the owner|another computer/u);
+    expect(others).toMatch(/A Manager or the owner|another computer/u);
     expect(more).toEqual([]);
     expect(await pages()).toEqual([]);
     expect(await role("manager")).toMatchObject({ ok: true });

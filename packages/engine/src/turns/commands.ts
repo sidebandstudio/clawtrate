@@ -206,6 +206,7 @@ type NoticeLine = Extract<
       | "agent-warning"
       | "agent-warnings"
       | "tool-server-failed"
+      | "google-access"
       | "tools-shadowed"
       | "folder-tools-off"
       | "folder-asks-each"
@@ -267,6 +268,8 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
         : `${AGENT_NAMES[line.agent]} gave ${line.count} more warnings.`;
     case "tool-server-failed":
       return `The tool server "${line.name}" didn't start.`;
+    case "google-access":
+      return `${bot} can't use a Google account yet.`;
     case "tools-shadowed":
       return toolsShadowedText(bot, AGENT_NAMES[line.agent]);
     case "folder-tools-off":
@@ -3278,7 +3281,21 @@ const RUNNER: Record<string, Decider> = {
     if (taskId === undefined || !state.task(taskId)) return NOTHING;
     const { accountsOff, fileUnsaid, agent } = command.payload;
     const words = accountsOff === true || fileUnsaid === true;
-    const line = words ? undefined : noticeLine(command.payload);
+    let line = words ? undefined : noticeLine(command.payload);
+    if (command.payload.googleAccess === true) {
+      const turn = state.turn(text(command, "turnId") ?? "");
+      const who = state.bot(state.task(taskId)!.botId);
+      if (
+        !who ||
+        turn?.taskId !== taskId ||
+        turn.status !== "running" ||
+        turn.stopRequested ||
+        !state.sentByClient(turn.messageId) ||
+        !state.begunByPerson(taskId)
+      )
+        return NOTHING;
+      line = { kind: "google-access", botId: who.id, botSequence: who.botSequence };
+    }
     if (line === undefined && !words) return NOTHING;
     const bot = state.bot(state.task(taskId)!.botId)?.name ?? "The bot";
     const payload = {

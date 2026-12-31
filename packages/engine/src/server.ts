@@ -3292,7 +3292,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           // A press taken while another task has the Mac would end the wait with nothing looked at.
           const inUse =
             request.status === "open" && request.action?.macBlocked !== undefined && !declines
-              ? tools?.macInUse?.(request.turnId)
+              ? tools?.macInUse?.(request.turnId, watchesMac(connection))
               : undefined;
           if (inUse !== undefined) return { t: "result", id, ok: false, reason: inUse };
           // Its card stays as it is while the bot's settings file can't be opened, to be pressed again.

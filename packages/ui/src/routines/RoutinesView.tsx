@@ -55,6 +55,7 @@ import { useNowUntil } from "../bots/UsedUp.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
 import { focusUnmoved } from "../chat-focus.ts";
 import { Avatar } from "../Avatar.tsx";
+import { awayLine } from "../background-engine.ts";
 import { awayWait } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import {
@@ -639,7 +640,12 @@ function Page({
             {runs.value.runs.map((run) => {
               const outcome = run.waiting
                 ? { text: "Waiting for you", mark: "waiting" }
-                : runOutcome(run, true, awayWait(workMachines, run));
+                : runOutcome(
+                    run,
+                    true,
+                    awayWait(workMachines, run),
+                    awayLine(connection, run.missed),
+                  );
               const { text: at } = runTime(run, (ms) => when(ms, now, viewer));
               return (
                 <li
@@ -788,8 +794,9 @@ function RunView({
   const chat = key !== null && (
     <OpenChat waiting={!!waiting} onClick={() => onOpenTask(routine.botId, key)} />
   );
-  const { workMachines } = useClawtrateState();
-  const outcome = runOutcome(run, true, awayWait(workMachines, run));
+  const { workMachines, connection } = useClawtrateState();
+  const missed = awayLine(connection, run.missed);
+  const outcome = runOutcome(run, true, awayWait(workMachines, run), missed);
   const facts = [
     run.provider && run.model ? `${run.provider}/${run.model}` : run.model,
     run.inputTokens !== null && run.outputTokens !== null
@@ -817,9 +824,15 @@ function RunView({
       {unsent ? (
         <Note testId="run-not-kept">
           <p>
-            <strong>{run.status === "error" ? "Failed" : "Skipped"}</strong>
+            <strong>
+              {run.status === "error" ? "Failed" : run.skip === "missed" ? "Didn't run" : "Skipped"}
+            </strong>
           </p>
-          {run.error !== null && <p data-testid="run-summary">{run.error}</p>}
+          {run.skip === "missed" ? (
+            <p data-testid="run-summary">{capital(missed)}.</p>
+          ) : (
+            run.error !== null && <p data-testid="run-summary">{run.error}</p>
+          )}
           {run.signIn && <SignInButton subscription={run.signIn} />}
           {outcome.mark === "failed" ? (
             <RunNow

@@ -954,6 +954,11 @@ export function AwaySignIn({
         </div>
       </Step>
     );
+  const cancelCode = held && !(held.way === "paste" && held.sent) && (
+    <Button primary={false} onClick={cancel}>
+      {W.cancel}
+    </Button>
+  );
   if (held?.way === "device")
     return (
       <Step n={n} at="now" title={title} line={DEVICE_LINE[agent]}>
@@ -969,11 +974,7 @@ export function AwaySignIn({
           >
             {W.openThePage}
           </a>
-          {row.signsInBy !== undefined && (
-            <Button primary={false} onClick={cancel}>
-              {W.cancel}
-            </Button>
-          )}
+          {cancelCode}
           <span className="fr-sp" />
           {waiting(W.waitingForEntry)}
         </div>
@@ -1034,6 +1035,7 @@ export function AwaySignIn({
         )}
         {instead}
         <div className="fr-acts">
+          {cancelCode}
           {waiting(held.sent ? W.waitingFor(facts.name) : W.waitingForCode)}
         </div>
       </Step>
@@ -1057,6 +1059,7 @@ export function AwaySignIn({
         >
           {W.openSignInPage}
         </Button>
+        {cancelCode}
       </div>
     </Step>
   );

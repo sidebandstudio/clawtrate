@@ -3801,6 +3801,23 @@ describe("a routine's message", () => {
     expect(items[1]?.blocks).toEqual([{ kind: "text", text }]);
   });
 
+  it("#6703: a line for several missed days carries how many, the first and why, and leaves out what it can't read", () => {
+    const row = { role: "system", checkInId: "c1", status: "whole", text: "Missed" };
+    const fields = { kind: "routine-missed", name: "A_B", dueAt: 9, timeZone: "UTC", wallAt: 9 };
+    const gap = { sinceWallAt: 5, days: 3, why: "closed" };
+    const events = [gap, { sinceWallAt: "5", days: -1, why: "off" }].map((more, i) =>
+      event("message.sent", {
+        ...{ ...row, messageId: `s${i}`, ordinal: i + 1 },
+        missedRun: { ...fields, ...more },
+      }),
+    );
+    const items = transcriptOf("t1", applyEvents(empty, events), 5).items;
+    expect(items.map((item) => item.missedRun)).toEqual([
+      { ...fields, routineId: "c1", ...gap },
+      { ...fields, routineId: "c1" },
+    ]);
+  });
+
   it("#3612: a missed run uses its recorded fields alone and an older row keeps its words", () => {
     const missedRun = {
       kind: "routine-missed",

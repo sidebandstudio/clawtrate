@@ -356,10 +356,12 @@ test.describe("a picture's menu", () => {
       `scene=pictures-big&${OTTO_DISK}&panel=closed&pictures=desktop&handed=desktop`,
     );
     const HIKE = "Your picture: hike.png";
+    // Copy and Open give less than was sent, and say so (#7159).
+    const BIG = ["Open", "Copy smaller image", "Save image…", "Open in default appSmaller preview"];
     for (const name of [HIKE, BOTS]) {
       await drawn(page, name);
       await picture(page, name).click({ button: "right" });
-      await expect(items(page, name)).toHaveText(ALL);
+      await expect(items(page, name)).toHaveText(BIG);
       await item(page, name, "Save image…").click();
       await expect(menu(page, name)).toHaveCount(0);
     }
@@ -382,7 +384,7 @@ test.describe("a picture's menu", () => {
       }));
     });
     await picture(page, HIKE).click({ button: "right" });
-    const offline = ALL.map((each) => (each === "Save image…" ? "Save smaller preview…" : each));
+    const offline = BIG.map((each) => (each === "Save image…" ? "Save smaller preview…" : each));
     await expect(items(page, HIKE)).toHaveText(offline);
     await item(page, HIKE, "Save smaller preview…").click();
     await expect.poll(async () => (await host(page)).saved.length).toBe(3);

@@ -61,6 +61,7 @@ import {
   keepInstruction,
   sentAgain,
 } from "./turns/again-kept.ts";
+import type { AwakeTime } from "./turns/awake.ts";
 import { repeatsAnswer } from "./turns/repeats-answer.ts";
 import { writtenFrom } from "./tools/written.ts";
 import {
@@ -746,7 +747,7 @@ const SQL_UNTOLD_LINES = `SELECT id FROM messages AS line
  * Reads the state rows; it has no way to write them. `pendingMail`: the live calls waiting on an
  * email's card, by its request's id, which name the account the card itself doesn't. `modelsThere`:
  * what the programs on other computers list, as those said last. `pendingDrafts`: as `pendingMail`,
- * of a draft's card.
+ * of a draft's card. `awake`: how long this computer was awake.
  */
 export function stateView(
   db: DatabaseSync,
@@ -758,6 +759,7 @@ export function stateView(
     { turnId: string; botId: string; connectionId: string }
   > = new Map(),
   movingBots: ReadonlySet<string> = new Set(),
+  awake?: AwakeTime,
 ): StateView {
   const turns = turnView(db);
   const beganWith = (taskId: string): string | null => {
@@ -767,6 +769,7 @@ export function stateView(
   return {
     modelsThere,
     movingBots,
+    awake,
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
     },

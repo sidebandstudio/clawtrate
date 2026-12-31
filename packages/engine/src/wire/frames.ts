@@ -209,6 +209,14 @@ export interface Message {
     timeZone: string;
     /** Scheduled local calendar and clock fields encoded with Date.UTC, for readers missing this zone. */
     wallAt: number;
+    /**
+     * With several missed since the routine was last due (#6703): the first's local time, as
+     * `wallAt` is the last's, and on how many days they were. Both absent for one alone.
+     */
+    sinceWallAt?: number;
+    days?: number;
+    /** Why nothing ran, where the engine knows one reason for all of them. */
+    why?: MissedWhy;
     /** With `routine-plan-out`: the plan by its id, what it was called then, and when it resets. */
     plan?: { id: string; name: string; until: number };
   };
@@ -1224,6 +1232,12 @@ export const LINK_TOO_MANY = `A message links at most ${MAX_MESSAGE_LINKS} threa
 export const LINK_TWICE = "A thread is linked twice.";
 /** The message's own task. */
 export const LINK_OWN_TASK = "A message can't link its own thread.";
+/** Why nothing ran a routine when it was due, as a missed run's reason says it (`skipped-missed`). */
+export const MISSED_REASONS = {
+  asleep: "The computer was asleep when it was due.",
+  closed: "Clawtrate was closed when it was due.",
+} as const;
+export type MissedWhy = keyof typeof MISSED_REASONS;
 /** Why a routine's run that came due at its bot's weekly limit is skipped (`skipped-run-limit`). */
 export const WEEK_SKIPPED = "Its bot had used its tokens for the week.";
 /**
@@ -1680,6 +1694,8 @@ export type TaskLine =
    * settings of Claude Code's. Once a task. The sentence is `folderAsksEachText`.
    */
   | { kind: "folder-asks-each" }
+  /** The bot that couldn't use Google. No account, address or grant travels with this line. */
+  | { kind: "google-access"; botId: string; botSequence: number }
   /**
    * `folder-settings-off`: the bot asks before changes and works without settings in its folder that
    * don't go with it, and without what `missing` names of the folder, and some or all of its

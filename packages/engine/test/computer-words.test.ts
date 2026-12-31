@@ -2,7 +2,7 @@
 // engine gives every app, so a sentence reads true on any device.
 import { expect, it } from "vitest";
 import { COMPUTER_RULES } from "../src/tools/computer.ts";
-import { computerWords } from "../src/tools/computer-words.ts";
+import { computerWords, usedByBot } from "../src/tools/computer-words.ts";
 
 /** Each sentence on a computer called studio, and the same with no name known. */
 const SENTENCES: Record<keyof ReturnType<typeof computerWords>, [string, string]> = {
@@ -115,6 +115,12 @@ it.each([
   expect(computerWords(host)).toEqual(
     Object.fromEntries(Object.entries(SENTENCES).map(([kind, said]) => [kind, said[which]])),
   );
+});
+
+it("#7300: which bot has the computer is said with what to do about it, each name as one line", () => {
+  expect(usedByBot("Bo", true, "studio")).toBe("Bo is using studio. Answer or stop Bo first.");
+  expect(usedByBot("Bo", false, "studio")).toBe("Bo is using studio. Stop Bo first.");
+  expect(usedByBot("Bo\n", false, " ")).toBe("Bo is using the bot's computer. Stop Bo first.");
 });
 
 it("#4747: the bot is told to pass on that Clawtrate isn't installed, and never to install it", () => {

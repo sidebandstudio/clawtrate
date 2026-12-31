@@ -62,6 +62,9 @@ export const ROUTINE_SKIPS = [
   "plan-out",
 ] as const;
 export type RoutineSkip = (typeof ROUTINE_SKIPS)[number];
+/** Why nothing ran a routine when it was due, where the engine knows: `closed`, Clawtrate was. */
+export const MISSED_WHYS = ["asleep", "closed"] as const;
+export type MissedWhy = (typeof MISSED_WHYS)[number];
 /**
  * What a run on the engine that hasn't begun waits for: `work`, its chat's earlier work to end;
  * `answer` and `approval`, what that work asks the person for; `place`, one of the chats that work
@@ -340,6 +343,8 @@ export type RoutineRun = {
   status: "ok" | "error" | "skipped" | "other";
   /** On the engine, for a skipped run: why. */
   skip?: RoutineSkip;
+  /** On the engine, for a missed run (`skip`): why, where it knows. */
+  missed?: MissedWhy;
   /** On the engine: its computer disconnected first, so how it went isn't known; `error` says so. */
   cutOff?: true;
   completion: "succeeded" | "failed" | "unknown" | null;

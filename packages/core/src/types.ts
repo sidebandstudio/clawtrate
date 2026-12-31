@@ -18,7 +18,12 @@ import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
 import { initialAccountsState, type AccountsState, type CatalogModel } from "./accounts.ts";
-import { initialRoutinesState, type RoutineSchedule, type RoutinesState } from "./routines.ts";
+import {
+  initialRoutinesState,
+  type MissedWhy,
+  type RoutineSchedule,
+  type RoutinesState,
+} from "./routines.ts";
 import type { ApprovalAction, ApprovalCard } from "./approvals.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import type { TaskActivity } from "./runs.ts";
@@ -1271,6 +1276,11 @@ export type MissedRun = {
   timeZone: string;
   /** Local calendar and clock fields as UTC milliseconds, independent of the viewer's zone data. */
   wallAt: number | null;
+  /** For several missed in one gap, up to this one: the first's `wallAt`, and on how many days. */
+  sinceWallAt?: number;
+  days?: number;
+  /** Why nothing ran, where the engine knows. */
+  why?: MissedWhy;
   /** The plan's id, what it was called then, and when it resets. */
   plan?: { id: string; name: string; until: number };
 };
@@ -2234,6 +2244,8 @@ export type EngineLine =
   | { kind: "folder-tools-off" }
   /** `folder-asks-each`: it asks about every command, for its folder's own settings. */
   | { kind: "folder-asks-each" }
+  /** The bot that couldn't use Google. No account, address or grant travels with this line. */
+  | { kind: "google-access"; botId: string; botSequence: number }
   /** `folder-settings-off`: it works without those, and `missing` and `skills` of its folder. */
   | {
       kind: "folder-settings-off";
