@@ -701,6 +701,9 @@ export function foldShell(
   const ownersAlone = shell.ownersAlone === true;
   // A device that is nobody's changes nothing that `manage` lets one change.
   const onlyReads = shell.onlyReads === true;
+  // A shared engine names the viewer, except on a device that belongs to nobody yet.
+  // The people list alone can't tell us this: a Member never gets it.
+  const hasTeam = shell.you !== undefined || ownersAlone || onlyReads;
   const didOnlyRead = state.connection.onlyReads === true;
   const canManage =
     !onlyReads &&
@@ -730,6 +733,7 @@ export function foldShell(
     serviceLinks === state.serviceLinks &&
     connections === state.connections &&
     people === state.people &&
+    hasTeam === state.hasTeam &&
     sameTeams &&
     sameApps &&
     shell.removedAppsWithoutBot === state.removedAppsWithoutBot &&
@@ -820,6 +824,7 @@ export function foldShell(
     ...(work && { engineWork: sameWork ? state.engineWork! : work }),
     ...(copied && { engineCopied: sameCopied ? state.engineCopied! : copied }),
     ...(people !== undefined && { people }),
+    hasTeam,
     ...(joining && { joining: sameJoining ? state.joining! : joining }),
     ...(sameLan && sameTunnel && sameOwner
       ? {}

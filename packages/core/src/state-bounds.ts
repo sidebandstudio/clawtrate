@@ -3046,6 +3046,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     messages: object<EngineImport["messages"]>()({ done: NUMBER }),
   }),
   people: NUMBER,
+  hasTeam: FLAG,
   joining: object<Joining>()({
     letIn: FLAG,
     requests: list(

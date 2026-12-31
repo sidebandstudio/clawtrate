@@ -442,7 +442,9 @@ export function Calendar({
       )}
       <div className="r-week" data-trio={days === 3 || undefined}>
         {strip.map((day) => {
-          const count = chipsOn(day).length + bandsOn(day).length;
+          const ids = new Set(chipsOn(day).map(({ routine }) => routine.id));
+          for (const routine of bandsOn(day)) ids.add(routine.id);
+          const count = ids.size;
           return (
             <button
               type="button"

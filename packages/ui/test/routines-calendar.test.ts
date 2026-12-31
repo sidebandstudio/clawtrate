@@ -209,6 +209,28 @@ beforeEach(() => {
   };
 });
 
+it("#7190: three runs and the rest of the day's schedule count as one routine", () => {
+  const often = {
+    ...figs,
+    schedule: { ...figs.schedule, everyMs: HOUR / 2 },
+    nextRunAt: at(17, 12, 30),
+  };
+  const runs = [0, 1, 2].map((n) =>
+    run({ runId: `run-${n}`, runAt: at(17, 10, 30 * n), turn: "done" }),
+  );
+  const html = week({ runs, partial: false, ids: ["r1"] }, [often]);
+  expect(html.match(/data-past="true"/gu)).toHaveLength(3);
+  expect(html).toContain('aria-label="Every 30 minutes · Water the figs, Thu Dec 17"');
+  expect(html).toContain('aria-label="Thursday, December 17, 2026, 1 routine"');
+  expect(html).toContain('<strong>17</strong><small aria-hidden="true"><i></i></small>');
+});
+
+it("#7190: two routines with the same name count separately even when each runs twice", () => {
+  const routines = [figs, { ...figs, id: "r2" }];
+  const html = week({ runs: [], partial: false, ids: ["r1", "r2"] }, routines);
+  expect(html).toContain('aria-label="Friday, December 18, 2026, 2 routines"');
+});
+
 describe("#6703: a computer off for three mornings", () => {
   // All three decided when it was back, Wednesday evening, with another routine's run after them.
   const missed = [16, 15, 14].map((day) =>
