@@ -416,7 +416,7 @@ export function takesOff(key: string, file: Attached): boolean {
         }
       const after = savedAt(key);
       const listed = after?.files ?? saved.files;
-      const back = gone.filter(({ id }) => listed.some((each) => each.id === id));
+      const back = without(listed, without(listed, gone));
       const isOff = back.length === 0 && !asks;
       done = listed.length === 0 || isOff || (!isAlone && mark(key, listed.length));
       if (done && back.length > 0) setStuck(key, back);

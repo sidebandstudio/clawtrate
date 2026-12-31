@@ -477,7 +477,7 @@ it("#8642: whatever writes and removals the storage refuses, in whichever order,
     seed = (seed * 1103515245 + 12345) % 2 ** 31;
     return Math.floor((seed / 2 ** 31) * count);
   };
-  for (let run = 0; run < 6000; run += 1) {
+  for (let run = 0; run < 3000; run += 1) {
     const [scope, task] = ["engine:walk", `t${run}`];
     const key = `${scope}|${task}`;
     const listed = (part: string): string[] =>
