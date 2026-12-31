@@ -117,6 +117,7 @@ import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList, type KeptModel } from "../agents/models.ts";
+import { effortRefused, EFFORT_NOT_OFFERED } from "./effort.ts";
 import { importChoice, isHere } from "./reviewed.ts";
 import {
   forgetGoogleRead,
@@ -1353,6 +1354,12 @@ export function createBot(
       permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "ask", "permissions"),
       createdAt: command.at,
     };
+    if (
+      command.kind === "bot.create" &&
+      typeof payload.effort === "string" &&
+      effortRefused(state, { agent, subscription, model: bot.model, worksOn: null }, payload.effort)
+    )
+      return EFFORT_NOT_OFFERED;
     const main = before && state.mainTask(before.id);
     // The job, the instructions and the soul stay in the work's payload until it settles, never
     // in an event.
@@ -1994,6 +2001,15 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const on = { agent, subscription: subscription ?? row.subscription, model, worksOn };
       const held = googleChoiceRefused(state, command, row, on);
       if (held !== undefined) return { refused: held };
+      // A change of model or subscription alone keeps the saved effort, even when the
+      // new model doesn't list it. Only check a level the command asks to save.
+      if (
+        command.kind === "bot.update" &&
+        !row.arriving &&
+        typeof command.payload.effort === "string" &&
+        effortRefused(state, on, command.payload.effort)
+      )
+        return EFFORT_NOT_OFFERED;
       // Rules and the limit live in the record alone: nothing of the bot's files changes with them.
       if (
         Object.keys(change).length === 0 &&
@@ -2060,12 +2076,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("uses_profile" in change && change.uses_profile !== row.usesProfile)
         events.push(...written("reads-about-you"));
       events.push(...recordOnly);
-      const to = {
-        agent,
-        subscription: subscription ?? row.subscription,
-        model: "model" in change ? (change.model as string | null) : row.model,
-        effort: "effort" in change ? (change.effort as string | null) : row.effort,
-      };
+      const effort = "effort" in change ? (change.effort as string | null) : row.effort;
+      const to = { agent, subscription: on.subscription, model, effort };
       return { ...decided, events: withRunsOnLine(state, command, newId, row, to, events) };
     }),
 

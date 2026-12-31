@@ -1138,6 +1138,7 @@ export function BotSettings({
                   list={mainModels}
                   choiceOnly={binding.modelChoice !== undefined}
                   effort={effortFor(row, effort)}
+                  savedEffort={binding.effort}
                   disabled={!admin || going !== undefined}
                   modelLabelShown={false}
                   held={bot.google?.choice}
