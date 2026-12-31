@@ -742,7 +742,8 @@ test.describe("theme panel behaviour", () => {
     await page.keyboard.press("ControlOrMeta+/");
     const list = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await expect(list.getByText("Edit the theme in use")).toBeVisible();
-    await expect(list.locator("kbd", { hasText: (await keysIn(page))("⇧⌘E") })).toBeVisible();
+    // Exact: named, these keys are also the start of Ctrl+Shift+Enter.
+    await expect(list.getByText((await keysIn(page))("⇧⌘E"), { exact: true })).toBeVisible();
   });
 });
 
