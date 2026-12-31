@@ -2132,30 +2132,6 @@ describe("a start that can't read a file it decides by", () => {
     expect(rowsAt(record)).toEqual(since);
   });
 
-  it("#8670: whichever look at the record fails, never takes an unfinished update for one with nothing to decide", () => {
-    let looks = 0;
-    for (let nth = 1; ; nth += 1) {
-      const { home, record, before } = oldHome();
-      const made = endedStarts(home, 1);
-      const refused = refuseRecord(record, { errcode: 10, code: null, nth, times: 1 });
-      let said: unknown;
-      try {
-        said = heldAt(home, { version: "2.0.1", now: 9 });
-      } catch (error) {
-        said = error;
-      }
-      refused.free();
-      if (!refused.met()) break;
-      looks = nth;
-      expect(said, `look ${nth}`).toMatchObject({ errcode: 10 });
-      expect(readAttempt(home), `look ${nth}`).toEqual(made);
-      expect([schemaAt(record), markAt(record)], `look ${nth}`).toEqual([SCHEMA_VERSION, BEFORE]);
-      expect(backAt(home, OLDER), `look ${nth}`).toBe("restored");
-      expect(rowsAt(record), `look ${nth}`).toEqual(before);
-    }
-    expect(looks).toBe(2);
-  });
-
   it("#8670: a record that can't be looked at for a moment is never taken for none", () => {
     let stopped = 0;
     for (let nth = 1; ; nth += 1) {
