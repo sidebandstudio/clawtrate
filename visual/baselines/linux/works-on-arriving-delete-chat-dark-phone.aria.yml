@@ -66,6 +66,6 @@
 - dialog "Delete “Weekly backup check”?":
   - heading "Delete “Weekly backup check”?" [level=2]
   - paragraph: This removes the task, its conversation and Otto's notes on it from this Mac, with Clawtrate's copies of the files sent in it. It can't be undone. Anything else Otto saved to its memory or folder stays.
-  - paragraph: Otto hasn't finished moving here. Once it has, the original of this task goes too, on the computer Otto came from.
+  - paragraph: Otto hasn't finished moving here. The original of this task, on the computer Otto came from, goes too once it has. It may be gone already.
   - button "Cancel"
   - button "Delete"

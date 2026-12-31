@@ -185,7 +185,7 @@ export function deleteQuestion(
       goes,
       ...(arriving
         ? [
-            `${botName} hasn't finished moving here. Once it has, the original of this task goes too, on the computer ${botName} came from.`,
+            `${botName} hasn't finished moving here. The original of this task, on the computer ${botName} came from, goes too once it has. It may be gone already.`,
           ]
         : []),
       ...(unsavedApps !== 0 ? [`${apps} Saved apps stay in Apps.`] : []),

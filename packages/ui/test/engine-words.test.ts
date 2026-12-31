@@ -629,7 +629,7 @@ describe("each changed line, on the engine and on a gateway", () => {
       deleteQuestion("Disk", "Otto", false, "this Mac", 0, false, false, arriving).body;
     expect(body(true)).toEqual([
       ...body(),
-      "Otto hasn't finished moving here. Once it has, the original of this task goes too, on the computer Otto came from.",
+      "Otto hasn't finished moving here. The original of this task, on the computer Otto came from, goes too once it has. It may be gone already.",
     ]);
     expect(body()).toHaveLength(1);
   });

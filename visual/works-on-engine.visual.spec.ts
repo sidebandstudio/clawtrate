@@ -520,7 +520,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.getByRole("menuitem", { name: "Delete…" }).click();
       const dialog = page.getByRole("dialog", { name: "Delete “Weekly backup check”?" });
       await expect(dialog).toContainText(
-        "Otto hasn't finished moving here. Once it has, the original of this task goes too, on the computer Otto came from.",
+        "Otto hasn't finished moving here. The original of this task, on the computer Otto came from, goes too once it has. It may be gone already.",
       );
       await picture(page, `works-on-arriving-delete-chat-dark-${size.name}.png`);
     });
