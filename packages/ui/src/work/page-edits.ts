@@ -160,57 +160,80 @@ const isRun = (value: unknown): value is KeptRun => {
 let listed: readonly MarkedEdit[] = [];
 let drafts: readonly MarkedEdit[] = [];
 let runs: readonly EditRun[] = [];
-/** The places whose notes are kept. */
-const homes = new Set(
-  wordKeys().flatMap((key) => (key.endsWith(KEPT) ? [key.slice(0, -KEPT.length)] : [])),
-);
-for (const home of homes)
-  try {
-    const kept: unknown = JSON.parse(keptWords(home + KEPT));
-    const [notes, written, sent] = [0, 1, 2].map((at): unknown[] =>
-      Array.isArray(kept) && Array.isArray(kept[at]) ? kept[at] : [],
-    ) as [unknown[], unknown[], unknown[]];
-    listed = [...listed, ...notes.filter(isEdit)];
-    drafts = [...drafts, ...written.filter(isEdit)];
-    // One no answer came for is only followed, as one whose send was never confirmed is.
-    runs = [
-      ...runs,
-      ...sent.filter(isRun).map((run) => ({
-        ...run,
-        notes: new Set(run.notes),
-        before: new Set(run.before),
-        held: run.held && run.messageId !== null,
-      })),
-    ];
-  } catch {
-    // Not notes this page wrote.
-  }
+/** This window's last copy of each chat. Another window may have changed it since. */
+const homes = new Map<string, string>();
+let lastId = 0;
+let isRead = false;
+/**
+ * Reads what is kept, once, as something first asks for it. Never as this module loads: a storage
+ * that was lost has its words back only once the app has started (`draftCopy`).
+ */
+function readKept(): void {
+  if (isRead) return;
+  isRead = true;
+  for (const key of wordKeys()) if (key.endsWith(KEPT)) homes.set(key.slice(0, -KEPT.length), "");
+  for (const home of homes.keys())
+    try {
+      const kept: unknown = JSON.parse(keptWords(home + KEPT));
+      const [notes, written, sent] = [0, 1, 2].map((at): unknown[] =>
+        Array.isArray(kept) && Array.isArray(kept[at]) ? kept[at] : [],
+      ) as [unknown[], unknown[], unknown[]];
+      listed = [...listed, ...notes.filter(isEdit)];
+      drafts = [...drafts, ...written.filter(isEdit)];
+      // One no answer came for is only followed, as one whose send was never confirmed is.
+      runs = [
+        ...runs,
+        ...sent.filter(isRun).map((run) => ({
+          ...run,
+          notes: new Set(run.notes),
+          before: new Set(run.before),
+          held: run.held && run.messageId !== null,
+        })),
+      ];
+    } catch {
+      // Not notes this page wrote.
+    }
+  for (const home of homes.keys()) homes.set(home, notesAt(home));
+  // A request still on its way has the ids of notes taken off the list since too.
+  lastId = Math.max(
+    0,
+    ...[...listed, ...drafts].map(({ id }) => id),
+    ...runs.flatMap(({ notes }) => [...notes]),
+  );
+}
+const nextId = (): number => {
+  readKept();
+  return ++lastId;
+};
 const revised = new Map<string, string>();
 const firsts = new Map<string, string>();
-// A request still on its way has the ids of notes taken off the list since too.
-let lastId = Math.max(
-  0,
-  ...[...listed, ...drafts].map(({ id }) => id),
-  ...runs.flatMap(({ notes }) => [...notes]),
-);
 
 const listeners = new Set<() => void>();
+function notesAt(home: string): string {
+  const notes = listed.filter((note) => note.home === home);
+  const open = drafts.filter((note) => note.home === home && note.text.trim() !== "");
+  if (!notes.length && !open.length) return "";
+  const sent = runs
+    .filter(({ notes: carried }) => notes.some(({ id }) => carried.has(id)))
+    .map((run) => ({ ...run, notes: [...run.notes], before: [...run.before] }));
+  return JSON.stringify([notes, open, sent]);
+}
+
 const tell = () => {
-  const written = drafts.filter(({ text }) => text.trim() !== "");
-  for (const { home } of [...listed, ...written]) homes.add(home);
-  for (const home of homes) {
-    const [notes, open] = [listed, written].map((all) => all.filter((note) => note.home === home));
-    const sent = runs
-      .filter(({ notes: carried }) => notes!.some(({ id }) => carried.has(id)))
-      .map((run) => ({ ...run, notes: [...run.notes], before: [...run.before] }));
-    const any = notes!.length + open!.length > 0;
-    keepWords(home + KEPT, any ? JSON.stringify([notes, open, sent]) : "");
-    if (!any) homes.delete(home);
+  readKept();
+  for (const { home } of [...listed, ...drafts]) if (!homes.has(home)) homes.set(home, "");
+  for (const [home, before] of homes) {
+    const now = notesAt(home);
+    // Opening a page also notifies readers. Only a change here should write to storage.
+    if (now !== before) keepWords(home + KEPT, now);
+    if (now) homes.set(home, now);
+    else homes.delete(home);
   }
   for (const listener of [...listeners]) listener();
 };
 // Its task, its bot or its computer is gone.
 onDropped((which) => {
+  if (!isRead) return;
   const stays = ({ home }: MarkedEdit) => !which(`kept/${home}${KEPT}`);
   if ([...listed, ...drafts].every(stays)) return;
   listed = listed.filter(stays);
@@ -227,7 +250,7 @@ const subscribe = (listener: () => void) => {
  * the earliest version this window has met. An earlier one no longer loaded still counts, so its
  * notes are still found, and so does one never loaded here that the engine names.
  */
-function pageOf(version: string): string {
+export function pageOf(version: string): string {
   let at = version;
   const seen = new Set<string>();
   for (;;) {
@@ -252,15 +275,17 @@ function follows(version: string, answer: string): boolean {
 const samePage = (a: string, b: string) => pageOf(a) === pageOf(b);
 
 /** The edits listed on the page `version` is of, in the order they were added. */
-export const editsOf = (version: string): readonly MarkedEdit[] =>
-  listed.filter((note) => samePage(note.on, version));
+export const editsOf = (version: string): readonly MarkedEdit[] => {
+  readKept();
+  return listed.filter((note) => samePage(note.on, version));
+};
 
 /** Adds an edit, false when the page holds the most it can or the note is empty. */
 export function addEdit(
   version: string,
   part: PagePart,
   text: string,
-  id: number = ++lastId,
+  id: number = nextId(),
   home = "",
 ): boolean {
   const note = text.trim().slice(0, MAX_PAGE_EDIT_CHARS);
@@ -272,18 +297,22 @@ export function addEdit(
 }
 
 export function removeEdit(id: number) {
+  readKept();
   listed = listed.filter((note) => note.id !== id);
   tell();
 }
 
 export function clearEdits(version: string) {
+  readKept();
   listed = listed.filter((note) => !samePage(note.on, version));
   tell();
 }
 
 /** The note being written on the page `version` is of. */
-export const draftOf = (version: string): MarkedEdit | null =>
-  drafts.find((note) => samePage(note.on, version)) ?? null;
+export const draftOf = (version: string): MarkedEdit | null => {
+  readKept();
+  return drafts.find((note) => samePage(note.on, version)) ?? null;
+};
 
 /**
  * Opens the note field on a part just picked. A note with words in it stays as it is, and a page
@@ -295,7 +324,7 @@ export function pickPart(version: string, part: PagePart, home = "") {
   const label = partLabel(part.label);
   drafts = [
     ...drafts.filter((note) => note !== open),
-    { id: ++lastId, on: version, home, part: { ...part, label }, text: "" },
+    { id: nextId(), on: version, home, part: { ...part, label }, text: "" },
   ];
   tell();
 }
@@ -391,7 +420,10 @@ export type EditRun = {
 export type EditOutcome = { kind: "applied" | "no-page"; count: number };
 const outcomes = new Map<string, EditOutcome>();
 
-const runsOf = (version: string) => runs.filter((run) => samePage(run.version, version));
+const runsOf = (version: string) => {
+  readKept();
+  return runs.filter((run) => samePage(run.version, version));
+};
 /** The request whose notes are held for the page `version` is of. */
 export const editRunOf = (version: string) => runsOf(version).find((run) => run.held) ?? null;
 /** How many of the page's notes are held as sent. */

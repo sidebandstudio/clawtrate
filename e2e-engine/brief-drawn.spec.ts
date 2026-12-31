@@ -17,6 +17,7 @@ import type { Routine } from "../packages/core/src/index.ts";
 import { openTask, withCommands } from "./handed.ts";
 import { ownEngine } from "./own-engine.ts";
 import { schedule, seedBot, seedCommand, seedTask } from "./seed.ts";
+import { openViewer, sendFrom, stampOf } from "./viewer.ts";
 
 const url = ownEngine();
 const NY = "America/New_York";
@@ -168,12 +169,12 @@ test("#3523: a brief a run published opens its source in place, and a row's word
     .toEqual(["the shed door"]);
 });
 
-test("#3534: a question a published brief cites is answered from its card, one write to its own task", async ({
+test("#6368: a brief answers once (#3534) and shows that reply after a later run without marking the task read", async ({
   page,
 }) => {
   // Corncrake's question, waiting in its own task.
   const asking = await seedBot(url(), "Corncrake");
-  await seedTask(url(), asking, "Water a bed");
+  const key = await seedTask(url(), asking, "Water a bed");
   await openTask(page, url(), "Corncrake", "Water a bed");
   await page.getByTestId("composer-input").fill("Ask me a question");
   await page.getByTestId("composer-input").press("Enter");
@@ -193,28 +194,82 @@ test("#3534: a question a published brief cites is answered from its card, one w
   const question = card.getByTestId("question-card");
   await expect(question).toContainText("Which bed should I water?");
   await expect(card.getByRole("button", { name: /^Dismiss/ })).toHaveCount(0);
-  await question.getByRole("radio", { name: "North bed" }).click();
+  await question.getByRole("button", { name: "North bed" }).click();
   // Answered in the engine's record: the card says so, Answer goes, and so does the count.
   await expect(question).toHaveAttribute("data-state", "answered");
   await expect(question).toContainText("North bed");
   await expect(card.getByRole("button", { name: "Answer", exact: true })).toHaveCount(0);
   await expect(needs.locator(".rbrief-section-name")).toHaveText("Needs you");
+  await card.getByRole("button", { name: "Show reply" }).click();
+  await expect(card.getByTestId("brief-reply")).toContainText("Watered the bed you chose.");
   // In its own task the answer took: its card is gone and the bot carried on.
   await openTask(page, url(), "Corncrake", "Water a bed");
   await expect(
     page.getByTestId("transcript").getByText("Watered the bed you chose."),
   ).toBeVisible();
   await expect(page.getByTestId("transcript").getByTestId("question-card")).toHaveCount(0);
-  // Back in the brief, with Corncrake's task not held: its row waits on nothing, so the count
-  // stays gone and the card opens that task instead of offering Answer again.
   await openTask(page, url(), "Shorelark", "Shorelark brief");
-  const again = page
-    .getByTestId("transcript")
-    .getByRole("article", { name: BRIEF_TITLE })
-    .getByRole("region", { name: "Needs you" });
-  await expect(again.getByTestId("brief-card")).toHaveCount(1);
-  await expect(again.locator(".rbrief-section-name")).toHaveText("Needs you");
-  await expect(again.getByRole("button", { name: "Answer", exact: true })).toHaveCount(0);
-  await again.getByRole("button", { name: "Open task", exact: true }).click();
+  const viewer = await openViewer(url());
+  const unread = () => viewer.state().tasksByBot[asking]?.find((task) => task.key === key)?.unread;
+  try {
+    // With 99 newer messages, the first page has the reply and choice but not the answer message.
+    await viewer.call({ type: "openSession", key });
+    for (let n = 1; n <= 49; n++) await sendFrom(viewer, key, `Entry ${n}`);
+    await expect
+      .poll(
+        () =>
+          viewer.state().transcripts[key]?.items.filter((item) => item.role === "assistant").length,
+        { timeout: 30_000 },
+      )
+      .toBe(50);
+    await sendFrom(viewer, key, "Ask me a question");
+    await expect
+      .poll(() => viewer.state().transcripts[key]?.questions.some((q) => q.status === "pending"))
+      .toBe(true);
+    await viewer.call({ type: "closeSession", key });
+    await viewer.call({
+      type: "markTask",
+      key,
+      unread: true,
+      opened: false,
+      stamp: stampOf(viewer),
+    });
+    await expect.poll(unread).toBe(true);
+    const commands: { type: string; key?: string; preview?: boolean }[] = [];
+    page.on("websocket", (socket) => {
+      socket.on("framesent", ({ payload }) => {
+        const frame = JSON.parse(String(payload));
+        if (frame.type === "command" && frame.command.key === key) commands.push(frame.command);
+      });
+    });
+    await page.reload();
+    const again = page
+      .getByTestId("transcript")
+      .getByRole("article", { name: BRIEF_TITLE })
+      .getByRole("region", { name: "Needs you" });
+    await expect(again.getByTestId("brief-card")).toHaveCount(1);
+    await expect(again.locator(".rbrief-section-name")).toHaveText("Needs you");
+    await expect(again.getByRole("button", { name: "Answer", exact: true })).toHaveCount(0);
+    await expect(again.getByText("This question is no longer open.")).toBeVisible();
+    expect(commands).toEqual([]);
+    await expect(again.getByRole("button", { name: "Show reply" })).toHaveCount(0);
+    await again.getByRole("button", { name: "Details" }).click();
+    await again.getByRole("button", { name: "Check earlier messages" }).press("Enter");
+    await expect(again.getByTestId("brief-reply")).toContainText("Watered the bed you chose.");
+    await expect(again.getByRole("button", { name: "Hide reply" })).toBeFocused();
+    await expect(again.getByTestId("brief-reply")).toContainText("North bed");
+    await expect(again).not.toContainText("Hello from the scripted bot.");
+    await expect(again.locator(".rbrief-section-name")).toHaveText("Needs you");
+    await again.getByRole("button", { name: "Hide reply" }).click();
+    await expect(again.getByTestId("brief-reply")).toHaveCount(0);
+    await expect
+      .poll(() => commands.map((command) => command.type))
+      .toEqual(["openSession", "loadEarlier", "closeSession"]);
+    expect(commands[0]?.preview).toBe(true);
+    expect(unread()).toBe(true);
+  } finally {
+    viewer.close();
+  }
+  await needs.getByRole("button", { name: "Open task", exact: true }).click();
   await expect(page.locator("h1.task-line")).toContainText("Water a bed");
 });

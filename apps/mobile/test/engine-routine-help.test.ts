@@ -5,10 +5,11 @@
 
 import "./row-gestures.ts";
 import type { BridgeCommand } from "@clawtrate/core";
-import { createElement } from "react";
+import { createElement, useState } from "react";
 import { act, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
 import { stamp, until } from "../../../packages/engine-client/test/engine.ts";
+import { DeleteNotice, type DeletedRoutine } from "../src/components/DeleteNotice.tsx";
 import { Routines } from "../src/screens/Routines.tsx";
 import { drawOver, engineChat } from "./fixtures/engine-chat.ts";
 import { waitForScreen } from "./fixtures/render.ts";
@@ -103,6 +104,46 @@ const all = (renderer: ReactTestRenderer, id: string | ((testID: string) => bool
       typeof node.props.testID === "string" &&
       (typeof id === "string" ? node.props.testID === id : id(node.props.testID)),
   );
+
+it("#8240: deleting a routine and pressing Undo on iPhone brings back the same routine with its run", async () => {
+  const { chat, id } = await failedRoutine();
+  const runtime = chat.runtime({ redactExcerpt: (text) => text });
+  const runs = () => chat.session.apply({ type: "readRoutineRuns", id, offset: 0 });
+  const before = await runs();
+  expect(before.runs).toHaveLength(1);
+  const drawn = await drawOver(
+    chat,
+    (state) => {
+      const [deleted, setDeleted] = useState<DeletedRoutine | null>(null);
+      return deleted
+        ? createElement(DeleteNotice, {
+            deleted,
+            work: chat.me.client,
+            screen: "search",
+            covered: false,
+            onOpen: () => {},
+            onDismiss: () => setDeleted(null),
+          })
+        : createElement(Routines, {
+            state,
+            bot: chat.bot(),
+            id,
+            now: Date.now(),
+            onBack: () => {},
+            onRoutine: () => {},
+            onTask: () => {},
+            onDeleted: setDeleted,
+          });
+    },
+    { runtime },
+  );
+  await act(async () => all(drawn, "routine-delete")[0]!.props.onPress({ nativeEvent: {} }));
+  await waitForScreen(() => all(drawn, "task-notice-restore").length === 1);
+  expect(await chat.session.apply({ type: "readRoutine", id })).toBeNull();
+  await act(async () => all(drawn, "task-notice-restore")[0]!.props.onPress({ nativeEvent: {} }));
+  await waitForScreen(() => chat.me.client.state.routines.routines.some((row) => row.id === id));
+  expect(await runs()).toEqual(before);
+});
 
 describe("#1649: Get help on a routine's failed run, on iPhone", () => {
   it("#1649: a routine's failed run offers Get help, which checks the routine's bot on the engine and checks again", async () => {

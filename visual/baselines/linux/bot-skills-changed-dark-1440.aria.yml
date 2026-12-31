@@ -1,0 +1,11 @@
+- button "Back to settings"
+- heading "disk-report" [level=3]
+- text: Description
+- textbox "Description":
+  - /placeholder: What it does and when to use it
+  - text: Says what fills the disk
+- text: Instructions
+- textbox "Instructions": List the five largest folders.
+- button "Cancel"
+- button "Save"
+- button "Remove"

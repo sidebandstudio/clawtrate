@@ -45,6 +45,8 @@ export const LIVE_SCENES = [
   "run-waiting",
   "run-question",
   "run-queued",
+  "run-queued-files",
+  "run-queued-many-files",
   "run-stopping",
   "run-stopped",
   "run-stopped-elsewhere",
@@ -595,12 +597,17 @@ const engineReply = (at: number) =>
   });
 
 /** "Then send me a summary.", waiting for a turn of its own behind the running one. */
-const engineQueued = (at: number): engine.TaskRows => ({
+const engineQueued = (
+  at: number,
+  text = "Then send me a summary.",
+  files: { id: string; name: string; type: string; size: number }[] = [],
+): engine.TaskRows => ({
   messages: [
     engine.message({
       id: "msg-3",
       role: "person",
-      text: "Then send me a summary.",
+      text,
+      files,
       createdAt: at,
       ordinal: 3,
     }),
@@ -804,6 +811,31 @@ function engineScene(
           },
         ),
       );
+    }
+    case "run-queued-files": {
+      const queued = engineQueued(at(4), "Then add these to the plan.", [
+        { id: "file-plan", name: "garden-plan.pdf", type: "application/pdf", size: 182_000 },
+        { id: "file-beds", name: "beds.csv", type: "text/csv", size: 2_400 },
+      ]);
+      const items = [engineRead(at(3), { status: "running" })];
+      return onEngine(base, now, engineRun(now, {}, { items, ...queued }));
+    }
+    case "run-queued-many-files": {
+      const names = [
+        "a-plan-for-the-beds-along-the-north-wall-with-everything-we-said-about-shade-and-water.pdf",
+        ...["beds", "seeds", "watering", "tools", "costs", "neighbours", "paths"].map(
+          (name) => `${name}-of-the-garden.csv`,
+        ),
+      ];
+      const files = names.map((name, at) => ({
+        id: `file-${at}`,
+        name,
+        type: name.endsWith(".pdf") ? "application/pdf" : "text/csv",
+        size: 2_400 * (at + 1),
+      }));
+      const queued = engineQueued(at(4), "Then add these to the plan.", files);
+      const items = [engineRead(at(3), { status: "running" })];
+      return onEngine(base, now, engineRun(now, {}, { items, ...queued }));
     }
     case "run-stopping":
       return onEngine(
@@ -1132,6 +1164,9 @@ export function liveScene(
         steps: [],
       };
     case "run-queued":
+    // Files stand on a waiting message only on the engine.
+    case "run-queued-files":
+    case "run-queued-many-files":
       return {
         initial: withRun(
           base,
@@ -1430,6 +1465,7 @@ export function liveScene(
             message:
               "⚠️ Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`.",
             kind: null,
+            subscription: "work",
           },
         }),
         steps: [],
@@ -1903,6 +1939,12 @@ export function liveCommand(
       );
       if (!taken || (taken.status !== "held" && taken.status !== "queued"))
         return Promise.reject(new Error("That message can no longer be edited."));
+      const attachments = taken.attachments.map((file, index) => {
+        const info = { id: `back-${command.messageId}-${index}`, ...file };
+        files.set(info.id, file);
+        return info;
+      });
+      if (command.look) return Promise.resolve({ text: taken.text, attachments });
       update((transcript) => ({
         ...transcript,
         outbox: transcript.outbox.map((each) =>
@@ -1914,11 +1956,6 @@ export function liveCommand(
             : each,
         ),
       }));
-      const attachments = taken.attachments.map((file, index) => {
-        const info = { id: `back-${command.messageId}-${index}`, ...file };
-        files.set(info.id, file);
-        return info;
-      });
       return Promise.resolve({ text: taken.text, attachments });
     }
     case "dismissNotRun":
@@ -2088,6 +2125,15 @@ export function liveCommand(
       return Promise.resolve();
     case "createTask":
       return Promise.resolve({ key: `agent:${command.botId}:new-task` });
+    case "answerCopied": {
+      const { engineCopied, ...rest } = get();
+      const { state: _state, ...known } = engineCopied ?? {};
+      set({
+        ...rest,
+        engineCopied: command.here ? known : { ...known, state: "not-here" },
+      });
+      return Promise.resolve();
+    }
     case "setTurnLimit":
       set({ ...get(), turnLimitMinutes: command.minutes });
       return Promise.resolve();

@@ -35,7 +35,7 @@ import { refusalNow, STOP_TASKS_WAIT_MS, UNHEARD_NOTICES } from "../adapter.ts";
 import { Secrets } from "../codex/scrub.ts";
 import { agentCommands, KEPT_OWN_COMMANDS, type OfferedCommand } from "../commands.ts";
 import { forConversation, turnText } from "../context.ts";
-import { isPicture, withFiles, withUnseenFiles } from "../files.ts";
+import { isPicture, withFiles, withPictureNames, withUnseenFiles } from "../files.ts";
 import { homeOf } from "../paths.ts";
 import { ruleKind } from "../rules.ts";
 import { OpenWork } from "../settle.ts";
@@ -44,7 +44,7 @@ import { Untaken } from "../untaken.ts";
 import { addTokens, NO_TOKENS } from "../usage.ts";
 import { Asks } from "./asks.ts";
 import { engineServer } from "../engine-tools.ts";
-import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
+import { failureOf, limitWindow, stampOf, Translator, tryingAgain } from "./events.ts";
 import {
   allowedWithTicket,
   CLAUDE_ENGINE_TICKETS,
@@ -84,6 +84,11 @@ import type { Clock } from "../clock.ts";
 const NOT_FOUND = "No conversation found with session ID:";
 /** How long Claude Code has to take a change of model, effort or speed before a turn. */
 export const CHANGE_DEADLINE_MS = 30_000;
+/**
+ * How long Claude Code has to answer the start request before a turn is given to its session all the
+ * same. The SDK may still hold the message there until that answer.
+ */
+export const START_ANSWER_MS = 30_000;
 /**
  * How long a refused change waits to see whether the program is ending: a change that fails
  * because the program ended is its end, not a refusal.
@@ -164,6 +169,8 @@ interface Turn {
   queued: boolean;
   /** Claude Code has taken this turn's prompt, so a stop now reaches the turn. */
   begun: boolean;
+  /** Claude Code said it asks the model again, and the model hasn't answered since. */
+  tryingAgain: boolean;
   stopping: boolean;
   /** Claude Code is being told the turn's model, effort or speed; nothing is sent yet. */
   choosing: boolean;
@@ -175,6 +182,10 @@ interface Turn {
   late: boolean;
   /** What its results so far say its own model loop used (`loopUsed`). */
   used: TokensUsed;
+  /** The model its last own reply came from; undefined before one, or once Claude Code left it. */
+  model?: string | undefined;
+  /** That model's replies began by replacing earlier messages, as they do after a fallback. */
+  replaces?: boolean;
   /**
    * The turn's input and its message's uuid, when it went to a resumed conversation without the
    * conversation so far: should that conversation be gone, it is pushed again with it.
@@ -244,6 +255,8 @@ export class ClaudeSession implements AgentSession {
   /** Settles once the current query's output has ended and the session has told it. */
   #queryEnded: Promise<void> = Promise.resolve();
   #initialized: Promise<void> | undefined;
+  /** The program's next start, while what it goes by is looked at. */
+  #restarting: Promise<void> | undefined;
   #prompts = new AsyncQueue<SDKUserMessage>();
   #translator: Translator;
   #limit: SDKRateLimitInfo | undefined;
@@ -260,6 +273,8 @@ export class ClaudeSession implements AgentSession {
   #missing = false;
   /** Whether the program as it was last started has said anything. */
   #heard = false;
+  /** Whether it has answered the start request; true for a stand-in that is asked none. */
+  #answered = false;
   /** Claude Code says of each message when it takes it. */
   #saysTaken = false;
   /** Why the program ended when it had said nothing, while and once it is asked its version. */
@@ -372,6 +387,28 @@ export class ClaudeSession implements AgentSession {
     return () => this.#listeners.delete(listener);
   }
 
+  async started(): Promise<void> {
+    if (this.#query !== null && this.#answered) return;
+    await Promise.race([this.#up(), this.#deps.clock.sleep(START_ANSWER_MS)]);
+  }
+
+  /** Resolves once a start of the program has answered the start request, or none is to come. */
+  async #up(): Promise<void> {
+    while (this.#state.status !== "closed") {
+      const query = this.#query;
+      if (query === null) {
+        if (this.#restarting === undefined) return void (await this.#early);
+        await this.#restarting;
+        continue;
+      }
+      const ended = this.#queryEnded;
+      await Promise.race([this.#initialized, ended]);
+      if (this.#query === query && this.#answered) return;
+      // A start request that failed is the program's end, which its output tells next.
+      await ended;
+    }
+  }
+
   async startTurn(input: TurnInput): Promise<void> {
     if (this.#state.status === "closed") throw new Error("the session is closed");
     if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
@@ -385,6 +422,7 @@ export class ClaudeSession implements AgentSession {
       leftQueued: undefined,
       queued: false,
       begun: false,
+      tryingAgain: false,
       stopping: false,
       choosing: false,
       answered: false,
@@ -727,7 +765,7 @@ export class ClaudeSession implements AgentSession {
     if (turn.stopping) throw new Error("the turn is being stopped");
     this.#input.beforeActing?.();
     const message = { ...this.#message(input), priority: "next" as const };
-    const taken = turn.untaken.wait(message.uuid!);
+    const taken = turn.untaken.wait(message.uuid!, input.taken);
     this.#push(turn, message);
     input.written?.();
     return taken;
@@ -875,9 +913,11 @@ export class ClaudeSession implements AgentSession {
     this.#offers = { rows: null, changed: false, names: null, skills: [], terminal: [] };
     this.#queryEnded = this.#read(query);
     // The SDK keeps the answer to the start request it already sent: nothing more is asked.
+    this.#answered = query.initializationResult === undefined;
     this.#initialized = query.initializationResult?.().then(
       (result) => {
         if (this.#query !== query) return;
+        this.#answered = true;
         this.#address = result?.account?.email?.trim() || undefined;
         if (this.#offers.changed) return;
         if (!Array.isArray(result?.commands)) return;
@@ -1001,14 +1041,42 @@ export class ClaudeSession implements AgentSession {
       return;
     }
     if (message.type === "system" && this.#tracked(message)) return;
+    const answers = this.#answering !== "ended" && !turn?.queued ? turn : null;
+    if (message.type === "system" && message.subtype === "api_retry") {
+      const trying = tryingAgain(message);
+      if (!answers?.begun || answers.stopping || trying === undefined) return;
+      // It doesn't say whose request it was. While the turn waits for a call of its own it asks its
+      // model nothing: the request is a helper's.
+      if (this.#translator.ownCallRuns(answers.id)) return;
+      answers.tryingAgain = true;
+      this.#emit({ type: "trying_again", turnId: answers.id, trying });
+      return;
+    }
+    if (
+      answers?.tryingAgain &&
+      (message.type === "stream_event" || message.type === "assistant") &&
+      message.parent_tool_use_id === null
+    ) {
+      answers.tryingAgain = false;
+      this.#emit({ type: "trying_again", turnId: answers.id, trying: null });
+    }
     if (message.type === "rate_limit_event") {
       this.#limit = message.rate_limit_info;
       this.#learnLimits(message.rate_limit_info);
       return;
     }
     if (message.type === "result") return this.#result(message, stamp);
-    if (message.type === "assistant") this.#answeredBy(message);
-    if (turn && this.#answering !== "ended" && !turn.queued) {
+    if (answers) {
+      const turn = answers;
+      if (message.type === "assistant") this.#answeredBy(message, turn);
+      if (message.type === "system" && message.subtype === "model_refusal_fallback") {
+        // The turn goes on with another model, which its next reply names, unless that one came
+        // before this notice. A helper's own change is not the turn's.
+        const { model, replaces } = turn;
+        const named =
+          model === message.fallback_model || (replaces && model !== message.original_model);
+        if (message.scope !== "local" && !named) this.#turnModel(turn, undefined);
+      }
       for (const event of this.#translator.events(message, turn.id)) this.#emit(event);
     }
   }
@@ -1173,24 +1241,36 @@ export class ClaudeSession implements AgentSession {
   }
 
   /**
-   * Says the session's model once, from the first reply of the session's own model: the model
-   * that answered. Neither a subagent's reply nor a message Claude Code made itself names it. A
-   * resumed session says it again; the engine's record keeps one for a session.
+   * Says the model that answered `turn`, each time another one does, and the session's model once,
+   * from its first reply. Neither a subagent's reply nor a message Claude Code made itself names
+   * one. A resumed session says its model again; the engine's record keeps one for a session.
    */
-  #answeredBy(message: Extract<SDKMessage, { type: "assistant" }>) {
+  #answeredBy(message: Extract<SDKMessage, { type: "assistant" }>, turn: Turn) {
     const { agentSessionId: id, status, tier } = this.#state;
-    if (id === undefined || message.session_id !== id || this.#modelSaid.has(id)) return;
+    if (id === undefined || message.session_id !== id) return;
     if (message.parent_tool_use_id !== null) return;
     const model: unknown = message.message?.model;
     if (!isModelId(model) || model === OWN_MESSAGE_MODEL) return;
-    this.#modelSaid.add(id);
-    this.#emit({
-      type: "session",
-      status,
-      agentSessionId: id,
-      model,
-      ...(tier === undefined ? {} : { tier }),
-    });
+    if (!this.#modelSaid.has(id)) {
+      this.#modelSaid.add(id);
+      this.#emit({
+        type: "session",
+        status,
+        agentSessionId: id,
+        model,
+        ...(tier === undefined ? {} : { tier }),
+      });
+    }
+    // Only the first part of a reply may say it.
+    turn.replaces =
+      (message.supersedes?.length ?? 0) > 0 || (turn.replaces === true && turn.model === model);
+    this.#turnModel(turn, model);
+  }
+
+  #turnModel(turn: Turn, model: string | undefined) {
+    if (turn.model === model) return;
+    turn.model = model;
+    this.#emit({ type: "turn_settings", turnId: turn.id, ...(model !== undefined && { model }) });
   }
 
   /**
@@ -1347,8 +1427,14 @@ export class ClaudeSession implements AgentSession {
       this.#prompts.end();
       if (this.#state.status === "closed") return;
       const looks = asksBeforeChanges(this.#input) || asksForAll(this.#input);
-      if (looks || startsByVersion(this.#input)) void this.#lookThenStart(turn);
-      else this.#startAnew(turn);
+      if (looks || startsByVersion(this.#input)) {
+        const restarting = this.#lookThenStart(turn);
+        this.#restarting = restarting;
+        const over = () => {
+          if (this.#restarting === restarting) this.#restarting = undefined;
+        };
+        void restarting.then(over, over);
+      } else this.#startAnew(turn);
       return;
     }
     this.#finish();
@@ -1400,13 +1486,15 @@ export class ClaudeSession implements AgentSession {
     this.#prompts.end();
     this.#tasks.clear();
     if (refusedOption(this.#stderr)) return this.#over({ kind: "model_refused" });
+    // It may have said something of its own, as a hook does, and still not have started.
+    const unsure = this.#turn !== null && !this.#turn.begun && !this.#answered;
     if (this.#heard || this.#turn?.stopping || refusalNow(this.#input) !== undefined)
-      return this.#over({ kind: "process_ended" });
+      return this.#over({ kind: "process_ended", ...(unsure && { unsure }) });
     // Nothing reached the model. An old one ends so, and only then is a version asked that the start
     // didn't go by.
     const ended = (version: string | undefined): TurnFailure => ({
       kind: "process_ended",
-      ...(goodFor(version) === "nothing" && { tooOld: true }),
+      ...(goodFor(version) === "nothing" ? { tooOld: true } : unsure && { unsure }),
     });
     if (this.#version !== undefined) return this.#over(ended(this.#version.said));
     const early = this.#deps.readVersion().then(ended);
@@ -1418,12 +1506,19 @@ export class ClaudeSession implements AgentSession {
     });
   }
 
-  /** Ends the turn, if one goes on, with `failure`, and the session: all the program said is read. */
+  /**
+   * Ends the turn with `failure`, and the session, which says why when no turn goes on: all the
+   * program said is read.
+   */
   #over(failure: TurnFailure) {
     const turn = this.#turn;
     const ending: Ending = turn?.stopping ? { outcome: "stopped" } : { outcome: "failed", failure };
     if (turn) this.#endTurn(turn, ending, true);
-    this.#emit({ type: "session", status: "closed" });
+    const isKnown = failure.kind !== "process_ended" || failure.tooOld === true;
+    this.#emit({
+      ...{ type: "session", status: "closed" },
+      ...(turn === null && isKnown && { failure }),
+    });
   }
 
   /**
@@ -1435,18 +1530,24 @@ export class ClaudeSession implements AgentSession {
    */
   #message(input: SteerInput & Pick<TurnInput, "context" | "history" | "command">): SDKUserMessage {
     const pictures: PictureBlock[] = [];
+    const pictureFiles: TurnFile[] = [];
     const others: TurnFile[] = [];
     for (const file of input.files ?? []) {
       const picture = pictureOf(file);
       if (picture === undefined) others.push(file);
-      else pictures.push(picture);
+      else {
+        pictures.push(picture);
+        pictureFiles.push(file);
+      }
     }
     const limited = this.#input.answersOnly === true;
-    const text = turnText(input, others, limited ? withUnseenFiles : withFiles);
+    const text = turnText(
+      { ...input, text: withPictureNames(input.text, pictureFiles, input.command) },
+      others,
+      limited ? withUnseenFiles : withFiles,
+    );
     const content: SDKUserMessage["message"]["content"] =
-      pictures.length === 0
-        ? text
-        : [...pictures, ...(text === "" ? [] : [{ type: "text" as const, text }])];
+      pictures.length === 0 ? text : [...pictures, { type: "text", text }];
     const uuid = this.#deps.newUuid() as NonNullable<SDKUserMessage["uuid"]>;
     const plain = input.command !== true && /^\s*\//u.test(text);
     return {

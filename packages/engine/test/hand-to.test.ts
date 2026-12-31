@@ -16,7 +16,8 @@ import {
 } from "../src/turns/handoff.ts";
 import { CARRIES_ONLY, ownBotLine } from "../src/turns/hand-to.ts";
 import { dayOf } from "../src/turns/run-limit.ts";
-import { ownerOnly, type From } from "../src/turns/speaker.ts";
+import { allFromConnector, ownerOnly, type From } from "../src/turns/speaker.ts";
+import { PROJECTORS } from "../src/state.ts";
 import { readTask } from "../src/tools/read-task.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
@@ -277,6 +278,7 @@ describe("a person's message handed to another bot (#4324)", () => {
       { quotes: [{ messageId: "m", text: "q" }] },
       { replyTo: "m" },
       { call: { id: "c" } },
+      { app: "app-1" },
     ])
       expect(send(extra)).toBe(CARRIES_ONLY);
     e.raw("UPDATE bots SET status = 'creating' WHERE id = 'bo'");
@@ -678,6 +680,89 @@ describe("a person's message handed to another bot (#4324)", () => {
     expect(told(newer.events)).toEqual([]);
   });
 
+  it("#6802: the answer names the message it is in the other bot's task, live, after later runs that say the same and after a restart", () => {
+    const e = handing();
+    const first = e.hand();
+    const second = e.hand();
+    /** What a run of Bo's said last, by its id in Bo's task. */
+    const saidIn = (boTask: string, turnId: string) =>
+      e
+        .record()
+        .snapshot(boTask)
+        .messages.find((message) => message.turnId === turnId)!.id;
+    /** The answers in Ada's task, each with the task and the message it came from. */
+    const answers = () =>
+      e
+        .record()
+        .snapshot(e.taskId)
+        .messages.filter((message) => message.fromTask !== undefined)
+        .map(({ text, fromBot, fromTask, fromMessage }) => [text, fromBot, fromTask, fromMessage]);
+    const live: unknown[] = [];
+    for (const { boTask, turnId } of [first, second]) {
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      e.ok("turn.message", { turnId, messageId: randomUUID(), text: REPLY, whole: true });
+      const back = e
+        .ok("turn.end", { turnId, status: "finished" })
+        .events.find((event) => event.kind === "message.sent")!;
+      expect(back.taskId).toBe(e.taskId);
+      expect(back.payload.messageId).not.toBe(back.payload.fromMessage);
+      live.push([REPLY, "bo", boTask, back.payload.fromMessage]);
+    }
+    const named = [first, second].map(({ boTask, turnId }) => [
+      REPLY,
+      "bo",
+      boTask,
+      saidIn(boTask, turnId),
+    ]);
+    expect(live).toEqual(named);
+    expect(answers()).toEqual(named);
+    // Bo says the very same again there, of something else.
+    e.ok("message.send", { taskId: first.boTask, text: "And once more?" });
+    e.answer(e.record().snapshot(first.boTask).turns.at(-1)!.id, REPLY);
+    expect(answers()).toEqual(named);
+    e.reopen();
+    expect(answers()).toEqual(named);
+  });
+
+  it("#6802: of an answer after progress notes it names the first message of the answer, and of a retry's the retry's", async () => {
+    const e = handing();
+    const { boTask, turnId } = e.hand();
+    e.answer(turnId, "Checking bed 3.", "failed");
+    e.ok("turn.retry.schedule", { turnId });
+    const report = await retryEffectHandlers(e.record())["turn.retry"]!({
+      payload: { turnId },
+    } as unknown as Effect);
+    e.ok(report!.kind, report!.payload);
+    const retry = e
+      .record()
+      .snapshot(boTask)
+      .turns.find((turn) => turn.id !== turnId)!.id;
+    e.ok("turn.begin", { turnId: retry, subscriptionId: "codex" });
+    const [note, answer, more] = [randomUUID(), randomUUID(), randomUUID()];
+    e.ok("turn.message", { turnId: retry, messageId: note, text: "Looking.", whole: true });
+    e.ok("turn.progress", { turnId: retry, messageIds: [note], progress: true });
+    e.ok("turn.message", { turnId: retry, messageId: answer, text: REPLY, whole: true });
+    e.ok("turn.message", { turnId: retry, messageId: more, text: "Bed 4 too.", whole: true });
+    e.ok("turn.end", { turnId: retry, status: "finished" });
+    expect(e.record().snapshot(e.taskId).messages.at(-1)).toMatchObject({
+      fromTask: boTask,
+      fromMessage: answer,
+    });
+  });
+
+  it("#6802: once the message is gone from the other bot's task the answer names none, and nothing stands in for it", () => {
+    const e = handing();
+    const { boTask, turnId } = e.hand();
+    e.answer(turnId, REPLY);
+    e.ok("message.send", { taskId: boTask, text: "And once more?" });
+    e.answer(e.record().snapshot(boTask).turns.at(-1)!.id, REPLY);
+    e.raw("DELETE FROM messages WHERE turn_id = ? AND role = 'bot'", turnId);
+    e.reopen();
+    const back = e.record().snapshot(e.taskId).messages.at(-1)!;
+    expect(back).toMatchObject({ text: REPLY, fromTask: boTask });
+    expect(back).not.toHaveProperty("fromMessage");
+  });
+
   it("#4324: read_task gives whole the answer of the retry that gave it, not the words of the attempt that failed", async () => {
     const e = handing();
     for (const id of ["ada", "bo"]) e.raw("UPDATE bots SET works_on = 'studio' WHERE id = ?", id);
@@ -816,3 +901,333 @@ describe("the migration that keeps a person's hand-offs (#4324)", () => {
     expect(record.snapshot(taskId).messages[0]).not.toHaveProperty("handedTo");
   });
 });
+
+it("#8156: starting at an earlier reply keeps both sides up to it across restart, once, without starting a run", () => {
+  const e = handing();
+  const { taskId } = e;
+  const say = (text: string, quote?: string) => {
+    const quotes = quote
+      ? [{ messageId: quote, at: 0, text: "Answer", comment: "Why?" }]
+      : undefined;
+    const sent = e.ok("message.send", { taskId, text, quotes }, OWNERS);
+    e.answer(String(sent.events[0]!.payload.startsTurn), "Answer to " + text);
+    return e.record().snapshot(taskId).messages.at(-1)!.id;
+  };
+  const first = say("First topic");
+  const messageId = say("Second topic", first);
+  say("Later topic");
+  const before = e.record().snapshot(taskId);
+  const command = {
+    id: randomUUID(),
+    kind: "task.branch",
+    payload: { taskId, messageId },
+    at: 2000,
+    from: OWNERS,
+  };
+  const made = e.record().commit(command).receipt.made;
+  const key = made[0]!;
+  expect(e.record().snapshot(taskId).messages).toEqual(before.messages);
+  e.reopen();
+  expect(e.record().commit(command)).toMatchObject({ committed: false, receipt: { made } });
+  const copy = e.record().snapshot(key);
+  expect(copy).toMatchObject({
+    task: { botId: "ada", status: "idle" },
+    turns: [],
+    requests: [],
+    items: [],
+  });
+  expect(copy.messages[2]?.quotes?.[0]?.messageId).toBe(copy.messages[1]?.id);
+  const words = before.messages.slice(0, 4).map((m) => m.text);
+  expect(copy.messages.slice(0, -1).map((m) => m.text)).toEqual(words);
+  expect(copy.messages.at(-1)?.line).toMatchObject({
+    kind: "branched-from",
+    taskId,
+    messageId,
+    earlier: false,
+  });
+  for (const person of copy.messages.filter((m) => m.role === "person"))
+    expect(e.record().view((state) => state.given(person.id))).toBe(true);
+  const next = e.ok("message.send", { taskId: key, text: "Follow up" }, OWNERS).receipt.made[0]!;
+  const handoff = taskHandoff(e.record(), {
+    taskId: key,
+    before: next,
+    timeZone: "UTC",
+    readTask: true,
+  });
+  expect(handoff).toContain(
+    "The person started this task from an earlier reply of yours. The conversation up to that reply follows. Their next message starts the work here.",
+  );
+  for (const text of words) expect(handoff).toContain("\n" + text);
+  expect(handoff).not.toMatch(/Later topic|Follow up/);
+  expect(e.record().snapshot(taskId).messages).toEqual(before.messages);
+  const source = () =>
+    e
+      .record()
+      .snapshot(key)
+      .messages.find((m) => m.line)?.line;
+  e.ok("task.rename", { taskId, title: "New name" });
+  expect(source()).toMatchObject({ title: "New name", state: "open" });
+  e.ok("task.archive", { taskId });
+  expect(source()).toMatchObject({ state: "archived" });
+  e.ok("task.delete", { taskId });
+  expect(source()).toMatchObject({ state: "gone" });
+});
+
+it("#8156: a branch keeps copies of files on both sides but no private answer, question or approval", () => {
+  const e = handing();
+  const { taskId } = e;
+  const file = { taskId, type: "text/plain", size: 1, hash: "a".repeat(64) };
+  const first = e.ok("file.put", { ...file, name: "input.txt" }).receipt.made[0]!;
+  const sent = e.ok("message.send", { taskId, text: "Read this", files: [first] }, OWNERS);
+  const turnId = String(sent.events[0]!.payload.startsTurn);
+  e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+  e.ok("turn.hand", { turnId, told: [] });
+  e.ok("turn.request", {
+    turnId,
+    requestId: "q",
+    kind: "question",
+    prompt: "Which?",
+    secret: true,
+    status: "open",
+    options: [],
+  });
+  e.ok("request.answer", { turnId, requestId: "q", answer: { text: "Private sample" } }, OWNERS);
+  e.ok("turn.request", {
+    turnId,
+    requestId: "a",
+    kind: "approval",
+    prompt: "Proceed?",
+    status: "open",
+    options: [{ id: "decline", label: "Decline" }],
+  });
+  e.ok("request.answer", { turnId, requestId: "a", answer: { optionId: "decline" } }, OWNERS);
+  e.ok("file.send", { ...file, turnId, name: "result.txt" });
+  const messageId = randomUUID();
+  e.ok("turn.message", { turnId, messageId, text: "Done", whole: true });
+  expect(e.refusal("task.branch", { taskId, messageId })).toContain("finished reply");
+  e.ok("turn.end", { turnId, status: "finished" });
+  const key = e.ok("task.branch", { taskId, messageId }).receipt.made[0]!;
+  e.ok("task.delete", { taskId });
+  const copy = e.record().snapshot(key);
+  expect(copy.requests).toEqual([]);
+  expect(JSON.stringify(copy)).not.toContain("Private sample");
+  expect(copy.messages[0]?.files[0]).toMatchObject({
+    name: "input.txt",
+    id: expect.not.stringMatching(first),
+  });
+  expect(copy.messages[1]?.file?.name).toBe("result.txt");
+});
+
+it("#8156: a team chat and a conversation from Slack or Discord cannot become ordinary tasks", () => {
+  const e = handing();
+  const teamId = e.ok("botTeam.create", {
+    name: "Garden",
+    goal: "Grow food",
+    leadBotId: "ada",
+    members: [
+      { botId: "ada", role: "Plan" },
+      { botId: "bo", role: "Dig" },
+    ],
+  }).receipt.made[0]!;
+  const chat = e.ok("botTeam.chat", { teamId }).receipt.made[0]!;
+  expect(e.refusal("task.branch", { taskId: chat, messageId: "none" })).toContain("team chat");
+  const { taskId } = e;
+  const sent = e.ok("message.send", { taskId, text: "Hello" });
+  e.answer(String(sent.events[0]!.payload.startsTurn), "Hi");
+  const messageId = e.record().snapshot(taskId).messages.at(-1)!.id;
+  for (const service of ["slack", "discord"]) {
+    e.raw("UPDATE messages SET via = ? WHERE task_id = ? AND role = 'person'", service, taskId);
+    expect(e.refusal("task.branch", { taskId, messageId })).toContain("Slack or Discord");
+  }
+});
+
+it("#8156: a long conversation leaves the oldest messages behind and says so", () => {
+  const e = handing();
+  const { taskId } = e;
+  e.raw(
+    `WITH RECURSIVE older(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM older WHERE n < 200)
+     INSERT INTO messages (id,task_id,role,text,status,created_at,ordinal,handed_at)
+     SELECT 'old-'||n, ?, 'person', 'Topic '||n, 'whole', n, n, n FROM older`,
+    taskId,
+  );
+  const sent = e.ok("message.send", { taskId, text: "Latest topic" }, OWNERS);
+  e.answer(String(sent.events[0]!.payload.startsTurn), "Latest answer");
+  const messageId = e.record().snapshot(taskId).messages.at(-1)!.id;
+  const key = e.ok("task.branch", { taskId, messageId }).receipt.made[0]!;
+  const copy = e.record().snapshot(key).messages;
+  expect(copy[0]?.text).toBe("Topic 5");
+  expect(copy.at(-2)?.text).toBe("Latest answer");
+  expect(copy.at(-1)?.line).toMatchObject({ kind: "branched-from", earlier: true });
+});
+
+function conversation() {
+  const e = handing();
+  const { taskId } = e;
+  const say = (text: string, status = "finished") => {
+    const sent = e.ok("message.send", { taskId, text }, OWNERS);
+    const turnId = String(sent.events[0]!.payload.startsTurn);
+    e.answer(turnId, "Reply to " + text, status);
+    return { turnId, reply: e.record().snapshot(taskId).messages.at(-1)! };
+  };
+  const branch = (messageId: string, from = taskId) =>
+    e.ok("task.branch", { taskId: from, messageId }, OWNERS).receipt.made[0]!;
+  return { ...e, say, branch };
+}
+
+it.each(["unproven", "read_unproven", "read_service", "used_account"] as const)(
+  "#8156: a branch keeps the chat rules for %s through deletion and restart without repeating a run",
+  (mark) => {
+    const e = conversation();
+    const { taskId } = e;
+    const { reply, turnId } = e.say("Check the plan");
+    const owner = e.record().view((state) => state.ownerPerson())!;
+    expect(owner).toBeTruthy();
+    expect(e.record().view((state) => state.allFrom(taskId, owner))).toBe(true);
+    if (mark === "unproven")
+      e.raw(
+        "UPDATE messages SET by_client = 0, unproven = 1 WHERE task_id = ? AND role = 'person'",
+        taskId,
+      );
+    else
+      e.record().viewMarking((_, keep) => keep(turnId, mark, mark === "read_unproven" ? 3 : true));
+    const proven = mark === "used_account";
+    expect(e.record().view((state) => state.allFrom(taskId, owner))).toBe(proven);
+    const first = e.branch(reply.id);
+    e.ok("task.delete", { taskId });
+    const next = e.branch(e.record().snapshot(first).messages[1]!.id, first);
+    e.ok("task.delete", { taskId: first });
+    e.reopen();
+    expect(e.record().view((state) => state.allFrom(next, owner))).toBe(proven);
+    const rebuilt = handing();
+    const db = new DatabaseSync(rebuilt.path);
+    try {
+      for (const event of e.record().eventsAfter(0, { taskId: next }))
+        PROJECTORS[event.kind]!(db, event, {});
+    } finally {
+      db.close();
+    }
+    expect(rebuilt.record().view((state) => state.allFrom(next, state.ownerPerson()!))).toBe(
+      proven,
+    );
+    const sent = e.ok("message.send", { taskId: next, text: "Continue" }, OWNERS);
+    const running = String(sent.events[0]!.payload.startsTurn);
+    e.ok("turn.begin", { turnId: running, subscriptionId: "codex" });
+    expect(e.record().view((state) => allFromConnector(state, next, running, owner))).toBe(proven);
+    expect(e.record().view((state) => state.usedAccount(running))).toBe(false);
+    expect(e.record().view((state) => state.readOthers(running))).toBeUndefined();
+    expect(e.record().view((state) => state.readService(running))).toBe(false);
+    if (mark === "unproven") {
+      const copy = e.record().snapshot(next).messages[0]!;
+      expect(
+        e
+          .record()
+          .view((state) => state.branchMessages(next, copy.ordinal, -1, 1)[0]?.speaker.unproven),
+      ).toBe(true);
+    }
+  },
+);
+
+it("#8156: the first handover in a branch respects a reset in an imported conversation", () => {
+  const e = conversation();
+  const old = e.say("Old topic").reply;
+  e.raw("UPDATE tasks SET imported = 1, source = 'openclaw:example' WHERE id = ?", e.taskId);
+  e.raw(
+    "INSERT OR REPLACE INTO meta (key,value) VALUES ('begun_anew',?)",
+    JSON.stringify({ [e.taskId]: old.ordinal }),
+  );
+  const recent = e.say("New topic").reply;
+  const source = taskHandoff(e.record(), {
+    taskId: e.taskId,
+    before: "next",
+    timeZone: "UTC",
+    readTask: true,
+  });
+  expect(source).toContain(recent.text);
+  expect(source).not.toContain(old.text);
+  const key = e.branch(recent.id);
+  const next = e.ok("message.send", { taskId: key, text: "Continue" }, OWNERS).receipt.made[0]!;
+  const history = taskHandoff(e.record(), {
+    taskId: key,
+    before: next,
+    timeZone: "UTC",
+    readTask: true,
+  });
+  expect(history).toContain(recent.text);
+  expect(history).not.toContain(old.text);
+  expect(e.refusal("task.branch", { taskId: e.taskId, messageId: old.id })).toBeTruthy();
+});
+
+it("#8156: a failed run's answer never becomes a finished reply in a new task", () => {
+  const e = conversation();
+  const failed = e.say("Interrupted", "failed").reply;
+  expect(e.refusal("task.branch", { taskId: e.taskId, messageId: failed.id })).toContain(
+    "finished reply",
+  );
+  const key = e.branch(e.say("Later").reply.id);
+  expect(
+    e
+      .record()
+      .snapshot(key)
+      .messages.map((m) => m.text),
+  ).not.toContain(failed.text);
+});
+
+it("#8156: an omitted writer still counts against the branch's use of a connected account", () => {
+  const e = conversation();
+  const { taskId } = e;
+  const { reply } = e.say("Check");
+  e.raw(
+    `INSERT INTO messages (id,task_id,role,text,status,created_at,ordinal,person_id,allowed,from_task)
+    VALUES ('other',?,'person','Elsewhere','sent',1,0,'guest','operate','elsewhere')`,
+    taskId,
+  );
+  const key = e.branch(reply.id);
+  const owner = e.record().view((state) => state.ownerPerson())!;
+  expect(
+    e
+      .record()
+      .snapshot(key)
+      .messages.map((m) => m.text),
+  ).not.toContain("Elsewhere");
+  expect(e.record().view((state) => state.allFrom(key, owner))).toBe(false);
+  expect(e.record().view((state) => state.peopleIn(key))).toContain("several");
+  expect(e.record().view((state) => state.membersIn(key))).toContain("several");
+});
+
+it("#8156: a message still waiting for its own run stays out of a branch even with an earlier handover mark", () => {
+  const e = conversation();
+  const { taskId } = e;
+  const { turnId } = e.say("Still waiting");
+  const { reply } = e.say("Already answered");
+  e.raw("UPDATE turns SET status = 'queued' WHERE id = ?", turnId);
+  const source = taskHandoff(e.record(), {
+    taskId,
+    before: "next",
+    timeZone: "UTC",
+    readTask: true,
+  });
+  expect(source).not.toContain("\nStill waiting");
+  const key = e.branch(reply.id);
+  expect(
+    e
+      .record()
+      .snapshot(key)
+      .messages.some((message) => message.text === "Still waiting"),
+  ).toBe(false);
+});
+
+it.each(["read_service", "read_unproven", "used_account"] as const)(
+  "#8156: a branch waits for an active run with %s to finish",
+  (mark) => {
+    const e = conversation();
+    const { taskId } = e;
+    const { reply } = e.say("Earlier");
+    const sent = e.ok("message.send", { taskId, text: "Now" }, OWNERS);
+    const turnId = String(sent.events[0]!.payload.startsTurn);
+    e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+    e.record().viewMarking((_, keep) => keep(turnId, mark, mark === "read_unproven" ? 3 : true));
+    expect(e.refusal("task.branch", { taskId, messageId: reply.id })).toContain("finish");
+    e.ok("turn.end", { turnId, status: "finished" });
+    expect(e.branch(reply.id)).toBeTruthy();
+  },
+);

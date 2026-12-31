@@ -11,21 +11,20 @@ import { expect, it } from "vitest";
  * - `hermes`: the version the list was read from, the tag `hermes-v<version>` of
  *   github.com/facebook/hermes.
  * - `lacks`: what Node has and that Hermes doesn't, from `lib/VM/JSLib`, `lib/InternalJavaScript`
- *   and `lib/Regex` in its source. `.name` is a member of any value, `.name()` only a call of one;
- *   the last three are the forms of a regular expression.
+ *   and `lib/Regex` in its source, each with what to use instead. `.name` is a member of any value,
+ *   `.name()` only a call of one; the last three are the forms of a regular expression.
  * - `added`: what it lacks and the app still has: the file that adds it, and the words that do.
  * - `mayStay`: the uses that can't fail on the iPhone, each with the reason.
  *
  * It covers our own code, not the installed packages. It goes by name, so it can't tell a typed
- * array from an array: Hermes has `toReversed` and `with` on arrays only.
+ * array from an array: on the iPhone only arrays have `toReversed`, `toSorted` and `with`.
  */
 const list = JSON.parse(readFileSync(join(import.meta.dirname, "iphone-engine.json"), "utf8")) as {
   hermes: string;
-  lacks: string[];
+  lacks: Record<string, string>;
   added: Record<string, { by: string; words: string }>;
   mayStay: Record<string, string>;
 };
-const LACKS = new Set(list.lacks);
 
 const repo = join(import.meta.dirname, "..");
 const app = join(repo, "apps/mobile");
@@ -99,12 +98,18 @@ function bare(node: ts.Expression): ts.Expression {
     : node;
 }
 
-/** What of `LACKS` a file's code uses, its types left out. */
-function lacking(file: ts.SourceFile): string[] {
-  const used = new Set<string>();
-  const member = (node: ts.Node, on: ts.Expression, name: string) => {
-    used.add(`.${name}`);
-    if (ts.isCallExpression(node.parent) && node.parent.expression === node) used.add(`.${name}()`);
+/** What of `lacks` a file's code uses, its types left out: each name with the lines it stands on. */
+function lacking(file: ts.SourceFile): Map<string, number[]> {
+  const used = new Map<string, number[]>();
+  const use = (name: string, at: ts.Node) => {
+    if (!Object.hasOwn(list.lacks, name)) return;
+    const line = file.getLineAndCharacterOfPosition(at.getStart(file)).line + 1;
+    const lines = used.get(name) ?? [];
+    if (!lines.includes(line)) used.set(name, [...lines, line]);
+  };
+  const member = (node: ts.Node, on: ts.Expression, at: ts.Node, name: string) => {
+    use(`.${name}`, at);
+    if (ts.isCallExpression(node.parent) && node.parent.expression === node) use(`.${name}()`, at);
     let owner = bare(on);
     if (
       ts.isPropertyAccessExpression(owner) &&
@@ -112,39 +117,51 @@ function lacking(file: ts.SourceFile): string[] {
     )
       owner = owner.name;
     if (!ts.isIdentifier(owner)) return;
-    used.add(owner.text === "globalThis" ? name : `${owner.text}.${name}`);
+    use(owner.text === "globalThis" ? name : `${owner.text}.${name}`, at);
   };
-  const pattern = (source: string, flags: string) => {
-    if (flags.includes("v")) used.add("/v");
-    if (/\(\?(?:[ims]+(?:-[ims]*)?|-[ims]+):/.test(source)) used.add("(?i:)");
+  const pattern = (at: ts.Node, source: string, flags: string) => {
+    if (flags.includes("v")) use("/v", at);
+    if (/\(\?(?:[ims]+(?:-[ims]*)?|-[ims]+):/.test(source)) use("(?i:)", at);
     const names = [...source.matchAll(/\(\?<([^=!>][^>]*)>/g)].map((group) => group[1]);
-    if (new Set(names).size < names.length) used.add("(?<same>)(?<same>)");
+    if (new Set(names).size < names.length) use("(?<same>)(?<same>)", at);
   };
   const visit = (node: ts.Node) => {
     if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return;
     if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return;
     if (ts.isImportDeclaration(node)) return;
-    if (ts.isPropertyAccessExpression(node)) member(node, node.expression, node.name.text);
+    if (ts.isPropertyAccessExpression(node))
+      member(node, node.expression, node.name, node.name.text);
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
-      member(node, node.expression, node.argumentExpression.text);
+      member(node, node.expression, node.argumentExpression, node.argumentExpression.text);
     // A name of its own, such as a field's, is no use of a global.
     if (ts.isIdentifier(node) && (node.parent as { name?: ts.Node }).name !== node)
-      used.add(node.text);
+      use(node.text, node);
     if (ts.isRegularExpressionLiteral(node)) {
       const end = node.text.lastIndexOf("/");
-      pattern(node.text.slice(1, end), node.text.slice(end + 1));
+      pattern(node, node.text.slice(1, end), node.text.slice(end + 1));
     }
     if (ts.isNewExpression(node) && node.expression.getText(file) === "RegExp") {
       const [source, flags] = (node.arguments ?? []).map((each) =>
         ts.isStringLiteralLike(each) ? each.text : "",
       );
-      pattern(source ?? "", flags ?? "");
+      pattern(node, source ?? "", flags ?? "");
     }
     ts.forEachChild(node, visit);
   };
   visit(file);
-  return [...used].filter((each) => LACKS.has(each)).sort();
+  return used;
 }
+
+/** What to tell of a file's uses: where each stands and what to use instead. */
+const refusals = (name: string, file: ts.SourceFile): string[] =>
+  [...lacking(file)]
+    .filter(([lack]) => !Object.hasOwn(list.mayStay, `${name}: ${lack}`))
+    .flatMap(([lack, lines]) =>
+      lines.map(
+        (line) =>
+          `${name}:${line} uses ${lack}, which the iPhone's JavaScript engine doesn't have. Use ${list.lacks[lack]}.`,
+      ),
+    );
 
 it("#6311: the code the iPhone app loads keeps to the functions its JavaScript engine has", () => {
   const { files, lost } = loaded(join(app, "index.ts"));
@@ -160,12 +177,17 @@ it("#6311: the code the iPhone app loads keeps to the functions its JavaScript e
     expect(files.has(file), file).toBe(true);
   // Types alone lead nowhere: the engine's own code stays out.
   expect(files.has("packages/engine/src/server.ts")).toBe(false);
-  const found = [...files].flatMap(([file, code]) =>
-    lacking(code).map((name) => `${file}: ${name}`),
+  expect(
+    [...files].flatMap(([name, file]) => refusals(name, file)),
+    'a use that can\'t fail on the iPhone goes in "mayStay" of test/iphone-engine.json, as "<file>: <name>" with the reason',
+  ).toEqual([]);
+  const found = [...files].flatMap(([name, file]) =>
+    [...lacking(file).keys()].map((lack) => `${name}: ${lack}`),
   );
-  // One more here: use what Hermes has, such as a copy's `sort` for `toSorted`.
-  // One fewer: take its line out of `mayStay`.
-  expect(found.sort()).toEqual(Object.keys(list.mayStay));
+  expect(
+    Object.keys(list.mayStay).filter((each) => !found.includes(each)),
+    'no longer used: take it out of "mayStay" in test/iphone-engine.json',
+  ).toEqual([]);
 });
 
 it("#6311: the list of what the iPhone's JavaScript engine lacks is the installed version's", () => {
@@ -184,8 +206,8 @@ it("#6311: the functions the iPhone app adds to its JavaScript engine are still 
 });
 
 it("#6311: the check for the iPhone's JavaScript engine sees each way to use what it lacks", () => {
-  const uses = (code: string) => lacking(parsed("sample.ts", code));
-  expect(uses("const a = [2, 1].toSorted(); a?.toSorted?.();")).toEqual([".toSorted"]);
+  const uses = (code: string) => [...lacking(parsed("sample.ts", code)).keys()].sort();
+  expect(uses("const a = new Map(); a?.getOrInsert?.(1, 2);")).toEqual([".getOrInsert"]);
   expect(uses('Intl["ListFormat"]; new globalThis.Intl.PluralRules();')).toEqual([
     "Intl.ListFormat",
     "Intl.PluralRules",
@@ -197,8 +219,16 @@ it("#6311: the check for the iPhone's JavaScript engine sees each way to use wha
   expect(uses("/[a--b]/v; new RegExp('a', 'gv');")).toEqual(["/v"]);
   expect(uses("/(?i:a)b/; /(?<n>a)|(?<n>b)/;")).toEqual(["(?<same>)(?<same>)", "(?i:)"]);
   // What it has, a field of the same name, and a type.
-  expect(uses("[1].toReversed(); /(?<=a)(?<n>b)(?:c)/u; escape('a');")).toEqual([]);
+  expect(uses("[1].toReversed().toSorted(); /(?<=a)(?<n>b)(?:c)/u; escape('a');")).toEqual([]);
   expect(uses("const one = { transfer: 1, Temporal: 2 }; one.transfer;")).toEqual([]);
   expect(uses("let one: Intl.ListFormat | Float16Array | undefined;")).toEqual([]);
   expect(uses("interface One { toHex(): string; at: Temporal.Instant }")).toEqual([]);
+});
+
+it("#6311: a refusal for the iPhone's JavaScript engine names the line and what to use instead", () => {
+  const code =
+    'const names = ["Ash", "Fern"];\nnames\n  .map(String);\nnew Intl\n  .ListFormat("en").format(names);\n';
+  expect(refusals("sample.ts", parsed("sample.ts", code))).toEqual([
+    "sample.ts:5 uses Intl.ListFormat, which the iPhone's JavaScript engine doesn't have. Use `listed` or `joinNames` from packages/ui/src/format.ts.",
+  ]);
 });

@@ -87,7 +87,11 @@ async function engine(permissions: "ask" | "full" = "full") {
   await start();
 
   let ids = 0;
-  const asked = async (t: "command" | "read", kind: string, payload: Frame): Promise<Frame> => {
+  const asked = async (
+    t: "command" | "call" | "read",
+    kind: string,
+    payload: Frame,
+  ): Promise<Frame> => {
     const id = `${t}-${++ids}`;
     peer.send({ t, id, kind, payload });
     const answer = await until(peer, (frame) => frame.id === id);
@@ -192,11 +196,31 @@ async function engine(permissions: "ask" | "full" = "full") {
     await start();
   };
 
+  /** Files the person sends in the task, each by its text; their ids. */
+  const give = async (taskId: string, texts: string[]) => {
+    const files: string[] = [];
+    const value = async (kind: string, payload: Frame) =>
+      (await asked("call", kind, payload)).value as Record<string, string>;
+    for (const text of texts) {
+      const bytes = Buffer.from(text);
+      const size = bytes.length;
+      const { uploadId } = await value("file.put.begin", { taskId, name: `${text}.txt`, size });
+      const piece = { uploadId, offset: 0, bytes: bytes.toString("base64") };
+      await value("file.put.piece", piece);
+      files.push((await value("file.put.end", { uploadId })).fileId!);
+    }
+    const before = (await task(taskId)).turns.length;
+    await command("message.send", { taskId, text: "Here.", files });
+    await task(taskId, before + 1);
+    return files;
+  };
+
   return {
     botId,
     command,
     read,
     send,
+    give,
     retry,
     /** Allows the next card the task puts up, on a connection of its own; the card's words. */
     async allow(taskId: string): Promise<string> {
@@ -387,7 +411,7 @@ describe("a routine a retried turn made before (#4233)", () => {
     const first = await e.send(steps, { limit: MINUTE });
     await e.retry(first, steps);
     const [one, two] = await e.told(first.taskId);
-    expect(one).toMatch(/^Scheduled the check-in \S+\. Its first run is at \S+\.$/);
+    expect(one).toMatch(/^Scheduled the check-in \S+\. Its first run is at .+\.$/);
     expect(two).toBe(one);
     expect(await e.lines(first.taskId)).toHaveLength(1);
   });
@@ -414,6 +438,31 @@ describe("a routine a retried turn made before (#4233)", () => {
       ...call("schedule_check_in", { ...PLAN, new_task_each_time: true }),
     ]);
     expect(await e.routines()).toHaveLength(5);
+  });
+
+  it.each([
+    ["left out, then empty", PLAN, { ...PLAN, files: [] }],
+    ["empty, then left out", { ...PLAN, files: [] }, PLAN],
+  ])(
+    "#6571: no files is one ask however it is said (%s): a retry makes one routine",
+    async (_, a, b) => {
+      const e = await engine();
+      const first = await e.send(call("schedule_check_in", a), { limit: MINUTE });
+      await e.retry(first, call("schedule_check_in", b));
+      const [one, two] = await e.told(first.taskId);
+      expect(two).toBe(one);
+      expect(await e.routines()).toHaveLength(1);
+    },
+  );
+
+  it("#6571: a retry finds a routine with the same files in the same order, and no other", async () => {
+    const e = await engine();
+    const [taskId] = await e.command("task.create", { botId: e.botId });
+    const [a, b] = await e.give(taskId!, ["one", "two"]);
+    const plan = (files: unknown[]) => call("schedule_check_in", { ...PLAN, files });
+    const first = await e.send(plan([a, b]), { taskId: taskId!, limit: MINUTE });
+    await e.retry(first, [...plan([a, b]), ...plan([b, a]), ...plan([a]), ...plan([])]);
+    expect(await e.routines()).toHaveLength(4);
   });
 
   it("#4233: a routine found counts against no limit: a retry finds each of the most a bot may schedule", async () => {

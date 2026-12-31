@@ -10,7 +10,7 @@
   - status
   - status:
     - heading "Your bots on this Mac couldn't finish updating" [level=2]
-    - paragraph: The new version didn't start. Your data is as it was before the update.
+    - paragraph: The new version didn't start. Your data was put back.
   - button "Try again"
   - button "Open without them"
   - alert: The version before didn't start either. Restart this Mac, then press Try again.

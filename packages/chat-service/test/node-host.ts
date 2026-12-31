@@ -35,6 +35,8 @@ export interface NodeHost {
   engine: Parts["engine"];
   /** The ids of what the engines that are there are at work on. */
   running(): string[];
+  /** How many lines to engines are open here. */
+  lines(): number;
   /** Every request still running, and all work begun by one that was answered. */
   settled(): Promise<void>;
   /** Runs what each room planned for a time that has come. */
@@ -309,6 +311,7 @@ export async function startNodeHost(options: {
       [...engines.values()].flatMap(({ sockets }) =>
         [...sockets].flatMap(({ state }) => (state?.runs ?? []).map(({ eventId }) => eventId)),
       ),
+    lines: () => [...engines.values()].reduce((all, { sockets }) => all + sockets.size, 0),
     port: (server.address() as AddressInfo).port,
     async settled() {
       while (working.size > 0) await Promise.allSettled(working);

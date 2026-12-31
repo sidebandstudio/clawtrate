@@ -1,0 +1,10 @@
+- status: Juniper the Neighborhood Research Helper isn't in this team. Only this message goes to Juniper the Neighborhood Research Helper. Pip reads it on its next run.
+- button "Send to Pip instead"
+- list "Goes to":
+  - listitem:
+    - text: Juniper the Neighborhood Research Helper
+    - button "Send to Pip instead"
+- button "Attach files"
+- textbox "Message Juniper the Neighborhood Research Helper"
+- button "Send to Juniper the Neighborhood Research Helper" [disabled]
+- text: Runs on Claude Code

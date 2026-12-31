@@ -10,16 +10,16 @@ typedef NS_ENUM(NSInteger, SpeechNext) {
     SpeechNextPiece,
     /** "stop" came: send `heard` as the settled words, then exit. */
     SpeechNextFinish,
-    /** Listening stopped on its own: send `why`, then exit. The words heard stand. */
+    /** Send `why`, then exit. The words heard stand, even after Done. */
     SpeechNextFail,
 };
 
 @interface SpeechWords : NSObject
 /** All the words heard so far. */
 @property(nonatomic, readonly, copy) NSString *heard;
-/** Why listening stopped on its own, in a sentence, after SpeechNextFail. */
+/** Why listening failed or could not confirm the last words. */
 @property(nonatomic, readonly, copy) NSString *why;
-/** "stop" came: the next settled words or error ends the listening with the words heard. */
+/** "stop" came. Wait for settled words or report that they could not be confirmed. */
 @property(nonatomic) BOOL stopping;
 /**
  * The words of the current piece so far, `final` once the recognizer settles them. A revision

@@ -203,6 +203,7 @@ export interface QueryLike extends AsyncIterable<SDKMessage> {
   }): Promise<unknown>;
   /** In the SDK's implementation, not in its declared types: the hooks set up in Claude Code. */
   getHooksListing?(): Promise<{
+    readonly policy?: { managedOnly?: boolean; policyHookCount?: number; policyUnreadable?: true };
     readonly hooks?: readonly { readonly event?: unknown; readonly runsInBackground?: unknown }[];
   }>;
   /** The same: what the settings of Claude Code come to, all files together. */
@@ -212,6 +213,8 @@ export interface QueryLike extends AsyncIterable<SDKMessage> {
    * for it sends nothing more. Its `commands` are what Claude Code offers by name.
    */
   initializationResult?(): Promise<SDKControlInitializeResponse>;
+  mcpServerStatus?: Query["mcpServerStatus"];
+  getContextUsage?: Query["getContextUsage"];
   close(): void;
 }
 

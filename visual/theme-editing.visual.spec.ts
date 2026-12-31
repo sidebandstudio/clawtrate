@@ -79,6 +79,29 @@ for (const size of [WIDE, PHONE]) {
         await picture(page, `theme-import-refused-${theme}-${size.name}.png`);
       });
 
+      test("#7084: a refused replacement file leaves the edited theme ready to import", async ({
+        page,
+      }) => {
+        await openFixture(page, SCENE, theme);
+        const settings = await appearance(page);
+        await settings.getByRole("button", { name: "Import theme" }).click();
+        const dialog = page.getByRole("dialog", { name: "Import theme" });
+        const text = dialog.getByRole("textbox", { name: "Theme JSON" });
+        const edited = JSON.stringify({ version: 1, name: "Tide", colors: { accent: "#abc" } });
+        await text.fill(edited);
+        await dialog.locator('input[type="file"]').setInputFiles({
+          name: "list.json",
+          mimeType: "application/json",
+          buffer: Buffer.from("[]"),
+        });
+        await expect(dialog.getByRole("alert")).toHaveText(
+          "That isn't a Clawtrate or VS Code theme file.",
+        );
+        await expect(text).toHaveValue(edited);
+        await expect(text).toBeEditable();
+        await picture(dialog, `theme-import-kept-${theme}-${size.name}.png`);
+      });
+
       test("a saved theme, its mark and menus, and Delete with Undo", async ({ page }) => {
         await openFixture(page, SCENE, theme);
         const settings = await appearance(page);

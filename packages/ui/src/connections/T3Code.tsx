@@ -13,10 +13,27 @@ import { useMarkOffered } from "../setup/mark-offered.ts";
 import { OWN_MARK_FROM_CONNECTIONS, OWN_MARK_WORDS } from "../setup/own-mark-words.ts";
 import { changeFailed, T3_WORDS } from "./words.ts";
 
+export function GetT3Code({ onGet }: { onGet?: () => void }) {
+  return (
+    <a
+      className="button"
+      data-size="sm"
+      onClick={onGet}
+      href="https://t3.codes/"
+      target="_blank"
+      rel="noreferrer noopener"
+    >
+      {T3_WORDS.get}
+    </a>
+  );
+}
+
 export type T3CodeSetting = {
   /** Its row: T3 Code is on the engine's computer, or the switch is on. */
   row: {
     on: boolean;
+    /** The switch is still on, but T3 Code could not be found. */
+    missingOn?: string;
     /** The engine's reason this device may not turn it; none where it may. */
     why?: string;
     /** That computer, when the app knows more than one. */
@@ -34,7 +51,7 @@ export const t3CodeListed = (
 
 /**
  * What the engine says of T3 Code, read once on each connection and again when this device is marked
- * as the owner's or no longer is; nothing from one that can't say. A device that may only read asks
+ * as the owner's or no longer is. When missing, check again on return. A device that may only read asks
  * nothing and has no row: there is nothing it could turn.
  */
 export function useT3Code({
@@ -52,13 +69,34 @@ export function useT3Code({
   useEffect(() => {
     if (!asks) return;
     let open = true;
-    bridge.invoke({ type: "lookT3Code", stamp: { gatewayId, target, hello } }).then(
-      (said) => open && setLook({ of, said }),
-      // Not answered: nothing is said of it, and the next connection asks again.
-      () => {},
-    );
+    // When the person returns from getting T3 Code, look again without changing the switch.
+    let missing = false;
+    let pending = false;
+    const read = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const said = await bridge.invoke({
+          type: "lookT3Code",
+          stamp: { gatewayId, target, hello },
+        });
+        missing = said?.found === false;
+        if (open) setLook({ of, said });
+      } catch {
+        // An older engine may have no answer. Keep the last one for this connection.
+      } finally {
+        pending = false;
+      }
+    };
+    const back = () => {
+      if (missing) void read();
+    };
+    void read();
+    const app = globalThis.window;
+    app?.addEventListener("focus", back);
     return () => {
       open = false;
+      app?.removeEventListener("focus", back);
     };
   }, [bridge, asks, of, gatewayId, target, hello, ownersDevice]);
   // Kept while a connection is made again, never for another engine.
@@ -70,6 +108,7 @@ export function useT3Code({
   return {
     row: {
       on,
+      ...(!said.found && { missingOn: machineName(connection) }),
       ...(said.why !== undefined && { why: said.why }),
       ...(several && { computer: machineName(connection) }),
     },
@@ -151,7 +190,8 @@ export function useT3CodeRow(
         icon={<AgentMark />}
         tile
         title={title}
-        line={T3_WORDS.line}
+        line={row.missingOn ? T3_WORDS.install(row.missingOn) : T3_WORDS.line}
+        beside={row.missingOn && <GetT3Code />}
         testId="t3-code-switch"
         on={on}
         busy={busy}

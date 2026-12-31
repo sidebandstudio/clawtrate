@@ -84,7 +84,7 @@ test("#4244: Ask in Settings lets the bot ask for one exact email and nothing le
     // A new bot's Send is Off. Ask asks nothing, and is this bot's alone.
     let shown = await accountPage(page, "Wren");
     const send = () => shown.getByRole("combobox", { name: "Send email" });
-    const drafts = () => shown.getByRole("switch", { name: "Save drafts", exact: true });
+    const drafts = () => shown.getByRole("switch", { name: "Save drafts" });
     /** One choice at a time: the next waits until the last was answered. */
     const choose = async (mode: "off" | "ask") => {
       await expect(send()).not.toHaveAttribute("aria-busy");

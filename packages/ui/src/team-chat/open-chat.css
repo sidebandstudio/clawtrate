@@ -352,6 +352,8 @@
 .team-switched {
   margin-left: 0;
   padding: 13px 16px 16px;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
 .team-switched > h2,

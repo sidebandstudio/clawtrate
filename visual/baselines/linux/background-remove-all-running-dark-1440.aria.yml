@@ -49,7 +49,7 @@
     - heading "Remove all phones and apps?" [level=2]
     - paragraph: This disconnects iPhone from your bots on this Mac, and this app too.
     - paragraph: Each phone or app needs a new setup code to connect again. To bring this app back, press “Turn on sharing and connect” in it on this Mac.
-    - button "Cancel"
+    - button "Cancel" [disabled]
     - button "Removing…" [disabled]
   - region "Paired devices":
     - heading "Paired devices" [level=4]

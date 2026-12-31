@@ -1,0 +1,10 @@
+- dialog "Search":
+  - combobox "Search" [expanded]
+  - listbox "Results":
+    - group "Unread · 3":
+      - paragraph: Unread · 3
+      - option "Task Weekly backup check, Otto, 2:34 PM": Weekly backup check Otto · 2:34 PM
+      - option "Task Library e-book apps compared, Juniper, 3:02 PM": Library e-book apps compared Juniper · 3:02 PM
+      - option "Task Plan the week, Pip, 3:10 PM": Plan the week Pip · 3:10 PM
+  - paragraph: ↑↓ Move · ↵ Open · Esc Back
+  - status: 3 unread tasks

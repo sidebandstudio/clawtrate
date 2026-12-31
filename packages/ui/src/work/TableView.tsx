@@ -42,6 +42,7 @@ import { columnKinds, firstChoice, shownText, type ChartChoice } from "./chart.t
 import { TableChart } from "./TableChart.tsx";
 import { AskCells, cellsQuote, KeptRange } from "./cells-quote.ts";
 import { ASK_WORDS } from "./ask-about-this.tsx";
+import { XLSX_WORDS } from "./xlsx/words.ts";
 import "./table-view.css";
 
 /** Said after the range's size when the reader shows only part of the file. */
@@ -167,11 +168,14 @@ export function TableView({
   textKind = "CSV",
   partial = false,
   sheet = null,
+  unsaved,
 }: {
   table: Table;
   name: string;
   /** The sheet this table is, in a spreadsheet: a quote of its cells names it. */
   sheet?: string | null;
+  /** The sheet's formulas with no saved result (`Sheet`): each cell says so, and copies as empty. */
+  unsaved?: ReadonlySet<string>;
   /** The file's whole text, for "Copy as CSV": the file as it is. */
   text?: string | null;
   /** What that text is, as the copy names it (#1514). */
@@ -729,6 +733,7 @@ export function TableView({
                 <tr>
                   {head.map((cell, column) => {
                     const way = sort?.column === column ? sort.direction : undefined;
+                    const noResult = unsaved?.has(`0:${column}`);
                     return (
                       <th key={column} scope="col" aria-sort={way}>
                         <button
@@ -736,14 +741,22 @@ export function TableView({
                           className="table-sort"
                           data-head={column}
                           tabIndex={here.row < 0 && here.column === column ? 0 : -1}
-                          aria-label={cell.trim() ? undefined : `Column ${column + 1}`}
+                          aria-label={
+                            noResult
+                              ? XLSX_WORDS.unsavedHeading(column + 1)
+                              : cell.trim()
+                                ? undefined
+                                : `Column ${column + 1}`
+                          }
                           onFocus={() => setActive({ row: -1, column })}
                           onClick={() => {
                             setSort((now) => nextSort(now, column));
                             reorder();
                           }}
                         >
-                          <span>{shownText(cell)}</span>
+                          <span className={noResult ? "table-unsaved" : undefined}>
+                            {noResult ? XLSX_WORDS.unsaved : shownText(cell)}
+                          </span>
                           {way === "ascending" ? (
                             <ArrowUpIcon />
                           ) : way === "descending" ? (
@@ -760,16 +773,25 @@ export function TableView({
                   <tr key={at}>
                     {cells.map((cell, column) => {
                       const selected = inRange(range, row, column);
+                      // By its row in the file, under the heading: a sort or a filter moves the row.
+                      const noResult = unsaved?.has(`${at + 1}:${column}`);
                       return (
                         <td
                           key={column}
                           role="gridcell"
                           data-cell={`${row}:${column}`}
                           aria-selected={selected}
+                          aria-label={noResult ? XLSX_WORDS.unsavedCell : undefined}
                           tabIndex={here.row === row && here.column === column ? 0 : -1}
                           onFocus={() => setActive({ row, column })}
                         >
-                          {shownText(cell)}
+                          {noResult ? (
+                            <span className="table-unsaved" aria-hidden="true">
+                              {XLSX_WORDS.unsaved}
+                            </span>
+                          ) : (
+                            shownText(cell)
+                          )}
                         </td>
                       );
                     })}

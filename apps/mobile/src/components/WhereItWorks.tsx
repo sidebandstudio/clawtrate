@@ -5,7 +5,13 @@
 // opens the same sheet for the machine it works on. A bot back from a machine with none chosen here
 // says so in its chats, with Choose…. The iPhone is never one of these machines: Works on lists
 // only what the engine says works for it.
-import { gatewayStamp, withModelsOf, type Bot, type ClawtrateState } from "@clawtrate/core";
+import {
+  gatewayStamp,
+  modelsThere,
+  withModelsOf,
+  type Bot,
+  type ClawtrateState,
+} from "@clawtrate/core";
 import {
   Button as UIButton,
   HStack,
@@ -42,6 +48,7 @@ import {
   machineNote,
   machineRunsOnLine,
   moveSheet,
+  useWhatStays,
   WORKS_ON_WORDS as W,
 } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { firstModel } from "../../../../packages/ui/src/bots/words.ts";
@@ -261,6 +268,7 @@ export function MoveSheet({
     accounts: state.accounts,
     connection: state.connection,
     picked,
+    stays: useWhatStays(send, shown, to),
   });
   const { chosen } = sheet;
   const choice = sheet.choices.find((each) => each.account === chosen);
@@ -318,6 +326,16 @@ export function MoveSheet({
     sheet.same && choice && provider && choice.agent !== provider
       ? readsEarlier(agentWord(choice.agent))
       : null;
+  let chats = null;
+  if (canMove && choice && choice.agent !== provider && shown.ownModels) {
+    const noGoogle =
+      to === null
+        ? state.accounts.accounts.find((each) => each.id === chosen)?.noGoogle
+        : modelsThere(state.workMachines, to, choice.agent)?.every((each) => each.noGoogle);
+    const blocked =
+      shown.google?.agents?.[choice.agent] ?? (noGoogle ? shown.google?.choice : undefined);
+    if (blocked === undefined) chats = RUNS_ON_WORDS.chatsGoBack(shown.name, shown.ownModels);
+  }
   return (
     <Modal
       supportedOrientations={SHEET_TURNS}
@@ -371,12 +389,18 @@ export function MoveSheet({
               }
               footer={
                 reads !== null ||
+                chats !== null ||
                 sheet.states.length > 0 ||
                 (error !== null && sheet.away === null) ? (
                   <VStack alignment="leading" spacing={6}>
                     {reads !== null ? (
                       <Words color="text-muted" sub testID="move-bot-reads">
                         {redact(reads)}
+                      </Words>
+                    ) : null}
+                    {chats !== null ? (
+                      <Words color="text-muted" sub testID="move-bot-models">
+                        {redact(chats)}
                       </Words>
                     ) : null}
                     {sheet.states.map((line) => (

@@ -223,8 +223,9 @@ export const SERVICE_WORDS = {
     admin: "Not linked. Your Slack admin has to approve Clawtrate first.",
     refused: "Couldn't link. Nothing changed.",
   },
-  /** For an end this app doesn't know, as a newer engine may send. */
-  endedOther: "Nothing was linked.",
+  /** For an end this app doesn't know, as a newer engine may send: something may be linked. */
+  endedOther:
+    "Clawtrate can't tell how this ended. Check whether the bot is listed here before you link it again.",
   expiredTitle: EXPIRED.title,
   expiredLine: EXPIRED.line,
   startAgain: "Start again",

@@ -1,6 +1,11 @@
 // New bot's ask to set up, on the engine: a message in the bot's main task, sent once, and only on
 // the connection the screen was read on.
-import { botMainConversation, CHANGED_WHILE_CHOOSING, setupMessage } from "@clawtrate/core";
+import {
+  botMainConversation,
+  CHANGED_WHILE_CHOOSING,
+  newSendId,
+  setupMessage,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -77,5 +82,24 @@ describe("the ask to set up on the engine", () => {
       me.apply({ type: "sendSetupMessage", key, text: ASK, stamp: earlier, id: "o2" }),
     ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     expect(sends(me)).toEqual([]);
+  });
+
+  it("#6638: a first request goes under its own id, by which the engine says at the next start whether it has it", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["On it."] }]]);
+    const me = await peer(address);
+    const key = await mainOpen(me);
+    const [id, never] = [newSendId(), newSendId()];
+    await me.apply({ type: "sendSetupMessage", key, text: ASK, stamp: stamp(me.client), id });
+    expect(sends(me).map((frame) => frame.id)).toEqual([id]);
+
+    // Another start of the app, which knows only the ids.
+    const next = await peer(address);
+    await next.apply({ type: "openSession", key });
+    await until(next.client, (state) => state.transcripts[key]?.status === "ready");
+    expect(await next.apply({ type: "findSent", key, sendId: id })).toEqual({ found: "sent" });
+    expect(await next.apply({ type: "findSent", key, sendId: never })).toMatchObject({
+      found: "not-sent",
+    });
+    expect(sends(next)).toEqual([]);
   });
 });

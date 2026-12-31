@@ -1,0 +1,5 @@
+- heading "Workouts" [level=1]
+- iframe
+- group "1 entry waiting":
+  - status: 1 entry waiting Saves when you’re back online
+  - button "Discard"

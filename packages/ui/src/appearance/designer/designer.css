@@ -1499,7 +1499,7 @@
   padding: 4px 9px;
 }
 .td-image-choice [aria-pressed="true"] {
-  background: var(--bg-pane);
+  background: var(--button-fill);
   box-shadow: var(--shadow-button);
   color: var(--text);
   font-weight: var(--weight-medium);

@@ -1,6 +1,7 @@
 // Bringing bots over, without React's drawing: what the engine found, what each bot runs on, and
 // the run itself, held by the shell so it carries on after the sheet is closed.
 import {
+  DEFAULT_MODEL,
   defaultAvatar,
   HostReplyLost,
   MAX_UNRESOLVED_STARTS,
@@ -8,6 +9,7 @@ import {
   randomId,
   type AvatarChoice,
   type ClawtrateBridge,
+  type ClawtrateState,
   type ConnectionState,
   type EngineAgent,
   type EngineAgentKind,
@@ -16,11 +18,18 @@ import {
   type ImportHome,
   type ImportProduct,
   type ImportResult,
+  type ImportRoutineWarning,
   type ImportStamp,
   type ReadStamp,
+  type ReviewedStart,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { NEW_BOT_ASKS } from "../bots/words.ts";
+import { BY_HAND } from "../setup/first-run-words.ts";
+import { isListed, leavesHere } from "../gone-chat.ts";
 import { botListStamp } from "../stamp.ts";
+import { requestBringOver } from "./door.ts";
+import { changedSince } from "../bots/reviewed-start.ts";
 import { BRING_WORDS, leftGroups } from "./words.ts";
 
 /** A 1×1 clear PNG, to carry a creature's choice: Clawtrate draws the creature, not the pixel. */
@@ -50,6 +59,7 @@ export function listedPictures(sources: readonly string[]): Record<string, strin
 
 /** A home the engine found, with its bots once read; `bots` is null for one it couldn't read. */
 export type FoundHome = {
+  routineWarning?: ImportRoutineWarning;
   id: string;
   product: ImportProduct;
   /** Its folder's name, which names a home that isn't its product's default. */
@@ -75,11 +85,120 @@ export type Found = {
 };
 
 /** The agents' order, as the screens list them. */
-const ORDER: readonly EngineAgentKind[] = ["claude", "codex"];
+const ORDER: readonly EngineAgentKind[] = ["claude", "codex", "opencode", "kiro", "copilot"];
+/** The ones a bot starts on when nobody chose, the first that is signed in. */
+const UNASKED: readonly EngineAgentKind[] = ["claude", "codex", "opencode"];
 
-/** The agents signed in on the engine's computer, in order. */
-export const readyAgents = (agents: readonly EngineAgent[]): EngineAgentKind[] =>
-  ORDER.filter((agent) => agents.some((each) => each.agent === agent && each.state === "ready"));
+/** Whether its version there runs no bot, as setup's page says it: nothing else of it counts. */
+const isOff = (row: EngineAgent): boolean =>
+  row.programNeeds === "runs" || row.programUntried !== undefined || row.updateBroke === true;
+
+/**
+ * What OpenCode starts a new bot on now, which the sheet shows before the press. `starts`: the exact
+ * model and its note, which the import carries. `named`: that model's name. `unnamed`: OpenCode
+ * marks no default, so it is only the first one listed, which nobody is put on unasked.
+ */
+type Starts = { starts?: ReviewedStart; named?: string; unnamed?: true };
+
+/**
+ * What a bot brought over runs on besides its model: the agent's own subscription, and New bot's
+ * start for asking, until the person chooses otherwise for the run.
+ */
+const BROUGHT = { effort: null, permissions: NEW_BOT_ASKS } as const;
+
+/** An agent a bot can run on now. `free`: a bot there waits for the computer's yes to free models. */
+export type AgentChoice = Starts & { agent: EngineAgentKind; free: boolean };
+
+/**
+ * An agent's row. `turnOn`: it is signed in, and only the model it starts bots on waits for free
+ * models, which its owner can turn on in the sheet.
+ */
+export type StartRow = EngineAgent & Starts & { turnOn?: true };
+
+/**
+ * The agents, OpenCode's with the model its bots start on, and marked as one with only free models
+ * is when it is signed in and that model has a note: a free one, or one whose price it didn't say.
+ * The engine asks for the same yes for both. The rows alone don't say it; the model list does.
+ */
+export function startRows(
+  agents: readonly EngineAgent[],
+  state: Pick<ClawtrateState, "accounts" | "freeModelChoice" | "connection" | "reviewsStarts">,
+): readonly StartRow[] {
+  const { accounts, freeModelChoice, connection, reviewsStarts } = state;
+  const engine = connection.gatewayId ?? "";
+  const models = accounts.models.filter((each) => each.provider === "opencode");
+  const starts = models.find((each) => each.id === DEFAULT_MODEL);
+  const id = starts?.startingModelId ?? null;
+  const listed = id === null ? undefined : models.find((each) => each.id === id);
+  const note = listed?.note;
+  const seen: Starts = {
+    starts: {
+      ...{ engine, agent: "opencode", subscription: "opencode", model: id, ...BROUGHT },
+      ...(note === undefined ? {} : { note }),
+    },
+    ...(id === null ? {} : { named: listed?.name ?? id }),
+    ...(id !== null && starts?.today === undefined ? { unnamed: true } : {}),
+  };
+  return agents.map((row): StartRow => {
+    if (row.agent !== "opencode") {
+      // An engine from before takes only the name of these. It refuses OpenCode's, as it must.
+      if (reviewsStarts !== true) return row;
+      const { agent } = row;
+      const own = accounts.models.find(
+        (each) => each.provider === agent && each.id === DEFAULT_MODEL,
+      );
+      const model = own?.startingModelId ?? null;
+      return { ...row, starts: { engine, agent, subscription: agent, model, ...BROUGHT } };
+    }
+    const waits =
+      note !== undefined &&
+      row.freeModels === undefined &&
+      (row.state === "ready" || row.state === "unknown");
+    if (!waits) return { ...row, ...seen };
+    return freeModelChoice === undefined
+      ? { ...row, ...seen, freeModels: "offered", turnOn: true }
+      : { ...row, ...seen, freeModels: "chosen" };
+  });
+}
+
+/**
+ * The agents a bot can run on, of those the engine lists, by the rule setup's page goes by: signed
+ * in, there with nothing said of its sign-in where the person sets it up by hand, or starting on
+ * free models that the person turned on for this computer.
+ */
+export const agentChoices = (agents: readonly StartRow[]): AgentChoice[] =>
+  ORDER.flatMap((agent) => {
+    const row = agents.find((each) => each.agent === agent);
+    if (row === undefined || isOff(row)) return [];
+    const free = row.freeModels !== undefined;
+    const runs = free
+      ? row.freeModels === "chosen"
+      : row.state === "ready" || (row.state === "unknown" && BY_HAND.includes(agent));
+    if (!runs) return [];
+    const { starts, named, unnamed } = row;
+    return [
+      {
+        agent,
+        free,
+        ...(starts && { starts }),
+        ...(named && { named }),
+        ...(unnamed && { unnamed }),
+      },
+    ];
+  });
+
+/** Whether bots start on what they were seen to, by its name, its id and its note. */
+const sameStart = (held: AgentChoice, now: AgentChoice): boolean =>
+  held.free === now.free &&
+  held.named === now.named &&
+  (held.starts === undefined ||
+    (held.starts.model === now.starts?.model && held.starts.note === now.starts?.note));
+
+/** The agents signed in on the engine's computer that a bot may start on unasked, in order. */
+const readyChoices = (agents: readonly StartRow[]): AgentChoice[] =>
+  agentChoices(agents)
+    .filter(({ agent, free, unnamed }) => !free && !unnamed && UNASKED.includes(agent))
+    .filter(({ agent }) => agents.some((each) => each.agent === agent && each.state === "ready"));
 
 /**
  * What a bot runs on, chosen for the person: its old model's maker decides (OpenAI's to Codex,
@@ -99,9 +218,87 @@ export function runsOn(
   return ready[0] ?? null;
 }
 
-/** Whether a bot is ticked at first: every new one, and one already here only with something new. */
+/**
+ * What a bot in the list is to run on, kept until the person changes it. `picked`: the person chose
+ * it; `free`: they chose its free models, which turning them on for the computer never says.
+ */
+export type HeldAgent = AgentChoice & { picked: boolean };
+
+/** Whether a look under way can still change what a bot starts on. */
+const stillLooking = (agents: readonly EngineAgent[]): boolean => {
+  const looking = agents.filter((each) => each.state === "looking");
+  return (
+    looking.some(({ agent }) => agent === "claude" || agent === "codex") ||
+    (looking.length > 0 && agentChoices(agents).length === 0)
+  );
+};
+
+/** What a bot starts on with nothing chosen for it yet; null while a look can change it, or none. */
+export function startsOn(model: string | undefined, agents: readonly StartRow[]): HeldAgent | null {
+  const ready = stillLooking(agents) ? [] : readyChoices(agents);
+  const agent = runsOn(
+    model,
+    ready.map((each) => each.agent),
+  );
+  const choice = ready.find((each) => each.agent === agent);
+  return choice === undefined ? null : { ...choice, picked: false };
+}
+
+/**
+ * The same for a bot held to an agent before its models were listed: the model, now that one is
+ * named, where nobody chose. It never moves the bot to another agent.
+ */
+export function namedSince(held: HeldAgent, agents: readonly StartRow[]): HeldAgent | null {
+  if (held.picked || held.starts?.model !== null) return null;
+  const now = readyChoices(agents).find((each) => each.agent === held.agent);
+  return now?.starts?.model == null ? null : { ...now, picked: false };
+}
+
+/**
+ * How what a bot is held to stands by the engine's rows now: it can run there, a look under way
+ * says nothing of it yet, or (null) the person has to choose, its agent gone or starting bots on
+ * another model than the sheet showed, free or paid, or on other terms for the same one.
+ */
+export function standingOf(
+  held: AgentChoice | undefined,
+  agents: readonly EngineAgent[],
+  rechecking = false,
+): "ready" | "looking" | null {
+  if (held === undefined) return stillLooking(agents) ? "looking" : null;
+  if (agents.some((each) => each.agent === held.agent && each.state === "looking"))
+    return "looking";
+  const now = agentChoices(agents).find((each) => each.agent === held.agent);
+  if (rechecking && held.starts === undefined && now?.starts !== undefined) return null;
+  return now !== undefined && sameStart(held, now) ? "ready" : null;
+}
+
+/**
+ * The one agent there that is a step from running a bot: signed out, or its free models not turned
+ * on yet. Null when there is none, or more than one.
+ */
+export function nearlyReady(agents: readonly EngineAgent[]): EngineAgent | null {
+  const near = agents.filter(
+    (each) => !isOff(each) && (each.state === "not-signed-in" || each.freeModels === "offered"),
+  );
+  return near.length === 1 ? near[0]! : null;
+}
+
+/** What a bot already here runs on, which bringing more over never changes; undefined when unknown. */
+export function keepsOn(
+  bot: ImportBotPreview,
+  state: Pick<ClawtrateState, "accounts"> | null,
+): EngineAgentKind | undefined {
+  if (!bot.before || state === null) return undefined;
+  const now = state.accounts.bindings.find((each) => each.botId === bot.botId)?.provider;
+  return ORDER.find((agent) => agent === now);
+}
+
+/**
+ * Whether a bot is ticked at first: every new one, and one already here only with something new or
+ * when its last import didn't finish it.
+ */
 export function tickedAtFirst(bot: ImportBotPreview): boolean {
-  if (!bot.before) return true;
+  if (!bot.before || bot.unfinished) return true;
   const since = bot.new;
   return since !== undefined && since.chats + since.skills + since.schedules + since.files > 0;
 }
@@ -145,7 +342,11 @@ async function previewed(
     const preview = await inTime(
       bridge.invoke({ type: "importPreview", home: id, ...(path === undefined ? {} : { path }) }),
     );
-    return { ...at, bots: preview.bots };
+    return {
+      ...at,
+      bots: preview.bots,
+      ...(preview.routineWarning && { routineWarning: preview.routineWarning }),
+    };
   } catch {
     unanswered?.(id);
     return { ...at, bots: null };
@@ -310,14 +511,30 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
   return { found, again, choose };
 }
 
+/**
+ * Why the engine refused to start: `changed`, with its words for what was gone or changed of what
+ * the person saw, or `older`, an engine that can't hold a bot to that.
+ */
+type StartRefused = { why: "changed"; said: string } | { why: "older" };
+/** What an engine from before reviewed models says to one, as to any agent it can't read. */
+export const ENGINE_CANT_REVIEW = "Choose an agent for the bots.";
+function startRefused(error: unknown, reviewed: boolean): StartRefused | undefined {
+  const said = error instanceof Error ? error.message : "";
+  const changed = changedSince(said);
+  if (changed !== undefined) return { why: "changed", said: changed };
+  return reviewed && said.includes(ENGINE_CANT_REVIEW) ? { why: "older" } : undefined;
+}
+
 /** One bringing over, from its press to its end. */
 export type BringRun = {
   home: string;
   /** The folder the person chose, for a home there. */
   path?: string;
   product: ImportProduct;
-  /** The bots chosen, in the home's order, each with what it runs on. */
-  bots: (ImportBotPreview & { agent: EngineAgentKind })[];
+  /** The bots chosen, in the home's order, each with what it runs on, as the person saw it. */
+  bots: (ImportBotPreview & Pick<AgentChoice, "agent"> & Partial<AgentChoice>)[];
+  /** After Finish: the bots here from the runs it finished, by id. Its own Undo leaves them. */
+  earlier?: string[];
   current: string | null;
   stopped: boolean;
   result?: ImportResult;
@@ -332,6 +549,8 @@ export type BringRun = {
    * id: nothing more is done for this bringing over, and the shell's notice says so.
    */
   unconfirmed?: boolean;
+  /** Why the engine refused to start it, where the person can do something about it. */
+  refused?: StartRefused;
   /**
    * The run, by its id, whose reads kept failing: whether it finished isn't known. Nothing
    * more starts, nothing of it is undone, and it is read again only when the person asks.
@@ -369,9 +588,62 @@ export function unsureLine(run: BringRun): string {
   );
 }
 
+/** Why the engine started none of it. */
+export const startRefusedLine = (refused: StartRefused): string =>
+  refused.why === "older" ? BRING_WORDS.startNeedsUpdate : BRING_WORDS.startChanged(refused.said);
+
+/** What stayed behind, counted; a bot refused for a reason of its own is said by itself, not here. */
+export function leftOf(bots: ImportResult["bots"]): Record<string, number> {
+  const left: Record<string, number> = {};
+  for (const bot of bots)
+    for (const [code, n] of Object.entries(bot.left))
+      if (code !== "botsRefused" || bot.refused === undefined) left[code] = (left[code] ?? 0) + n;
+  return left;
+}
+
 /** Whether a bringing over has ended: nothing under way or still starting. */
 export const runEnded = (run: BringRun): boolean =>
   run.current === null && run.starting !== true && run.unsettled === undefined;
+
+/**
+ * How a chosen bot stands once its run ended: whole here; here but maybe missing something; not
+ * brought over, its turn never come; not here for a reason the result gives; or not known, for one
+ * an older engine lost count of in a restart.
+ */
+export function endingOf(
+  { result }: BringRun,
+  source: string,
+): "here" | "incomplete" | "not-brought" | "left" | "unknown" {
+  const bot = result?.bots.find((each) => each.source === source);
+  if (bot === undefined) return result?.status === "stopped" ? "unknown" : "not-brought";
+  if (bot.botId === null) return bot.unfinished ? "not-brought" : "left";
+  return bot.unfinished ? "incomplete" : "here";
+}
+
+/** Whether a run ended before every chosen bot was whole here: its source is worth another look. */
+export const endedPartway = (run: BringRun): boolean =>
+  run.result !== undefined &&
+  run.result.status !== "done" &&
+  run.bots.some(({ source }) => endingOf(run, source) !== "here");
+
+/**
+ * What Finish brings of a run that ended partway: the bots not whole here, one it began marked as
+ * already here. Null with none, or when the result doesn't say how each of them stands, and after a
+ * run that failed: another would fail the same way, and only a look at its source says why. Null too
+ * with one already here on an older engine, which would make it again had it been deleted since.
+ */
+export function unfinishedOf(run: BringRun): BringRun["bots"] | null {
+  if (run.result?.status !== "stopped") return null;
+  const rest: BringRun["bots"] = [];
+  for (const bot of run.bots) {
+    const end = endingOf(run, bot.source);
+    if (end === "unknown") return null;
+    if (end === "not-brought") rest.push(bot);
+    if (end === "incomplete") rest.push({ ...bot, before: true });
+  }
+  const safe = run.result.leavesRemoved === true || !rest.some((bot) => bot.before);
+  return rest.length > 0 && safe ? rest : null;
+}
 
 /**
  * What the notice says when a run ended with its sheet closed: how many came, and what stayed
@@ -387,14 +659,22 @@ export function noticeOf(run: BringRun | null): { text: string; partway: boolean
       text: BRING_WORDS.undoStopped(run.undone.removed, run.undone.total),
       partway: false,
     };
+  if (run.refused !== undefined) return { text: startRefusedLine(run.refused), partway: true };
   const results = run.result?.bots ?? [];
   const here = results.filter((bot) => bot.botId !== null).length;
-  if (run.result?.status !== "done")
-    return { text: BRING_WORDS.noticePartway(here, run.bots.length), partway: true };
-  const left: Record<string, number> = {};
-  for (const bot of results)
-    for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
-  const { total } = leftGroups(left, run.product);
+  if (run.result === undefined || endedPartway(run)) {
+    const ends = run.bots.map(({ source }) => endingOf(run, source));
+    const incomplete = ends.filter((end) => end === "incomplete").length;
+    return {
+      text: ends.includes("unknown")
+        ? BRING_WORDS.noticeUnsure
+        : BRING_WORDS.noticePartway(here, run.bots.length, incomplete),
+      partway: true,
+    };
+  }
+  if (results.some((bot) => bot.refused !== undefined))
+    return { text: BRING_WORDS.noticeRefused(here, run.bots.length), partway: true };
+  const { total } = leftGroups(leftOf(results), run.product, run.result.routineWarning);
   return { text: BRING_WORDS.noticeDone(here, run.product, total), partway: false };
 }
 
@@ -501,7 +781,7 @@ function startFound(answer: unknown): StartFound | null {
     : null;
 }
 
-const connectionKey = (connection: ConnectionState): string =>
+export const connectionKey = (connection: ConnectionState): string =>
   `${connection.clientId}:${connection.target}:${connection.hello}`;
 
 const importStamp = ({ gatewayId, target, hello, clientId }: ConnectionState): ImportStamp => ({
@@ -561,7 +841,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   /** Reads again of the run under way that the shell didn't show, and reads that failed in a row. */
   const rechecks = useRef(0);
   const failures = useRef(0);
-  const { connection } = bridge.getState();
+  const { connection, lastEndedImportId } = bridge.getState();
+  // A shell can look idle both before and after this import, even after our retries ran out.
+  const endedHere = run?.current != null && run.current === lastEndedImportId;
   const engine = engineOf(connection);
   const connectedAt = connection.connectedAt ?? null;
 
@@ -724,10 +1006,14 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       if (!live(mine)) return;
       const sentOn = connectionKey(bridge.getState().connection);
       const bots = was.bots.map((bot) => bot.source);
+      const existing = was.bots.filter((bot) => bot.before).map((bot) => bot.source);
       const first = was.bots[0]!.agent;
-      const agent = was.bots.every((bot) => bot.agent === first)
-        ? first
-        : Object.fromEntries(was.bots.map((bot) => [bot.source, bot.agent]));
+      // OpenCode's go with the model seen, which an engine from before refuses, never ignores.
+      const reviewed = was.bots.some((bot) => bot.starts !== undefined);
+      const agent =
+        !reviewed && was.bots.every((bot) => bot.agent === first)
+          ? first
+          : Object.fromEntries(was.bots.map((bot) => [bot.source, bot.starts ?? bot.agent]));
       let importId: string | null;
       let ref: string | null = randomId().replaceAll("-", "");
       try {
@@ -737,6 +1023,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
           home: was.home,
           ...(was.path === undefined ? {} : { path: was.path }),
           bots,
+          ...(existing.length > 0 && { existing }),
           agent,
           pictures: listedPictures(bots),
           stamp: stamp(),
@@ -749,8 +1036,10 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         else {
           // Refused, or never sent: it ends partway, offering Try again, and is never sent again
           // by itself. Wherever the app is now, while this is still the run.
-          if (bound.current === mine && held.current !== null)
-            put({ ...held.current, starting: false });
+          if (bound.current === mine && held.current !== null) {
+            const refused = startRefused(error, reviewed);
+            put({ ...held.current, starting: false, ...(refused && { refused }) });
+          }
           return;
         }
       }
@@ -810,7 +1099,15 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
             if (!live(mine) || now?.current !== asked) return;
             failures.current = 0;
             if (result.status !== "running") {
-              put({ ...now, result, current: null });
+              // An older engine may have made a bot seen here earlier. Another window may
+              // have brought a new one over first, leaving only added chats for Undo.
+              const results = new Map(result.bots.map((bot) => [bot.source, bot]));
+              const bots = now.bots.map((bot) => {
+                const landed = results.get(bot.source);
+                if (landed?.made) return { ...bot, before: false };
+                return landed?.added ? { ...bot, before: true } : bot;
+              });
+              put({ ...now, bots, result, current: null });
             } else if (shown.current?.id !== asked) again = "unshown";
           } catch {
             if (!live(mine)) return;
@@ -859,8 +1156,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   }, [engine, connectedAt, payStops]);
 
   useEffect(() => {
-    if (run?.current != null && running?.id !== run.current && live(bound.current)) void check();
-  }, [running, run, check, live, engine, connectedAt]);
+    if (run?.current != null && (endedHere || running?.id !== run.current) && live(bound.current))
+      void check();
+  }, [running, endedHere, run, check, live, engine, connectedAt]);
 
   // Gone with the shell: nothing the run left waiting acts, an Undo under way included, and no
   // press acts later.
@@ -877,7 +1175,13 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   }, [unbind, dropUndo]);
 
   const start = useCallback(
-    (home: string, product: ImportProduct, bots: BringRun["bots"], path?: string) => {
+    (
+      home: string,
+      product: ImportProduct,
+      bots: BringRun["bots"],
+      path?: string,
+      earlier?: string[],
+    ) => {
       const on = engineOf(bridge.getState().connection);
       if (on === null || bots.length === 0) return;
       const was: BringRun = {
@@ -885,6 +1189,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         ...(path === undefined ? {} : { path }),
         product,
         bots,
+        ...(earlier && { earlier }),
         starting: true,
         current: null,
         stopped: false,
@@ -1011,6 +1316,11 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
             changed?: number;
           }
         | undefined;
+      // The bot leaves by this press with its chats; of one already here, only the chats brought to it.
+      const chats = before
+        ? (bot.addedKeys ?? [])
+        : (bridge.getState().tasksByBot[bot.botId]?.map(({ key }) => key) ?? []);
+      const stays = leavesHere(at.gatewayId, before ? chats : [bot.botId, ...chats]);
       try {
         out = await bridge.invoke({
           type: "importUndo",
@@ -1025,6 +1335,8 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         // removed, and a later press may ask again.
         whole = false;
         break;
+      } finally {
+        stays(isListed(bridge.getState()));
       }
       if (undoing.current !== mark) return false;
       if ((out?.unsure ?? 0) > 0) {
@@ -1063,8 +1375,29 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     dropUndo();
     put(null);
   }, [put, unbind, dropUndo]);
+  /**
+   * The same bots, asked for again. When OpenCode no longer starts a bot on what the person saw at
+   * the press, or the engine refused that (`refused`), nothing starts: the sheet opens for them to
+   * choose again.
+   */
+  const startAgain = useCallback(
+    ({ home, product, bots, path, refused }: HeldStart["bring"] & Pick<BringRun, "refused">) => {
+      const kept = bots.every(({ before, agent, free, named, starts }) => {
+        if (before || agent !== "opencode" || free === undefined) return true;
+        const state = bridge.getState();
+        const rows = startRows(state.engineAgents ?? [], state);
+        const shown = { agent, free, ...(named && { named }), ...(starts && { starts }) };
+        return standingOf(shown, rows) === "ready";
+      });
+      if (refused === undefined && kept) start(home, product, bots, path);
+      else if (requestBringOver()) clear();
+    },
+    [bridge, start, clear],
+  );
   // Try again brings only what's missing: the same bots, the engine adding only what isn't here;
-  // the ones already here are no longer this run's to undo. Only on the engine the run was on.
+  // the ones already here are no longer this run's to undo. Only on the engine the run was on. An
+  // older engine would make one again that was deleted since: there the sheet opens on the run, which
+  // offers what is safe.
   const retry = useCallback(() => {
     const was = held.current;
     const on = engineOf(bridge.getState().connection);
@@ -1073,12 +1406,32 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     const here = new Set(
       was.result?.bots.filter((bot) => bot.botId !== null).map((bot) => bot.source),
     );
-    start(
-      was.home,
-      was.product,
-      was.bots.map((bot) => (here.has(bot.source) ? { ...bot, before: true } : bot)),
-      was.path,
+    const bots = was.bots.map((bot) => (here.has(bot.source) ? { ...bot, before: true } : bot));
+    if (was.result && !was.result.leavesRemoved && bots.some((bot) => bot.before))
+      requestBringOver();
+    else startAgain({ ...was, bots });
+  }, [bridge, startAgain]);
+  /**
+   * Brings the bots a stopped run left unfinished, as a new run. False, with nothing started, when
+   * the result can't say which those are, or one of them can't start on exactly what was chosen.
+   */
+  const finish = useCallback((): boolean => {
+    const was = held.current;
+    const state = bridge.getState();
+    const on = engineOf(state.connection);
+    const rest = was === null || on === null || on !== was.on ? null : unfinishedOf(was);
+    if (was === null || rest === null) return false;
+    const rows = startRows(state.engineAgents ?? [], state);
+    const same = rest.every(
+      (bot) =>
+        bot.before || standingOf({ ...bot, free: bot.free ?? false }, rows, true) === "ready",
     );
+    if (same) {
+      const here = was.result?.bots.flatMap((bot) => bot.botId ?? []) ?? [];
+      const earlier = [...(was.earlier ?? []), ...here];
+      start(was.home, was.product, rest, was.path, earlier);
+    }
+    return same;
   }, [bridge, start]);
   useEffect(() => {
     // The bringing over has ended: an Undo that waited for it goes now.
@@ -1274,10 +1627,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       if (hold === undefined || (shown?.state !== "refused" && shown?.state !== "settled")) return;
       if (!ownRun(press) || engineOf(bridge.getState().connection) !== hold.on) return;
       dropStart(press);
-      const { home, product, bots, path } = hold.bring;
-      start(home, product, bots, path);
+      startAgain(hold.bring);
     },
-    [bridge, dropStart, start],
+    [bridge, dropStart, startAgain],
   );
   const shownStarts = starts
     .filter((each) => !each.found && engine !== null && each.on === engine)
@@ -1289,9 +1641,12 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     run: away ? null : run,
     start,
     stop,
-    undo,
+    // The shell can already hold another result while the sheet still shows this one.
+    undo: (expected?: BringRun) =>
+      expected && expected !== held.current ? Promise.resolve(false as const) : undo(),
     clear,
     retry,
+    finish,
     /** The starts whose outcome is unknown, on the engine the app is on now: each one's notice. */
     starts: shownStarts,
     prevent,

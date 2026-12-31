@@ -1,4 +1,4 @@
-import type { Input, MenuItemConstructorOptions as Item } from "electron";
+import type { Input, Menu, MenuItemConstructorOptions as Item } from "electron";
 
 const codes = {
   ",": "Comma",
@@ -18,6 +18,14 @@ export type MenuShortcut = {
   shiftKey?: true;
 };
 
+/** A Mac can be running with no page to take a command, as at login. */
+export function enableWindowCommands(menu: Menu | null, enabled: boolean): void {
+  for (const code of [...Object.values(codes), "KeyY"]) {
+    const item = menu?.getMenuItemById(code);
+    if (item) item.enabled = enabled;
+  }
+}
+
 export function isMenuShortcut(input: Pick<Input, "key" | "meta" | "control" | "shift" | "alt">) {
   return (
     (input.meta || input.control) &&
@@ -29,16 +37,21 @@ export function isMenuShortcut(input: Pick<Input, "key" | "meta" | "control" | "
 export function applicationMenu(
   platform: string,
   packaged: boolean,
-  run: (shortcut: MenuShortcut) => void,
+  run: (shortcut: MenuShortcut, fromKey?: true) => void,
   openExternally: (url: string) => void,
   /** Edit › Undo, and Cmd/Ctrl+Z: the window runs the Undo it offers, else its own text undo. */
   undo: () => void = () => {},
 ): Item[] {
   const mac = platform === "darwin";
+  const choose =
+    (keys: MenuShortcut): NonNullable<Item["click"]> =>
+    (_item, _window, event) =>
+      event?.triggeredByAccelerator ? run(keys, true) : run(keys);
   const shortcut = (label: string, key: keyof typeof codes): Item => ({
+    id: codes[key],
     label,
     accelerator: `CmdOrCtrl+${key}`,
-    click: () => run({ key: key.toLowerCase(), code: codes[key], metaKey: mac, ctrlKey: !mac }),
+    click: choose({ key: key.toLowerCase(), code: codes[key], metaKey: mac, ctrlKey: !mac }),
   });
   const settings = shortcut("Settings…", ",");
   const separator: Item = { type: "separator" };
@@ -78,9 +91,10 @@ export function applicationMenu(
     shortcut("Find", "F"),
     shortcut("Search…", "K"),
     {
+      id: "KeyY",
       label: "Change Theme…",
       accelerator: "CmdOrCtrl+Shift+Y",
-      click: () => run({ key: "Y", code: "KeyY", metaKey: mac, ctrlKey: !mac, shiftKey: true }),
+      click: choose({ key: "Y", code: "KeyY", metaKey: mac, ctrlKey: !mac, shiftKey: true }),
     },
   );
   if (mac)
@@ -96,7 +110,7 @@ export function applicationMenu(
     { role: "zoomIn", accelerator: "CmdOrCtrl+=" },
     { role: "zoomOut", accelerator: "CmdOrCtrl+-" },
     separator,
-    shortcut("Show Work Panel", "\\"),
+    shortcut("Show or Hide Work Panel", "\\"),
     separator,
     { role: "togglefullscreen" },
   );

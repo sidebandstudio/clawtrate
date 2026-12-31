@@ -1,6 +1,6 @@
 # The UI standard
 
-The one list every screen is built and checked against, on the desktop and the iPhone. The other design documents keep their detail; where one disagrees with this list, this list wins and the document is corrected.
+The one list every screen is built and checked against, on the desktop and the iPhone.
 
 ## Layout
 

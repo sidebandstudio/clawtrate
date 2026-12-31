@@ -9,7 +9,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { AgentCommand } from "../packages/agents/src/index.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
-import { seedBot } from "./seed.ts";
+import { seedBot, seedCommand } from "./seed.ts";
 
 const HELLO = "Hello from the scripted bot.";
 // What the agent reports at each turn: one skill of its own, and later the bot's new one.
@@ -140,4 +140,25 @@ test("#3651: a skill added in Settings is the bot's own file, listed beside its 
   expect(readFileSync(file, "utf8")).toBe(edited);
   expect(existsSync(join(folder, ".claude", "skills", "tide-table", "SKILL.md"))).toBe(true);
   expect(readdirSync(join(folder, "archive", "skills"))).toEqual([]);
+});
+
+test("#8482: Settings, open, shows a skill another device adds and what it says the bot is for", async ({
+  page,
+}) => {
+  const id = await seedBot(own.url, "Wren");
+  await page.goto(own.url);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Wren(,|$)/ })
+    .click();
+  if (!(await page.getByTestId("work-panel").isVisible()))
+    await page.keyboard.press("ControlOrMeta+\\");
+  await openBotSettings(page);
+  await expect(skills(page).getByRole("button", { name: "Add skill" })).toBeVisible();
+  const skill = { name: "seed-list", description: "Lists the seeds", text: "Read seeds.txt." };
+  await seedCommand(own.url, (stamp) => ({ type: "addBotSkill", botId: id, ...skill, stamp }));
+  await expect(skills(page).getByRole("button", { name: /^seed-list/ })).toBeVisible();
+  const job = "Keeps the seed list.";
+  await seedCommand(own.url, (stamp) => ({ type: "setBotJob", botId: id, job, stamp }));
+  await expect(page.getByTestId("bot-job")).toContainText(job);
 });

@@ -15,8 +15,8 @@
       - button "More for your message"
     - group:
       - text: Messaged Marlow Replied
-      - paragraph: The conversation is in Marlow's task.
       - button "Open this message in Marlow's task": Open in Marlow
+      - paragraph: The conversation is in Marlow's task.
     - group "Otto":
       - paragraph: I asked Marlow.
     - toolbar "Actions for Otto's message":
@@ -34,5 +34,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: "Otto: The data disk is the tight one: 18 GB left for a 25 GB backup."
+  - status: "Otto: I asked Marlow. Otto: The data disk is the tight one: 18 GB left for a 25 GB backup."
 - status
