@@ -2201,7 +2201,7 @@ export interface HandoffOutcome {
 }
 
 /** How the run a `message_bot` call's message started ended (`WorkItem.targetEnd`). */
-export type TargetEnd = "replied" | "failed" | "stopped";
+export type TargetEnd = "replied" | "failed" | "stopped" | "no-reply";
 
 /** A work item's started task and turn ids are at most this long; a client drops a longer one. */
 export const MAX_STARTED_TASK_ID_CHARS = 128;
@@ -2249,10 +2249,11 @@ export interface WorkItem {
   messagedBotId?: string;
   targetState?: "open" | "archived" | "gone";
   /**
-   * How the message's own run, that task's first turn, ended: `failed`, `stopped`, or `replied` when
-   * a call that waited was given its reply. None while it runs, for a reply no call was given (one
-   * that comes back is a message of its own, `fromTask`), once the task is deleted, or from an engine
-   * before it said so.
+   * How the message's own run, that task's first turn, ended: `failed`, `stopped`, `replied` when a
+   * call that waited was given its reply, or `no-reply` when it finished with no words, as
+   * `HandedTo.end` says it. None while it runs, for a reply no call was given (one that comes back is
+   * a message of its own, `fromTask`), once the task is deleted, or from an engine before it said so.
+   * A client that doesn't know a word leaves it out.
    */
   targetEnd?: TargetEnd;
   /**

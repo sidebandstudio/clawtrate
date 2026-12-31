@@ -14,7 +14,14 @@ import { stmt } from "../statements.ts";
 import { LAST_SAID } from "../tasks/shown.ts";
 import { cancelled } from "../turns/retry.ts";
 import { allowedNow, speakerFrom, stoppedBy, type Speaker } from "../turns/speaker.ts";
-import { HANDED_REPLY, isChatNote, latestAttempt, toTurn, TURNS } from "../turns/state.ts";
+import {
+  HANDED_REPLY,
+  isChatNote,
+  latestAttempt,
+  saidWords,
+  toTurn,
+  TURNS,
+} from "../turns/state.ts";
 import { STILL_ASKS } from "../turns/still-asks.ts";
 import { REPLY_GIVEN, unknownSince } from "../turns/task-result.ts";
 import type {
@@ -171,11 +178,6 @@ export const ASKED_AT = `coalesce((SELECT created_at FROM messages WHERE id = h.
       (SELECT coalesce(started_at, ended_at) FROM items
         WHERE turn_id = h.source_turn_id AND started_task_id = h.task_id), 0)`;
 
-// SQLite trims only spaces by default. Match String.trim() in message_bot and replyWords.
-const REPLY_WHITESPACE =
-  "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007" +
-  "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
-
 /** ?1 the chat, ?2 how many. A question left open by a run that ended is no run's wait. */
 export const ASKED_IN_CHAT = `WITH pending AS (
     SELECT old.rowid AS n FROM handoffs old
@@ -190,8 +192,7 @@ export const ASKED_IN_CHAT = `WITH pending AS (
     ${ASKED_AT} AS asked_at,
     h.rowid IN pending AS waits,
     CASE WHEN h.tool = 'person' THEN ${HANDED_REPLY}
-      ELSE EXISTS (SELECT 1 FROM messages m WHERE m.task_id = h.task_id AND m.turn_id = run.id
-        AND m.role = 'bot' AND trim(m.text, '${REPLY_WHITESPACE}') <> '') END AS answered,
+      ELSE ${saidWords("h.task_id", "run.id")} END AS answered,
     (SELECT count(*) FROM items i WHERE i.turn_id = run.id AND i.kind <> 'thinking') AS actions
   FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
     LEFT JOIN turns run ON run.id = ${latestAttempt("h")}

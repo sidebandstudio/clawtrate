@@ -814,6 +814,29 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect((await next.call("read_task", { message_id })).error).toBe(true);
   });
 
+  it("#6331: a bot on another computer that finishes with nothing said: the call says no reply, waited for or not", async () => {
+    const asks = (wait: boolean): ScriptStep => ({
+      ...{ type: "tool", id: `ask-${wait}`, tool: "message_bot" },
+      input: { bot: "Ada", message: "Details?", wait },
+    });
+    const at = await withWork(
+      scripted([asks(true), asks(false)]),
+      false,
+      new ScriptedAgent({ turns: [[], []] }),
+    );
+    await command(at.me, "bot.update", { botId: at.botId, permissions: "full" });
+    await at.send("Ask Ada.");
+    await settle(async () => {
+      const { items } = await snapshot(at.me, at.taskId);
+      expect(items).toHaveLength(2);
+      for (const item of items)
+        expect(item).toMatchObject({
+          ...{ engineTool: "message_bot", status: "completed" },
+          ...{ targetState: "open", targetEnd: "no-reply" },
+        });
+    });
+  });
+
   it("#4324: the full text of another bot's long answer counts by the words of the run that gave it", async () => {
     const long = "A".repeat(9000) + "End.";
     const ada = new ScriptedAgent({ turns: [[{ type: "say", pieces: [long] }]] });
