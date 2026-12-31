@@ -3198,9 +3198,9 @@ export function Shell({
     [drawerBack, setPanel],
   );
   useEffect(() => {
-    notifyHost?.showing(showingBot);
-  }, [notifyHost, showingBot]);
-  useEffect(() => () => notifyHost?.showing(null), [notifyHost]);
+    notifyHost?.showing(showingBot, shownKey);
+  }, [notifyHost, showingBot, shownKey]);
+  useEffect(() => () => notifyHost?.showing(null, null), [notifyHost]);
   const reading = readerOpen && workTab === "files";
   // CSS fits a kept width to the available space. A reader without one follows half
   // of the main pane as it changes. Only the separator needs the exact pixels.

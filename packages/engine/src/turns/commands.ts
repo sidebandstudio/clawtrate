@@ -2675,9 +2675,10 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const told = Array.isArray(command.payload.told) ? command.payload.told : [];
-    // Only the replies that came back late to this turn's task and are this turn's to give.
-    const late = new Set(state.lateReplies(turn.id).map((message) => message.id));
     const asked = Array.isArray(command.payload.replies) ? command.payload.replies : [];
+    // Only the replies that came back late to this turn's task and are this turn's to give.
+    const given = asked.length === 0 ? [] : state.lateReplies(turn.id);
+    const late = new Set(given.map((message) => message.id));
     const replies = asked.filter((id) => late.has(String(id))).map(String);
     // The lines its bot now knows of: told of what came over, or given it with the conversation.
     const lines = command.payload.lines === true ? state.untoldLines(turn.taskId) : [];

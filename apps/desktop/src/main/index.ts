@@ -8,6 +8,8 @@ import {
   type BridgeSession,
   diffState,
   parseBridgeCommand,
+  readWorkInvitation,
+  type LocalWorkRequest,
   crossedRefusal,
   type ClawtrateState,
   type ClockStyle,
@@ -171,7 +173,7 @@ import { computerMode } from "./computer-mode.ts";
 import {
   answerOtherComputerCommand,
   isOtherComputerCommand,
-  givenSetupLink,
+  pastedSetupCode,
 } from "./other-computer-commands.ts";
 import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
 import {
@@ -2243,12 +2245,60 @@ async function startInterface(): Promise<void> {
     ...(process.platform === "darwin" &&
       SETUP.kind !== "sandbox" && { openTerminal: terminal.open }),
   });
-  // Paste in Connect to another computer: only a setup link leaves the clipboard, only for the
+  // A work invitation stays between this window and its own utility process, even when
+  // another computer's bots are in front. Never put it on an engine command or an open URL.
+  ipcMain.handle("clawtrate:joinWork", async (event, text: unknown) => {
+    const still = stillAppPage(event);
+    if (
+      !realMac ||
+      quitting ||
+      event.sender !== appWindow()?.webContents ||
+      !still() ||
+      !engineProcess?.joinWork
+    )
+      return "unavailable";
+    if (typeof text !== "string" || !readWorkInvitation(text)) return "failed";
+    try {
+      const result = await engineProcess.joinWork(text);
+      return still() ? result : "unconfirmed";
+    } catch {
+      return "unconfirmed";
+    }
+  });
+  ipcMain.handle("clawtrate:localWork", async (event, request: LocalWorkRequest) => {
+    const still = stillAppPage(event);
+    if (
+      !realMac ||
+      quitting ||
+      event.sender !== appWindow()?.webContents ||
+      !still() ||
+      !engineProcess?.localWork
+    )
+      return "unavailable";
+    try {
+      if (
+        request?.kind !== "read" &&
+        (request?.kind !== "leave" ||
+          typeof request.home?.id !== "string" ||
+          typeof request.home?.name !== "string")
+      )
+        return "unavailable";
+      const result = await engineProcess.localWork(
+        request.kind === "read"
+          ? { kind: "read" }
+          : { kind: "leave", home: { id: request.home.id, name: request.home.name } },
+      );
+      return still() ? result : "unavailable";
+    } catch {
+      return "unavailable";
+    }
+  });
+  // Paste in Connect to another computer: only setup codes or work invitations, only for the
   // app's own page; the page itself can't read the clipboard.
   ipcMain.handle("clawtrate:pasteSetupLink", async (event) => {
     const still = stillAppPage(event);
     if (!still()) return null;
-    const link = givenSetupLink(await clipboard.readText());
+    const link = pastedSetupCode(await clipboard.readText());
     return still() ? link : null;
   });
   // Choose folder in Bring your bots over: the system's folder picker, hidden folders shown, as
@@ -2441,9 +2491,9 @@ async function startInterface(): Promise<void> {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:notifications:changed", snapshot);
     },
-    chosen() {
+    chosen(late) {
       if (quitting) return;
-      openWindow();
+      if (!late || !window) openWindow();
       if (window && !window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
     },
     comeForward: openWindow,
@@ -2761,7 +2811,9 @@ const askQuit = quitAsker({
     edits: pageEdits(),
   }),
   show: showQuit,
-  caughtUp: () => {
+  caughtUp: async () => {
+    // Let Electron finish the held before-quit even if the engine is already down (#5123).
+    await new Promise<void>((done) => setImmediate(done));
     const background = inBackground();
     return caughtUp([
       ...(engine ? [engine.local] : []),

@@ -110,13 +110,10 @@ export const answersReply = (state: StateView, turn: Turn): boolean => {
  */
 function carriedFiles(state: StateView, turn: Turn): { files: NamedFile[]; left: string[] } {
   const steers = state
-    .messages(turn.taskId)
+    .saidIn(turn)
     .filter(
       (message) =>
-        message.status === "steered" &&
-        message.turnId === turn.id &&
-        state.given(message.id) &&
-        state.sentByClient(message.id),
+        message.status === "steered" && state.given(message.id) && state.sentByClient(message.id),
     );
   const files: NamedFile[] = [];
   const left: string[] = [];

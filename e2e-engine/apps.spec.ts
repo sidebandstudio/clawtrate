@@ -2,12 +2,14 @@ import { startRecordingEngine } from "./recording-engine.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import {
   reviewOf,
   type AppActivity,
   type BotDeleteOutcome,
   type BotDeleteRead,
+  type BridgeClientMessage,
+  type BridgeServerMessage,
 } from "../packages/core/src/index.ts";
 import { pickFrom } from "../e2e/pick-from.ts";
 import { openTask } from "./handed.ts";
@@ -19,6 +21,37 @@ import { seedBot, seedCommand, seedDelete, seedTask } from "./seed.ts";
 // before looking for the controls the tool makes available.
 const designCheck = 30_000 + 14_000;
 const reply = { timeout: designCheck + 5_000 };
+
+/**
+ * The page's own line to its host, tapped before it opens. While held, the page hears only how an
+ * Undo went: nothing of what another device changed, by an update or by reading the list again.
+ */
+async function holdable(page: Page) {
+  const undos = new Set<string>();
+  let held: (() => void)[] | undefined;
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const { id, command } = JSON.parse(String(message)) as BridgeClientMessage;
+      if (command.type === "undoAppChange") undos.add(id);
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const said = JSON.parse(String(message)) as BridgeServerMessage;
+      const undone = said.type === "result" && undos.has(said.id);
+      if (held && !undone) held.push(() => ws.send(message));
+      else ws.send(message);
+    });
+  });
+  return {
+    hold: () => void (held = []),
+    letGo() {
+      const sends = held ?? [];
+      held = undefined;
+      for (const send of sends) send();
+    },
+  };
+}
 
 test("#7490: a new bot in Ask me first uses the guide and shows its first app without a question or approval", async ({
   page,
@@ -194,6 +227,7 @@ test("#6634: seven entries survive trying and restoring both designs, undoing a 
     const bot = await seedBot(url, "Pip", "full");
     const task = await seedTask(url, bot, "Exercises");
     await seedApp(engine, bot, task, workouts(), addSetDesign());
+    const line = await holdable(page);
     const view = await openSavedApp(page, url, "Workouts");
     const inside = view.locator("iframe:visible").contentFrame();
     const entries = inside.getByRole("button", { name: /^Remove Squat/ });
@@ -235,6 +269,8 @@ test("#6634: seven entries survive trying and restoring both designs, undoing a 
       appId: state.apps![0]!.id,
       stamp,
     }));
+    // The list here doesn't show another device's edit yet, so its first Undo is the restored set's.
+    line.hold();
     expect(
       await seedCommand(url, (stamp, state) => ({
         type: "writeApp",
@@ -246,6 +282,7 @@ test("#6634: seven entries survive trying and restoring both designs, undoing a 
     ).toMatchObject({ outcome: "taken" });
     await undo.first().click();
     await expect(history.getByRole("alert")).toContainText("That entry changed since.");
+    line.letGo();
     await expect(history.getByText("Changed Squat")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(entries).toHaveCount(7);

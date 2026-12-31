@@ -256,7 +256,7 @@ it.each(["reply", "question"] as const)(
     };
     await show({ ...state, tasksByBot: { otto: [row] } });
     expect(chatOnScreen).toHaveBeenLastCalledWith(null);
-    expect(showing).toHaveBeenLastCalledWith(null);
+    expect(showing).toHaveBeenLastCalledWith(null, null);
     expect(reads).toEqual([]);
     expect(badge()).toBe(1);
     // Closing and bringing the Mac window back still leaves Settings over the chat.
@@ -272,7 +272,7 @@ it.each(["reply", "question"] as const)(
     expect(badge()).toBe(1);
     await settings(false);
     expect(chatOnScreen).toHaveBeenLastCalledWith(KEY);
-    expect(showing).toHaveBeenLastCalledWith("otto");
+    expect(showing).toHaveBeenLastCalledWith("otto", KEY);
     expect(reads).toEqual([expect.objectContaining({ key: KEY, readThrough: 2 })]);
     expect(badge()).toBe(0);
   },
@@ -288,7 +288,7 @@ it("#7243: a chat visible beside another app reads a reply without keyboard focu
   const row = { ...state.tasksByBot.otto![0]!, updatedAt: 2, readThrough: 2, unread: true };
   await show({ ...state, tasksByBot: { otto: [row] } });
   expect(chatOnScreen).toHaveBeenLastCalledWith(KEY);
-  expect(showing).toHaveBeenLastCalledWith("otto");
+  expect(showing).toHaveBeenLastCalledWith("otto", KEY);
   expect(reads).toEqual([expect.objectContaining({ key: KEY, readThrough: 2 })]);
   expect(badge()).toBe(0);
 });
