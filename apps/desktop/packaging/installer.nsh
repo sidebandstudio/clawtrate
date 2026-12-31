@@ -68,6 +68,249 @@
   ${endif}
 !macroend
 
+; What an update or an uninstall takes out of the install folder: the files this version's installer
+; put there, by name, and a folder only once it is empty (#8653). The template removes the whole
+; folder with everything in it, which can be a folder of the person's own. The names come from the
+; packaged app (packaging/installed-files.ts); the uninstaller adds itself. A file of the person's
+; with one of these names counts as Clawtrate's, as the installer has already written over it.
+; Clawtrate installs no link, so a folder that is one is somebody else's: it stays, and nothing is
+; reached through it.
+!ifdef BUILD_UNINSTALLER
+  !include "LogicLib.nsh"
+  !include "$%CLAWTRATE_INSTALLED_FILES%"
+  !define CLAWTRATE_UNINSTALLER "Uninstall ${PRODUCT_FILENAME}.exe"
+  ; The first file an update couldn't move away.
+  Var clawtrateBusy
+
+  ; A name in the install folder on the stack becomes its Windows attributes, or -1 when nothing is
+  ; there or a folder on the way isn't a plain one: 0x10 is a folder, 0x400 a link.
+  Function un.clawtrateAttributes
+    Exch $0
+    Push $1
+    Push $2
+    Push $3
+    Push $4
+    StrCpy $1 0
+    ${do}
+      StrCpy $2 $0 1 $1
+      ${if} $2 == "\"
+      ${orIf} $2 == ""
+        StrCpy $4 $0 $1
+        StrCpy $4 "$INSTDIR\$4"
+        System::Call 'kernel32::GetFileAttributesW(w r4) i.r3'
+        ${if} $2 == ""
+          ${exitDo}
+        ${endIf}
+        IntOp $4 $3 & 0x410
+        ${if} $4 <> 0x10
+          StrCpy $3 -1
+          ${exitDo}
+        ${endIf}
+      ${endIf}
+      IntOp $1 $1 + 1
+    ${loop}
+    StrCpy $0 $3
+    Pop $4
+    Pop $3
+    Pop $2
+    Pop $1
+    Exch $0
+  FunctionEnd
+
+  ; 1 on the stack when the name there is a file of the install folder, else 0.
+  Function un.clawtrateIsFile
+    Exch $0
+    Push $0
+    Call un.clawtrateAttributes
+    Pop $0
+    ${if} $0 <> -1
+      IntOp $0 $0 & 0x10
+      ${if} $0 = 0
+        Pop $0
+        Push 1
+        Return
+      ${endIf}
+    ${endIf}
+    Pop $0
+    Push 0
+  FunctionEnd
+
+  Function un.clawtrateDelete
+    Exch $0
+    Push $1
+    Push $0
+    Call un.clawtrateIsFile
+    Pop $1
+    ${if} $1 = 1
+      Delete "$INSTDIR\$0"
+    ${endIf}
+    Pop $1
+    Pop $0
+  FunctionEnd
+
+  ; Moving to another drive can copy a file that is in use and leave it, without an error, so it
+  ; counts as moved only once it is gone. The uninstaller may be the program that runs.
+  Function un.clawtrateMoveAway
+    Exch $0
+    Push $1
+    ${if} $clawtrateBusy == ""
+      Push $0
+      Call un.clawtrateIsFile
+      Pop $1
+      ${if} $1 = 1
+        Rename "$INSTDIR\$0" "$PLUGINSDIR\old-install\$0"
+        Push $0
+        Call un.clawtrateIsFile
+        Pop $1
+        ${if} $1 = 1
+        ${andIf} $0 != "${CLAWTRATE_UNINSTALLER}"
+          StrCpy $clawtrateBusy $0
+        ${endIf}
+      ${endIf}
+    ${endIf}
+    Pop $1
+    Pop $0
+  FunctionEnd
+
+  ; A program that only looks at new files, as a virus scanner does, can hold one for a moment.
+  Function un.clawtratePutBack
+    Exch $0
+    Push $1
+    Push $2
+    ${for} $2 1 20
+      ${ifNot} ${FileExists} "$PLUGINSDIR\old-install\$0"
+        ${exitFor}
+      ${endIf}
+      Push $0
+      Call un.clawtrateIsFile
+      Pop $1
+      ${if} $1 = 1
+        ${exitFor}
+      ${endIf}
+      ClearErrors
+      Rename "$PLUGINSDIR\old-install\$0" "$INSTDIR\$0"
+      ${if} ${Errors}
+        Sleep 250
+      ${endIf}
+    ${next}
+    Pop $2
+    Pop $1
+    Pop $0
+  FunctionEnd
+
+  ; RMDir without /r removes only an empty folder. On a link it would remove the link.
+  Function un.clawtrateRemoveFolder
+    Exch $0
+    Push $1
+    Push $0
+    Call un.clawtrateAttributes
+    Pop $1
+    ${if} $1 <> -1
+      IntOp $1 $1 & 0x410
+      ${if} $1 = 0x10
+        RMDir "$INSTDIR\$0"
+      ${endIf}
+    ${endIf}
+    Pop $1
+    Pop $0
+  FunctionEnd
+
+  !macro CLAWTRATE_DELETE NAME
+    Push "${NAME}"
+    Call un.clawtrateDelete
+  !macroend
+  !macro CLAWTRATE_MOVE_AWAY NAME
+    Push "${NAME}"
+    Call un.clawtrateMoveAway
+  !macroend
+  !macro CLAWTRATE_PUT_BACK NAME
+    Push "${NAME}"
+    Call un.clawtratePutBack
+  !macroend
+  !macro CLAWTRATE_HOLD_FOLDER NAME
+    CreateDirectory "$PLUGINSDIR\old-install\${NAME}"
+  !macroend
+  !macro CLAWTRATE_REMOVE_FOLDER NAME
+    Push "${NAME}"
+    Call un.clawtrateRemoveFolder
+  !macroend
+!endif
+
+; In place of the template's removal. An update moves every file away first, as the template does.
+; When one can't be moved, all go back and the old version stays whole.
+!macro customRemoveFiles
+  ; Out of the install folder, so that it can be removed.
+  SetOutPath $TEMP
+  ${if} ${isUpdated}
+    StrCpy $clawtrateBusy ""
+    CreateDirectory "$PLUGINSDIR\old-install"
+    !insertmacro CLAWTRATE_FOLDERS CLAWTRATE_HOLD_FOLDER
+    !insertmacro CLAWTRATE_FILES CLAWTRATE_MOVE_AWAY
+    !insertmacro CLAWTRATE_MOVE_AWAY "${CLAWTRATE_UNINSTALLER}"
+    ${if} $clawtrateBusy != ""
+      DetailPrint "File is busy, aborting: $clawtrateBusy"
+      !insertmacro CLAWTRATE_FILES CLAWTRATE_PUT_BACK
+      Abort `Can't move "$INSTDIR\$clawtrateBusy" to "$PLUGINSDIR\old-install".`
+    ${endIf}
+  ${else}
+    !insertmacro CLAWTRATE_FILES CLAWTRATE_DELETE
+    !insertmacro CLAWTRATE_DELETE "${CLAWTRATE_UNINSTALLER}"
+  ${endIf}
+  !insertmacro CLAWTRATE_FOLDERS CLAWTRATE_REMOVE_FOLDER
+  ; The install folder itself, unless it is a link. A closing backslash would look behind a link.
+  StrCpy $0 $INSTDIR 1 -1
+  ${if} $0 == "\"
+    StrCpy $INSTDIR $INSTDIR -1
+  ${endIf}
+  StrCpy $0 $INSTDIR
+  System::Call 'kernel32::GetFileAttributesW(w r0) i.r0'
+  ${if} $0 <> -1
+    IntOp $0 $0 & 0x410
+    ${if} $0 = 0x10
+      RMDir $INSTDIR
+    ${endIf}
+  ${endIf}
+!macroend
+
+; After the folder page: a folder that already holds other files gets a folder of Clawtrate's own
+; inside it. The template does so only when the path nowhere says Clawtrate. An empty or missing
+; folder and one with Clawtrate in it are used as they are. A silent install and /D= keep the
+; folder they were given.
+!macro customPageAfterChangeDir
+  Page custom clawtrateOwnFolder
+  Function clawtrateOwnFolder
+    !insertmacro GetDParameter $R0
+    ${ifNot} ${isUpdated}
+    ${andIf} $INSTDIR != $R0
+      ${StrContains} $0 "${APP_FILENAME}" $INSTDIR
+      ${if} $0 == ""
+        StrCpy $INSTDIR "$INSTDIR\${APP_FILENAME}"
+      ${endIf}
+      ${do}
+        ${if} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+        ${andIf} ${FileExists} "$INSTDIR\${UNINSTALL_FILENAME}"
+          ${exitDo}
+        ${endIf}
+        FindFirst $0 $1 "$INSTDIR\*.*"
+        ${do}
+          ${if} $1 != "."
+          ${andIf} $1 != ".."
+            ${exitDo}
+          ${endIf}
+          FindNext $0 $1
+        ${loop}
+        FindClose $0
+        ${if} $1 == ""
+          ${exitDo}
+        ${endIf}
+        StrCpy $INSTDIR "$INSTDIR\${APP_FILENAME}"
+      ${loop}
+    ${endIf}
+    ; No page to show.
+    Abort
+  FunctionEnd
+!macroend
+
 ; electron-builder finds a running app with PowerShell before it replaces files
 ; (allowOnlyOneInstallerInstance.nsh in app-builder-lib 26.18.1). Its command holds the install
 ; folder between single quotes, so a straight or curly quote in the folder's name breaks it, and
