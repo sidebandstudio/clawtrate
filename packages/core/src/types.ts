@@ -2891,6 +2891,8 @@ export type ClawtrateState = {
    * read otherwise now. Absent anywhere else, and Settings then has no People.
    */
   people?: number;
+  /** Whether the engine had a team when it sent the current bot list. Unknown before that read. */
+  hasTeam?: boolean;
   /** On the desktop app: a bot on another computer asks for a change to its computers. */
   computerAsks?: ComputerAsks;
   /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */

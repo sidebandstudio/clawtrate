@@ -35,6 +35,7 @@ import {
   memoryGroups,
   memorySourceParts,
   OPENING_CHAT,
+  memoryWriterFor,
   profileOffLine,
   readingTurns,
   readsFromHere,
@@ -175,6 +176,7 @@ export function useMemoryItems({
     return byKey;
   }, [state.tasksByBot]);
   const names: MemoryNames = {
+    person: memoryWriterFor(state),
     bot: (id) => botNames.get(id) ?? null,
     task: (id) => titles.get(id) ?? null,
   };

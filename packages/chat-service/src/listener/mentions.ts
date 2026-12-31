@@ -221,6 +221,14 @@ export class Mentions {
       const content = server === null ? LINES.busy(bot) : LINES.serverCouldnt();
       return void (await this.#call({ call: "post", channel, content, hourly: user }));
     }
+    // A file is a question too. A bare mention needs only a hint where it was written.
+    if (
+      server !== null &&
+      !message.text.trim() &&
+      !message.files.length &&
+      !message.quoted?.files.length
+    )
+      return void (await this.#call({ call: "post", channel, content: LINES.askQuestion() }));
     if (server !== null && !inThread) {
       // Everyone reads its name too, so it says nothing of the bot.
       const name = LINES.threadName();

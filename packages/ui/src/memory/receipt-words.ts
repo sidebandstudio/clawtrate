@@ -4,6 +4,7 @@
 
 import type { MemoryChange } from "@clawtrate/core";
 import { daysAgo, shortDay } from "../format.ts";
+import type { MemoryNames } from "./memory-groups.ts";
 
 /** What the bot changed, by the scope the item is in. */
 export function receiptTitle(change: Pick<MemoryChange, "scope">, bot: string): string {
@@ -58,7 +59,7 @@ export function differsLine(change: Pick<MemoryChange, "state" | "differs">): st
 }
 
 /**
- * Who saved what the item was, and when, said under it: "You saved this today.", "Pip saved this
+ * Who saved what the item was, and when, said under it: "A person saved this today.", "Pip saved this
  * yesterday.", "Pip saved this on Dec 18.". Null for an item from earlier, or a bot no longer
  * listed (`botName` gives null).
  */
@@ -66,9 +67,15 @@ export function savedLine(
   was: MemoryChange["was"],
   botName: (botId: string) => string | null,
   now = Date.now(),
+  person?: MemoryNames["person"],
 ): string | null {
   const { source, updatedAt } = was;
-  const who = source.by === "person" ? "You" : source.by === "bot" ? botName(source.botId) : null;
+  const who =
+    source.by === "person"
+      ? (person?.(source) ?? "You")
+      : source.by === "bot"
+        ? botName(source.botId)
+        : null;
   if (who === null) return null;
   const days = daysAgo(updatedAt, now);
   const when = days <= 0 ? "today" : days === 1 ? "yesterday" : `on ${shortDay(updatedAt)}`;
