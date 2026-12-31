@@ -21,7 +21,7 @@ import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
 import { leavesHere } from "../../../packages/ui/src/gone-chat.ts";
 import { createArrangements, type Arrangements } from "./arrangements.ts";
 import { createAttached, type Attached } from "./attached.ts";
-import { historyStamps } from "./bot-files.ts";
+import { historyStamps, type HandedFileRead } from "./bot-files.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
 import { createOpenApps, type OpenApps } from "./open-apps.ts";
 import { engineClient, noEngine, watchMachine, type PhoneClient } from "./engine.ts";
@@ -29,6 +29,7 @@ import { engineCodes, forgetEngine, type EngineJoin, type SetupCodes } from "./e
 import {
   DEVICE_SESSION_ENDED,
   ENGINE_ATTACHMENTS,
+  handedForSave,
   pairedDevicesHost,
   type PairedDevicesHost,
   type EngineClient,
@@ -107,6 +108,8 @@ export type Runtime = {
   readOn: (items: readonly TranscriptItem[]) => ShownStamp;
   /** Offer a file in the system's share sheet (`host/share.ts`). */
   shareFile: ShareFile;
+  /** On an engine, a bot's file read a piece at a time, for Save alone: one of any size it sends. */
+  handedFile?: HandedFileRead;
   /** iOS has adding to Photos off for the app. Asks nothing. */
   photosOff: () => boolean;
   previews: DocumentPreviews;
@@ -568,6 +571,7 @@ function createRuntime(
     ...(engine && {
       engine: true as const,
       work: engine,
+      handedFile: (stamp, taskId, fileId) => handedForSave(engine, stamp, taskId, fileId),
       away,
       answer: (notice: NoticeAnswer) => {
         if (suspended) {
