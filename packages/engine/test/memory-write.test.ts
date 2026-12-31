@@ -27,7 +27,7 @@ function setUp() {
   // The first new id is the chat's.
   let record = testRecord(path, { newId: () => (ids++ === 0 ? TASK : `id-${ids}`) });
   const [botId, other] = ["Planner", "Packer"].map((name) => {
-    const { id } = createBot(botsRoot, { name, job: "Plans.", agent: "codex" });
+    const { id } = createBot(botsRoot, { name, job: "Plans.", agent: "codex", at: 0 });
     const db = new DatabaseSync(path);
     db.prepare(
       `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)

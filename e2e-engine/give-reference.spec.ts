@@ -227,7 +227,9 @@ test("#3857: a trip file given to a bot answers the train time, opens as given, 
   await confirm.getByRole("button", { name: "Remove file" }).click();
   await expect(row(page, "trip.txt")).toHaveCount(0);
   expect(existsSync(join(folder, "references", "trip.txt"))).toBe(false);
-  await expect(remembered).toContainText("trip.txt was removed. This stays until you remove it.");
+  await expect(remembered).toContainText(
+    "trip.txt isn't in Otto's files. The memory is still here.",
+  );
   await picture(page, "7-removed", has(page));
 
   // The next session is told it has no file now, and the answer doesn't claim it checked one.
@@ -596,7 +598,9 @@ test("#3857: an About you memory never says this bot's file was removed, nor cou
     .getByRole("radio", { name: /^About you/ })
     .click();
   await knowledge(page).getByRole("button", { name: "Remember for Otto" }).click();
-  await expect(knowledge(page).getByRole("status")).toHaveText("Saved to Otto's memory.");
+  await expect(knowledge(page).getByRole("status")).toHaveText(
+    "Saved to About you for every bot that uses your profile.",
+  );
   const shared = has(page)
     .locator('[data-kind="memory"]')
     .filter({ hasText: "Prefers the night ferry." });
@@ -618,7 +622,7 @@ test("#3857: an About you memory never says this bot's file was removed, nor cou
   );
   await confirm.getByRole("button", { name: "Remove file" }).click();
   await expect(row(page, "voyage.txt")).toHaveCount(0);
-  await expect(shared).not.toContainText("was removed");
+  await expect(shared).not.toContainText("isn't in Otto's files");
 
   // While Otto doesn't use the profile, About you isn't Otto's to list.
   await seedCommand(own.url, (stamp) => ({ type: "setBotUsesProfile", botId, on: false, stamp }));
@@ -907,7 +911,8 @@ test("#4228: after a reconnect the open page lists what changed meanwhile", asyn
 
 /**
  * The page's commands from now on, by type, and the answers to those `holds` picks, each held until
- * the check lets it go. A command `stops` picks is held the same way before it is sent. Set before
+ * the check lets it go: it picks as a command is sent, and again as its answer comes, so one already
+ * under way is held too. A command `stops` picks is held the same way before it is sent. Set before
  * the page opens.
  */
 async function watchBridge(
@@ -919,28 +924,35 @@ async function watchBridge(
   const held: (() => void)[] = [];
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
+    const asked = new Map<string, { type: string; name?: string }>();
     const holding = new Set<string>();
     ws.onMessage((message) => {
       const { id, command } = JSON.parse(String(message)) as {
         id: string;
         command?: { type: string; name?: string };
       };
-      if (command) sent.push(command.type);
-      if (command && holds(command)) holding.add(id);
+      if (command) {
+        sent.push(command.type);
+        asked.set(id, command);
+        if (holds(command)) holding.add(id);
+      }
       if (command && stops(command)) held.push(() => server.send(message));
       else server.send(message);
     });
     server.onMessage((message) => {
       const { type, id } = JSON.parse(String(message)) as { type: string; id?: string };
-      if (type === "result" && id !== undefined && holding.delete(id))
-        held.push(() => ws.send(message));
+      const command = type === "result" ? asked.get(id ?? "") : undefined;
+      if (command && (holding.has(id ?? "") || holds(command))) held.push(() => ws.send(message));
       else ws.send(message);
     });
   });
   return { sent, held };
 }
 
-/** While `late`, no list the page reads again gets to it (`held`); a file viewed ends that. */
+/**
+ * While `late`, no list gets to the page (`held`), one it had asked for before included: after a give
+ * it reads the list twice (#8531). A file viewed ends that.
+ */
 async function lateLists(page: Page) {
   const lists = { late: false };
   const { held } = await watchBridge(page, ({ type }) => {

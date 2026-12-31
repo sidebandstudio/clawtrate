@@ -2873,8 +2873,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
       await expect(page.getByTestId("turn-error")).toBeVisible();
       await providers(page, false, false, true);
-      const line =
-        "Work's folder has moved or changed, so this didn't run. Confirm it in Settings.";
+      const line = "Work's folder has moved or changed, so this didn't run.";
       // Otto runs on Claude Code's own now; the turn names Work, which it was to run on.
       const fail = (kind: string) =>
         page.evaluate(

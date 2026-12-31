@@ -205,7 +205,6 @@ export function DeleteNotice({
   return (
     <ScreenFrame top={false} style={{ paddingHorizontal: S["space-2"] }}>
       <TaskNotice
-        pinned
         notice={{ text: redact(line.text), tone: line.tone }}
         undo={
           line.again

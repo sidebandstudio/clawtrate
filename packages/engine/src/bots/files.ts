@@ -60,6 +60,8 @@ export const asMessage = (sentence: string): string =>
 export const FILE_HELD = "Another program has this file open. Close it and try again.";
 export const FILE_MAY_BE_HELD =
   "Another program may have this file open. Close it and try again, or check your permission to edit it.";
+export const SETTINGS_UNVERIFIED =
+  "Clawtrate couldn't verify this bot's settings. Close any program using them and try again.";
 
 export class BotError extends Error {
   readonly code: BotErrorCode;

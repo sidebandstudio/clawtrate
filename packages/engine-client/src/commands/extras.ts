@@ -131,7 +131,10 @@ export const EXTRA_COMMANDS = {
     if (command.stamp !== undefined) heldToHello(client, command.stamp);
     await client.commandOnce(
       "settings.set",
-      { turnLimitMinutes: command.minutes },
+      {
+        turnLimitMinutes: command.minutes,
+        ...(command.seen !== undefined && { seenTurnLimitMinutes: command.seen }),
+      },
       `turn-limit:${randomId()}`,
     );
   },

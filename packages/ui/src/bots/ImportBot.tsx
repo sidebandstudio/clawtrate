@@ -43,6 +43,9 @@ import {
   withPicture,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { runsComputer } from "../access.ts";
+import { requestAgentsPage } from "../setup/agents-page.ts";
+import { ENGINE_AGENT_NAMES } from "./words.ts";
 import { Creature } from "../Avatar.tsx";
 import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { CloseIcon, ChevronIcon } from "../icons.tsx";
@@ -171,6 +174,7 @@ export function ImportBot({
   onClose: (open: string | null, said?: string) => void;
 }) {
   const bridge = useBridge();
+  const agents = useClawtrateSelector((state) => state.engineAgents);
   const [keptAs] = useState(() =>
     connection.gatewayId === null ? null : sheetKey(connection.gatewayId, null, "import-bot"),
   );
@@ -678,6 +682,21 @@ export function ImportBot({
     const adding = phase.at === "adding";
     const check = phase.at === "review" ? phase.check : checked.current;
     const settings = settingsRow(file, check, engine);
+    const provider = file.model?.split("/")[0];
+    const setup = agents?.find((row) => row.agent === provider)?.agent ?? null;
+    const maySetUp = (now: ConnectionState, rows: typeof agents) =>
+      now.engine &&
+      copyOffer(now) === "ready" &&
+      runsComputer(now) &&
+      now.canOperate &&
+      now.saved === undefined &&
+      sameStamp(gatewayStamp(now), stamp) &&
+      rows?.some((row) => setup === null || row.agent === setup);
+    const canSetUp = !adding && !elsewhere && maySetUp(connection, agents);
+    const openSetup = () => {
+      const now = bridge.getState();
+      if (maySetUp(now.connection, now.engineAgents)) requestAgentsPage(setup);
+    };
     const soul = engine ? soulOf(file) : null;
     // On the engine the job is written to `SOUL.md`, so that file has no row of its own.
     const rows = fileRows(file).filter((row) => !engine || row.name !== "SOUL.md");
@@ -748,7 +767,19 @@ export function ImportBot({
             <FileText text={soul} bot={bot} />
           </div>
         )}
-        {engine && check && <p className="b-hint">{importAgentLine(check, file.model)}</p>}
+        {engine && check && (
+          <p className="b-hint">
+            {importAgentLine(check, file.model)}
+            {!check.runsOn && canSetUp && (
+              <>
+                {" "}
+                <button type="button" className="button" data-size="sm" onClick={openSetup}>
+                  {setup ? `Set up ${ENGINE_AGENT_NAMES[setup]}` : "Set up an agent"}
+                </button>
+              </>
+            )}
+          </p>
+        )}
         {notYet !== null && (
           <AskFirstChoice
             value={free ? "full" : undefined}

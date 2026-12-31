@@ -10,6 +10,7 @@ import { olderEngine } from "./feature-update-helpers.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings&notify=on`;
 const TRIP = "Trip: Harbour Line.\nDeparts 9:15 AM from platform 4.\nSeat: coach C, aisle.\n";
@@ -166,6 +167,52 @@ for (const size of sizes)
         await settle(page);
         await expect(page).toHaveScreenshot(`knowledge-has-${theme}-${size.name}.png`);
       });
+      test("#7331: removing a memory from About you names every bot that uses it", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page);
+        // About you is available only to a bot that uses the profile.
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            bots: state.bots.map((bot) =>
+              bot.id === "otto" ? { ...bot, usesProfile: true } : bot,
+            ),
+          }));
+        });
+        await openKnowledge(page);
+        const pane = knowledge(page);
+        const has = pane.getByTestId("knowledge-has");
+        await pane.getByRole("radio", { name: /^Remember this/ }).click();
+        await addFile(page);
+        await pane.getByRole("textbox", { name: "Or paste text" }).fill("Take the 9:15 train.");
+        await pane.getByRole("button", { name: "Remember for Otto" }).click();
+        await expect(has).toContainText(
+          "trip.txt isn't in Otto's files. The memory is still here.",
+        );
+
+        await pane.getByRole("radio", { name: /^About you/ }).click();
+        await addFile(page, "seat.txt");
+        await pane.getByRole("textbox", { name: "Or paste text" }).fill("Prefers an aisle seat.");
+        await pane.getByRole("button", { name: "Remember for Otto" }).click();
+        await expect(pane.getByRole("status")).toHaveText(
+          "Saved to About you for every bot that uses your profile.",
+        );
+        await has.getByRole("button", { name: "Options for Prefers an aisle seat." }).click();
+        await has.getByRole("button", { name: "Remove", exact: true }).click();
+        const card = has.getByRole("group", {
+          name: "Remove this from About you for every bot that uses your profile?",
+        });
+        await expect(card.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
+        expect(await fits(card)).toBe(true);
+        await has.scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(has).toHaveScreenshot(`knowledge-about-you-${theme}-${size.name}.png`);
+      });
+
       test("#3857: a file the bot no longer has is listed as missing, with Remove and nothing to view", async ({
         page,
       }) => {

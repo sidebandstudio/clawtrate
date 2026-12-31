@@ -88,6 +88,7 @@ export * from "./machines.ts";
 export * from "./other-computer.ts";
 export * from "./phone-wifi.ts";
 export * from "./paired-devices.ts";
+export * from "./engine-address.ts";
 export * from "./work-machines.ts";
 export * from "./move-bots.ts";
 export * from "./computer-asks.ts";
@@ -107,6 +108,7 @@ export * from "./chat-link.ts";
 export * from "./chat-service.ts";
 export { utf8Length } from "./encoding.ts";
 export * from "./thread-link.ts";
+export * from "./typed-marks.ts";
 export * from "./composer-menus.ts";
 export {
   fromBase64,

@@ -17,7 +17,7 @@ import {
   KeptPage,
   KeptWords,
   useAppPlace,
-  useDrops,
+  useDroppedFields,
   useKeptPages,
   usePagePlace,
   type TypedField,
@@ -340,7 +340,7 @@ function Running({
   const [valuesVersion, setValuesVersion] = useState(0);
   const [refresh, setRefresh] = useState<(() => void) | null>(null);
   const [unstored, setUnstored] = useState<readonly TypedField[] | null>([]);
-  const drops = useDrops(appPlace, unstored);
+  const drops = useDroppedFields(appPlace, unstored);
   const keptPages = useKeptPages();
   useEffect(() => {
     onUnsaved?.(pending);
@@ -379,7 +379,7 @@ function Running({
     onClose: () => {},
     onHeight: (next: number) => onHeight?.(next),
   };
-  const changed = drops ? PAGE_REFRESH_DROPS : PAGE_REFRESH;
+  const changed = drops === null ? PAGE_REFRESH : PAGE_REFRESH_DROPS;
   return (
     <>
       <div className="interactive-content app-surface-page" style={height ? { height } : undefined}>
@@ -474,7 +474,9 @@ function Running({
           <p role="status">
             {why && <span>{why}</span>}
             <b>{changed.text}</b>
-            <span>{changed.more}</span>
+            <span>
+              {drops ? `Refreshing replaces what you entered in ${drops}.` : changed.more}
+            </span>
           </p>
           {updates}
           <button type="button" className="button" onClick={refresh}>

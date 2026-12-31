@@ -98,15 +98,29 @@ function storedFileOf(value: unknown): StoredFile {
     ...(reading && (missing === "gone" || missing === "sent") && { missing }),
   };
 }
-/** The files kept in the browser under `name`; none it can't read as such. */
-export function storedAt(name: string): StoredFile[] {
+/** The browser let this page read what it keeps: where it no longer does, a file may be kept there. */
+export let hasRead = false;
+/** What the browser keeps under each of `names`; null where it doesn't let this page read them all. */
+export function valuesAt(names: readonly string[]): (string | null)[] | null {
   try {
-    const list: unknown = JSON.parse(localStorage.getItem(name) ?? "[]");
+    const values = names.map((name) => localStorage.getItem(name));
+    hasRead = true;
+    return values;
+  } catch {
+    return null;
+  }
+}
+/** The files that `value` lists; none where it can't be read as such. */
+export function filesIn(value: string | null | undefined): StoredFile[] {
+  try {
+    const list: unknown = JSON.parse(value ?? "[]");
     return Array.isArray(list) ? list.map(storedFileOf) : [];
   } catch {
     return [];
   }
 }
+/** The files kept in the browser under `name`; none it can't read as such. */
+export const storedAt = (name: string): StoredFile[] => filesIn(valuesAt([name])?.[0]);
 
 /** The keys that start with `start` of the drafts with a file still to send, another window's too. */
 export const keysWithFiles = (start: string): string[] => [

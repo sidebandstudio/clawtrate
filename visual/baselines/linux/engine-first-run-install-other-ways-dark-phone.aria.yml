@@ -21,6 +21,7 @@
           - paragraph: Codex didn't finish installing.
           - paragraph: The download didn't finish.
           - button "Try again"
+          - button "Get help"
           - group:
             - text: Other ways
             - paragraph: Run OpenAI's command in Terminal, then press Check again.

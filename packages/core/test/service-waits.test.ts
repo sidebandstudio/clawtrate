@@ -110,7 +110,10 @@ describe("#4187: what waits from Slack and Discord", () => {
     expect(between([], [made])).toMatchObject([{ event: "approval", requestId: "service-8" }]);
     expect(between([], [task({ status: "waiting", waitingFor: "approval" })])).toEqual([]);
     // Looked at, or switched off: as every other.
-    expect(between([], [made], { ...VIEW, onScreenBot: "otto", focused: true })).toEqual([]);
+    const looking = { ...VIEW, onScreenBot: "otto", focused: true };
+    expect(between([], [made], { ...looking, onScreenTask: made.key })).toEqual([]);
+    // Another chat of the bot is on screen (#7372).
+    expect(between([], [made], { ...looking, onScreenTask: "t-9" })).toHaveLength(1);
     expect(between([], [made], { ...VIEW, off: ["otto"] })).toEqual([]);
   });
 

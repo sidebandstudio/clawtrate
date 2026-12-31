@@ -30,6 +30,9 @@ export function pageValuesOf(pairs: unknown): PageValues | null {
 
 export const APP_VALUES_BAD = "A page keeps at most 32 KB of text.";
 
+export const PAGE_FULL =
+  "Your last change was not saved. This page is full. Delete something in it first.";
+
 export const PAGE_CHANGED = "Your last change wasn’t saved because this page changed elsewhere.";
 
 export const PAGE_REFRESH = {

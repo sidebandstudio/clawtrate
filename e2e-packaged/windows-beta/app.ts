@@ -261,12 +261,15 @@ export function powershell(script: string): string {
   return ran.stdout.trim();
 }
 
-/** As `powershell`, without blocking this process: for a script that needs this process to answer. */
-export async function powershellAsync(script: string): Promise<string> {
+/**
+ * As `powershell`, without blocking this process: for a script that needs this process to answer.
+ * It is stopped after `ms`.
+ */
+export async function powershellAsync(script: string, ms = 120_000): Promise<string> {
   try {
     const { stdout } = await run("powershell.exe", powershellArgs(script), {
       encoding: "utf8",
-      timeout: 120_000,
+      timeout: ms,
       env: powershellEnv(),
     });
     return stdout.trim();
