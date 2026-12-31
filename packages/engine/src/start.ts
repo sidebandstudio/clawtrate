@@ -148,6 +148,7 @@ import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { virtualScreen } from "./tools/virtual-screen.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
 import { Live } from "./turns/live.ts";
+import { limitNear } from "./turns/limit-near.ts";
 import { loadingTasks } from "./turns/loading.ts";
 import {
   createTunnel,
@@ -610,6 +611,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let t3Watcher: T3Watcher | undefined;
   let programs: AgentWork | undefined;
   const loading = loadingTasks();
+  const near = limitNear();
   // The owner's apps that carry out a change to their computers, as the server and the tools share it.
   const computers = createComputerRequests();
   // And the one app a message came from, for the settings it keeps itself.
@@ -1287,6 +1289,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clock,
       live,
       loading,
+      near,
       tools,
       programs,
       canAskEveryTime: (agent) => knownToAskEveryTime(agents, agent),
@@ -1428,6 +1431,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         resolveBot,
         live,
         loading,
+        near,
         clock,
         env: { ...env },
         situation,
