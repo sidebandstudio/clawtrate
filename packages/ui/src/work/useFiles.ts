@@ -14,7 +14,7 @@ import {
   type WorkspaceEntry,
   type WorkspacePage,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { onFolderStart } from "../bots/BotRules.tsx";
 
 /** How long after the last file-tool result the list is fetched again. */
@@ -161,12 +161,16 @@ function goesOn(shown: WorkspaceEntry[], start: WorkspacePage, page: WorkspacePa
   );
 }
 
-/** A folder of the bot's workspace, one page at a time. */
+/**
+ * A folder of the bot's workspace, one page at a time. Read again from its start, it is read as far
+ * as it was shown: `loaded` keeps how far, for the person who opens a file in it and comes back.
+ */
 export function useWorkspaceFolder(
   bridge: ClawtrateBridge,
   botId: string,
   path: string,
   online: boolean,
+  loaded: RefObject<Record<string, number>>,
 ): FolderState & { more: () => void; refresh: () => void } {
   const [state, setState] = useState<FolderState>(emptyFolder);
   const generation = useRef(0);
@@ -197,6 +201,11 @@ export function useWorkspaceFolder(
           const entries = [...before, ...page.entries];
           shown.current = { entries, nextOffset: page.nextOffset };
           start.current = null;
+          if (page.nextOffset < page.totalEntries && entries.length < (loaded.current[path] ?? 0)) {
+            read(page.nextOffset);
+            return;
+          }
+          loaded.current[path] = entries.length;
           setState({
             entries,
             totalEntries: page.totalEntries,
@@ -217,7 +226,7 @@ export function useWorkspaceFolder(
         },
       );
     },
-    [bridge, botId, path],
+    [bridge, botId, path, loaded],
   );
   useEffect(() => {
     if (online) queueMicrotask(() => load(0));

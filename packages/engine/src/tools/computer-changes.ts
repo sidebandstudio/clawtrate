@@ -4,10 +4,15 @@ import { randomUUID } from "node:crypto";
 import { DECLINE, ENGINE_CARD } from "../chat/tables.ts";
 import { COMPUTER_ADD_WORDS } from "../computer-adds.ts";
 import { COMPUTER_REMOVE_WORDS } from "../computer-removals.ts";
-import { COMPUTER_NAME_WORDS } from "../computer-renames.ts";
 import type { ComputerOutcome } from "../computer-requests.ts";
 import type { AskedFile } from "../wire/frames.ts";
-import { answerOf, COMPUTERS_WORDS, computersRefusal, whileAsked } from "./computers.ts";
+import {
+  unavailableComputerApp,
+  answerOf,
+  COMPUTERS_WORDS,
+  computersRefusal,
+  whileAsked,
+} from "./computers.ts";
 import {
   DECLINED,
   NOT_ANSWERED,
@@ -124,12 +129,7 @@ export async function askThere(
     return refuse(COMPUTERS_WORDS.ended);
   }
   line(ended(outcome));
-  if (outcome.kind === "no-app")
-    return refuse(
-      outcome.older
-        ? COMPUTER_NAME_WORDS.olderApp(outcome.mac)
-        : COMPUTER_NAME_WORDS.noApp(outcome.mac),
-    );
+  if (outcome.kind === "no-app") return refuse(unavailableComputerApp(outcome));
   if (outcome.kind === "answered" && "refused" in outcome.answer) {
     const { refused } = outcome.answer;
     if (refused === "not-found")

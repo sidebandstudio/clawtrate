@@ -10,11 +10,27 @@ export const CURRENT_LINK = "current";
 /** The link in the install root that names the version an update kept, for `update --back`. */
 export const PREVIOUS_LINK = "previous";
 
-/** A folder's identity, following links; undefined when there is nothing there. */
-export function identity(path: string): { dev: number; ino: number } | undefined {
+type Identity = { dev: number; ino: number };
+
+/**
+ * A folder's identity, following links; undefined when there is nothing there. Throws when that
+ * can't be told now: for what removes a version, that is never "nothing there".
+ */
+export function identityNow(path: string): Identity | undefined {
   try {
     const { dev, ino } = statSync(path);
     return { dev, ino };
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    throw error;
+  }
+}
+
+/** `identityNow`; undefined too when it can't be told. */
+export function identity(path: string): Identity | undefined {
+  try {
+    return identityNow(path);
   } catch {
     return undefined;
   }

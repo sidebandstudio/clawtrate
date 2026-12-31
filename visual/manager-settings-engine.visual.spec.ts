@@ -91,8 +91,9 @@ async function appOf(
       const made = {
         ...{
           kind: "made",
-          code: "PICTURESONLY",
-          engineId: "engine-studio",
+          code: "PICTURESONLYABCDEFGH",
+          engineId: "12345678-1234-4567-8901-123456789abc",
+          key: "A".repeat(43),
           host: "studio.example.net",
         },
         expiresAt: at + 5 * 60_000,
@@ -333,7 +334,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const add = page.getByRole("button", { name: "Add computer" });
       await add.click();
       await settings.getByRole("button", { name: "Make a code" }).click();
-      await expect(settings.getByTestId("work-code-text")).toBeVisible();
+      await expect(
+        settings.getByTestId("work-code").getByRole("button", { name: "Copy code" }),
+      ).toBeVisible();
       await becomesManager(page);
       await expect(settings.getByTestId("work-code")).toHaveCount(0);
       await expect(add).toBeFocused();

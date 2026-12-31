@@ -10,8 +10,8 @@ import {
   type Store,
 } from "@clawtrate/core";
 import { RNHostView } from "@expo/ui/swift-ui";
-import { useEffect, useRef, useSyncExternalStore } from "react";
-import { AccessibilityInfo, AppState, useWindowDimensions, View } from "react-native";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { AccessibilityInfo, AppState, Pressable, useWindowDimensions, View } from "react-native";
 import { updateToAsk } from "../../../../packages/ui/src/bots/words.ts";
 import { copiedWords } from "../../../../packages/ui/src/cards/raw-format.ts";
 import { machineName } from "../../../../packages/ui/src/format.ts";
@@ -28,7 +28,8 @@ import { useOpenedOn } from "../gateway-read.ts";
 import { shownCommand } from "../presentation/connect-words.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
 import { copyAndSay } from "../screens/SelectText.tsx";
-import { FONTS, S, stacked, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { ChevronIcon } from "./icons.tsx";
 import { SettingsDivider } from "./SettingsRows.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -191,11 +192,14 @@ export function AgentUpdate({
       )}
       {allowed && byHand && (
         <>
-          <Txt size={S["text-sm"]} color="text-muted">
-            {byHand.line}
-          </Txt>
-          {command !== undefined && (
-            <AgentCommand command={command} testID={`update-copy-${agent}`} />
+          {command === undefined ? (
+            <Txt size={S["text-sm"]} color="text-muted">
+              {byHand.line}
+            </Txt>
+          ) : (
+            <OtherWays testID={`update-other-ways-${agent}`} line={byHand.line}>
+              <AgentCommand command={command} testID={`update-copy-${agent}`} />
+            </OtherWays>
           )}
           {!subject && byHand.check && (
             <Button
@@ -220,6 +224,53 @@ export function AgentUpdate({
     </>
   ) : (
     body
+  );
+}
+
+/** What only the person can do on that computer themselves, closed until it is pressed. */
+export function OtherWays({
+  line,
+  testID,
+  children,
+}: {
+  line: string;
+  testID: string;
+  children?: ReactNode;
+}) {
+  const { c } = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ gap: S["space-2"] }}>
+      <Pressable
+        testID={testID}
+        accessibilityRole="button"
+        accessibilityLabel={W.otherWays}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen((was) => !was)}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          alignSelf: "flex-start",
+          gap: S["space-1"],
+          minHeight: TOUCH.taskRow,
+        }}
+      >
+        <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
+          <ChevronIcon color={c["text-muted"]} size={13} />
+        </View>
+        <Txt size={S["text-sm"]} color="text-muted">
+          {W.otherWays}
+        </Txt>
+      </Pressable>
+      {open && (
+        <>
+          <Txt size={S["text-sm"]} color="text-muted">
+            {line}
+          </Txt>
+          {children}
+        </>
+      )}
+    </View>
   );
 }
 

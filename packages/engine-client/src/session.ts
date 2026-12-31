@@ -91,9 +91,9 @@ export interface Viewer {
   /**
    * The files the engine keeps with this viewer's drafts, a taken-back or refused message's, by
    * their engine ids, so a message sends them without putting them again: what each is, and the
-   * message it was taken back from, if this viewer took it.
+   * message it was taken back from, if this viewer took it. `engineId` is the engine that has it.
    */
-  taken: Map<string, { info: OutgoingAttachmentInfo; from?: string }>;
+  taken: Map<string, { info: OutgoingAttachmentInfo; engineId: string | null; from?: string }>;
   /** Pictures on their way to this viewer, a chunk at a time. */
   transfers: FileTransfers;
   /** The engine's mark for each folder page this viewer may ask for next, on one connection. */

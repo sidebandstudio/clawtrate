@@ -38,7 +38,7 @@ export const SETUP_CODE_WORDS = {
   unreadable: "Could not read a Clawtrate setup code. Try again or paste it.",
   severalCodes: "More than one QR code is visible. Show one setup code at a time.",
   noCamera: "This device has no camera. Paste a setup code instead.",
-  cameraOff: "The camera is off for Clawtrate. Paste a setup code instead.",
+  cameraOff: "Camera access is off for Clawtrate. Paste a setup code instead.",
   cameraFailed: "Could not open the camera. Paste a setup code instead.",
   destination: "Your messages and files go to this computer.",
   sharing:

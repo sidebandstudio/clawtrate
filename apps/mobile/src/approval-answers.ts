@@ -18,6 +18,7 @@ export const ANSWER_WAIT_MS = 20_000;
 
 export const NOT_ANSWERED = {
   gone: "Couldn't answer: that approval was already answered or is no longer waiting.",
+  waiting: "Couldn't answer: that approval is still waiting. Open the task to answer it.",
   unreachable: "Couldn't reach the computer to answer that approval. Open the task to answer it.",
   unsure:
     "Couldn't confirm that your answer to that approval reached the computer. Open the task to check.",
@@ -109,7 +110,12 @@ export async function answerApproval(
     });
     return null;
   } catch (error) {
-    return error instanceof OutcomeUnknownError ? await confirmed() : failed();
+    if (error instanceof OutcomeUnknownError) return await confirmed();
+    const words = failed();
+    // The engine can refuse an answer and leave the approval open, as while its app updates.
+    return words === NOT_ANSWERED.gone && requestNow()?.status === "open"
+      ? NOT_ANSWERED.waiting
+      : words;
   } finally {
     void send({ type: "closeSession", key, preview: true }).catch(() => {});
   }

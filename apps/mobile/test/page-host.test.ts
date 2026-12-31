@@ -38,7 +38,7 @@ it("#3227: the page's document runs only the runtime's scripts, in a sandboxed f
     "tell({ appWrite: data.appWrite, sent: Date.now(), version: page.version })",
     "tell({ error: true, version: page.version })",
     "tell({ escape: true })",
-    "tell({ kept, sent: Date.now(), version: page.version })",
+    "tell({ kept, full: data.full === true, sent: Date.now(), version: page.version })",
     "tell({ started: true, version: page.version })",
     "tell({ height, controls: data.controls === true, version: page.version })",
     "tell({ kept, version: page.version })",
@@ -173,6 +173,7 @@ it("#6634: an app's page has its session's words and gives it its own, and a cha
   say({ edited: true });
   say({ appWrite: { n: 1, ops: [] }, sent: -1 });
   say({ kept: [], sent: -1 });
+  say({ kept: [], full: true });
   page.tell({ appConnected: false }, "app-1");
   page.tell({ appConnected: true }, "chat-1");
   expect(frames.at(-1)!.heard.slice(1)).toEqual([{ openPage: true, appConnected: false }]);
@@ -183,7 +184,8 @@ it("#6634: an app's page has its session's words and gives it its own, and a cha
     { editing: true, version: "app-1" },
     { edited: true, version: "app-1" },
     { appWrite: { n: 1, ops: [] }, sent: expect.any(Number), version: "app-1" },
-    { kept: [], sent: expect.any(Number), version: "app-1" },
+    { kept: [], full: false, sent: expect.any(Number), version: "app-1" },
+    { kept: [], full: true, sent: expect.any(Number), version: "app-1" },
   ]);
 });
 

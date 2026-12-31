@@ -8,6 +8,8 @@ import {
   type BridgeSession,
   diffState,
   parseBridgeCommand,
+  readWorkInvitation,
+  type LocalWorkRequest,
   crossedRefusal,
   type ClawtrateState,
   type ClockStyle,
@@ -64,7 +66,7 @@ import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { existsSync, writeFileSync } from "node:fs";
 import { link, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { hostname, userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AT_CHAT_MS, followAtChat } from "./at-chat.ts";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
@@ -110,6 +112,7 @@ import { createSendsGoing } from "./sends-going.ts";
 import { typedOnDisk } from "./typed-on-disk.ts";
 import { allDraftsOf, draftChangesOf, unsentWords } from "./unsent-words.ts";
 import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
+import { noRoomWords, updateShortfall } from "./update/windows-room.ts";
 import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
 import {
@@ -171,7 +174,7 @@ import { computerMode } from "./computer-mode.ts";
 import {
   answerOtherComputerCommand,
   isOtherComputerCommand,
-  givenSetupLink,
+  pastedSetupCode,
 } from "./other-computer-commands.ts";
 import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
 import {
@@ -909,11 +912,13 @@ let windowsQuestion: AbortController | undefined;
 let sessionAsked = false;
 /** On Windows, the Restarts to Update that ask or hand over: a close asked for meanwhile waits. */
 let restarting = 0;
+/** What the updater holds in the engine now, if anything: the runs, or answers to bots as well. */
+let updateHolds: "runs" | "answers" | undefined;
 // An engine starts no run while the Windows session ends: each would only be cut off. A question
 // that is up goes, answered with Cancel. A quit still asks, as the person may keep the session.
 const sessionMayEnd = () => {
   sessionAsked = true;
-  void engineProcess?.pauseRuns(true);
+  void engineProcess?.pauseRuns(true, false, updateHolds === "answers");
   windowsQuestion?.abort();
 };
 onSessionEnd(app, {
@@ -924,8 +929,10 @@ onSessionEnd(app, {
   },
   kept() {
     sessionAsked = false;
-    // A restart under way has a pause of its own.
-    if (!restarting) void engineProcess?.pauseRuns(false);
+    // The app quits all the same, so what it holds stays held.
+    if (quitting) return;
+    // A restart under way may have a pause of its own.
+    if (!restarting || !updateHolds) void engineProcess?.pauseRuns(false);
   },
 });
 
@@ -1768,15 +1775,19 @@ async function startInterface(): Promise<void> {
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
     // The Windows installer waits for the app to quit before it updates it. The restart has asked.
     ...(process.platform === "win32" && { quitAfterLaunch: quitNow }),
-    pauseRuns: async (on, startsOnly) => {
-      // The end of the Windows session paused them too, until the person keeps it.
-      if (!on && sessionAsked) return;
-      const confirmed = await engineProcess?.pauseRuns(on, startsOnly);
+    pauseRuns: async (on, startsOnly, holdsAnswers) => {
+      const heldAnswers = updateHolds === "answers";
+      updateHolds = on ? (holdsAnswers ? "answers" : "runs") : undefined;
+      // The end of the Windows session paused them too, until the person keeps it. It holds no answers.
+      if (!on && sessionAsked) return heldAnswers ? engineProcess?.pauseRuns(true) : undefined;
+      const confirmed = await engineProcess?.pauseRuns(on, startsOnly, holdsAnswers);
       if (confirmed === false) return false;
-      // Include runs which began just before the pause, even while the dialog blocked main.
-      if (on && thisMac && engine && startsOnly) return caughtUp([engine.local]);
+      // Include runs which began just before the pause, even while the dialog blocked main, and
+      // answers taken just before they were held.
+      if (on && thisMac && engine && (startsOnly || holdsAnswers)) return caughtUp([engine.local]);
     },
     ...(process.platform === "darwin" && { asksPassword }),
+    ...(process.platform === "win32" && { hasRoom: windowsHasRoom }),
     ...(place && { misplaced }),
     changed(snapshot) {
       if (window && !window.isDestroyed())
@@ -2243,12 +2254,60 @@ async function startInterface(): Promise<void> {
     ...(process.platform === "darwin" &&
       SETUP.kind !== "sandbox" && { openTerminal: terminal.open }),
   });
-  // Paste in Connect to another computer: only a setup link leaves the clipboard, only for the
+  // A work invitation stays between this window and its own utility process, even when
+  // another computer's bots are in front. Never put it on an engine command or an open URL.
+  ipcMain.handle("clawtrate:joinWork", async (event, text: unknown) => {
+    const still = stillAppPage(event);
+    if (
+      !realMac ||
+      quitting ||
+      event.sender !== appWindow()?.webContents ||
+      !still() ||
+      !engineProcess?.joinWork
+    )
+      return "unavailable";
+    if (typeof text !== "string" || !readWorkInvitation(text)) return "failed";
+    try {
+      const result = await engineProcess.joinWork(text);
+      return still() ? result : "unconfirmed";
+    } catch {
+      return "unconfirmed";
+    }
+  });
+  ipcMain.handle("clawtrate:localWork", async (event, request: LocalWorkRequest) => {
+    const still = stillAppPage(event);
+    if (
+      !realMac ||
+      quitting ||
+      event.sender !== appWindow()?.webContents ||
+      !still() ||
+      !engineProcess?.localWork
+    )
+      return "unavailable";
+    try {
+      if (
+        request?.kind !== "read" &&
+        (request?.kind !== "leave" ||
+          typeof request.home?.id !== "string" ||
+          typeof request.home?.name !== "string")
+      )
+        return "unavailable";
+      const result = await engineProcess.localWork(
+        request.kind === "read"
+          ? { kind: "read" }
+          : { kind: "leave", home: { id: request.home.id, name: request.home.name } },
+      );
+      return still() ? result : "unavailable";
+    } catch {
+      return "unavailable";
+    }
+  });
+  // Paste in Connect to another computer: only setup codes or work invitations, only for the
   // app's own page; the page itself can't read the clipboard.
   ipcMain.handle("clawtrate:pasteSetupLink", async (event) => {
     const still = stillAppPage(event);
     if (!still()) return null;
-    const link = givenSetupLink(await clipboard.readText());
+    const link = pastedSetupCode(await clipboard.readText());
     return still() ? link : null;
   });
   // Choose folder in Bring your bots over: the system's folder picker, hidden folders shown, as
@@ -2441,9 +2500,9 @@ async function startInterface(): Promise<void> {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:notifications:changed", snapshot);
     },
-    chosen() {
+    chosen(late) {
       if (quitting) return;
-      openWindow();
+      if (!late || !window) openWindow();
       if (window && !window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
     },
     comeForward: openWindow,
@@ -2801,6 +2860,11 @@ async function showWindowsQuit({ buttons, ...question }: QuitDialog): Promise<nu
   const quit = buttons.findIndex((each) => each !== "Cancel" && each !== "Keep working");
   const owner = windowsOwner();
   if (quitting || !owner) return cancel;
+  // The question can stay up, so answers are taken meanwhile. A yes to it looks again.
+  if (updateHolds === "answers") {
+    updateHolds = "runs";
+    void engineProcess?.pauseRuns(true, !sessionAsked);
+  }
   const away = (windowsQuestion = new AbortController());
   const gone = () => away.abort();
   owner.once("closed", gone);
@@ -2825,6 +2889,19 @@ async function showWindowsQuit({ buttons, ...question }: QuitDialog): Promise<nu
   } finally {
     owner.removeListener("closed", gone);
   }
+}
+
+/** Before Restart to Update on Windows. Says how much to free where the update can't fit. */
+async function windowsHasRoom({ path }: { path: string }): Promise<boolean> {
+  // The installer's temporary folder is the one Windows gives it: TMP before TEMP.
+  const temporary = process.env.TMP || process.env.TEMP || "";
+  const short = await updateShortfall(path, dirname(process.execPath), temporary);
+  if (!short) return true;
+  const said = { type: "warning", ...noRoomWords(short), signal: goes.signal } as const;
+  const owner = windowsOwner();
+  // Not waited for: the update is ready again behind it.
+  void (owner ? dialog.showMessageBox(owner, said) : dialog.showMessageBox(said)).catch(() => {});
+  return false;
 }
 
 /**

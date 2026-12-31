@@ -1,8 +1,15 @@
 // Which of a task's messages anyone may see, as SQL. Imports nothing, so the record's modules can all
 // read it, whichever of them loads first.
 
-/** Of a message's row: it is no line only the owner is sent (`bots/changes.ts`). */
-const ANYONES = "COALESCE(json_extract(line_json, '$.kind'), '') <> 'bot-changed'";
+/**
+ * The mark of the line that a run went without its bot's accounts, as its settings file couldn't be
+ * opened. No app is sent the mark, and it says nothing of accounts: an older engine sends it to anyone.
+ */
+export const FOLDER_HELD_LINE = "folder-held";
+
+/** Of a message's row: it is no line only some are sent (`readsLine` in `server.ts`). */
+export const ANYONES = `COALESCE(json_extract(line_json, '$.kind'), '')
+  NOT IN ('bot-changed', '${FOLDER_HELD_LINE}')`;
 
 /**
  * Of a message's row, under the row `tasks`: its time counts as its task's. Not that of a line only

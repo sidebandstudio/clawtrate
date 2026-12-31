@@ -2758,6 +2758,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // this gives every record one migration to do.
     sql: "-- earlier-answers",
   },
+  {
+    version: 136,
+    // Which file a report saw when its check had no answer (`TaskChange.unchecked`); null once a
+    // check found that file there, and for every change from before.
+    sql: "ALTER TABLE task_changes ADD COLUMN unchecked TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

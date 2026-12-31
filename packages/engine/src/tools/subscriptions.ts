@@ -260,6 +260,30 @@ export const listSubscriptions = defineTool({
 });
 
 /**
+ * That the calling task, one of `bot`'s, keeps a model or effort of its own over the bot's
+ * (`choiceFor` in `turns/runner.ts`), or nothing.
+ */
+function keptHere(context: ToolContext, programs: ToolPrograms, bot: BotRow): string {
+  const { task, subscription } = context.record.view((state) => ({
+    task: state.task(context.taskId),
+    subscription: state.subscription(bot.subscription),
+  }));
+  if (task?.botId !== bot.id) return "";
+  const { model, effort } = task;
+  const listed = subscription ? modelsOf(context, programs, subscription) : [];
+  const own = [
+    ...(model === null
+      ? []
+      : [
+          `its own model, ${modelWords(listed.find((each) => each.id === model) ?? { id: model, name: model })}`,
+        ]),
+    ...(effort === null ? [] : [`its own effort, ${effort}`]),
+  ];
+  if (own.length === 0) return "";
+  return ` This task has ${own.join(", and ")}, which it keeps: ${bot.name}'s holds in its other tasks and new ones.`;
+}
+
+/**
  * The write `set_bot_model` makes and the bot it moves; that it would change nothing; or why it is
  * refused. It only reads.
  */
@@ -308,7 +332,9 @@ function moveOf(
   const counts = model === null || row.modelSubscription === row.subscription;
   // It takes no effort: one that would change alone is no change asked for.
   if (!moving && model === row.model && counts) {
-    return { unchanged: `${row.name} already runs on that: nothing changed.` };
+    return {
+      unchanged: `${row.name} already runs on that: nothing changed.${keptHere(context, programs, row)}`,
+    };
   }
   return {
     row,
@@ -334,6 +360,7 @@ export const setBotModel = defineTool({
     "to an agent that can't be held to it: only the person can do that. The task shows a line " +
     "saying what changed, and the person can undo it. Choosing again what the bot is set to " +
     "already, where that choice no longer counted, adds no line. " +
+    "A task that has its own model or effort keeps it, unless the agent changes. " +
     "Then it reads the bot back and returns what it runs on now, and whether that subscription " +
     "is signed in, or why it was refused.",
   input: {
@@ -388,7 +415,8 @@ export const setBotModel = defineTool({
       own === 0 || bot.agent === row.agent
         ? ""
         : ` ${own === 1 ? "1 chat" : `${own} chats`} had a model or effort of ${own === 1 ? "its" : "their"} own and now ${own === 1 ? "uses" : "use"} ${bot.name}'s.`;
-    const runsOn = `${bot.name} now runs on ${subscriptionName(subscription)}, ${runs}${effortWords}.${back}`;
+    const kept = keptHere(context, programs, bot);
+    const runsOn = `${bot.name} now runs on ${subscriptionName(subscription)}, ${runs}${effortWords}.${back}${kept}`;
     // There the machine's own sign-in runs the bot, never this engine's.
     if (context.elsewhere) return runsOn;
     const signIn = subscription.isDefault
