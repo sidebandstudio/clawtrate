@@ -396,6 +396,55 @@ test("#8482: the open Memory page follows another device, with the words being t
   await memory.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
+test("#8713: the cursor, the selection and a word being composed stay while the edited memory's file changes", async ({
+  page,
+}) => {
+  const [dawn, roses, rain] = ["- Water at dawn.\n", "- Feed the roses.\n", "- Never in rain.\n"];
+  await seedWriteMemory(own.url, botId, "MEMORY.md", dawn + roses + rain);
+  const memory = await openMemory(page);
+  await memory
+    .getByRole("listitem")
+    .filter({ hasText: "Feed the roses." })
+    .getByRole("button", { name: "Edit", exact: true })
+    .click();
+  const editor = memory.getByLabel("Memory text");
+  await expect(editor).toHaveValue("Feed the roses.");
+  const selected = () =>
+    editor.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd]);
+  // The first word is behind the cursor, and the second is selected.
+  await editor.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(5, 8));
+
+  // Another memory changes: the key pressed next takes the place of what is selected.
+  await seedWriteMemory(own.url, botId, "MEMORY.md", `- Mulch in May.\n${dawn}${roses}${rain}`);
+  await expect(memory.getByText("Mulch in May.")).toBeVisible();
+  await expect(editor).toBeFocused();
+  expect(await selected()).toEqual([5, 8]);
+  await page.keyboard.type("my");
+  await expect(editor).toHaveValue("Feed my roses.");
+
+  // The memory itself changes while a word is being composed after them.
+  const keyboard = await page.context().newCDPSession(page);
+  const word = { text: " ば", selectionStart: 2, selectionEnd: 2 };
+  await keyboard.send("Input.imeSetComposition", word);
+  await expect(editor).toHaveValue("Feed my ば roses.");
+  await seedWriteMemory(own.url, botId, "MEMORY.md", `${dawn}- Feed the lilies.\n${rain}`);
+  await expect(memory.getByText("Feed the lilies.")).toBeVisible();
+  await keyboard.send("Input.insertText", { text: " ばら" });
+  await expect(editor).toHaveValue("Feed my ばら roses.");
+  await expect(editor).toBeFocused();
+
+  // And it is removed, with every other: the words stay, and are still not saved over the change.
+  await seedWriteMemory(own.url, botId, "MEMORY.md", "");
+  await expect(memory.getByText("Never in rain.")).toHaveCount(0);
+  await page.keyboard.type("!");
+  await expect(editor).toHaveValue("Feed my ばら! roses.");
+  await memory.getByRole("button", { name: "Save memory" }).click();
+  await expect(memory.getByRole("alert")).toContainText("changed since it was listed");
+  await expect(editor).toHaveValue("Feed my ばら! roses.");
+  expect(await memoryFile("MEMORY.md")).toBe("");
+  await memory.getByRole("button", { name: "Cancel", exact: true }).click();
+});
+
 test("F-211: a memory file too large to read says so in its own group, and the others stay usable", async ({
   page,
 }) => {

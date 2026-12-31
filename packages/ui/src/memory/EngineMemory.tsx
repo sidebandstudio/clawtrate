@@ -222,15 +222,11 @@ export function useMemoryItems({
     // Its buttons too, as it opens at the edge of what one sees.
     intoView(editor.current?.form ?? null);
   }, [editing]);
-  // Listed again without its item, the form stands anew at the list's head: it keeps the keyboard.
-  const moved =
-    draft !== null &&
-    "item" in draft &&
-    items !== null &&
-    !items.some((item) => sameItem(item, draft.item));
-  useEffect(() => {
-    if (moved && document.activeElement === document.body) editor.current?.focus();
-  }, [moved]);
+  const edited = draft !== null && "item" in draft ? draft.item : null;
+  // The list as it last had the edited item: changed since, its form stays where that one stood.
+  const [seen, setSeen] = useState<MemoryEntry[]>([]);
+  if (edited && items && items !== seen && items.some((item) => sameItem(item, edited)))
+    setSeen(items);
   // Saved or cancelled, the form takes the keyboard with it: back to the button at the title, which
   // couldn't be pressed meanwhile.
   const titleButton = useRef<HTMLButtonElement>(null);
@@ -456,9 +452,9 @@ export function useMemoryItems({
   };
   const row = (item: MemoryEntry) =>
     draft && "item" in draft && sameItem(draft.item, item) ? (
-      <li key={keyOf(item)}>{form(draft, item.revision !== undefined && !canSave(draft))}</li>
+      <li>{form(draft, item.revision !== undefined && !canSave(draft))}</li>
     ) : (
-      <li className="b-note memory-item" key={keyOf(item)}>
+      <li className="b-note memory-item">
         <MemoryText text={item.text} />
         <small>{sourceLine(item)}</small>
         {trip && trip.line !== null && sameItem(trip.item, item) && (
@@ -503,13 +499,44 @@ export function useMemoryItems({
       </li>
     );
 
-  /** The open edit of an item of this list that is no longer in it, kept at the list's head. */
-  const kept = (list: MemoryEntry[], belongs: (item: MemoryEntry) => boolean) =>
-    draft &&
-    "item" in draft &&
-    belongs(draft.item) &&
-    !list.some((item) => sameItem(item, draft.item)) &&
-    form(draft, true);
+  /** Where the form of `item`, which its file no longer has as it was, stands in its `list`. */
+  const placeOf = (item: MemoryEntry, list: MemoryEntry[]) => {
+    const beside = (each: MemoryEntry) => each.scope === item.scope && each.file === item.file;
+    const own = list.filter(beside);
+    // A bot's USER.md is listed before its MEMORY.md.
+    const before = item.file === "USER.md" ? 0 : list.length - own.length;
+    const now = own.findIndex(
+      (each) => item.entryId !== undefined && each.entryId === item.entryId,
+    );
+    const stood = seen.filter(beside).findIndex((each) => sameItem(each, item));
+    return before + (now !== -1 ? now : Math.min(Math.max(stood, 0), own.length));
+  };
+
+  /**
+   * The items of a group or a conversation, with `over` above an item. The open edit of one that
+   * `belongs` stays in the list whatever becomes of its item. Its form is never made anew or moved
+   * in the page, which would take the cursor and a word being composed (#8713).
+   */
+  const rows = (
+    list: MemoryEntry[],
+    belongs: (item: MemoryEntry) => boolean,
+    over?: (item: MemoryEntry) => ReactNode,
+  ) => {
+    const keyed = (item: MemoryEntry, above: ReactNode, line: ReactNode) => (
+      <Fragment key={keyOf(item)}>
+        {above}
+        {line}
+      </Fragment>
+    );
+    const drawn = list.map((item) => keyed(item, over?.(item), row(item)));
+    if (!draft || !edited || !belongs(edited)) return <MemoryList rows={drawn} />;
+    let at = list.findIndex((item) => sameItem(item, edited));
+    if (at === -1) {
+      at = placeOf(edited, list);
+      drawn.splice(at, 0, keyed(edited, null, <li>{form(draft, true)}</li>));
+    }
+    return <MemoryList rows={drawn} held={at} />;
+  };
 
   /** Why the group's files couldn't be read, with Try again; nothing when they all were. */
   const couldnt = (files: MemoryUnread[]) =>
@@ -533,7 +560,7 @@ export function useMemoryItems({
     list: MemoryEntry[],
     /** `atTitle`: its button stands at the page's title, with `label` as its words. */
     scope?: { scope: "personal" | "bot"; label: string; atTitle?: boolean },
-    rowOf = row,
+    over?: (item: MemoryEntry) => ReactNode,
   ): ReactNode => {
     const adding = scope && draft && "scope" in draft && draft.scope === scope.scope;
     const failed = unread.filter((file) => file.scope === key);
@@ -574,20 +601,17 @@ export function useMemoryItems({
         {heading !== null && <h4 className="b-group">{heading}</h4>}
         <p className="b-hint">{line}</p>
         {couldnt(failed)}
-        {kept(list, (item) => item.scope === key)}
-        {list.length > 0 ? (
-          <MemoryList rows={list.map(rowOf)} />
-        ) : (
-          !adding &&
-          failed.length === 0 && (
-            <div className="facts m-empty">
-              <div>
-                <span>{NOTHING_SAVED}</span>
-                {addButton}
+        {list.length > 0 || edited?.scope === key
+          ? rows(list, (item) => item.scope === key, over)
+          : !adding &&
+            failed.length === 0 && (
+              <div className="facts m-empty">
+                <div>
+                  <span>{NOTHING_SAVED}</span>
+                  {addButton}
+                </div>
               </div>
-            </div>
-          )
-        )}
+            )}
         {adding ? form(draft) : list.length > 0 && addButton}
       </section>
     );
@@ -622,7 +646,7 @@ export function useMemoryItems({
   );
   const refusal = actionError ?? (unopenedAt ? null : unopened?.error);
   const foot = refusal && !draft && <p role="alert">{refusal}</p>;
-  return { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit };
+  return { items, unread, names, busy, head, foot, group, rows, seen, couldnt, edit };
 }
 
 export function EngineMemory({
@@ -674,7 +698,7 @@ export function EngineMemory({
     slotOf: (draft) => (isAboutYou(draft) ? changeYourDraft : changeBotDraft),
     changedLine: `${name}'s memory changed while you were editing. Your text is kept here.`,
   });
-  const { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit } = listed;
+  const { items, unread, names, busy, head, foot, group, rows, seen, couldnt, edit } = listed;
   // Once for what was asked, on the first list read.
   const askedShown = useRef<string | null>(null);
   useEffect(() => {
@@ -708,16 +732,9 @@ export function EngineMemory({
   const groups = items && memoryGroups(items, usesProfile);
   const stops = groups && readingStops(groups);
   const tooLong = !!stops && stops.size > 0;
-  /** An item's row, under the line where the bot's reading stops when it stops before it. */
-  const rowOf = (item: MemoryEntry) =>
-    stops?.has(item) ? (
-      <Fragment key={keyOf(item)}>
-        <li className="memory-stop">{readsToHere(name)}</li>
-        {row(item)}
-      </Fragment>
-    ) : (
-      row(item)
-    );
+  /** The line over an item where the bot's reading stops, when it stops before it. */
+  const stopOver = (item: MemoryEntry) =>
+    stops?.has(item) && <li className="memory-stop">{readsToHere(name)}</li>;
   // A conversation whose last note was changed elsewhere while being edited keeps its edit.
   const editedTask = draft && "item" in draft ? draft.item.taskId : undefined;
   // So does one whose notes couldn't be read, which says so under its name.
@@ -725,6 +742,14 @@ export function EngineMemory({
   for (const taskId of [editedTask, ...unreadTasks])
     if (groups && taskId && !groups.tasks.some((each) => each.taskId === taskId))
       groups.tasks.push({ taskId, items: [] });
+  // Where it stood, too: a form that moves loses the cursor.
+  if (groups && editedTask) {
+    const order = [...new Set(seen.map((item) => item.taskId))];
+    // One not listed then goes last.
+    const rank = (taskId: string) =>
+      order.includes(taskId) ? order.indexOf(taskId) : order.length;
+    groups.tasks.sort((a, b) => rank(a.taskId) - rank(b.taskId));
+  }
   const page = (
     // Kept while a note is open, so the list is as it was after it.
     <div data-testid="memory-page" hidden={note !== null}>
@@ -763,7 +788,7 @@ export function EngineMemory({
               ABOUT_YOU_LINE,
               groups.personal,
               { scope: "personal", label: "Add something about you" },
-              rowOf,
+              stopOver,
             )
           ) : (
             <p className="b-hint" data-group="personal">
@@ -776,7 +801,7 @@ export function EngineMemory({
             botGroupLine(name),
             groups.bot,
             { scope: "bot", label: `Add something ${name} remembers` },
-            rowOf,
+            stopOver,
           )}
           {groups.tasks.length > 0 && (
             <section data-group="task">
@@ -786,8 +811,7 @@ export function EngineMemory({
                 <section key={taskId}>
                   <h5 className="b-group">{names.task(taskId) ?? "A conversation"}</h5>
                   {couldnt(unread.filter((file) => file.taskId === taskId))}
-                  {kept(notes, (item) => item.taskId === taskId)}
-                  <MemoryList rows={notes.map(rowOf)} />
+                  {rows(notes, (item) => item.taskId === taskId, stopOver)}
                 </section>
               ))}
             </section>
