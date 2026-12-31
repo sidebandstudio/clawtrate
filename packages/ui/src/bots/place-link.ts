@@ -113,6 +113,7 @@ export function placeDestination(
       ? { section: "accounts", row: "add-subscription-button" }
       : gone;
   }
+  if (!("id" in link)) return gone;
   const account = accounts.accounts.find(
     (each) => each.subscription === link.id && each.id === `${each.provider}:${link.id}`,
   );
