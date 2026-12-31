@@ -66,6 +66,7 @@ const COPIED = [
   "kept-drafts.ts store.setItem(name",
   "kept-files.ts localStorage.setItem(name",
   "kept-sends.ts storage().setItem(name",
+  "kept-sends.ts storage().setItem(writingAt(home)",
   "memory/EngineMemory.tsx usePageDraft(ABOUT_YOU_DRAFT",
   "memory/EngineMemory.tsx usePageDraft(MEMORY_DRAFT",
   "private-files.ts storage().setItem(name",
@@ -87,6 +88,7 @@ const LEFT_OUT = {
   ],
   "What moves the copy, and all else kept, to a copied Mac's own engine, and that it did.": [
     "copied-words.ts kept.setItem(MOVED",
+    "copied-words.ts kept.setItem(name",
     "copied-words.ts kept.setItem(now",
   ],
   "A draft an old version kept under an address: nobody can say whose it is. And what became of it.":
@@ -106,6 +108,7 @@ const LEFT_OUT = {
     "appearance/theme-panel-place.ts writePreference(KEY",
     "app-settings.ts deviceSwitch(useShowCommands",
     "app-settings.ts deviceSwitch(useShowThinking",
+    "import/left-out.ts writePreference(key(computer)",
     "panel-width.ts writePreference(KEY",
     "panel-width.ts writePreference(READING_KEY",
     'preferences.ts deviceSwitch("commands"',
@@ -133,6 +136,7 @@ const LEFT_OUT = {
     'Shell.tsx writePreference("workTab"',
     'apps/nav.ts writePreference("app"',
     "bots/setup-offers.ts writePreference(key(scope)",
+    "routines/calendar.ts writePreference(DISMISSED",
     "selection.ts writeIdSet(`unfolded:${key}`",
     "selection.ts writeIdSet(`unfolded:${scope}`",
     'selection.ts writePreference("firstHome"',
@@ -159,7 +163,16 @@ it("#6853: all that is kept on this device is named here, as in the copy or with
 const NAMES = {
   copied: [
     ...["", "-app", "-arrived", "-chips", "-engine-files", "-entry", "-file-order", "-files"],
-    ...["-hand-to", "-held-files", "-private-files", "-quotes", "-tasks", "-unread-files", "-why"],
+    ...[
+      "-hand-to",
+      "-held-files",
+      "-private-files",
+      "-quotes",
+      "-tasks",
+      "-unread-files",
+      "-why",
+      "-writing",
+    ],
   ].map((part) => `clawtrate.draft${part}.engine:e1|t1`),
   "copied, of its own shape": [
     "clawtrate.draft-sending.engine:e1|t1|s1",
@@ -190,6 +203,13 @@ const NAMES = {
     "clawtrate.draft.ws://sample.invalid/ws|t1",
     "clawtrate.draft.kept/theme-question",
     "clawtrate.drafts-per-engine-since",
+    // A copied Mac moves these preferences, but the backup of unsent words excludes them.
+    "clawtrate.app",
+    "clawtrate.firstHome",
+    "clawtrate.hiddenMac",
+    'clawtrate.hiddenMac.["e1","t1"]',
+    "clawtrate.libraryPins:gateway:e1:wren",
+    "clawtrate.list.home1",
     "clawtrate.sidebarPictures",
     "clawtrate.voice",
   ],

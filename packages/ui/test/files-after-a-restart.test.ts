@@ -1424,6 +1424,35 @@ describe("#6574: a new file that is still being saved", () => {
     await next.quit();
   });
 
+  it("#8763: closing the app asks about it until its chip has its size, and never about the words", async () => {
+    const app = await start(engineId(), folder());
+    const { followUnsent } = await import("../src/unsent-here.ts");
+    const { lostWords } = await import("../../../apps/desktop/src/main/lost-words.ts");
+    const { quitAsk } = await import("../../../apps/desktop/src/main/menu-bar.ts");
+    /** What a close asks now, from what the page has told the main process by then. */
+    let asks: string | undefined;
+    const stop = followUnsent((_unsent, lost, entries, edits) => {
+      const ask = quitAsk(null, null, false, lostWords(lost, null), entries, edits);
+      asks = ask?.dialog.message;
+    });
+    onTestFinished(stop);
+    const at = await app.chat();
+    await at.type("Water the beds");
+    expect(asks).toBeUndefined();
+
+    const { file, read, write, writing } = held();
+    await at.addHeld(file);
+    expect([at.chips(), asks]).toEqual([["plan.txtSaving…"], "Quit and lose 1 unsent attachment?"]);
+    read.resolve();
+    await waitUntil(writing, "the disk write started");
+    expect([at.chips(), asks]).toEqual([["plan.txtSaving…"], "Quit and lose 1 unsent attachment?"]);
+
+    write.resolve();
+    await waitUntil(() => at.chips()[0] === "plan.txt16 B", "it saved");
+    expect(asks).toBeUndefined();
+    await app.quit();
+  });
+
   it("#6574: gives way to what went wrong, when its bytes can't be read or the disk is full", async () => {
     const app = await start(engineId(), folder(), "MacIntel");
     const at = await app.chat();
@@ -2015,6 +2044,11 @@ describe("#6804: a file added beside a secret, left in a message that is sent", 
     const later = await start(engine, dir);
     later.keepsWhy = true;
     const back = await later.chat();
+    // What was begun to that question keeps the box, though it is gone by now.
+    if (typed) {
+      expect(back.words()).toBe(typed);
+      await back.type("");
+    }
     expect(back.words()).toContain(WHOLE.text);
     expect(later.why()).toMatchObject([{ title: "Couldn't send this message." }]);
     expect(JSON.stringify(later.why())).not.toMatch(PRIVATE);

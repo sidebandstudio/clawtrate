@@ -19,7 +19,7 @@ import {
 import { turnAsks } from "../turns/speaker.ts";
 import { CHANGED } from "./asking.ts";
 import { askOwner, askThere, carriedThrough, mayAskApp } from "./computer-changes.ts";
-import { answerOf, COMPUTERS_WORDS, whileAsked } from "./computers.ts";
+import { unavailableComputerApp, answerOf, COMPUTERS_WORDS, whileAsked } from "./computers.ts";
 import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
 /** The name a call gives of a computer, when it is one a list could have given. */
@@ -47,11 +47,8 @@ const asksOwner = (context: ToolContext, name: string, words: readonly string[])
   );
 
 /** Why an add ended with nothing added before or after it was sent; undefined for any other end. */
-function addRefusal(outcome: ComputerOutcome): string | undefined {
-  if (outcome.kind === "no-app")
-    return outcome.older
-      ? COMPUTER_NAME_WORDS.olderApp(outcome.mac)
-      : COMPUTER_NAME_WORDS.noApp(outcome.mac);
+function addRefusal(outcome: ComputerOutcome) {
+  if (outcome.kind === "no-app") return unavailableComputerApp(outcome);
   if (outcome.kind !== "answered" || !("refused" in outcome.answer)) return undefined;
   const { refused } = outcome.answer;
   if (refused === "changed") return CHANGED;

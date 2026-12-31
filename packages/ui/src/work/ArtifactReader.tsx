@@ -37,6 +37,7 @@ import type { Root as MarkdownRoot } from "mdast";
 import { Markdown } from "../Markdown.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import { screenStamp } from "../stamp.ts";
+import { isMac, shortcutKeys } from "../shortcut-keys.ts";
 import {
   ARTIFACT_WORDS,
   bodyOf,
@@ -1019,7 +1020,8 @@ export function ArtifactView({
               className="icon-button"
               data-variant="quiet"
               aria-label={backLabel}
-              title={`${backLabel} (⌘[)`}
+              // An exchange's file takes no key of its own back: only a Mac's ⌘[ steps back there.
+              title={alone && !isMac() ? backLabel : `${backLabel} (${shortcutKeys("⌘[")})`}
               onClick={onBack}
             >
               <BackIcon />

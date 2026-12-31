@@ -5,13 +5,15 @@ import { repairFor, type ConnectionState, type EngineUpdateState } from "@clawtr
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Modal, ScrollView, useWindowDimensions, View } from "react-native";
 import { FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
-import { sharedMachineLabel } from "../machine.ts";
+import { computerName, sharedMachineInside } from "../machine.ts";
 import {
+  appUpdatesIt,
   mayUpdateEngine,
   UPDATE_COMMAND,
   updateAsked,
   updateEnded,
   updateOn,
+  updatesWithApp,
   updateView,
   workingBots,
   type UpdatePress,
@@ -19,38 +21,13 @@ import {
 } from "../presentation/engine-update.ts";
 import { phoneMachine } from "../presentation/gateway-state.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
-import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { AgentCommand, OtherWays } from "./AgentUpdate.tsx";
 import { CloseIcon } from "./icons.tsx";
 import { EngineScene } from "./EngineScene.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
 import { Button, RoundButton, SHEET_TURNS, Txt } from "./ui.tsx";
-
-// The command wraps only between its words (design rule 25): a hyphen iOS doesn't break at.
-const SHOWN_COMMAND = UPDATE_COMMAND.replace("-", "\u2011");
-
-/** The grey sentence, the command it names, if any, in the code face and read as typed. */
-function Line({ text, centered }: { text: string; centered: boolean }) {
-  const [before, after] = text.split(UPDATE_COMMAND);
-  return (
-    <Txt
-      testID="engine-update-line"
-      color="text-muted"
-      accessibilityLabel={text}
-      style={centered && { textAlign: "center" }}
-    >
-      {before}
-      {after !== undefined && (
-        <>
-          <Txt color="text-muted" style={{ fontFamily: FONTS.mono }}>
-            {SHOWN_COMMAND}
-          </Txt>
-          {after}
-        </>
-      )}
-    </Txt>
-  );
-}
 
 export function EngineUpdateSheet({
   view,
@@ -82,13 +59,20 @@ export function EngineUpdateSheet({
     ...(view.primary ? [{ ...view.primary, variant: "primary" as const }] : []),
   ];
   const heading = (
-    <ClockRow style={{ flexDirection: "row", alignItems: "center", gap: S["space-3"] }}>
+    // At the largest text sizes the title takes lines of its own, under Close.
+    <ClockRow
+      style={{
+        flexDirection: stack ? "column-reverse" : "row",
+        alignItems: stack ? "flex-end" : "center",
+        gap: S["space-3"],
+      }}
+    >
       <Txt
         accessibilityRole="header"
         size={22}
         weight="strong"
         testID="engine-update-heading"
-        style={{ flex: 1 }}
+        style={stack ? { alignSelf: "stretch" } : { flex: 1 }}
       >
         {update.phase === "available" || updateAsked(update)
           ? updateOn(computer)
@@ -158,8 +142,24 @@ export function EngineUpdateSheet({
                       {`Installed version ${update.current}`}
                     </Txt>
                   )}
-                  {view.line && <Line text={view.line} centered={!!scene} />}
+                  {view.line && (
+                    <Txt
+                      testID="engine-update-line"
+                      color="text-muted"
+                      style={scene && { textAlign: "center" }}
+                    >
+                      {view.line}
+                    </Txt>
+                  )}
                 </View>
+                {view.otherWays && (
+                  <OtherWays
+                    testID="engine-update-other-ways"
+                    line={`Run this in Terminal on ${computer}.`}
+                  >
+                    <AgentCommand command={UPDATE_COMMAND} testID="engine-update-copy" />
+                  </OtherWays>
+                )}
                 {buttons.length > 0 && (
                   <View
                     style={{
@@ -190,27 +190,35 @@ export function EngineUpdateSheet({
   );
 }
 
-/** The sheet over any page, for `runtime`'s computer. It looks for a newer version as it opens. */
+/**
+ * The sheet over any page, for `runtime`'s computer. It looks for a newer version as it opens,
+ * unless the app there updates the engine.
+ */
 export function EngineUpdate({ runtime, onClose }: { runtime: Runtime; onClose: () => void }) {
   const { client, send, redact, engineSession } = runtime;
   const state = useSyncExternalStore(client.store.subscribe, client.store.get);
   const { connection, engineUpdate } = state;
   const connected = connection.status === "connected";
   const press = (command: UpdatePress) => void send(command).catch(() => {});
+  const asked = updateAsked(engineUpdate);
+  // Again once an update that was asked for is cleared, as Cancel does: nothing else is known then.
   useEffect(() => {
-    if (!updateAsked(engineUpdate)) press({ type: "checkEngineUpdate" });
+    if (!asked && !updatesWithApp(runtime)) press({ type: "checkEngineUpdate" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const gone = !mayUpdateEngine(runtime, connection) || !(connected || updateAsked(engineUpdate));
+  }, [asked]);
+  const gone = !mayUpdateEngine(runtime, connection) || !(connected || asked);
   useEffect(() => {
     if (gone) onClose();
   }, [gone, onClose]);
   if (gone) return null;
-  const computer = sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession));
+  const computer = sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession));
   const update = engineUpdate ?? { phase: "checking" };
   return (
     <EngineUpdateSheet
-      view={updateView(update, { computer, working: workingBots(state).map(redact), connected })}
+      view={
+        appUpdatesIt(runtime, () => computerName(runtime), engineUpdate) ??
+        updateView(update, { computer, working: workingBots(state).map(redact), connected })
+      }
       update={update}
       computer={computer}
       version={connection.serverVersion}
@@ -231,14 +239,14 @@ export function useEngineUpdate(connection: ConnectionState) {
   const runtime = useRuntime();
   const { redact, engineSession } = runtime;
   const [updating, setUpdating] = useState<Runtime | null>(null);
-  const spoken = updateOn(
-    sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)),
-  );
+  const computer = sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession));
+  const spoken = updateOn(computer);
   const open =
     connection.status === "connected" && mayUpdateEngine(runtime, connection)
       ? () => setUpdating(runtime)
       : null;
   return {
+    computer,
     open,
     spoken,
     button: open && (

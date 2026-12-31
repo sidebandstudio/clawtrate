@@ -101,6 +101,7 @@ vi.mock("react", async (load) => {
     useLayoutEffect: (effect: () => void) => effect(),
   };
 });
+vi.mock("../src/components/ChatFileLinks.tsx", () => ({ ChatFileLinks: "ChatFileLinks" }));
 vi.mock("../src/components/VerticalBar.tsx", async (load) => ({
   ...(await load<Record<string, unknown>>()),
   useVerticalBar: () => false,

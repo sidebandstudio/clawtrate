@@ -141,6 +141,7 @@ export const BRING_WORDS = {
     `A bot's instructions, picture, memory and skills with their files come with it. Its other files, such as a CSV or PDF, stay where they are. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agents on ${where}.`,
   bring: (n: number) => `Bring ${many(n, "bot")} over`,
   bringNew: "Bring over what's new",
+  bringNewAnd: (n: number) => `Bring over what's new and add ${many(n, "bot")}`,
   bringing: (n: number) => `Bringing ${many(n, "bot")} over`,
   here: "Here",
   next: "Next",
@@ -437,6 +438,16 @@ export const LEFT_GROUPS: readonly {
     title: "Skills with a name already used",
     line: "Your bot already has a different skill with this name.",
     codes: ["skillNameTaken"],
+  },
+  {
+    title: "Skills turned off in Hermes",
+    line: "To bring one over, turn it on in Hermes, then bring over again.",
+    codes: ["skillsOff"],
+  },
+  {
+    title: "Folders with more skills outside Hermes",
+    line: "They stay where they are. Copy the skills your bot needs by hand.",
+    codes: ["skillFolders"],
   },
   {
     title: "The oldest messages of very long chats",

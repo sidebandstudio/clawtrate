@@ -5,7 +5,6 @@
 import { memo, useEffect, useId, useRef, useState, type CSSProperties, type JSX } from "react";
 import { createPortal } from "react-dom";
 import logoUrl from "./assets/logo-mark.png";
-import { Confirm } from "./bots/Dialog.tsx";
 import { useClawtrateSelector } from "./bridge.tsx";
 import { updatedElsewhere, updateName, type EngineResult } from "./engine-update.ts";
 import { CheckIcon, ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
@@ -19,7 +18,7 @@ import {
   misplacedLines,
 } from "./update-restart.ts";
 import { versionLabel } from "./version-label.ts";
-import { ConfirmMove, EngineUpdate, useEngineResult } from "./Updates.tsx";
+import { ConfirmMove, ConfirmRestart, EngineUpdate, useEngineResult } from "./Updates.tsx";
 import { updateEntry, type UpdateEntry } from "./update-entry.ts";
 import "./styles/titlebar.css";
 
@@ -353,11 +352,10 @@ export function UpdateButton({
         />
       )}
       {confirming && s.state.kind === "verified" && (
-        <Confirm
+        <ConfirmRestart
           fallbackFocus={button}
-          title="Restart to update?"
-          action="Restart"
-          text={`Clawtrate closes, installs version ${s.state.version} and opens again.${capability.completesOnQuit ? " If that doesn't finish, it may install the next time you quit." : ""}`}
+          version={s.state.version}
+          completesOnQuit={capability.completesOnQuit}
           details={waitingMessages}
           onCancel={() => setConfirmId(null)}
           onAction={() => {

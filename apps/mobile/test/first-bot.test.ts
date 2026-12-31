@@ -13,7 +13,7 @@ import {
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import { impactAsync, notificationAsync } from "expo-haptics";
 import { createElement } from "react";
-import { Linking } from "react-native";
+import { AccessibilityInfo, Linking } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createAttached } from "../src/attached.ts";
@@ -33,6 +33,7 @@ import { memoryStorage } from "./fixtures/waits.ts";
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => true) }));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  AccessibilityInfo: { announceForAccessibilityWithOptions: vi.fn() },
   Linking: { openURL: vi.fn(async () => {}) },
   View: "View",
   Text: "Text",
@@ -584,6 +585,18 @@ it("#5572: a refused first bot says the engine's reason, in the desktop's words"
   );
 });
 
+it("#8954: VoiceOver hears that the first bot is being made, then why it wasn't", async () => {
+  const said = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+  const p = await phone();
+  said.mockClear();
+  p.send.mockRejectedValueOnce(new Error("Another bot is already called Juniper."));
+  await p.submit();
+  await p.redraw();
+  expect(said.mock.calls.map(([words]) => words)).toContain(
+    "Couldn't create Juniper. Another bot is already called Juniper.",
+  );
+});
+
 it.each([["juniper"], [undefined]])(
   "F-005: a lost create reply with ID %s offers the draft once in the reconnected chat",
   async (id) => {
@@ -901,6 +914,35 @@ it("#8262: the first bot keeps its message, name and picture across the browser 
   expect(p.host("composer-field").props.value).toBe(text);
   expect(p.host("send").props.disabled).toBe(false);
   expect(p.send.mock.calls.some(([cmd]) => cmd.type === "stopAgentSignIn")).toBe(false);
+});
+
+it("#8657: on a first bot, what to do after a Check again that found nothing goes when the iPhone moves to another computer", async () => {
+  const p = await phone();
+  const { accounts, connection, discovery } = p.read();
+  const missing = { ...account("codex"), id: "codex:codex", status: "not-found" } as const;
+  await p.revise({
+    accounts: { ...accounts, accounts: [missing] },
+    engineAgents: [
+      {
+        agent: "opencode",
+        state: "not-found",
+        canInstall: false,
+        installCommand: "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1",
+      },
+    ] as EngineAgent[],
+  });
+  expect(p.flow.first?.setup?.missedNow).toBe(false);
+  await p.press("setup-check");
+  await p.redraw();
+  expect(p.flow.first?.setup?.missedNow).toBe(true);
+  const stamp = { gatewayId: "another", target: 2, connectedAt: 4 };
+  await p.revise({
+    connection: { ...connection, ...stamp },
+    discovery: { ...discovery, botsRead: stamp, tasksRead: stamp },
+    accounts: { ...accounts, accounts: [missing], readOn: stamp },
+  });
+  expect(p.host("setup-check")).toBeDefined();
+  expect(p.flow.first?.setup?.missedNow).toBe(false);
 });
 
 it("#8262: the first bot waits for its device sign-in even when another agent becomes ready", async () => {

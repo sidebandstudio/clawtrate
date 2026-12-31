@@ -129,16 +129,19 @@ export function menuAt(
   return { trigger, query: found[3]!, start };
 }
 
+/** Words as they are searched: case aside, and an accent one with its letter, as a Mac may not save it. */
+export const folded = (words: string) => words.normalize("NFC").toLowerCase();
+
 /**
  * Whether a row matches what was typed after the trigger: by what it shows or inserts. A thread
  * only by its title: its link holds a session key no one sees. A file only by its name.
  */
 export function matches(row: MenuRow, query: string): boolean {
-  const typed = query.toLowerCase();
+  const typed = folded(query);
   return (
     !typed ||
-    row.name.toLowerCase().includes(typed) ||
-    (row.kind !== "thread" && row.kind !== "file" && row.insert.toLowerCase().includes(typed))
+    folded(row.name).includes(typed) ||
+    (row.kind !== "thread" && row.kind !== "file" && folded(row.insert).includes(typed))
   );
 }
 

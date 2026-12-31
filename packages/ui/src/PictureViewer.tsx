@@ -140,15 +140,19 @@ function pictureEntries(
   if (!picture) return entries;
   const { bytes, type } = picture;
   const fileName = pictureFileName(name, type);
+  // Copy and Open give a PNG of what is drawn: of a GIF one still picture, and of a smaller copy
+  // no more than that copy.
+  const still = !original && type === "image/gif" ? { note: "Still picture" } : {};
   if (canCopyImage())
     entries.push({
       kind: "item",
-      label: "Copy image",
+      label: original ? "Copy smaller image" : "Copy image",
+      ...still,
       onSelect: () => {
         done();
         // The item's promise goes to the clipboard at once, while the press still counts.
         navigator.clipboard.write([new ClipboardItem({ "image/png": asPng(bytes, type) })]).then(
-          () => announce("Copied the image"),
+          () => announce(original ? "Copied a smaller image" : "Copied the image"),
           () => fail("Couldn't copy the image."),
         );
       },
@@ -179,6 +183,7 @@ function pictureEntries(
     entries.push({
       kind: "item",
       label: "Open in default app",
+      ...(original ? { note: "Smaller preview" } : still),
       onSelect: () => {
         done();
         drawnPng(image)
@@ -312,7 +317,7 @@ function PictureMessage({ at, text, reveal, onClose }: PictureNotice & { onClose
       removeEventListener("wheel", onClose, true);
     };
   }, [onClose, reveal]);
-  return createPortal(
+  return (
     <p
       ref={said}
       className={`menu rail-menu picture-menu picture-failed${reveal ? " picture-saved" : ""}`}
@@ -338,8 +343,7 @@ function PictureMessage({ at, text, reveal, onClose }: PictureNotice & { onClose
       ) : (
         text
       )}
-    </p>,
-    document.querySelector(".app") ?? document.body,
+    </p>
   );
 }
 
@@ -683,6 +687,9 @@ export function OpenablePicture({
     />
   );
   const message = notice && <PictureMessage {...notice} onClose={forget} />;
+  // A saved copy's Show button belongs to the modal dialog while the picture is enlarged.
+  const outside =
+    !open && message && createPortal(message, document.querySelector(".app") ?? document.body);
   // For a pointer and touch; a keyboard has Shift+F10 or the Menu key on the picture.
   const more = loaded && withMore && (
     <button
@@ -703,7 +710,12 @@ export function OpenablePicture({
       alt={alt}
       // A drawing's menu holds Open alone, so the view it opens has none.
       onMenu={loaded && !url.startsWith("data:image/svg+xml") ? openMenu : undefined}
-      menu={shownMenu}
+      menu={
+        <>
+          {shownMenu}
+          {message}
+        </>
+      }
       announcer={announcer}
       view={view}
       onClose={() => {
@@ -737,7 +749,7 @@ export function OpenablePicture({
         {!open && shownMenu}
         {!open && announcer}
         {viewer}
-        {message}
+        {outside}
       </>
     );
   return (
@@ -765,7 +777,7 @@ export function OpenablePicture({
       {!open && shownMenu}
       {!open && announcer}
       {viewer}
-      {message}
+      {outside}
     </>
   );
 }

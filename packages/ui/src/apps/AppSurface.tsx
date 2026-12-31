@@ -1,4 +1,6 @@
 import {
+  PAGE_ENGINE_UPDATE,
+  PAGE_UPDATE,
   PAGE_REFRESH,
   PAGE_REFRESH_DROPS,
   type AppCollection,
@@ -8,13 +10,14 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
+import { featureUpdate } from "../feature-update.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { PageSurface } from "../work/InteractivePage.tsx";
 import {
   KeptPage,
   KeptWords,
   useAppPlace,
-  useDrops,
+  useDroppedFields,
   useKeptPages,
   usePagePlace,
   type TypedField,
@@ -321,14 +324,23 @@ function Running({
     () => session.state,
   );
   const { status, connected, pending, unsaved } = state;
-  const why =
-    state.needsRestore && canUndo
+  const refusal =
+    state.review?.needsRestore && canUndo
       ? "An entry was deleted. In Apps, check What changed for Undo."
       : state.why;
+  const computer = useClawtrateSelector(({ connection }) => connection.computer);
+  const update =
+    refusal === PAGE_ENGINE_UPDATE
+      ? featureUpdate("page", connected ? computer : undefined)
+      : refusal === PAGE_UPDATE
+        ? featureUpdate("app")
+        : null;
+  const why = update?.line ?? refusal;
+  const updates = connected && update?.button;
   const [valuesVersion, setValuesVersion] = useState(0);
   const [refresh, setRefresh] = useState<(() => void) | null>(null);
   const [unstored, setUnstored] = useState<readonly TypedField[] | null>([]);
-  const drops = useDrops(appPlace, unstored);
+  const drops = useDroppedFields(appPlace, unstored);
   const keptPages = useKeptPages();
   useEffect(() => {
     onUnsaved?.(pending);
@@ -367,7 +379,7 @@ function Running({
     onClose: () => {},
     onHeight: (next: number) => onHeight?.(next),
   };
-  const changed = drops ? PAGE_REFRESH_DROPS : PAGE_REFRESH;
+  const changed = drops === null ? PAGE_REFRESH : PAGE_REFRESH_DROPS;
   return (
     <>
       <div className="interactive-content app-surface-page" style={height ? { height } : undefined}>
@@ -409,12 +421,8 @@ function Running({
               <span key={index}>{detail}</span>
             ))}
             {(why || waiting) && <span>{why ?? "Saves when you’re back online"}</span>}
-            {why &&
-              status !== "failed" &&
-              state.review?.items.some(({ op }) => op.op === "remove") && (
-                <span>Discard this change, then check the entry before deleting it.</span>
-              )}
           </p>
+          {updates}
           {unsaved > 0 && (
             <button
               type="button"
@@ -428,7 +436,7 @@ function Running({
               Discard
             </button>
           )}
-          {connected && unsaved > 0 && state.canRetry && (
+          {connected && unsaved > 0 && state.canRetry && !state.discardOnly && (
             <button
               type="button"
               className="button"
@@ -461,8 +469,11 @@ function Running({
           <p role="status">
             {why && <span>{why}</span>}
             <b>{changed.text}</b>
-            <span>{changed.more}</span>
+            <span>
+              {drops ? `Refreshing replaces what you entered in ${drops}.` : changed.more}
+            </span>
           </p>
+          {updates}
           <button type="button" className="button" onClick={refresh}>
             {PAGE_REFRESH.button}
           </button>
@@ -470,6 +481,7 @@ function Running({
       ) : why ? (
         <div className="app-surface-bar">
           <p role="status">{why}</p>
+          {updates}
         </div>
       ) : !connected ? (
         <div className="app-surface-bar" data-quiet="">

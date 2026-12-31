@@ -304,6 +304,18 @@ describe("a press in a chat that follows its end", () => {
     }
   });
 
+  it("#8912: what is pressed under a bot's page stays as the page grows, before a frame is drawn", async () => {
+    const button = chat.column.add(new Part(30));
+    working.own = 400;
+    chat.scrollTop = 420;
+    chat.dispatchEvent(new Event("scroll"));
+    const at = topOf(button);
+    pointer("pointerdown", button);
+    frame.own += 85;
+    (await load()).line.resized(frame as never);
+    expect(topOf(button)).toBe(at);
+  });
+
   it("#5668: a control that is taken away while pressed leaves its card in place", () => {
     const at = topOf(card);
     pointer("pointerdown", allow);

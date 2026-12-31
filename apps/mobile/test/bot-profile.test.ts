@@ -688,14 +688,18 @@ it("F-034 F-627 #4575: the profile restores a draft only for the same bot and wa
     await act(async () => field()!.props.onChangeText(edited));
     const oldSave = find("bot-job-save")!.props.onPress;
     read.mockImplementationOnce(() => slow.promise);
+    const waiting = () => {
+      expect(field()?.props.value).toBe(edited);
+      expect(find("bot-job-save")?.props.disabled).toBe(true);
+    };
     await draw({ ...hello, status: "reconnecting", gatewayId: null, canManage: false, scopes: [] });
-    expect(field()).toBeUndefined();
+    waiting();
     const next = { ...hello, connectedAt: hello.connectedAt! + 1 };
     await draw(next, hello.connectedAt);
     expect(read).toHaveBeenCalledTimes(1);
-    expect(field()).toBeUndefined();
+    waiting();
     await draw(next);
-    expect(field()).toBeUndefined();
+    waiting();
     await act(async () => slow.resolve({ job: first, stamp }));
     expect(field()?.props.value).toBe(edited);
     await act(async () => oldSave({ nativeEvent: {} }));
@@ -2236,7 +2240,7 @@ it("#3418: in the system's navigation bar the profile is titled Profile, and a d
 });
 
 const trip = { name: "trip.txt", size: 4, addedAt: 7 };
-async function knowledge(manage = true) {
+async function knowledge(manage = true, computer?: string) {
   const { client, open } = fixture(manage);
   const stamp = await open();
   client.store.update((state) => ({
@@ -2245,6 +2249,7 @@ async function knowledge(manage = true) {
       ...state.connection,
       engine: true,
       scopes: manage ? ["read", "operate", "manage"] : ["read"],
+      ...(computer !== undefined && { computer }),
     },
   }));
   const list: BotReferences = { files: [trip], memory: [], steps: [] };
@@ -2324,8 +2329,18 @@ async function knowledge(manage = true) {
       .join("\n");
   const redraw = (visible = true) => act(async () => view.update(draw(visible)));
   const confirm = () => act(async () => alert.mock.calls.at(-1)![2][1]!.onPress!());
+  const reconnect = () => {
+    const connectedAt = client.state.connection.connectedAt! + 1;
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, connectedAt },
+      discovery: { ...state.discovery, botsRead: { ...stamp, connectedAt } },
+    }));
+    return redraw();
+  };
   return {
     client,
+    reconnect,
     stamp,
     list,
     references,
@@ -2382,19 +2397,34 @@ it("#8256: a reader sees who has each reference and where it came from, and can 
   expect(page.write).not.toHaveBeenCalled();
 });
 
-it("#8256: an older engine offers an update instead of giving files, and a retry reads again", async () => {
+it("#8256: an older engine offers an update instead of giving files, and its new connection reads again", async () => {
   const page = await knowledge();
   page.references.mockRejectedValueOnce(new Error("unknown read"));
   await page.press("profile-knowledge");
   expect(page.text()).toContain("Update Clawtrate");
   expect(page.find("knowledge-give")).toBeUndefined();
-  await page.press("knowledge-retry");
+  await page.reconnect();
   expect(page.find("knowledge-give")).toBeDefined();
+});
+
+it("#8746: Knowledge on an older computer names it and offers only Update, while any other failure offers Try again", async () => {
+  const page = await knowledge(true, "Garden Mac");
+  expect(page.text()).toContain("Update Clawtrate on Garden Mac to change skills.");
+  page.references
+    .mockRejectedValueOnce(new Error("The disk is full."))
+    .mockRejectedValueOnce(new Error("unknown read"));
+  await page.press("profile-knowledge");
+  expect(page.find("engine-update-here")).toBeUndefined();
+  await page.press("knowledge-retry");
+  expect(page.text()).toContain("Update Clawtrate on Garden Mac to use Knowledge.");
+  expect(page.text()).not.toContain("your bots' machine");
+  expect(page.find("engine-update-here")).toBeDefined();
+  expect(page.find("knowledge-retry")).toBeUndefined();
 });
 
 it("#8489: Knowledge and Skills on an older computer offer Update there, which opens the update over the page", async () => {
   const page = await knowledge();
-  expect(page.text()).toContain("Update Clawtrate on your bots' machine to change skills.");
+  expect(page.text()).toContain("Update Clawtrate on your computer to change skills.");
   expect(spoken(page.find("profile-skills-update")!)).toMatch(/^Update Clawtrate on /);
   await page.press("profile-skills-update");
   expect(page.find("engine-update-sheet")).toBeDefined();
@@ -2405,7 +2435,7 @@ it("#8489: Knowledge and Skills on an older computer offer Update there, which o
   await page.press("engine-update-here");
   expect(page.find("engine-update-sheet")).toBeDefined();
   await page.press("engine-update-close");
-  await page.press("knowledge-retry");
+  await page.reconnect();
   expect(page.find("knowledge-give")).toBeDefined();
   expect(page.find("engine-update-here")).toBeUndefined();
 });

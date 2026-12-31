@@ -62,6 +62,7 @@ import {
 import {
   computerOf,
   DEVICE_NAME_ERROR,
+  DEVICE_SESSION_ENDED,
   refusal,
   welcomed,
   type Welcome,
@@ -87,7 +88,7 @@ import {
 } from "./fold/record.ts";
 import { accountsOn, foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
-import { listAfter, type Listed } from "./fold/shell-changes.ts";
+import { holdsOf, listAfter, type Listed } from "./fold/shell-changes.ts";
 import { foldUsage, toldLimits } from "./fold/usage.ts";
 import { askedBotOf, isGoing, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
@@ -307,6 +308,11 @@ export type EngineClientOptions = {
    */
   readsProgress?: boolean;
   /**
+   * The app shows the minutes before a run's time limit (`Task.limitIn`). An app says so for itself:
+   * without it the engine sends none.
+   */
+  showsLimit?: boolean;
+  /**
    * The app shows what waits for its person from Slack and Discord in the chat it is about, and
    * lets them answer it. An app says so for itself: without it nothing says that anything waits.
    */
@@ -316,6 +322,17 @@ export type EngineClientOptions = {
    * itself: without it what waits names the channel alone.
    */
   showsWorkspaces?: boolean;
+  /**
+   * It shows the newest chats while the others are still to come (`DiscoveryState.partial`), so a
+   * long list comes a part at a time. Without it the list comes whole.
+   */
+  showsPartList?: boolean;
+  /**
+   * The app reads a routine's files as its page or editor opens (`readRoutine`), so its state holds
+   * only their ids (`Routine.fileIds`). An app says so for itself: without it the state holds the
+   * files (`Routine.files`).
+   */
+  readsRoutineFiles?: boolean;
   /** Whether the app has the people of a shared engine: `PEOPLE`, and only a test says otherwise. */
   people?: boolean;
   /**
@@ -335,6 +352,10 @@ export type EngineClientOptions = {
    * that sends no frame at all for `SILENT_MS`, or doesn't welcome a dial made after the first
    * welcome within it, is let go as a drop is, except that no command or call that went is sent
    * again (`silenced`). Off, nothing is watched, as before.
+   *
+   * Where the socket says how much came in (`EngineSocket.received`), any byte counts and not only a
+   * whole frame, so a slow connection in the middle of a big one stays. A dial that ends by itself
+   * (`timed`) is watched only once it is open.
    */
   liveness?: boolean;
   /**
@@ -369,11 +390,18 @@ export type EngineClientOptions = {
 
 export interface EngineClient extends HostClient {
   readonly store: Store<ClawtrateState>;
+  /** `EngineClientOptions.readsRoutineFiles`. */
+  readonly readsRoutineFiles: boolean;
   /**
    * Whether the state published now is news as it happens, which may notify, rather than what a
    * read on connecting, on connecting again or to catch up brought.
    */
   handlingEvent(): boolean;
+  /**
+   * This computer woke: a connection that is `liveness`-watched and welcomed is asked at once and has
+   * `RESUME_MS` from now to bring anything, however long the sleep and whatever the clock says of it.
+   */
+  afterWake(): void;
   suspend(): void;
   /**
    * Lets go of the socket as a drop does, but dials nothing until `retry`: a command that went
@@ -388,12 +416,14 @@ export interface EngineClient extends HostClient {
   idle(): Promise<void>;
   retry(): void;
   disconnect(): void;
+  /** Settles once this client is stopped. */
+  readonly stopped: Promise<null>;
   /** `outgoing`, for a `message.send`: the row it sends, which the engine's message replaces. */
   command(kind: string, payload: Payload, outgoing?: Outgoing): Promise<Committed>;
   /**
    * A person's Stop of a turn. One that didn't go through is told on its run (`Run.stopError`), in
    * the refusal's own words, until the next Stop of it is pressed, a Stop takes, or the run ends;
-   * one no answer came to is marked so (`Run.stopUnconfirmed`).
+   * one no answer came to, or that isn't saved yet, is marked so (`Run.stopUnconfirmed`).
    */
   stopTurn(taskId: string, turnId: string): Promise<void>;
   /**
@@ -548,6 +578,8 @@ export interface EngineClient extends HostClient {
   readonly engineKey: string | null;
   /** The local network as the welcome on this connection said it; undefined when it said none. */
   readonly lan: Welcome["lan"];
+  /** Whether that welcome said that the engine runs only while Clawtrate is open on its computer. */
+  readonly withApp: boolean;
   /** Whether that shell tells this person how much of each subscription is used (`toldLimits`). */
   toldLimits(): boolean;
   /**
@@ -564,6 +596,11 @@ export interface EngineClient extends HostClient {
    * connected; what it returns stops that.
    */
   onDevicePaired(listener: (paired: DevicePaired) => void): () => void;
+  /**
+   * Called when a socket is let go because nothing came in on it (`liveness`), before the state says
+   * so: whatever it goes through may be dead too. What it returns stops that.
+   */
+  onSilent(listener: () => void): () => void;
   /**
    * Called with each `bot.purged` the engine sends: a bot deleted for good has gone, with where
    * its folder went, or a copy of a bot that failed has, with why. It comes before the shell that
@@ -666,8 +703,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsNeedsPlan = false,
     showsWidgets = false,
     readsProgress = false,
+    showsLimit = false,
     showsServiceWaits = false,
     showsWorkspaces = false,
+    showsPartList = false,
+    readsRoutineFiles = false,
     people = PEOPLE,
     showsMarkCode = false,
     holdsQueued = false,
@@ -769,6 +809,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let widgetVersion: { startedAt: number; revision: number } | undefined;
   const shellListeners = new Set<() => void>();
   const pairedListeners = new Set<(paired: DevicePaired) => void>();
+  const silentListeners = new Set<() => void>();
   const purgedListeners = new Set<(purged: BotPurged) => void>();
   const markEndListeners = new Set<(end: MarkEnd) => void>();
   const markedListeners = new Set<(marked: DeviceMarked) => void>();
@@ -824,6 +865,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let heard: (() => void) | null = null;
   /** Tells it a piece of a long frame came: the engine is there, the frame isn't whole yet. */
   let arriving: (() => void) | null = null;
+  /** Tells it this computer woke, which has it ask at once (`afterWake`). */
+  let woke: (() => void) | null = null;
   /**
    * Asks that watch, as a frame arrives, whether the socket is still its own: a look already due
    * is taken first, as if its timer had fired, so a frame never revives a socket that look lets go.
@@ -835,7 +878,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let shellRead = false;
   /**
    * The engine's list as this connection has it, which each shell with only the changes is put
-   * into; undefined before a whole one came, also while one is asked for again.
+   * into; undefined before a whole one came, also while one is asked for again. After a drop it
+   * stays what the last connection left, for the next to say what it holds (`holdsOf`).
    */
   let listed: Listed | undefined;
   let shellFollow: ClientFrame = { t: "follow", stream: "shell" };
@@ -1166,6 +1210,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And that it reads that a run's model is asked again: no other app is sent it.
         // And whether it shows a code to be marked as the owner's own.
         // And that it joins the pieces of a long frame: any other app is sent it whole.
+        // And whether it shows the minutes before a run's time limit: no other app is sent them.
         // And that it reads `settledPrompt`: any other app gets the chat again in place of the answer.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         // It comes before the first shell, which needs to know `sendsInTurn`.
@@ -1190,6 +1235,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             drafts: showsDrafts,
             ...(showsNeedsPlan && { needsPlan: true }),
             parts: true,
+            limitIn: showsLimit,
             settledPrompts: true,
           },
         });
@@ -1198,6 +1244,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         anothers = device ? undefined : false;
         sayCarries();
         sayCarriesApp();
+        const marks = frame.shellChanges && frame.shellMarks;
         shellFollow = {
           ...{ t: "follow", stream: "shell" },
           ...(frame.botTeams && { botTeams: true as const }),
@@ -1205,8 +1252,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           ...(frame.appsStay && { appsStay: true as const }),
           ...(frame.widgets && showsWidgets && { widgets: true as const }),
           ...(frame.shellChanges && { changes: true as const }),
+          ...(marks && { holds: "" }),
         };
-        send(shellFollow);
+        // What changed in a list it had all of comes at once.
+        const pages = marks && frame.shellPages && showsPartList && (!listed || listed.more);
+        send({
+          ...shellFollow,
+          ...(marks && { holds: holdsOf(listed) }),
+          ...(pages && { pages: [...follows.keys()] }),
+        });
+        // Not asked for in parts, all of it comes now.
+        listed &&= { tasks: listed.tasks, nth: 0, ...(pages && { more: true }) };
         toldUnseen.clear();
         for (const taskId of follows.keys()) {
           send(followFrame(taskId));
@@ -1265,6 +1321,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             ...(nobody && { join: { expiresAt: clock.now(), ended: "nobody" as const } }),
           },
         }));
+        // A message that makes its own chat is in none that a later session could be asked about.
+        if (store.get().connection.error?.code === DEVICE_SESSION_ENDED)
+          for (const sent of sendingsNew) giveUp(sent, new OutcomeUnknownError());
         return failAll();
       }
       case "result":
@@ -1287,6 +1346,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           return;
         }
         listed = next;
+        // One part at a time, so what the person does meanwhile never waits behind the whole list.
+        if (frame.more) send({ t: "more" });
         bots = frame.bots;
         const previousSubscriptions = subscriptions;
         subscriptions = frame.subscriptions;
@@ -1323,6 +1384,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const read = { gatewayId, target, connectedAt };
         // Before the fold, which shows no list whose machine carries no mark now.
         modelsOn.follow(frame.machines);
+        const { changed, ...shell } = frame;
         const fold = () =>
           update((state) =>
             foldUsage(
@@ -1330,9 +1392,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                 foldShell(
                   state,
                   {
-                    ...frame,
+                    ...shell,
+                    // Back after a break all of it is read anew, as from a whole one.
+                    ...(changed && !changed.lost && { changed }),
                     bots: frame.bots.map(shownAllowed),
                     tasks: next.tasks.map(shownPreview),
+                    more: next.more === true,
                   },
                   read,
                   pictures.urlOf,
@@ -1570,7 +1635,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     stopWatching();
     socket = null;
     ready = false;
-    if (how === "silent") from.close();
+    if (how === "silent") {
+      from.close();
+      for (const listener of [...silentListeners]) listener();
+    }
     if (joinWaiting) return endJoin("closed");
     if (address === null) return;
     if (how === "silent" && wasWelcomed) requests.silenced();
@@ -1596,7 +1664,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
    * than the time left. A look that comes strictly more than `STALL_MS` late means this process
    * stalled: the engine is asked once (once welcomed) and has until `RESUME_MS` from then, when that
    * is later than its deadline, once in a silence. A frame that arrives once a look is due has that
-   * look taken first (`stillWatched`), so the order of the two never changes the outcome.
+   * look taken first (`stillWatched`), so the order of the two never changes the outcome. A look that
+   * finds more bytes than the last one takes them as heard just then. A short sleep makes no look that
+   * late, and a clock that stands still in a sleep none at all: there the host says it (`woke`).
    */
   function watch(on: EngineSocket) {
     stopWatching();
@@ -1605,13 +1675,24 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     let deadline = elapsed() + SILENT_MS;
     let nextPing = elapsed() + PING_AFTER_MS;
     let extended = false;
+    /** The bytes that had come in at the last look. */
+    let had = 0;
     let cancel = () => {};
     /** When the look waited for now is due. */
     let due = 0;
     /** The look at `at`: whether the socket is still kept. */
     const look = (at: number): boolean => {
       let probe = false;
-      if (at - due > STALL_MS && !extended && at + RESUME_MS > deadline) {
+      const late = at - due > STALL_MS;
+      const has = on.received?.() ?? 0;
+      const opens = on.timed === true && on.readyState !== OPEN;
+      // What came in over a stall may be from before it, and says nothing of now.
+      if (opens || (has > had && !late)) {
+        deadline = at + SILENT_MS;
+        extended = false;
+      }
+      had = has;
+      if (late && !extended && at + RESUME_MS > deadline) {
         deadline = at + RESUME_MS;
         extended = true;
         probe = true;
@@ -1647,14 +1728,29 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     };
     heard = () => {
       const at = elapsed();
+      had = on.received?.() ?? 0;
       deadline = at + SILENT_MS;
       nextPing = at + PING_AFTER_MS;
       extended = false;
     };
     // A piece keeps the socket and takes no ping back: the engine hears from this app meanwhile too.
     arriving = () => {
+      had = on.received?.() ?? 0;
       deadline = elapsed() + SILENT_MS;
       extended = false;
+    };
+    woke = () => {
+      // A dial has its own time, as one that waits for Tailscale's check does.
+      if (!ready) return;
+      cancel();
+      const at = elapsed();
+      // What came in until now may be from before the sleep, and says nothing of now.
+      had = on.received?.() ?? 0;
+      deadline = at + RESUME_MS;
+      nextPing = at + PING_AFTER_MS;
+      extended = true;
+      send({ t: "ping" });
+      next();
     };
     unwatch = () => cancel();
   }
@@ -1663,6 +1759,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     unwatch = null;
     heard = null;
     arriving = null;
+    woke = null;
     stillWatched = null;
   }
 
@@ -1779,6 +1876,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     reaching.clear();
     clearRecords();
     forgetSendings();
+    listed = undefined;
     bots = [];
     pictures.forget();
     modelsOn.forget();
@@ -1854,9 +1952,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     };
     let cancel = () => {};
     let lastLook = false;
+    let cancelCheck: (() => void) | undefined;
+    const stop = () => {
+      cancel();
+      cancelCheck?.();
+    };
     const arm = (ms: number) => {
       cancel();
       cancel = clock.after(ms, () => sent.end(unsure()));
+    };
+    // A connection lost before sleep may still be down on wake. Check the wall clock
+    // while waiting too, keeping the original timer for ten minutes spent awake.
+    const check = () => {
+      cancelCheck = undefined;
+      sent.lost();
     };
     const sent: Sent = {
       went,
@@ -1865,15 +1974,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       over,
       ended: false,
       end(why) {
-        cancel();
+        stop();
         sent.ended = true;
         reject(why);
       },
-      settled: () => cancel(),
+      settled: stop,
       lost() {
+        if (went.times === 0 || lastLook) return;
+        if (clock.now() - sent.at < SENDS_ITSELF_MS) {
+          cancelCheck ??= clock.after(5_000, check);
+          return;
+        }
         // Once, however often the connection ends from then on.
-        if (went.times === 0 || lastLook || clock.now() - sent.at < SENDS_ITSELF_MS) return;
         lastLook = true;
+        cancelCheck?.();
         arm(LAST_LOOK_MS);
       },
     };
@@ -2039,16 +2153,21 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
 
   const client: EngineClient = {
     store,
+    readsRoutineFiles,
     get state() {
       return store.get();
     },
     handlingEvent: () => live,
+    afterWake: () => woke?.(),
     get engineKey() {
       const key: unknown = ready ? said?.key : undefined;
       return typeof key === "string" && PIN_PATTERN.test(key) ? key : null;
     },
     get lan() {
       return ready ? said?.lan : undefined;
+    },
+    get withApp() {
+      return ready && said?.computer?.withApp === true;
     },
     async start() {},
     async savedSettings(): Promise<ConnectionSettings | null> {
@@ -2071,6 +2190,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const fresh = url !== store.get().connection.gatewayUrl && !same;
       if (fresh) {
         clearRecords();
+        listed = undefined;
         // What waits for its answer keeps its row while it may still go to the same engine.
         if (reconnect) forgetSendings();
         bots = [];
@@ -2114,6 +2234,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       drop();
       connection({ status: "disconnected", retryAt: null });
     },
+    stopped,
     idle: () =>
       new Promise((resolve) => {
         idleWaiters.add(resolve);
@@ -2136,6 +2257,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       address = null;
       clearRecords();
       forgetSendings();
+      listed = undefined;
       bots = [];
       pictures.forget();
       modelsOn.forget();
@@ -2201,7 +2323,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (stopErrors.delete(turnId)) show(taskId);
       const kept = stopErrors;
       try {
-        await client.command("turn.stop", { turnId });
+        const { committed, sequence } = await client.command("turn.stop", { turnId });
+        // An older engine's word for one it hasn't saved: it is nowhere in the record.
+        if (committed === false && sequence === 0) throw new OutcomeUnknownError();
       } catch (error) {
         const unknown = error instanceof OutcomeUnknownError;
         // Once taken it went through, though the shell never caught up to it. And nothing is kept
@@ -2667,6 +2791,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     onDevicePaired(listener) {
       pairedListeners.add(listener);
       return () => pairedListeners.delete(listener);
+    },
+    onSilent(listener) {
+      silentListeners.add(listener);
+      return () => silentListeners.delete(listener);
     },
     onBotPurged(listener) {
       purgedListeners.add(listener);

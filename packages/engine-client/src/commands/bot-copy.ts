@@ -13,6 +13,7 @@ import {
   jobProblem,
   CHANGED_WHILE_CHOOSING,
   GIVEN_FILES_UNSHOWN,
+  IMPORT_NEEDS_FILE_CHECK,
   MAX_BOT_FILE_INSTRUCTION_BYTES,
   MAX_BOT_FILE_PICTURE_CHARS,
   MAX_DOCUMENT_NAME_CHARS,
@@ -629,7 +630,7 @@ export const BOT_COPY_COMMANDS = {
     if (file.references !== undefined && command.references !== true)
       return notSent(GIVEN_FILES_UNSHOWN);
     if (file.references !== undefined && client.state.connection.importFileTarget !== true)
-      return notSent("Update Clawtrate on this computer before importing a bot with files.");
+      return notSent(IMPORT_NEEDS_FILE_CHECK);
     const name = copyName(command.name);
     if (name === null) return notSent("The bot needs a name. Nothing was made.");
     // A bot's job is its `SOUL.md`: the file's, when it has one, else the job the review has.
@@ -650,7 +651,7 @@ export const BOT_COPY_COMMANDS = {
     // As the review showed it: a list read again since changes nothing of what was pressed.
     const choice = command.runsOn ?? importModel(client, file.model, file.effort);
     if (!choice || (!command.again && !readyForImport(client, choice.agent)))
-      return notSent("Check the agent in Subscriptions and try again. Nothing was made.");
+      return notSent("The agent isn't ready. Nothing was made.");
     const { agent, model, effort } = choice;
     const commandId = command.commandId ?? (file.references === undefined ? undefined : randomId());
     const outcome = await sent(

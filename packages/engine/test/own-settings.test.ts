@@ -649,6 +649,8 @@ describe("#4202: a bot's change to its own settings when saving fails", () => {
     expect(d.file("AGENTS.md").text).toBe("# Mine\n");
     expect(d.lines().map((line) => line.setting)).toEqual(["job", "instructions"]);
 
+    // There, with settings that can't be read: nothing says it isn't the bot's own.
+    mkdirSync(join(elsewhere, "ada"), { recursive: true });
     d.context.botsRoot = elsewhere;
     expect(await d.run(setJob, { job: "Plans hikes." })).toEqual({
       refused: "Your settings could not be read. Nothing was changed.",
