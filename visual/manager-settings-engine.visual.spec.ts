@@ -286,7 +286,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const settings = await inSettings(page, "Connections", undefined, "member");
       const shown = settings.getByTestId("connections");
       await expect(shown).toContainText(
-        "Ask the owner to connect an account, such as Gmail, and choose what each bot can do with it.",
+        "Only the owner can connect an account and choose what each bot can do with it.",
       );
       await expect(shown.getByRole("button")).toHaveCount(0);
       await picture(page, `member-settings-connections-dark-${size.name}.png`);
@@ -294,7 +294,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await appOf(page, "member", "panel=open&tab=settings");
       const row = page.getByTestId("bot-settings").getByTestId("bot-owner-connects");
       await expect(row).toContainText(
-        "Ask the owner to connect an account, such as Gmail, and choose what Otto can do with it.",
+        "Only the owner can connect an account and choose what Otto can do with it.",
       );
       await expect(row.getByRole("button")).toHaveCount(0);
       await expect(page.getByTestId("bot-settings").getByTestId("models-unknown")).toHaveText(

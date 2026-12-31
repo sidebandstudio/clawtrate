@@ -50,6 +50,7 @@ export class EngineRefusal extends Error {
   readonly kind: RefusalKind | AskEndKind | undefined;
   readonly connectionId: string | undefined;
   readonly weekLimit: WeekLimitRefused | undefined;
+  readonly briefId: string | undefined;
   readonly oldest: string | undefined;
   /** With `oldest`, for a page read downwards: the place of the last message it would have had. */
   readonly through: number | undefined;
@@ -66,6 +67,7 @@ export class EngineRefusal extends Error {
     oldest?: string,
     record?: { id: string; now: AppRecord | null },
     through?: number,
+    briefId?: string,
   ) {
     super(reason);
     this.name = "EngineRefusal";
@@ -78,6 +80,7 @@ export class EngineRefusal extends Error {
     this.oldest = oldest;
     this.record = record;
     this.through = through;
+    this.briefId = briefId;
   }
 }
 
@@ -87,6 +90,7 @@ const kindOf = (kind: unknown): RefusalKind | undefined =>
   kind === "new-messages" ||
   kind === "bot-kept" ||
   kind === "undo-blocked" ||
+  kind === "undo-rules-full" ||
   kind === "undo-unfinished" ||
   kind === "undo-unknown" ||
   kind === "group-unavailable" ||
@@ -440,6 +444,8 @@ export function createRequests(
       if (!frame.ok) {
         const unknown = frame.reason === `unknown ${entry.frame.t}`;
         if (unknown) return entry.reject(new NotAvailable());
+        if (frame.t === "result" && frame.kind === "unconfirmed")
+          return entry.reject(new OutcomeUnknownError());
         const taskId = frame.t === "result" ? frame.taskId : undefined;
         const kind =
           frame.t === "result"
@@ -470,6 +476,7 @@ export function createRequests(
               ? { id: frame.recordId, now: frame.record }
               : undefined,
             frame.t === "answer" && typeof frame.through === "number" ? frame.through : undefined,
+            frame.t === "result" && typeof frame.briefId === "string" ? frame.briefId : undefined,
           ),
         );
       }

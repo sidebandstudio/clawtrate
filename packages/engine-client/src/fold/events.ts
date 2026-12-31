@@ -1315,6 +1315,7 @@ export const PROJECT: Record<string, Projector> = {
         ...(payload.textCut === true ? { textCut: true as const } : {}),
         ...(payload.secret === true ? { secret: true as const } : {}),
         ...(payload.optionsOnly === true ? { optionsOnly: true as const } : {}),
+        ...(payload.several === true ? { several: true as const } : {}),
         ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
         ...(payload.byOwner === true ? { byOwner: true as const } : {}),
         ...(typeof payload.settledPrompt === "string" && { settledPrompt: payload.settledPrompt }),

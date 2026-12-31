@@ -137,7 +137,7 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - paragraph: Spare laptop disconnected. We couldn't confirm how this run ended.
+    - paragraph: Spare laptop disconnected. We couldn't confirm how this run ended. Check what Otto did before you send it again.
     - status
   - text: Waiting for Spare laptop Then send me a summary.
   - button "Edit"
@@ -145,5 +145,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Spare laptop disconnected. We couldn't confirm how this run ended.
+  - status: Spare laptop disconnected. We couldn't confirm how this run ended. Check what Otto did before you send it again.
 - status

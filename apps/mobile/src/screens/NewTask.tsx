@@ -32,7 +32,7 @@ import type { MenuActions } from "../presentation/chat-menu.ts";
 import { ChevronIcon } from "../components/icons.tsx";
 import { StatusStrip } from "../components/Strip.tsx";
 import { BackButton, Top } from "../components/Top.tsx";
-import { secondaryLine, Txt } from "../components/ui.tsx";
+import { secondaryLine, Txt, useSpoken, foldState } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import {
   chatHere,
@@ -121,6 +121,7 @@ export function NewTask({
   const creations = state.creations.filter((each) => each.botId === bot.id);
   const refused =
     refusal && creations.some((each) => each.id === refusal.creationId) ? refusal.words : null;
+  useSpoken(refused !== null && `${COMPOSER_WORDS.notStarted} ${refused}`);
   const dismiss = (creationId: string) =>
     void send({ type: "dismissCreation", creationId }).catch(() => {});
   return (
@@ -168,7 +169,7 @@ export function NewTask({
                 accessibilityLabel={[redact(`Choose bot, ${bot.name}`), machine]
                   .filter(Boolean)
                   .join(", ")}
-                accessibilityState={{ expanded: choosing }}
+                {...foldState(choosing)}
                 testID="new-task-bot"
                 onPress={() => setChoosing(!choosing)}
                 hitSlop={S["space-2"]}

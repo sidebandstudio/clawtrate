@@ -109,18 +109,22 @@ it("#6706: a run that starts at 8:15 and is done at 4 PM gives the routine both 
   expect(row()).toMatchObject({ lastStatus: "ok", lastRunAt: due, lastEndedAt: four });
 });
 
-it("#6706: away from Friday evening to Monday at 9, the engine gives the first run due and when it was back", async () => {
+it("#6706: away from Friday evening to Monday at 9, the engine gives the last run due and when it was back", async () => {
   const friday = Date.UTC(2026, 10, 13);
   const { client, clock, apply, botId, row } = await daily815(friday + 18 * HOUR, []);
   const monday = friday + 3 * DAY;
   clock.advance(monday + 9 * HOUR - clock.now());
   await until(client, () => row()?.lastSkip === "missed");
-  const saturday = friday + DAY + 8 * HOUR + 15 * MINUTE;
+  const last = monday + 8 * HOUR + 15 * MINUTE;
   expect(row()).toMatchObject({
-    ...{ lastDueAt: saturday, lastRunAt: monday + 9 * HOUR },
+    ...{ lastDueAt: last, lastRunAt: monday + 9 * HOUR },
     nextRunAt: monday + DAY + 8 * HOUR + 15 * MINUTE,
   });
-  // Sunday's and Monday's have no record of their own, so nothing here may name them.
+  // Each day has a record of its own, newest first.
   const { runs } = await apply({ type: "readRoutineHistory", botId, offset: 0 });
-  expect(runs.map(({ skip, dueAt }) => [skip, dueAt])).toEqual([["missed", saturday]]);
+  expect(runs.map(({ skip, dueAt }) => [skip, dueAt])).toEqual([
+    ["missed", last],
+    ["missed", last - DAY],
+    ["missed", last - 2 * DAY],
+  ]);
 });

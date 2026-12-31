@@ -636,12 +636,19 @@ export function briefCommands(
       // One brief routine to a chat, also when two creates for it cross: the later one lands nothing.
       const taken = () =>
         chat &&
-        [...get().routines.routines, ...outside.pending].some(
+        [...get().routines.routines, ...outside.pending].find(
           (each) =>
             each.purpose === "brief" && each.target === "other" && each.sharedSessionKey === taskId,
         );
-      const occupied = { status: "refused", error: "That chat already has a brief routine." };
-      if (taken()) return Promise.resolve(occupied);
+      const occupied = () => {
+        const existingBrief = taken();
+        return {
+          status: "refused",
+          error: "That chat already has a brief routine.",
+          ...(existingBrief && { existingBrief }),
+        };
+      };
+      if (taken()) return Promise.resolve(occupied());
       if (turnOn === "other") {
         // The next read sees another viewer's routine for this brief.
         outside.pending = [madeAs(input.botId === BRIEF_BOT ? BRIEF_ROUTINE : "other-brief")];
@@ -721,7 +728,7 @@ export function briefCommands(
       });
       return later(null).then(() => {
         land();
-        if (!landed) return occupied;
+        if (!landed) return occupied();
         return { status: "saved", routine: saved, ...(guarded ? { change: routine.id } : {}) };
       });
     }

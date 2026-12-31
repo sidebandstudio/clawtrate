@@ -939,6 +939,7 @@ const TranscriptView = memo(function TranscriptView({
         mac,
         announce: onAnnounce,
         loadsTools: task.loadsTools,
+        checkingApp: task.checkingApp ? task.running?.turnId : undefined,
         limitIn: task.limitIn,
         team: teamQuiet,
       }),
@@ -2381,6 +2382,7 @@ type LiveOptions = {
   announce?: ((text: string) => void) | undefined;
   /** The run waits while OpenCode loads the person's own tools. */
   loadsTools?: boolean | undefined;
+  checkingApp?: string | undefined;
   /** The minutes before the engine's time limit stops the run, once few are left (#7312). */
   limitIn?: number | undefined;
   /** The calls that have just ended and still say they run (`useQuickSteps`). */
@@ -2675,6 +2677,7 @@ export function buildLive(
       !!status.thought ||
       !!options.pausedOn ||
       !!options.personAtMac ||
+      options.checkingApp === active.id ||
       !!options.loadsTools;
     const line =
       phrase || !options.quiet ? (

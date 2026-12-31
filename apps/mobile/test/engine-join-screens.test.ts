@@ -543,6 +543,8 @@ describe("joining an engine, on screen", () => {
         (node) => (node.type as unknown) === "Text" && node.props.testID === "setup-code-problem",
       ).children,
     ).toEqual([words]);
+    // #8954: VoiceOver hears it too.
+    expect(announced).toEqual([words]);
     expect(ids(renderer)).toContain("review-setup-code");
     expect(ids(renderer)).not.toContain("setup-code-advanced");
   });
