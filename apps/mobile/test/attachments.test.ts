@@ -1369,7 +1369,10 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     // Put as it is, under its own name and type; the engine keeps its name and bytes, and tells
     // its type from them itself.
     expect(chat.sent("file.put.begin")).toEqual([
-      { taskId: chat.key, name: "scan.heic", size: scan.length, type: "image/heic" },
+      {
+        ...{ taskId: chat.key, uploadId: expect.any(String) },
+        ...{ name: "scan.heic", size: scan.length, type: "image/heic" },
+      },
     ]);
     expect(keptFiles()).toEqual([
       [{ name: "scan.heic", type: expect.any(String), size: scan.length }],
