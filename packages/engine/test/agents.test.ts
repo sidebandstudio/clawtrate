@@ -4152,6 +4152,7 @@ describe("a sign-in on Windows", () => {
     const adapter = new CodexAdapter({
       version: "0.0.0",
       host: { platform: "win32", arch: "x64", files },
+      clock: { sleep: (ms) => new Promise((resolve) => void clock.after(ms, () => resolve())) },
     });
     const { work, clock, entry } = setUpWork({
       platform: "win32",
@@ -4165,7 +4166,8 @@ describe("a sign-in on Windows", () => {
       clock.advance(6_000);
     }
     await looked;
-    expect(asked).toBe(2);
+    // The .exe, the .cmd, and the .bat, which is waited for two seconds (#9023).
+    expect(asked).toBe(3);
     expect(entry("codex")).toMatchObject({ state: "not-found" });
     expect(entry("codex")).not.toHaveProperty("checkFailed");
   });
