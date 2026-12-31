@@ -624,7 +624,6 @@ function keepOverwritten(
   const was = { files: new Map(runs.flatMap((each) => [...each.was.files])), unseen: [] };
   const changes = partsChanged(changed, was, alone);
   keepFound(record, botId, changes, { turnId: first.turnId, beside, found: true }, at);
-  notInRuns(record, botId, changed, files);
 }
 
 /** Keeps what changed in the bot's files during a run that has ended, and lets its look go. */
