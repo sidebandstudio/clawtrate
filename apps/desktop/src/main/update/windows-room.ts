@@ -3,22 +3,22 @@
 // runs out of space leaves no working app.
 //
 // What it takes (extractAppPackage.nsh in app-builder-lib 26.18.1): the installer writes its archive
-// to the temporary folder and unpacks it there, then copies the app into the install folder, which
-// is empty by then. When that copy fails, it clears the unpacked one and unpacks straight into the
+// to the temporary folder and unpacks it there, then copies the app into the install folder, where
+// the old one is gone by then. When that copy fails, it clears the unpacked one and unpacks straight into the
 // install folder. So with both folders on one drive an update still fits in the archive and one
 // copy of the app, less the old one. Only less than that is refused, and the person is asked to free
 // enough for the usual way, with both copies.
 //
-// No size here is a guess: the new app's is read from the installer. Whatever can't be read, the
-// update goes on.
+// The new app's size is read from the installer. Whatever can't be read, the update goes on. The old
+// app counts as all that its folder holds, so a person's own files there can let one through too.
 
-import { open, stat, statfs, type FileHandle } from "node:fs/promises";
+import { open, realpath, stat, statfs, type FileHandle } from "node:fs/promises";
 import { join, win32 } from "node:path";
 import { lstat, readdir } from "../update-tree-fs.ts";
 
-/** A drive with too little room, such as `C:`, and the bytes to free on it. */
+/** A drive with too little room, such as `C:`, null without a sure name, and the bytes to free on it. */
 export interface Shortfall {
-  readonly drive: string;
+  readonly drive: string | null;
   readonly bytes: number;
 }
 
@@ -114,44 +114,68 @@ async function installedSize(app: string): Promise<number | null> {
   return onDrive < size ? null : onDrive;
 }
 
-/** Null when the update fits, or when that can't be told. `read` is replaced only by tests. */
+/**
+ * The letter of the drive a folder is really on. A link in its path can lead to another drive, and a
+ * drive can be mounted in a folder with no letter of its own, so the letter has to be that same drive.
+ */
+async function letterOf(folder: string, id: unknown, read: Drive, real: typeof resolved) {
+  try {
+    const { root } = win32.parse(await real(folder));
+    return /^[a-z]:\\$/i.test(root) && (await read(root)).id === id ? root.slice(0, 2) : null;
+  } catch {
+    return null;
+  }
+}
+const resolved = (path: string): Promise<string> => realpath(path);
+
+/**
+ * For what no size above counts: the installer's plug-ins, both uninstallers, and the rest of each
+ * file's last block. A few MB by its scripts, so freeing just what is asked for is enough.
+ */
+const BESIDE = 10 * 1024 * 1024;
+
+/** Null when the update fits, or when that can't be told. Only tests replace `read` and `real`. */
 export async function updateShortfall(
   installer: string,
   app: string,
   temporary: string,
   read: Drive = drive,
+  real = resolved,
 ): Promise<Shortfall | null> {
   try {
     const sizes = await installerSizes(installer);
     if (!sizes) return null;
-    const unpacked = sizes.archive + sizes.app;
+    const unpacked = sizes.archive + sizes.app + BESIDE;
+    const installed = sizes.app + BESIDE;
     const [there, here] = await Promise.all([read(temporary), read(app)]);
-    if (there.free >= unpacked && here.free >= sizes.app) return null;
+    if (there.free >= unpacked && here.free >= installed) return null;
     const old = await installedSize(app);
     if (old === null) return null;
-    const oneDrive = there.id === here.id;
-    const needs = oneDrive
-      ? [{ folder: app, free: here.free, least: unpacked - old, usual: unpacked + sizes.app - old }]
-      : [
-          { folder: temporary, free: there.free, least: unpacked, usual: unpacked },
-          { folder: app, free: here.free, least: sizes.app - old, usual: sizes.app - old },
-        ];
+    const needs =
+      there.id === here.id
+        ? [{ folder: app, ...here, least: unpacked - old, usual: unpacked + sizes.app - old }]
+        : [
+            { folder: temporary, ...there, least: unpacked, usual: unpacked },
+            { folder: app, ...here, least: installed - old, usual: installed - old },
+          ];
     const short = needs.find(({ free, least }) => free < least);
     if (!short) return null;
-    const root = win32.parse(short.folder).root;
-    return { drive: root.replace(/\\$/, ""), bytes: short.usual - short.free };
+    return {
+      drive: await letterOf(short.folder, short.id, read, real),
+      bytes: short.usual - short.free,
+    };
   } catch {
     return null;
   }
 }
 
-/** Rounded up to 50 MB, which also holds the installer's own small files. */
+/** What is asked for is rounded up to this. */
 const STEP = 50 * 1024 * 1024;
 
 export function noRoomWords({ drive, bytes }: Shortfall): { message: string; detail: string } {
   const megabytes = Math.ceil(bytes / STEP) * 50;
   return {
-    message: `There isn't enough room on drive ${drive} for the update.`,
+    message: `There isn't enough room on ${drive ? `drive ${drive}` : "the disk"} for the update.`,
     detail: `Free up about ${megabytes} MB there, then choose Restart to Update again.`,
   };
 }

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as tree from "../../src/main/update-tree-fs.ts";
 import {
   installerSizes,
@@ -78,6 +78,8 @@ afterEach(() => {
 });
 
 const OLD = 12 * MB;
+/** Kept for the installer's own files. */
+const BESIDE = 10 * MB;
 /** What each file takes on the drive, as a share of its size, whatever this computer's disk does. */
 function sized(share: number) {
   const { lstat } = tree;
@@ -122,23 +124,23 @@ it.each([
 });
 
 it("#8655: with one drive, an update is refused only below what its last way in takes", async () => {
-  const least = ARCHIVE + APP - OLD;
+  const least = ARCHIVE + APP - OLD + BESIDE;
   expect(await look(drives(least))).toBeNull();
   const short = await look(drives(least - 1));
   // What it asks for is enough for the usual way, with both copies of the new app.
-  expect(short!.bytes).toBe(ARCHIVE + 2 * APP - OLD - (least - 1));
+  expect(short!.bytes).toBe(ARCHIVE + 2 * APP - OLD + BESIDE - (least - 1));
 });
 
 it("#8655: with two drives, each is held to what the update takes there", async () => {
-  const unpacked = ARCHIVE + APP;
-  const more = APP - OLD;
+  const unpacked = ARCHIVE + APP + BESIDE;
+  const more = APP - OLD + BESIDE;
   expect(await look(drives(more, unpacked))).toBeNull();
   expect((await look(drives(more, unpacked - 1)))!.bytes).toBe(1);
   expect((await look(drives(more - 5, unpacked)))!.bytes).toBe(5);
 });
 
 it("#8655: with room to spare the old app isn't measured", async () => {
-  expect(await look(drives(ARCHIVE + APP))).toBeNull();
+  expect(await look(drives(ARCHIVE + APP + BESIDE))).toBeNull();
   expect(tree.readdir).not.toHaveBeenCalled();
 });
 
@@ -155,10 +157,56 @@ it("#8655: an update goes on when the free space or the old app can't be read, o
 it("#8655: this computer's drives can be read", async () => {
   // Far less than any computer that runs this has free.
   expect(await updateShortfall(installer, app, temporary)).toBeNull();
-  const free = vi.fn<Drive>(async () => ({ id: 1, free: 0 }));
-  const { drive } = (await look(free))!;
-  expect(drive).toMatch(process.platform === "win32" ? /^[a-z]:$/i : /^\/$/);
+  const { drive } = (await look(async () => ({ id: 1, free: 0 })))!;
+  // Only Windows has drive letters.
+  expect(drive).toEqual(process.platform === "win32" ? expect.stringMatching(/^[a-z]:$/i) : null);
 });
+
+describe("the drive that is named", () => {
+  /** The temporary folder is on a full drive 2, at `real`; `roots` says which drive each letter is. */
+  const named = (real: () => Promise<string>, roots: Record<string, number>) =>
+    updateShortfall(
+      installer,
+      app,
+      temporary,
+      async (folder) => {
+        if (folder === temporary) return { id: 2, free: 0 };
+        if (folder === app) return { id: 1, free: Number.MAX_SAFE_INTEGER };
+        return { id: roots[folder], free: 0 };
+      },
+      async (folder) => (folder === temporary ? real() : folder),
+    );
+  const bytes = ARCHIVE + APP + BESIDE;
+
+  it("#8655: is the one a linked folder leads to", async () => {
+    const roots = { "C:\\": 1, "D:\\": 2 };
+    expect(await named(async () => "D:\\Temp", roots)).toEqual({ drive: "D:", bytes });
+  });
+
+  it.each([
+    ["the real folder can't be found", () => Promise.reject(new Error("no answer"))],
+    ["the full drive has no letter of its own", async () => "C:\\mounted\\Temp"],
+    ["the folder is on a network share", async () => "\\\\server\\share\\Temp"],
+  ])("#8655: isn't named when %s", async (_, real) => {
+    const short = await named(real, { "C:\\": 1, "\\\\server\\share\\": 2 });
+    expect(short).toEqual({ drive: null, bytes });
+    expect(noRoomWords(short!).message).toBe("There isn't enough room on the disk for the update.");
+  });
+});
+
+it.each([0, 1, 100_000])(
+  "#8655: with two drives, freeing just the number shown leaves room for the installer's own files (%i bytes under it)",
+  async (under) => {
+    // So full that what is missing is a number that is shown as it is, or just under one.
+    const missing = 50 * MB - under;
+    const free = ARCHIVE + APP + BESIDE - missing;
+    const short = (await look(drives(Number.MAX_SAFE_INTEGER, free)))!;
+    const shown = Number(/about (\d+) MB/.exec(noRoomWords(short).detail)![1]) * MB;
+    expect(shown).toBe(50 * MB);
+    expect(free + shown - (ARCHIVE + APP)).toBeGreaterThanOrEqual(BESIDE);
+    expect(await look(drives(Number.MAX_SAFE_INTEGER, free + shown))).toBeNull();
+  },
+);
 
 it.each([
   [1, "50"],
