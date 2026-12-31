@@ -30,7 +30,7 @@ import {
 } from "@clawtrate/engine/wire";
 import type { EngineClient, Outgoing } from "../client.ts";
 import { monotonic } from "../clock.ts";
-import { OutcomeUnknownError } from "../errors.ts";
+import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
@@ -95,61 +95,69 @@ function refusalOf(error: unknown, name: string, routine: boolean): unknown {
 const sizeOf = (base64: string) =>
   (base64.length / 4) * 3 - (base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0);
 
-/** What each client still has to free on its engine: it takes room there until then. */
-const toFree = new WeakMap<EngineClient, Set<Promise<void>>>();
+/** Something on the engine `engineId` that takes room there until `free` is answered. */
+interface ToFree {
+  readonly engineId: string | null;
+  readonly free: () => Promise<unknown>;
+  /** Its try under way. */
+  trying?: Promise<void> | undefined;
+}
+/** What each client still has to free. */
+const toFree = new WeakMap<EngineClient, Set<ToFree>>();
 
-/** Resolves once a request goes out now. */
-const canSend = (client: EngineClient) =>
+/** Resolves at the next change of the state with which a request goes out. */
+const nextSend = (client: EngineClient) =>
   new Promise<void>((resolve) => {
-    let stop = () => {};
-    const check = () => {
+    const stop = client.store.subscribe(() => {
       if (!client.sendsNow()) return;
       stop();
       resolve();
-    };
-    stop = client.store.subscribe(check);
-    check();
+    });
   });
 
-/**
- * Runs `free` on the engine `engineId`, and never on another: now, or on the next connection, and
- * again when that ends before its answer. A refusal leaves nothing to free.
- */
+/** Frees it now, never on another engine. It fails when no answer comes, and is then still to free. */
+function tryFree(client: EngineClient, left: Set<ToFree>, each: ToFree): Promise<void> {
+  const go = async () => {
+    try {
+      if (!client.sendsNow()) throw new Error(NOT_CONNECTED);
+      if (client.state.connection.gatewayId === each.engineId) await each.free();
+    } catch (error) {
+      // A refusal leaves nothing to free.
+      if (!(error instanceof EngineRefusal || error instanceof NotAvailable))
+        throw new Error(NOT_CONNECTED, { cause: error });
+    }
+    left.delete(each);
+  };
+  return (each.trying ??= go().finally(() => (each.trying = undefined)));
+}
+
+/** Runs `free` on the engine `engineId`: now, or once connected again, until it is answered. */
 function freeOn(client: EngineClient, engineId: string | null, free: () => Promise<unknown>) {
   const left = toFree.get(client) ?? new Set();
   toFree.set(client, left);
-  const freeing = async () => {
-    for (;;) {
-      if (!client.sendsNow()) await canSend(client);
-      if (client.state.connection.gatewayId !== engineId) return;
+  const each: ToFree = { engineId, free };
+  left.add(each);
+  const keepTrying = async () => {
+    while (left.has(each)) {
       try {
-        await free();
-        return;
-      } catch (error) {
-        if (!(error instanceof OutcomeUnknownError)) return;
+        await tryFree(client, left, each);
+      } catch {
+        await nextSend(client);
       }
     }
   };
-  const freed: Promise<void> = freeing().finally(() => left.delete(freed));
-  left.add(freed);
+  void keepTrying();
 }
 
 /**
  * Resolves once nothing is left to free, so that no file is refused for the room its own first try
- * takes (#8761). It fails when the connection ends meanwhile, as the upload after it would.
+ * takes (#8761). It fails as soon as an answer can't come any more: the connection ended, or the
+ * client was stopped.
  */
 async function allFreed(client: EngineClient): Promise<void> {
   const left = toFree.get(client);
   if (left === undefined || left.size === 0) return;
-  let stop = () => {};
-  const cutOff = new Promise<never>((_resolve, reject) => {
-    const check = () => {
-      if (client.state.connection.status !== "connected") reject(new Error(NOT_CONNECTED));
-    };
-    stop = client.store.subscribe(check);
-    check();
-  });
-  await Promise.race([Promise.all(left), cutOff]).finally(() => stop());
+  await Promise.all([...left].map((each) => tryFree(client, left, each)));
 }
 
 /**

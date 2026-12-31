@@ -1192,6 +1192,84 @@ describe("a file that goes again in a chat that is almost full", () => {
     expect(await added).toMatchObject({ name: "b.txt", size: 2 });
   });
 
+  it("#8761: adding a routine's file ends when its client is stopped while it waits", async () => {
+    const { me, key, ended, store, session, connection } = await lostAt("end", "chat");
+    connection.end();
+    await ended;
+    await back(me);
+    const { id } = store.add({ fileName: "b.txt", mimeType: "text/plain" }, 2, () => "aGk=");
+    const { gatewayId, target } = me.client.state.connection;
+    const command = { type: "addRoutineFile", key, attachmentId: id } as const;
+    let why: string | undefined;
+    void endOf(session.apply({ ...command, stamp: { gatewayId, target } })).then(
+      (error) => (why = error?.message),
+    );
+    await expect.poll(() => calls(me)).toEqual(["file.put.end lost"]);
+    me.client.stop();
+    await expect.poll(() => why).toBe(NOT_CONNECTED);
+    // The host lets its copy go, as after any end.
+    expect(store.missing([id])).toEqual([id]);
+  });
+
+  it("#8761: when what lets go of the first try can't be written, it is tried again for the next file", async () => {
+    let tries = 0;
+    let broken = false;
+    let held = true;
+    const { me, key, pressed, kept } = await almostFull("chat", {
+      withhold: ({ kind, payload }) =>
+        held && kind === "file.put.piece" && (payload as Frame).bytes === "aGk=",
+      rewrite: ({ payload }) => {
+        if (!broken || (payload as Frame | undefined)?.lost !== true) return;
+        tries += 1;
+        // It ends by itself, so that trying without a pause is a number here and no hang.
+        broken = tries < 50;
+        throw new Error("The socket is closing.");
+      },
+    });
+    const ended = pressed();
+    await expect.poll(() => calls(me)).toContain("file.put.piece");
+    unheard(me).end();
+    await ended;
+    held = false;
+    broken = true;
+    await back(me);
+    await expect.poll(() => tries).toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    // Once for each change of the state at most, never over and over.
+    expect(tries).toBeLessThan(20);
+    broken = false;
+    expect(await pressed()).toBeNull();
+    await until(me.client, () => rows(me, key).length === 0);
+    expect(await kept()).toEqual([["a.txt", true]]);
+  });
+
+  it("#8761: what a drop cut off is let go of too when the engine was left and is back", async () => {
+    const { me, ended, server } = await lostAt("piece", "waiting");
+    const address = me.sockets.at(-1)!.requested;
+    await me.client.disconnect();
+    await ended;
+    await me.client.connect({ url: address });
+    await until(me.client, (state) => state.connection.gatewayId === server.engineId);
+    await expect.poll(() => calls(me)).toEqual(["file.put.end lost"]);
+  });
+
+  it("#8761: a file removed while there is no connection is removed once it is back", async () => {
+    const { me, key } = await idle();
+    const begun = await me.client.call("file.put.begin", { taskId: key, name: "x.txt", size: 1 });
+    const { uploadId } = begun as { uploadId: string };
+    await me.client.call("file.put.piece", { uploadId, offset: 0, bytes: "YQ==" });
+    const put = await me.client.call("file.put.end", { uploadId });
+    const { fileId } = put as { fileId: string };
+    const { session } = await withFile(me, key);
+    await drop(me);
+    await session.apply({ type: "releaseAttachments", attachmentIds: [fileId] });
+    await back(me);
+    await expect.poll(() => calls(me)).toEqual(["file.drop"]);
+    await expect(me.client.read("task.file", { taskId: key, fileId, offset: 0 })).rejects.toThrow(
+      "That file is not in the task.",
+    );
+  });
+
   it("#8761: when the connection ends while it waits, it comes back at once, and its first try goes on the next", async () => {
     const { me, key, disk, ended, pressed, connection, kept } = await lostAt("end", "chat");
     connection.end();
