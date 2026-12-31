@@ -10,7 +10,15 @@ import type {
   MemoryItems,
   MemoryUnread,
 } from "@clawtrate/core";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
 import { NextDraft } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -18,6 +26,7 @@ import { machineName } from "../format.ts";
 import type { FolderWords } from "../live.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { PlusIcon } from "../icons.tsx";
+import { mouseWasLast } from "../kept-focus.ts";
 import { PageAction } from "../settings/parts.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { BotNotes, NotePage } from "./BotNotes.tsx";
@@ -95,6 +104,9 @@ export const ABOUT_YOU_DRAFT: DraftKind<Draft | null> = { ...MEMORY_DRAFT, page:
 const isAboutYou = (draft: Draft) =>
   ("item" in draft ? draft.item.scope : draft.scope) === "personal";
 
+/** A list's items, without the lines that say where the bot's reading stops. */
+const ROWS = "li:not(.memory-stop)";
+
 /** Why something was refused comes into view, also under the last note one sees. */
 const intoView = (line: HTMLElement | null) => line?.scrollIntoView?.({ block: "nearest" });
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -114,6 +126,7 @@ export function useMemoryItems({
   slotOf,
   nextDraft,
   changedLine,
+  title,
   onList,
 }: {
   connection: ConnectionState;
@@ -126,6 +139,8 @@ export function useMemoryItems({
   slotOf: (draft: Draft) => (next: (was: Draft | null) => Draft | null) => void;
   /** Said over an edit whose item changed meanwhile. */
   changedLine: string;
+  /** The page's title, which has the keyboard once nothing is left in its place. */
+  title?: RefObject<HTMLElement | null>;
   /** Each list as it is read; null when it couldn't be. */
   onList?: (list: MemoryItems | null) => void;
 }) {
@@ -246,17 +261,26 @@ export function useMemoryItems({
   // A form that closes and a forgotten row take the keyboard with them too: to what stands in their
   // place, or else to the group's Add.
   const held = useRef<{ control: Element; group: Element; at: number } | null>(null);
+  const holdPlace = ({ target, currentTarget }: FocusEvent<HTMLElement>) => {
+    const row = target.closest("li");
+    const at = row ? [...currentTarget.querySelectorAll(ROWS)].indexOf(row) : -1;
+    held.current = { control: target, group: currentTarget, at };
+  };
   useEffect(() => {
     const was = held.current;
     if (busy || !was || was.control.isConnected) return;
     held.current = null;
-    if (document.activeElement !== document.body) return;
-    const rows = was.group.querySelectorAll("li");
+    if (mouseWasLast() || document.activeElement !== document.body) return;
+    const rows = was.group.querySelectorAll(ROWS);
     const row = was.at < 0 ? undefined : (rows[was.at] ?? rows[rows.length - 1]);
-    (
-      row?.querySelector<HTMLElement>(".b-actions button") ??
-      was.group.querySelector<HTMLElement>(":scope > .button, .m-empty .button")
-    )?.focus();
+    // An item's own Edit, never a button of a form open in the row's place.
+    const next =
+      row?.querySelector<HTMLElement>(":scope > .b-actions > button:enabled") ??
+      was.group.querySelector<HTMLElement>(":scope > .button, .m-empty .button") ??
+      titleButton.current;
+    // The group can go with its last item.
+    if (next?.isConnected && was.group.isConnected) next.focus();
+    else title?.current?.focus();
   });
   useEffect(() => {
     if (!online || !visible || missingFolder) return;
@@ -571,15 +595,7 @@ export function useMemoryItems({
       </button>
     );
     return (
-      <section
-        key={key}
-        data-group={key}
-        onFocus={({ target, currentTarget }) => {
-          const row = target.closest("li");
-          const at = row ? [...currentTarget.querySelectorAll("li")].indexOf(row) : -1;
-          held.current = { control: target, group: currentTarget, at };
-        }}
-      >
+      <section key={key} data-group={key} onFocus={holdPlace}>
         {scope?.atTitle && canEdit && failed.length === 0 && (
           <PageAction>
             <button
@@ -646,7 +662,7 @@ export function useMemoryItems({
   );
   const refusal = actionError ?? (unopenedAt ? null : unopened?.error);
   const foot = refusal && !draft && <p role="alert">{refusal}</p>;
-  return { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit };
+  return { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit, holdPlace };
 }
 
 export function EngineMemory({
@@ -697,8 +713,10 @@ export function EngineMemory({
     nextDraft: botDraft ? nextBot : nextYours,
     slotOf: (draft) => (isAboutYou(draft) ? changeYourDraft : changeBotDraft),
     changedLine: `${name}'s memory changed while you were editing. Your text is kept here.`,
+    title,
   });
-  const { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit } = listed;
+  const { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit, holdPlace } =
+    listed;
   // Once for what was asked, on the first list read.
   const askedShown = useRef<string | null>(null);
   useEffect(() => {
@@ -809,7 +827,7 @@ export function EngineMemory({
               <h4 className="b-group">{THIS_CONVERSATION}</h4>
               <p className="b-hint">{conversationLine(name)}</p>
               {groups.tasks.map(({ taskId, items: notes }) => (
-                <section key={taskId}>
+                <section key={taskId} onFocus={holdPlace}>
                   <h5 className="b-group">{names.task(taskId) ?? "A conversation"}</h5>
                   {couldnt(unread.filter((file) => file.taskId === taskId))}
                   {kept(notes, (item) => item.taskId === taskId)}

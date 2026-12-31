@@ -22,6 +22,7 @@ import { createPortal } from "react-dom";
 import { haptic } from "../haptics.ts";
 import { CheckIcon, CloseIcon, MinusIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { mouseWasLast } from "../kept-focus.ts";
 import { ONE_PANE_BELOW } from "../layout.ts";
 import { useWindowInFront } from "../window-front.ts";
 import { RailNoticeLine } from "../RailActions.tsx";
@@ -223,7 +224,8 @@ function Editor({
     const opener = document.activeElement as HTMLElement | null;
     return () => {
       requestAnimationFrame(() => {
-        if (document.activeElement === document.body) opener?.focus({ preventScroll: true });
+        if (!mouseWasLast() && document.activeElement === document.body)
+          opener?.focus({ preventScroll: true });
       });
     };
   }, []);

@@ -12,6 +12,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
+import { mouseWasLast } from "../kept-focus.ts";
 import { OWN_MARK } from "../menu-rows.ts";
 import { SaysNow } from "../settings/SkillSays.tsx";
 import { SKILL_NAME_MAX } from "../settings/skills-list.ts";
@@ -471,7 +472,7 @@ function SkillEditor({
       );
       announce("Skill saved");
       // Save stays off with nothing left to save: the keyboard goes back to the text.
-      if (document.activeElement === document.body)
+      if (!mouseWasLast() && document.activeElement === document.body)
         textField.current?.focus({ preventScroll: true });
     });
   /** Archives the skill as the person has seen it: the engine refuses one that changed since. */

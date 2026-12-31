@@ -83,6 +83,7 @@ import {
 import { homeInside, homeName, namesHomes } from "./computer-title.ts";
 import { haptic } from "./haptics.ts";
 import { inPlace, useAtList, useHeldRows } from "./held-order.ts";
+import { mouseWasLast } from "./kept-focus.ts";
 import { railAge, railClock, runDuration } from "./railTime.ts";
 import { forgetFailure } from "./forget.ts";
 import {
@@ -2468,7 +2469,7 @@ export const Rail = memo(function Rail({
   const heldBot = useRef<string | null>(null);
   useEffect(() => {
     const at = document.activeElement;
-    if (heldBot.current !== null && (at === null || at === document.body))
+    if (heldBot.current !== null && !mouseWasLast() && (at === null || at === document.body))
       focusBot(heldBot.current || (selection.bot?.id ?? ""));
     // Only as the width changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps

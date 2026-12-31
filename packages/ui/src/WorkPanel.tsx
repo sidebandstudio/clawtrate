@@ -29,6 +29,7 @@ import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
 import { atStart, availableScreen, engineMachine, stampTime } from "./format.ts";
 import { BackIcon, CloseIcon, GearIcon } from "./icons.tsx";
+import { mouseWasLast } from "./kept-focus.ts";
 import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { unmarkedChangeWords } from "./others-chat-words.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
@@ -272,9 +273,10 @@ export const WorkPanel = memo(function WorkPanel({
   useEffect(() => {
     const left = heroLeft.current;
     if (!left || heroEditing) return;
-    // Focus taken since, by a newer field or any other control, stays where it is.
+    // Focus taken since, by a newer field or any other control, stays where it is. A click away gives
+    // none.
     const at = document.activeElement;
-    const taken = at !== null && at !== document.body;
+    const taken = mouseWasLast() || (at !== null && at !== document.body);
     // After a save the text is no button until the bots are listed again: it waits for that.
     const button = heroRef.current?.querySelector<HTMLElement>(`[data-hero="${left.field}"]`);
     if (taken || left.botId !== bot?.id) heroLeft.current = null;

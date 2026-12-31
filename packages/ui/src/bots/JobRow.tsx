@@ -19,6 +19,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { sentence } from "../format.ts";
 import { personalityExcerpt } from "./Personality.tsx";
+import { mouseWasLast } from "../kept-focus.ts";
 import { keptSheet, sheetKey } from "../kept-sheets.ts";
 import { InPlaceField, type KeptText } from "./InPlace.tsx";
 import {
@@ -89,7 +90,7 @@ export function JobRow({
   useEffect(
     () => () => {
       const button = isOpen && row.current?.querySelector<HTMLElement>("[data-bs-job]");
-      if (button && window.document.activeElement === window.document.body)
+      if (button && !mouseWasLast() && window.document.activeElement === window.document.body)
         button.focus({ preventScroll: true });
     },
     [isOpen],

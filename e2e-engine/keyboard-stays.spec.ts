@@ -42,6 +42,32 @@ test("#8963: a switch that saves keeps the keyboard, so Space turns it back", as
   await expect(ask(false)).not.toBeFocused();
 });
 
+test("#8963: a button on again as another action doesn't get the keyboard back", async ({
+  page,
+}) => {
+  await page.goto(URL);
+  await expect(page.locator(".rail")).toBeVisible();
+  await page.evaluate(() => {
+    const button = document.body.appendChild(document.createElement("button"));
+    const names = ["Check now", "Restart"];
+    button.textContent = "Check now";
+    button.onclick = () => {
+      button.disabled = true;
+      setTimeout(() => {
+        button.textContent = names.shift()!;
+        button.disabled = false;
+      }, 200);
+    };
+    button.focus();
+  });
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Check now", disabled: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check now", disabled: false })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Restart", disabled: false })).toBeVisible();
+  await expect(page.locator("body")).toBeFocused();
+});
+
 test("#8964: folding the sidebar keeps the keyboard on its button, or on the bot it was in", async ({
   page,
 }) => {
@@ -141,6 +167,48 @@ test("#8966: a memory edited, added or forgotten leaves the keyboard on what is 
   await expect(edit("Feeds at dusk and dawn")).toBeFocused();
 });
 
+test("#8966: a conversation's note edited or forgotten keeps the keyboard, on the page's title once none is left", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Brambling Lane");
+  const key = await seedTask(URL, botId, "Pond");
+  await seedWriteMemory(URL, botId, `memory/tasks/${key}.md`, "- Pond is shallow\n");
+  const pane = await openSettings(page, "Brambling Lane");
+  await pane.getByRole("button", { name: "Memory", exact: true }).press("Enter");
+  const note = pane.locator('[data-group="task"]').getByRole("listitem");
+  const edit = note.getByRole("button", { name: "Edit" });
+  await edit.press("Enter");
+  await expect(pane.getByRole("textbox", { name: "Memory text" })).toBeFocused();
+  await pane.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(edit).toBeFocused();
+  await note.getByRole("button", { name: "Forget" }).press("Enter");
+  await expect(note).toHaveCount(0);
+  await expect(pane.getByRole("heading", { name: "Brambling Lane's memory" })).toBeFocused();
+});
+
+test("#8966: the last fact forgotten in About you leaves the keyboard on Add fact", async ({
+  page,
+}) => {
+  await page.goto(URL);
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByTestId("about-you-row").press("Enter");
+  const you = page.getByTestId("about-you-page");
+  const add = page.getByRole("button", { name: "Add fact", exact: true });
+  await add.press("Enter");
+  await expect(you.getByLabel("Memory text")).toBeFocused();
+  await page.keyboard.type("Keeps bees");
+  await you.getByRole("button", { name: "Save memory" }).press("Enter");
+  const facts = you.getByRole("listitem");
+  await expect(facts.filter({ hasText: "Keeps bees" })).toBeVisible();
+  await expect(add).toBeFocused();
+  // Another spec's facts can be there: each goes, down to the last.
+  for (let left = await facts.count(); left > 0; left--) {
+    await facts.first().getByRole("button", { name: "Forget" }).press("Enter");
+    await expect(facts).toHaveCount(left - 1);
+  }
+  await expect(add).toBeFocused();
+});
+
 test("#8966: a bot's skill, once saved, gives the keyboard back to its text", async ({ page }) => {
   const botId = await seedBot(URL, "Bustard");
   await seedCommand(URL, (stamp) => ({
@@ -160,6 +228,15 @@ test("#8966: a bot's skill, once saved, gives the keyboard back to its text", as
   await save.press("Enter");
   await expect(save).toBeDisabled();
   await expect(text).toBeFocused();
+
+  // By mouse nobody asked for that: the next key would edit the text.
+  await page.keyboard.type("Bank. ");
+  await save.click();
+  await expect(save).toBeDisabled();
+  await expect(pane.getByRole("button", { name: "Remove", exact: true })).toBeEnabled();
+  await expect(text).not.toBeFocused();
+  await page.keyboard.type("x");
+  await expect(text).not.toHaveValue(/x/);
 });
 
 test("#8967: a computer's page in Settings opens with the keyboard on its title", async ({

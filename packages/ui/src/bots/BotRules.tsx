@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { mouseWasLast } from "../kept-focus.ts";
 import { rulePreview } from "./rule-preview.ts";
 import { AllowedList } from "./AllowedList.tsx";
 import { Select, StateDot } from "./parts.tsx";
@@ -212,7 +213,7 @@ export function BotRules({
   const write = (rules: BotRulesChange | null, said: string, unask?: string[]) =>
     run(() => save(rules, said, unask));
   const run = (change: () => Promise<void>) => {
-    ran.current = { ring: document.activeElement?.matches(":focus-visible") === true };
+    ran.current = true;
     setBusy(true);
     setError(null);
     change().then(
@@ -246,16 +247,15 @@ export function BotRules({
   // A change turns off what was pressed, or takes its row away once the record has it: the keyboard
   // goes on to the choice of the next rule.
   const pick = useRef<HTMLDivElement>(null);
-  const ran = useRef<{ ring: boolean } | null>(null);
+  const ran = useRef(false);
   const listed = rows.length + asked.length + (bot.allowed?.length ?? 0);
   useEffect(
     () => () => {
-      if (!ran.current || document.activeElement !== document.body) return;
-      const next = pick.current?.querySelector<HTMLElement>("button:enabled");
+      if (!ran.current || mouseWasLast() || document.activeElement !== document.body) return;
+      const next = pick.current?.querySelector<HTMLElement>(".b-select:enabled");
       if (!next) return;
-      // The page follows only one who sees where the keyboard is.
-      next.focus({ preventScroll: !ran.current.ring });
-      ran.current = null;
+      ran.current = false;
+      next.focus();
     },
     [busy, listed],
   );
