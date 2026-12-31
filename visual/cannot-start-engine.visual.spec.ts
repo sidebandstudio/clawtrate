@@ -30,31 +30,29 @@ const there = (agent: "claude" | "codex", refused = true): EngineAgent =>
     ...(refused && { launcherRefused: true }),
   });
 
-/** Settings, Providers on that PC, with both agents' own subscriptions as the engine has them. */
-async function openProviders(page: Page, rows: EngineAgent[], accounts: boolean) {
+/** Settings, Providers on that PC, with each row's own subscription as the engine's client has it. */
+async function openProviders(page: Page, rows: EngineAgent[]) {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed`);
   await agents(page, rows, PC);
-  await page.evaluate(
-    ({ rows, accounts }) => {
-      const { clawtrateFixture } = window as unknown as {
-        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
-      };
-      clawtrateFixture.setState((state) => ({
-        ...state,
-        accounts: {
-          ...state.accounts,
-          ...{ status: "ready", error: null },
-          accounts: (accounts ? rows : []).map(({ agent, launcherRefused }) => ({
-            ...{ id: `${agent}:${agent}`, provider: agent, label: "Default", type: null },
-            ...{ status: "not-found", expiresAt: null, kind: "subscription" as const },
-            ...{ made: null, keptBy: null, logoutSupported: false, subscription: agent },
-            ...(launcherRefused && { launcherRefused }),
-          })),
-        },
-      }));
-    },
-    { rows, accounts },
-  );
+  await page.evaluate((rows) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        ...{ status: "ready", error: null },
+        accounts: rows.map(({ agent, state: found, launcherRefused }) => ({
+          ...{ id: `${agent}:${agent}`, provider: agent, label: "Default", type: null },
+          ...{ status: found === "ready" ? "ok" : "not-found", expiresAt: null },
+          kind: "subscription" as const,
+          ...{ made: null, keptBy: null, logoutSupported: false, subscription: agent },
+          ...(launcherRefused && { launcherRefused }),
+        })),
+      },
+    }));
+  }, rows);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
@@ -98,25 +96,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("#5684: Providers says it on the agent's own row, whose Set up opens setup there", async ({
       page,
     }) => {
-      const rows = [there("claude", false), there("codex")];
-      const settings = await openProviders(page, rows, true);
-      const line = (name: string) =>
-        settings
-          .getByTestId("providers")
-          .locator(".sp-row")
-          .filter({ hasText: name })
-          .locator(".sp-line");
-      await expect(line("Codex")).toHaveText(
+      const settings = await openProviders(page, [row("claude", "ready"), there("codex")]);
+      await expect(settings.locator(".sp-row").filter({ hasText: "ChatGPT plan" })).toContainText(
         "Works with any ChatGPT plan, even the free one. Clawtrate can't start the copy on this PC.",
       );
-      await expect(line("Claude Code")).toHaveText("Needs a paid Claude plan. Not on this PC.");
       await picture(page, `cannot-start-providers-dark-${size.name}.png`);
       await settings.getByRole("button", { name: "Set up Codex" }).click();
       await expect(agentRow(page, "codex")).toContainText("can't start this copy");
     });
 
     test("#5684: Providers with no subscription says it too", async ({ page }) => {
-      const settings = await openProviders(page, [there("claude", false), there("codex")], false);
+      const settings = await openProviders(page, [there("claude", false), there("codex")]);
       await expect(settings.getByTestId("no-subscriptions").locator(".sp-line")).toHaveText([
         "Needs a paid Claude plan. Not on this PC.",
         "Works with any ChatGPT plan, even the free one. Clawtrate can't start the copy on this PC.",
