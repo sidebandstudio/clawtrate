@@ -612,16 +612,17 @@ const profiles = (home: string): Map<string, string> =>
 
 /**
  * Whether a change at `path` is one the system's own programs may have made, whatever the job did:
- * anywhere in the person's Library but `LaunchAgents`, and never a path named for an agent or its
- * maker. On the runs, the system wrote across the Library during every install, its caches,
- * containers, preferences, keychains and stores, in more folders each run, some long after the
- * installer had ended: each such change is printed, and none is counted as the installer's.
+ * anywhere in the person's Library but `LaunchAgents`, or in the photo library macOS makes and opens
+ * by itself, and never a path named for an agent or its maker. On the runs, the system wrote across
+ * the Library during every install, its caches, containers, preferences, keychains and stores, in
+ * more folders each run, some long after the installer had ended: each such change is printed, and
+ * none is counted as the installer's.
  */
 const maybeSystem = (home: string, path: string): boolean => {
   const parts = relative(home, path).split(sep);
   return (
-    parts[0] === "Library" &&
-    parts[1] !== "LaunchAgents" &&
+    ((parts[0] === "Library" && parts[1] !== "LaunchAgents") ||
+      (parts[0] === "Pictures" && parts[1] === "Photos Library.photoslibrary")) &&
     !parts.some((part) => /claude|codex|anthropic|openai|opencode|kiro|copilot/i.test(part))
   );
 };
@@ -1295,7 +1296,7 @@ async function installing(home: string): Promise<void> {
     );
     if (meanwhile.length > 0) {
       said(
-        `${meanwhile.length} paths in ~/Library outside LaunchAgents, named for neither agent, changed meanwhile, not counted as the installer's: ${grouped(person, meanwhile)}`,
+        `${meanwhile.length} paths in ~/Library outside LaunchAgents or in the photo library, named for neither agent, changed meanwhile, not counted as the installer's: ${grouped(person, meanwhile)}`,
       );
     }
     let left = changed.filter((path) => !meanwhile.includes(path));
