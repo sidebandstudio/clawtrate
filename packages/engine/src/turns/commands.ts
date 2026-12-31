@@ -474,12 +474,22 @@ const answerOfTurn = (state: StateView, { taskId, turnId, id }: AgentRequest) =>
     .messages(taskId)
     .find((message) => message.turnId === turnId && message.answers?.requestId === id);
 
-/** The answer to a question whose turn has ended, sent as a new message: questions never expire. */
+/** Why an answer meant for the run that asked isn't taken once that run is over. */
+const RUN_OVER = "The run that asked is over. You can still send your answer as a new message.";
+
+const stillGoes = (turn: Turn | undefined): boolean =>
+  turn?.status === "running" && !turn.stopRequested;
+
+/**
+ * The answer to a question whose turn has ended, sent as a new message: questions never expire.
+ * `starts` false: one its turn took goes to the task's next turn, and starts none.
+ */
 function answerAsMessage(
   state: StateView,
   request: AgentRequest,
   answer: Answer,
   newId: () => string,
+  starts = true,
 ): Decided {
   const body = answerBody(request, answer);
   // A running turn may have stopped waiting after we recorded the answer in it.
@@ -494,7 +504,7 @@ function answerAsMessage(
     }));
     // An archived task runs nothing: the answer is set aside at once, as its archive sets aside
     // one about to run.
-    if (state.task(request.taskId)?.archivedAt !== null) {
+    if (!starts || state.task(request.taskId)?.archivedAt !== null) {
       const turn = {
         id: String(queued.events[0]?.payload.turnId),
         taskId: request.taskId,
@@ -2153,10 +2163,12 @@ const PERSON: Record<string, Decider> = {
     // A private answer is for the program that waits for it alone: never a message to another run.
     const isPrivate = request.kind === "question" && request.secret === true;
     if (request.action?.installClawtrate || sends || isPrivate) {
-      const turn = state.turn(request.turnId);
-      if (turn?.status !== "running" || turn.stopRequested)
+      if (!stillGoes(state.turn(request.turnId)))
         return { refused: "That question is no longer open." };
     }
+    // Pressed while the bot waited for it: never a message to another run by itself.
+    const liveOnly = request.kind === "question" && command.payload.liveOnly === true;
+    if (liveOnly && !stillGoes(state.turn(request.turnId))) return { refused: RUN_OVER };
     if (state.task(request.taskId)?.archivedAt !== null) return { refused: ARCHIVED };
     const refused =
       refusedForWork(state, command, request) ?? refusedForTeam(state, command, request);
@@ -2256,7 +2268,9 @@ const PERSON: Record<string, Decider> = {
       }
       return {
         events: [answered, ...forGood.events, ...said],
-        effects: [respond(state, request, answer, kept, isPrivate)],
+        effects: [
+          respond(state, request, answer, { ...kept, ...(liveOnly && { liveOnly }) }, isPrivate),
+        ],
       };
     }
     // A question's answer would start a turn: refused as `message.send` refuses one, the question
@@ -3288,9 +3302,7 @@ const RUNNER: Record<string, Decider> = {
     if (request.delivery !== undefined) {
       // A restart may have said already what became of it.
       if (request.delivery !== "sending") return NOTHING;
-      const turn = state.turn(request.turnId);
-      const waits = turn?.status === "running" && !turn.stopRequested;
-      if (command.payload.stillAsks === true && waits)
+      if (command.payload.stillAsks === true && stillGoes(state.turn(request.turnId)))
         return { events: [deliveryOf(request, "not-given", true)], effects: [] };
       const bot = state.bot(state.task(request.taskId)?.botId ?? "")?.name ?? "The bot";
       const payload = {
@@ -3321,6 +3333,19 @@ const RUNNER: Record<string, Decider> = {
         teamRunRefusal(state, request.turnId) !== undefined)
     ) {
       return NOTHING;
+    }
+    // Its run ended before it had the answer: the chat keeps it for the next one, and says so.
+    if (command.payload.liveOnly === true && !stillGoes(state.turn(turnId))) {
+      const kept = answerAsMessage(state, request, answer, newId, false);
+      const bot = state.bot(state.task(taskId)?.botId ?? "")?.name ?? "The bot";
+      const payload = {
+        messageId: newId(),
+        role: "system",
+        status: "whole",
+        ordinal: nextOrdinal(state, taskId) + 1,
+        text: `The run ended before ${bot} had your answer. ${bot} gets it with your next message.`,
+      };
+      return { ...kept, events: [...kept.events, { kind: "message.sent", taskId, payload }] };
     }
     const after = afterTurnEnded(state, request, answer, newId);
     // An approved email whose call had ended: nothing was there to send it.

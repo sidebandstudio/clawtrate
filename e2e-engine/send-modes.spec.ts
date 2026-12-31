@@ -398,9 +398,53 @@ test("F-468: Send works at once after Stop and the question still takes an answe
   await page.getByTestId("send").click();
   await expect(said(page, "Send the plan")).toHaveCount(1);
   await expect(said(page, HELLO)).toBeVisible();
-  await card.getByRole("button", { name: "North bed" }).click();
+  await card.getByRole("radio", { name: "North bed" }).click();
+  await card.getByRole("button", { name: "Send as new message" }).click();
   await expect(card).toHaveCount(0);
   await expect(said(page, "North bed")).toBeVisible();
+});
+
+test("#6447: after Stop, Review and the shortcut go to the question the next run asks, and its answer leaves the earlier one open", async ({
+  page,
+}) => {
+  await newBot(page, "Buckthorn");
+  const cards = page.getByTestId("question-card");
+  await send(page, "Ask me a question");
+  await expect(cards).toHaveCount(1);
+  // The message that waits asks the same question, with the same choices.
+  await send(page, "Ask me a question again", "Alt+Enter");
+  await expect(shelf(page).getByRole("button", { name: "Cancel" })).toBeVisible();
+  await page.getByRole("button", { name: "Stop Buckthorn" }).click();
+  await expect(cards).toHaveCount(2);
+  const [earlier, live] = [cards.first(), cards.last()];
+  await expect(earlier).toContainText(
+    "This run ended. Your answer goes as a new message and waits until the current run is done.",
+  );
+  await expect(live).not.toContainText("This run ended.");
+  await field(page).fill("Order more seeds");
+  const north = live.getByRole("button", { name: "North bed" });
+  await page.getByTestId("needs-you").getByRole("button", { name: "Review" }).click();
+  await expect(north).toBeFocused();
+  await expect(north).toBeInViewport({ ratio: 1 });
+  // Opened again, and at phone width.
+  await page.goto(URL);
+  await botRow(page, "Buckthorn").click();
+  await expect(cards).toHaveCount(2);
+  await page.setViewportSize({ width: 390, height: 650 });
+  await field(page).focus();
+  await page.keyboard.press("ControlOrMeta+j");
+  await expect(north).toBeFocused();
+  await expect(north).toBeInViewport({ ratio: 1 });
+  // A choice on the earlier one sends nothing by itself.
+  await earlier.getByRole("radio", { name: "South bed" }).click();
+  await expect(earlier.getByRole("button", { name: "Send as new message" })).toBeEnabled();
+  await expect(shelf(page).filter({ hasText: "South bed" })).toHaveCount(0);
+  await north.click();
+  await expect(said(page, WATERED)).toHaveCount(1);
+  await expect(said(page, "North bed")).toHaveCount(1);
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText("This run ended. Your answer goes as a new message.");
+  await expect(field(page)).toHaveValue("Order more seeds");
 });
 
 test("#5356: words typed after Stop answer the open question, as while the bot waited for them", async ({
@@ -445,7 +489,7 @@ test("F-468: Wait explains that a queued message runs even if you stop before an
   await expect(queued).toHaveCount(0);
   await expect(said(page, "Send the plan")).toHaveCount(1);
   await expect(said(page, HELLO)).toBeVisible();
-  await expect(card.getByRole("button", { name: "North bed" })).toBeEnabled();
+  await expect(card.getByRole("radio", { name: "North bed" })).toBeEnabled();
   await expect(page.getByTestId("send")).toHaveAccessibleName("Send");
 });
 

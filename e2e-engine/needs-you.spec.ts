@@ -167,6 +167,51 @@ test("#3783 review: Usage reads what runs used once each time it is shown, and n
   await expect.poll(reads).toBe(3);
 });
 
+// Before the others, whose requests stay open: its row is never folded away.
+test("#6447: a row opens a long chat at its question, though it was left further up or is open there, and the draft in it stays", async ({
+  page,
+}) => {
+  const botId = await seedBot(own.url, "Tutsan");
+  await seedTask(own.url, botId, "Order seeds");
+  const other = await openViewer(own.otherUrl);
+  try {
+    const key = await openMain(other, botId);
+    await sendFrom(other, key, "Count the pots");
+    await expect.poll(() => held(other, key)?.runs.at(-1)?.state).toBe("completed");
+    await sendFrom(other, key, "Ask me a question");
+    await page.goto(own.url);
+    const row = need(page, "Which bed should I water?");
+    await row.click();
+    const north = page.getByTestId("question-card").getByRole("button", { name: "North bed" });
+    const field = page.getByTestId("composer-input");
+    const chat = page.getByTestId("transcript");
+    await expect(north).toBeFocused();
+    await field.fill("Buy more labels");
+    for (const away of [false, true]) {
+      await chat.hover();
+      await page.mouse.wheel(0, -3000);
+      await expect(page.getByTestId("jump-latest")).toBeVisible();
+      await expect(north).not.toBeInViewport();
+      if (away) {
+        const tasks = page.getByRole("list", { name: "Tutsan's tasks" });
+        await tasks.getByTestId("task").filter({ hasText: "Order seeds" }).click();
+        await expect(north).toHaveCount(0);
+        await expect(field).toHaveValue("");
+      }
+      await row.click();
+      await expect(north).toBeFocused();
+      await expect(north).toBeInViewport({ ratio: 1 });
+      await expect(field).toHaveValue("Buy more labels");
+    }
+    await north.click();
+    await expect(chat.getByText("Watered the bed you chose.")).toBeVisible();
+    await expect(row).toHaveCount(0);
+    await expect(field).toHaveValue("Buy more labels");
+  } finally {
+    other.close();
+  }
+});
+
 test("#3783 #6763: a question answered on another device leaves Needs you at once and closes its notification before it is chosen, and makes one notification", async ({
   page,
 }) => {

@@ -828,6 +828,8 @@ export type BridgeCommand =
       key: string;
       questionId: string;
       answers: Record<string, QuestionAnswer[]>;
+      /** For the run that waits alone: it starts no other if that one is over by then. */
+      liveOnly?: true;
       stamp?: GatewayStamp;
     }
   /** With `skip`, a `needs_` question is answered with the skip's words (`dismissQuestion`). */
@@ -6673,6 +6675,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         questionId: id(command.questionId, "question id"),
         answers: answers(command.answers),
+        ...(command.liveOnly === true && { liveOnly: true as const }),
         ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
       };
     case "dismissQuestion":

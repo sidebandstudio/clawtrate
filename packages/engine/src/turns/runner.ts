@@ -5003,6 +5003,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         turnId,
         requestId,
         ...(stillAsks && { stillAsks }),
+        ...(effect.payload.liveOnly === true && { liveOnly: true }),
       });
       return undefined;
     },

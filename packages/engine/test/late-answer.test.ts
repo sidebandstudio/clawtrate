@@ -160,6 +160,44 @@ it("#5353: an answer told now to the run that asked says nothing of an earlier r
 });
 
 it.each([
+  ["ends", true, ["Find me a ticket.", "Thanks."]],
+  ["goes on", false, ["Find me a ticket.", 'Answer to "Buy the ticket?": Yes', "Thanks."]],
+])(
+  "#6447: an answer for a waiting run that its program no longer takes, where the run %s",
+  async (_, stops, texts) => {
+    const e = engine([[ASK], [SAY], [SAY]]);
+    let turnId = "";
+    const open = e.agent.openSession.bind(e.agent);
+    e.agent.openSession = async (input) => {
+      const session = await open(input);
+      session.respond = () => {
+        if (stops) e.command("turn.stop", { turnId });
+        return Promise.reject(new Error("Not waiting."));
+      };
+      return session;
+    };
+    turnId = await e.asks();
+    const forwarded = e.next(stops ? "turn.cancelled" : "turn.queued");
+    const answer = { optionId: "yes" };
+    e.command("request.answer", { turnId, requestId: "q1", answer, liveOnly: true });
+    await forwarded;
+    if (!stops) e.command("turn.stop", { turnId });
+    await e.worker.drain();
+    e.command("message.send", { taskId: e.taskId, text: "Thanks." });
+    await e.worker.drain();
+
+    expect(e.agent.started.map(({ text }) => text)).toEqual(texts);
+    const { messages } = e.record.snapshot(e.taskId);
+    expect(messages.filter((message) => message.answers)).toHaveLength(1);
+    const lines = messages.filter(({ text }) => text.includes("The run ended before"));
+    expect(lines).toHaveLength(stops ? 1 : 0);
+    // The bot has the answer once, with the next message where no run of its own took it.
+    const given = e.agent.started.filter(({ context }) => context?.includes("Buy the ticket?"));
+    if (stops) expect(given.map(({ text }) => text)).toEqual(["Thanks."]);
+  },
+);
+
+it.each([
   ["the same day", ASKED + HOUR, "today at 6:10 PM"],
   ["past midnight there", ASKED + 6 * HOUR, "yesterday at 6:10 PM"],
   ["two days later", ASKED + 2 * DAY, "on December 23 at 6:10 PM"],
