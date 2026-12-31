@@ -2196,6 +2196,13 @@ describe("a computer added again while its connection was already gone", () => {
   });
 });
 
+/** What `outcome` is, unless it takes longer than a few seconds. */
+const soon = (outcome: Promise<string>) =>
+  Promise.race([
+    outcome,
+    new Promise<string>((resolve) => setTimeout(() => resolve("still waiting"), 4_000)),
+  ]);
+
 const KEYS = ["k".repeat(43), "s".repeat(43)] as const;
 
 /**
@@ -2285,6 +2292,53 @@ describe("a computer added again after its engine ended the sign-in", () => {
     expect(await at.runtime.forget(at.id)).toEqual({ state: "removed" });
     expect(await at.outcome).toBe(BACK.unsure);
     expect(at.asked()).toBe(false);
+  });
+
+  it("#8754: with no key kept, the engine at another address is asked nothing about the message", async () => {
+    const at = await endedThere(true);
+    await at.end();
+    at.went.length = 0;
+    const { code } = (await at.other.owner.call("device.code.create", {})) as { code: string };
+    expect(await at.runtime.connect(engineLink("attic.example.ts.net", code))).toEqual({
+      kind: "connected",
+    });
+    expect(await at.outcome).toBe(BACK.unsure);
+    expect(at.asked()).toBe(false);
+  });
+
+  it("#8754: a first message that makes its own chat may have arrived, said as soon as the sign-in ends", async () => {
+    const at = await endedThere(false);
+    const [bot] = at.runtime.client.state.bots;
+    const making = at.window
+      .apply({
+        type: "createTask",
+        botId: bot!.id,
+        text: "Order seeds",
+        label: null,
+        pastWeekLimit: true,
+      })
+      .then(
+        () => "made",
+        (error: Error) => error.message,
+      );
+    await expect.poll(() => JSON.stringify(at.lost)).toContain("Order seeds");
+    await at.end();
+    expect(await soon(making)).toBe(BACK.unsure);
+    // The one in a chat still waits for a new code.
+    expect(at.said()).toBe(false);
+  });
+
+  it("#8754: removed before its new session is in, the message may have arrived, said at once", async () => {
+    const at = await endedThere(false);
+    await at.end();
+    at.held.hello = true;
+    expect(await at.runtime.connect(await at.other.link())).toEqual({ kind: "connected" });
+    await expect.poll(() => at.held.go.length).toBeGreaterThan(0);
+    const removing = at.runtime.forget(at.id);
+    expect(await soon(at.outcome)).toBe(BACK.unsure);
+    at.held.hello = false;
+    for (const go of at.held.go) go();
+    expect(await removing).toEqual({ state: "removed" });
   });
 
   it("#8754: a sign-in only another Clawtrate refused is ended on its own engine before the message is said to be unsent", async () => {

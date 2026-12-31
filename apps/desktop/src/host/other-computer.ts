@@ -1332,7 +1332,10 @@ export async function withOtherComputer(
    */
   // Bound: one per fresh code whose session isn't connected yet; its first connection, its removal,
   // a quit or the join's wait takes them out.
-  const replaced = new Map<string, { client: EngineClient; over(by: EngineClient | null): void }>();
+  const replaced = new Map<
+    string,
+    { homeId: string; client: EngineClient; over(by: EngineClient | null): void }
+  >();
   /** Lets go of a replaced session's client: it was ended by `by`, or never will be. */
   const letGo = (deviceId: string, by: EngineClient | null) => {
     const old = replaced.get(deviceId);
@@ -2112,7 +2115,7 @@ export async function withOtherComputer(
       // The new one takes its place in the list, by its id.
       gone.stop();
       if (over === null) gone.client.stop();
-      else replaced.set(gone.kept.device.id, { client: gone.client, over });
+      else replaced.set(gone.kept.device.id, { homeId: gone.id, client: gone.client, over });
     } else over?.(null);
     const added = startRemote({ ...kept, current: wasCurrent }, true);
     if (last === null || last === gone) last = added;
@@ -2383,7 +2386,8 @@ export async function withOtherComputer(
           free();
           refresh();
           const { toEnd = [], device } = remote.kept;
-          for (const deviceId of toEnd) letGo(deviceId, null);
+          for (const [deviceId, old] of replaced)
+            if (old.homeId === remote.id) letGo(deviceId, null);
           if (ended(remote)) remote.client.stop();
           else await revoke(remote.client, ...toEnd, device.id);
           return REMOVED;

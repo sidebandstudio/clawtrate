@@ -62,6 +62,7 @@ import {
 import {
   computerOf,
   DEVICE_NAME_ERROR,
+  DEVICE_SESSION_ENDED,
   refusal,
   welcomed,
   type Welcome,
@@ -1309,6 +1310,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             ...(nobody && { join: { expiresAt: clock.now(), ended: "nobody" as const } }),
           },
         }));
+        // A message that makes its own chat is in none that a later session could be asked about.
+        if (store.get().connection.error?.code === DEVICE_SESSION_ENDED)
+          for (const sent of sendingsNew) giveUp(sent, new OutcomeUnknownError());
         return failAll();
       }
       case "result":
