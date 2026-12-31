@@ -143,7 +143,7 @@ export function PictureViewer({
   onClose: () => void;
 }) {
   const { c } = useTheme();
-  const { shareFile } = useRuntime();
+  const { shareFile, photosOff } = useRuntime();
   const picture = useMemo(() => pictureBytes(uri), [uri]);
   const [sharing, setSharing] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
@@ -259,7 +259,9 @@ export function PictureViewer({
               {shareError}
             </Txt>
           )}
-          {shareError === SHARE_WORDS.photosOff && <PhoneSettings />}
+          {shareError === SHARE_WORDS.photosOff && (
+            <PhoneSettings onReturn={() => photosOff() || setShareError(null)} />
+          )}
         </ClockRow>
         {/* Below Share and Close, so a zoomed picture never covers them. */}
         <ScrollView

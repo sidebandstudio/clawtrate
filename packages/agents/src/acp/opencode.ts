@@ -675,19 +675,28 @@ function commandShell(env: Readonly<Record<string, string>>, host: LaunchHost): 
 /** npm's variable for the check of what it installs. */
 const NPM_AUDIT = "npm_config_audit";
 
+/** `text` as one word of a shell. */
+const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
+
 /**
- * The shell of a bot whose commands can ask first: `commandShell`, without what only OpenCode's
- * start is given.
- * It keeps that shell's name, by which OpenCode tells the bot how to write a command.
+ * The shell a bot's commands run in: `commandShell`, without what only OpenCode's start is given.
+ * It keeps that shell's name, by which OpenCode tells the bot how to write a command. With full
+ * access OpenCode gets it as `SHELL`, which the commands get back as the person has it.
  */
 const openCodeShell: NonNullable<AcpAgent["ownFile"]> = ({ env, permissionMode }, host) => {
-  if (permissionMode === "full-access" || host.platform === "win32") return undefined;
+  if (host.platform === "win32") return undefined;
   const shell = commandShell(env, host);
   const audit = setsForNpm(env, NPM_AUDIT) ? "" : ` ${NPM_AUDIT}`;
+  const full = permissionMode === "full-access";
   const words = [
-    "#!/bin/sh",
+    // A `sh` can drop the functions a person exports. With `-p`, bash hands them on unread, and
+    // leaves the file `BASH_ENV` names to the person's own shell.
+    full && host.exists("/bin/bash") ? "#!/bin/bash -p" : "#!/bin/sh",
     `unset OPENCODE_SERVER_USERNAME OPENCODE_SERVER_PASSWORD${audit}`,
-    `exec '${shell.replaceAll("'", "'\\''")}' "$@"`,
+    ...(full
+      ? [env.SHELL === undefined ? "unset SHELL" : `export SHELL=${quoted(env.SHELL)}`]
+      : []),
+    `exec ${quoted(shell)} "$@"`,
   ];
   return { name: posix.basename(shell), words: `${words.join("\n")}\n` };
 };
@@ -706,6 +715,7 @@ function withShell(
 const openCodeStart: NonNullable<AcpAgent["ownStart"]> = ({
   access: { port, password },
   env,
+  permissionMode,
   file,
 }) => ({
   // Each value is a word of its own, which every version reads the same way.
@@ -716,7 +726,8 @@ const openCodeStart: NonNullable<AcpAgent["ownStart"]> = ({
     ...(port === undefined ? [] : ["--port", String(port)]),
   ],
   env: {
-    ...withShell(env, file),
+    // With full access, a shell the person chose in OpenCode's own settings goes before this one.
+    ...(permissionMode === "full-access" ? file && { SHELL: file } : withShell(env, file)),
     ...(password === undefined
       ? {}
       : { OPENCODE_SERVER_USERNAME: LOCAL_USER, OPENCODE_SERVER_PASSWORD: password }),

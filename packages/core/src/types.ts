@@ -1498,6 +1498,8 @@ export type TranscriptItem = {
    */
   settingChange?: {
     changeId: string;
+    /** The program on an install line. Its result can arrive after the bot stopped. */
+    installAgent?: string;
     setting?: string;
     undone: boolean;
     replaced: boolean;
@@ -1840,9 +1842,10 @@ export type EngineUpdateFailure =
  * What was the matter where `EngineUpdateFailure` doesn't tell: `no-room`, no free space to back the
  * record up first; `disk-full`, none to download or unpack the new version; `unfinished`, on
  * `not-running`, the engine runs, and an earlier update of it is neither finished nor undone;
- * `unexpected`, on `failed`, no file was the matter.
+ * `unexpected`, on `failed`, no file was the matter; `in-app`, on `not-packaged`, the desktop app
+ * there runs the engine and updates it with itself.
  */
-export type EngineUpdateDetail = "no-room" | "disk-full" | "unfinished" | "unexpected";
+export type EngineUpdateDetail = "no-room" | "disk-full" | "unfinished" | "unexpected" | "in-app";
 
 /**
  * On an end of an update that went over SSH (`machineUpdateEngine`), as one tried again does too:

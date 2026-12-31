@@ -235,6 +235,13 @@ export interface StateView
   /** The bot's tasks with a model or an effort of their own, archived ones too. */
   tasksOnTheirOwn(botId: string): string[];
   messages(taskId: string): Message[];
+  /** The task's messages of this turn alone (`Message.turnId`), oldest first. */
+  saidIn(turn: Pick<Turn, "id" | "taskId">): Message[];
+  /**
+   * What was said in the task's last `most` finished turns, `except` left out, oldest first, and
+   * whether more finished before them.
+   */
+  lastSaid(taskId: string, except: string, most: number): { messages: Message[]; earlier: boolean };
   branchMessages(
     taskId: string,
     through: number,
@@ -281,6 +288,8 @@ export interface StateView
   sentByClient(id: string): boolean;
   /** Whether the task is its bot's main one or began with a person's words: no routine's, no other bot's. */
   begunByPerson(taskId: string): boolean;
+  /** The routine whose message the task began with; null for a task that began with anything else. */
+  beganWith(taskId: string): string | null;
   /** What the bot works without while it asks first, as its program said last (`turn.asks-without`). */
   saidWithout(botId: string): string | undefined;
   /**
@@ -452,6 +461,11 @@ export interface StateView
   broughtFrom(taskId: string): { product: "openclaw" | "hermes"; goesOn: boolean } | undefined;
   /** The place of the last message before the new conversation a chat brought over began (`import/anew.ts`). */
   anewFrom(taskId: string): number | undefined;
+  /**
+   * What the line of a new conversation that begins with this message goes by (`Held`): `noLine`,
+   * that it gets none, and `anew`, that it is the first since its chat began anew.
+   */
+  lineFor(taskId: string, messageId: string): { noLine: boolean; anew: boolean };
   /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
   membersIn(taskId: string): (string | null)[];
   /**
@@ -459,6 +473,11 @@ export interface StateView
    * an answer from before the team began.
    */
   decidedBy(turnIds: readonly string[]): (string | null)[];
+  /**
+   * Set while the bot's settings file can't be opened (`bots/folder-held.ts`), and then the same for
+   * as long as that lasts: its accounts and its Slack and Discord links give it nothing meanwhile.
+   */
+  folderHeld(botId: string): string | undefined;
   /** Whether the bot may use an account the original owner connected, in some way, as it is now. */
   usesOwnersAccounts(botId: string): boolean;
   /**
@@ -526,6 +545,8 @@ export interface StateView
    * computer too. One that ended before its agent had its message keeps it. Undefined for any other.
    */
   heldTo(turnId: string): string | undefined;
+  /** Whether the turn began while its bot's settings file couldn't be opened: it gets no accounts. */
+  beganHeld(turnId: string): boolean;
   /** What a person's message was sent for, on a turn that waits or runs (`SentFor`). */
   sentFor(turnId: string): SentFor | undefined;
   /** What a message a person sends to the task now is sent for; `botId`: to a new task of that bot. */

@@ -1592,6 +1592,7 @@ const item = flagged<TranscriptItem>()({
   settingChange: object<NonNullable<TranscriptItem["settingChange"]>>()({
     changeId: ID,
     setting: ENUM,
+    installAgent: ENUM,
     undone: FLAG,
     replaced: FLAG,
     yours: FLAG,
@@ -1921,6 +1922,8 @@ const connection = object<ConnectionState>()({
     state: ENUM,
     version: NAME,
     why: ENUM,
+    reason: text(MAX_MESSAGE_LINE_CHARS),
+    retries: FLAG,
     sharing: FLAG,
     service: FLAG,
     launcher: FLAG,

@@ -467,9 +467,10 @@ describe("a turn retried after a usage limit asks another bot once (#3863)", () 
     it(`#3863: Bo's run ${status}: the retry is told so, as the first call would have been, and nothing runs again`, async () => {
       const e = retried();
       const a = e.ada();
-      await e.call(a.taskId, a.turnId, messageBot, { bot: "Bo", message: ASK });
+      const first = e.call(a.taskId, a.turnId, messageBot, { bot: "Bo", message: ASK, wait: true });
       const [bo] = e.started("bo");
       e.end(bo!.id, status);
+      await first;
       e.limit(a.turnId);
 
       const retryTurn = e.retry(a.turnId);
@@ -489,10 +490,11 @@ describe("a turn retried after a usage limit asks another bot once (#3863)", () 
   it("#3863: Bo's run stopped on the usage limit too: the retry asks Bo again, and a later retry finds that request", async () => {
     const e = retried();
     const a = e.ada();
-    await e.call(a.taskId, a.turnId, messageBot, { bot: "Bo", message: ASK });
+    const first = e.call(a.taskId, a.turnId, messageBot, { bot: "Bo", message: ASK, wait: true });
     const bosTurn = e.firstTurn(e.started("bo")[0]!.id);
     e.ok("turn.begin", { turnId: bosTurn, subscriptionId: "codex" });
     e.limit(bosTurn);
+    await first;
     // Nothing tries Bo's run again: it answered a bot, not a person.
     expect(() => e.ok("turn.retry.schedule", { turnId: bosTurn })).toThrow();
     e.limit(a.turnId);
@@ -1153,7 +1155,7 @@ describe("a message reads Replied only once the bot that asked was given the rep
     expect(says(e, bo)).toBeUndefined();
   });
 
-  it("#3844: a call that didn't wait, in a turn that answers a reply, never reads Replied: the reply doesn't come back", async () => {
+  it("#3844: a call that didn't wait, in a turn that answers a reply, is told no reply of its own: that comes back as a message", async () => {
     const { e, taskId, turnId, told } = await answering();
     await e.call(taskId, turnId, messageBot, { bot: "Bo", message: ASK });
     const bo = e.started("bo")[0]!.id;
@@ -1161,7 +1163,9 @@ describe("a message reads Replied only once the bot that asked was given the rep
     expect(told).toEqual([]);
     expect(says(e, bo)).toBeUndefined();
     const { messages } = e.record().snapshot(taskId);
-    expect(messages.some((message) => message.fromTask === bo)).toBe(false);
+    expect(messages.filter((message) => message.fromTask === bo)).toMatchObject([
+      { text: "Build 41.", turnId: null },
+    ]);
   });
 
   it("#3844: a call that asked to wait when too many waited already, in such a turn, never reads Replied", async () => {

@@ -1119,7 +1119,7 @@ describe("a subscription whose folder moved or changed", () => {
     expect(confirms(html)).toBe(0);
   });
 
-  const line = "Work's folder has moved or changed, so this didn't run. Confirm it in Settings.";
+  const line = "Work's folder has moved or changed, so this didn't run.";
   /** Juniper's chat with one run that failed as `error` says. */
   const failedCard = (state: ClawtrateState, error: Run["error"]) => {
     const run = {

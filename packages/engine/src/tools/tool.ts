@@ -26,7 +26,7 @@ import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
 import type { OfferedFile } from "../offer.ts";
 import type { OutgoingFile } from "./outgoing.ts";
-import type { CanAsk, ChatGoing, FilesRefused, MemoryScope } from "../wire/frames.ts";
+import type { CanAsk, ChatGoing, FilesRefused } from "../wire/frames.ts";
 import type { ChatApproved } from "../turns/chat-note.ts";
 import type { TurnSignIn } from "./sign-in.ts";
 import type { HelpReach } from "./check-bot.ts";
@@ -124,7 +124,7 @@ export interface ToolContext {
    */
   readonly approvedChat?: ChatApproved;
   /** Runs a write of the bot's memory (`MemoryPlace.saving`); absent where none is told. */
-  saving?(file: string, scope: MemoryScope, save: () => void): void;
+  saving?(saved: readonly string[], save: () => void): void;
   /** Removes the stored files no task holds. */
   sweepFiles(): void;
   /**
@@ -630,6 +630,8 @@ export type ToolResult =
   | string
   | {
       readonly text: string;
+      /** A useful next step after a look or a change, kept out of the action's text. */
+      readonly setting?: SettingTarget;
       readonly startedTaskId?: string;
       readonly png?: string;
       /** A Mac action that couldn't finish, even when the bot gets a normal reply. */

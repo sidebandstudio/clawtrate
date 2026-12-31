@@ -1,4 +1,5 @@
 import type { Bot, ClawtrateState, Task } from "@clawtrate/core";
+import { waitingForMac } from "../format.ts";
 import { liveRead } from "../task-model.ts";
 
 export const macSessionWords = {
@@ -12,8 +13,7 @@ export const macSessionWords = {
     `${bot} may ${looks ? "see" : "use"} ${mac}`,
   needs: (bot: string, permission: string, mac: string) =>
     `${bot} is waiting for ${permission} on ${mac}`,
-  waits: (mac: string) =>
-    mac === "this Mac" ? "Waiting while you use the Mac" : `Waiting while someone uses ${mac}`,
+  waits: waitingForMac,
 };
 const W = macSessionWords;
 

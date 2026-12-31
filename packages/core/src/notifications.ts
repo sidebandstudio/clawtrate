@@ -129,6 +129,8 @@ export type NoticeView = {
   enabled?: boolean;
   /** The bot whose conversation is on screen, or null. */
   onScreenBot: string | null;
+  /** The task that conversation is, by its key; absent or null while it isn't known. */
+  onScreenTask?: string | null;
   /** The app's window has the keyboard. */
   focused: boolean;
   /** Bots whose Notifications switch is off on this device. */
@@ -195,8 +197,8 @@ export type DesktopNotifications = {
   /** Turns one off for a while (#5081). Any choice above for it ends that. */
   setOffFor(what: OffWhat, offFor: OffFor): Promise<NotificationsSnapshot>;
   subscribe(listener: (snapshot: NotificationsSnapshot) => void): () => void;
-  /** The bot whose conversation is on screen, or null. */
-  showing(botId: string | null): void;
+  /** The bot whose conversation is on screen, and that conversation's task by its key, or null. */
+  showing(botId: string | null, taskKey: string | null): void;
   /** The task the window has a call on, by its key, or null: its completion stays quiet. */
   calling?(taskKey: string | null): void;
   /** Each notification the person chose, once. */
@@ -588,7 +590,9 @@ export function waitingWords(
  * (`taskNews`), while both show task rows read on the same connection of the same gateway;
  * none for any other task first seen (but one that a late message from Slack or Discord made, which
  * waits for the person), a task without a session, a task switched off (its own setting, else
- * its bot's switch, `taskNotifies`), or the bot on screen while the window is focused.
+ * its bot's switch, `taskNotifies`), or the task on screen while the window is focused. In another
+ * task of the bot on screen then, a question, an approval and a failure notify, and a run that
+ * finished doesn't: its mark is in the list beside the person.
  */
 export function noticesBetween(
   before: NoticeState,
@@ -609,11 +613,12 @@ export function noticesBetween(
   const notices: TaskNotice[] = [];
   const news = new Set(after.taskNews === before.taskNews ? [] : after.taskNews);
   for (const [botId, tasks] of Object.entries(after.tasksByBot)) {
-    if (view.focused && view.onScreenBot === botId) continue;
+    const withBot = view.focused && view.onScreenBot === botId;
     const earlier = before.tasksByBot[botId] ?? [];
     for (const task of tasks) {
       // Without its session's id, choosing it couldn't prove it opens this very task.
       if (task.sessionId === null) continue;
+      if (withBot && view.onScreenTask === task.key) continue;
       if (!taskNotifies(view, gatewayId, botId, task)) continue;
       const was = earlier.find((each) => each.key === task.key);
       if (was && was.sessionId !== task.sessionId) continue;
@@ -628,7 +633,7 @@ export function noticesBetween(
         taskNotice(after, gatewayId, botId, { ...task, sessionId }, event, requestId);
       // The reply is heard on this window's call. A question, approval or failure still matters. A
       // run that ended with its reply waiting says that alone.
-      if (event && !(event === "finished" && (wait || view.calling === task.key)))
+      if (event && !(event === "finished" && (wait || withBot || view.calling === task.key)))
         notices.push(
           notice(
             event,
