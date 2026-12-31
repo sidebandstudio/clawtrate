@@ -1444,6 +1444,34 @@ it.each(["both runs go on", "the first run ended", "the second run ended"])(
   },
 );
 
+it.each([
+  { file: "put back", ended: "first", told: [] },
+  { file: "left changed", ended: "second", told: [["theo", "found in a run"]] },
+])(
+  "#8819: a file a run changed and $file is told rightly when the $ended run ends while its folder is shut, and someone then saves it",
+  async ({ file, ended, told }) => {
+    const e = await withInstructions();
+    mkdirSync(e.file("memory"), { recursive: true });
+    e.write("memory/house.md", "Before.\n");
+    e.looks();
+    const run = e.runs(THEOS);
+    e.write("memory/house.md", "By the run.\n");
+    const other = e.runs(KITS);
+    if (file === "put back") e.write("memory/house.md", "Before.\n");
+    const folder = holds(e.file("memory"));
+    open.add(folder);
+    if (ended === "first") run.ends([other.turnId]);
+    else other.ends([run.turnId]);
+    expect(refused).toContain(folder);
+    open.clear();
+    const wrote = "memory/house.md";
+    e.saves(OWNERS, () => e.write(wrote, "By the owner.\n"), undefined, { wrote });
+    if (ended === "first") other.ends([run.turnId]);
+    else run.ends([other.turnId]);
+    expect(rowsOf(e, "memory")).toEqual([...told, [e.owner, "made"]]);
+  },
+);
+
 it.each(["", ", its look kept by an earlier version", ", after a restart"])(
   "#8819: what a run wrote is shown beside someone's save also when a message sent before its own began later%s",
   async (how) => {

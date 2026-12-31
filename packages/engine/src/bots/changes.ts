@@ -271,6 +271,8 @@ interface Late {
   at: number;
   /** A skill the save is kept with already. */
   told?: string;
+  /** Of a run that was the first of those that went: how it was before is what was told (`toldLook`). */
+  first?: boolean;
 }
 
 const isRuns = (by: Late["by"]): by is Extract<By, { turnId: unknown }> & { found: true } =>
@@ -364,9 +366,10 @@ function keepForLater(
   }
   const all = new Set(places);
   const kept = [...files.files].filter(([path]) => isIn(path, all));
+  const first = isRuns(by) && looksOf(record, botId)[0]?.turnId === by.turnId;
   keepLate(record, botId, [
     ...late,
-    { files: kept, places, by, at, ...(told !== undefined && { told }) },
+    { files: kept, places, by, at, ...(told !== undefined && { told }), ...(first && { first }) },
   ]);
 }
 
@@ -439,7 +442,12 @@ export function finishLate(
       const said = isOutside(late.by)
         ? paths.filter((path) => OUTSIDE.has(partOf(partAt(path)).what))
         : paths;
-      notInRuns(record, botId, said, now);
+      // As in `keepChanges`: what is again as it was told is no change of a run that goes on.
+      const known = [...before.files.keys(), ...now.files.keys()].filter((path) =>
+        isIn(path, places),
+      );
+      const asTold = late.first ? pathsAsIn(before, now, known) : [];
+      notInRuns(record, botId, [...said, ...asTold], now);
       const last = lastRead(record, botId);
       if (last !== undefined && paths.length > 0)
         setLast(record, botId, withPaths(last, paths, now.files));
