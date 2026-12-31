@@ -104,7 +104,8 @@ const childOf = (me: Peer, botId: string, key: string) => {
 
 describe("a bot team's open chat in the app", () => {
   it("#8692: a message stopped before the lead had it goes again once, and the old run offers it no more", async () => {
-    const { me, key } = await talking({ Pip: [[COMMAND], [say("It is.")], [say("Again.")]] });
+    const which: ScriptStep = { type: "ask", id: "q", kind: "question", prompt: "Which street?" };
+    const { me, key } = await talking({ pip: [[which], [say("It has shade.")]] });
     const { id: runId } = await until(me.client, (state) => {
       const run = state.transcripts[key]?.runs[0];
       return run?.pendingCards.length === 1 && run;
