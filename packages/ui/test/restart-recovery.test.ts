@@ -324,9 +324,9 @@ describe("a run a restart found at work", () => {
       transcript(run),
       KEY,
       "Otto",
-      {
-        engine: true,
-      },
+      { engine: true },
+      // Without the page, the card leads with its own Go on button instead.
+      "General",
     );
     expect(limit.reason).toContain(GO_ON);
   });
