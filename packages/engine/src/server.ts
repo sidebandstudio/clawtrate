@@ -1613,6 +1613,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(profileRev !== undefined &&
           (viewer.owner || !record.view((state) => state.team())) && { profileRev }),
         ...(!setsTurnLimit(connection) && { cantSetTurnLimit: true as const }),
+        checksTurnLimit: true,
         ...(!runsComputer(viewer.standing) && { cantRunComputer: true as const }),
         ...(!doesOwners(viewer.standing) && { ownersAlone: true as const }),
         ...(seesPeople(connection) && { people: peopleVersion }),

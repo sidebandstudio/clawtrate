@@ -75,16 +75,27 @@ describe("a run's results on the page", () => {
     expect(shown).not.toContain(FREE);
   });
 
+  it("#8543: a skipped key check or unreadable system offers a code without a command", () => {
+    for (const results of [
+      { reach: { state: "key-not-kept" } },
+      { look: { state: "look-failed" } },
+    ]) {
+      const shown = page(stopped(results));
+      expect(shown).toContain("Connect with a code");
+      expect(shown).toContain("Try again");
+      expect(shown).not.toMatch(/Terminal|ssh homelab|SSH settings/);
+    }
+  });
+
   it("#5657: says OpenSSH isn't on the PC, and how to add it in Windows' settings", () => {
     const shown = page(
       stopped({ reach: { state: "ssh-failed", why: "no-ssh" } as never }),
       "this PC",
     );
     expect(shown).toContain("Clawtrate couldn't find OpenSSH on this PC.");
-    expect(shown).toContain(
-      "Type Optional features in Start and open it. In Settings, add OpenSSH Client, then press Try again.",
-    );
+    expect(shown).toContain("An administrator can add OpenSSH Client in Optional features.");
     expect(shown).toContain("Adding it takes an administrator of this PC.");
+    expect(shown).toContain("Connect with a code");
     expect(shown).not.toContain("Terminal");
   });
 
