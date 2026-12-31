@@ -105,7 +105,10 @@ it.each([
   ["no archive", () => Buffer.alloc(5000, 7)],
   ["an archive that is cut short", () => setup(archive(streams)).subarray(0, 20_000)],
   ["streams that end after the archive says", () => setup(archive(streams, streams.length - 3))],
-  ["a stream of another kind", () => setup(archive(Buffer.concat([Buffer.from([9]), streams])))],
+  [
+    "a chunk of another kind",
+    () => setup(archive(Buffer.concat([Buffer.from([3]), plain(200).subarray(1), streams]))),
+  ],
   [
     "a list that isn't packed",
     () => {
