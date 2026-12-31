@@ -706,13 +706,13 @@ it("#8696: the reason and the installer to run by hand stay beside a later offer
   expect(ready.actions).toEqual(["Restart to Update"]);
   expect(ready.html.match(/data-variant="primary"/g)).toHaveLength(1);
   // Stopped for too little room since: the way by hand says so first, as it takes that room too.
-  const noRoom = shown(
-    { kind: "verified", offerId: "opaque", version: "1.1.0", size: 100 },
-    {
-      lastFailure: { ...handOver.lastFailure, noRoom: true },
-      install: { kind: "restart-available", offerId: "opaque" },
-    },
-  ).html;
+  const didNotFit = { lastFailure: { ...handOver.lastFailure, noRoom: "1.1.0" } };
+  const downloaded = (version: string) =>
+    shown(
+      { kind: "verified", offerId: "opaque", version, size: 100 },
+      { ...didNotFit, install: { kind: "restart-available", offerId: "opaque" } },
+    ).html;
+  const noRoom = downloaded("1.1.0");
   expect(noRoom).toContain(said);
   expect(noRoom).toContain(
     `${row}</span><small class="sp-line">The update didn't fit on the disk. Free up space first, then download the new installer, quit Clawtrate and run it.</small>`,
@@ -721,6 +721,21 @@ it("#8696: the reason and the installer to run by hand stay beside a later offer
   expect(noRoom).not.toContain("To update, download the new installer");
   expect(ready.html).toContain("To update, download the new installer");
   expect(ready.html).not.toContain("didn't fit");
+  // Nobody measured a newer one, whether it is found, ready or couldn't be downloaded.
+  const unreachable = {
+    kind: "failed",
+    stage: "download",
+    reason: "unreachable",
+    lastOffer: { version: "1.2.0", releaseDate: "2026-11-01" },
+  } as const;
+  for (const html of [
+    shown(offered("1.2.0"), didNotFit).html,
+    downloaded("1.2.0"),
+    shown(unreachable, didNotFit).html,
+  ]) {
+    expect(html).toContain("To update, download the new installer");
+    expect(html).not.toContain("didn't fit");
+  }
   // A folder no update can go into has its own notice, and that alone.
   const quoted = {
     ...kept({ kind: "handoff-failed", version: "1.1.0", reason: "windows-folder-quote" }),

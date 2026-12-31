@@ -127,7 +127,7 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       page,
     }) => {
       const ready = windowsOffer.replace("offered", "ready");
-      await openFixture(page, ready + "failed=0.2.0&noroom=1", "dark");
+      await openFixture(page, ready + "failed=0.2.0&noroom=0.2.0", "dark");
       await showList(page);
       await page.keyboard.press("ControlOrMeta+,");
       await page.getByRole("button", { name: "Updates", exact: true }).click();

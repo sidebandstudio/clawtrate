@@ -458,7 +458,7 @@ it("#8696: too little room for the update leaves the reason an earlier one faile
   expect(service.get()).toMatchObject({
     state: { kind: "verified", offerId },
     install: { kind: "restart-available" },
-    lastFailure: { ...lastFailure, noRoom: true },
+    lastFailure: { ...lastFailure, noRoom: "1.1.0" },
   });
   // Room was made: Cancel at the second question leaves only the older reason.
   hasRoom.mockResolvedValue(true);
@@ -466,12 +466,70 @@ it("#8696: too little room for the update leaves the reason an earlier one faile
   let asked = 0;
   await service.restart(offerId, () => answers[asked++]);
   expect(asked).toBe(2);
-  expect(service.get().lastFailure).toEqual({ ...lastFailure, noRoom: false });
+  expect(service.get().lastFailure).toEqual(lastFailure);
   // The update goes to the installer.
   launch.mockResolvedValue(null);
   await service.restart(offerId, () => undefined);
   expect(launch).toHaveBeenCalledTimes(2);
   expect(service.get().lastFailure).toBeUndefined();
+});
+
+it("#8696: what didn't fit is the version that was measured, not the one that failed or a newer one", async () => {
+  const launch = vi.fn(async () => "installer-failed" as const);
+  let room = true;
+  const service = await startWindows({
+    installer: { ...installer, launch },
+    quitAfterLaunch: () => {},
+    hasRoom: async () => room,
+  });
+  await service.checkQuietly();
+  const first = (state(service) as Offered).offerId;
+  await service.download(first);
+  await service.restart(first, () => undefined);
+  const { lastFailure } = service.get();
+  room = false;
+  const stopped = async () => {
+    await service.checkQuietly();
+    await vi.waitFor(() => expect(state(service).kind).toBe("verified"), settled);
+    await service.restart((state(service) as Offered).offerId, () => undefined);
+  };
+  await service.setBackgroundDownload(true);
+  await stopped();
+  expect(service.get().lastFailure).toEqual({ ...lastFailure, noRoom: "1.1.0" });
+  // A newer one is found, and its download fails: nothing measured it.
+  server.route("/stable", windowsFeed("1.2.0"));
+  server.route("/files/setup.exe", (_req, res) => res.destroy());
+  await service.checkQuietly();
+  expect(state(service)).toMatchObject({ kind: "failed", lastOffer: { version: "1.2.0" } });
+  expect(service.get().lastFailure).toEqual({ ...lastFailure, noRoom: "1.1.0" });
+  // Downloaded and measured, it doesn't fit either. What failed is still the older one.
+  server.route("/files/setup.exe", bytes(fixture.body));
+  await stopped();
+  expect(state(service)).toMatchObject({ kind: "verified", version: "1.2.0" });
+  expect(service.get().lastFailure).toEqual({ ...lastFailure, noRoom: "1.2.0" });
+  expect(launch).toHaveBeenCalledOnce();
+});
+
+it("#8696: quitting while the free space is read puts nothing back", async () => {
+  const asked = Promise.withResolvers<void>();
+  const room = Promise.withResolvers<boolean>();
+  const service = await startWindows({
+    quitAfterLaunch: () => {},
+    hasRoom: () => {
+      asked.resolve();
+      return room.promise;
+    },
+  });
+  await service.checkQuietly();
+  const { offerId } = state(service) as Offered;
+  await service.download(offerId);
+  const pending = service.restart(offerId, () => undefined);
+  await asked.promise;
+  service.shutdown();
+  const closed = service.get();
+  room.resolve(false);
+  expect((await pending).outcome).toBe("superseded");
+  expect(service.get()).toEqual(closed);
 });
 
 it.each(["too little room", "Cancel at the second question"])(

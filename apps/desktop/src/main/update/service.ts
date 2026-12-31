@@ -1247,7 +1247,7 @@ export class DesktopUpdateService {
     };
     const { lastAttempt, lastFailure } = this.snapshot;
     /** Nothing was tried: the update stays ready, and what an earlier try ended in shows again. */
-    const putBack = (noRoom: boolean) => {
+    const putBack = (noRoom?: string) => {
       if (this.closed) return this.reply("superseded");
       const kept = lastFailure && { lastFailure: { ...lastFailure, noRoom } };
       this.snapshot = { ...this.snapshot, lastAttempt, ...kept };
@@ -1278,7 +1278,7 @@ export class DesktopUpdateService {
       if (!this.fileWatch?.current()) return fail("artifact-changed");
     }
     const room = await this.options.hasRoom?.(file).catch(() => true);
-    if (room === false) return putBack(true);
+    if (room === false) return putBack(version);
     if (ready && !(await ready())) {
       if (this.closed) return this.reply("superseded");
       this.pendingInstall = install;
@@ -1326,7 +1326,7 @@ export class DesktopUpdateService {
       if (answer === "cancel") {
         this.writes = this.writes.then(() => this.options.store.forgetAttempt?.()).catch(() => {});
         await this.writes;
-        return putBack(false);
+        return putBack();
       }
     }
     if (this.closed) return this.reply("superseded");

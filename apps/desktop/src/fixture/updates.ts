@@ -224,13 +224,13 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
           }
         : null,
     // `failed=VERSION`: on Windows, the hand-over of that version failed before this offer.
-    // `noroom=1`: and a restart since then stopped for too little room.
+    // `noroom=VERSION`: and a restart into that one since then stopped for too little room.
     ...(params.has("failed") && {
       lastFailure: {
         version: params.get("failed")!,
         track: selectedTrack,
         state: states["installer-failed"],
-        noRoom: params.get("noroom") === "1",
+        noRoom: params.get("noroom") ?? undefined,
       },
     }),
     install: installFor(initialState),

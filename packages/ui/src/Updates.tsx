@@ -988,7 +988,9 @@ export function Updates({
                   : "Install the update yourself"}
               </span>
               <small className="sp-line">
-                {s.lastFailure?.noRoom ? WINDOWS_NO_ROOM_STEPS : WINDOWS_INSTALL_STEPS}
+                {"version" in state && state.version === s.lastFailure?.noRoom
+                  ? WINDOWS_NO_ROOM_STEPS
+                  : WINDOWS_INSTALL_STEPS}
               </small>
             </span>
             <a
