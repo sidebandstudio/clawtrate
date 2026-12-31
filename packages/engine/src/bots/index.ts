@@ -4,6 +4,7 @@
 // what that guarantees while the bot's agent changes its folder).
 import { randomUUID } from "node:crypto";
 import {
+  chmodSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -17,7 +18,7 @@ import {
 } from "node:fs";
 import { opendir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { steadyPathFacts, type PathFacts } from "@clawtrate/agents";
+import { steadyPathFacts, type AgentCommand, type PathFacts } from "@clawtrate/agents";
 import { typedMarks } from "@clawtrate/core";
 import { checkFolderFile, holdFolder, verifyPaths } from "./hold-windows.ts";
 import {
@@ -111,6 +112,7 @@ import {
 import { fitMemory } from "../memory/fit.ts";
 import { isFull } from "../record-copy.ts";
 import { readSkills, skillMarks, skillsChanged, type SkillMarks } from "./learned.ts";
+import { isAgentsAlone, splitSkill } from "./skill-file.ts";
 import { trashFolder, type FolderGone, type TrashPlace } from "./trash.ts";
 import {
   readGivenFiles,
@@ -613,7 +615,7 @@ interface Copy {
   soul: Uint8Array;
   picture: { picture: Bot["picture"]; bytes?: Uint8Array };
   /** The skills' folders and files, each by its parts under the bot's folder, a folder first. */
-  skills: { parts: string[]; bytes?: Uint8Array }[];
+  skills: { parts: string[]; bytes?: Uint8Array; runs?: boolean }[];
 }
 
 /**
@@ -693,7 +695,7 @@ function readCopy(root: string, id: string, sourceCreatedAt?: number): Copy {
       if (bytes === undefined) continue;
       size += bytes.byteLength;
       if (size > SKILL_MAX_BYTES) throw new BotError("too-large", "a skill is too large to copy");
-      add({ parts: path, bytes: counted(bytes) });
+      add({ parts: path, bytes: counted(bytes), runs: (seen.mode & 0o111) !== 0 });
     }
     return size;
   };
@@ -797,10 +799,11 @@ function* creating(
     if (pictureFile?.bytes !== undefined) {
       writeNewFile(temp, pictureFile.picture as string, pictureFile.bytes);
     }
-    for (const { parts, bytes } of copy?.skills ?? []) {
+    for (const { parts, bytes, runs } of copy?.skills ?? []) {
       yield;
       if (bytes === undefined) mkdirSync(join(temp, ...parts));
       else writeNewFile(join(temp, ...parts.slice(0, -1)), parts.at(-1) as string, bytes);
+      if (runs) chmodSync(join(temp, ...parts), 0o755);
     }
     for (const { parts, bytes } of copy?.skills ?? []) {
       yield;
@@ -1262,6 +1265,7 @@ export function skillFileFits(
 /**
  * Adds a file under the bot's `skills/` folder, making the folders on the way. Every part is a
  * plain name, the last one an `.env` file's sample too. A file already there is left as it is: returns false then.
+ * `runs`: the file may be run, as a skill's script is.
  */
 export function addSkillFile(
   root: string,
@@ -1269,6 +1273,7 @@ export function addSkillFile(
   parts: string[],
   bytes: Uint8Array,
   own?: OwnFolder,
+  runs = false,
 ): boolean {
   return guard(label(id), () => {
     const { folder } = openOwn(root, id, "write", own);
@@ -1277,7 +1282,7 @@ export function addSkillFile(
     if (entryAt(join(folders.at(-1)?.path ?? folder, parts.at(-1) as string)) !== undefined) {
       return false;
     }
-    writeFile(folders, parts.at(-1) as string, bytes);
+    writeFile(folders, parts.at(-1) as string, bytes, undefined, runs ? 0o755 : undefined);
     return true;
   });
 }
@@ -1332,6 +1337,36 @@ export function ownSkillFiles(
 /** Which of `names` are skills whose file is the bot's own (see `ownSkillFiles`). */
 export const ownSkills = (root: string, id: string, names: readonly string[]): boolean[] =>
   ownSkillFiles(root, id, names).map((file) => file !== undefined);
+
+/**
+ * The bot's own skills that came or changed after `since`, all of them for null: those its agent may
+ * not have listed yet. One that can't be read now is left out, and one that isn't run by name.
+ */
+export function ownSkillsSince(root: string, id: string, since: number | null): AgentCommand[] {
+  return guard(label(id), () => {
+    const { folder } = openBot(root, id, "read");
+    const skills = join(folder, "skills");
+    const names = [
+      ...(entryAt(skills)?.isDirectory() === true ? readdirSync(skills) : []),
+      ...agentSkillFiles(folder).map((path) => path.split("/")[2] as string),
+    ];
+    return ownSkillFiles(root, id, names).flatMap((file, at) => {
+      if (file === undefined) return [];
+      try {
+        const path = join(folder, file);
+        // Undo moves the folder back with its file as it was, so only the folder's time says it.
+        const changed = Math.max(lstatSync(path).ctimeMs, lstatSync(join(path, "..")).ctimeMs);
+        if (since !== null && changed <= since) return [];
+        const text = readOwn(folder, file, BOT_FILE_MAX_BYTES)?.text ?? "";
+        if (isAgentsAlone(text)) return [];
+        const { description } = splitSkill(text);
+        return [{ name: names[at] as string, kind: "skill" as const, description }];
+      } catch {
+        return [];
+      }
+    });
+  });
+}
 
 /**
  * The text of the bot's own skill `name`, from the file `ownSkillFiles` names, read as `readBotFile`

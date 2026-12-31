@@ -1821,6 +1821,10 @@ export const duplicateBot = (
             botId: bot.id,
             copyOf: source.id,
             copySource: { createdAt: source.createdAt, botSequence: source.botSequence },
+            // Who the shared skills are switched on by.
+            ...(command.from && {
+              from: { allowed: command.from.allowed, owner: command.from.owner },
+            }),
           },
         },
       ],

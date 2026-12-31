@@ -1926,7 +1926,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (before === undefined) return;
     const after = readSkills(before.botId);
     if (after === undefined) return;
-    for (const each of learnedSkills(before.skills, after)) {
+    const learned = learnedSkills(before.skills, after);
+    for (const each of learned) {
       commitAs(turn.taskId, `${turn.prefix}:learned:${each.name}`, "turn.skill.learned", {
         taskId: turn.taskId,
         turnId: turn.id,
@@ -1934,6 +1935,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         ...each,
       });
     }
+    if (learned.length > 0) record.filesChanged(before.botId);
   };
 
   /** Keeps what the turn changed in its bot's own files, with whose words it had. */

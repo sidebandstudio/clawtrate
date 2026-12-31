@@ -1,6 +1,6 @@
 // Bot and task row state, timestamps, previews and accessible names.
 
-import type { Bot, Task } from "@clawtrate/core";
+import { pastFailures, type Bot, type Task } from "@clawtrate/core";
 import { rowTime } from "../../../../packages/ui/src/format.ts";
 import { isUnread, unseen, type SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { NO_BOTS_WORDS } from "../../../../packages/ui/src/whose.ts";
@@ -23,8 +23,9 @@ export type BotSummary = {
   unread: boolean;
   /**
    * The most urgent state among the tasks: waiting for you, failed or blocked,
-   * done with failures (until that task is opened), working. Done and unread is
-   * the unread dot; idle is nothing.
+   * done with failures (until that task is opened), working. A routine's failure
+   * before a later good run is left out. Done and unread is the unread dot; idle
+   * is nothing.
    */
   state: RunState | null;
 };
@@ -84,7 +85,10 @@ export function summarize(
       latestAt = at;
     }
   }
-  const states = new Set(tasks.map((task) => taskState(task, seen, onScreenKey)));
+  const past = pastFailures(tasks);
+  const states = new Set(
+    tasks.filter((task) => !past.has(task.key)).map((task) => taskState(task, seen, onScreenKey)),
+  );
   return {
     latest,
     latestAt,
