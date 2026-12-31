@@ -401,6 +401,44 @@ for (const work of [false, true])
     await soon(() => expect(f.service.texts()).toEqual(["Done."]));
   });
 
+it("#8612: real work that ended as bot.json closed is given nothing more of its chat, even if its program goes on", async () => {
+  const f = await setup();
+  await f.engine.call("use", { linkId: f.linkId, on: true });
+  const first = gate();
+  f.turns.push(first.then([say("The light is on.")]));
+  f.service.deliver(f.linkId, { threadId: "100.1" });
+  await soon(() => expect([f.turns.length, f.engine.tasks().length]).toEqual([0, 1]));
+  const { id } = f.engine.tasks()[0]!;
+  const { bearerToken, url } = f.engine.opened.at(-1)!.toolServer!;
+  const readTask = async () => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${bearerToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "read_task", arguments: {} },
+      }),
+    });
+    return JSON.stringify(await response.json());
+  };
+  expect(await readTask()).toContain("Is the light on?");
+  f.hold();
+  await f.run();
+  expect((await f.engine.snapshot(id)).turns[0]).toMatchObject({
+    status: "running",
+    stopRequested: true,
+  });
+  expect(await readTask()).not.toContain("Is the light on?");
+  first.open();
+  expect((await f.ended(id)).turns[0]!.status).toBe("stopped");
+});
+
 it("#8612: the files of a Slack message aren't fetched while bot.json can't be opened", async () => {
   const f = await setup();
   f.service.files.set("F1", "Nine boats.");
@@ -447,6 +485,28 @@ it("#8612: once another run can't open bot.json, no other file of a Slack messag
     expect(f.service.posted.at(-1)?.what).toEqual({ as: "status", status: "failed", why: "again" }),
   );
   expect(fetched).toEqual(["GET"]);
+});
+
+it("#8612: once the link of a Slack message is moved to another bot, no other file of it is fetched", async () => {
+  const f = await setup();
+  let fetched = 0;
+  f.service.filing = async () => {
+    fetched++;
+    if (fetched === 1)
+      await f.engine.call("bot", { linkId: f.linkId, botId: "cedar", was: "maple" });
+    return undefined;
+  };
+  const send = (...ids: string[]) => {
+    for (const id of ids) f.service.files.set(id, "Nine boats.");
+    const files = ids.map((id) => ({ id, name: `${id}.txt`, type: "text/plain", size: 11 }));
+    f.service.deliver(f.linkId, { threadId: "100.1", files });
+  };
+  send("F1", "F2");
+  await soon(() => expect(fetched).toBe(1));
+  // The files of the next message there come only once those of the first are done with.
+  send("F3");
+  await soon(() => expect(f.service.texts()).toEqual(["Done."]));
+  expect(fetched).toBe(2);
 });
 
 it("#8612: a Slack message's files aren't fetched when the look finds another bot's bot.json", async () => {

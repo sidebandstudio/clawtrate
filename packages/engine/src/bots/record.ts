@@ -2308,7 +2308,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     if (row === undefined) return NOTHING;
     const marked = state.folderHeld(botId) !== undefined;
     if (payload.held) return row.status === "ready" && !marked ? heldChanged(botId, true) : NOTHING;
-    if (!payload.missing && marked) return heldChanged(botId, false);
+    if (!payload.missing && marked) {
+      const open = heldChanged(botId, false);
+      // A full look finds a bot back that was missing its folder too, unless queued work has to.
+      if (row.failure !== "missing" || !payload.full || state.botWorkWaiting(botId)) return open;
+      const back = { kind: "bot.settled", payload: { botId, status: "ready", failure: null } };
+      return { ...open, events: [...open.events, back] };
+    }
     if (state.botWorkWaiting(botId)) {
       // The queued work settles the row, which stays ready for it. A folder found gone meanwhile is
       // kept on it, so Check again and that work check a folder put back as a returning one, until

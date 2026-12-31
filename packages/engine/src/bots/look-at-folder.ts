@@ -19,10 +19,12 @@ export function lookAtFolder(
   return identity;
 }
 
+/** `full`: after a full look at the folder. Only that brings back a bot that was missing it. */
 export function folderChanged(
   record: EngineRecord,
   botId: string,
   identity: ReturnType<typeof folderIdentity>,
+  full = false,
 ): void {
   record.commit({
     id: `bot-folder:${randomUUID()}`,
@@ -32,6 +34,7 @@ export function folderChanged(
       missing: identity === "missing",
       unverified: identity === "unverified",
       held: identity === "held",
+      full,
     },
     at: Date.now(),
   });
