@@ -1649,6 +1649,8 @@ export function FirstRun({
   for (const each of agents) {
     if (
       done[each.agent]?.missed &&
+      // A run's own check starts with the press, before the row says one runs.
+      repair?.status !== "looking" &&
       each.state !== "not-found" &&
       each.state !== "looking" &&
       each.sameCopy !== true

@@ -453,22 +453,33 @@ describe("#8989: Check again under a program that doesn't start", () => {
     await page.press(W.checkAgain);
     expect(page.words()).toContain(STILL);
     expect(page.words()).not.toContain("quit Clawtrate");
+    // Another copy that can't be started, in its place, isn't the old one.
+    const { sameCopy: _same, ...other } = refused;
+    await page.give(other);
+    expect(page.words()).not.toContain(STILL);
   });
 
   it("#8989: Sign in under a failed run says it doesn't start, with its command, and Check again checks that run's plan", async () => {
-    const checkAgain = vi.fn();
+    // As the run's card has it: its own look begins with the press, before the row says one runs.
+    const checkAgain = vi.fn(() => void (repair.status = "looking"));
     const repair = {
       account: { id: "claude:claude", provider: "claude", subscription: "claude" } as never,
-      ...{ status: "unchecked" as const, checkAgain, note: () => {} },
-      ...{ current: () => true, canStop: () => true },
+      status: "unchecked" as "unchecked" | "looking",
+      ...{ checkAgain, note: () => {}, current: () => true, canStop: () => true },
     };
-    const page = await mount(row(same), { computer: "this PC", more: { repair } });
+    // Found for the first time, as the page opened.
+    const page = await mount(row(broken), { computer: "this PC", more: { repair } });
     expect(page.words()).toContain("Claude Code is installed, but it doesn't start.");
     expect(page.words()).toContain(command);
     expect(page.words()).not.toContain(STILL);
     await page.press(W.checkAgain);
     expect(checkAgain).toHaveBeenCalledOnce();
     expect(page.calls).toEqual([]);
+    await page.give({ ...broken, state: "looking" });
+    repair.status = "unchecked";
+    await page.give(same);
     expect(page.words()).toContain(STILL);
+    await page.give(broken);
+    expect(page.words()).not.toContain(STILL);
   });
 });
