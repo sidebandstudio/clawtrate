@@ -201,7 +201,12 @@ it("#4970: an installer that can't tell asks for a manual quit, and a silent one
     expect(line).toContain("nsExec::Exec /TIMEOUT=60000 ");
   // Once the search finds nothing, a program still in use asks too. Retry waits for the quit.
   expect(check).toMatch(
-    /\n {2}!insertmacro CLAWTRATE_WAIT_CLOSED 10 \$R0\s+StrCmp \$R0 1 0 clawtrateClosed\s+clawtrateAsk:\s+MessageBox MB_RETRYCANCEL\|MB_ICONEXCLAMATION "\$\(appCannotBeClosed\)" \/SD IDCANCEL IDRETRY clawtrateRetry\s+clawtrateCancel:\s+!insertmacro CLAWTRATE_STOP "Clawtrate may still be open, so nothing was changed\. Quit Clawtrate, then try again\."\s+clawtrateRetry:\s+!insertmacro CLAWTRATE_WAIT_CLOSED 10 \$R0\s+StrCmp \$R0 0 0 clawtrateAsk\s+clawtrateClosed:\n$/,
+    /\n {2}!insertmacro CLAWTRATE_WAIT_CLOSED 10 \$R0\s+StrCmp \$R0 1 0 clawtrateClosed\s+clawtrateAsk:\s+MessageBox MB_RETRYCANCEL\|MB_ICONEXCLAMATION "\$\(appCannotBeClosed\)" \/SD IDCANCEL IDRETRY clawtrateRetry\s+clawtrateCancel:\s+!insertmacro CLAWTRATE_STOP "Clawtrate may still be open, so nothing was changed\. Quit Clawtrate, then try again\."\s+clawtrateRetry:\s+!insertmacro CLAWTRATE_WAIT_CLOSED 10 \$R0\s+StrCmp \$R0 1 clawtrateAsk\s+StrCmp \$R0 2 clawtrateSearch\s+clawtrateClosed:\n$/,
+  );
+  // Without the right to write the program, its answer says nothing: the search decides.
+  expect(macro(nsh, "CLAWTRATE_IN_USE")).toMatch(/\$2 == 5\s+StrCpy \$\{_RETURN\} 2\n/);
+  expect(check).toMatch(
+    /StrCmp \$R0 0 clawtrateClosed\n[\s\S]*\n {2}clawtrateSearch:\n[\s\S]*!insertmacro CLAWTRATE_FIND_PROCESS /,
   );
   expect(macro(nsh, "CLAWTRATE_STOP")).toMatch(
     /\$\{if\} \$\{Silent\}\s+System::Call 'kernel32::GetStdHandle\(i -12\) p\.r0'\s+FileWrite \$0 "\$\{_WHY\}[\s\S]*\n {2}SetErrorLevel 2\s+Quit\n$/,
@@ -268,14 +273,19 @@ it("#4970 #4998: the installer hands PowerShell its folder in a variable, so no 
     /StrCpy \$0 "-Force"\s+\$\{else\}\s+StrCpy \$0 ""/,
   );
   // The whole path and this account's SID, checked with the process held open. A process that ends
-  // meanwhile is left out; one whose owner can't be read, or is another, fails the search.
+  // meanwhile is left out; one whose owner can't be read, or is another, fails the search. So does
+  // a Clawtrate.exe of this account whose path can't be read.
   expect(running).toBe(
     "$$d = $$env:CLAWTRATE_INSTALL_DIR.TrimEnd('\\') + '\\Clawtrate.exe'; " +
       "$$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; " +
       "$$found = @(Get-CimInstance Win32_Process -ErrorAction Stop | ? { " +
-      "[string]::Equals($$_.ExecutablePath, $$d, 'OrdinalIgnoreCase') } | % { " +
+      "[string]::Equals($$_.ExecutablePath, $$d, 'OrdinalIgnoreCase') -or " +
+      "(-not $$_.ExecutablePath -and $$_.Name -eq 'Clawtrate.exe') } | % { " +
       "$$i = $$_; $$p = Get-Process -Id $$i.ProcessId -ErrorAction SilentlyContinue; " +
-      "if ($$p) { try { if (-not $$p.Handle) { throw }; " +
+      "if ($$p -and -not $$i.ExecutablePath) { " +
+      "$$o = Invoke-CimMethod -InputObject $$i -MethodName GetOwnerSid -ErrorAction SilentlyContinue; " +
+      "if ($$o.ReturnValue -eq 0 -and $$o.Sid -eq $$me -and -not $$p.HasExited) { throw } } " +
+      "elseif ($$p) { try { if (-not $$p.Handle) { throw }; " +
       "$$c = Get-CimInstance -InputObject $$i -ErrorAction Stop; " +
       "if ([string]::Equals($$c.ExecutablePath, $$d, 'OrdinalIgnoreCase')) { " +
       "if (-not [string]::Equals($$c.ExecutablePath, $$d, 'Ordinal')) { exit 4 }; " +

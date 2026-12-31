@@ -79,8 +79,10 @@ Var pid
 ; while it checks the path and the owner and stops it, so a reused ID can't select another one. One
 ; that ends meanwhile is left out. Anything else it can't read fails the search. Windows PowerShell
 ; 5.1 counts a single match only in an array. A folder can tell capitals from small letters, so a
-; program whose path differs only in them may be another copy: 4, and the person is asked.
-!define CLAWTRATE_RUNNING "$$d = $$env:CLAWTRATE_INSTALL_DIR.TrimEnd('\') + '\Clawtrate.exe'; $$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $$found = @(Get-CimInstance Win32_Process -ErrorAction Stop | ? { [string]::Equals($$_.ExecutablePath, $$d, 'OrdinalIgnoreCase') } | % { $$i = $$_; $$p = Get-Process -Id $$i.ProcessId -ErrorAction SilentlyContinue; if ($$p) { try { if (-not $$p.Handle) { throw }; $$c = Get-CimInstance -InputObject $$i -ErrorAction Stop; if ([string]::Equals($$c.ExecutablePath, $$d, 'OrdinalIgnoreCase')) { if (-not [string]::Equals($$c.ExecutablePath, $$d, 'Ordinal')) { exit 4 }; $$o = Invoke-CimMethod -InputObject $$c -MethodName GetOwnerSid -ErrorAction Stop; if ($$o.ReturnValue -ne 0 -or $$o.Sid -ne $$me) { throw }; $$p } } catch { if (-not $$p.HasExited) { throw } } } })"
+; program whose path differs only in them may be another copy: 4, and the person is asked. A
+; Clawtrate.exe of this account whose path Windows doesn't show may be this copy, so it fails the
+; search. Another account's is left out: a second copy of theirs would look the same.
+!define CLAWTRATE_RUNNING "$$d = $$env:CLAWTRATE_INSTALL_DIR.TrimEnd('\') + '\Clawtrate.exe'; $$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $$found = @(Get-CimInstance Win32_Process -ErrorAction Stop | ? { [string]::Equals($$_.ExecutablePath, $$d, 'OrdinalIgnoreCase') -or (-not $$_.ExecutablePath -and $$_.Name -eq 'Clawtrate.exe') } | % { $$i = $$_; $$p = Get-Process -Id $$i.ProcessId -ErrorAction SilentlyContinue; if ($$p -and -not $$i.ExecutablePath) { $$o = Invoke-CimMethod -InputObject $$i -MethodName GetOwnerSid -ErrorAction SilentlyContinue; if ($$o.ReturnValue -eq 0 -and $$o.Sid -eq $$me -and -not $$p.HasExited) { throw } } elseif ($$p) { try { if (-not $$p.Handle) { throw }; $$c = Get-CimInstance -InputObject $$i -ErrorAction Stop; if ([string]::Equals($$c.ExecutablePath, $$d, 'OrdinalIgnoreCase')) { if (-not [string]::Equals($$c.ExecutablePath, $$d, 'Ordinal')) { exit 4 }; $$o = Invoke-CimMethod -InputObject $$c -MethodName GetOwnerSid -ErrorAction Stop; if ($$o.ReturnValue -ne 0 -or $$o.Sid -ne $$me) { throw }; $$p } } catch { if (-not $$p.HasExited) { throw } } } })"
 
 ; Leaves the exit code on the stack: 2 or a word when PowerShell didn't start, a policy restricts it,
 ; or the search or the stop failed. A minute is all it gets, its own start included.
@@ -124,7 +126,8 @@ Var pid
 
 ; 0 in _RETURN when Windows opens this folder's Clawtrate.exe for writing or there is none, so
 ; nothing runs from it. 1 when it is in use. 2 when this account may not write it, which says
-; neither: a silent uninstall for every user looks before it asks for an administrator.
+; neither, so the search decides: a silent uninstall for every user looks before it asks for an
+; administrator.
 ; GENERIC_WRITE, every share, OPEN_EXISTING: it never creates or changes the file.
 !macro CLAWTRATE_IN_USE _RETURN
   StrCpy $0 "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
@@ -187,6 +190,7 @@ Var pid
   ; PowerShell 7 hands its module path to what it starts, which hides Windows PowerShell's own
   ; modules from it. Without one it finds them.
   System::Call 'kernel32::SetEnvironmentVariable(t "PSModulePath", p 0)'
+  clawtrateSearch:
   ${GetProcessInfo} 0 $pid $1 $2 $3 $4
   ${if} $3 != "${APP_EXECUTABLE_FILENAME}"
     ${if} ${isUpdated}
@@ -246,6 +250,7 @@ Var pid
     ${endIf}
   ${endIf}
 
+  ; The search found nothing, or what it found is closed. Only a program still in use says otherwise.
   !insertmacro CLAWTRATE_WAIT_CLOSED 10 $R0
   StrCmp $R0 1 0 clawtrateClosed
   clawtrateAsk:
@@ -254,7 +259,8 @@ Var pid
     !insertmacro CLAWTRATE_STOP "Clawtrate may still be open, so nothing was changed. Quit Clawtrate, then try again."
   clawtrateRetry:
     !insertmacro CLAWTRATE_WAIT_CLOSED 10 $R0
-    StrCmp $R0 0 0 clawtrateAsk
+    StrCmp $R0 1 clawtrateAsk
+    StrCmp $R0 2 clawtrateSearch
   clawtrateClosed:
 !macroend
 
