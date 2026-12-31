@@ -2643,6 +2643,7 @@ const routine = object<Routine>()({
   skipAt: NUMBER,
   skipAction: ENUM,
   lastRunAt: NUMBER,
+  lastSentAt: NUMBER,
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
   lastSkip: ENUM,

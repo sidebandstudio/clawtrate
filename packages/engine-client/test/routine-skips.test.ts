@@ -76,6 +76,28 @@ describe("#6700: a run that waits to begin", () => {
 });
 
 describe("#3537: why a run was skipped", () => {
+  it("#7213: a skip keeps the last sent time, even when the missed run has a due time too", async () => {
+    for (const status of ["skipped-away", "skipped-busy", "skipped-missed", "skipped-run-limit"]) {
+      const skipped = { ...run, status, slot: 450 };
+      const sent = { ...run, firedAt: 300, turn: { state: "done" } };
+      let latest: unknown = sent;
+      const client = {
+        read: async (kind: string, query: { sentOnly?: boolean }) =>
+          kind === "checkin.get"
+            ? { ...checkIn, lastStatus: status }
+            : { runs: [query.sentOnly ? latest : skipped] },
+      } as unknown as EngineClient;
+      const read = () =>
+        ROUTINE_COMMANDS.readRoutine({ type: "readRoutine", id: checkIn.id }, { client } as never);
+      const routine = await read();
+      expect(routine).toMatchObject({ lastStatus: "skipped", lastRunAt: 500, lastSentAt: 300 });
+      if (status === "skipped-missed") expect(routine?.lastDueAt).toBe(450);
+      // An older engine may ignore sentOnly or omit the time.
+      for (latest of [skipped, { ...sent, firedAt: undefined }, { ...sent, checkInId: "other" }])
+        expect(await read()).not.toHaveProperty("lastSentAt");
+    }
+  });
+
   it("#3537: a routine's last run and each run name their kind of skip", () => {
     const kinds = [
       ["skipped-missed", "missed"],

@@ -520,10 +520,9 @@ async function withLast(
   read: EngineClient["readNow"],
 ): Promise<Routine> {
   const { id } = checkIn;
+  if (checkIn.lastStatus === null) return routineOf(checkIn);
   // A run missed or not started names when it was due, from the run itself.
   const unsent = checkIn.lastStatus === "skipped-missed" || checkIn.lastStatus === "failed";
-  if (!unsent && !["sent", "skipped-busy", "skipped-away"].includes(checkIn.lastStatus ?? ""))
-    return routineOf(checkIn);
   const newest = unsent
     ? ((await read("checkin.runs", { checkInId: id, limit: 1 })) as RunsPage).runs[0]
     : undefined;
@@ -532,7 +531,9 @@ async function withLast(
     sentOnly: true,
     limit: 1,
   })) as RunsPage;
-  const last = runs[0];
+  // An older engine may ignore sentOnly and give us the skip itself.
+  const latest = runs[0];
+  const last = latest?.status === "sent" && latest.checkInId === id ? latest : undefined;
   const routine: Routine = waitIn(
     client,
     routineOf(
@@ -548,7 +549,9 @@ async function withLast(
     routine.waitingSessionKey = waiting;
     if (waiting !== last.taskId) routine.waitingOnHelper = true;
   }
-  return unsent ? withDue(routine, checkIn.lastStatus!, newest) : routine;
+  if (routine.lastStatus === "skipped" && last && Number.isFinite(last.firedAt) && last.firedAt > 0)
+    routine.lastSentAt = last.firedAt;
+  return unsent ? withDue(routine, checkIn.lastStatus, newest) : routine;
 }
 
 const listedOn = (client: EngineClient) => client.state.connection.hello;

@@ -92,9 +92,9 @@ export function failedRunOffer(
   connection: ConnectionState,
 ): Routine | null {
   const routine = runnable(routineId, routines, connection);
-  // A run skipped since did nothing the failed one was for.
-  const ranSince = routine?.lastStatus !== "skipped" && (routine?.lastRunAt ?? 0) > at;
-  return ranSince ? null : routine;
+  // A skip did nothing itself, but it can follow a run that already did the work.
+  const last = routine?.lastStatus === "skipped" ? routine.lastSentAt : routine?.lastRunAt;
+  return (last ?? 0) > at ? null : routine;
 }
 
 /** The routine `line` offers to run, or null: gone, another person's, run since, or a later line. */

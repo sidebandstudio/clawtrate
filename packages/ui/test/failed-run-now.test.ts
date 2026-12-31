@@ -190,6 +190,19 @@ describe("Run now on a routine's failed run", () => {
     expect(failedRunOffer("backup", 11, [{ ...routine, ...change }], connection)).toBeNull();
   });
 
+  it("#7213: a skip after a later run leaves Run now off the old failure", async () => {
+    const skipped = {
+      ...routine,
+      lastRunAt: 20,
+      lastStatus: "skipped" as const,
+      lastSkip: "away" as const,
+    };
+    const after = (lastSentAt: number) => ({ ...skipped, lastSentAt });
+    expect((await drawn([after(15)])).names()).not.toContain("Run now");
+    expect((await drawn([after(10)])).names()).toContain("Run now");
+    expect((await drawn([skipped])).names()).toContain("Run now");
+  });
+
   it("#5276: stays when the routine was only skipped since, and needs the right to run it", () => {
     const skipped = { ...routine, lastRunAt: 20, lastStatus: "skipped" as const };
     expect(failedRunOffer("backup", 11, [skipped], connection)).toBe(skipped);
