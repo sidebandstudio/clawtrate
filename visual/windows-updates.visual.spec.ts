@@ -1,5 +1,5 @@
 import { test } from "@playwright/test";
-import { contextFor, expect, openFixture, picture, showList, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, picture, settle, showList, SIZES } from "./fixture.ts";
 
 const windowsOffer =
   "scene=main&engine=on&engineupdate=current&host=windows&platform=win32&updates=offered&tracks=one&";
@@ -66,6 +66,44 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       await retry.click();
       await expect(settings.getByRole("button", { name: "Restart to Update" })).toBeVisible();
       await expect(settings.getByRole("link", { name: "Open download page" })).toHaveCount(0);
+    });
+
+    test("#8654: a start after an update that didn't go in says so beside the offer", async ({
+      page,
+    }) => {
+      await openFixture(page, windowsOffer + "after=old-version-running", "dark");
+      await showList(page);
+      await page.keyboard.press("ControlOrMeta+,");
+      await page.getByRole("button", { name: "Updates", exact: true }).click();
+      const status = page.getByRole("group", { name: "Update status" });
+      await expect(status).toContainText("Clawtrate 0.1.0 is running, not 0.2.0.");
+      await expect(status.getByRole("button", { name: "Download", exact: true })).toBeVisible();
+      await settle(page);
+      await picture(page.getByTestId("settings"), `windows-updates-again-${size.name}-dark.png`);
+    });
+
+    test("#8654: a hand-over that failed also offers the installer to run by hand", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        windowsOffer.replace("offered", "installer-failed") + "signed=1",
+        "dark",
+      );
+      await showList(page);
+      await page.keyboard.press("ControlOrMeta+,");
+      await page.getByRole("button", { name: "Updates", exact: true }).click();
+      const settings = page.getByTestId("settings");
+      await expect(
+        settings.getByText("Install the update yourself", { exact: true }),
+      ).toBeVisible();
+      await expect(settings.getByRole("link", { name: "Open download page" })).toHaveAttribute(
+        "href",
+        "https://clawtrate.dev/download/windows/",
+      );
+      await expect(settings.getByRole("button", { name: "Check for updates" })).toBeVisible();
+      await settle(page);
+      await picture(settings, `windows-updates-failed-${size.name}-dark.png`);
     });
   });
 }

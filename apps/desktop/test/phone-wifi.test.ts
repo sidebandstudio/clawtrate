@@ -32,7 +32,10 @@ import {
   type ShownView,
 } from "../src/host/phone-wifi.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
-import { answerPhoneWifiCommand } from "../src/main/phone-wifi-commands.ts";
+import {
+  answerPhoneWifiCommand,
+  openTailscaleCertificates,
+} from "../src/main/phone-wifi-commands.ts";
 
 const SECRET = "owner-secret-3b9e-4c1d-8a2f-6e0b-77d4";
 const ADDRESS = [192, 168, 1, 20].join(".");
@@ -1271,4 +1274,14 @@ describe("#5995: on a real engine that couldn't read its key", () => {
     expect(owner.state.connection.lan).toEqual({ on: true, listening: true, port });
     expect(readFileSync(path)).toEqual(key);
   });
+});
+
+it("#8540: only the app can open Tailscale’s certificate page and a failed launch is reported", async () => {
+  const open = vi.fn(async (_url: string) => {});
+  expect(await openTailscaleCertificates(false, open)).toBe(false);
+  expect(open).not.toHaveBeenCalled();
+  expect(await openTailscaleCertificates(true, open)).toBe(true);
+  expect(open.mock.calls).toEqual([["https://login.tailscale.com/admin/dns"]]);
+  open.mockRejectedValueOnce(new Error("Unavailable"));
+  expect(await openTailscaleCertificates(true, open)).toBe(false);
 });

@@ -2,6 +2,7 @@ import type { Task } from "@clawtrate/core";
 import { createElement } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { RenameField } from "../src/RailActions.tsx";
+import { shortcutKeys } from "../src/shortcut-keys.ts";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -119,7 +120,9 @@ it.each(["left as it is said", "said before it is left"])(
           ...{ key: "Enter", nativeEvent: {}, preventDefault() {}, stopPropagation() {} },
         }),
       );
-    const here = "The name changed to “Plants”. Press Return to use your name or Escape to cancel.";
+    const here = shortcutKeys(
+      "The name changed to “Plants”. Press Return to use your name or Escape to cancel.",
+    );
     await act(() => (field().onChange as (event: object) => void)({ target: { value: "Beds" } }));
     await act(() => tree.update(draw("Plants")));
     focus.mockClear();
@@ -133,7 +136,9 @@ it.each(["left as it is said", "said before it is left"])(
     frame();
     expect(focus).not.toHaveBeenCalled();
     expect(line()).toBe(
-      "The name changed to “Plants”. Click here and press Return to use your name, or Escape to cancel.",
+      shortcutKeys(
+        "The name changed to “Plants”. Click here and press Return to use your name, or Escape to cancel.",
+      ),
     );
     expect(onCommit).not.toHaveBeenCalled();
     expect(onDone).not.toHaveBeenCalled();

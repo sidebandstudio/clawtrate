@@ -31,7 +31,7 @@ import { testRecord } from "./helpers.ts";
 function setUp() {
   const botsRoot = join(tempDir("skill-edits-"), "bots");
   mkdirSync(botsRoot);
-  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex" });
+  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex", at: 0 });
   const record = testRecord();
   const calls = botCallers({ record, botsRoot });
   const reads = botReaders({ record, botsRoot });

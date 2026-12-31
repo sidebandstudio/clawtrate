@@ -19,7 +19,8 @@ import {
 } from "./fixture.ts";
 
 // As this computer's engine says them, naming its computer and the one it joined.
-const CHANGED = "That bot changed while it moved, so it stayed on studio. Move it again to finish.";
+const CHANGED =
+  "That bot changed while it moved, so it stayed on studio. Remove its unfinished copy on office, then move it again.";
 const TURNED_OFF = "Running a bot on another computer isn't turned on yet.";
 const STOPPED = "The move stopped on studio. Move the bots again to finish.";
 

@@ -31,7 +31,7 @@ export type LeftReason =
   | "storesFromNewer"
   /** Schedules of a kind that does not come over. */
   | "scheduleKinds"
-  /** Workspace files that are links, symbolic or hard. */
+  /** A bot's files that are links, symbolic or hard, and links where a skill's folder belongs. */
   | "linkedFiles"
   /** Ordinary files and folders in an OpenClaw workspace that don't come over, hidden ones aside. */
   | "filesBeside"
@@ -48,7 +48,9 @@ export type LeftReason =
    */
   | "workspacesNotFound"
   /** Instruction and memory files that are there and can't be opened. The next import looks again. */
-  | "filesUnreadable";
+  | "filesUnreadable"
+  /** A Hermes profile's list of schedules that is there and can't be read: none of them came. */
+  | "unreadableSchedules";
 
 /**
  * Why a bot's file or a skill that was there stayed behind this time: another file or folder is in
