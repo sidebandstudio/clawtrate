@@ -1071,6 +1071,65 @@ it("#6174: an Always allow the owner takes away during someone's run is the owne
   expect(await e.changes(e.me)).toMatchObject([{ what: "allowed", by: ME }]);
 });
 
+/** `peer` asks for a save that is refused, as what it was made from isn't what is there now. */
+const isRefused = async (
+  { otto }: Awaited<ReturnType<typeof engine>>,
+  peer: Awaited<ReturnType<typeof engine>>["me"],
+  kind: string,
+  payload: Frame,
+) => {
+  peer.send({ t: "call", id: "refused", kind, payload: { botId: otto, ...payload } });
+  let answer = await peer.next();
+  while (answer.id !== "refused") answer = await peer.next();
+  expect(answer).toMatchObject({ ok: false });
+};
+
+it("#6174: only a save that went through is told as that person's change: an Always allow a run added is found in it, when the owner's removal was refused", async () => {
+  const e = await engine();
+  e.db.prepare("UPDATE bots SET kept_always_json = ?").run('["claude"]');
+  mkdirSync(e.file(".claude"));
+  const allows = (...allow: string[]) =>
+    e.write(".claude/settings.local.json", JSON.stringify({ permissions: { allow } }));
+  allows("Bash(ls)");
+  e.looks();
+  const { hash } = keptAlways(join(e.botsRoot, e.otto))!;
+  const run = e.runs(THEOS);
+  allows("Bash(ls)", "Bash(date)");
+  // Shut for the look before the save, and for no other.
+  once.add(holds(e.file(".claude")));
+  await isRefused(e, e.me, "bot.kept-always.remove", { index: 0, hash });
+  expect(once.size).toBe(0);
+  run.ends();
+  expect(rowsOf(e, "allowed")).toEqual([["theo", "found in a run"]]);
+});
+
+it.each([
+  { known: "known", changes: false },
+  { known: "known", changes: true },
+  { known: "not known", changes: false },
+  { known: "not known", changes: true },
+])(
+  "#6174: a refused save of a skill in a shut folder is no change of that person's, with the folder $known before and a run that changes it: $changes",
+  async ({ known, changes }) => {
+    const e = await engine();
+    await skill(e, e.me, "invoices");
+    e.looks();
+    const before = rowsOf(e, "skill");
+    if (known !== "known") e.record.keepLastLook(e.otto, null);
+    const name = "skills/invoices/SKILL.md";
+    const folder = holds(e.file("skills/invoices"));
+    open.add(folder);
+    const run = changes ? e.runs(THEOS) : undefined;
+    await isRefused(e, e.kit, "bot.file.write", { name, text: "Kit's.\n", hash: "0".repeat(64) });
+    open.clear();
+    if (changes) e.write(name, "By the run.\n");
+    run?.ends();
+    e.looks();
+    const found = changes ? [["theo", "found in a run"]] : [];
+    expect(rowsOf(e, "skill")).toEqual([...before, ...found]);
+  },
+);
+
 it.each(["was told as changed already", "was never looked at"])(
   "#6174: what a run changes in a folder that was shut as it began and %s is found in it",
   async (how) => {

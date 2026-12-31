@@ -1890,7 +1890,9 @@ export function botCallers(options: {
               typeof put !== "string" && !existsSync(join(botsRoot, String(botId), skill.path)),
           };
         const from = { from: rest[1]?.from };
-        keepChanges(record, botsRoot, before, from, Date.now(), sure, wroteTo(kind, payload));
+        // Only a save that went through is that person's change.
+        const wrote = "refused" in answered ? undefined : wroteTo(kind, payload);
+        keepChanges(record, botsRoot, before, from, Date.now(), sure, wrote);
         return answered;
       },
     ]),
