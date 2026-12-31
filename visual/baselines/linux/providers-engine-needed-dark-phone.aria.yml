@@ -1,0 +1,29 @@
+- status
+- region "Providers":
+  - button "Back to settings": Settings
+  - heading "Providers" [level=3]
+  - group "Subscriptions":
+    - heading "Subscriptions" [level=4]
+    - list:
+      - listitem:
+        - button "Claude Code, Claude Max · 4 bots · New bots start here, Signed in. Open.": Claude Code Default Claude Max Signed in
+      - listitem:
+        - button "Claude Code · Work, Claude Team · 1 bot. Open.": Claude Code · Work Claude Team
+      - listitem:
+        - button "Codex, ChatGPT Plus · 1 bot, Signed in. Open.": Codex ChatGPT Plus Signed in
+      - listitem:
+        - button "Codex · Side project, No bots yet. Open.": Codex · Side project
+    - paragraph: The default applies to new bots. Each bot uses its own selected account.
+  - text: OpenCode's free models The engine on this Mac needs an update to change this choice.
+  - button "View engine updates"
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - button "main Claude Code"
+    - button "Juniper Claude Code": Juniper research Claude Code
+    - button "Marlow Claude Code · Work": Marlow editing Claude Code · Work
+    - button "Otto Claude Code": Otto home server operations Claude Code
+    - button "Pip Codex": Pip planning Codex
+    - button "Quartermaster of the Family Calendar and Errands Claude Code": Quartermaster of the Family Calendar and Errands household logistics Claude Code
+  - button "View all usage"
+  - status
+- status

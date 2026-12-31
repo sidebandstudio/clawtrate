@@ -103,6 +103,8 @@ export type CopySourceFile =
 
 /** The engine and creation the person selected when opening Duplicate or Export. */
 export type CopyOrigin = { gatewayId: string | null; createdAt: number; botSequence: number };
+export const COPY_NEEDS_CHECK =
+  "Update Clawtrate on this computer before duplicating or exporting a bot.";
 export const COPY_REPLACED = "This bot was replaced. Close this window and choose the bot again.";
 
 export type CopySelection = { id: string; name: string; worksOn?: string; source?: CopyOrigin };

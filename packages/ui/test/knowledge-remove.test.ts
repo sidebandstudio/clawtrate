@@ -15,12 +15,19 @@ import {
   REMOVE,
   REMOVE_MEMORY,
   REMOVE_STEPS,
+  STEPS_UNCHECKED,
 } from "../src/bots/knowledge-words.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { act, bridgeFor, create, setUpRailWorld, storage, type Instance } from "./rail-harness.ts";
 
 setUpRailWorld();
+
+it("#8666: the shared Knowledge warning tells a reader without a computer name which update is needed", () => {
+  expect(STEPS_UNCHECKED).toBe(
+    "The engine needs an update to check these steps before removing them.",
+  );
+});
 
 const PLAN = "- See [the plan](https://example.com/one).\n";
 const MOVED = "- See [the plan](https://example.com/two).\n";

@@ -8,11 +8,13 @@
 // Permissions, which the engine enforces.
 import {
   MAX_REFERENCE_BYTES,
+  REFERENCE_NEEDS_CHECK,
   utf8Strict,
   type BotReferences,
   type ConnectionState,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { featureUpdate, skillRemovalUpdate } from "../feature-update.tsx";
 import { useBridge } from "../bridge.tsx";
 import {
   BackIcon,
@@ -87,7 +89,6 @@ import {
   REMOVE_STEPS,
   REMOVE_THIS_MEMORY,
   STEPS_EDITED,
-  STEPS_UNCHECKED,
   removedLine,
   removeFileLine,
   removeMemoryLine,
@@ -515,6 +516,11 @@ export function KnowledgePage({
       <MoreIcon />
     </button>
   );
+  const fileUpdate = error?.endsWith(REFERENCE_NEEDS_CHECK)
+    ? featureUpdate("reference", connection.computer)
+    : null;
+  const removalUpdate = skillRemovalUpdate(error, connection.computer);
+  const stepsUpdate = featureUpdate("steps", connection.computer);
   const confirmCard = (key: string, what: Confirm, title: string, line: string, button: string) => (
     <div className="b-note kn-confirm" role="group" aria-label={title} ref={card}>
       <div className="kn-grow">
@@ -524,7 +530,7 @@ export function KnowledgePage({
         <p>{line}</p>
         {error && (
           <p className="b-field-error" role="alert">
-            {error}
+            {removalUpdate?.line ?? error} {removalUpdate?.button}
           </p>
         )}
         <div className="b-actions kn-end">
@@ -535,6 +541,7 @@ export function KnowledgePage({
             disabled={busy}
             onClick={() => {
               setConfirm(null);
+              if (removalUpdate) setError(null);
               focusRow(key);
             }}
           >
@@ -799,7 +806,7 @@ export function KnowledgePage({
             </div>
             {error && confirm === null && (
               <p className="b-field-error" role="alert">
-                {error}
+                {fileUpdate?.line ?? error} {fileUpdate?.button}
               </p>
             )}
             {done && (
@@ -1042,7 +1049,12 @@ export function KnowledgePage({
                     </span>
                     {admin && optionsButton(key, each.name)}
                   </div>
-                  {options === key && (
+                  {options === key && each.hash === undefined && (
+                    <p className="b-hint" role="status">
+                      {stepsUpdate.line} {stepsUpdate.button}
+                    </p>
+                  )}
+                  {options === key && each.hash !== undefined && (
                     <div className="b-actions kn-end kn-options">
                       <button
                         type="button"
@@ -1050,7 +1062,7 @@ export function KnowledgePage({
                         data-size="sm"
                         onClick={() => {
                           const { name, hash, made } = each;
-                          if (hash === undefined) return setError(STEPS_UNCHECKED);
+                          if (hash === undefined) return;
                           askRemove({
                             kind: "steps",
                             name,

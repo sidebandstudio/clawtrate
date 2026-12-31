@@ -56,7 +56,8 @@ import { JoinQuestionProvider } from "./joining/JoinQuestion.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
-import { ArrivedQuestion } from "./Updates.tsx";
+import { FeatureUpdates, type FeatureUpdateReading } from "./feature-update.tsx";
+import { ArrivedQuestion, shownUpdateAction } from "./Updates.tsx";
 import { TrustComputer } from "./TrustComputer.tsx";
 import { UnclaimedCover, useMarkCode, useUnclaimed } from "./setup/Unclaimed.tsx";
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
@@ -108,18 +109,22 @@ function firstControl(): HTMLElement | undefined {
 function ShellContexts({
   openClaw,
   openSettings,
+  updates,
   covered,
   children,
 }: {
   openClaw: () => void;
   openSettings: (section?: SettingsSection, openClaw?: boolean, row?: string | null) => void;
+  updates: FeatureUpdateReading;
   covered: boolean;
   children: ReactNode;
 }) {
   return (
     <OpenOpenClawUpdates.Provider value={openClaw}>
       <OpenSettings.Provider value={openSettings}>
-        <ChatCovered.Provider value={covered}>{children}</ChatCovered.Provider>
+        <FeatureUpdates.Provider value={updates}>
+          <ChatCovered.Provider value={covered}>{children}</ChatCovered.Provider>
+        </FeatureUpdates.Provider>
       </OpenSettings.Provider>
     </OpenOpenClawUpdates.Provider>
   );
@@ -514,6 +519,13 @@ export function App({
                   {drawn !== "shell" && settings}
                   {drawn === "shell" ? (
                     <ShellContexts
+                      updates={{
+                        connection: state.connection,
+                        app:
+                          !updated.working &&
+                          shownUpdateAction(updated.snapshot, updated.pending) !== null,
+                        engine: updated.engine,
+                      }}
                       openClaw={openOpenClawUpdates}
                       openSettings={openSettings}
                       covered={!!settings}

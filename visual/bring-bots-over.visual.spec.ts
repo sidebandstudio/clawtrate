@@ -671,6 +671,47 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("choose"));
       });
 
+      if (theme === "dark")
+        test("#8666: losing support for Ask before changes leaves the import blocked", async ({
+          page,
+        }) => {
+          const opened = await choose(page, theme);
+          const ask = opened.getByRole("radio", { name: "Ask me first" });
+          await ask.click();
+          await expect(ask).toBeChecked();
+          await page.evaluate(() => {
+            (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState(
+              (state) => {
+                const { reviewsStarts: _previous, ...rest } = state;
+                return {
+                  ...rest,
+                  connection: { ...state.connection, serverVersion: "9.0.0" },
+                  engineUpdate: { phase: "available", current: "9.0.0", newest: "9.1.0" },
+                };
+              },
+            );
+          });
+          await expect(ask).toBeDisabled();
+          await expect(
+            opened.getByRole("radio", { name: "Let it work without asking" }),
+          ).not.toBeChecked();
+          await expect(opened.getByRole("button", { name: "Bring 4 bots over" })).toBeDisabled();
+          const view = opened.getByRole("button", { name: "View engine updates" });
+          await expect(view).toBeVisible();
+          await page.mouse.move(0, 0);
+          await picture(page, name("engine-needed"));
+          await view.click();
+          await expect(opened).toHaveCount(0);
+          await expect(settingsPage(page).getByTestId("updates-computers")).toContainText("9.1.0");
+          expect(
+            await page.evaluate(() =>
+              (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.some(
+                ({ type }) => type === "importStart",
+              ),
+            ),
+          ).toBe(false);
+        });
+
       test("#5850: the new bots start on working without asking, and with Ask me first a routine waits", async ({
         page,
       }) => {

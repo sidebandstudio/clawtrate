@@ -24,6 +24,9 @@ export const GIVEN_FILE_REFUSED = {
  */
 export const GIVEN_FILES_UNSHOWN = "This bot comes with files. Import it on your computer.";
 
+export const IMPORT_NEEDS_FILE_CHECK =
+  "Update Clawtrate on this computer before importing a bot with files.";
+
 /** A file of a later format than this version reads. */
 export const NEEDS_NEWER = "This file needs a newer Clawtrate. Update Clawtrate, then try again.";
 

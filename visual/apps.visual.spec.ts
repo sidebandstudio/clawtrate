@@ -4,6 +4,7 @@
 import { type Page, test } from "@playwright/test";
 import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/bridge.ts";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
+import { PAGE_ENGINE_UPDATE, PAGE_UPDATE } from "../packages/core/src/page-merge.ts";
 import { timesSaid, watchLiveRegions } from "./live-regions.ts";
 import { BUDGET } from "../tools/budget-page.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -38,6 +39,46 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
         else await expect(inside(page).getByRole("img", { name: /^Squat, one-rep/ })).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(`app-${scene}-dark-${size.name}.png`);
+      });
+
+    for (const target of ["app", "engine"] as const)
+      test(`#8666: a saved page keeps the change when the ${target} needs an update`, async ({
+        page,
+      }) => {
+        await openFixture(page, ALONE("filled", "app-budget"));
+        const toggle = inside(page).getByRole("switch", { name: BUDGET.toggle });
+        await expect(toggle).toBeChecked();
+        await page.evaluate(
+          ({ why, engine }) => {
+            const { clawtrateFixture: fixture } = window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+                invoke(command: { type: string }): Promise<unknown>;
+              };
+            };
+            const invoke = fixture.invoke.bind(fixture);
+            fixture.invoke = async (command) =>
+              command.type === "setAppValues" ? { outcome: "refused", why } : invoke(command);
+            fixture.setState((state) => ({
+              ...state,
+              connection: { ...state.connection, pageEdits: !engine, computer: "Studio" },
+            }));
+          },
+          { why: target === "app" ? PAGE_UPDATE : PAGE_ENGINE_UPDATE, engine: target === "engine" },
+        );
+        await toggle.uncheck();
+        const bar = page.getByRole("group", { name: "1 entry not saved" });
+        await expect(bar).toContainText(
+          target === "app"
+            ? "The Clawtrate app on this device needs an update"
+            : "The engine on Studio needs an update",
+        );
+        await expect(toggle).not.toBeChecked();
+        await expect(bar.getByRole("button", { name: "Try again" })).toHaveCount(
+          target === "app" ? 1 : 0,
+        );
+        await settle(page);
+        await expect(page).toHaveScreenshot(`saved-page-${target}-needed-dark-${size.name}.png`);
       });
 
     test("#6634: a set's weight and reps are typed, and its form lines up with the page", async ({

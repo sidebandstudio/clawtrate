@@ -3727,11 +3727,16 @@ const MAX_CALL_VOICE_CHARS = 100;
 
 /** The longest file path a command may name. */
 const MAX_FILE_PATH_CHARS = 4096;
+export const SKILL_NEEDS_CHECK =
+  "Update Clawtrate on your bots' machine to check this skill before removing it.";
+
 /** The engine's own bounds on a skill: its name, description and file (`skill-edits.ts`). */
 export const MAX_SKILL_DESCRIPTION_CHARS = 1024;
 export const MAX_SKILL_FILE_BYTES = 1024 * 1024;
 /** Bots one share may name at once. */
 const MAX_BOTS_SHARED_WITH = 200;
+
+export const REFERENCE_NEEDS_CHECK = "Update Clawtrate on your bots' machine before adding a file.";
 
 /** The longest file a person gives a bot to use (#3857), as the engine takes it. */
 export const MAX_REFERENCE_BYTES = 1024 * 1024;
