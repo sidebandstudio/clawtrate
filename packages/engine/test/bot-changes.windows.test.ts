@@ -1507,6 +1507,8 @@ it.each(["could", "couldn't"])(
     run.ends([other.turnId]);
     const [last] = await e.changes(e.me);
     expect(last).toMatchObject({ what: "skill", name: "invoices", by: ME });
+    // Either run may have taken the files away, also one that couldn't see them as it began.
+    expect(rowsOf(e, "skill")).toContainEqual(["", "found in a run"]);
   },
 );
 
