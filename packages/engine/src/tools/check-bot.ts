@@ -54,6 +54,26 @@ export const CHECK_BOT_WORDS = {
     "and what you did, and stop.",
 } as const;
 
+/** Said with any of those when the bot may have worked on what its newest failed run was given. */
+export const CHECK_FIRST =
+  "It isn't known whether the bot got that message. Tell the person to check what the bot did " +
+  "before they send it again.";
+
+/** What stands for the words above that end in Try again, beside `CHECK_FIRST`. */
+const UNTRIED: Readonly<Record<string, string>> = {
+  [CHECK_BOT_WORDS.unclear]:
+    "Tell the person what you found. check_for_update says whether a newer Clawtrate is out.",
+  [CHECK_BOT_WORDS.worked]: "The repair worked. Tell the person what you did.",
+};
+
+/**
+ * Whether the card of the failed `turn` says to check what the bot did before it is sent again: its
+ * program ended before it showed that it had the message, or it is the turn of a message or an
+ * answer that was given to a run and that nothing more was heard of, so it never began.
+ */
+const maybeGiven = ({ failureKind, failureDetail, startedAt }: Turn): boolean =>
+  failureDetail !== undefined && (failureKind === "process-ended" || startedAt === null);
+
 /** What a look found: what is wrong, each with what can be done, and what isn't known. */
 interface Found {
   wrong: string[];
@@ -357,7 +377,9 @@ export const checkBot = defineTool({
       // A time limit is a stop. There is no failed message to try again.
       limit && (next === CHECK_BOT_WORDS.unclear || next === CHECK_BOT_WORDS.worked)
         ? "Tell the person what you found."
-        : next,
+        : turn && maybeGiven(turn)
+          ? `${CHECK_FIRST} ${UNTRIED[next] ?? next}`
+          : next,
     ].join("\n");
   },
 });

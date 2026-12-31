@@ -5,9 +5,10 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { expect, it, onTestFinished } from "vitest";
 import { clockTime } from "../src/checkins/commands.ts";
-import { CHECK_BOT_WORDS, checkBot } from "../src/tools/check-bot.ts";
+import { CHECK_BOT_WORDS, CHECK_FIRST, checkBot } from "../src/tools/check-bot.ts";
 import { createRunChecks, type RunChecks } from "../src/tools/run-checks.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
+import { stoppedUnsaidLine } from "../src/turns/commands.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
 import { connect, SECRET, serve } from "./socket.ts";
@@ -164,6 +165,74 @@ it("#7340: a time limit counts ahead of an older failure and a manual stop does 
   other.commit("turn.stop", { turnId });
   other.commit("turn.end", { turnId, status: "stopped" });
   expect(await other.look(other.runs("ada"))).toContain(CHECK_BOT_WORDS.well);
+});
+
+/** Kit's newest failed run, whose card says to check first what Kit did. */
+const CHECKED_FIRST: [string, (e: ReturnType<typeof bench>) => void][] = [
+  [
+    "the program ended before it showed that it had the message",
+    (e) => {
+      const turnId = e.runs("kit");
+      e.commit("turn.hand", { turnId, told: [] });
+      const line = stoppedUnsaidLine("Codex", "Kit");
+      const said = { failureMessage: line, failureDetail: line };
+      e.fails(turnId, { failureKind: "process-ended", ...said });
+    },
+  ],
+  ...([{ silent: true }, { stopped: true }, {}] as const).map(
+    (why): [string, (e: ReturnType<typeof bench>) => void] => [
+      `a message said into the run got no answer: ${Object.keys(why)[0] ?? "the engine ended"}`,
+      (e) => {
+        const turnId = e.runs("kit", { canSteer: true });
+        e.commit("turn.hand", { turnId, told: [] });
+        e.commit("message.send", { taskId: e.main("kit"), text: "And this." });
+        const messageId = e.record.snapshot(e.main("kit")).messages.at(-1)!.id;
+        e.commit("message.hand", { messageId });
+        e.commit("message.requeue", { messageId, ...why });
+      },
+    ],
+  ),
+];
+
+it.each(CHECKED_FIRST)(
+  "#6186: when %s, it passes on to check first what the bot did, whatever it finds",
+  async (_, fails) => {
+    const e = bench();
+    fails(e);
+    const turnId = e.runs("ada");
+    const { state } = e.program;
+    const says = async (next: string) => {
+      const said = await e.look(turnId);
+      expect(said).toContain(next);
+      expect(said).toContain(CHECK_FIRST);
+      expect(said).not.toMatch(/Try again/u);
+    };
+    await says("Tell the person what you found.");
+    e.program.state = "not-found";
+    await says(CHECK_BOT_WORDS.repair);
+    e.checks.repaired(turnId, () => true);
+    await says(CHECK_BOT_WORDS.stop);
+    e.checks.repaired(turnId, () => true);
+    e.program.state = state;
+    await says("The repair worked.");
+  },
+);
+
+it("#6186: any other failure still leaves Try again to the person", async () => {
+  const line = "This conversation is too long. Start a new task.";
+  for (const failure of [
+    { failureKind: "process-ended" },
+    { failureKind: "busy", failureDetail: "Overloaded" },
+    { failureKind: "other", failureMessage: line, failureDetail: line },
+  ]) {
+    const e = bench();
+    const turnId = e.runs("kit");
+    e.commit("turn.hand", { turnId, told: [] });
+    e.fails(turnId, failure);
+    const said = await e.look(e.runs("ada"));
+    expect(said).toContain(CHECK_BOT_WORDS.unclear);
+    expect(said).not.toContain(CHECK_FIRST);
+  }
 });
 
 it("#1649: a bot that can't start a run at all is told as wrong, by its reason, with no run that failed", async () => {
