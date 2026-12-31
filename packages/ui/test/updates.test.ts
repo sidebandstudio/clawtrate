@@ -268,11 +268,11 @@ it("#8656: a connection that couldn't be verified sends nobody to fetch an insta
     for (const device of ["Windows", "Mac"])
       for (const install of installs)
         // Nor does another failed try that still stands beside it.
-        for (const lastFailure of [undefined, other]) {
-          const { html } = render(state, { install, lastFailure }, null, null, device);
+        for (const tried of [{}, { lastFailure: other }]) {
+          const { html } = render(state, { install, ...tried }, null, null, device);
           expect(html).toContain(failed + why + "<");
           expect(html).not.toMatch(NO_WAY_BY_HAND);
-          expect(shownUpdateAction({ ...snapshot, install, lastFailure, state }, null, true)).toBe(
+          expect(shownUpdateAction({ ...snapshot, install, ...tried, state }, null, true)).toBe(
             stage === "check" ? "Try again" : "Check for updates",
           );
         }
