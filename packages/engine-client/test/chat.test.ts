@@ -84,9 +84,11 @@ describe("chat on the engine", () => {
       mine: (key: string) => key,
     } as unknown as Viewer;
     const given = {
-      ...{ type: "answerQuestion", key: "task", questionId: "run:q" },
+      type: "answerQuestion" as const,
+      key: "task",
+      questionId: "run:q",
       answers: { answer: ["Blue"] },
-    } as const;
+    };
     await TASK_COMMANDS.answerQuestion({ ...given, liveOnly: true }, viewer);
     await TASK_COMMANDS.answerQuestion(given, viewer);
     const payload = { turnId: "run", requestId: "q", answer: { text: "Blue" } };

@@ -109,6 +109,7 @@ async function open(
       ...{ connection: state.connection, sidebar: state.sidebar, selection },
       ...{ catchingUp: false, onePane: false, inert: false, interactive: true },
       ...{ onOpen: () => {}, onShowList: () => {}, onShowWaiting: () => false },
+      onShowCard: () => {},
       ...{ onOpenSettings: () => {}, onNewBot: () => {} },
       ...more,
     });
