@@ -1608,6 +1608,39 @@ describe("a bot team's sheet", () => {
       expect(back.asks()).toBe(false);
     });
 
+  it("#8019: a removed bot and a new one with its name have distinct choices and roles", async () => {
+    const team = {
+      ...TEAM,
+      members: [TEAM.members[0]!, { botId: "old", role: "Dig", removed: "June" }],
+    };
+    const page = await settings(stateOf({}, { botTeams: [team] }));
+    await page.press("Edit team");
+    const boxes = page.all(({ props }) => props.type === "checkbox");
+    expect(boxes.map(({ props }) => props["aria-label"])).toEqual([
+      "Pip",
+      "June",
+      "June was removed.",
+    ]);
+    await page.call(boxes[1], "onChange");
+    await page.submit();
+    const roles = page.all(
+      ({ type, props }) => type === "label" && props.className === "b-field sp-team-role",
+    );
+    expect(roles.map(textOf)).toEqual(["Pip", "June was removed.", "June"]);
+    const live = roles[2]!.findAll(({ type }) => type === "textarea")[0];
+    await page.call(live, "onChange", { target: { value: "Plant" } });
+    await page.submit();
+    expect(page.sent.find(({ type }) => type === "updateBotTeam")).toMatchObject({
+      team: {
+        members: [
+          { botId: "pip" },
+          { botId: "old", role: "Dig" },
+          { botId: "june", role: "Plant" },
+        ],
+      },
+    });
+  });
+
   it.each(["draws Settings afresh, as ⌘, does", "closes Settings, as a notification does"])(
     "#5912: a new team at Set roles is there whole after something %s, and is made as it was entered",
     async (what) => {
