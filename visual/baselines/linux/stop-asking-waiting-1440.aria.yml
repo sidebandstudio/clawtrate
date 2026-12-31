@@ -69,7 +69,8 @@
       - button "More for your message"
     - region "Let Otto work without asking you first? Needs your answer.":
       - heading "Let Otto work without asking you first?" [level=2]
-      - paragraph: From its next run, Otto changes things and runs commands without asking you. This run still asks. You can turn Ask before changes back on in Otto's settings.
+      - paragraph: From its next run, Otto changes things and runs commands without asking you. This run still asks. Ask before changes can be turned back on.
+      - button "Open Ask before changes for Otto": Open Ask before changes
       - button "Allow"
       - button "Don't allow"
     - group "Otto, waiting for you.": Waiting for you

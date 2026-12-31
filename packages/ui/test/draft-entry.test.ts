@@ -134,8 +134,16 @@ it("#6864: an answer beside words an older build kept is a message with all of b
       const next = await openWindow();
       next.boxBegun(HOME, words);
       const seen = await wherever(() => next.writeWords(HOME, now, answer("q2")));
+      // When two different drafts go, the words go first and the recipient hold goes last.
+      const clearsHold = now === "" && entry !== alone;
+      if (clearsHold) {
+        const recipient = `clawtrate.draft-hand-to.${HOME}`;
+        expect(ends.at(-2)?.get(recipient)).toBe("null");
+        expect(ends.at(-1)?.has(recipient)).toBe(false);
+        expect(seen.at(-2)).toEqual(["", null]);
+      }
       expect(seen.at(-1)).toEqual(now === "" ? ["", null] : [now, "q2"]);
-      for (const each of seen.slice(0, -1)) expect(each).toEqual([words, null]);
+      for (const each of seen.slice(0, clearsHold ? -2 : -1)) expect(each).toEqual([words, null]);
     }
   }
 });
@@ -203,7 +211,8 @@ it("#6864: what a window's words are for changes only with those very words kept
   expect(await opened()).toEqual(["The north one please", null]);
   there.writeWords(HOME, "Water the beds", answer("q2"));
   here.setDraftAnswers(HOME, "q1");
-  expect(await opened()).toEqual(["Water the beds", "q2"]);
+  // Beside words of another window that it wasn't drawn with (#5866), they are a message.
+  expect(await opened()).toEqual(["The north one please\nWater the beds", null]);
   // Drawn with words another window has changed since: nothing says what they are for.
   const late = await openWindow();
   late.boxBegun(HOME, "The north one please");
@@ -280,4 +289,15 @@ it("#6927: a draft refused before is kept once there is room, with what it is fo
     page.storeAgain(HOME, { gatewayId: "e1", taskKey: "t1" });
     expect(await opened()).toEqual(["The north one", meant]);
   }
+});
+
+it("#8470: what was typed after a message that goes keeps its indent and its last space", async () => {
+  const page = await openWindow();
+  const left = (words: string) => {
+    page.writeWords(HOME, words, message);
+    return page.withoutSent(HOME, "  First");
+  };
+  expect(left("  First\n\n    if ready:\n        run()")).toBe("    if ready:\n        run()");
+  expect(left("  First second ")).toBe("second ");
+  expect(left("  First \n ")).toBe("");
 });

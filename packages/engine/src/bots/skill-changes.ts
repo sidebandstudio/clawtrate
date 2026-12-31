@@ -31,6 +31,8 @@ export function skillMoved({ setting, botId, from, to }: SettingChange) {
 
 export const OWN_SKILL_WORDS = {
   removed: (bot: string, name: string) => `${bot} removed its skill ${nameInWords(name)}.`,
+  keptOther: (bot: string, name: string) =>
+    `${bot} removed one copy of its skill ${nameInWords(name)}. Codex still has its copy.`,
   back: (bot: string, name: string) => `${bot} put its skill ${nameInWords(name)} back.`,
   /** The line of each, once it is undone. */
   hasAgain: (bot: string, name: string) => `${bot} has its skill ${nameInWords(name)} again.`,
@@ -39,10 +41,11 @@ export const OWN_SKILL_WORDS = {
 } as const;
 
 /** The sentence of a line once it is undone. */
-export function ownSkillUndone(change: SettingChange, state: StateView): string {
+export function ownSkillUndone(change: SettingChange, state: StateView, keptOther = false): string {
   const bot = state.bot(change.botId)?.name ?? "";
   const { name, back } = skillMoved(change);
-  return back ? OWN_SKILL_WORDS.removedAgain(bot, name) : OWN_SKILL_WORDS.hasAgain(bot, name);
+  if (!back) return OWN_SKILL_WORDS.hasAgain(bot, name);
+  return keptOther ? OWN_SKILL_WORDS.keptOther(bot, name) : OWN_SKILL_WORDS.removedAgain(bot, name);
 }
 
 /** Neither agent program loads the bot's skill now, so the list it last reported drops it. */
@@ -60,13 +63,13 @@ export function putSkillBack(
   { has, inArchive, remove, putBack }: Pick<OwnSkills, "has" | "inArchive" | "remove" | "putBack">,
   change: SettingChange,
   by: By,
-): { reason: string } | undefined {
+): { reason: string } | "keptOther" | undefined {
   const { name, back, archived } = skillMoved(change);
   const { botId } = change;
-  if (has(botId, name) !== back && inArchive(botId, archived) === back) return undefined;
+  if (!back && has(botId, name) && !inArchive(botId, archived)) return undefined;
   const moved = back ? remove(botId, name, by, archived) : putBack(botId, archived, by);
-  if (!("refused" in moved)) return undefined;
-  return { reason: back ? SETTING_CHANGE_CHANGED_SINCE : moved.refused };
+  if ("refused" in moved) return { reason: back ? SETTING_CHANGE_CHANGED_SINCE : moved.refused };
+  return "keptOther" in moved && moved.keptOther ? "keptOther" : undefined;
 }
 
 export const SKILL_CHANGE_DECIDERS: Record<string, Decider> = {
@@ -84,6 +87,7 @@ export const SKILL_CHANGE_DECIDERS: Record<string, Decider> = {
       return { refused: "That task is not the bot's." };
     const [skill, folder] = [String(name), String(archived)];
     const key = ownSkillKey(bot.id, skill);
+    const keptOther = command.payload.keptOther === true;
     const [from, to] = back === true ? [folder, THERE] : [THERE, folder];
     const change: SettingChange = {
       changeId: command.id,
@@ -96,14 +100,19 @@ export const SKILL_CHANGE_DECIDERS: Record<string, Decider> = {
     return {
       events: [
         ...settingWritten(state, key, command.id),
-        ...(back === true ? [] : [skillGone(bot.id, skill)]),
+        ...(back === true || (keptOther && bot.agent === "codex")
+          ? []
+          : [skillGone(bot.id, skill)]),
         {
           kind: "message.sent",
           taskId: task.id,
           payload: {
             messageId: newId(),
             role: "system",
-            text: OWN_SKILL_WORDS[back === true ? "back" : "removed"](bot.name, skill),
+            text: OWN_SKILL_WORDS[back === true ? "back" : keptOther ? "keptOther" : "removed"](
+              bot.name,
+              skill,
+            ),
             status: "whole",
             ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
             change,

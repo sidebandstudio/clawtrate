@@ -68,6 +68,13 @@ async function disconnect(page: Page) {
   return ask;
 }
 
+test("#8427: Escape from Connect Google returns the keyboard to Add app", async ({ page }) => {
+  await connections(page, "on");
+  await connect(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Add app", exact: true })).toBeFocused();
+});
+
 test.describe("Google on a phone in landscape", () => {
   test.use(contextFor({ name: "landscape", width: 844, height: 390, phone: true }));
 

@@ -4,6 +4,7 @@
 // docs/research/grok-bot-flows.md §5.6. Every function here is pure apart from
 // the raw table, which keeps the exact gateway payloads off the state snapshots.
 
+import { widgetCall } from "./widgets.ts";
 import type {
   ApprovalAccess,
   ApprovalCard,
@@ -25,6 +26,7 @@ import { filePathsOf } from "./file-paths.ts";
 import type { ReferenceRead } from "./memory.ts";
 import { neverRan, notRunCause, startSeen } from "./not-run.ts";
 import { steersInto } from "./no-reply.ts";
+import { personRowFrom, rowAt } from "./row-places.ts";
 import type { MessageFile, Transcript, TranscriptItem, WeekLimitRefused } from "./types.ts";
 import { capId, digestOf, extendDigest, jsonLength, sameDigest, type Digest } from "./bounds.ts";
 import {
@@ -85,6 +87,24 @@ export const TERMINAL_RUN_STATES: readonly RunState[] = [
 
 export function isTerminal(state: RunState): boolean {
   return TERMINAL_RUN_STATES.includes(state);
+}
+
+export function widgetsByRun(runs: Run[]): Map<string, string[]> {
+  const placed = new Set<string>();
+  const byRun = new Map<string, string[]>();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i]!;
+    if (!isTerminal(run.state)) continue;
+    for (const { engineTool, engineTitle, status } of run.steps) {
+      if (engineTool !== "make_widget" && engineTool !== "update_widget") continue;
+      if (status !== "done" || !engineTitle) continue;
+      const { id } = widgetCall(engineTitle);
+      if (!id || placed.has(id)) continue;
+      placed.add(id);
+      byRun.set(run.id, [...(byRun.get(run.id) ?? []), id]);
+    }
+  }
+  return byRun;
 }
 
 /** A run that is doing or about to do work: running, waiting or stopping. */
@@ -568,14 +588,16 @@ export type Run = {
   retryFiles?: "held" | "gone";
   /**
    * On the engine, on a run its plan's limit stopped, once the person asked for its message to go
-   * again at the reset, `at`: it waits, went (`sent`), or didn't, as the engine wasn't running then
-   * (`missed`) or its bot couldn't run (`not-sent`). None once anything else ended the wait.
+   * again at the reset, `at`: it waits, went (`sent`), or didn't, as the engine wasn't running in
+   * time (`missed`), its bot couldn't run (`not-sent`) or had moved (`moved`). None once a person
+   * ended the wait. `triedAt`: on `sent`, when it went, only where that was late.
    * `week`: on `not-sent`, the weekly limit that held its bot then, and when new work can start;
    * not there for any other reason, or from an engine that doesn't say.
    */
   atReset?: {
     at: number;
-    state: "waiting" | "sent" | "missed" | "not-sent";
+    state: "waiting" | "sent" | "missed" | "not-sent" | "moved";
+    triedAt?: number;
     week?: Pick<WeekLimitRefused, "tokens" | "resetsAt">;
   };
   /** The direct address now answers as another gateway. This run's message stays here. */
@@ -676,6 +698,10 @@ export type Run = {
   stopUnconfirmed?: true;
   /** On the engine: the run's message went again, from any device, and that one is in its task. */
   sentAgain?: true;
+  /** On the engine: how many of the person's messages Try again sends, when more than one. */
+  sendsAgain?: number;
+  /** The other computer the failed run ran on, even when its error doesn't name one. */
+  failedOn?: string;
   /** Highest per-run `agent` event seq seen, for gap detection. */
   lastSeq: number | null;
   /** The terminal lifecycle or chat event's structured fields, when it carried any. */
@@ -801,6 +827,8 @@ export type Run = {
    * Absent on a gateway's run and on a turn that is not running.
    */
   steerable?: boolean;
+  /** On another computer, files can go only at the start of a run, even when words can join. */
+  filesWait?: true;
   /**
    * A history read asked after the run ended held every row of it (`historyCoversRun`): what
    * history shows after its messages is all the gateway wrote of it. Only then is the run said to
@@ -852,8 +880,9 @@ export type Run = {
    */
   turnLimit?: number;
   /**
-   * The gateway is retrying the model request by itself (`run_status` `retrying`): which attempt
-   * of how many, and why (`rate_limit`, …). Absent once the model answers again (F-082).
+   * The bot's program is retrying the model request by itself (`task.trying-again`, or a gateway's
+   * `run_status` `retrying`): which attempt of how many, and why (`rate_limit`, …). Absent once the
+   * model answers again (F-082).
    */
   retry?: { attempt: number; of: number; reason: string | null };
   /** Paths of fields cut to their bound; a cut `text` is not extended by later deltas. */
@@ -1074,7 +1103,13 @@ export type OutgoingMessage = {
   gatewayId?: string;
 };
 
-export type OutgoingAttachmentInfo = { fileName: string; mimeType: string; sizeBytes: number };
+export type OutgoingAttachmentInfo = {
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  /** As `SentAttachment.fileId`, once the engine has the message. */
+  fileId?: string;
+};
 
 /**
  * One option of a question. `index` is its place in the gateway's list and
@@ -4180,6 +4215,16 @@ function rowIdempotencyKey(message: RawRecord): string | null {
 }
 
 /**
+ * The time an item stands at among the rows: its own, but for a person's message the bot was given
+ * later, which stands below what came while it waited (#6307). Null for an item with no time.
+ */
+export const standsAt = ({
+  timestamp,
+  wentAt,
+}: Pick<TranscriptItem, "timestamp" | "wentAt">): number | null =>
+  timestamp === null ? null : (wentAt ?? timestamp);
+
+/**
  * Whether a row key names a message this client kept pictures of, to find that copy
  * (`readSentPicture`): its own id, bare or with `:user` after it, or, for a message that isn't a
  * steer, `:user` after the run id its send's answer named. This is a lookup of the client's own
@@ -4242,19 +4287,14 @@ export function saidErrorRow(run: Run): string | undefined {
 /**
  * The person's message that comes after a run's anchor, under which the run's ending is drawn: by
  * where the anchor stands in the transcript, since the anchor may be another session's message,
- * an assistant row (#645). An anchor the transcript doesn't show keeps the earlier rule (the user
- * message after it among the person's own). Null: the ending goes last.
+ * an assistant row (#645). For an anchor the transcript doesn't show, the first of the person's
+ * messages it does. Null: the ending goes last.
  */
 export function userMessageAfter(
   items: ReadonlyArray<{ id: string; role: string }>,
   anchor: string,
 ): string | null {
-  const at = items.findIndex((item) => item.id === anchor);
-  if (at < 0) {
-    const users = items.filter((item) => item.role === "user").map((item) => item.id);
-    return users[users.indexOf(anchor) + 1] ?? null;
-  }
-  return items.slice(at + 1).find((item) => item.role === "user")?.id ?? null;
+  return items[personRowFrom(items, rowAt(items, anchor) + 1)]?.id ?? null;
 }
 
 /**
@@ -4302,8 +4342,8 @@ export function cutRow(
 ): { kind: "echo" | "incomplete"; itemId: string } | null {
   if (run.state !== "stopped" && run.state !== "failed") return null;
   const group = items.slice(
-    items.findIndex((item) => item.id === run.anchorItemId) + 1,
-    at === null ? undefined : items.findIndex((item) => item.id === at),
+    rowAt(items, run.anchorItemId) + 1,
+    at === null ? undefined : rowAt(items, at),
   );
   const last = [...group]
     .reverse()

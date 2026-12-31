@@ -33,8 +33,11 @@ import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, View } from "react-native";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
+import { mayUpdateAgent, updateForRun } from "../../../../packages/ui/src/setup/agent-update.ts";
+import { AGENT_FACTS, FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { awayWords } from "../../../../packages/ui/src/background-engine.ts";
+import { startInstead } from "../../../../packages/ui/src/bots/reviewed-start.ts";
 import {
   carryOnWith,
   providerName,
@@ -69,6 +72,7 @@ import { routineActionTarget } from "../presentation/routines.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { notAvailable } from "../not-available.ts";
 import { useRunNow } from "../run-now.ts";
+import { watchMachine } from "../engine.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { CodeBlock, copy } from "./ActionCard.tsx";
@@ -173,7 +177,10 @@ const NO_TASKS: readonly Task[] = [];
 /** Run now in a chat, with the status of the press and the chat it started. */
 function useRoutineRunNow(id: string | undefined) {
   const { client } = useRuntime();
-  const state = useSyncExternalStore(id ? client.store.subscribe : unchanging, client.store.get);
+  const state = useSyncExternalStore(
+    id ? watchMachine(client.store) : unchanging,
+    client.store.get,
+  );
   const held = id ? state.routines.routines.find((each) => each.id === id) : undefined;
   const run = useRunNow(
     held,
@@ -317,9 +324,11 @@ export function TurnError({
   const { c } = useTheme();
   const { client, send, redact, engine } = useRuntime();
   const { limit } = row;
-  // Only a card a usage limit stopped follows the subscriptions, the bot's and its run's wait.
+  // Only the last failed run follows its program. Earlier failures are history.
+  const last =
+    row.help && client.store.get().transcripts[env.taskKey]?.runs.at(-1)?.id === row.runId;
   const state = useSyncExternalStore(
-    limit === null ? unchanging : client.store.subscribe,
+    limit === null && !last ? unchanging : watchMachine(client.store),
     client.store.get,
   );
   const accounts = state.accounts.accounts;
@@ -372,11 +381,28 @@ export function TurnError({
   // Its writes only on a connection that is connected and may manage, as the engine's other writes.
   const live = state.connection.status === "connected" && state.connection.canManage;
   const other = used && live && !movedTo ? carryOnWith(used.account, accounts, now) : undefined;
+  const held = state.bots.find((each) => each.id === env.botId)?.google?.choice !== undefined;
+  const instead =
+    other && binding ? startInstead(state.accounts, other, binding, { bot: env.bot, held }) : null;
   // As the Mac's: the person's own message, the chat's last, can go again at the reset the run
   // gave, where the engine holds that wait and the person may send. One that waits stands until
   // the engine says what became of it.
   const transcript = state.transcripts[env.taskKey];
   const run = transcript?.runs.find((each) => each.id === row.runId);
+  const program = last && state.engineAgents?.find((each) => each.agent === binding?.provider);
+  const bot = program && state.bots.find((each) => each.id === env.botId);
+  const update =
+    program &&
+    bot &&
+    run &&
+    updateForRun(program, bot, run, transcript?.runs.at(-1)) &&
+    live &&
+    mayUpdateAgent(state.connection) &&
+    program.canUpdate &&
+    !program.updating &&
+    !program.updateWaits
+      ? AGENT_FACTS[program.agent].name
+      : null;
   const asked = transcript?.items.find((item) => item.id === run?.anchorItemId);
   const waits = run?.atReset?.state === "waiting" ? run.atReset.at : null;
   const resets = waits ?? limit?.resetsAt ?? null;
@@ -511,7 +537,7 @@ export function TurnError({
   };
 
   const yesTo = useYesToChange();
-  /** Move: one write, the Mac's (`UsedUp`), the bot's model and effort kept. */
+  /** Move: one write, the bot's model and effort kept unless the card says otherwise (`instead`). */
   const move = async (withoutAsking?: string) => {
     if (!other || !binding || pressing.current) return;
     pressing.current = true;
@@ -523,8 +549,8 @@ export function TurnError({
         botId: binding.botId,
         account: other.id,
         provider: other.provider,
-        model: binding.model ?? "",
-        effort: binding.effort,
+        model: instead?.model ?? binding.model ?? "",
+        effort: instead ? instead.effort : binding.effort,
         ...(withoutAsking === undefined ? {} : { withoutAsking }),
         stamp: await screenStamp(
           { getState: client.store.get, subscribe: client.store.subscribe },
@@ -698,6 +724,11 @@ export function TurnError({
             ]
           : [],
       )}
+      {instead && (
+        <Txt testID="turn-error-move-model" size={S["text-sm"]} color="text-muted">
+          {redact(instead.line)}
+        </Txt>
+      )}
       {refused && (
         <Txt testID="turn-error-refused" size={S["text-sm"]} color="danger">
           {refused}
@@ -779,7 +810,9 @@ export function TurnError({
           {helps && (
             <Button
               testID="turn-error-help"
-              label={HELP_WORDS.title}
+              label={update ? FIRST_RUN_WORDS.update : HELP_WORDS.title}
+              spoken={update ? `${FIRST_RUN_WORDS.update} ${update}` : HELP_WORDS.title}
+              {...(update && { hint: "Opens Get help." })}
               onPress={() => setHelpOpen(true)}
             />
           )}

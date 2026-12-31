@@ -105,7 +105,8 @@ async function opened(card: ReactElement, listed = true, folded = false) {
     ...{ taskKey: HERE, bot: LARK, bots: state.bots, connection: state.connection },
     transcript: { items: [], runs: [], approvals: [], questions: [] },
     ...{ runOf: () => undefined, transcripts: { [HERE]: answer } },
-    openTask: (botId: string, key: string) => went.push(`${botId}/${key}`),
+    openTask: (botId: string, key: string, answer?: { messageId: string }) =>
+      went.push(answer ? `${botId}/${key}#${answer.messageId}` : `${botId}/${key}`),
   } as unknown as CardEnv;
   const bridge = {
     getState: () => state,
@@ -226,6 +227,31 @@ it("#6763: a folded line offers no way to a task that can't be opened, or before
   const { answer: _, ...unanswered } = item.handedTo!;
   const working = createElement(HandedCard, { item, handed: { ...unanswered, state: "open" } });
   expect((await opened(working, true, true)).beside).toEqual([]);
+});
+
+it("#6802: a person's message opens the very answer in the other bot's task, folded and opened, by its id there and never this chat's copy", async () => {
+  const at = (theirId?: string) =>
+    createElement(HandedCard, {
+      item,
+      handed: {
+        ...item.handedTo!,
+        state: "open",
+        answer: { ...item.handedTo!.answer!, ...(theirId && { theirId }) },
+      },
+    });
+  for (const folded of [true, false]) {
+    const { beside, ways, went } = await opened(at("j2"), true, folded);
+    await press((folded ? beside : ways)[0]!);
+    expect(went).toEqual([`moss/${THEIRS}#j2`]);
+    expect(takeReturnPoint(HERE)?.domId).toBe("card-handed-m1");
+    // From an engine that doesn't say which it was, the task alone: nothing is guessed.
+    const older = await opened(at(), true, folded);
+    await press((folded ? older.beside : older.ways)[0]!);
+    expect(older.went).toEqual([`moss/${THEIRS}`]);
+    // One that isn't in this person's list stays closed to them, however well it is named.
+    const closed = await opened(at("j2"), false, folded);
+    expect([...closed.beside, ...closed.ways]).toEqual([]);
+  }
 });
 
 /** What a message takes up as it is written, before it is drawn, in a chat 600 high. */

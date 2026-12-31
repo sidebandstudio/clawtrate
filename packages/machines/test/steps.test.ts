@@ -899,6 +899,7 @@ describe("update", () => {
 });
 
 describe("remove", () => {
+  const expectedEngine = { engineId: ENGINE_ID, running: true };
   /** The script read no lingering: a Mac has none. */
   const REMOVED_ON_A_MAC = { state: "removed", lingering: null, lingerOffCommand: null };
 
@@ -922,16 +923,16 @@ describe("remove", () => {
     const transport = fakeTransport(
       removeTable(json({ installed: false, unit: "/x", removed: true })),
     );
-    expect(await remove(transport, "box")).toEqual(REMOVED_ON_A_MAC);
+    expect(await remove(transport, "box", expectedEngine)).toEqual(REMOVED_ON_A_MAC);
     expect(runs(transport)).toEqual([TUNNEL_OFF, UNINSTALL, STATUS, REMOVE]);
   });
 
-  it("says whether lingering is still on, with the line to turn it off only when it is", async () => {
+  it("#8543: removal reports lingering without offering to turn it off for other programs", async () => {
     const uninstalled = json({ installed: false, unit: "/x", removed: true });
     const cases: [Record<string, string>, unknown][] = [
       [
         { user: "sam", linger: "on" },
-        { lingering: "on", lingerOffCommand: "loginctl disable-linger sam" },
+        { lingering: "on", lingerOffCommand: null },
       ],
       [
         { user: "sam", linger: "off" },
@@ -945,7 +946,7 @@ describe("remove", () => {
         { user: "sam", linger: "yes" },
         { lingering: "unknown", lingerOffCommand: null },
       ],
-      // `on` with a user that fails its pattern: no line can be built, so it is not said.
+      // `on` with a user that fails its pattern: the account is unknown.
       [
         { user: "sam;reboot", linger: "on" },
         { lingering: "unknown", lingerOffCommand: null },
@@ -955,18 +956,21 @@ describe("remove", () => {
     for (const [said, expected] of cases) {
       const script = { stdout: lines({ ...said, result: "removed" }) };
       expect(
-        await remove(fakeTransport(removeTable(uninstalled, script)), "box"),
+        await remove(fakeTransport(removeTable(uninstalled, script)), "box", expectedEngine),
         JSON.stringify(said),
       ).toEqual({ state: "removed", ...(expected as object) });
     }
   });
 
-  it("goes on when no program is there to uninstall, and stops on a refusal", async () => {
-    expect(await remove(fakeTransport(removeTable({ code: 127 })), "box")).toEqual(
-      REMOVED_ON_A_MAC,
-    );
+  it("#7862: stops when the program disappears or refuses to uninstall", async () => {
+    expect(await remove(fakeTransport(removeTable({ code: 127 })), "box", expectedEngine)).toEqual({
+      state: "installation-unverified",
+    });
     const refused = fakeTransport(removeTable(json({ refused: "unit-not-ours" }, { code: 1 })));
-    expect(await remove(refused, "box")).toEqual({ state: "remove-failed", at: "service" });
+    expect(await remove(refused, "box", expectedEngine)).toEqual({
+      state: "remove-failed",
+      at: "service",
+    });
     expect(runs(refused)).toEqual([TUNNEL_OFF, UNINSTALL]);
   });
 
@@ -976,7 +980,10 @@ describe("remove", () => {
       { code: null, timedOut: true },
     ]) {
       const away = fakeTransport(removeTable(uninstall));
-      expect(await remove(away, "box")).toEqual({ state: "remove-failed", at: "no-answer" });
+      expect(await remove(away, "box", expectedEngine)).toEqual({
+        state: "remove-failed",
+        at: "no-answer",
+      });
       expect(runs(away)).toEqual([TUNNEL_OFF, UNINSTALL]);
     }
   });
@@ -988,23 +995,36 @@ describe("remove", () => {
       stderr: "ssh: connect to host box.example port 22: Connection refused\n",
     };
     const away = fakeTransport({ ...table, run: { ...table.run, [TUNNEL_OFF]: failed } });
-    expect(await remove(away, "box")).toEqual({ state: "remove-failed", at: "reach" });
+    expect(await remove(away, "box", expectedEngine)).toEqual({
+      state: "remove-failed",
+      at: "reach",
+    });
     expect(runs(away)).toEqual([TUNNEL_OFF]);
   });
 
   it("removes nothing while an engine still answers after its service is gone", async () => {
     const uninstalled = json({ installed: false, unit: "/x", removed: true });
     const running = fakeTransport(removeTable(uninstalled, undefined, { stdout: `${RUNNING}\n` }));
-    expect(await remove(running, "box")).toEqual({ state: "remove-failed", at: "running" });
+    expect(await remove(running, "box", expectedEngine)).toEqual({
+      state: "remove-failed",
+      at: "running",
+    });
     expect(runs(running)).toEqual([TUNNEL_OFF, UNINSTALL, STATUS]);
     for (const status of [{ stdout: "garbage\n" }, { code: null, timedOut: true }]) {
       const unsure = fakeTransport(removeTable(uninstalled, undefined, status));
-      expect(await remove(unsure, "box")).toEqual({ state: "remove-failed", at: "no-answer" });
+      expect(await remove(unsure, "box", expectedEngine)).toEqual({
+        state: "remove-failed",
+        at: "no-answer",
+      });
       expect(runs(unsure)).toEqual([TUNNEL_OFF, UNINSTALL, STATUS]);
     }
-    // No program to ask: no engine runs from it.
-    const gone = fakeTransport(removeTable({ code: 127 }, undefined, { code: 127 }));
-    expect(await remove(gone, "box")).toEqual(REMOVED_ON_A_MAC);
+    // The program disappeared between service removal and the last check.
+    const gone = fakeTransport(removeTable(uninstalled, undefined, { code: 127 }));
+    expect(await remove(gone, "box", expectedEngine)).toEqual({
+      state: "remove-failed",
+      at: "program",
+    });
+    expect(runs(gone)).toEqual([TUNNEL_OFF, UNINSTALL, STATUS]);
   });
 
   it("reads the script's own failure, and nothing it did not say", async () => {
@@ -1015,12 +1035,14 @@ describe("remove", () => {
           removeTable(uninstalled, { stdout: lines({ result: "remove-failed", at: "program" }) }),
         ),
         "box",
+        expectedEngine,
       ),
     ).toEqual({ state: "remove-failed", at: "program" });
     expect(
       await remove(
         fakeTransport(removeTable(uninstalled, { stdout: "result=3:removed\n" })),
         "box",
+        expectedEngine,
       ),
     ).toEqual({ state: "remove-failed", at: "no-answer" });
   });

@@ -30,11 +30,13 @@ const { create, act } = createRequire(import.meta.url)(
   act(work: () => Promise<void> | void): Promise<void>;
 };
 
+const openCertificates = vi.hoisted(() => vi.fn(async () => true));
 let sent: BridgeCommand[];
 let reply: () => Promise<unknown>;
 vi.mock("../src/bridge.tsx", () => {
   const bridge = {
     info: { kind: "desktop", version: "test" },
+    openTailscaleCertificates: openCertificates,
     invoke: (command: BridgeCommand) => {
       sent.push(command);
       return reply();
@@ -469,4 +471,33 @@ describe("#5138: Sharing and the phone's sheet look at Tailscale as they open", 
       }
     },
   );
+});
+
+it("#8540: returning from Tailscale checks certificates without making a code", async () => {
+  const browser = new EventTarget();
+  vi.stubGlobal("window", browser);
+  const blocked: TunnelState = { ...off, available: false, reason: "no-https" };
+  await show("sheet", pc(blocked, { lan: { on: false, listening: false } }));
+  const press = async (label: string) => {
+    const button = tree!.root.findAllByType("button").find((each) => text(each) === label);
+    await act(() => (button!.props.onClick as () => Promise<void>)());
+  };
+  expect(all()).toContain("Use Wi-Fi instead");
+  expect(openCertificates).not.toHaveBeenCalled();
+  openCertificates.mockRejectedValueOnce(new Error("No browser"));
+  await press("Open Tailscale");
+  expect(all()).toContain("couldn't open Tailscale");
+  await press("Open Tailscale");
+  expect(all()).not.toContain("couldn't open Tailscale");
+  expect(openCertificates).toHaveBeenCalledTimes(2);
+  await act(() => {
+    browser.dispatchEvent(new Event("focus"));
+  });
+  expect(sent).toEqual(Array(2).fill({ type: "phoneTailscaleLook", engineId: ENGINE }));
+  await show("sheet", pc(off));
+  expect(all()).not.toContain("Open Tailscale");
+  await act(() => {
+    browser.dispatchEvent(new Event("focus"));
+  });
+  expect(sent).toHaveLength(2);
 });

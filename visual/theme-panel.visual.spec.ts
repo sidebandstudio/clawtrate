@@ -16,6 +16,7 @@ import {
   enableExtended,
   escapeSettings,
   expect,
+  keysIn,
   openFixture,
   OTTO_DISK,
   NOW,
@@ -741,7 +742,8 @@ test.describe("theme panel behaviour", () => {
     await page.keyboard.press("ControlOrMeta+/");
     const list = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await expect(list.getByText("Edit the theme in use")).toBeVisible();
-    await expect(list.locator("kbd", { hasText: "⇧⌘E" })).toBeVisible();
+    // Exact: named, these keys are also the start of Ctrl+Shift+Enter.
+    await expect(list.getByText((await keysIn(page))("⇧⌘E"), { exact: true })).toBeVisible();
   });
 });
 
@@ -1660,7 +1662,9 @@ for (const size of [
           expect(rest).toEqual(JSON.parse(previous.saved ?? "[]"));
           expect(background).toBe("#203040");
           expect(palette).toBe(copy.id);
-          expect(JSON.parse(selection!)).toEqual({ light: copy.id, dark: copy.id });
+          // Removed, it was no longer the theme for Light either: Ocean is, and stays (#6920).
+          const light = action === "changed" ? copy.id : "ocean";
+          expect(JSON.parse(selection!)).toEqual({ light, dark: copy.id });
           const line = page.getByText(
             `Tide was ${action} in another window, so this was saved as Tide copy.`,
             { exact: true },

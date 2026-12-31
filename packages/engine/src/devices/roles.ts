@@ -105,6 +105,7 @@ export const NOBODYS_KINDS: ReadonlySet<string> = new Set([
   "device.revoke",
   "device.here",
   "device.push.set",
+  "device.activity.set",
   "device.push.clear",
   "bots.deleted.said",
   "agents.look",
@@ -126,6 +127,7 @@ export const IMPORT_KINDS: ReadonlySet<string> = new Set([
   "import.start",
   "import.stop",
   "import.settle",
+  "import.undo.bot",
   "import.undo.task",
   "import.homes",
   "import.preview",
@@ -139,14 +141,17 @@ export const IMPORT_KINDS: ReadonlySet<string> = new Set([
  * `bot.skill.undo`: the server's `judgedAs`.) So is a routine that is nobody's, which runs with
  * their accounts once it is theirs, and the end of what Claude Code kept in a bot's folder, which
  * holds their own answers to it: to read that isn't refused, it answers everyone else that it can't
- * be told (`bots/work.ts`). And so is the mark of one of their devices, taken back from another.
+ * be told (`bots/work.ts`). And so is the mark of one of their devices, taken back from another, and
+ * whether the bots of a copied engine work on this computer.
  */
 export const OWNERS_KINDS: ReadonlySet<string> = new Set([
   "subscription.add.undo",
   "setting.undo",
   "checkin.claim",
+  "widget.remove",
   "bot.kept-always.remove",
   "device.owner.unmark",
+  "copied.answer",
 ]);
 
 /**

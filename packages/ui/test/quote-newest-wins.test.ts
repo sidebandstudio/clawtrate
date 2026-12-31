@@ -121,11 +121,21 @@ describe("a quote still waiting for its page", () => {
 
   it("#3401: a send before the page comes leaves the quote unvisited and unsaid", async () => {
     const { renderer, draw, looked, said, pageArrives } = await quoteWaiting();
-    const outbox = [{ id: "out-1" }];
-    await act(() => renderer.update(draw({ loadingEarlier: true, outbox })));
-    await pageArrives({ outbox });
+    // The composer in this window also jumps to the latest message on send.
+    const sent = { jumps: 1, outbox: [{ id: "out-1" }] };
+    await act(() => renderer.update(draw({ loadingEarlier: true, ...sent })));
+    await pageArrives(sent);
     expect(looked).toEqual([]);
     expect(said()).toEqual([]);
+  });
+
+  it("#7452: a message queued on another device leaves the jump to a quote in place", async () => {
+    const { renderer, draw, looked, said, pageArrives } = await quoteWaiting();
+    const outbox = [{ id: "from-phone", status: "queued" }];
+    await act(() => renderer.update(draw({ loadingEarlier: true, outbox })));
+    expect(said()).toEqual(["Loading earlier messages…"]);
+    await pageArrives({ outbox });
+    expect(looked).toEqual([':is(.msg-unit, .call-line)[data-message="m-old"]']);
   });
 
   it.each(["wheel", "touchmove"])(

@@ -24,7 +24,8 @@ import {
 } from "../src/appearance/store.ts";
 import { savedThemesText, themeFileText } from "../src/appearance/theme-file.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
-import { CloseSettings, OpenSettings } from "../src/settings-close.ts";
+import { setAgentsPageHandler } from "../src/setup/agents-page.ts";
+import { CloseSettings } from "../src/settings-close.ts";
 import {
   hexOf,
   readTheme,
@@ -685,6 +686,22 @@ describe("F-775: the conversation", () => {
     });
   });
 
+  it("#8503: Studio keeps Sign in with the question's subscription until the next request", async () => {
+    const { bridge, answer } = heldBridge();
+    const { host } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    const first = session.ask(host, CHOICE);
+    answer({ kind: "signed-out", refused: "Codex is signed out." });
+    await first;
+    expect(session.get().signIn).toBe(CHOICE.subscription);
+    const next = session.ask(host, CHOICE);
+    expect(session.get().signIn).toBeUndefined();
+    answer({ kind: "busy", refused: "Busy." });
+    await next;
+    expect(session.get().signIn).toBeUndefined();
+  });
+
   it("F-787: shows the engine's plain refusal, and one line for an answer refused or missing", async () => {
     const { bridge, answer } = heldBridge();
     const { host, did } = fakeHost();
@@ -907,7 +924,7 @@ describe("Studio image opt-in", () => {
     expect(eligible({ homeChanged: true })).toBeUndefined();
   });
 
-  it("names the picker choice and refuses Yes without storing it when Codex has no plan or models", async () => {
+  it("#4174: without an engine the image notice keeps No and offers no sign-in", async () => {
     const write = vi.fn();
     vi.stubGlobal("localStorage", { getItem: () => null, setItem: write });
     const host = {
@@ -929,65 +946,65 @@ describe("Studio image opt-in", () => {
       );
       await act(() => (button("Yes").onClick as () => void)());
       expect(button("No")["aria-pressed"]).toBe(true);
-      expect(JSON.stringify(view.tree.toJSON())).toContain("GPT Image needs a ChatGPT plan.");
+      expect(JSON.stringify(view.tree.toJSON())).toContain("GPT Image needs a paid ChatGPT plan.");
       expect(write).not.toHaveBeenCalledWith("clawtrate.studio.imageGeneration", "yes");
+      expect(
+        view.tree.root.findAll((node) => node.type === "button" && node.children[0] === "Sign in"),
+      ).toHaveLength(0);
     } finally {
       await view.close();
       vi.unstubAllGlobals();
     }
   });
 
-  it.each([
-    { on: "an engine", engine: true, section: "Providers" },
-    { on: "a gateway", engine: undefined, section: "Accounts" },
-  ] as const)(
-    "#4174: on $on, the missing-plan notice and its link name $section, where the link goes",
-    async ({ engine, section }) => {
-      vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
-      const open = vi.fn();
-      const host = {
-        ...fakeHost().host,
-        extended: () => true,
-        chooseExtended: () => undefined,
-        prepareArtwork: vi.fn(),
-      };
-      const view = await mountTheme(
-        createElement(
-          OpenSettings.Provider,
-          { value: open },
-          createElement(ThemeDesigner, { host }),
-        ),
-        askableAccounts(),
-        [],
-        { reply: { ...listed, ownModels: { codex: [] } }, ...(engine ? { engine } : {}) },
-      );
-      try {
-        const text = (node: unknown): string =>
-          typeof node === "string"
-            ? node
-            : ((node as { children?: unknown[] }).children ?? []).map(text).join("");
-        const yes = view.tree.root.findAll(
-          (node) => node.type === "button" && node.children[0] === "Yes",
-        )[0]!;
-        await act(() => (yes.props.onClick as () => void)());
-        const billing = view.tree.root.findAll(
-          (node) => node.props.className === "td-image-billing",
-        )[0]!;
-        expect(text(billing)).toBe(
-          `GPT Image needs a ChatGPT plan. Connect one in ${section}, or continue without it.`,
-        );
-        const link = view.tree.root.findAll((node) => node.type === "a")[0]!;
-        expect(text(link)).toBe(section);
-        (link.props.onClick as (event: { preventDefault(): void }) => void)({
-          preventDefault: () => {},
-        });
-        expect(open).toHaveBeenCalledWith("accounts");
-      } finally {
-        await view.close();
-        vi.unstubAllGlobals();
-      }
-    },
-  );
+  it("#8548: Studio opens Codex for images and offers setup only where the person may set up agents", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+    const open = vi.fn();
+    const close = vi.fn();
+    const forget = setAgentsPageHandler(open);
+    const host = {
+      ...fakeHost().host,
+      extended: () => true,
+      chooseExtended: () => undefined,
+      prepareArtwork: vi.fn(),
+    };
+    try {
+      for (const empty of [true, false])
+        for (const owner of [true, false]) {
+          const view = await mountTheme(
+            createElement(
+              CloseSettings.Provider,
+              { value: close },
+              createElement(ThemeDesigner, { host }),
+            ),
+            askableAccounts(),
+            [],
+            {
+              reply: empty ? { subscriptions: [] } : { ...listed, ownModels: { codex: [] } },
+              engine: true,
+              owner,
+            },
+          );
+          try {
+            const buttons = (word: string) =>
+              view.tree.root.findAll((node) => node.type === "button" && node.children[0] === word);
+            if (!empty) await act(() => (buttons("Yes")[0]!.props.onClick as () => void)());
+            const setup = buttons(empty ? "Set up" : "Sign in");
+            expect(setup).toHaveLength(owner ? 1 : 0);
+            if (owner) {
+              await act(() => (setup[0]!.props.onClick as () => void)());
+              expect(open).toHaveBeenLastCalledWith(empty ? null : "codex", null);
+            }
+          } finally {
+            await view.close();
+          }
+        }
+      expect(close).toHaveBeenCalledTimes(2);
+    } finally {
+      forget();
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("F-775: the picker", () => {
@@ -2979,7 +2996,33 @@ describe("Studio waits for artwork", () => {
       turns: [],
       failure: "Your ChatGPT image allowance is used up. Try later or set Use GPT Image Gen to No.",
     });
+    expect(session.get().signIn).toBeUndefined();
     expect(did).toEqual([]);
+  });
+
+  it("#8548: a failed image sign-in keeps the named painter, even with a different designer", async () => {
+    const { host, answer, sent, session } = start();
+    const job = session.ask(host, { ...withImages, artwork: { ...artwork, subscription: "work" } });
+    answer({ answer: source });
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    answer({ kind: "signed-out", refused: "Refused" });
+    await job;
+    expect(session.get()).toMatchObject({ signIn: "work", question: "First light" });
+  });
+
+  it("#5714: signed out before the artwork, it says that this takes a paid ChatGPT plan", async () => {
+    for (const kind of ["signed-out", "no-subscription"] as const) {
+      const { host, answer, sent, session } = start();
+      const job = session.ask(host, withImages);
+      answer({ answer: source });
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      answer({ kind, refused: "Refused" });
+      await job;
+      expect(session.get().signIn).toBe(artwork.subscription);
+      expect(session.get().failure).toBe(
+        "GPT Image needs a paid ChatGPT plan. Your draft is here.",
+      );
+    }
   });
 
   it("Stop ends the second question and a late answer cannot paint, save or add history", async () => {

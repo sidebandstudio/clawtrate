@@ -88,6 +88,7 @@ const takes = (
 
 /** The tools a person knows by what they do, as "asks again before" and "may" say them. */
 const TOOL_USES: Readonly<Record<string, readonly [string, string]>> = {
+  Read: ["reading any file", "read any file"],
   WebSearch: ["searching the web", "search the web"],
   WebFetch: ["opening web pages", "open web pages"],
   Agent: ["starting helpers", "start helpers"],
@@ -124,6 +125,16 @@ function doing(action: AllowedAction): Doing {
     return {
       ...{ before, may, back: `${before.charAt(0).toUpperCase()}${before.slice(1)}` },
       ...(known === undefined && tool !== action.tool && { whole: action.tool }),
+    };
+  }
+  if (action.kind === "read_folder" || action.kind === "read_file") {
+    const what =
+      action.kind === "read_folder" ? "files in this folder and its subfolders" : "this file";
+    return {
+      before: "reading " + what,
+      may: "read " + what,
+      back: "Reading " + what,
+      whole: action.path,
     };
   }
   const command = action.command.trim();

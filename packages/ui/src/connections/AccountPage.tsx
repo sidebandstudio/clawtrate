@@ -60,6 +60,7 @@ import {
   googleOff,
   googleOffWords,
   holds,
+  isPaused,
   renewFor,
   renewLine,
   sendOf,
@@ -214,6 +215,7 @@ export function AccountPage({
               {whoElse}
             </p>
           )}
+          <PausedLine bot={bot} accounts={[account]} offer={offer} />
           <ModelLine bot={bot} />
           <div className="cx-permissions">
             <SettingsCard testId="access-abilities">
@@ -309,6 +311,29 @@ export const ModelLine = ({ bot }: { bot: Bot }) =>
     </p>
   );
 
+const PAUSED_LINE = "cx-paused-line";
+
+/** Why nothing the bot has on these accounts works now: once on a page, over the switches that name it. */
+export const PausedLine = ({
+  bot,
+  accounts,
+  offer,
+}: {
+  bot: Bot;
+  accounts: readonly GoogleAccount[];
+  offer: GoogleOffer | undefined;
+}) =>
+  accounts.some(
+    (account) =>
+      accountState(account, offer) === null &&
+      !googleOff(account, offer) &&
+      isPaused(account, bot.id),
+  ) ? (
+    <p className="cx-line cx-changers cx-paused" id={PAUSED_LINE} data-testid="access-paused">
+      {ACCESS_WORDS.pausedLine(bot.name)}
+    </p>
+  ) : null;
+
 /** A bot's abilities on an account, one row each: the same on the account's page and the bot's. */
 export function AbilityRows({
   account,
@@ -336,6 +361,10 @@ export function AbilityRows({
   // The same on a model that may not use an account, which the page says once (`ModelLine`).
   const onModel = bot.google?.access === undefined;
   const off = googleOff(account, offer) || !onModel;
+  const paused = !googleOff(account, offer) && isPaused(account, bot.id);
+  const pageLines = [onModel ? null : MODEL_LINE, paused ? PAUSED_LINE : null]
+    .filter(Boolean)
+    .join(" ");
   const shown = shownGroups(account, offer);
   const asks = sendOf(account, bot.id) === "ask";
   const mailOff = unavailableHere(offer, "mail");
@@ -383,7 +412,7 @@ export function AbilityRows({
                 testId={`access-${ability}`}
                 on={on}
                 disabled={!on && (!offered || off || !!unavailable)}
-                describedBy={onModel ? undefined : MODEL_LINE}
+                describedBy={pageLines || undefined}
                 busy={busy}
                 onToggle={() => onToggle(ability, on)}
               />

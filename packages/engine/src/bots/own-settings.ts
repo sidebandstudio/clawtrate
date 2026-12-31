@@ -6,8 +6,8 @@
 // access: only the person does it, with its switch in the bot's settings or on the card the bot asks
 // with (`stop-asking.ts`).
 import { randomUUID } from "node:crypto";
-import { BotError, asMessage } from "./files.ts";
-import { isBotFileWrite, readBotFile, writeBotFile } from "./index.ts";
+import { BotError, asMessage, isUnavailable } from "./files.ts";
+import { isBotFileWrite, readBotFile, writeBotFile, type OwnFolder } from "./index.ts";
 import { BOT_DECIDERS } from "./record.ts";
 import { LINE_JOB_CHARS } from "./make.ts";
 import type { EngineRecord } from "../record.ts";
@@ -344,18 +344,23 @@ function finishing<T>(step: () => T): T {
     if (error instanceof BotError && error.code === "changed") {
       throw new BotError("invalid", asMessage(SETTING_CHANGED_SINCE));
     }
-    if (error instanceof BotError && error.code !== "unavailable") throw error;
+    if (error instanceof BotError && !isUnavailable(error)) throw error;
     throw new UndoUnfinished();
   }
 }
 
 /** Puts a file setting back, unless an Undo that stopped already has; `writing` keeps its write. */
-function putBack(botsRoot: string, change: SettingChange, writing: (write: string) => void): void {
+function putBack(
+  botsRoot: string,
+  change: SettingChange,
+  writing: (write: string) => void,
+  own?: OwnFolder,
+): void {
   const { botId, before, after, undoing } = change;
   const name = SETTING_FILES[change.setting as Exclude<OwnSetting, "asking">];
   const now = readBotFile(botsRoot, botId, name);
   if (now.hash === after) {
-    writeBotFile(botsRoot, botId, name, before ?? "", now.hash, writing);
+    writeBotFile(botsRoot, botId, name, before ?? "", now.hash, writing, own);
   } else if (undoing === undefined || !isBotFileWrite(botsRoot, botId, name, undoing)) {
     throw new BotError("invalid", asMessage(SETTING_CHANGED_SINCE));
   }
@@ -378,6 +383,7 @@ export function undoSetting(
   changeId: string,
   at: number,
   from?: From,
+  own?: OwnFolder,
 ): void {
   const kept = record.readers()["bot.setting.change"]?.({ changeId });
   if (kept === undefined || !("value" in kept)) {
@@ -395,7 +401,7 @@ export function undoSetting(
     Object.assign(payload, { before: change.before, after: change.after });
   } else {
     const writing = (write: string) => void commit("bot.setting.undoing", { changeId, write });
-    finishing(() => putBack(botsRoot, change, writing));
+    finishing(() => putBack(botsRoot, change, writing, own));
     payload.begun = change.begun;
   }
   const undone = finishing(() => commit("bot.setting.undo", payload));

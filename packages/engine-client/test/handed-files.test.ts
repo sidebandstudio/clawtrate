@@ -9,6 +9,7 @@ import {
   DOCUMENT_ID_CHARS,
   MAX_DOCUMENT_NAME_CHARS,
   fromBase64,
+  parseBridgeCommand,
   CHANGED_WHILE_CHOOSING,
   type ChatFile,
   type ChatPicture,
@@ -22,6 +23,7 @@ import {
 } from "@clawtrate/engine/wire";
 import { describe, expect, it, vi } from "vitest";
 import type { EngineClient } from "../src/client.ts";
+import { MAX_SHOWN_FILES } from "../src/commands/exchange.ts";
 import { HANDED_COMMANDS, handedForSave } from "../src/commands/handed.ts";
 import { filesRefusedLine } from "../src/fold/files-refused.ts";
 import { EngineRefusal } from "../src/requests.ts";
@@ -29,6 +31,7 @@ import type { Viewer } from "../src/session.ts";
 import { bigPicture } from "../../core/test/big-picture-fixture.ts";
 import { isHandedPicture } from "../src/fold/transcript.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+import { pressChoice } from "../../ui/src/work/cited-place.ts";
 import { entryName, sentEntries, sentList } from "../../ui/src/work/sent-in-chat.ts";
 
 /** A 1×1 PNG. */
@@ -420,11 +423,15 @@ describe("the files of one name sent before a message", () => {
           { id: "answer", ordinal: 900 },
         ],
       }),
-      read: async (_kind: string, { after = Infinity }: { after?: number }) => {
-        const left = newest.filter((file) => file.ordinal < after);
-        const files = left.slice(0, 200);
-        const next = endless ? after - 1 : left.length > 200 ? files.at(-1)!.ordinal : null;
-        return { files, next };
+      read: async (
+        _kind: string,
+        { after, limit = 200 }: { after?: number | null; limit?: number },
+      ) => {
+        const before = after ?? Infinity;
+        const left = newest.filter((file) => file.ordinal < before);
+        const files = left.slice(0, limit);
+        const next = endless ? before - 1 : left.length > limit ? files.at(-1)!.ordinal : null;
+        return { files, next, total: newest.length };
       },
     } as unknown as EngineClient;
     return client;
@@ -444,6 +451,38 @@ describe("the files of one name sent before a message", () => {
     return [total, files.map((entry) => entry.artifactId)];
   };
   const notes = Array.from({ length: 450 }, (_, index) => at(index + 2));
+
+  it("#8192: Sent in chat reads one page per request past 200 files and keeps earlier pages available for Save", async () => {
+    const client = engineOf(notes, 600);
+    const read = vi.spyOn(client, "read");
+    const viewer = { client, mine: (key: string) => key } as unknown as Viewer;
+    const command = { type: "listHandedFiles" as const, key: KEY, stamp: connection };
+    const ids: string[] = [];
+    let after: number | null = null;
+    do {
+      const request = { ...command, after };
+      expect(parseBridgeCommand(request)).toEqual(request);
+      const page = await HANDED_COMMANDS.listHandedFiles(request, viewer);
+      expect(read).toHaveBeenCalledTimes(1);
+      read.mockClear();
+      ids.push(...page.files.map((file) => file.artifactId));
+      after = page.next ?? null;
+    } while (after !== null);
+    expect(ids).toEqual(notes.map((file) => file.id).reverse());
+    for (const id of [ids[0]!, ids.at(-1)!]) {
+      expect(handedForSave(client, connection, KEY, id).name).toBe(`note-${id.slice(1)}.txt`);
+    }
+    expect(() => parseBridgeCommand({ ...command, after: 0 })).toThrow("invalid place");
+  });
+
+  it("#8192: a listed file can still be saved after thousands of others were listed", async () => {
+    const client = engineOf(
+      Array.from({ length: MAX_SHOWN_FILES + 1 }, (_, i) => at(i + 1)),
+      600,
+    );
+    await list(client);
+    expect(handedForSave(client, connection, KEY, "f1").name).toBe("note-1.txt");
+  });
 
   it("#4223: finds an older file of the name past the newest 200 the chat's list shows", async () => {
     const files = [at(1, "report.csv"), ...notes, at(500, "report.csv")];
@@ -480,6 +519,68 @@ describe("the files of one name sent before a message", () => {
     await list(client);
     await list(client, REPORT);
     expect([save("f1"), save("f300")]).toEqual(["report.csv", "note-300.txt"]);
+  });
+
+  it("#8499: Open at page asks which PDF when an older one from you shares the bot's file name", async () => {
+    const name = "report.pdf";
+    const type = "application/pdf";
+    const client = engineOf([{ ...at(2, name), type }], 3);
+    const held = client.record(KEY)!;
+    client.record = () => ({ ...held, earlier: true, turns: [] });
+    const read = client.read;
+    client.read = async (kind, payload) => {
+      if (kind !== "task.history") return read(kind, payload);
+      expect(payload).toMatchObject({ taskId: KEY, before: "asked", steps: false });
+      return {
+        earlier: false,
+        turns: [],
+        messages: [
+          {
+            id: "sent",
+            ordinal: 1,
+            createdAt: 1,
+            role: "person",
+            fromBot: null,
+            checkInId: null,
+            files: [{ id: "mine", name, type, size: 8 }],
+          },
+        ],
+      };
+    };
+    const matches = await list(client, { title: name, before: "asked", until: "answer" });
+    expect(matches.total).toBe(2);
+    const handed = {
+      file: { artifactId: "f2", name, mimeType: type, sizeBytes: 6 },
+      sentAt: 2,
+    };
+    expect(
+      pressChoice(
+        {
+          kind: "open",
+          name,
+          at: { page: 4 },
+          handed,
+          check: true,
+          before: "asked",
+        },
+        matches,
+      ),
+    ).toMatchObject({
+      many: [handed, { file: { artifactId: "mine" }, sender: null }],
+    });
+  });
+
+  it("#8423: with an unreadable gap even a bot's match cannot establish which file was quoted", async () => {
+    const client = engineOf([at(1, "report.csv")], 600);
+    const held = client.record(KEY)!;
+    client.record = () =>
+      ({ ...held, turns: [], earlier: true, skipped: [{ tooLarge: true }] }) as never;
+    const read = vi.spyOn(client, "read");
+    await expect(list(client, REPORT)).rejects.toThrow("The files didn't load.");
+    expect(read.mock.calls.map(([kind]) => kind)).toEqual(["task.handed"]);
+    await expect(list(client, { ...REPORT, title: "mine.csv" })).rejects.toThrow(
+      "The files didn't load.",
+    );
   });
 
   it("#4223: a list that can't be read to its end is refused, never taken for all", async () => {

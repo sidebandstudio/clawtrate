@@ -196,7 +196,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.type("@Needle-ledger");
       const first = menu(page).getByRole("option").first();
       await expect(first).toContainText("Needle-ledger");
-      await expect(first.locator(".composer-menu-tag")).toHaveText("Task");
+      await expect(first.locator(".composer-menu-tag")).toHaveText("Chat");
       const asked = await groups(page);
       expect(asked.every((size) => size <= 200)).toBe(true);
       expect(asked.length).toBeGreaterThan(1);
@@ -294,7 +294,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await page.keyboard.press("Backspace");
       await expect.poll(async () => (await menuReads(page)).at(-1)).toBe("x".repeat(256));
-      await expect(page.getByText("Loading bots, routines and tasks…")).toHaveCount(0);
+      await expect(page.getByText("Loading bots, routines and chats…")).toHaveCount(0);
     });
 
     test("a title with a space, typed in full: offered first, ahead of 60 that start with it", async ({

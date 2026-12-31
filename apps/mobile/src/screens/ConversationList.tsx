@@ -30,7 +30,8 @@ import { StateMark } from "../components/StateMark.tsx";
 import { SwipeRow, type SwipeAction } from "../components/SwipeRow.tsx";
 import {
   SettleCircle,
-  useTaskActions,
+  useHostedTaskActions,
+  useTaskNames,
   type Circle,
   type HeldRow,
 } from "../components/TaskActions.tsx";
@@ -44,13 +45,14 @@ import {
   type ListRow,
   type MoreRow,
 } from "../presentation/conversation-list.ts";
+import { createKept } from "../presentation/kept.ts";
 import { prepareChat } from "../prepare-chat.ts";
 import { READS_STORE } from "../reads-store.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
 type OpenConversation = (target: { botId: string; key: string }) => void;
-export type TaskActions = ReturnType<typeof useTaskActions>;
+export type TaskActions = ReturnType<typeof useHostedTaskActions>;
 type Swipe = { actions: SwipeAction[]; open: boolean; onOpenChange: (open: boolean) => void };
 
 /** The line a bot's tasks hang off, under the middle of its avatar. */
@@ -331,11 +333,13 @@ function TaskCell({
  * A bot's task actions, as its own task list has them: what its rows are given, published for
  * them, and its line after an action and its rename sheet, drawn here.
  */
-export function BotTaskHost({
+const BotTaskHost = memo(function BotTaskHost({
   hosts,
   ...options
-}: Parameters<typeof useTaskActions>[0] & { hosts: Store<ReadonlyMap<string, TaskActions>> }) {
-  const actions = useTaskActions(options);
+}: Parameters<typeof useHostedTaskActions>[0] & {
+  hosts: Store<ReadonlyMap<string, TaskActions>>;
+}) {
+  const actions = useHostedTaskActions(options);
   const id = options.bot.id;
   useLayoutEffect(() => hosts.update((all) => new Map(all).set(id, actions)));
   useLayoutEffect(
@@ -353,27 +357,45 @@ export function BotTaskHost({
       {actions.sheet}
     </>
   );
+});
+
+export function BotTaskHosts({
+  bots,
+  ...options
+}: Omit<Parameters<typeof BotTaskHost>[0], "bot" | "shared" | "nameRequests"> & {
+  bots: readonly Bot[];
+}) {
+  const names = useTaskNames();
+  return bots.map((bot) => <BotTaskHost key={bot.id} bot={bot} {...options} {...names(bot.id)} />);
 }
 
 /**
  * The list, drawn again when a bot's task actions change. It holds the one subscription for every
  * row, whatever the number of rows, and its drawing never draws the hosts that change them.
  */
-export function HostedList<T>({
+export function HostedList<T extends object>({
   hosts,
+  botId,
   renderRow,
   ...props
 }: Omit<FlatListProps<T>, "renderItem"> & {
   ref?: Ref<FlatList<T>>;
   hosts: Store<ReadonlyMap<string, TaskActions>>;
-  renderRow: (
-    info: ListRenderItemInfo<T>,
-    actions: ReadonlyMap<string, TaskActions>,
-  ) => ReactElement;
+  botId: (item: T) => string | undefined;
+  renderRow: (info: ListRenderItemInfo<T>, actions: TaskActions | undefined) => ReactElement;
 }) {
   const actions = useSyncExternalStore(hosts.subscribe, hosts.get);
+  const [draw] = useState(() => createKept<T, ReactElement>());
   return (
-    <FlatList {...props} extraData={actions} renderItem={(info) => renderRow(info, actions)} />
+    <FlatList
+      {...props}
+      extraData={actions}
+      renderItem={(info) => {
+        const id = botId(info.item);
+        const host = id === undefined ? undefined : actions.get(id);
+        return draw(info.item, renderRow, [info.index, host], () => renderRow(info, host));
+      }}
+    />
   );
 }
 
@@ -511,7 +533,7 @@ export function ConversationList({
     [rows, showAll],
   );
   const renderRow = useCallback(
-    ({ item, index }: ListRenderItemInfo<ListRow>, actions: ReadonlyMap<string, TaskActions>) =>
+    ({ item, index }: ListRenderItemInfo<ListRow>, actions: TaskActions | undefined) =>
       "count" in item ? (
         <MoreCell item={item} onToggle={toggleShowAll} />
       ) : item.nested ? (
@@ -520,7 +542,7 @@ export function ConversationList({
           divided={!item.selected && rows[index - 1]?.key !== selectedKey}
           task={state.tasksByBot[item.bot.id]?.find((task) => task.key === item.key)}
           stack={stack}
-          actions={actions.get(item.bot.id)}
+          actions={actions}
           swiped={swiped === item.key}
           onSwiped={setSwiped}
           onOpen={open}
@@ -578,6 +600,7 @@ export function ConversationList({
       <HostedList
         ref={list}
         hosts={hosts}
+        botId={(item) => ("nested" in item && item.nested ? item.bot.id : undefined)}
         testID="conversation-list"
         keyboardShouldPersistTaps="handled"
         {...indicators}
@@ -603,18 +626,15 @@ export function ConversationList({
         }
       />
       <View style={{ paddingHorizontal: S["space-2"] }}>
-        {bots.map((bot) => (
-          <BotTaskHost
-            key={bot.id}
-            hosts={hosts}
-            state={state}
-            bot={bot}
-            now={now}
-            openKey={selectedKey}
-            onTaskGone={onTaskGone}
-            onOpenBeside={onOpenBeside}
-          />
-        ))}
+        <BotTaskHosts
+          bots={bots}
+          hosts={hosts}
+          state={state}
+          now={now}
+          openKey={selectedKey}
+          onTaskGone={onTaskGone}
+          onOpenBeside={onOpenBeside}
+        />
       </View>
     </ScreenFrame>
   );

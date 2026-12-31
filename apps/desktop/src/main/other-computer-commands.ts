@@ -2,7 +2,7 @@
 // are answered here and not by a window's session: only for the app's own page while it is still
 // there (`caller`), and always as a value. Nothing is thrown out of the IPC handler.
 
-import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
+import { readWorkInvitation, type BridgeCommand, type BridgeResultFor } from "@clawtrate/core";
 import {
   computerOf,
   engineLink,
@@ -24,6 +24,7 @@ export type OtherComputerCommand = Extract<
       | "otherComputerCancel"
       | "otherComputerUse"
       | "otherComputerForget"
+      | "otherComputerSave"
       | "otherComputerRename"
       | "otherComputerPhoneCode"
       | "otherComputerLocalNetwork";
@@ -52,6 +53,11 @@ export function givenSetupLink(text: string): string | null {
     : engineLink(link.host, link.code, pinOn(link), isOnItself(link) ? link.key : undefined);
 }
 
+/** Only an explicit Paste takes a work invitation. OS links still use givenSetupLink alone. */
+export function pastedSetupCode(text: string): string | null {
+  return readWorkInvitation(text) ? text.trim() : givenSetupLink(text);
+}
+
 /**
  * Local Network in System Settings › Privacy & Security. A macOS that doesn't know the page's name
  * opens Privacy & Security, where it is listed.
@@ -75,7 +81,9 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
   type Answer = BridgeResultFor<C>;
   // Refused, as a value of the command's own kind.
   const refused = () =>
-    (command.type === "useBotHome" || command.type === "otherComputerCancel"
+    (command.type === "useBotHome" ||
+    command.type === "otherComputerCancel" ||
+    command.type === "otherComputerSave"
       ? false
       : command.type === "otherComputerRead"
         ? { kind: "invalid" }
@@ -103,6 +111,8 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
         return (await computers.use(command.computer)) as Answer;
       case "otherComputerForget":
         return (await computers.forget(command.homeId)) as Answer;
+      case "otherComputerSave":
+        return (await computers.savePairing(command.homeId)) as Answer;
       case "otherComputerRename":
         return (await computers.rename(command.homeId, command.name)) as Answer;
       case "otherComputerLocalNetwork":

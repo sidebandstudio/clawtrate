@@ -149,7 +149,7 @@ for (const size of sizes)
         await expect(has.locator("[data-kind]")).toHaveText([
           "trip.txtFile · For Otto",
           "Prefers an aisle seat.Remembered · For Otto · From trip.txt",
-          "before-a-tripSteps · For Otto · From text you pasted",
+          "before-a-tripSteps · For Otto · From pasted text",
         ]);
         await has
           .locator('[data-kind="file"]')
@@ -284,7 +284,7 @@ for (const size of sizes)
         await expect(has.locator("[data-kind]")).toHaveText([
           "trip.txtFile · For Otto",
           "Prefers an aisle seat.Remembered · For Otto · From trip.txt",
-          "before-a-tripSteps · For Otto · From text you pasted",
+          "before-a-tripSteps · For Otto · From pasted text",
         ]);
         await expect(knowledge(page).getByRole("radiogroup")).toHaveCount(0);
         await expect(knowledge(page).getByRole("button", { name: "Add a file" })).toHaveCount(0);

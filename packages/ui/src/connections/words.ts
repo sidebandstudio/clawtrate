@@ -9,6 +9,7 @@ import type {
   GoogleSendActivity,
 } from "@clawtrate/core";
 import { MAIL_NOT_CONFIRMED } from "../cards/mail-words.ts";
+import { refusalClass, refusalWords } from "../refusal-words.ts";
 import type { Job } from "./task-words.ts";
 
 export const ACCESS_WORDS = {
@@ -59,6 +60,13 @@ export const ACCESS_WORDS = {
   whySends: "An email goes only when Send email is on Ask and you approve that email.",
   approveLine:
     "Only the person who connected this account can approve an email. Every send needs a separate review.",
+  paused: "Access paused",
+  /** After the account's address on the list, for the bots it holds for. */
+  pausedFor: (names: readonly string[]) =>
+    `Access paused for ${names.length === 1 ? names[0] : `${names.length} bots`}`,
+  /** Once on a page, over the bot's switches, which stay as they were set. */
+  pausedLine: (bot: string) =>
+    `${bot}'s access is paused because Clawtrate couldn't open its settings file. Close any program using the file. Clawtrate looks again the next time ${bot} runs.`,
   startsOff: (bot: string) => `Everything here starts off. Choose only what ${bot} needs.`,
   remove: (bot: string) => `Remove ${bot}'s access`,
   removeTitle: (bot: string) => `Remove ${bot}'s access?`,
@@ -119,8 +127,8 @@ export const T3_WORDS = {
   /** After the engine's reason, on a device that can be marked as the owner's. `here`: this one. */
   markFirst: (why: string, here: string) => `${why} If that's you, mark ${here} as yours first.`,
   turned: (on: boolean) => `T3 Code turned ${on ? "on" : "off"} for your bots`,
-  install: (computer: string) =>
-    `Install T3 Code on ${computer} and turn on its t3 command in its Settings, under About.`,
+  get: "Get T3 Code",
+  install: (computer: string) => `Clawtrate couldn’t find T3 Code on ${computer}.`,
 } as const;
 
 /**
@@ -279,26 +287,37 @@ export const renewFor = (account: GoogleAccount, botId: string): GoogleAbility[]
 export const hasAccess = (account: GoogleAccount, botId: string): boolean =>
   allowedFor(account, botId).length > 0 || sendOf(account, botId) === "ask";
 
+/** What the bot has there is in effect but for its settings file, which the engine couldn't open. */
+export const isPaused = (account: GoogleAccount, botId: string): boolean =>
+  hasAccess(account, botId) && accessOf(account, botId)?.paused === true;
+
 /** The bot holds something on the account, whatever its value: Remove has something to take. */
 export const holds = (account: GoogleAccount, botId: string): boolean =>
   accessOf(account, botId)?.stored === true;
 
-/** What the desktop app puts before an error's words: Electron's own, then the error's name and code. */
-const OVER_IPC = /^Error invoking remote method '[^']*': (?:(\w+)(?: \[\w+\])?: )?/;
-
 /**
  * What a change that failed says: the refusal's own words, or that no answer came. The desktop app
  * passes only an error's words, after Electron's own, so the words decide too. A fault of the
- * program's own says nothing a person can use, and the engine calls one of its own only `failed`:
- * both are told as no answer.
+ * program's own says nothing a person can use: it is told as no answer, as one is where the engine
+ * can't tell whether it was done.
  */
 export function changeFailed(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
-  const name = OVER_IPC.exec(text)?.[1] ?? (error instanceof Error ? error.name : "");
-  const words = text.replace(OVER_IPC, "");
-  const lost =
-    words === "failed" || /^(?:OutcomeUnknown|Type|Range|Reference|Syntax)Error$/.test(name);
-  return lost || /didn't confirm|Lost the preview host/.test(text) ? ACCESS_WORDS.unknown : words;
+  const name = refusalClass(text) ?? (error instanceof Error ? error.name : "");
+  const words = refusalWords(text);
+  const fault = words === "failed" || /^(?:Type|Range|Reference|Syntax)Error$/.test(name);
+  return fault || answerLost(error) ? ACCESS_WORDS.unknown : words;
+}
+
+/** Whether the change was made isn't known: its answer never came, or the engine can't tell. */
+export function answerLost(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error);
+  const name = refusalClass(text) ?? (error instanceof Error ? error.name : "");
+  return (
+    name === "OutcomeUnknownError" ||
+    refusalWords(text).startsWith("It isn't known whether this was done.") ||
+    /didn't confirm|Lost the preview host/.test(text)
+  );
 }
 
 /** What an attempt was, as its row names it. */
