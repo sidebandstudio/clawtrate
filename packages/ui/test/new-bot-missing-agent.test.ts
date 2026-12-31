@@ -124,6 +124,8 @@ async function open(start: ClawtrateState, canSetUp = true, first = false) {
         agents: state.engineAgents ?? [],
         accounts: state.accounts.accounts,
         computer: state.connection.computer ?? "",
+        stamp: READ,
+        hello: state.connection.hello,
         fromNewBot: page.from === "new-bot",
         first: false,
         opened: page.open,
@@ -208,7 +210,9 @@ it("#6980: on this Mac, an agent that isn't there has Set up, which opens its ow
   expect(at.button("Set up")).toBeUndefined();
   expect(at.sent).toEqual([]);
   await at.press(at.button("Install"));
-  expect(at.sent).toEqual([{ type: "installAgent", agent: "opencode" }]);
+  expect(at.sent).toEqual([
+    { type: "installAgent", agent: "opencode", stamp: { gatewayId: "gw", target: 1, hello: 0 } },
+  ]);
 });
 
 it("#7491: Set up opens just the chosen program's steps and Done returns without installing", async () => {

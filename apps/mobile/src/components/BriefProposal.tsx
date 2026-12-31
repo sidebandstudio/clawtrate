@@ -20,7 +20,7 @@ import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ChatRow } from "../transcript.ts";
 import { RequestFrame } from "./QuestionCard.tsx";
-import { Button, NATIVE_ACCENT, Txt } from "./ui.tsx";
+import { Button, NATIVE_ACCENT, Txt, useSpoken } from "./ui.tsx";
 
 export function BriefProposal({
   row,
@@ -48,6 +48,7 @@ export function BriefProposal({
   const [draft, setDraft] = useState<{ choice: Choice; change: string | null } | null>(null);
   const [editing, setEditing] = useState(false);
   const zones = useMemo(() => (editing ? allTimeZones() : []), [editing]);
+  useSpoken(card && !("id" in card) && card.note && redact(card.note));
   if (!card) return null;
   if ("id" in card)
     return (

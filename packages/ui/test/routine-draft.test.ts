@@ -526,7 +526,7 @@ describe("the form's Repeats, to and from the engine's schedules", () => {
   });
 
   it("fills the form from a template, in the bot's usual zone, and makes nothing", () => {
-    const [reading] = ROUTINE_TEMPLATES;
+    const reading = ROUTINE_TEMPLATES.find((template) => template.title === "Reading roundup");
     const usual = [routine({ botId: "otto" })];
     const filled = templateDraft(reading!, "otto", usual, NOW);
     expect(filled).toMatchObject({

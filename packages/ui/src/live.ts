@@ -1056,6 +1056,10 @@ export function secretAsked(
   return waits || run.state === "stopping" ? card.id : null;
 }
 
+/** What the box says while words typed there answer the question over it. */
+const answerWords = ({ questions }: QuestionCard) =>
+  questions[0]?.multiSelect ? "Type here, or choose above" : "Type your answer, or pick one above";
+
 /**
  * The composer during a run, by the table in section 15. `chosen` is the mode
  * the person picked from the menu for this run, if any.
@@ -1104,7 +1108,7 @@ export function composerFor(
   const asking =
     open && !choose
       ? typed
-        ? "Type your answer, or pick one above"
+        ? answerWords(typed)
         : "Pick an answer above"
       : forOthers
         ? `Message ${options.bot}`
@@ -1120,7 +1124,7 @@ export function composerFor(
     if (takesWords && lastInChat(first, transcript)) {
       const instead = options.queueFor === first.id;
       return {
-        placeholder: instead ? `Message ${options.bot}` : "Type your answer, or pick one above",
+        placeholder: instead ? `Message ${options.bot}` : answerWords(first),
         mode: instead ? "send" : "hold",
         stoppable: null,
         stopping: false,

@@ -100,11 +100,14 @@ export function connectionsOf(
       ...(scopeLoss.length > 0 && { scopeLoss }),
     };
   });
+  // An older engine with a team can't say whether the owner is alone again.
+  const readsAsk = accounts.length === 0 && (shell.connectionReadsAsk ?? shell.you !== undefined);
   const held = state.connections;
   if (
     held?.reviewed === shell.sequence &&
+    (held.readsAsk === true) === readsAsk &&
     JSON.stringify(held.accounts) === JSON.stringify(accounts)
   )
     return held;
-  return { reviewed: shell.sequence, accounts };
+  return { reviewed: shell.sequence, accounts, ...(readsAsk && { readsAsk: true as const }) };
 }

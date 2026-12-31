@@ -22,6 +22,7 @@ import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { decidesItself } from "../bots/decides-itself.ts";
+import { featureUpdate } from "../feature-update.tsx";
 import { BringAsks, askingOf, asksOf, choiceOf, hasLimits, type AskChoice } from "./AskFirst.tsx";
 import { FolderNote } from "./BringParts.tsx";
 export { BringNotice, BringOverRow, FolderNote, type StartNotices } from "./BringParts.tsx";
@@ -435,6 +436,7 @@ function Choose({
   kept,
   only,
   runAsks,
+  onUpdates,
   onBack,
   onClose,
   onSetUp,
@@ -452,6 +454,7 @@ function Choose({
   only: string | undefined;
   /** Only a retry starts with the run's choice. */
   runAsks: AskChoice | undefined;
+  onUpdates: (() => void) | undefined;
   onBack: (choices: HomeChoices) => void;
   onClose: () => void;
   onSetUp: ((agent: EngineAgentKind | null, choices: HomeChoices) => void) | undefined;
@@ -726,6 +729,7 @@ function Choose({
         </p>
       )}
       <BringAsks asking={asking} onAsks={(value) => setAsks(choiceOf(value, chosen))} />
+      {asking.tooOld && onUpdates && featureUpdate("import", where, onUpdates).button}
       {anyBefore ? (
         <p className="other-fine bring-fine">{W.keptHere}</p>
       ) : (
@@ -1549,6 +1553,7 @@ export function BringBotsOver({
         agents={agents}
         bots={bots}
         where={where}
+        onUpdates={onUpdates}
         runAsks={recovery || only !== undefined ? runAsks : undefined}
         kept={kept}
         only={only}

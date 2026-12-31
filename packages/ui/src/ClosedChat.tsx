@@ -155,8 +155,8 @@ export function ChatBar({
                   };
                   return { ...kept, settled };
                 }}
-                onTakenBack={(back) => {
-                  keepTakenBack(scope, place, message, back);
+                onTakenBack={(back, copy) => {
+                  keepTakenBack(scope, place, message, back, copy);
                   tell({ text: TAKEN_BACK_WORDS, tone: "info" });
                 }}
                 onNotice={({ title, reason }) =>
