@@ -3449,21 +3449,36 @@ describe("leaving Clawtrate on Windows", () => {
     expect(recorded.ask).not.toHaveBeenCalled();
   });
 
-  it("#8609: a start that isn't through closes without a question", async () => {
+  it("#8609: a start that isn't through closes without a question, and asks once it is", async () => {
     recorded.tasks = { a: [open] };
     const held = Promise.withResolvers<void>();
-    recorded.engineReady = held.promise;
+    const info = await import("../src/main/update/build-info.ts");
+    const start = info.startDesktopUpdates;
+    // The engine is there with its bot at work, and the rest of the start waits.
+    const updating = vi.spyOn(info, "startDesktopUpdates").mockImplementation(async (...args) => {
+      await held.promise;
+      return start(...args);
+    });
+    onTestFinished(() => updating.mockRestore());
     Object.defineProperty(process, "platform", { ...platform, value: "win32" });
     recorded.packaged = true;
+    recorded.handlers.clear();
+    recorded.sheet.mockReturnValue(new Promise(() => {}));
     await import("../src/main/index.ts");
-    await vi.waitFor(() => expect(recorded.windows).toHaveLength(1));
+    await vi.waitFor(() => expect(updating).toHaveBeenCalled());
     const window = recorded.windows[0]!;
-    window.close();
-    expect(window.closed).toBe(true);
-    quit();
+    /** Whether the app keeps a window that is about to close. */
+    const kept = () => {
+      const preventDefault = vi.fn();
+      window.listeners.get("close")!({ preventDefault });
+      return preventDefault.mock.calls.length > 0;
+    };
+    expect(kept()).toBe(false);
     expect(recorded.sheet).not.toHaveBeenCalled();
-    expect(recorded.ask).not.toHaveBeenCalled();
     held.resolve();
+    await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
+    await vi.waitFor(() => expect(kept()).toBe(true));
+    expect(recorded.sheet).toHaveBeenCalledExactlyOnceWith(window, WORKING);
   });
 
   it("#8609: on Linux closing the window with a bot at work still closes it, and the quit asks nothing", async () => {

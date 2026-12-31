@@ -2727,34 +2727,6 @@ function showQuit(question: QuitDialog, update: boolean): number | Promise<numbe
   return Promise.race([answered, gone]).then((answer) => (endingSession ? 1 : answer));
 }
 
-/**
- * The same question on Windows, always on the window and never holding this process, so that the end
- * of the session can take it away. It offers no Keep working, since closing the window quits there.
- * Answers with the place of the button among the question's own.
- */
-async function showWindowsQuit({ buttons, ...question }: QuitDialog): Promise<number> {
-  const cancel = buttons.indexOf("Cancel");
-  if (quitting || endingSession || !window) return cancel;
-  const quit = buttons.findIndex((each) => each !== "Cancel" && each !== "Keep working");
-  bringForward();
-  windowsQuestion = new AbortController();
-  const { response } = await dialog.showMessageBox(window, {
-    ...question,
-    ...{ buttons: [buttons[quit]!, "Cancel"], defaultId: 1, cancelId: 1 },
-    // Buttons side by side, not a list of links.
-    noLink: true,
-    signal: AbortSignal.any([windowsQuestion.signal, goes.signal]),
-  });
-  return response === 0 && !endingSession ? quit : cancel;
-}
-
-/** Whether a quit on Windows has a window to ask on, and somebody at it to answer. */
-const asksOnWindows = () =>
-  process.platform === "win32" &&
-  started &&
-  !process.env.CLAWTRATE_SCREENSHOT &&
-  window?.webContents.isCrashed() === false;
-
 const askQuit = quitAsker({
   now: () => ({
     own: thisMac?.state ?? null,
@@ -2786,6 +2758,34 @@ function confirmQuit(update = false, edits?: PageEdits): ReturnType<typeof askQu
   if (choice === "keep") window?.close();
   return choice;
 }
+
+/**
+ * A quit's question on Windows (`showQuit`), always on the window and never holding this process, so that the end
+ * of the session can take it away. It offers no Keep working, since closing the window quits there.
+ * Answers with the place of the button among the question's own.
+ */
+async function showWindowsQuit({ buttons, ...question }: QuitDialog): Promise<number> {
+  const cancel = buttons.indexOf("Cancel");
+  if (quitting || endingSession || !window) return cancel;
+  const quit = buttons.findIndex((each) => each !== "Cancel" && each !== "Keep working");
+  bringForward();
+  windowsQuestion = new AbortController();
+  const { response } = await dialog.showMessageBox(window, {
+    ...question,
+    ...{ buttons: [buttons[quit]!, "Cancel"], defaultId: 1, cancelId: 1 },
+    // Buttons side by side, not a list of links.
+    noLink: true,
+    signal: AbortSignal.any([windowsQuestion.signal, goes.signal]),
+  });
+  return response === 0 && !endingSession ? quit : cancel;
+}
+
+/** Whether a quit on Windows has a window to ask on, and somebody at it to answer. */
+const asksOnWindows = () =>
+  process.platform === "win32" &&
+  started &&
+  !process.env.CLAWTRATE_SCREENSHOT &&
+  window?.webContents.isCrashed() === false;
 
 /** A quit that was asked about, and isn't one. */
 function stayOpen(choice: "keep" | "cancel"): void {
