@@ -2614,8 +2614,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /**
    * `checkin.runs`' or `checkins.runs`' answer: a run waits only for those it tells (`waits.ts`),
    * and one queued behind such a run waits for its work to anyone else. It names the machine it
-   * starts on only to whoever is shown the machines. One that doesn't wait for them itself names the
-   * task of a bot it waits for that does (`waitingTaskId`).
+   * started or failed on only to whoever is shown the machines. One that doesn't wait for them itself
+   * names the task of a bot it waits for that does (`waitingTaskId`).
    */
   const runsFor = (kind: string, answer: ServerFrame, to: Connection): ServerFrame => {
     if (kind !== "checkin.runs" && kind !== "checkins.runs") return answer;
@@ -2632,7 +2632,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     };
     const runs = page.runs.map((run) => {
       if (run.turn === null) return run;
-      const { waiting: waits, waitsFor, waitsOn, ...turn } = run.turn;
+      const { waiting: waits, waitsFor, waitsOn, ranOn, ...turn } = run.turn;
       const direct = waits && theirs.has(run.turnId);
       const { turnId } = run;
       const waitingTaskId =
@@ -2648,6 +2648,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(waitingTaskId !== undefined && { waitingTaskId }),
           ...(waitsFor !== undefined && machines && { waitsFor }),
           ...(waitsOn && { waitsOn: asked && !answers(run) ? ("work" as const) : waitsOn }),
+          ...(ranOn !== undefined && machines && { ranOn }),
         },
       };
     });

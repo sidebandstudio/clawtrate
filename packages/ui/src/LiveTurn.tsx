@@ -20,7 +20,7 @@ import {
   usedUpOf,
 } from "./bots/runs-on-words.ts";
 import { canChangeBots } from "./bots/line-words.ts";
-import { cantStart, ENGINE_AGENT_NAMES, modelsOf } from "./bots/words.ts";
+import { cantStart, ENGINE_AGENT_NAMES, refusedModelReason } from "./bots/words.ts";
 import { useRetryUpdate } from "./bots/retry-update.tsx";
 import { shouldRetryAsRun, retryPlace, retryTarget } from "./bots/retry-target.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
@@ -52,10 +52,8 @@ import {
   chatsOwnModel,
   echoesRunError,
   gatewayStamp,
-  modelsThere,
   newSendId,
   unansweredSend,
-  withModelsOf,
   type ComputerUseChange,
   isPersonsOwn,
   NEVER_REACHED,
@@ -1073,27 +1071,17 @@ function RunEndingCard({
   // A turn the engine's agent wouldn't run on its model, effort or speed: the model it asked for by
   // the name its agent gives it, else the engine's words, and its program's own under Details.
   const refused = connection?.engine === true && run.error?.kind === "model-refused";
-  const modelAgent = remoteAgent ?? binding?.provider;
-  const refusedModel =
-    refused && run.error?.choice !== undefined
-      ? (modelsOf(
-          withModelsOf(
-            accounts,
-            there === undefined
-              ? (ranOn(run, accounts.accounts)?.id ?? binding?.account)
-              : undefined,
-            modelsThere(programs.workMachines, there, modelAgent),
-          ),
-          modelAgent ?? "",
-        ).find((m) => m.id === run.error?.choice)?.name ?? run.error.choice)
-      : null;
   const { notRun, repeated, cause, title, reason, resentAway, ...planned } = refused
     ? {
         ...error,
-        reason:
-          refusedModel !== null
-            ? `The agent wouldn't run ${refusedModel} for this turn.`
-            : (run.error?.message ?? error.reason),
+        reason: refusedModelReason(
+          run.error?.choice,
+          run.error?.message ?? error.reason,
+          { accounts, botId: bot.id, workMachines: programs.workMachines },
+          there,
+          there === undefined ? ranOn(run, accounts.accounts)?.id : undefined,
+          remoteAgent,
+        ),
         details: run.error?.detail ?? null,
       }
     : error;

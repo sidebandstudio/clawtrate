@@ -15,7 +15,7 @@ import { awayWait } from "../bots/works-on-words.ts";
 import { focusUnmoved } from "../chat-focus.ts";
 import { haptic } from "../haptics.ts";
 import { BackIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
-import { STARTED_BY_HAND, outcomeOf, useAway } from "./History.tsx";
+import { STARTED_BY_HAND, outcomeOf, useAway, useHere } from "./History.tsx";
 import { runRevision, runTask, TURN_ENDED } from "./runHistory.ts";
 import { useKeyedRead } from "./read.ts";
 import {
@@ -203,7 +203,9 @@ export function Calendar({
   const from = strip[0]!;
   const to = addDays(strip.at(-1)!, 1);
   const bridge = useBridge();
-  const engine = useClawtrateSelector((state) => state.connection.engine === true);
+  const here = useHere();
+  const engine = here.engine === true;
+  const accounts = useClawtrateSelector((state) => state.accounts);
   const workMachines = useClawtrateSelector((state) => state.workMachines);
   const away = useAway();
   const listedNow = useClawtrateSelector((state) => state.routines.routines);
@@ -543,6 +545,9 @@ export function Calendar({
                       run,
                       awayWait(workMachines, run),
                       null,
+                      here,
+                      workMachines,
+                      { accounts, botId: chip.routine.botId, workMachines },
                       away[run.missed ?? "unknown"],
                     );
                   const went =

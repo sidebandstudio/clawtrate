@@ -27,6 +27,7 @@ import {
 } from "../src/index.ts";
 import type { CantAskYet } from "../src/bots/ask-words.ts";
 import { CANT_ASK_REFUSED } from "../src/devices/roles.ts";
+import { failureFor } from "../src/devices/whose.ts";
 import { moveSaid } from "../src/move.ts";
 import type { From } from "../src/turns/speaker.ts";
 import type { Decider, Payload } from "../src/types.ts";
@@ -595,6 +596,17 @@ it("a routine and a message from another bot start nothing there either, and eac
   for (const taskId of [byBot, byRoutine])
     expect(e.failed(taskId)).toEqual([["failed", line("Ada")]]);
   expect(e.started).toEqual([]);
+});
+
+it("#7147: a refusal's details name no other computer to someone who isn't shown them either", () => {
+  const failed = { failureMessage: line("Ada"), failureDetail: line("Ada") };
+  expect(failureFor(failed, true)).toBe(failed);
+  expect(failureFor(failed, false)).toEqual({
+    failureMessage: FOR_A_MEMBER,
+    failureDetail: FOR_A_MEMBER,
+  });
+  const other = { failureMessage: "It failed.", failureDetail: "exit status 1" };
+  expect(failureFor(other, false)).toBe(other);
 });
 
 it("a bot with full access is started there as before", async () => {

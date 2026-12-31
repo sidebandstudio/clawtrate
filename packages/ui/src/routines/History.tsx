@@ -10,17 +10,21 @@ import {
   type RoutineHistory,
   type RoutineHistoryRun,
   type RoutineRun,
+  type WorkMachine,
 } from "@clawtrate/core";
 import { useState } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { awayLine } from "../background-engine.ts";
+import type { RunModels } from "../bots/words.ts";
 import { awayWait } from "../bots/works-on-words.ts";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { ChevronIcon, ClockIcon } from "../icons.tsx";
+import type { EngineConnection } from "../live.ts";
 import { useKeyedRead } from "./read.ts";
 import { runTime } from "./runHistory.ts";
 import { runKey, runOutcome, ENGINE_RUN, viewerZone, when } from "./schedule.ts";
 import { dayHeading } from "./Schedule.tsx";
+import { runFailure } from "./run-reason.ts";
 
 const clock = (ms: number) =>
   new Intl.DateTimeFormat("en-US", {
@@ -43,17 +47,26 @@ const awayOf = ({ connection }: ClawtrateState) => ({
  */
 export const useAway = () => useClawtrateSelector(awayOf, shallowEqual);
 
+const hereOf = ({ connection: { engine, computer } }: ClawtrateState) => ({ engine, computer });
+/** The engine and its computer, for why a run failed on it. Drawn again as seldom as `useAway`. */
+export const useHere = () => useClawtrateSelector(hereOf, shallowEqual);
+
 /** How a run went, in a few words, and the tone it takes; once it went well, `reply` if given. */
 export function outcomeOf(
   run: RoutineRun,
   wait: string | undefined,
-  reply: string | null = null,
+  reply: string | null,
+  /** The engine's computer, for one that failed (`runFailure`). */
+  here: EngineConnection,
+  machines: readonly WorkMachine[] | undefined,
+  models?: RunModels,
   /** Why nothing ran, for a missed one (`awayLine`). */
   away?: string,
 ): { text: string; tone?: "warn" | "danger" } {
   if (run.waiting) return { text: "Waiting for you", tone: "warn" };
   if (run.status !== "ok") {
-    const { text, mark } = runOutcome(run, true, wait, away);
+    const why = runFailure(run, here, machines, models)?.reason;
+    const { text, mark } = runOutcome(run, true, wait, away, why);
     return { text, ...(mark === "failed" ? { tone: "danger" as const } : {}) };
   }
   if (run.turn === "running") return { text: wait ?? ENGINE_RUN.running };
@@ -84,6 +97,8 @@ export function History({
   onOpen: (run: RoutineHistoryRun) => void;
 }) {
   const bridge = useBridge();
+  const here = useHere();
+  const accounts = useClawtrateSelector((state) => state.accounts);
   const workMachines = useClawtrateSelector((state) => state.workMachines);
   const away = useAway();
   const readKey = `${gateway}:${target}:${bot ?? ""}:${revision}`;
@@ -164,7 +179,15 @@ export function History({
               const owner = ownerOf(run.botId);
               const wait = awayWait(workMachines, run);
               // A run's reply, as its bot began it; else how its turn ended.
-              const outcome = outcomeOf(run, wait, run.summary, away[run.missed ?? "unknown"]);
+              const outcome = outcomeOf(
+                run,
+                wait,
+                run.summary,
+                here,
+                workMachines,
+                { accounts, botId: run.botId, workMachines },
+                away[run.missed ?? "unknown"],
+              );
               // Pages follow the time recorded. A miss may have been due on an earlier day.
               const earlier =
                 run.skip === "missed" &&

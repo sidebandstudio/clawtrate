@@ -392,12 +392,19 @@ export function sentLineFor<T extends { line?: unknown; text?: unknown }>(said: 
   return { ...said, line };
 }
 
-/** A turn, or the event of its end, with why it failed as they read it (`forOthers`). */
+/**
+ * A turn, or the event of its end, with why it failed as they read it (`forOthers`): also where the
+ * same line stands beside it (`Turn.failureDetail`).
+ */
 export function failureFor<T extends object>(turn: T, seesComputers: boolean): T {
-  if (seesComputers || !("failureMessage" in turn) || typeof turn.failureMessage !== "string")
-    return turn;
-  const failureMessage = forOthers(turn.failureMessage);
-  return failureMessage === turn.failureMessage ? turn : { ...turn, failureMessage };
+  if (seesComputers) return turn;
+  const said = Object.entries(turn).flatMap(([key, line]) => {
+    if ((key !== "failureMessage" && key !== "failureDetail") || typeof line !== "string")
+      return [];
+    const told = forOthers(line);
+    return told === line ? [] : [[key, told]];
+  });
+  return said.length === 0 ? turn : { ...turn, ...Object.fromEntries(said) };
 }
 
 /** A Member, or a device that is nobody's, changes no chat but their own. */

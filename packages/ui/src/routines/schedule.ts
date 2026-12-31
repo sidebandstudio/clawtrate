@@ -401,9 +401,13 @@ export function runOutcome(
   wait?: string,
   /** Why nothing ran, for a missed one (`awayLine`). */
   away?: string,
+  /** Why it failed in a person's words (`runFailure`), null where only its details say it. */
+  reason?: string | null,
 ): { text: string; mark: "failed" | "stopped" | null } {
   // The engine's own sentence: it couldn't confirm how the run ended, so it isn't said to have failed.
   if (run.cutOff && run.error) return { text: run.error, mark: "stopped" };
+  if (run.status === "error" && reason !== undefined)
+    return { text: reason === null ? "Failed" : `Failed: ${reason}`, mark: "failed" };
   if (run.status === "error")
     return { text: `Failed: ${(run.error ?? "no reason given").split("\n")[0]}`, mark: "failed" };
   if (run.skip === "missed") {
