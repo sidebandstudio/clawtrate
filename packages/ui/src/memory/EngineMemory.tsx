@@ -3,12 +3,13 @@
 // own group, each through the engine's items, saved as the person's. `useMemoryItems` holds the list
 // and what is done in it; Settings' page about the person (`AboutYouPage`) shows the profile with it.
 
-import type {
-  ConnectionState,
-  MemoryEntry,
-  MemoryFile,
-  MemoryItems,
-  MemoryUnread,
+import {
+  gatewayStamp,
+  type ConnectionState,
+  type MemoryEntry,
+  type MemoryFile,
+  type MemoryItems,
+  type MemoryUnread,
 } from "@clawtrate/core";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
@@ -581,8 +582,9 @@ export function useMemoryItems({
           write={write}
         />
       );
+    const reviewing = !adding && addFromFiles && noteImport.notes.length > 0;
     return (
-      <section key={key} data-group={key}>
+      <section key={key} data-group={key} data-reviewing={reviewing ? "" : undefined}>
         {scope?.atTitle && canEdit && failed.length === 0 && (
           <PageAction>
             <button

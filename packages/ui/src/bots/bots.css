@@ -4062,7 +4062,7 @@ pre.instructions-text {
 
 /* Keep the other lists mounted so their expanded rows stay open after the review. */
 [data-testid="memory-page"]:has(.note-review) > [data-group]:not([data-group="bot"]),
-[data-group="bot"]:has(> .note-review) > :not(.note-review) {
+[data-group="bot"][data-reviewing] > :not(.note-review) {
   display: none;
 }
 
