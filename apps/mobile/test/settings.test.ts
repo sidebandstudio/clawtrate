@@ -1088,14 +1088,55 @@ describe("#6407: the engine that the Clawtrate app on a Mac runs", () => {
     act(() => renderer.unmount());
   });
 
-  it("while it is away, its page says so too, and promises no check once it is back", () => {
-    const { renderer } = pairedSettings(false, undefined, { withApp: true });
+  it("while it is away, also after a fresh start of the iPhone app, its page has the same row, and promises no check once it is back", () => {
+    const { renderer, second } = pairedSettings(false, undefined, { withApp: true });
+    // The iPhone doesn't keep the version between launches.
+    act(() =>
+      second.update((state) => ({
+        ...state,
+        connection: { ...state.connection, serverVersion: null },
+      })),
+    );
     press(renderer, "gateway-details-open");
     press(renderer, "machine-open-2");
-    expect(shown(renderer, "engine-update-access")).toEqual([byApp]);
+    expect(shown(renderer, "engine-update-row-line")).toEqual([byApp]);
+    expect(shownText(renderer.root)).toContain("Software update");
+    expect(shown(renderer, "engine-update-access")).toEqual([]);
     back(renderer);
     press(renderer, "machine-open-1");
+    expect(shown(renderer, "engine-update-row-line")).toEqual([]);
     expect(shown(renderer, "engine-update-access")).toEqual(["Reconnect to check for updates."]);
+    act(() => renderer.unmount());
+  });
+
+  it("says so to a person without permission to update, and to one who can't run the computer that only its owner updates", () => {
+    const { renderer, second } = pairedSettings(true, undefined, { withApp: true });
+    const may = (change: Partial<ConnectionState>) =>
+      act(() =>
+        second.update((state) => ({ ...state, connection: { ...state.connection, ...change } })),
+      );
+    may({ canManage: false });
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open-2");
+    expect(shown(renderer, "engine-update-row-line")).toEqual([byApp]);
+    expect(shown(renderer, "engine-update-access")).toEqual([]);
+    may({ cantRunComputer: true });
+    expect(shown(renderer, "engine-update-row-line")).toEqual([]);
+    expect(shown(renderer, "engine-update-access")).toEqual([
+      "Only the owner can install updates.",
+    ]);
+    act(() => renderer.unmount());
+  });
+
+  it("is asked once as soon as it says that the app no longer runs it", () => {
+    const { renderer, one, two, machines } = pairedSettings(true, undefined, { withApp: true });
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open-2");
+    expect(two.send).not.toHaveBeenCalled();
+    Object.assign(two.engineSession!, { withApp: false });
+    act(() => machines.set([one, two]));
+    expect(two.send).toHaveBeenCalledExactlyOnceWith(check);
+    expect(shown(renderer, "engine-update-row-line")).toEqual([]);
     act(() => renderer.unmount());
   });
 

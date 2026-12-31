@@ -910,6 +910,18 @@ function PairedDevices({
   );
 }
 
+/** An engine that the Clawtrate app there updates: nothing to press. */
+function UpdatedByApp({ title }: { title: string }) {
+  return (
+    <RowContent
+      icon="arrow.triangle.2.circlepath"
+      label="Software update"
+      line={title}
+      lineID="engine-update-row-line"
+    />
+  );
+}
+
 function GatewayDetails({
   paired,
   connection,
@@ -933,7 +945,12 @@ function GatewayDetails({
   const marking = mark && machine !== undefined ? ownMarkView(mark.state, machine) : null;
   const press = (which: MarkButton["press"]) => void mark?.model[which]();
   const problem = gatewayProblem(connection, machine);
-  const byApp = appUpdatesIt(runtime, () => computerName(runtime), undefined);
+  // It needs no connection and no permission, so this row is there without them too.
+  const byApp =
+    connection.cantRunComputer === true
+      ? null
+      : appUpdatesIt(runtime, () => computerName(runtime), undefined);
+  const software = updateRow || (byApp && <UpdatedByApp title={byApp.title} />);
   const actions = gatewayActions(connection);
   const server = serverWords(connection);
   const stamp = gatewayStamp(connection);
@@ -973,15 +990,13 @@ function GatewayDetails({
         title="Connection"
         footer={
           engine &&
-          !updateRow && (
+          !software && (
             <Words style="footnote" color="text-muted" testID="engine-update-access">
               {connection.cantRunComputer === true
                 ? OWNER_UPDATES
                 : connection.status === "connected"
                   ? "This iPhone doesn't have permission to install updates."
-                  : byApp
-                    ? byApp.title
-                    : "Reconnect to check for updates."}
+                  : "Reconnect to check for updates."}
             </Words>
           )
         }
@@ -1021,7 +1036,7 @@ function GatewayDetails({
             </Words>
           </LabeledContent>
         ) : null}
-        {updateRow}
+        {software}
       </Group>
       {isCleartext(connection.gatewayUrl) && (
         <Hosted>
@@ -1335,13 +1350,7 @@ export function Settings({
     canUpdate &&
     machine &&
     (byApp ? (
-      // Nothing to press: the app there does it.
-      <RowContent
-        icon="arrow.triangle.2.circlepath"
-        label="Software update"
-        line={byApp.title}
-        lineID="engine-update-row-line"
-      />
+      <UpdatedByApp title={byApp.title} />
     ) : update && updateWords ? (
       <ButtonRow
         icon="arrow.triangle.2.circlepath"
