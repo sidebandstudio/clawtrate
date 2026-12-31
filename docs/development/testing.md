@@ -24,6 +24,16 @@ For a first pass on a workspace's `src/` folder, `pnpm check:changed --direct` r
 
 Each `pnpm test` run has a temporary folder of its own, `ctu-<pid>-<random>` in the system's temporary folder, which the tests and the programs they start get as `TMPDIR`, `TMP` and `TEMP` ([`test/run-temp.ts`](../../test/run-temp.ts)). The run removes it when it ends, and a run removes the folder a killed run left once it is a day old. On Linux the folder is in memory, in `/dev/shm`, when that has 2 GB free and the machine has 4 GB of free memory, so a slow disk doesn't hold up tests that flush a lot. If such a run is killed, its folder goes at once. A line at the start of the run says where the folder is, with the reason when it is on a disk, and one at the end how much `/dev/shm` held at most. Set `TMPDIR` to keep the folder on a disk. When every test passed, anything left in it fails the run, with each entry's name and the files that name its prefix; jiti's and Node's caches are allowed. A run with a name filter (`-t`) that left a whole file unrun is not judged: that file's hooks never ran, so what it made while it was collected is still there. A test that needs a temporary folder can make it with `tempDir` from [`test/temp-dir.ts`](../../test/temp-dir.ts), which removes it when the test ends, pass or fail, or, for a folder made outside a test, when its file ends.
 
+If a test fails to write a temporary file with `ENOSPC` on Linux, look where the line at the start of the run says its folder is. For a path under `/dev/shm`, start the tests again and watch the free space and free inodes there, in the checkout and in `/tmp`, from a second terminal in the checkout:
+
+```bash
+watch -n 1 'df -h /dev/shm . /tmp; df -i /dev/shm . /tmp'
+```
+
+Look while the tests run. Each test and the run remove their folders when they end, so afterwards `df` can show plenty of room. The line at the end of the run says how much space `/dev/shm` held at most, but not how many inodes, and it can miss a short peak.
+
+If `/dev/shm` fills up and `/tmp` has room, use `TMPDIR=/tmp pnpm test`. The line at the start of the run then shows a path under `/tmp`.
+
 A session looks for instruction files, such as `CLAUDE.md`, in its bot's folder and each one above, up to its home. So that a test doesn't read your own, [`test/own-folders.ts`](../../test/own-folders.ts) has the `node:fs` calls the app looks with find none above the run's temporary folder, and the test that looked fails with the paths. Give its session `OWN_HOME` from [`test/temp-dir.ts`](../../test/temp-dir.ts), or another home that holds the bot's folder. The guard doesn't see other `node:fs` calls, links that lead out of the temporary folder, or what a program the test starts reads.
 
 A test that can run only on Windows goes in a file named `<what>.windows.test.ts`, with its cases under `describe.runIf(process.platform === "win32")` so they skip on Linux and macOS. The `windows` job runs every such file whole and fails unless each of its cases runs and passes there, so a case that skips on Windows belongs in another file. [The Windows check](../../test/ci-windows-gate.test.ts) fails when a case that runs only on Windows is in a file that no step of the job runs.

@@ -74,15 +74,21 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
   const minutes = state.turnLimitMinutes ?? 50;
   // On the engine the limit is the engine's, for every turn whichever device started it.
   const engine = state.connection.engine === true;
-  const { gatewayId, gatewayUrl, target, hello } = state.connection;
+  const { gatewayId, gatewayUrl, target, hello, checksTurnLimit } = state.connection;
   const [draft, setDraft] = useState<{
     text: string;
     stamp: HelloStamp;
     address: string | null;
     from: number;
+    review?: true;
   } | null>(null);
   const saving = useRef<typeof draft>(null);
   const [going, setGoing] = useState<typeof draft>(null);
+  const pending =
+    going && sameStamp(going.stamp, state.connection) && going.address === gatewayUrl
+      ? going
+      : null;
+  const pendingMinutes = pending ? Number(pending.text) : undefined;
   const { error, setError, change } = useNewestChange(
     "turn-limit",
     "change how long a reply may run",
@@ -92,7 +98,9 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
   const { onlyReads } = state.connection;
   const fixed = onlyReads === true || state.connection.cantSetTurnLimit === true;
   const title = T.title;
-  const commit = () => {
+  const changedTo = () =>
+    `The reply limit changed to ${minutes} ${minutes === 1 ? "minute" : "minutes"}. Press Return to apply your number or Escape to cancel.`;
+  const commit = (explicit: boolean) => {
     if (draft === null || saving.current === draft || error === CONNECTION_CHANGED) return;
     // A reconnect may refresh only the hello, and only while the original limit still stands.
     if (
@@ -109,22 +117,39 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
       setError(T.invalid);
       return;
     }
-    setError(null);
-    const pending = going && sameStamp(going.stamp, draft.stamp) && going.address === draft.address;
-    setDraft(null);
-    if (pending && next === Number(going.text)) {
+    if (next === (pendingMinutes ?? minutes)) {
+      setError(null);
+      setDraft(null);
       // Retyping cleared the reference. The same save still owes this field its answer.
-      saving.current = going;
+      if (pending) saving.current = pending;
       return;
     }
-    if (!pending && next === minutes) return;
+    // Another device's recorded number matters even while our earlier save is still on screen.
+    if (engine && draft.from !== minutes) {
+      setDraft({ ...draft, from: minutes, review: true });
+      setError(changedTo());
+      return;
+    }
+    if (engine && !explicit && draft.review) {
+      setError(changedTo());
+      return;
+    }
+    setError(null);
+    setDraft(null);
     // Enter followed by blur saves once. A late answer must leave a newer edit alone.
     saving.current = draft;
     setGoing(draft);
     change(
       async () => {
         try {
-          await send({ type: "setTurnLimit", minutes: next, stamp: { ...draft.stamp, hello } });
+          // A preceding save from this field may reach the engine before this one.
+          const seen = pending?.from === minutes ? pendingMinutes : minutes;
+          await send({
+            type: "setTurnLimit",
+            minutes: next,
+            stamp: { ...draft.stamp, hello },
+            ...(engine && checksTurnLimit && seen !== undefined && { seen }),
+          });
         } catch (failure) {
           if (saving.current !== draft) return;
           const why = failure instanceof Error ? failure.message : String(failure);
@@ -178,7 +203,7 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
               min={1}
               max={1440}
               step={1}
-              value={draft?.text ?? going?.text ?? String(minutes)}
+              value={draft?.text ?? pending?.text ?? String(minutes)}
               data-testid="turn-limit"
               // Its unit is part of its name: "minutes" beside it is hidden from a screen reader.
               aria-labelledby="turn-limit-label turn-limit-unit"
@@ -193,9 +218,9 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
                 if (error === CONNECTION_CHANGED) setError(null);
                 setDraft({ ...start, text: event.target.value });
               }}
-              onBlur={commit}
+              onBlur={() => commit(false)}
               onKeyDown={(event) => {
-                if (event.key === "Enter") commit();
+                if (event.key === "Enter" && !event.repeat) commit(true);
                 // An edit Escape drops puts the saved value back, and Settings stays open.
                 if (event.key === "Escape" && draft !== null) {
                   event.preventDefault();

@@ -1964,6 +1964,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       showsNeedsPlan: true,
       showsWidgets: true,
       readsProgress: true,
+      showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
       liveness: true,

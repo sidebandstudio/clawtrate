@@ -538,6 +538,7 @@ describe("joining this Mac's background engine", () => {
               payload.mailFiles,
               payload.t3Code,
               payload.drafts,
+              payload.limitIn,
             ]);
           send(data);
         };
@@ -545,7 +546,7 @@ describe("joining this Mac's background engine", () => {
       },
     });
     await connected(client!);
-    expect(said.at(-1)).toEqual([true, true, true, true, true]);
+    expect(said.at(-1)).toEqual([true, true, true, true, true, true]);
   });
 
   it("#4124: ten starts leave one device", async () => {

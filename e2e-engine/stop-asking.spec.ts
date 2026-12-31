@@ -2,7 +2,6 @@
 // it on the card in the chat (#4144): the run that asked still asks, the next one doesn't, and the
 // switch in its settings follows. On an engine of this file's own (script-engine.ts).
 import { expect, test } from "@playwright/test";
-import { openBotSettings } from "./bot-settings-page.ts";
 import { SAID, startScriptEngine } from "./script-engine.ts";
 import { seedBot } from "./seed.ts";
 
@@ -36,7 +35,8 @@ test("#4144: a bot asks to stop asking, the person allows it, the run that asked
     const settled = page.locator('[data-testid="approval-card"][data-state="allowed"]');
     await expect(settled.first()).toContainText("Let Heron work without asking first");
     await expect(settled.first().locator("summary").first()).toBeFocused();
-    await expect(page.getByRole("region", { name: "Heron's settings" })).toHaveText(
+    const notice = page.getByRole("region", { name: "Heron's settings" });
+    await expect(notice.getByRole("status")).toHaveText(
       "You turned off Ask before changes for Heron. It starts with Heron's next run.",
     );
     await expect(pending).toContainText("Tide");
@@ -52,13 +52,11 @@ test("#4144: a bot asks to stop asking, the person allows it, the run that asked
     await expect(page.getByTestId("approval-card")).toHaveCount(2);
     await expect(page.getByTestId("question-card")).toHaveCount(0);
 
-    // Its switch in Settings is off.
-    if (!(await page.getByTestId("work-panel").isVisible()))
-      await page.keyboard.press("ControlOrMeta+\\");
-    await openBotSettings(page);
-    await expect(
-      page.getByTestId("bot-settings").getByRole("switch", { name: "Ask before changes" }),
-    ).not.toBeChecked();
+    // The link in the chat focuses the switch without turning it back on.
+    await notice.getByRole("button", { name: "Open Ask before changes for Heron" }).click();
+    const toggle = page.getByTestId("bot-ask-first-switch");
+    await expect(toggle).toBeFocused();
+    await expect(toggle).not.toBeChecked();
   } finally {
     await own.stop();
   }

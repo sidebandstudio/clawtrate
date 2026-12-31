@@ -38,6 +38,7 @@ import {
   systemPreferences,
   powerMonitor,
   powerSaveBlocker,
+  screen,
   session,
   shell,
   utilityProcess,
@@ -160,7 +161,6 @@ import {
   restartQuestion,
   type PageEdits,
   type QuitDialog,
-  stoppedBotIds,
   worksWithoutWindow,
 } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
@@ -612,7 +612,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   const initialRow = process.platform === "win32" ? captionColors(backgroundColor) : null;
   const win = new BrowserWindow({
     title: "Clawtrate",
-    ...windowBounds(boundsPath),
+    ...windowBounds(boundsPath, screen),
     show: false,
     backgroundColor,
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
@@ -1397,7 +1397,12 @@ const movedPath = () => join(app.getPath("userData"), "moved-to-applications");
 const keptLinkPath = () => join(app.getPath("userData"), "link-to-open");
 
 const moveHost = (): MoveHost => {
-  let agreed: string[] = [];
+  const check = restartQuestion(
+    () => thisMac?.state ?? null,
+    (edits) => confirmQuit("move", edits),
+    () => askQuit.losses("move"),
+    pageEdits,
+  );
   return {
     async say({ yes, no, ...question }) {
       const buttons = no ? [yes, no] : [yes];
@@ -1411,11 +1416,7 @@ const moveHost = (): MoveHost => {
     ending: () => quitting || endingSession,
     mayGo(asks) {
       if (quitting || endingSession) return false;
-      const stops = thisMac ? stoppedBotIds(thisMac.state) : [];
-      if (stops.every((id) => agreed.includes(id))) return true;
-      asks?.();
-      const choice = confirmQuit(true);
-      agreed = stops;
+      const choice = check(asks);
       return choice !== "keep" && choice !== "cancel";
     },
     moving() {
@@ -2733,7 +2734,10 @@ const askQuit = quitAsker({
 });
 
 /** `update`: Restart to Update asks, which comes back by itself. */
-function confirmQuit(update = false, edits?: PageEdits): "keep" | "stop" | "cancel" | undefined {
+function confirmQuit(
+  update: boolean | "move" = false,
+  edits?: PageEdits,
+): "keep" | "stop" | "cancel" | undefined {
   if (process.platform !== "darwin" || endingSession) return;
   const choice = askQuit(update, edits);
   if (choice === "keep") window?.close();

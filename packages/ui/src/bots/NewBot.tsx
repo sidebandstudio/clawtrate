@@ -346,6 +346,7 @@ export function NewBot({
   state,
   first = false,
   onClose,
+  onSubscription = onClose,
   onCreated,
   canSetUp = false,
   setUp = null,
@@ -355,6 +356,7 @@ export function NewBot({
   info?: HostInfo;
   first?: boolean;
   onClose: () => void;
+  onSubscription?: () => void;
   /** Unused: it undid a bot made on the person's Claude plan, which the engine doesn't make. */
   onDeleteBot?: ((bot: { id: string; name: string; isDefault: boolean }) => void) | null;
   /**
@@ -1918,29 +1920,38 @@ export function NewBot({
   // The agents that page has a row for, while the computer they'd be installed on is there.
   const installs =
     canSetUp && canSubmitHere ? (state.engineAgents ?? []).map((each) => each.agent) : [];
-  // The one chosen is signed out: its own page signs it in, and what was typed is kept meanwhile.
-  const signInTo = (chosen: GatewayAccount | null, anyReady: boolean) =>
+  // One that is signed out: its own page signs it in, and what was typed is kept meanwhile.
+  const signIn = (account: GatewayAccount) =>
     canSetUp &&
+    canSubmitHere &&
     !held &&
+    newBotState(account, computer) === "Not signed in" &&
+    !awaitsLook(account, computer)
+      ? () => {
+          if (isAgentsOwn(account)) {
+            if (requestAgentsPage(account.provider as EngineAgentKind, "new-bot")) onClose();
+          } else if (requestProvidersPage(account.id)) onSubscription();
+        }
+      : undefined;
+  // The one chosen has it under Create. With none ready, an agent's own is signed in from its row
+  // or the list of agents.
+  const signsInBelow = (chosen: GatewayAccount, anyReady: boolean) =>
+    signIn(chosen) !== undefined && (anyReady || !isAgentsOwn(chosen));
+  const signInTo = (chosen: GatewayAccount | null, anyReady: boolean) =>
     chosen !== null &&
-    newBotState(chosen, computer) === "Not signed in" &&
-    !awaitsLook(chosen, computer) &&
-    // With none ready, an agent's own is signed in from the list of agents.
-    (anyReady || !isAgentsOwn(chosen)) && (
-      <button
-        type="button"
-        className="button"
-        data-size="lg"
-        onClick={() => {
-          const opened = isAgentsOwn(chosen)
-            ? requestAgentsPage(chosen.provider as EngineAgentKind, "new-bot")
-            : requestProvidersPage(chosen.id);
-          if (opened) onClose();
-        }}
-      >
+    signsInBelow(chosen, anyReady) && (
+      <button type="button" className="button" data-size="lg" onClick={signIn(chosen)}>
         {FIRST_RUN_WORDS.signIn}
       </button>
     );
+  // Every other one that is signed out has it in its row, while its computer is there.
+  const rowSignIn =
+    (chosen: GatewayAccount | null, anyReady: boolean) => (account: GatewayAccount) =>
+      !canSubmitHere ||
+      (isAgentsOwn(account) && !installs.some((agent) => agent === account.provider)) ||
+      (account.id === chosen?.id && signsInBelow(chosen, anyReady))
+        ? undefined
+        : signIn(account);
   // Where no agent is ready, the way to the welcome's list of agents to set up: the one thing the
   // dialog asks for then, filled, while Create stays off.
   const setUpAgents = canSetUp && (
@@ -2031,6 +2042,10 @@ export function NewBot({
       permissionNeeded ||
       modelGone ||
       (held ? !heldUsable : firstModelId === null || cantAsk !== null);
+    const firstAccount =
+      firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null;
+    const anyReady =
+      candidates.length > 0 || (suggestions !== accounts && firstBotModel(accounts, null) !== null);
     head = (
       <header className="b-head">
         <h2 id="create-title" tabIndex={-1}>
@@ -2085,7 +2100,10 @@ export function NewBot({
                 disabled={preparing || (held && !stuck)}
                 gatewayLine=""
                 now={clock}
-                engine={{ computer, onSetUp, installs, showUsedUp: true }}
+                engine={{
+                  ...{ computer, onSetUp, installs, showUsedUp: true },
+                  signIn: rowSignIn(firstAccount, anyReady),
+                }}
               />
             </div>
             <div className="b-create-review">
@@ -2141,10 +2159,6 @@ export function NewBot({
     // Create stands where an account is to be chosen, off until one that can answer is: the line
     // under it says why.
     const offered = ready && canSubmitHere && admin;
-    const firstAccount =
-      firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null;
-    const anyReady =
-      candidates.length > 0 || (suggestions !== accounts && firstBotModel(accounts, null) !== null);
     const line = offered
       ? firstGone && !held && draft.named !== undefined && anyReady
         ? goneLine(draft.named)
@@ -2404,7 +2418,13 @@ export function NewBot({
           disabled={!admin || (holding && !stuck)}
           gatewayLine=""
           now={clock}
-          engine={{ computer, onSetUp, installs, showUsedUp: true }}
+          engine={{
+            computer,
+            onSetUp,
+            installs,
+            showUsedUp: true,
+            signIn: rowSignIn(chosenAccount, anyReady),
+          }}
         />
       </div>
     );

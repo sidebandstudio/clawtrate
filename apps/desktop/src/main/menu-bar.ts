@@ -299,18 +299,29 @@ export function quitAsker(app: {
     agreed = true;
     app.quit();
   };
-  const current = (update: boolean, added?: PageEdits) => {
+  const current = (update: boolean | "move", added?: PageEdits) => {
     const { own, background, lost, entries, edits } = app.now();
     // Restart and Move already asked in the window. Only new work needs another answer.
-    return quitAsk(own, background, update, lost, entries, update ? added : edits);
+    // Move asks about a waiting recording here. Restart already named it in the window.
+    return quitAsk(
+      own,
+      update === "move" ? null : background,
+      update === true,
+      lost,
+      entries,
+      update ? added : edits,
+    );
   };
-  const choose = (update = false, added?: PageEdits): "keep" | "stop" | "cancel" | undefined => {
+  const choose = (
+    update: boolean | "move" = false,
+    added?: PageEdits,
+  ): "keep" | "stop" | "cancel" | undefined => {
     if (agreed) return "stop";
     if (asking) return "cancel";
     const ask = current(update, added);
     if (ask === null) return undefined;
     asking = true;
-    const shown = app.show(ask.dialog, update);
+    const shown = app.show(ask.dialog, Boolean(update));
     if (
       typeof shown !== "number" ||
       // A restart for an update goes on by itself: held, it would be a plain quit.
@@ -323,8 +334,8 @@ export function quitAsker(app: {
     return named(ask, shown);
   };
   // An app's unsaved entries have only a count: one more than the question said is a new loss.
-  const losses = () => {
-    const ask = current(true);
+  const losses = (update: true | "move" = true) => {
+    const ask = current(update);
     const entries = Array.from({ length: ask?.entries ?? 0 }, (_, at) => `app entry ${at + 1}`);
     return [...(ask?.loses ?? []), ...entries];
   };
@@ -344,7 +355,7 @@ export function restartQuestion(
   let confirmed = edits();
   let named: string[] | undefined;
   let covered: readonly string[] = [];
-  return () => {
+  return (beforeAsk?: () => void) => {
     const engine = own();
     const stops = engine ? stoppedBotIds(engine) : [];
     const loses = losses();
@@ -357,6 +368,8 @@ export function restartQuestion(
       loses.every((key) => covered.includes(key))
     )
       return;
+    // A move to Applications takes its progress window down before a question appears.
+    if (stops.length || loses.length || added) beforeAsk?.();
     const choice = ask(added ? now : undefined);
     if (choice === "keep" || choice === "cancel") return choice;
     // The first answer gets a second look at handoff. Every later yes needs a fresh pause too.

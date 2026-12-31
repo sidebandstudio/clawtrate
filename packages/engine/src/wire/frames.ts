@@ -4149,6 +4149,12 @@ export interface ShellTask extends Task {
    */
   loadsTools?: true;
   /**
+   * In the last minutes before the time limit stops its run: how many whole minutes are left, as the
+   * engine counts them. Absent while the run waits for the person. To an app that asks alone
+   * (`connection.understands` with `limitIn`). Never in the record, so a restart ends it.
+   */
+  limitIn?: number;
+  /**
    * While its bot has the engine's Mac, to a connection that may watch it (`computer.view`) alone.
    * Never in the record, so a restart ends it. An app from before it ignores it.
    */
@@ -4906,6 +4912,8 @@ export interface Shell {
    * shows the limit and who may change it. Absent for everyone else, and from an older engine.
    */
   cantSetTurnLimit?: true;
+  /** The engine will compare the new reply limit with the number the device reviewed. */
+  checksTurnLimit?: true;
   /**
    * With a team, to a connection whose role leaves the engine's computer to an Owner: its programs,
    * subscriptions and updates, where a bot works, and the codes, devices and other computers. Its app

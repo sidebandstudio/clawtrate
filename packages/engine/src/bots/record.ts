@@ -73,6 +73,7 @@ import {
   checkPicture,
   checkSetting,
   folderFor,
+  numberedName,
   parseBot,
   BOT_CREATE_CONTENT_MAX_BYTES,
   PERMISSIONS,
@@ -749,6 +750,21 @@ export const namedOther = (state: StateView, name: string, self?: string) =>
     ...state.folderChecks.values(),
   ].find((each) => each.id !== self && sameName(each.name, name));
 
+/**
+ * Whether another bot took the removed bot's name since it was removed, by a new bot or a rename. Two
+ * that had one name before, as an import can bring them, both keep it.
+ */
+function nameTakenSince(state: StateView, { id, name, removedEntry }: BotRow): boolean {
+  const removedAt = Number(removedEntry?.split("-").at(-1));
+  const took = (each: { id: string; name: string }) => each.id !== id && sameName(each.name, name);
+  const there = state.bots().filter((row) => row.status !== "removed");
+  return (
+    there.some(
+      (row) => took(row) && (row.createdAt >= removedAt || (row.previousName ?? name) !== name),
+    ) || state.botNamesComing().some((row) => took(row) && there.some(({ id }) => id === row.id))
+  );
+}
+
 /** Why a bot may not take a name another bot has, naming it as that bot has it. */
 const nameTaken = (other: { name: string }): string =>
   `Another bot is already called ${other.name}.`;
@@ -1229,6 +1245,8 @@ function deletionLines(
   state: StateView,
   { id, payload }: Command,
   newId: () => string,
+  /** The name it comes back with, where that is another. */
+  back?: unknown,
 ): NewEvent[] {
   const { botId, work, ok, requestId, deletedBy } = payload as {
     botId: string;
@@ -1240,7 +1258,7 @@ function deletionLines(
   const row = state.bot(botId);
   if (row === undefined) return [];
   const setting = settingKey(BOT_DELETED, botId);
-  const name = nameInLine(row.name);
+  const name = nameInLine(typeof back === "string" ? back : row.name);
   if (work === "remove" && deletedBy !== undefined) {
     const { taskId } = deletedBy;
     const by = state.bot(deletedBy.botId);
@@ -1294,6 +1312,24 @@ function catchUp(state: StateView, command: Command, decided: Decision): Decisio
     ...decided,
     events: [...decided.events, { kind: "bot.requested", payload: { botId } }],
     effects: [...decided.effects, { kind: "bot.change", payload: { botId } }],
+  };
+}
+
+/**
+ * A bot put back after another took its name comes back with a number after it, in the same write:
+ * nobody sees two of one name, and a message finds each. Its file takes the name right after.
+ */
+function backWithNumber(state: StateView, { payload }: Command, decided: Decision): Decision {
+  const row = state.bot(String(payload.botId));
+  if ("refused" in decided || payload.work !== "restore" || payload.ok !== true) return decided;
+  if (row?.status !== "removed" || !nameTakenSince(state, row)) return decided;
+  const name = numberedName(row.name, (each) => namedOther(state, each, row.id) !== undefined);
+  const named = decided.events.map((event) =>
+    event.kind === "bot.settled" ? { ...event, payload: { ...event.payload, name } } : event,
+  );
+  return {
+    events: [...named, { kind: "bot.requested", payload: { botId: row.id } }],
+    effects: [...decided.effects, { kind: "bot.change", payload: { botId: row.id } }],
   };
 }
 
@@ -2281,9 +2317,12 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // record the outcome of Undo without announcing a second removal.
       if (original.status === "removed") return settled({ botId, done: 1, alreadyRemoved: true });
     }
-    const decided = catchUp(state, command, settle(state, command, newId));
+    const done = catchUp(state, command, settle(state, command, newId));
+    const decided = backWithNumber(state, command, done);
     if ("refused" in decided) return decided;
-    return { ...decided, events: [...decided.events, ...deletionLines(state, command, newId)] };
+    const back = decided.events.find(({ kind }) => kind === "bot.settled")?.payload.name;
+    const lines = deletionLines(state, command, newId, back);
+    return { ...decided, events: [...decided.events, ...lines] };
   },
 
   /**
