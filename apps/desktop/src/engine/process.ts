@@ -89,8 +89,9 @@ export interface EngineProcess {
   /**
    * For an update about to end the engine: with `true`, resolves once it starts no run, or without
    * that when none listens. A live process that fails to confirm returns false. Turning it off releases waiting runs.
+   * `holdsAnswers`: it takes no answer either (`Engine.pauseRuns`).
    */
-  pauseRuns(on: boolean, startsOnly?: boolean): Promise<boolean | void>;
+  pauseRuns(on: boolean, startsOnly?: boolean, holdsAnswers?: boolean): Promise<boolean | void>;
   /** Asks the engine to stop, and ends its process only when it hasn't by `STOP_WAIT_MS`. */
   stop(): Promise<void>;
   /** A start waiting for its timer begins now (the person's Try again); any other is left as it is. */
@@ -130,8 +131,9 @@ export class EnginePortTakenError extends Error {
 /**
  * The engine didn't start: it holds its record closed, as it was before this version changed it
  * (`failing`; as this version changed it where the copy is gone), or unchanged for want of a copy
- * (`no-copy`), or it had no room to change it or to put it back (`no-space`). Told apart from a
- * start still under way and from an engine that can't be reached by this code alone.
+ * (`no-copy`), or as it was found where it can't read or change a file it needs (`blocked`), or it
+ * had no room to change it or to put it back (`no-space`). Told apart from a start still under way
+ * and from an engine that can't be reached by this code alone.
  */
 export class EngineHeldError extends Error {
   readonly code = "HELD";
@@ -144,7 +146,9 @@ export class EngineHeldError extends Error {
         ? `The engine failed to start after changing its record, and ${held.copyGone ? "could not put it back" : "put it back"}.`
         : why === "no-space"
           ? "The engine had no room to change its record or to put it back."
-          : "The engine could not keep a copy of its record before changing it.",
+          : why === "blocked"
+            ? `The engine is staying closed.${held.reason === undefined ? "" : ` ${held.reason}`}`
+            : "The engine could not keep a copy of its record before changing it.",
     );
     this.name = "EngineHeldError";
     this.why = why;
@@ -158,22 +162,24 @@ const isHeld = (data: unknown): data is EngineHeld => {
   return (
     failed?.type === "failed" &&
     failed.code === "HELD" &&
-    (failed.why === "failing" || failed.why === "no-copy" || failed.why === "no-space") &&
+    ["failing", "no-copy", "blocked", "no-space"].includes(failed.why!) &&
     whole(failed.failures) &&
     whole(failed.needed) &&
     whole(failed.free) &&
     (failed.copyGone === undefined || failed.copyGone === true) &&
+    (failed.record === undefined || failed.record === true) &&
     (failed.reason === undefined ||
       (typeof failed.reason === "string" && failed.reason.length <= 500))
   );
 };
 
 /** What the held engine's fields carry on, past its code. */
-const heldFields = ({ failures, reason, needed, free, copyGone }: EngineHeld) => ({
+const heldFields = ({ failures, reason, needed, free, copyGone, record }: EngineHeld) => ({
   ...(failures !== undefined && { failures }),
   ...(reason !== undefined && { reason }),
   ...(needed !== undefined && free !== undefined && { needed, free }),
   ...(copyGone && { copyGone }),
+  ...(record && { record }),
 });
 
 const isPortTaken = (data: unknown): data is EnginePortTaken => {
@@ -244,8 +250,8 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     exited: Promise<void>;
     endComputer: (() => void) | undefined;
   } | null = null;
-  /** Takes the engine's word that its runs are paused. */
-  let paused = () => {};
+  /** The pauses the engine hasn't confirmed yet, each by its message's id. */
+  const pausing = new Map<number, () => void>();
   let requestId = 0;
   const pendingWork = new Map<number, (result: LocalWorkResult) => void>();
   const clearWork = () => {
@@ -321,8 +327,11 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         joining = undefined;
         return;
       }
-      if ((data as Partial<RunsPaused> | null)?.type === "runs-paused" && child?.process === forked)
-        return paused();
+      const paused = data as Partial<RunsPaused> | null;
+      if (paused?.type === "runs-paused" && child?.process === forked) {
+        if (typeof paused.id === "number") pausing.get(paused.id)?.();
+        return;
+      }
       if (isHeld(data) && child?.process === forked) {
         heldWhy = data;
         if (!listened) first.reject(new EngineHeldError(data.why, heldFields(data)));
@@ -407,17 +416,27 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       cancelRestart = null;
       start();
     },
-    async pauseRuns(on, startsOnly) {
+    async pauseRuns(on, startsOnly, holdsAnswers) {
       if (up === null || child === null) return;
       const { port: there, exited } = child;
-      const said = new Promise<void>((resolve) => (paused = resolve));
-      there.postMessage({ type: "pause-runs", on, ...(startsOnly && { startsOnly: true }) });
+      const id = ++requestId;
+      // Let go of before it was confirmed, a pause no longer holds: its confirmation comes too late.
+      if (!on) pausing.clear();
+      const said = new Promise<void>((resolve) => on && pausing.set(id, resolve));
+      there.postMessage({
+        type: "pause-runs",
+        id,
+        on,
+        ...(startsOnly && { startsOnly: true }),
+        ...(holdsAnswers && { holdsAnswers: true }),
+      });
       if (on) {
         const confirmed = await Promise.race([
           said.then(() => true),
           exited.then(() => false),
           wait(PAUSE_WAIT_MS).then(() => false),
         ]);
+        pausing.delete(id);
         return confirmed && child?.port === there;
       }
     },
@@ -449,7 +468,7 @@ export interface DesktopEngine {
   /** The runtime, once its client is on the engine; rejects when that never comes or a stop did. */
   started: Promise<EngineHostRuntime>;
   /** As the process's (`EngineProcess.pauseRuns`). */
-  pauseRuns(on: boolean, startsOnly?: boolean): Promise<boolean | void>;
+  pauseRuns(on: boolean, startsOnly?: boolean, holdsAnswers?: boolean): Promise<boolean | void>;
   /** Closes the client once there is one, then stops the engine's process, from its very start. */
   stop(): Promise<void>;
 }
@@ -582,13 +601,17 @@ export function heldDetail(
   if (held.why === "no-space") {
     return "Not enough space to update your chats. Free up some space, then try again. Your chats are safe.";
   }
+  const here = platform === "darwin" ? "this Mac" : "this computer";
+  const reason = held.reason === undefined ? "" : ` ${clause(held.reason)}.`;
+  if (held.why === "blocked") {
+    const what = held.record ? "open your chats" : "go on with this update";
+    return `Clawtrate can't ${what} yet.${reason} Your chats are safe. Fix that, then try again. If it goes on, restart ${here}.`;
+  }
   if (held.why === "no-copy") {
     if (held.needed !== undefined && held.free !== undefined) {
-      const here = platform === "darwin" ? "this Mac" : "this computer";
       return `Clawtrate needs ${megabytes(held.needed)} MB free to keep a copy of its records before this update changes them, and ${here} has ${megabytes(held.free)} MB, so the update wasn't installed. Free some space, then try again.`;
     }
-    const detail = held.reason === undefined ? "" : ` (${clause(held.reason)})`;
-    return `Clawtrate couldn't keep a copy of its records before this update changes them${detail}, so the update wasn't installed. Try again, or reinstall the version of Clawtrate you had before.`;
+    return `Clawtrate couldn't keep a copy of its records before this update changes them, so the update wasn't installed.${reason} Try again, or reinstall the version of Clawtrate you had before.`;
   }
   if (held.copyGone) {
     // The version before can't open these records, so going back to it is no way out.

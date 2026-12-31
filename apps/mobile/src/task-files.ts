@@ -1,5 +1,6 @@
 import {
   PREVIEW_MAX_BYTES,
+  endedCommandRuns,
   fileMarks,
   fileSteps,
   toBase64,
@@ -89,7 +90,10 @@ export function workspaceMarks(list: TaskFileList | null, marks: Map<string, Fil
 export const changeMarks = (transcript: Transcript | undefined) =>
   transcript ? fileMarks(transcript) : new Map<string, FileMark>();
 
-/** An open reader reloads for results on its own path, including results that failed. */
+/**
+ * An open reader reloads for results on its own path, including results that failed, and once a run
+ * that ran a command is over: a command names no file it changed.
+ */
 export function previewVersion(
   transcript: Transcript | undefined,
   list: TaskFileList | null,
@@ -104,6 +108,7 @@ export function previewVersion(
           (step) => step.action !== "read" && ["done", "failed", "unknown"].includes(step.status),
         )
         .map((step) => step.toolCallId ?? step.stepId)
+        .concat(`commands:${endedCommandRuns(transcript)}`)
     : [];
   const changedAt =
     list?.files.find((entry) => paths.includes(entry.path) && entry.worksOn === file.worksOn)

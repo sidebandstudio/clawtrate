@@ -50,6 +50,10 @@ export const WORK_OFF = "Real work from this chat is off now, so this wasn't don
 export const CANT_WORK =
   "This bot's agent can't do real work from Slack or Discord on this computer. Updating it may help.";
 
+/** Why one wasn't run: nobody can tell now whether the bot's folder is its own (`folder-held.ts`). */
+export const notOpenedLine = (bot: string): string =>
+  `Clawtrate couldn't open ${bot}'s settings file, so it didn't answer this. Close any program using the file, then send it again.`;
+
 /** Why a message from Slack or Discord got no answer: the bot's agent can't be held to only that. */
 export const CANT_ONLY_ANSWER =
   "This bot's agent can't be limited to answering on this computer, so it doesn't answer messages " +

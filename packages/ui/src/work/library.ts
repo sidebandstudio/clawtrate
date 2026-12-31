@@ -2,6 +2,8 @@
 // anywhere: the choices live while the task's Library is open. "Pinned" keeps the pinned files
 // (`library-pins.ts`), whatever their kind.
 
+import { folded } from "../menu-rows.ts";
+
 export type LibraryKind = "all" | "pdf" | "word" | "markdown" | "pinned";
 export type LibrarySort = "newest" | "name";
 
@@ -51,10 +53,10 @@ export function shownFiles<T>(
   nameOf: (file: T) => string,
   searched: (file: T) => string = nameOf,
 ): T[] {
-  const query = filter.query.trim().toLowerCase();
+  const query = folded(filter.query.trim());
   const kept = files.filter(
     (file) =>
-      (!query || searched(file).toLowerCase().includes(query)) && isKind(nameOf(file), filter.kind),
+      (!query || folded(searched(file)).includes(query)) && isKind(nameOf(file), filter.kind),
   );
   return filter.sort === "name"
     ? kept.sort((a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true }))

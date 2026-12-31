@@ -7,6 +7,11 @@ import { MARK_CHARS } from "./wire/frames.ts";
 export const markOf = (row: string): string =>
   hash("sha256", row, "base64url").slice(0, MARK_CHARS);
 
+export const marksIn = (holds: string): string[] =>
+  Array.from({ length: holds.length / MARK_CHARS }, (_, n) =>
+    holds.slice(n * MARK_CHARS, (n + 1) * MARK_CHARS),
+  );
+
 /**
  * The places in the list, of `marks`, that an app which holds the chats of `holds` has to be sent,
  * and the places in its own of those that are gone or changed. Undefined when the chats that stay
@@ -16,9 +21,7 @@ export function sinceHeld(
   marks: readonly string[],
   holds: string,
 ): { at: number[]; lost: number[] } | undefined {
-  const left = new Map<string, number>();
-  for (let n = 0; n * MARK_CHARS < holds.length; n++)
-    left.set(holds.slice(n * MARK_CHARS, (n + 1) * MARK_CHARS), n);
+  const left = new Map(marksIn(holds).map((mark, n) => [mark, n]));
   const at: number[] = [];
   let last = -1;
   for (const [place, mark] of marks.entries()) {

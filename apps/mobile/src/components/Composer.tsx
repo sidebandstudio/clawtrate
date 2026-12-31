@@ -50,6 +50,7 @@
 import {
   atMenuRows,
   isStopNow,
+  menuRowsOf,
   parseThreadLinkMarkdown,
   rowsReadOn,
   sameStamp,
@@ -130,6 +131,8 @@ import { menuMaxHeight, scrubbedRow, shownRows } from "../presentation/composer-
 import { NOTICE_WORDS, stopNotices, type Notice } from "../presentation/endings.ts";
 import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
+import { tasksToCome } from "../presentation/access.ts";
+import { TASK_WORDS } from "../presentation/summary.ts";
 import {
   MODE_WORD_MAX,
   SEND_MENU_WORDS as M,
@@ -162,6 +165,7 @@ import {
 } from "../../../../packages/ui/src/team-chat/at-team.ts";
 import { TEAM_CHAT_WORDS } from "../../../../packages/ui/src/team-chat/words.ts";
 import { takesChats } from "../../../../packages/ui/src/whose.ts";
+import { FixedParts, noPart } from "./ComposerLine.tsx";
 import { ComposerMenu, SkillLine, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
 import { AppTag } from "./AppTile.tsx";
 import { DraftTaskChip } from "./ThreadLink.tsx";
@@ -332,6 +336,8 @@ export function Composer({
   asideAt = 0,
   outside,
   replyPreview,
+  over,
+  onFixed = noPart,
   fieldLines,
   fieldShortfall,
   notice: kept = null,
@@ -409,6 +415,10 @@ export function Composer({
   outside?: Outside;
   /** The reply bar in the attachments area above the field. */
   replyPreview?: ReactNode;
+  /** The chat's own lines over everything else here (`ComposerLine`), told once Send waits. */
+  over?: (asked: boolean) => ReactNode;
+  /** Told how tall each part here is that can't scroll: the box, and what stands of `over`. */
+  onFixed?: ((part: string, height: number) => void) | undefined;
   /** How many draft lines can fit before the field itself should scroll. */
   fieldLines?: number | undefined;
   /** How much room the chat above needs back from the field, or below zero has to spare. */
@@ -424,6 +434,7 @@ export function Composer({
   const links = useContext(ThreadLinksContext);
   const { c, scheme } = useTheme();
   const { fontScale, height } = useWindowDimensions();
+  const stack = stacked(fontScale);
   // Leave room for a drag above the answer bar even at the largest text size.
   const fieldPadding = fieldLines === 1 ? S["space-1"] : 10;
   const oneLine = fieldMaxHeight(fontScale, height, 1) + 2 * fieldPadding;
@@ -677,7 +688,14 @@ export function Composer({
       ? menuAt(text.slice(0, caret), visibleChip !== null)
       : null;
   const at = typed && (typed.trigger === "@" || taskKey !== null) ? typed : null;
-  const menu = useMenuRead(taskKey, draftKey, at?.trigger ?? null, skill.hello, skill.writes);
+  const menu = useMenuRead(
+    taskKey,
+    draftKey,
+    at?.trigger ?? null,
+    skill.hello,
+    skill.writes,
+    at?.query ?? "",
+  );
   const slashRows = at?.trigger === "/" ? menu.rows : null;
   const rows =
     bot && menu.rows && at?.trigger === "@" && links && links.gatewayId === connection.gatewayId
@@ -724,7 +742,10 @@ export function Composer({
   const linkOffer = offer && redact(offer);
   const linkAway = elsewhere && redact(elsewhere);
   // At the largest text sizes a link fills the field and would push its own offer off the screen.
-  const mostLines = (linkOffer || linkAway) && accessibilitySize(fontScale) ? 1 : fieldLines;
+  // Settled or gone from the list: the chat's own line says so over the box (`SettledChat`).
+  const away = wait === "settled" || wait === "unlisted";
+  const mostLines =
+    (linkOffer || linkAway || away) && accessibilitySize(fontScale) ? 1 : fieldLines;
   useEffect(() => {
     if (linkOffer) say(linkOffer);
   }, [linkOffer]);
@@ -984,8 +1005,14 @@ export function Composer({
     }
   };
   const shownReply = asMessage ? (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-3"] }}>
-      <Txt testID="as-message" size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>
+    <View
+      style={{
+        flexDirection: stack ? "column" : "row",
+        alignItems: stack ? "flex-start" : "center",
+        gap: S["space-3"],
+      }}
+    >
+      <Txt testID="as-message" size={S["text-sm"]} color="text-muted" style={!stack && { flex: 1 }}>
         This goes as a message, not as the answer.
       </Txt>
       <Button
@@ -1059,9 +1086,12 @@ export function Composer({
         // can't be read names no command, as on the desktop: the engine decides what one is.
         const known = links?.tasks.find((task) => task.botId === bot?.id) ?? links?.tasks[0];
         const rows = taskKey
-          ? await send({ type: "readComposerMenu", key: taskKey, trigger: "/" }).catch(() => null)
+          ? await send({ type: "readComposerMenu", key: taskKey, trigger: "/" }).then(
+              menuRowsOf,
+              () => null,
+            )
           : known
-            ? await client.readComposerMenu(known.key, "/").catch(() => null)
+            ? await client.readComposerMenu(known.key, "/").then(menuRowsOf, () => null)
             : null;
         refusal = tasksRefusal([], taskKeys.length, text, rows);
       }
@@ -1093,7 +1123,9 @@ export function Composer({
     if (gone > 0)
       throw new Error(
         rowsReadOn(client.store.get()) === null
-          ? TASK_LINKS_OFFLINE
+          ? tasksToCome(client.store.get())
+            ? TASK_WORDS.stillLoading
+            : TASK_LINKS_OFFLINE
           : goneLinksNote(Array(gone).fill(undefined))!,
       );
     const body = withThreadLinks(plain, linked);
@@ -1639,13 +1671,14 @@ export function Composer({
         (message.text === skillCommand || message.text.startsWith(skillCommand + " ")),
     );
   const showMode = view.modeWord !== null && hasContent && items.length > 0;
+  const saysWait = asked !== null && wait !== null && !away;
   // What stands above the bar keeps the screen's own ground: only the bar floats over the chat.
   const above =
     !!teamLine ||
     !!linkOffer ||
     !!linkAway ||
     !!edit ||
-    (asked !== null && wait !== null) ||
+    saysWait ||
     returned ||
     lost ||
     notices.length > 0 ||
@@ -1678,19 +1711,20 @@ export function Composer({
   );
 
   return (
-    <View style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-2"] }}>
-      <View
-        style={
-          above && {
-            gap: S["space-2"],
-            marginHorizontal: -S["space-4"],
-            paddingHorizontal: S["space-4"],
-            paddingBottom: S["space-2"],
-            backgroundColor: c.bg,
-          }
-        }
+    <View style={{ flexShrink: 1, paddingBottom: S["space-2"] }}>
+      {over && <FixedParts value={onFixed}>{over(asked !== null)}</FixedParts>}
+      <ScrollView
+        testID="composer-above"
+        alwaysBounceVertical={false}
+        keyboardShouldPersistTaps="always"
+        // What the bar leaves no room for scrolls, so the field and Send stay in reach.
+        style={{ flexGrow: 0, flexShrink: 1, ...(above && { backgroundColor: c.bg }) }}
+        contentContainerStyle={{
+          paddingHorizontal: S["space-4"],
+          ...(above && { gap: S["space-2"], paddingBottom: S["space-2"] }),
+        }}
       >
-        {asked && wait && (
+        {saysWait && (
           <View testID="composer-waits" style={{ gap: S["space-2"] }}>
             <Txt size={S["text-sm"]} color="text-muted">
               {waitWords(wait, connection)}
@@ -1871,6 +1905,7 @@ export function Composer({
             query={at.query}
             rows={menuRows?.filter(skill.available) ?? null}
             error={menu.error}
+            search={menu.search}
             onChoose={choose}
             onRetry={menu.retry}
             taken={attachmentsShown ? attachmentsHeight : 0}
@@ -1880,6 +1915,7 @@ export function Composer({
           view={attach.view}
           line={attach.line}
           onRemove={attach.remove}
+          onCameraAgain={attach.cameraAgain}
           onHeight={setAttachmentsHeight}
           reply={
             quotes.length > 0 ? (
@@ -1942,10 +1978,14 @@ export function Composer({
             {commandRefusal}
           </Txt>
         )}
-      </View>
+      </ScrollView>
       <View
         testID="composer"
+        onLayout={({ nativeEvent }) =>
+          onFixed("composer", nativeEvent.layout.height + S["space-2"])
+        }
         style={{
+          marginHorizontal: S["space-4"],
           minHeight: 48,
           borderRadius: 24,
           borderWidth: 1,
@@ -2011,7 +2051,7 @@ export function Composer({
             // At the largest text sizes, centred on the field's last line rather than under it.
             <View
               style={
-                stacked(fontScale) && {
+                stack && {
                   // A one-line field is often shorter than the estimate: then its own height.
                   height: fieldHeight > 0 ? Math.min(oneLine, fieldHeight) : oneLine,
                   justifyContent: "center",

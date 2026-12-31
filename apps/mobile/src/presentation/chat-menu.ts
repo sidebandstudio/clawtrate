@@ -29,10 +29,15 @@ export function chatMenuRows(
   taskCount: number | null,
   details: boolean,
   redact: (text: string) => string,
+  /** There are more than `taskCount`, still to come. */
+  loading = false,
 ): ChatMenuRow[] {
   const rows: ChatMenuRow[] = [];
   if (taskCount !== null)
-    rows.push({ id: "tasks", title: redact(`Other tasks (${taskCount})`), symbol: "list.bullet" });
+    rows.push({
+      ...{ id: "tasks", symbol: "list.bullet" },
+      title: redact(loading ? "Other tasks" : `Other tasks (${taskCount})`),
+    });
   if (details) rows.push({ id: "details", title: redact("Task details"), symbol: "info.circle" });
   return rows;
 }

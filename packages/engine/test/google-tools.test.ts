@@ -25,7 +25,7 @@ import { ownerOnly, SEVERAL, type From } from "../src/turns/speaker.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { GoogleGroup } from "../src/wire/frames.ts";
 import { googleServer, subjectRead } from "./google-server.ts";
-import { addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { addPerson, botFolders, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { owner, SECRET, serve, type Frame } from "./socket.ts";
 
 const DESK = "desk@example.com";
@@ -95,8 +95,10 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
     });
   };
   const tools = Object.fromEntries(googleTools(accounts.use).map((tool) => [tool.name, tool]));
+  const botsRoot = botFolders(["bot-1", "bot-2"]);
   const call = async (botId: string, name: string, input: Frame) => {
-    const context = { botId, taskId: "task", record, signal: new AbortController().signal };
+    const { signal } = new AbortController();
+    const context = { botId, taskId: "task", record, botsRoot, signal };
     try {
       const result = await tools[name]!.run(input as never, context as unknown as ToolContext);
       return { text: typeof result === "string" ? result : result.text, refused: false };
@@ -128,6 +130,7 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
   return {
     ...remote,
     record,
+    botsRoot,
     accounts,
     engine,
     disconnect,
@@ -1513,7 +1516,7 @@ it("#3634: the tools are offered only while sign-in is configured, for its group
     const home = tempDir("google-tools-");
     const endpoint = createToolEndpoint({
       record: s.record,
-      botsRoot: home,
+      botsRoot: s.botsRoot,
       home,
       ...(google && s.accounts.use && { google: s.accounts.use }),
     });
@@ -1773,6 +1776,7 @@ it("#3683: when a build no longer offers a group the account holds, renewal is r
     botId: "bot-1",
     taskId: "task",
     record: s.record,
+    botsRoot: s.botsRoot,
     signal: new AbortController().signal,
   };
   let refused: unknown;
@@ -1847,6 +1851,7 @@ function words(s: Awaited<ReturnType<typeof setup>>) {
       taskId,
       ...(turnId !== undefined && { turnId }),
       record: s.record,
+      botsRoot: s.botsRoot,
       signal: new AbortController().signal,
     };
     try {
@@ -2277,7 +2282,9 @@ it("#4471: a bot whose draft got no answer is told it may be saved and not to sa
   s.fake.beforeApi = async () => {
     expect(s.grant(desk, "bot-1", "draft", "off")).toBe("accepted");
   };
-  const context = { botId: "bot-1", taskId: "task", record: s.record, signal: AbortSignal.any([]) };
+  const { record, botsRoot } = s;
+  const signal = AbortSignal.any([]);
+  const context = { botId: "bot-1", taskId: "task", record, botsRoot, signal };
   const run = async () =>
     s.tools.save_gmail_draft!.run(draft as never, context as unknown as ToolContext);
   await expect(run()).rejects.toMatchObject({ title: "ferry@example.com" });
@@ -2855,7 +2862,10 @@ it("#5392: an account's bots together get 100 calendar reads a day, also over a 
   const again = (account: string) =>
     tool!.run(
       { account } as never,
-      { botId: "bot-1", taskId: "task", record, signal: AbortSignal.any([]) } as never,
+      {
+        ...{ botId: "bot-1", taskId: "task", record, botsRoot: s.botsRoot },
+        signal: AbortSignal.any([]),
+      } as never,
     );
   const requests = s.fake.api.length;
   await expect(again(DESK)).rejects.toThrow(CALENDAR_LIMIT.text);

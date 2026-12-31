@@ -5964,6 +5964,13 @@ describe("the home's remote adapter", () => {
     );
     expect(said).toEqual(["first", "second"]);
   });
+
+  it("#8798: takes that the program compacted its conversation", async () => {
+    const at = await opened();
+    at.event({ type: "session", status: "ready", agentSessionId: "first", compacted: true });
+    expect(at.seen.at(-1)).toMatchObject({ agentSessionId: "first", compacted: true });
+  });
+
   it("#2531: an approval shows whole or not at all: one too long to show ends its turn, and nothing approves part of it", async () => {
     const at = await opened();
     await at.start("t1");
