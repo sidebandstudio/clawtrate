@@ -1232,6 +1232,61 @@ describe("a helper's run that didn't finish", () => {
       expect(e.turns(chat)).toHaveLength(1);
     },
   );
+
+  /** June, asked while paused in the team, so Pip's call was given up; at work since Resume. */
+  const resumed = (e: ReturnType<typeof homes>, answering: boolean) => {
+    const chat = e.chat();
+    const lead = e.says(chat);
+    const june = e.asks(lead, "june", { replyBack: false });
+    const pause = { teamId: e.teamId, botId: "june" };
+    // Asked while answering a reply, its own answer was to start nothing until the pause.
+    if (answering) e.commit("handoff.late", { taskId: june.taskId });
+    e.commit("botTeam.pause", { ...pause, revision: 1, paused: true });
+    e.commit("handoff.late", { taskId: june.taskId, back: true });
+    e.ends(lead, "finished");
+    e.commit("botTeam.pause", { ...pause, revision: 2, paused: false });
+    e.begin("june", june.taskId, june.turnId);
+    // Paused again as it runs, which stops nothing.
+    e.commit("botTeam.pause", { ...pause, revision: 3, paused: true });
+    expect(e.turns(june.taskId)).toMatchObject([
+      { status: "running", stopRequested: false, stopReason: null },
+    ]);
+    return { chat, june };
+  };
+
+  it.each([
+    { answering: false, stop: undefined },
+    { answering: true, stop: undefined },
+    { answering: false, stop: "turn.stop" },
+    { answering: true, stop: "turn.stop" },
+    { answering: false, stop: "botTeam.stop" },
+    { answering: true, stop: "botTeam.stop" },
+  ])(
+    "#8913: a paused helper's answer after Resume starts a run, and none once the person stopped its run (stop: $stop, asked while answering a reply: $answering)",
+    ({ answering, stop }) => {
+      const e = homes();
+      const { chat, june } = resumed(e, answering);
+      if (stop === "turn.stop") e.commit(stop, { turnId: june.turnId });
+      if (stop === "botTeam.stop") e.commit(stop, { taskId: chat });
+      e.answers(june, "Two flats");
+      expect(words(e, chat)).toEqual(["Two flats"]);
+      expect(e.atWork()).toEqual(stop === undefined ? ["pip"] : []);
+      expect(e.turns(chat)).toHaveLength(stop === undefined ? 2 : 1);
+      if (stop !== undefined) expect(withNext(e, chat)).toEqual(["Two flats"]);
+    },
+  );
+
+  it("#8913: deleting a team's chat with a paused helper stops the run it had begun, whose answer starts nothing where it was asked", () => {
+    const e = homes();
+    const { chat, june } = resumed(e, false);
+    const otto = e.begin("otto", e.asks(june, "otto").taskId);
+    e.ends(june, "finished");
+    e.commit("task.delete", { taskId: chat });
+    expect(e.turns(otto.taskId)).toMatchObject([{ stopRequested: true, stopReason: null }]);
+    e.answers(otto, "Booked");
+    expect(words(e, june.taskId)).toEqual(["Booked"]);
+    expect(e.atWork()).toEqual([]);
+  });
 });
 
 /** A whole engine with the team Homes: each bot's runs play its scripts, in order. */
