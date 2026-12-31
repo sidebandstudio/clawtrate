@@ -1583,6 +1583,7 @@ export function Editor({
             <RoutineSummary
               state={state}
               bot={bot}
+              hasOtherBot={bots.some((other) => other.id !== bot.id)}
               newTask={draft.target === "isolated"}
               taskKey={team ? team.taskId : kept?.sharedSessionKey}
               saving={team !== undefined}
