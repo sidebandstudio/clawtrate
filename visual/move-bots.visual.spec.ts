@@ -161,7 +161,7 @@ for (const theme of ["dark", "light"] as const) {
         await said(page, { id: "move-1", bots, moved: 0, state: "moving", waitsForAllow: true });
         const rows = sheet.getByTestId("move-bot");
         await expect(sheet.getByRole("status")).toHaveText(
-          "Allow it on office, in its Settings › Computers. The move goes on once it does.",
+          "The move continues once someone approves it on office.",
         );
         await expect(rows.nth(0)).toContainText("Waiting");
         await expect(rows.nth(2)).toContainText("Waiting");
@@ -264,7 +264,7 @@ for (const theme of ["dark", "light"] as const) {
         await said(page, { id: "move-1", bots: closed, moved: 2, state: "moved" });
         const rows = sheet.getByTestId("move-bot");
         await expect(rows.nth(0)).toHaveText(
-          "OttoOtto takes messages from no other bot on office. You can change that in its settings.Moved",
+          "OttoOtto takes messages from no other bot on office.Moved",
         );
         await expect(rows.nth(1)).toHaveText("PipMoved");
         await picture(page, name("closed"));

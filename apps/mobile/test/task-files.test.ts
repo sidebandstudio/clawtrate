@@ -1,4 +1,5 @@
 import {
+  PREVIEW_MAX_BYTES,
   toBase64,
   type BridgeCommand,
   type BridgeResultFor,
@@ -170,22 +171,45 @@ describe("a file the task changed on another computer", () => {
   });
 });
 
-it("F-449: releases a transfer meant only for Save when there is no preview", async () => {
+it("#8698: a file only another app opens comes whole from the bot's folder, to preview, share and save", async () => {
   const commands: BridgeCommand[] = [];
-  const archive = { ...file, name: "archive.bin", path: "archive.bin" };
+  const report = { ...file, name: "report.docx", path: "report.docx" };
   const read: FileRead = {
     status: "cannot-show",
-    facts: { ...archive, mimeType: "application/octet-stream" },
+    facts: { ...report, mimeType: "application/octet-stream" },
     limit: { code: "not-text-or-media", mimeType: null },
     file: { bytes: image.bytes, transfer: image.transfer },
   };
   const send: Parameters<typeof readPreview>[0] = async <C extends BridgeCommand>(command: C) => {
     commands.push(command);
-    return (command.type === "readWorkspaceFile" ? read : undefined) as BridgeResultFor<C>;
+    return (
+      command.type === "readWorkspaceFile" ? read : { data: toBase64(bytes.subarray(2)) }
+    ) as BridgeResultFor<C>;
   };
-  const result = await readPreview(send, archive, "task", otto, undefined, () => true);
-  expect(result).toEqual({ status: read.status, facts: read.facts, limit: read.limit });
-  expect(commands.slice(1)).toEqual([{ type: "releaseFile", id: "file" }]);
+  const result = await readPreview(send, report, "task", otto, undefined, () => true);
+  expect(result).toMatchObject({ status: "content", facts: read.facts, data: bytes });
+  expect(commands.slice(1)).toEqual([{ type: "readFileChunk", id: "file", index: 1 }]);
+  const body = previewBody(result!, report.name, "Otto", false, true);
+  expect(taskDocumentBytes(result, body, report.name)).toEqual(bytes);
+});
+
+it("#8698: a long text in the bot's folder isn't laid out whole in the reader, as one handed over isn't", async () => {
+  const log = { ...file, name: "server.log", path: "server.log" };
+  const data = new Uint8Array(PREVIEW_MAX_BYTES + 1).fill(97);
+  const read: FileRead = {
+    ...image,
+    kind: "text",
+    mimeType: "text/plain",
+    facts: { ...log, size: data.length, mimeType: "text/plain" },
+    bytes: data.length,
+    transfer: { id: null, chunks: 1, data: toBase64(data) },
+  };
+  const send: Parameters<typeof readPreview>[0] = async <C extends BridgeCommand>() =>
+    read as BridgeResultFor<C>;
+  const result = await readPreview(send, log, "task", otto, undefined, () => true);
+  const body = previewBody(result!, log.name, "Otto", false, true);
+  expect(body.kind).toBe("note");
+  expect(taskDocumentBytes(result, body, log.name)).toEqual(data);
 });
 
 it("releases a late file transfer and reads no further chunks once the reader leaves", async () => {

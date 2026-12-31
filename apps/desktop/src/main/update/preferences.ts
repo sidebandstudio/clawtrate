@@ -1,12 +1,15 @@
 import type { DesktopUpdateSnapshot, UpdateTrack } from "@clawtrate/core";
 import { constants, writeFileSync } from "node:fs";
 import { open, rename } from "node:fs/promises";
+import { setTimeout as wait } from "node:timers/promises";
 import { rm } from "../update-tree-fs.ts";
 import { parseReleaseDate } from "./feed.ts";
 
-import { readAttempt, readQuit, type UpdateQuit } from "./attempt.ts";
+import { readAttempt, readQuit, type QuitRecord, type UpdateQuit } from "./attempt.ts";
 
 export const MAX_PREFERENCE_BYTES = 1024;
+/** Long enough for a scan or a backup to let go of so small a file. */
+const SECOND_LOOK_MS = 250;
 
 interface Preferences {
   attempt?: ReturnType<typeof readAttempt>;
@@ -95,6 +98,32 @@ async function load(path: string): Promise<StoredUpdatePreferences> {
   }
 }
 
+/** Null when there is no record, or none that makes sense. Throws when it can't be read. */
+async function loadQuit(path: string): Promise<QuitRecord | null> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    },
+  );
+  if (!file) return null;
+  let text: string;
+  try {
+    if (!(await file.stat()).isFile()) return null;
+    const bytes = Buffer.alloc(MAX_PREFERENCE_BYTES + 1);
+    const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
+    if (bytesRead > MAX_PREFERENCE_BYTES) return null;
+    text = bytes.toString("utf8", 0, bytesRead);
+  } finally {
+    await file.close();
+  }
+  try {
+    return readQuit(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+
 /** Only the main-process update service owns this file and serializes its writes. */
 export function createUpdatePreferenceStore(path: string) {
   return {
@@ -121,20 +150,10 @@ export function createUpdatePreferenceStore(path: string) {
       }
     },
     async readQuit(): Promise<UpdateQuit | null> {
-      try {
-        const file = await open(path + ".quit", constants.O_RDONLY | constants.O_NONBLOCK);
-        try {
-          const bytes = Buffer.alloc(MAX_PREFERENCE_BYTES + 1);
-          const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-          const stat = await file.stat();
-          if (!stat.isFile() || bytesRead > MAX_PREFERENCE_BYTES) return null;
-          return readQuit(JSON.parse(bytes.toString("utf8", 0, bytesRead)));
-        } finally {
-          await file.close();
-        }
-      } catch {
-        return null;
-      }
+      const look = () => loadQuit(path + ".quit");
+      return look()
+        .catch(() => wait(SECOND_LOOK_MS).then(look))
+        .catch(() => ({ unread: true as const }));
     },
     async set(key: string, value: string): Promise<void> {
       if (

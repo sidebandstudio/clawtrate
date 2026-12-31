@@ -1419,8 +1419,7 @@ describe("#6665: the card says what the bot could do on the Mac, and offers less
   it("#6665: its i says when each choice ends, and only of the choices it has", async () => {
     const all = (await card(wants(), OWNER, false, ada())).note;
     expect(all).toContain("Allow for this run ends when Ada is done.");
-    expect(all).toContain("Allow for this task and Always allow last until you turn them off in");
-    expect(all).toContain("Settings › Computer use");
+    expect(all).toContain("Allow for this task and Always allow last until you turn them off.");
     const one = (await card(wants({ options: oneRun }), OWNER)).note;
     expect(one).toBe("Allow for this run ends when Ada is done.");
     // An engine from before the yes for one run.

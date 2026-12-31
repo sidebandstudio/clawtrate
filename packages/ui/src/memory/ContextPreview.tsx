@@ -147,9 +147,10 @@ export function ContextPreview({
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const online = connection.status === "connected";
-  // Read again when the bot changes its job or instructions from a chat, or that is undone.
-  const instructionsRev =
-    useClawtrateState().bots.find((bot) => bot.id === botId)?.instructionsRev ?? 0;
+  // Read again when what it is made of changes, by a run or on any device.
+  const { instructionsRev, filesRev } =
+    useClawtrateState().bots.find((bot) => bot.id === botId) ?? {};
+  const { profileRev } = connection;
   useEffect(() => {
     if (!online) return;
     let active = true;
@@ -162,7 +163,16 @@ export function ContextPreview({
     return () => {
       active = false;
     };
-  }, [bridge, botId, online, revision, connection.connectedAt, instructionsRev]);
+  }, [
+    bridge,
+    botId,
+    online,
+    revision,
+    connection.connectedAt,
+    instructionsRev,
+    filesRev,
+    profileRev,
+  ]);
   return (
     <ContextView
       name={name}

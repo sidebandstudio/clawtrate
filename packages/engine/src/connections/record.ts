@@ -77,7 +77,7 @@ export const connectedAccounts = (scopes: readonly string[], deviceId: string | 
  * engine's computer by its name, `machine`, or by what it is when its name isn't known.
  */
 export const mailNotYours = (address: string, machine: string | undefined) =>
-  `Only Clawtrate on ${machine?.trim() || "this bot's computer"}, where ${address} was connected, can send this email.`;
+  `Clawtrate on ${machine?.trim() || "this bot's computer"}, where ${address} was connected, can send this email.`;
 
 /** An engine-issued reference for one person, independent of their role and devices. */
 export class ConnectionPerson {

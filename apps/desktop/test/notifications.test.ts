@@ -225,6 +225,7 @@ async function host(
     ownEngine?: string;
     joined?: boolean;
     openedWith?: string;
+    initial?: NoticeState;
   } = {},
 ) {
   const clock = { at: options.at ?? CLOCK };
@@ -236,7 +237,7 @@ async function host(
   let forward = 0;
   const unreached: string[] = [];
   // The engine's state as it is now: the last one the host was given.
-  let now = state([]);
+  let now = options.initial ?? state([]);
   const notifications = startNotifications({
     system: options.system ?? {
       show(text, events) {
@@ -1145,6 +1146,23 @@ describe("the desktop host's notifications", () => {
     expect(run.shown).toHaveLength(2);
     run.shown[1]!.events.shown();
     expect((await run.notifications.get()).system).toBe("on");
+  });
+
+  it("#8540: Windows confirms a disabled switch and checks it again on return without a test toast", async () => {
+    const setting = vi.fn(async (): Promise<"on" | "off"> => "off");
+    const show = vi.fn(() => null);
+    const { notifications, written } = await host({ platform: "win32", system: { show, setting } });
+    notifications.inFront(true);
+    expect((await notifications.get()).system).toBe("off");
+    notifications.inFront(false);
+    setting.mockRejectedValueOnce(new Error("Unavailable"));
+    notifications.inFront(true);
+    expect((await notifications.get()).system).toBe("off");
+    setting.mockResolvedValueOnce("on");
+    notifications.inFront(true);
+    expect((await notifications.get()).system).toBe("on");
+    expect(show).not.toHaveBeenCalled();
+    expect(written).toEqual([]);
   });
 
   it("#5949: a failed Windows notification leaves choices alone and the next success clears the failure", async () => {
@@ -3679,6 +3697,82 @@ describe("notifications across launches on macOS", () => {
       expect(app.chosen()).toBe(1);
       expect(app.armed()).toEqual([]);
     }
+  });
+
+  it.each([true, false])(
+    "#7279: launching from an answered question leaves the chat alone even if another waits (already read: %s)",
+    async (read) => {
+      const center = notificationCenter();
+      const first = await launch(center);
+      ask(first);
+      center.end(first.notifications.stop());
+      const openedWith = center.click(QUESTION);
+      const answered = state([{ ...askingFor(A, "q2"), openRequests: ["q2"] }]);
+      const app = await launch(center, { openedWith, initial: read ? answered : unread() });
+      expect(app.chosen()).toBe(0);
+      app.notifications.update(answered, false);
+      expect(app.chosen()).toBe(0);
+      expect(app.notifications.take()).toBeNull();
+    },
+  );
+
+  it.each(["working", "asking again"])(
+    "#7279: an older engine that no longer names the question brings the window forward without changing computers (%s)",
+    async (when) => {
+      const center = notificationCenter();
+      const there = { state: state([task(A)]), handlingEvent: () => false };
+      const clients = new Map([["there", there]]);
+      const switches: string[] = [];
+      const homes = {
+        homeClients: () => clients,
+        useBotHome: (id: string) => {
+          switches.push(id);
+          return true;
+        },
+      };
+      const first = await launch(center, { homes });
+      first.notifications.update(there.state, false);
+      there.handlingEvent = () => true;
+      there.state = state([askingFor(A, "q1")]);
+      first.notifications.update(there.state, true);
+      center.end(first.notifications.stop());
+      there.handlingEvent = () => false;
+      there.state = state([when === "working" ? task(A) : askingFor(A, "q2")]);
+      const app = await launch(center, { homes });
+      app.notifications.update(there.state, false);
+      center.click(QUESTION);
+      expect(switches).toEqual([]);
+      expect(app.forward()).toBe(1);
+      expect(app.chosen()).toBe(0);
+      expect(app.notifications.take()).toBeNull();
+    },
+  );
+
+  it("#7279: the original question must still be named when the window takes an old alert", async () => {
+    const center = notificationCenter();
+    const first = await launch(center);
+    ask(first);
+    center.end(first.notifications.stop());
+    const app = await launch(center, { openedWith: center.click(QUESTION), initial: unread() });
+    app.notifications.update(state([askingFor(A, "q1")]), false);
+    expect(app.chosen()).toBe(1);
+    app.notifications.update(state([askingFor(A, "q2")]), false);
+    expect(app.notifications.take()).toBeNull();
+  });
+
+  it("#7279: an answer after launch but before the window takes the notification cancels the opening", async () => {
+    const center = notificationCenter();
+    const first = await launch(center);
+    ask(first);
+    center.end(first.notifications.stop());
+    const app = await launch(center, {
+      openedWith: center.click(QUESTION),
+      initial: unread(),
+    });
+    app.notifications.update(state([askingFor(A, "q1")]), false);
+    expect(app.chosen()).toBe(1);
+    app.notifications.update(state([ended(A)]), false);
+    expect(app.notifications.take()).toBeNull();
   });
 
   it("#3938: the notification the app was opened with opens its request", async () => {

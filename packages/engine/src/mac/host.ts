@@ -366,9 +366,9 @@ export function macComputer(
         if (status !== "ready") close();
         if (action.action === "check" || status !== "ready") return { status };
         if (action.action === "quiet") {
-          const quiet = !person || (await person.quiet(stop));
+          const busy = await person?.busy(stop);
           stop.throwIfAborted();
-          if (!quiet) return { status: "person" };
+          if (busy) return { status: "person" };
           return { status: !picture || used() ? "stale" : "ready" };
         }
         stop.throwIfAborted();

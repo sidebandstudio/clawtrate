@@ -107,6 +107,7 @@ const on = (gatewayId: string | null, hello: number, status = "connected"): Conn
     canOperate: true,
     canManage: true,
     engine: true,
+    checksTurnLimit: true,
     computer: "this Mac",
   }) as ConnectionState;
 
@@ -290,6 +291,16 @@ it("#7943: a reconnect on the same computer keeps the edit if the reply limit st
   expect(sends).toHaveLength(1);
   expect(field().value).toBe("22");
   expect(field()["aria-invalid"]).toBe(true);
+});
+
+it("#7943: a pending reply-limit save is displayed only on its computer", async () => {
+  await show(on("engine-a", 1));
+  await setLimit(11);
+  expect(field().value).toBe("11");
+  await show(on("engine-b", 2), 90);
+  expect(field().value).toBe("90");
+  await release(0);
+  expect(field().value).toBe("90");
 });
 
 it("#7943: a switch while typing or saving keeps the number and says nothing was sent", async () => {
