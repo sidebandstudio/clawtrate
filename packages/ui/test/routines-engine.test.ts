@@ -1051,6 +1051,21 @@ describe("the Routines page on the engine", () => {
     expect(view(paired)).not.toContain("only while Clawtrate is open");
   });
 
+  it("#7418: a new routine's form says it runs only while the app is open, where the page does", () => {
+    const line = "Routines on this Mac run only while Clawtrate is open and this Mac is awake.";
+    expect(editor()).toContain(line);
+    // Its page says it for one already there.
+    expect(editor(LISTED[0])).not.toContain("only while Clawtrate is open");
+    const paired = stateOf(LISTED, { connection: { scopes: [], computer: "Ada's Mac" } });
+    const listed = stateOf(LISTED);
+    const unread = { ...listed, routines: { ...listed.routines, status: "loading" as const } };
+    const copied = { ...listed, engineCopied: { state: "not-here" as const } };
+    for (const state of [paired, unread, copied]) {
+      expect(view(state)).not.toContain("only while Clawtrate is open");
+      expect(editor(undefined, state)).not.toContain("only while Clawtrate is open");
+    }
+  });
+
   it("says each sent run by how its turn went, and its last one on its row", () => {
     answer([
       run({ runId: "a", turn: "running" }),

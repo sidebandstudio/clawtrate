@@ -29,6 +29,7 @@
     "./mark-words": "./src/devices/mark-words.ts",
     "./paired-words": "./src/devices/paired-words.ts",
     "./question-words": "./src/question-words.ts",
+    "./fold": "./src/fold.ts",
     "./reply-tags": "./src/reply-tags.ts",
     "./bare-addresses": "./src/bare-addresses.ts",
     "./drawn-words": "./src/tasks/words.ts",

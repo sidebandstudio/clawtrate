@@ -490,6 +490,14 @@ export type PhoneStamp = GatewayStamp & { hello: number };
  * wait, so nothing a window asked of one engine, or of one connection, reaches another.
  */
 export type HelloStamp = GatewayStamp & { hello: number };
+export const helloStamp = ({ gatewayId, target, hello }: HelloStamp): HelloStamp => ({
+  gatewayId,
+  target,
+  hello,
+});
+
+export const sameHello = (a: HelloStamp, b: HelloStamp) => sameStamp(a, b) && a.hello === b.hello;
+
 export type ImportStamp = HelloStamp & { clientId: string };
 
 /**

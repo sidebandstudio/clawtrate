@@ -123,7 +123,7 @@ class FakeChild extends EventEmitter implements EngineChild<FakePort> {
 
 function supervised(
   portTaken?: (port: number) => boolean,
-  held?: (held: { why: "failing" | "no-copy" | "no-space" }) => boolean,
+  held?: (held: EngineHeldError["held"]) => boolean | Promise<boolean>,
   computerHost?: ComputerHost,
   reachesHome = false,
 ) {
@@ -910,6 +910,55 @@ describe("what the app says when its engine can't start", () => {
     }
   });
 
+  it("#7167: an older copy offers the latest version or Quit without trying to open the chats again", async () => {
+    quietErrors();
+    for (const button of [0, 1]) {
+      const { dialog, boxes, errors } = fakeDialog([button, 1]);
+      const open = vi.fn(async (_url: string) => {});
+      const { engine, channels, children } = supervised();
+      const start = vi.fn(() => engine.ready);
+      const result = startSayingWhy(start, dialog, () => false, open);
+      channels[0]!.port2.postMessage({ type: "failed", code: "HELD", why: "too-new" });
+      await settle();
+      children[0]!.emit("exit", 1);
+      expect(await result).toBeNull();
+      expect(start).toHaveBeenCalledOnce();
+      expect(boxes).toMatchObject([
+        {
+          detail:
+            "These chats need a newer Clawtrate. Open the newer copy or install the latest version.",
+          buttons: ["Get latest version", quitWord(process.platform)],
+          cancelId: 1,
+        },
+      ]);
+      expect(errors).toEqual([]);
+      expect(open.mock.calls).toEqual(button === 0 ? [["https://clawtrate.dev/download/"]] : []);
+      expect(channels[0]!.port1.sent).toEqual([{ type: "stop" }]);
+    }
+  });
+
+  it("#7167: after a restart the older copy gives the download address if it can't open the browser", async () => {
+    const { dialog, boxes, errors } = fakeDialog([0]);
+    const open = vi.fn(async () => {
+      throw new Error("browser failed");
+    });
+    const { children, channels, move, pending } = supervised(undefined, (held) =>
+      tryAgainWhenHeld(dialog, held, "win32", open),
+    );
+    children[0]!.listening(4100);
+    children[0]!.emit("exit", 1);
+    await settle();
+    await move(RETRY_FIRST_MS);
+    channels[1]!.port2.postMessage({ type: "failed", code: "HELD", why: "too-new" });
+    await settle();
+    children[1]!.emit("exit", 1);
+    await settle();
+    expect(boxes[0]?.buttons).toEqual(["Get latest version", "Exit"]);
+    expect(errors[0]?.[1]).toContain("https://clawtrate.dev/download/");
+    expect(pending()).toEqual([]);
+    expect(children).toHaveLength(2);
+  });
+
   it("says the engine is held, with Try again, which starts it again, for each reason", async () => {
     quietErrors();
     const reason =
@@ -961,11 +1010,11 @@ describe("what the app says when its engine can't start", () => {
       expect(errors).toEqual([]);
       // Its other button leaves.
       const leaving = fakeDialog([1]);
-      expect(tryAgainWhenHeld(leaving.dialog, held.held)).toBe(false);
+      expect(await tryAgainWhenHeld(leaving.dialog, held.held)).toBe(false);
     }
   });
 
-  it("#5641: calls the computer a Mac only on a Mac when there is too little space for the copy", () => {
+  it("#5641: calls the computer a Mac only on a Mac when there is too little space for the copy", async () => {
     const held = { why: "no-copy", needed: 200 * 1024 * 1024, free: 1024 * 1024 } as const;
     for (const [platform, here] of [
       ["win32", "this computer"],
@@ -973,7 +1022,7 @@ describe("what the app says when its engine can't start", () => {
       ["linux", "this computer"],
     ] as const) {
       const { dialog, boxes } = fakeDialog([1]);
-      tryAgainWhenHeld(dialog, held, platform);
+      await tryAgainWhenHeld(dialog, held, platform);
       expect(boxes[0]).toMatchObject({
         detail: `Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and ${here} has 1 MB, so the update wasn't installed. Free some space, then try again.`,
       });

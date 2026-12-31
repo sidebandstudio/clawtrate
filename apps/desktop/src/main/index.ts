@@ -165,6 +165,7 @@ import {
   restartQuestion,
   type PageEdits,
   type QuitDialog,
+  waitingUpdates,
   worksWithoutWindow,
 } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
@@ -1328,8 +1329,10 @@ async function startOnEngine(): Promise<boolean> {
         return again;
       },
       // A restart that finds the engine holding its record closed asks too; Try again tries again.
-      held: (held) => {
-        const again = tryAgainWhenHeld(dialog, held);
+      held: async (held) => {
+        const again = await tryAgainWhenHeld(dialog, held, process.platform, (url) =>
+          shell.openExternal(url),
+        );
         if (!again) app.exit(1);
         return again;
       },
@@ -1349,6 +1352,7 @@ async function startOnEngine(): Promise<boolean> {
     },
     dialog,
     () => quitting,
+    (url) => shell.openExternal(url),
   );
   if (started === null) {
     if (!quitting) app.exit(1);
@@ -1426,8 +1430,9 @@ const pageHere = () =>
   window && !window.isDestroyed() && committedPage?.contents === window.webContents
     ? committedPage
     : null;
-/** What a restart would lose of the window, as its page last said (`IdleFacts.unsent`). */
-const unsentHere = () => pageHere()?.unsent ?? false;
+/** A retry this Mac still owes another computer, even with no window, or work in the window. */
+const updateWaiting = () => waitingUpdates(engine?.client.state).length > 0;
+const unsentHere = () => updateWaiting() || (pageHere()?.unsent ?? false);
 const pageEdits = () => pageHere()?.edits ?? { pages: 0, files: 0 };
 
 /** Quits with nothing more asked: what would end was asked about, or found free, before. */
@@ -2864,6 +2869,7 @@ const askQuit = quitAsker({
     lost: lostWords(pageHere()?.lost ?? [], engine?.client.state ?? null),
     entries: pageHere()?.entries ?? 0,
     edits: pageEdits(),
+    computers: engine?.client.state ?? null,
   }),
   show: showQuit,
   caughtUp: async () => {

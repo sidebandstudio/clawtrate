@@ -309,6 +309,7 @@ import {
   storeQuotes,
   takeQuotes,
   useQuotes,
+  type HeldQuote,
   type QuotePlace,
 } from "./quotes.ts";
 import { OpenTaskContext } from "./cards/context.tsx";
@@ -655,8 +656,13 @@ type TakenBack = Pick<
   "text" | "app" | "attachments" | "links" | "sendId"
 >;
 /** The copy of one that is on its way out of its chat, and the id it goes out under. */
-export type KeptEdit = Pick<ReturnType<typeof keepSend>, "kept" | "gone" | "leaves" | "settled"> & {
+export type KeptEdit = Pick<
+  ReturnType<typeof keepSend>,
+  "kept" | "gone" | "leaves" | "settled" | "goesInto"
+> & {
   id: string;
+  /** Its passages, as they go back: known again by their ids where the app ends meanwhile (#6623). */
+  quotes: readonly HeldQuote[];
   /** Asked for before under this id, and it isn't known yet what became of it. */
   again: boolean;
   /** Has it wait beside the box, taken back, until the box is free for it. False with none kept. */
@@ -678,7 +684,8 @@ export function keepEdit(
   how: { id?: string; at?: number; left?: number; paragraph?: true } = {},
 ): KeptEdit | null {
   if (!keepsFilesAway(scope)) return null;
-  const { words, quotes } = recalled(back.text);
+  const taken = recalled(back.text);
+  const quotes = heldAgain(taken.quotes, message.quotes);
   const { id = randomId(), at = Date.now(), left } = how;
   const home = draftHome(`${scope}|${taskKey}`);
   const files = filesBack(home, message.id, back).map(({ besideSecret, ...info }) => ({
@@ -689,7 +696,7 @@ export function keepEdit(
     ...(besideSecret && { besideSecret }),
   }));
   const kept = keepSend(home, {
-    ...{ id, at, edit: message.id, emptied: true, text: words, handTo: null },
+    ...{ id, at, edit: message.id, emptied: true, text: taken.words, handTo: null },
     ...(back.app && { app: back.app }),
     ...(queueFor !== null && { queueFor }),
     ...(left !== undefined && { left }),
@@ -697,7 +704,7 @@ export function keepEdit(
     chips: [],
     tasks: back.links ?? [],
     files,
-    quotes: heldAgain(quotes, message.quotes),
+    quotes,
   });
   // With no room to say why it is back, it stays kept, and its chat asks for it.
   const beside = () => {
@@ -705,8 +712,9 @@ export function keepEdit(
     endPrivate(home, message.id);
     return true;
   };
-  const { gone, leaves, settled } = kept;
-  return { id, again: how.id !== undefined, kept: kept.kept, gone, beside, leaves, settled };
+  const { gone, leaves, settled, goesInto } = kept;
+  const again = how.id !== undefined;
+  return { id, again, kept: kept.kept, gone, beside, leaves, settled, goesInto, quotes };
 }
 
 /**
@@ -718,10 +726,11 @@ export function keepTakenBack(
   place: QuotePlace,
   message: Pick<OutgoingMessage, "id" | "quotes">,
   back: TakenBack,
+  copy: Pick<KeptEdit, "goesInto" | "quotes"> | null = null,
 ): void {
   const home = draftHome(`${scope ?? ""}|${place.taskKey}`);
   const taken = recalled(back.text);
-  bringBack(place, taken.quotes, message.quotes);
+  putQuotesBack(place, copy?.quotes ?? heldAgain(taken.quotes, message.quotes));
   draftAnew(home);
   if (!typedHere(home) && !readDraft(home)) takeOver(home);
   const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
@@ -731,11 +740,13 @@ export function keepTakenBack(
   if (secretAnswerTo(home) !== null) kept.typed = typed.text;
   else if (kept.typed !== typed.text) writeWords(home, kept.typed, { answers: null });
   const front = kept.typed.trim() ? `${kept.refused}\n\n` : kept.refused;
+  // Finish addressing it before marking the text write. A later choice belongs to the person.
+  writeDraftHandTo(home, kept.handTo);
+  copy?.goesInto(home);
   writeWords(home, kept.typed.trim() ? front + kept.typed : front, {
     ...{ answers: null, message: true, meant: null },
     at: { from: 0, to: front.length },
   });
-  writeDraftHandTo(home, kept.handTo);
   writeDraftTasks(home, [...new Set([...(back.links ?? []), ...readDraftTasks(home)])]);
   const task = home.slice(home.indexOf("|") + 1);
   const ids = back.attachments.map(({ id }) => id);
@@ -1978,6 +1989,7 @@ export function Composer({
       from: Parameters<typeof restoreWords>[1],
       answers: string | null = null,
       question: string | null = null,
+      copy: KeptEdit | null = null,
     ) => {
       const home = draftHome(draftNow.current);
       const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
@@ -1986,13 +1998,14 @@ export function Composer({
       const begun = typed.text.trim() !== "" && !held;
       // A secret answer goes to no bot: no name goes in front of it.
       if (!held && back.typed !== typed.text) setText(back.typed, { answers: null });
+      setHandTo(back.handTo);
+      copy?.goesInto(home);
       if (answers !== null && begun) {
         // Never into a message: that one stays kept, and is back once the answer went.
         const { length } = back.refused;
         dictatedAt.current = { ...dictatedAt.current, start: length, end: length };
         setText(back.refused, { answers, at: { from: 0, to: length } });
       } else restoreWords(back.refused, from, answers, question);
-      setHandTo(back.handTo);
     },
     [restoreWords, setText, setHandTo],
   );
@@ -2156,13 +2169,20 @@ export function Composer({
   );
   /** Null once it is in its chat or back in the box, else why it is back while it waits for that. */
   const comeBack = useCallback(
-    (send: KeptSend, became: Became, behind: boolean, mark: MarkReturn) => {
+    (
+      send: KeptSend,
+      became: Became,
+      behind: boolean,
+      mark: MarkReturn,
+      goesInto: (home: string) => void,
+    ) => {
       const home = draftHome(draftNow.current);
       // The app can end before the box is emptied, or while putting the message back.
       const returned = alreadyBack(send, readDraft(home));
       const there =
-        ((!send.emptied && stillHolds(home, send.text)) || returned) &&
-        readDraftHandTo(home)?.botId === send.handTo?.botId;
+        send.into === true ||
+        (((!send.emptied && stillHolds(home, send.text)) || returned) &&
+          readDraftHandTo(home)?.botId === send.handTo?.botId);
       if (became.found === "sent") {
         letGoIds(heldOf(send.files), bridge);
         if (!there || returned) return null;
@@ -2187,11 +2207,14 @@ export function Composer({
         return why;
       }
       if (!there && (behind || boxTaken(send.handTo, queuedOn, send.checking))) return why;
+      // A completed write already had its recipient. Another window may have chosen one since.
       if (!there) {
         returnDraftApp(home, send.app);
         setHandTo(send.handTo);
-        if (send.text !== "")
+        if (send.text !== "") {
+          goesInto(home);
           restoreSent(send.at, send.text, (draft) => mark(draft, why), send.paragraph);
+        }
       }
       if (queuedOn !== null) queueAgain(queuedOn);
       const files = send.files.map(
@@ -2609,7 +2632,7 @@ export function Composer({
     const unread = boxOf.current !== draftKey && readDraft(draftKey) !== "";
     boxOf.current = draftKey;
     if (boxEmpty && !unread) {
-      boxEmptied(draftKey, boxAsks);
+      boxEmptied(draftKey, boxAsks, text);
       // The menu's choice was for the words that are gone. One in place of a secret stays.
       if (boxAsks !== null) setQueueFor((current) => (current === boxAsks ? null : current));
     } else boxBegun(draftKey, text);
@@ -4731,16 +4754,19 @@ export function Composer({
           };
           return { ...kept, settled };
         }}
-        onTakenBack={(back) => {
+        onTakenBack={(back, copy) => {
           // Its passages come back as chips, ahead of any added since.
           returnDraftApp(draftHome(draftNow.current), back.app);
           const taken = recalled(back.text);
-          bringBack(place, taken.quotes, message.quotes);
+          putQuotesBack(place, copy?.quotes ?? heldAgain(taken.quotes, message.quotes));
           // Unsent words are never lost: an existing draft keeps its place, below them on the
           // engine, a blank line between, and the caret goes after them there.
           restoreMeant(
             { text: taken.words, handTo: null },
             engine ? "engine edit" : "gateway edit",
+            null,
+            null,
+            copy,
           );
           if (engine) {
             // It was a message, and stays one: the question isn't answered by it.
@@ -6222,7 +6248,7 @@ export function ShelfRow({
   /** On the engine, keeps a copy of what Edit takes out of the chat, before it does (`keepEdit`). */
   keep?: (back: TakenBack) => KeptEdit | null;
   /** Edit: the held message's words and files, held again, back where it was written. */
-  onTakenBack: (back: TakenBack) => void;
+  onTakenBack: (back: TakenBack, copy: KeptEdit | null) => void;
   onNotice: (notice: Omit<Notice, "id">) => void;
 }) {
   const bridge = useBridge();
@@ -6344,7 +6370,7 @@ export function ShelfRow({
         reason: error instanceof Error ? error.message : String(error),
       });
     }
-    onTakenBack(back);
+    onTakenBack(back, kept);
     // On the disk in the draft before it goes from beside it.
     kept?.settled();
   };

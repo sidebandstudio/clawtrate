@@ -1156,6 +1156,26 @@ describe("the Claude Code adapter, against recordings", () => {
     },
   );
 
+  it.each(["seven_day_opus", "seven_day_sonnet"])(
+    "#7196: the rejected %s window stays with this failure alone",
+    async (window) => {
+      const played = play(rejectedBeforeFirstResult(1790310000, "rejected", window));
+      const [first, second] = prompts(played.recording);
+      const watched = await open(played);
+      await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
+      expect(await watched.ended("t1")).toMatchObject({
+        failure: {
+          kind: "usage_limit",
+          choice: window,
+          resetsAt: new Date(1790310000 * 1000).toISOString(),
+        },
+      });
+      await watched.session.startTurn({ turnId: "t2", text: second!, files: [] });
+      expect(await watched.ended("t2")).toMatchObject({ outcome: "finished" });
+      played.player.finish();
+    },
+  );
+
   it.each([
     { status: "rejected", resetsAt: true, kind: "usage_limit" },
     { status: "allowed", resetsAt: false, kind: "busy" },
@@ -1203,6 +1223,29 @@ describe("the Claude Code adapter, against recordings", () => {
     played.player.finish();
   });
 
+  it("#7196: a second try refused for too many requests keeps the model's window told in the turn before", async () => {
+    const recording = rejectedBeforeFirstResult(1790310000, "rejected", "seven_day_opus");
+    const entries = recording.entries.map((entry) => {
+      const frame = "frame" in entry ? (entry.frame as Record<string, unknown>) : {};
+      return frame.type === "result"
+        ? { ...entry, frame: { ...frame, is_error: true, api_error_status: 429 } }
+        : entry;
+    });
+    const played = play({ ...recording, entries } as Recording);
+    const [first, second] = prompts(played.recording);
+    const watched = await open(played);
+    const failure = {
+      kind: "usage_limit",
+      choice: "seven_day_opus",
+      resetsAt: new Date(1790310000 * 1000).toISOString(),
+    };
+    await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
+    expect(await watched.ended("t1")).toMatchObject({ failure });
+    await watched.session.startTurn({ turnId: "t2", text: second!, files: [] });
+    expect(await watched.ended("t2")).toMatchObject({ failure });
+    played.player.finish();
+  });
+
   it("gives a usage limit's ordinary reset time as a date", async () => {
     const played = play(rejectedBeforeFirstResult(1790310000));
     const [first, second] = prompts(played.recording);
@@ -1232,7 +1275,11 @@ function edited(name: string, edit: (frame: Record<string, unknown>) => unknown)
  * The turn that fails, then recovers, with a rate limit of `status`, resetting at `resetsAt`
  * (seconds), told of just before the failing turn's result.
  */
-function rejectedBeforeFirstResult(resetsAt: number, status = "rejected"): Recording {
+function rejectedBeforeFirstResult(
+  resetsAt: number,
+  status = "rejected",
+  rateLimitType = "five_hour",
+): Recording {
   const recording = loadRecording("claude_result_is_error/claude_transcript.ndjson");
   const at = recording.entries.findIndex(
     (entry) =>
@@ -1243,7 +1290,7 @@ function rejectedBeforeFirstResult(resetsAt: number, status = "rejected"): Recor
     label: "rate_limit_event",
     frame: {
       type: "rate_limit_event",
-      rate_limit_info: { status, rateLimitType: "five_hour", resetsAt },
+      rate_limit_info: { status, rateLimitType, resetsAt },
     },
   };
   const entries = [...recording.entries];

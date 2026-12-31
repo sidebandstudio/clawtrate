@@ -129,6 +129,7 @@ import {
   LINE_WARNING_CHARS,
   MODEL_TEXT_MAX_CHARS,
   FREE_MODELS_CHOICE,
+  isModelLimitChoice,
   RULES_CHOICE,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
@@ -137,7 +138,8 @@ import {
   type ContextPart,
   type FilesRefused,
 } from "../wire/frames.ts";
-import type { LimitReads } from "../subscriptions/limit-reads.ts";
+import { LIMITS_KEEP_MS, type LimitReads } from "../subscriptions/limit-reads.ts";
+import { onlyModelLimited } from "../subscriptions/record.ts";
 import { signInNeededLine, signInWithoutPluginsLine } from "../agents/installers.ts";
 import { APP_GONE } from "../apps/apps.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
@@ -2203,6 +2205,26 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             : saysWhatToDo
               ? (line ?? null)
               : null;
+    const { session } = turn;
+    const here = session !== undefined && session.machine === undefined;
+    const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
+    const window = failure?.kind === "usage_limit" && !failure.free ? failure.choice : undefined;
+    const limitedModel =
+      isModelLimitChoice(window) &&
+      here &&
+      sameAccount &&
+      session.agent === "claude" &&
+      record.view((state) =>
+        onlyModelLimited(
+          state.subscriptionState(session.subscription)?.limits,
+          window,
+          resetsAt,
+          clock.now(),
+          LIMITS_KEEP_MS,
+        ),
+      )
+        ? window
+        : null;
     // The model choice an authentication is asked for, or the one refused, one line; for a rule
     // its agent can't be held to, the bot's rules; for its agent's free models used up, those.
     const choice =
@@ -2214,7 +2236,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? RULES_CHOICE
             : failure?.kind === "usage_limit" && failure.free
               ? FREE_MODELS_CHOICE
-              : null;
+              : limitedModel;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
@@ -2236,7 +2258,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     markProgress(turn, turn.answer.end(), false);
     // ACP applies its settings after opening. Its startup model is never a prompt report,
     // including on an older machine that sends no turn settings.
-    const { session } = turn;
     const { model: ranModel, effort: ranEffort } = turn.settings ?? session?.report ?? {};
     // Its open items and requests are settled in the same commit.
     report(turn, "turn.end", {
@@ -2259,7 +2280,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           requestId,
         });
     // A skill the agent wrote in one program's place gets its link in the other's.
-    const here = session !== undefined && session.machine === undefined;
     if (here && session.ownFolder === undefined) void linkFor(turn, session.botId);
     sayLearned(turn);
     keepChanged(turn);
@@ -2272,12 +2292,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (worksOn === undefined && subscriptionId !== undefined)
         void options.signIns?.lookAtUnpaid?.(subscriptionId).catch(() => {});
     }
-    const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
     const refused = failure?.kind === "not_signed_in";
     const { startedAt } = turn;
     if (here && sameAccount && startedAt !== undefined && (refused || status === "finished"))
       options.signIns?.ran?.(session.subscription, { startedAt, refused });
-    const all = failure?.kind === "usage_limit" && (!failure.free || hasOnlyFree(session?.agent));
+    const all =
+      failure?.kind === "usage_limit" &&
+      !limitedModel &&
+      (!failure.free || hasOnlyFree(session?.agent));
     if (all && here && sameAccount) {
       commitAs(turn.taskId, `${turn.prefix}:out`, "subscription.out", {
         subscriptionId: session.subscription,
@@ -3468,6 +3490,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.ruleAsked === true ? { ruleAsked: true } : {}),
           ...(event.secret === true ? { secret: true } : {}),
           ...(event.optionsOnly === true ? { optionsOnly: true } : {}),
+          ...(event.several === true ? { several: true } : {}),
           ...(event.unanswered === true ? { unanswered: true } : {}),
         });
         return;

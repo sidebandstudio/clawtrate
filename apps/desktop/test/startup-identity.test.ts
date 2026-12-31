@@ -2874,6 +2874,55 @@ describe("quitting with bots on this Mac", () => {
   const open = { botId: "a", key: "open", status: "running" } as Task;
   const other = { ...open, key: "other" };
 
+  it("#7171: Quit and an idle install wait while this Mac still has to retry another computer's update", async () => {
+    const { DesktopUpdateService } = await import("../src/main/update/service.ts");
+    const install = vi.spyOn(DesktopUpdateService.prototype, "installWhenIdle");
+    const machines = vi.spyOn(await import("../src/host/machines.ts"), "withMachines");
+    const { powerMonitor } = await import("electron");
+    Object.assign(powerMonitor, { getSystemIdleTime: () => 3600 });
+    onTestFinished(() => {
+      Reflect.deleteProperty(powerMonitor, "getSystemIdleTime");
+      vi.restoreAllMocks();
+    });
+    await startWith("darwin", []);
+    emit("lock-screen");
+    const store: Store<ClawtrateState> = (await machines.mock.results[0]!.value).client.store;
+    const [, handoff] = install.mock.calls[0]!;
+    const home = {
+      id: "desk",
+      name: "Office",
+      current: false,
+      connected: true,
+      bots: [],
+      tasksByBot: {},
+    };
+    const change = (update: NonNullable<ClawtrateState["engineUpdate"]>, ended?: true) =>
+      store.update((state) => ({
+        ...state,
+        botHomes: [{ ...home, engineUpdate: update, ...(ended && { ended }) }],
+      }));
+    change({ phase: "waiting" });
+    expect(handoff()).toBe("keep");
+    expect(quit()).toBe(true);
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "Quitting cancels the update waiting for Office. Quit anyway?",
+        buttons: ["Cancel", "Quit anyway"],
+        defaultId: 0,
+        cancelId: 0,
+      }),
+    );
+    expect(recorded.runtimeUse).not.toContain("engine.stop");
+    change({ phase: "updating" });
+    expect(handoff()).toBe("keep");
+    change({ phase: "updating", waitsForBots: true });
+    expect(handoff()).toBeUndefined();
+    change({ phase: "updating", stopsBots: true });
+    expect(handoff()).toBeUndefined();
+    change({ phase: "waiting" }, true);
+    expect(handoff()).toBeUndefined();
+  });
+
   it("F-749: Keep working closes the window and leaves the open task running", async () => {
     recorded.tasks = { a: [open] };
     const window = await startWith("darwin", []);

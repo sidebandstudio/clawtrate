@@ -17,6 +17,8 @@ import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   CLOSED_MS,
+  markOpened,
+  openedFor,
   ATTEMPT_FILE,
   openForStart,
   readAttempt,
@@ -627,6 +629,37 @@ describe("the app's own engine after an app update that changes its record", () 
     await again.main.ready();
     again.main.emit("close");
     await again.closed;
+  });
+
+  it("#7167: a newer record already opened stays intact and only the reason reaches the app", async () => {
+    const where = home();
+    mkdirSync(where);
+    const record = join(where, "record.sqlite");
+    const db = openDatabase(record);
+    db.exec(`UPDATE meta SET value = '${SCHEMA_VERSION + 1}' WHERE key = 'schema_version';
+      INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence)
+        VALUES ('task', 'bot', 'A question', 'open', 1, 1, 1);
+      INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+        VALUES ('message', 'task', 'user', 'Keep this message', 'sent', 1, 1);`);
+    const snapshot = (record: DatabaseSync) =>
+      ["meta", "tasks", "messages"].map((table) =>
+        record.prepare(`SELECT * FROM ${table} ORDER BY 1`).all(),
+      );
+    markOpened(db, SCHEMA_VERSION + 1);
+    const before = snapshot(db);
+    db.close();
+    const { main, closed } = serve({ home: where, secret: secret() });
+    const answer = await Promise.race([main.answer(), closed.catch(() => "closed")]);
+    main.emit("message", { data: { type: "stop" } });
+    await expect(closed).rejects.toMatchObject({ name: "RecordTooNewError" });
+    const after = new DatabaseSync(record, { readOnly: true });
+    try {
+      expect(openedFor(after)).toBe(SCHEMA_VERSION + 1);
+      expect(snapshot(after)).toEqual(before);
+    } finally {
+      after.close();
+    }
+    expect(answer).toEqual({ type: "failed", code: "HELD", why: "too-new" });
   });
 
   it("#5907: sends both that there was no room and that the copy is gone", async () => {

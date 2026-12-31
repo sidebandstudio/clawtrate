@@ -38,7 +38,6 @@ import type {
   ModelRefresh,
   ProviderLimits,
   ReplyQuote,
-  Routine,
   RoutineRemove,
   RoutineRestore,
   RoutineRunNow,
@@ -46,6 +45,7 @@ import type {
   RoutineHistory,
   RoutineSaveCheck,
   RoutineSearch,
+  RoutineWhole,
   RoutineWrite,
   RunConversation,
   RunRawRead,
@@ -143,7 +143,7 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
                             }
                           ? RoutineWrite
                           : C extends { type: "readRoutine" }
-                            ? (Routine & { runGuard?: string }) | null
+                            ? (RoutineWhole & { runGuard?: string }) | null
                             : C extends { type: "runRoutineNow" }
                               ? RoutineRunNow
                               : C extends { type: "removeRoutine" }
