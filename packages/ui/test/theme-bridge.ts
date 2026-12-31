@@ -78,7 +78,7 @@ export async function mountTheme(
   children: ReactElement,
   accounts: AccountsState,
   models: string[],
-  fixed?: { reply: unknown; engine?: true },
+  fixed?: { reply: unknown; engine?: true; owner?: boolean },
 ) {
   const listeners = new Set<() => void>();
   const asked: BridgeCommand[] = [];
@@ -105,7 +105,17 @@ export async function mountTheme(
   let state = {
     ...initialState,
     accounts: { ...accounts, readAt: 1 },
-    connection: { ...initialState.connection, status: "connected", engine: fixed?.engine },
+    connection: {
+      ...initialState.connection,
+      status: "connected",
+      engine: fixed?.engine,
+      gatewayId: fixed?.engine ? "garden" : null,
+      canManage: fixed?.owner ?? initialState.connection.canManage,
+      canOperate: fixed?.owner !== undefined || initialState.connection.canOperate,
+    },
+    ...(fixed?.owner !== undefined && {
+      engineAgents: [{ agent: "codex", state: "not-signed-in" }],
+    }),
   };
   const bridge = {
     info: { engine: true },

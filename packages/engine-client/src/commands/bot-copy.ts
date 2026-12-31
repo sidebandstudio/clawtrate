@@ -10,6 +10,7 @@ import {
   gatewayStamp,
   isDecodableSize,
   isJobDocument,
+  jobProblem,
   CHANGED_WHILE_CHOOSING,
   GIVEN_FILES_UNSHOWN,
   MAX_BOT_FILE_INSTRUCTION_BYTES,
@@ -18,7 +19,6 @@ import {
   MADE_THEN_REMOVED,
   MAX_SHOWN_NAME_CHARS,
   megabytes,
-  NEEDS_A_JOB,
   pictureDimensions,
   pictureProblem,
   randomId,
@@ -629,14 +629,15 @@ export const BOT_COPY_COMMANDS = {
     if (file.references !== undefined && command.references !== true)
       return notSent(GIVEN_FILES_UNSHOWN);
     if (file.references !== undefined && client.state.connection.importFileTarget !== true)
-      return notSent("Update Clawtrate on this computer before importing a bot with files.");
+      return notSent("Update Clawtrate on your bots' machine before importing a bot with files.");
     const name = copyName(command.name);
     if (name === null) return notSent("The bot needs a name. Nothing was made.");
     // A bot's job is its `SOUL.md`: the file's, when it has one, else the job the review has.
     const given = file.instructions["SOUL.md"];
     const soul = given !== undefined && given.trim() !== "" ? given : undefined;
     const job = soul === undefined ? cleanJob(command.job) : undefined;
-    if (job === "") return notSent(`${NEEDS_A_JOB} Nothing was made.`);
+    const problem = soul === undefined ? jobProblem(command.job) : null;
+    if (problem !== null) return notSent(`${problem} Nothing was made.`);
     const instructions = file.instructions["AGENTS.md"];
     const picture = pictureOf(file.picture);
     if (
@@ -649,7 +650,7 @@ export const BOT_COPY_COMMANDS = {
     // As the review showed it: a list read again since changes nothing of what was pressed.
     const choice = command.runsOn ?? importModel(client, file.model, file.effort);
     if (!choice || (!command.again && !readyForImport(client, choice.agent)))
-      return notSent("Check the agent in Subscriptions and try again. Nothing was made.");
+      return notSent("The agent isn't ready. Nothing was made.");
     const { agent, model, effort } = choice;
     const commandId = command.commandId ?? (file.references === undefined ? undefined : randomId());
     const outcome = await sent(

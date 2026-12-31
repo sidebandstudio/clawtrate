@@ -1,4 +1,4 @@
-import type { ChatFile } from "@clawtrate/core";
+import { isTooLargeToSave, type ChatFile } from "@clawtrate/core";
 import {
   lazy,
   Suspense,
@@ -14,7 +14,6 @@ import { AccessibilityInfo, Image, Pressable, useWindowDimensions, View } from "
 import type { Attachment } from "../task-files.ts";
 import { readBotFile, saveBotFile } from "../bot-files.ts";
 import { FileLinksContext, fileReference } from "../file-links.ts";
-import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer, SHARE_WORDS } from "../host/share.ts";
 import {
   BOT_FILE_WORDS as W,
@@ -28,9 +27,7 @@ import {
   samePreviewConnection,
   thumbnailKey,
 } from "../presentation/document-previews.ts";
-import { fileSize } from "../presentation/sent-files.ts";
-import { stampTime } from "../../../../packages/ui/src/format.ts";
-import { readFailedTitle } from "../../../../packages/ui/src/bots/knowledge-words.ts";
+import { attachedSize } from "../../../../packages/ui/src/file-limits.ts";
 import { watchMachine } from "../engine.ts";
 import { useRuntime } from "../runtime.ts";
 import { accessibilitySize, S, TOUCH, useTheme } from "../theme/index.ts";
@@ -39,6 +36,7 @@ import type { BotAttachment } from "../transcript.ts";
 import { BotPicture } from "./BotPicture.tsx";
 import { FileIcon } from "./icons.tsx";
 import { Button, PhoneSettings, Txt } from "./ui.tsx";
+import { usePreview } from "./usePreview.ts";
 
 const InteractivePage = lazy(() => import("./InteractivePage.tsx"));
 
@@ -70,95 +68,6 @@ function useThumbnail(file: ChatFile, taskKey: string, drawnOn: ShownStamp, visi
   return thumbnail;
 }
 
-/**
- * Opening a row's files: beside the chat when `onOpen` is given, else read through core and shown
- * in the native preview, saying why when it can't be.
- */
-function usePreview(
-  taskKey: string,
-  drawnOn: ShownStamp,
-  onOpen: ((file: Attachment) => void) | undefined,
-) {
-  const { send, client, previews, redact } = useRuntime();
-  // A row that has left the screen reads nothing more and opens no sheet. It is marked gone in
-  // the commit that removes it (a layout effect's cleanup runs then, not after paint), and that
-  // reaches a share waiting to be presented at once (`host/share.ts`).
-  const viewer = useRef(createViewer());
-  useLayoutEffect(() => {
-    if (viewer.current.gone()) viewer.current = createViewer();
-    const shown = viewer.current;
-    return () => shown.leave();
-  }, []);
-  const active = useRef<ReturnType<typeof createViewer> | null>(null);
-  const [reading, setReading] = useState(false);
-  const opener = useRef<ComponentRef<typeof Pressable>>(null);
-  const [error, setError] = useState<{ note: string; retry: boolean } | null>(null);
-
-  const open = (
-    file: ChatFile,
-    options?: {
-      onTooLarge?: () => void;
-      focusOnClose?: () => ComponentRef<typeof Pressable> | undefined;
-    },
-  ) => {
-    const { artifactId, name } = file;
-    if (artifactId === null || active.current) return;
-    if (onOpen)
-      return onOpen({
-        source: "attachment",
-        artifactId,
-        drawnOn,
-        name,
-        size: file.sizeBytes,
-        mimeType: file.mimeType,
-        ...(file.sentAt === undefined ? {} : { sentAt: file.sentAt }),
-      });
-    const row = viewer.current;
-    const shown = createViewer();
-    active.current = shown;
-    const stopRow = row.whenGone(shown.leave);
-    const source = { getState: client.store.get, subscribe: watchMachine(client.store) };
-    const connection = source.getState().connection;
-    const stopConnection = source.subscribe((state) => {
-      if (!samePreviewConnection(connection, state.connection)) shown.leave();
-    });
-    const fail = (note: string, retry: boolean) => {
-      if (shown.gone()) return;
-      setError({ note, retry });
-      AccessibilityInfo.announceForAccessibility(note);
-    };
-    setReading(true);
-    setError(null);
-    AccessibilityInfo.announceForAccessibility(W.reading);
-    void readBotFile(send, source, drawnOn, taskKey, artifactId, shown.gone)
-      .then(async (read) => {
-        if (!read || shown.gone()) return;
-        if (read.status === "too-large") {
-          options?.onTooLarge?.();
-          return fail(W.tooLarge, false);
-        }
-        if (read.status === "failed")
-          return fail(redact(`${readFailedTitle(name)} ${read.message}`), read.retryable);
-        setReading(false);
-        const time = file.sentAt === undefined ? null : `Sent ${stampTime(file.sentAt)}`;
-        const end = await previews.open(name, read.bytes, shown, time);
-        if (end !== "closed") fail(PREVIEW_WORDS[end], end !== "unsupported");
-        else if (!shown.gone()) {
-          const target = options?.focusOnClose?.() ?? opener.current;
-          if (target) AccessibilityInfo.sendAccessibilityEvent(target, "focus");
-        }
-      })
-      .catch(() => fail(PREVIEW_WORDS.failed, true))
-      .finally(() => {
-        stopRow();
-        stopConnection();
-        active.current = null;
-        if (!row.gone()) setReading(false);
-      });
-  };
-  return { viewer, active, reading, opener, error, setError, open };
-}
-
 export function BotFile({
   taskKey,
   file,
@@ -178,7 +87,7 @@ export function BotFile({
   fill: boolean;
   onOpen?: ((file: Attachment) => void) | undefined;
 }) {
-  const { send, client, shareFile, redact, engine } = useRuntime();
+  const { send, client, shareFile, handedFile, photosOff, redact, engine } = useRuntime();
   const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
   const stack = accessibilitySize(fontScale);
@@ -192,18 +101,21 @@ export function BotFile({
     setError: setPreviewError,
     open: openFile,
   } = usePreview(taskKey, drawnOn, onOpen);
-  const view = botFileView(file, phase, canLoad, engine);
-  const size = file.sizeBytes === null ? "" : fileSize(file.sizeBytes);
+  const view = botFileView(file, phase, canLoad, engine, handedFile !== undefined);
+  const size = file.sizeBytes === null ? "" : attachedSize(file.sizeBytes);
   const detail = [place, size].filter(Boolean).join(" · ");
   const name = [file.name, place].filter(Boolean).join(", ");
 
   const { artifactId } = file;
-  const canRead = view.action !== null;
+  const canRead = view.action !== null && !isTooLargeToSave(file.sizeBytes);
   const thumbnail = useThumbnail(file, taskKey, drawnOn, onScreen && canRead);
 
   const preview = () => {
     if (canRead && !view.busy)
-      openFile(file, { onTooLarge: () => setPhase({ status: "too-large" }) });
+      openFile(file, {
+        // Save still reads it a piece at a time.
+        onTooLarge: () => handedFile || setPhase({ status: "too-large" }),
+      });
   };
 
   // A link in the bot's reply to this file opens it here, by this same path (`file-links.ts`).
@@ -235,11 +147,12 @@ export function BotFile({
         if (shown.gone()) return;
         setPhase(next);
         // Each state is said as it comes, as the desktop's live region says it.
-        const note = botFileView(saved, next, true).note;
-        if (note) AccessibilityInfo.announceForAccessibility(note);
+        const note = botFileView(saved, next, true, engine, handedFile !== undefined).note;
+        if (note && next.status !== "ready") AccessibilityInfo.announceForAccessibility(note);
       },
       shown,
       redact,
+      handedFile,
     );
   };
 
@@ -362,7 +275,9 @@ export function BotFile({
           />
         )}
       </View>
-      {phase.status === "failed" && phase.message === SHARE_WORDS.photosOff && <PhoneSettings />}
+      {phase.status === "failed" && phase.message === SHARE_WORDS.photosOff && (
+        <PhoneSettings onReturn={() => photosOff() || setPhase({ status: "ready" })} />
+      )}
       {canRead && previewError?.retry && (
         <Button
           label={W.tryAgain}
@@ -556,17 +471,8 @@ export function BotFiles({
       testID="bot-files"
       style={{ alignSelf: "stretch", alignItems: fill ? "stretch" : "flex-start", gap: 6 }}
     >
-      {files.map((file, index) =>
-        !fill && file.picture ? (
-          <BotPicture
-            key={`${pictureKey}:${file.artifactId}`}
-            taskKey={taskKey}
-            picture={file.picture}
-            drawnOn={drawnOn}
-            canLoad={canLoad}
-            onScreen={onScreen}
-          />
-        ) : (
+      {files.map((file, index) => {
+        const row = (
           <BotFile
             key={`${file.artifactId ?? "none"}:${index}`}
             taskKey={taskKey}
@@ -577,8 +483,21 @@ export function BotFiles({
             fill={fill}
             onOpen={onOpen}
           />
-        ),
-      )}
+        );
+        return !fill && file.picture ? (
+          <BotPicture
+            key={`${pictureKey}:${file.artifactId}`}
+            taskKey={taskKey}
+            picture={file.picture}
+            drawnOn={drawnOn}
+            canLoad={canLoad}
+            onScreen={onScreen}
+            asFile={row}
+          />
+        ) : (
+          row
+        );
+      })}
     </View>
   );
 }

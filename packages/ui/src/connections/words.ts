@@ -60,6 +60,13 @@ export const ACCESS_WORDS = {
   whySends: "An email goes only when Send email is on Ask and you approve that email.",
   approveLine:
     "Only the person who connected this account can approve an email. Every send needs a separate review.",
+  paused: "Access paused",
+  /** After the account's address on the list, for the bots it holds for. */
+  pausedFor: (names: readonly string[]) =>
+    `Access paused for ${names.length === 1 ? names[0] : `${names.length} bots`}`,
+  /** Once on a page, over the bot's switches, which stay as they were set. */
+  pausedLine: (bot: string) =>
+    `${bot}'s access is paused because Clawtrate couldn't open its settings file. Close any program using the file. Clawtrate looks again the next time ${bot} runs.`,
   startsOff: (bot: string) => `Everything here starts off. Choose only what ${bot} needs.`,
   remove: (bot: string) => `Remove ${bot}'s access`,
   removeTitle: (bot: string) => `Remove ${bot}'s access?`,
@@ -120,8 +127,8 @@ export const T3_WORDS = {
   /** After the engine's reason, on a device that can be marked as the owner's. `here`: this one. */
   markFirst: (why: string, here: string) => `${why} If that's you, mark ${here} as yours first.`,
   turned: (on: boolean) => `T3 Code turned ${on ? "on" : "off"} for your bots`,
-  install: (computer: string) =>
-    `Install T3 Code on ${computer} and turn on its t3 command in its Settings, under About.`,
+  get: "Get T3 Code",
+  install: (computer: string) => `Clawtrate couldn’t find T3 Code on ${computer}.`,
 } as const;
 
 /**
@@ -279,6 +286,10 @@ export const renewFor = (account: GoogleAccount, botId: string): GoogleAbility[]
 /** The bot has access on the account that is in effect: something allowed, or sending on Ask. */
 export const hasAccess = (account: GoogleAccount, botId: string): boolean =>
   allowedFor(account, botId).length > 0 || sendOf(account, botId) === "ask";
+
+/** What the bot has there is in effect but for its settings file, which the engine couldn't open. */
+export const isPaused = (account: GoogleAccount, botId: string): boolean =>
+  hasAccess(account, botId) && accessOf(account, botId)?.paused === true;
 
 /** The bot holds something on the account, whatever its value: Remove has something to take. */
 export const holds = (account: GoogleAccount, botId: string): boolean =>

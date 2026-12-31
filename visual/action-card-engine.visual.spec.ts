@@ -629,8 +629,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await info.click();
         await expect(card.getByRole("note")).toHaveText(
           "Clawtrate runs without opening a window. Allow for this run ends when Otto is done. " +
-            "Allow for this task and Always allow last until you turn them off in " +
-            "Settings › Computer use.",
+            "Allow for this task and Always allow last until you turn them off.",
         );
         await picture(card, `mac-${where}-install-info-dark-${size.name}.png`);
         await page.keyboard.press("Escape");

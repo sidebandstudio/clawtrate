@@ -167,6 +167,9 @@ const CONVERSATION = mark("conversation");
 /** The answer that says the conversation has nothing to name yet. */
 export const NOTHING_YET = "NOTHING_YET";
 
+/** Stands for a program's own instructions, which are for work a name needs none of. */
+export const NAME_INSTRUCTIONS = "You name conversations.";
+
 /** What the program is asked, with the text it names from. */
 export function namePrompt(text: string): string {
   return [

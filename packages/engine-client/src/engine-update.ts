@@ -58,7 +58,7 @@ const FAILURES: Record<EngineUpdateFailure, true> = {
 const UNEXPECTED: Failed = { phase: "failed", reason: "failed", detail: "unexpected" };
 
 /** The engine's answer that it was not made. */
-export const updateFailure = ({ reason, missing }: Payload): Failed => {
+export const updateFailure = ({ reason, missing, inApp }: Payload): Failed => {
   switch (reason) {
     case "cut-off":
       return { phase: "failed", reason: "failed", cutOff: true };
@@ -69,6 +69,8 @@ export const updateFailure = ({ reason, missing }: Payload): Failed => {
       };
     case "disk-full":
       return { phase: "failed", reason: "failed", detail: reason };
+    case "not-packaged":
+      return { phase: "failed", reason, ...(inApp === true && { detail: "in-app" }) };
     // The engine is there, as it answers: this is an earlier update, not this client's own wait.
     case "not-running":
       return { phase: "failed", reason, detail: "unfinished" };

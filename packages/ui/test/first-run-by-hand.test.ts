@@ -167,9 +167,7 @@ describe("OpenCode on the first-run page", () => {
     const shown = openCodeRow(page("not-signed-in", true))!.replaceAll("&#x27;", "'");
     expect(shown).toContain("Couldn't load OpenCode's models.");
     expect(shown).not.toMatch(/<details[^>]* open/);
-    expect(shown).toContain(
-      "To use another provider, run this command in Terminal, then press Check again.",
-    );
+    expect(shown).toContain("After signing in to another provider, press Check again.");
     const other = shown.indexOf(W.otherWays);
     expect(other).toBeGreaterThan(-1);
     expect(shown.indexOf("<code>")).toBeGreaterThan(other);
@@ -322,7 +320,7 @@ describe("OpenCode too old for any bot", () => {
         }),
       );
       const shown = openCodeRow(html)!;
-      expect(shown).toContain("Update OpenCode on this Mac to use it.");
+      expect(shown).toContain("OpenCode on this Mac needs an update.");
       expect(shown).toContain(`>${W.checkAgain}<`);
       for (const no of [W.ready, W.installed, W.setUp, W.useFreeModels, "<code>"])
         expect(shown, `${state} ${no}`).not.toContain(no);
@@ -347,7 +345,7 @@ describe("OpenCode too old for any bot", () => {
             }),
           }),
         );
-        expect(html).toContain(`Update ${name} on this Mac to use it.`);
+        expect(html).toContain(`${name} on this Mac needs an update.`);
         expect(html).toContain(`>${W.checkAgain}<`);
         for (const no of [W.unchecked(name), `>${W.ready}<`, `>${W.signIn}<`])
           expect(html, `${agent} ${state} ${no}`).not.toContain(no);
@@ -391,7 +389,9 @@ describe("Kiro and GitHub Copilot, signed out", () => {
       expect(shown(agent, by), agent).toContain(`>${W.signIn}<`);
       expect(shown(agent, by), agent).not.toContain("<code>");
       // An engine from before it says nothing of a way.
-      expect(shown(agent), agent).toContain(W.signInByHand);
+      expect(shown(agent), agent).toContain(W.otherWays);
+      expect(shown(agent), agent).not.toMatch(/<details[^>]* open/);
+      expect(shown(agent).indexOf("<code>")).toBeGreaterThan(shown(agent).indexOf(W.otherWays));
       expect(shown(agent), agent).not.toContain(`>${W.signIn}<`);
     }
   });
@@ -522,7 +522,7 @@ describe("#6640: what each choice costs and needs, before one is chosen", () => 
         `${needs} Not signed in.`,
       );
     const byHand = { ...row("kiro", "not-signed-in"), canSignIn: false };
-    expect(line(shown([byHand]), "kiro")).toBe(`${NEEDS.kiro} ${W.signInByHand}`);
+    expect(line(shown([byHand]), "kiro")).toBe(W.signInThere("Kiro"));
   });
 
   it("lists models that need no account first, where the engine found them and nothing else can run a bot", () => {

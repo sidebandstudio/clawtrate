@@ -333,11 +333,10 @@ describe("what became of a message to another bot (#3844)", () => {
       ]);
   });
 
-  it("#3844: a bot that isn't allowed to message another says so to the person, and where to allow it; every other reason stays as it is", () => {
+  it("#3844: a bot that isn't allowed to message another says so to the person; every other reason stays as it is", () => {
     const note = (detail: string) =>
       read([{ status: "failed", askedBot: "Marlow", engineRefused: true, detail }]).note;
-    const allow =
-      "Ada can't message Marlow. To allow it, open Marlow's settings, Messages from other bots.";
+    const allow = "Marlow didn't allow messages from Ada.";
     expect(note("You can't message Marlow.")).toBe(allow);
     // Marlow had another name then.
     expect(note("You can't message Dr. Otto.")).toBe(allow);
