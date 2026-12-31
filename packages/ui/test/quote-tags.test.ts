@@ -8,6 +8,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { messageQuotes } from "../../engine/src/turns/quotes.ts";
 import { Markdown } from "../src/Markdown.tsx";
 import { passage } from "../src/ReplyQuotes.tsx";
+import {
+  CutMarkdown,
+  WholeReadsProvider,
+  type CutRef,
+  type WholeReads,
+} from "../src/whole-text.tsx";
 
 const { parseHTML } = createRequire(import.meta.url)("../../engine/node_modules/linkedom") as {
   parseHTML(html: string): { document: Document };
@@ -40,10 +46,12 @@ class TextRange {
 const kindOf = (is: (node: Node) => boolean) => ({ [Symbol.hasInstance]: is });
 
 /** The reply drawn in a page, and a selection from the first `from` to the end of the first `to`. */
-function drawn(markdown: string, inPart = false) {
-  const reply = renderToStaticMarkup(createElement(Markdown, { text: markdown, reply: true }));
+function drawn(
+  markdown: string,
+  reply = renderToStaticMarkup(createElement(Markdown, { text: markdown, reply: true })),
+) {
   const { document } = parseHTML(
-    `<html><body><div class="msg-unit"><div class="msg" data-role="assistant"><div class="bubble">${inPart ? `<div class="cut-text">${reply}</div>` : reply}</div></div></div></body></html>`,
+    `<html><body><div class="msg-unit"><div class="msg" data-role="assistant"><div class="bubble">${reply}</div></div></div></body></html>`,
   );
   for (const element of document.querySelectorAll("*"))
     Object.assign(element, { checkVisibility: () => true, getClientRects: () => [{}] });
@@ -81,6 +89,22 @@ function drawn(markdown: string, inPart = false) {
       return range as unknown as Range;
     },
   };
+}
+/** A reply the chat has only the start of, `text`; after Show all, with its `whole` words read. */
+function drawnInPart(text: string, whole?: string) {
+  const item = { blocks: [{ kind: "text", text: whole, messageId: "m1" }] };
+  const read = { status: "read", item } as unknown as ReturnType<WholeReads["get"]>;
+  const reads = {
+    get: () => (whole === undefined ? undefined : read),
+    subscribe: () => () => {},
+    version: () => 0,
+  } as unknown as WholeReads;
+  const cut: CutRef = { itemId: "i1", messageId: "m1" };
+  const children = createElement(CutMarkdown, { text, cut });
+  return drawn(
+    whole ?? text,
+    renderToStaticMarkup(createElement(WholeReadsProvider, { reads, children })),
+  );
 }
 /** What an engine keeps of a quote of `markdown`, or why it refuses it. */
 function engineTakes(markdown: string, quote: Partial<ReplyQuote>) {
@@ -141,7 +165,7 @@ describe("a quote in a reply with tags", () => {
   it("#6971: a quote after a tag whose other half is past the cut of a long reply is taken", () => {
     const shown = "Mark <Row> first.\n\nThen <b>water the beds and";
     const whole = `${shown} the ferns</b> twice.`;
-    const { unit, select } = drawn(shown, true);
+    const { unit, select } = drawnInPart(shown);
     const found = passage(unit, select("water", "beds"), true)!;
     expect(found).not.toHaveProperty("tags");
     expect(engineTakes(whole, found)).toMatchObject({ text: "water the beds" });
@@ -151,6 +175,22 @@ describe("a quote in a reply with tags", () => {
     // One that says it counts tags is still looked for by that count.
     const quote = { messageId: "m1", comment: "", at: 5, text: "<Row> first" };
     expect(passage(unit, quote, true)).toMatchObject({ at: 5 });
+  });
+
+  it("#6971: after Show all, a quote counts the tags again, and a tag alone can be quoted", () => {
+    const shown = "Mark <Row> first.";
+    const whole = `${shown}\n\nThen water <Bed> twice.`;
+    const part = drawnInPart(shown);
+    expect(passage(part.unit, part.select("Row", "Row"), true)).toBeNull();
+    const { unit, select } = drawnInPart(shown, whole);
+    for (const [from, to, text] of [
+      ["Bed", "Bed", "Bed"],
+      ["water", "twice", "water <Bed> twice"],
+    ] as const) {
+      const found = passage(unit, select(from, to), true)!;
+      expect(found).toMatchObject({ text, tags: true });
+      expect(engineTakes(whole, found)).toMatchObject({ at: found.at, text });
+    }
   });
 
   it("#6971: words said twice are found where they were quoted, by the count the quote names", () => {

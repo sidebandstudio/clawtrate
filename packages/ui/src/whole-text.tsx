@@ -278,7 +278,13 @@ export function CutMarkdown({
   }, [itemId, shown.whole, reads]);
   if (!cut) return <Markdown text={text} reply={role === "assistant"} typed={role === "user"} />;
   return (
-    <div className="cut-text" tabIndex={-1} ref={box} data-testid="cut-text">
+    <div
+      className="cut-text"
+      data-in-part={shown.whole ? undefined : ""}
+      tabIndex={-1}
+      ref={box}
+      data-testid="cut-text"
+    >
       <Markdown text={shown.text} reply={role === "assistant"} typed={role === "user"} />
     </div>
   );
