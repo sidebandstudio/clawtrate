@@ -683,19 +683,28 @@ for (const theme of ["dark", "light"] as const) {
             (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState(
               (state) => {
                 const { reviewsStarts: _previous, ...rest } = state;
+                // The engine inside the app updates with the app. This one has its own update.
+                const { bundledEngine: _inApp, ...connection } = state.connection;
                 return {
                   ...rest,
-                  connection: { ...state.connection, serverVersion: "9.0.0" },
+                  connection: { ...connection, serverVersion: "9.0.0" },
                   engineUpdate: { phase: "available", current: "9.0.0", newest: "9.1.0" },
                 };
               },
             );
           });
+          // This engine can't review what each bot starts on, so every agent is chosen again.
+          const bring = opened.getByRole("button", { name: "Bring 4 bots over" });
+          await expect(bring).toBeDisabled();
+          for (const { name } of FOUR) {
+            await opened.getByRole("button", { name: `Runs on, ${name}: Choose` }).click();
+            await page.getByRole("menuitemradio", { name: "Claude Code" }).click();
+          }
           await expect(ask).toBeDisabled();
           await expect(
             opened.getByRole("radio", { name: "Let it work without asking" }),
           ).not.toBeChecked();
-          await expect(opened.getByRole("button", { name: "Bring 4 bots over" })).toBeDisabled();
+          await expect(bring).toBeDisabled();
           const view = opened.getByRole("button", { name: "View engine updates" });
           await expect(view).toBeVisible();
           await page.mouse.move(0, 0);

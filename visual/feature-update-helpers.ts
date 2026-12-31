@@ -11,16 +11,20 @@ export async function olderEngine(page: Page, type: string, reason: string, owne
           invoke(command: { type: string }): Promise<unknown>;
         };
       };
-      fixture.setState((state) => ({
-        ...state,
-        connection: {
-          ...state.connection,
-          computer: "this Mac",
-          serverVersion: "9.0.0",
-          ...(!owner && { cantRunComputer: true as const }),
-        },
-        engineUpdate: { phase: "available", current: "9.0.0", newest: "9.1.0" },
-      }));
+      fixture.setState((state) => {
+        // The engine inside the app updates with the app. This one has an update of its own.
+        const { bundledEngine: _inApp, ...connection } = state.connection;
+        return {
+          ...state,
+          connection: {
+            ...connection,
+            computer: "this Mac",
+            serverVersion: "9.0.0",
+            ...(!owner && { cantRunComputer: true as const }),
+          },
+          engineUpdate: { phase: "available", current: "9.0.0", newest: "9.1.0" },
+        };
+      });
       const invoke = fixture.invoke.bind(fixture);
       fixture.invoke = async (command) => {
         if (command.type === type) throw new Error(reason);

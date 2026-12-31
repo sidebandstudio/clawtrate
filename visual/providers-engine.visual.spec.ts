@@ -598,12 +598,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       const settings = await openProviders(page);
       await page.evaluate(() => {
-        (window as unknown as Removals).clawtrateFixture.setState((state) => ({
-          ...state,
-          connection: { ...state.connection, serverVersion: "9.0.0" },
-          engineUpdate: { phase: "available", current: "9.0.0", newest: "9.1.0" },
-          freeModelChoice: "legacy",
-        }));
+        (window as unknown as Removals).clawtrateFixture.setState((state) => {
+          // The engine inside the app updates with the app. This one has an update of its own.
+          const { bundledEngine: _inApp, ...connection } = state.connection;
+          return {
+            ...state,
+            connection: { ...connection, serverVersion: "9.0.0" },
+            engineUpdate: { phase: "available", current: "9.0.0", newest: "9.1.0" },
+            freeModelChoice: "legacy",
+          };
+        });
       });
       const row = settings.getByTestId("free-models-choice");
       const view = row.getByRole("button", { name: "View engine updates" });
