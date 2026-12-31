@@ -69,19 +69,15 @@ export const MAX_QUOTE_SHEET_CHARS = 31;
  * Where a passage of a table's cells is. Its rows by the file's own count ("rows 3–5", the heading
  * row 1) only while `rows` says the table shows the file's rows in the file's order; otherwise how
  * many rows, as they are shown ("3 rows as shown, sorted"), so a place the file doesn't have is
- * never given. A sheet is named first, its name on one line, without commas or colons.
+ * never given. A sheet keeps its name here. Only the message header needs escaping.
  */
 export function cellsWhere(where: {
   sheet?: string | null | undefined;
   rows: { first: number; last: number } | { count: number; filtered: boolean; sorted: boolean };
 }): string {
-  const sheet = (where.sheet ?? "")
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f,:"]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, MAX_QUOTE_SHEET_CHARS)
-    .trim();
+  // eslint-disable-next-line no-control-regex
+  const name = (where.sheet ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+  const sheet = cutTo(name, MAX_QUOTE_SHEET_CHARS);
   const { rows } = where;
   let place: string;
   if ("first" in rows)
@@ -149,8 +145,26 @@ export function headingWhere(heading: string | null, inTable = false): string | 
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
-/** A cell's tabs and line breaks are spaces, so only the table itself adds columns and rows. */
-export const quoteCell = (cell: string) => cell.replace(/[\t\r\n]+/g, " ").replace(CONTROL, "");
+/**
+ * A cell's tabs and line breaks are spaces, so only the table adds columns and rows.
+ * Keep one code point past the remaining space so cutTo can see a combining mark or
+ * joined emoji at the boundary, without copying the rest of a large cell.
+ */
+export function quoteCell(cell: string, remaining = MAX_QUOTE_CHARS): string {
+  let text = "";
+  let separator = false;
+  for (const char of cell) {
+    if (char === "\t" || char === "\r" || char === "\n") {
+      if (!separator) text += " ";
+      separator = true;
+    } else {
+      separator = false;
+      if (char >= " " && char !== "\u007f") text += char;
+    }
+    if (text.length > remaining) break;
+  }
+  return text;
+}
 
 /**
  * `text` cut to `limit` code units at the last whole character a reader sees within them: never
@@ -214,9 +228,61 @@ export function quoteOf(selected: string, title: string, where: string | null): 
 const CUT_LIKE = /^((?:in a table )?under .+), cut( to its first [\d,]+ characters)$/;
 const CUT_LIKE_SENT = /^((?:in a table )?under .+), "cut"( to its first [\d,]+ characters)$/;
 
+// Older readers take everything up to the first comma as the sheet name. Keep the
+// punctuation legible there and the header on one line. Two spaces after "sheet"
+// mark an escaped name: the old writer trimmed names and collapsed spaces.
+const sheetMarks = new Map([
+  [",", "，"],
+  [":", "："],
+  ['"', "＂"],
+  ["\n", "↵"],
+  ["\r", "␍"],
+  ["\t", "⇥"],
+  ["\u2028", "␤"],
+  ["\u2029", "¶"],
+]);
+const originalMarks = new Map([...sheetMarks].map(([char, mark]) => [mark, char] as const));
+
+function sentPlace(where: string): string {
+  if (!where.startsWith("sheet ")) return where.replace(CUT_LIKE, '$1, "cut"$2');
+  const match = /^sheet (.+), ((?:rows? \d|\d+ rows?\b).*)$/s.exec(where);
+  if (!match) return where;
+  const name = match[1]!;
+  if (!name.startsWith(" ") && ![...name].some((char) => sheetMarks.has(char))) return where;
+  let escaped = "";
+  for (const char of name) {
+    if (char === "\\" || originalMarks.has(char)) escaped += "\\";
+    escaped += sheetMarks.get(char) ?? char;
+  }
+  return `sheet  ${escaped}, ${match[2]}`;
+}
+
+function readPlace(where: string): string | null {
+  if (!where.startsWith("sheet  ")) return where.replace(CUT_LIKE_SENT, "$1, cut$2");
+  const comma = where.indexOf(",");
+  if (comma > "sheet  ".length + 2 * MAX_QUOTE_SHEET_CHARS) return null;
+  const name = where
+    .slice("sheet  ".length, comma)
+    .replace(
+      /\\(.)|./gu,
+      (mark: string, literal?: string) => literal ?? originalMarks.get(mark) ?? mark,
+    );
+  const place = `sheet ${name}${where.slice(comma)}`;
+  return name && name.length <= MAX_QUOTE_SHEET_CHARS && sentPlace(place) === where ? place : null;
+}
+
+/**
+ * The words as they are sent, without the blanks around them. The first line of several keeps its
+ * indent: pasted code means something else without it.
+ */
+export function trimTyped(text: string): string {
+  const lines = text.trimEnd().replace(/^\s*[\r\n]/, "");
+  return /[\r\n]/.test(lines) ? lines : lines.trimStart();
+}
+
 /** A passage's first line as the message carries it: the item, where, and whether it was cut. */
 const headLine = (quote: Quote) =>
-  `> Quoting "${quote.title}"${quote.where ? `, ${quote.where.replace(CUT_LIKE, '$1, "cut"$2')}` : ""}${
+  `> Quoting "${quote.title}"${quote.where ? `, ${sentPlace(quote.where)}` : ""}${
     quote.cut ? `, ${QUOTE_CUT_WORDS}` : ""
   }:`;
 
@@ -236,7 +302,7 @@ export function quotedMessage(quotes: readonly Quote[], words: string, command =
       "\n",
     ),
   );
-  return [command.trim(), ...blocks, words.trim()].filter(Boolean).join("\n\n");
+  return [command.trim(), ...blocks, trimTyped(words)].filter(Boolean).join("\n\n");
 }
 
 const HEAD =
@@ -259,6 +325,8 @@ export function splitQuotes(text: string): { command: string; quotes: Quote[]; w
   while (at < lines.length) {
     const head = HEAD.exec(lines[at]!);
     if (!head) break;
+    const where = head[2] ? readPlace(head[2]) : null;
+    if (head[2] && where === null) break;
     let end = at + 1;
     const body: string[] = [];
     while (end < lines.length && (lines[end] === ">" || lines[end]!.startsWith("> "))) {
@@ -269,7 +337,7 @@ export function splitQuotes(text: string): { command: string; quotes: Quote[]; w
     if (body.length === 0 || (end < lines.length && lines[end] !== "")) break;
     quotes.push({
       title: head[1]!,
-      where: head[2]?.replace(CUT_LIKE_SENT, "$1, cut$2") ?? null,
+      where,
       text: body.join("\n"),
       cut: head[3] !== undefined,
     });

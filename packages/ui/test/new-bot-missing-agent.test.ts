@@ -1,6 +1,6 @@
-// New bot and an agent that isn't on the bots' computer (#6980): its row has Set up for a person who
-// may install there, which opens that agent's row on the page that sets agents up, and closing the
-// page comes back to New bot as it was left.
+// New bot and an agent that isn't on the bots' computer (#6980), or isn't signed in there (#7752):
+// its row has Set up or Sign in for a person who may, which opens that agent's row on the page that
+// sets agents up, and closing the page comes back to New bot as it was left.
 import {
   initialAccountsState,
   initialState,
@@ -16,7 +16,9 @@ import { createElement, useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountChoices } from "../src/bots/AccountChoices.tsx";
 import { remember } from "../src/bots/memory.ts";
+import { ModelPair } from "../src/bots/ModelPair.tsx";
 import { NewBot } from "../src/bots/NewBot.tsx";
+import { setProvidersPageHandler } from "../src/bots/providers-page.ts";
 import { engineCreateLine } from "../src/bots/words.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { pageOf, setAgentsPageHandler, type AgentsPage } from "../src/setup/agents-page.ts";
@@ -91,7 +93,7 @@ const words = (node: Instance) =>
     .join(" ");
 
 /** New bot and the page that sets agents up, one in the other's place as the shell shows them. */
-async function open(start: ClawtrateState, canSetUp = true) {
+async function open(start: ClawtrateState, canSetUp = true, first = false) {
   let state = start;
   const asked: AgentsPage[] = [];
   const sent: BridgeCommand[] = [];
@@ -107,6 +109,7 @@ async function open(start: ClawtrateState, canSetUp = true) {
   } as unknown as ClawtrateBridge;
   function Shown({ state }: { state: ClawtrateState }) {
     const [newBot, setNewBot] = useState(true);
+    const [setUp, setAgent] = useState<EngineAgentKind | null>(null);
     const [page, setPage] = useState<AgentsPage | null>(null);
     useEffect(
       () =>
@@ -125,14 +128,15 @@ async function open(start: ClawtrateState, canSetUp = true) {
         first: false,
         opened: page.open,
         onStart: () => {},
-        onClose: () => {
+        onClose: (agent) => {
+          setAgent(agent);
           setPage(null);
           setNewBot(true);
         },
       });
     return newBot
       ? createElement(NewBot, {
-          ...{ state, canSetUp, onCreated: () => {} },
+          ...{ state, canSetUp, first, setUp, onCreated: () => {} },
           onClose: () => setNewBot(false),
         })
       : null;
@@ -152,6 +156,10 @@ async function open(start: ClawtrateState, canSetUp = true) {
   };
   const radio = (id: string) => all((props) => props["data-value"] === id)[0]!;
   return {
+    pair: () =>
+      tree.root.findAll(({ type }) => type === ModelPair)[0]!.props as unknown as Parameters<
+        typeof ModelPair
+      >[0],
     asked,
     sent,
     all,
@@ -196,12 +204,43 @@ it("#6980: on this Mac, an agent that isn't there has Set up, which opens its ow
   expect(at.rowText()).toContain("Not on this Mac");
   await at.press(at.setUp());
   expect(at.asked).toEqual([{ open: "opencode", from: "new-bot" }]);
-  // Its row is there without opening More agents, with the page's own Set up, and nothing is
-  // installed before that is pressed.
-  expect(at.rows()).toEqual(["codex", "opencode"]);
+  expect(at.rows()).toEqual(["opencode"]);
+  expect(at.button("Set up")).toBeUndefined();
   expect(at.sent).toEqual([]);
-  await at.press(at.button("Set up"));
+  await at.press(at.button("Install"));
   expect(at.sent).toEqual([{ type: "installAgent", agent: "opencode" }]);
+});
+
+it("#7491: Set up opens just the chosen program's steps and Done returns without installing", async () => {
+  typed();
+  const state = stateOf("not-found");
+  const at = await open({
+    ...state,
+    engineAgents: [...state.engineAgents!, agent("claude", "not-found")],
+    accounts: {
+      ...state.accounts,
+      accounts: [...state.accounts.accounts, account("claude:claude", { status: "not-found" })],
+    },
+  });
+  await at.press(at.all((props) => props["aria-label"] === "Set up Claude Code")[0]);
+  expect(at.rows()).toEqual(["claude"]);
+  expect(at.all((props) => props.className === "fr-steps", "ol")).toHaveLength(1);
+  expect(at.button("Set up")).toBeUndefined();
+  const row = () => at.all((props) => props["data-agent"] === "claude", "li")[0]!;
+  expect(words(row()).match(/Needs a paid Claude plan/g)).toHaveLength(1);
+  for (const [status, line] of [
+    ["unchecked", "Couldn't check Claude Code."],
+    ["needs-plan", "Needs a paid plan"],
+  ] as const) {
+    await at.now({ ...state, engineAgents: [...state.engineAgents!, agent("claude", status)] });
+    expect(words(row())).toContain(line);
+    expect(at.button("Check again")).toBeDefined();
+    expect(at.all((props) => props.className === "fr-steps", "ol")).toHaveLength(0);
+  }
+  await at.press(at.button("Done"));
+  expect(at.sent).toEqual([]);
+  expect(at.chosen()).toEqual([CODEX]);
+  expect(at.all((props) => props.value === "Plan a walk.", "textarea")).toHaveLength(1);
 });
 
 it("#6980: on another computer the row names that one, and Set up opens that computer's agents", async () => {
@@ -237,7 +276,7 @@ it("#6980: Set up goes while the computer is away, and where its setup page has 
   expect(at.setUp()).toBeDefined();
 });
 
-it("#6980: back from Set up, the words and choices are as they were, and the agent can be chosen once ready, never by itself", async () => {
+it("#8095: back from successful setup, Runs on selects that agent and keeps the rest of the draft", async () => {
   typed();
   const at = await open(stateOf("not-found"));
   const kept = () =>
@@ -250,17 +289,144 @@ it("#6980: back from Set up, the words and choices are as they were, and the age
   expect(at.all((props) => props["data-value"] === CODEX)).toEqual([]);
   await at.now(stateOf("ready"));
   await at.press(at.button("Done"));
-  expect(at.chosen()).toEqual([CODEX]);
+  expect(at.chosen()).toEqual([OPENCODE]);
   expect(kept()).toBe(before);
   expect(at.setUp()).toBeUndefined();
   expect(at.radio(OPENCODE).props["aria-disabled"]).toBeUndefined();
-  await at.press(at.radio(OPENCODE));
-  expect(at.chosen()).toEqual([OPENCODE]);
   // The name and the job, on the step before.
   await at.press(at.all((props) => props["aria-label"] === "Back to the picture")[0]);
   expect(at.all((props) => props.id === "b-name", "input")[0]!.props.value).toBe("Ada");
   expect(at.all((props) => props.id === "b-job", "textarea")[0]!.props.value).toBe("Plans trips.");
 });
+
+it("#8095: leaving setup unfinished keeps the previous choice even if the agent becomes ready later", async () => {
+  typed();
+  const at = await open(stateOf("not-found"));
+  await at.press(at.setUp());
+  await at.press(at.button("Done"));
+  await at.now(stateOf("ready"));
+  expect(at.chosen()).toEqual([CODEX]);
+});
+
+it("#8095: a late subscription list selects the agent just set up unless the person has chosen since", async () => {
+  for (const manual of [false, true]) {
+    typed();
+    const start = stateOf("not-found");
+    const ready = stateOf("ready");
+    const at = await open(start);
+    await at.press(at.setUp());
+    await at.now({ ...ready, accounts: start.accounts });
+    await at.press(at.button("Done"));
+    expect(at.chosen()).toEqual([CODEX]);
+    if (manual) await at.press(at.radio(CODEX));
+    await at.now(ready);
+    expect(at.chosen()).toEqual([manual ? CODEX : OPENCODE]);
+  }
+});
+
+it.each([false, true])(
+  "#8095: setup keeps Ask me first when the program decides for itself (late list %s)",
+  async (late) => {
+    typed();
+    const start = stateOf("not-found");
+    const ready = stateOf("ready");
+    for (const state of [start, ready]) {
+      const status = state === ready ? "ready" : "not-found";
+      state.engineAgents = [
+        agent("codex", "ready"),
+        { ...agent("kiro", status), canAskFirst: false },
+      ];
+      state.accounts.accounts = [
+        account(CODEX),
+        account("kiro:kiro", { status: state === ready ? "ok" : "not-found" }),
+      ];
+      state.accounts.models = ["codex", "kiro"].map(model);
+    }
+    const at = await open(start);
+    await at.press(at.all((props) => props["aria-label"] === "Set up Kiro")[0]);
+    await at.now(late ? { ...ready, accounts: start.accounts } : ready);
+    await at.press(at.button("Done"));
+    if (late) await at.now(ready);
+    expect(at.chosen()).toEqual([CODEX]);
+    await at.press(at.radio("kiro:kiro"));
+    expect(at.chosen()).toEqual(["kiro:kiro"]);
+  },
+);
+
+it("#8095: setup keeps the previous choice when the program needs an update to ask first", async () => {
+  typed();
+  const at = await open(stateOf("not-found"));
+  await at.press(at.setUp());
+  const ready = stateOf("ready");
+  ready.accounts.accounts = [account(CODEX), account(OPENCODE, { programNeeds: "asks" })];
+  await at.now(ready);
+  await at.press(at.button("Done"));
+  expect(at.chosen()).toEqual([CODEX]);
+});
+
+it("#8095: the full setup list returns the program made ready in another row", async () => {
+  typed();
+  const start = stateOf("not-found");
+  const claude = "claude:claude";
+  // With no program ready, New bot offers the whole list as well as each program's own steps.
+  const at = await open({
+    ...start,
+    engineAgents: [
+      agent("codex", "not-found"),
+      agent("opencode", "not-found"),
+      agent("claude", "not-signed-in"),
+    ],
+    accounts: {
+      ...start.accounts,
+      accounts: start.accounts.accounts.map((each) => ({ ...each, status: "not-found" as const })),
+    },
+  });
+  await at.press(at.button("Set up an agent"));
+  expect(at.asked).toEqual([{ open: null, from: "new-bot" }]);
+  expect(at.rows()).toEqual(expect.arrayContaining(["codex", "claude"]));
+  await at.press(at.button("Sign in"));
+  await at.now({
+    ...start,
+    engineAgents: [
+      agent("codex", "ready"),
+      agent("opencode", "not-found"),
+      agent("claude", "ready"),
+    ],
+    accounts: {
+      ...start.accounts,
+      accounts: [...start.accounts.accounts, account(claude)],
+      models: [...start.accounts.models, model("claude")],
+    },
+  });
+  await at.press(at.button("Done"));
+  expect(at.chosen()).toEqual([claude]);
+});
+
+it.each(["model", "effort"])(
+  "#8095: changing the %s stops a late subscription from taking over",
+  async (change) => {
+    typed();
+    const start = stateOf("not-found");
+    const ready = stateOf("ready");
+    const models = [
+      { ...model("codex"), levels: ["low", "high"] },
+      { ...model("codex"), id: "small" },
+      model("opencode"),
+    ];
+    start.accounts.models = models;
+    ready.accounts.models = models;
+    const at = await open(start);
+    await at.press(at.setUp());
+    await at.now({ ...ready, accounts: start.accounts });
+    await at.press(at.button("Done"));
+    await act(async () => {
+      if (change === "model") at.pair().onModel("small", models[1]);
+      else at.pair().onEffort("high");
+    });
+    await at.now(ready);
+    expect(at.chosen()).toEqual([CODEX]);
+  },
+);
 
 it("#6980: an agent with several subscriptions has Set up once, and a screen that gives no way there has none", async () => {
   const state = stateOf("not-found");
@@ -288,6 +454,95 @@ it("#6980: an agent with several subscriptions has Set up once, and a screen tha
   const rows = ["Codex, Not on this Mac", "Codex · Work, Not on this Mac"];
   expect(await draw(["codex"])).toEqual([rows[0], "Set up Codex", rows[1]]);
   expect(await draw()).toEqual(rows);
+});
+
+/** The same with Codex signed out, and a subscription added for it beside. */
+const WORK = "codex:w1";
+const codexOut = (openCode: "not-found" | "ready", more: Partial<ConnectionState> = {}) => {
+  const state = stateOf(openCode, "this Mac", more);
+  const [codex, ...others] = state.accounts.accounts;
+  return {
+    ...state,
+    engineAgents: [agent("codex", "not-signed-in"), ...state.engineAgents!.slice(1)],
+    accounts: {
+      ...state.accounts,
+      accounts: [
+        { ...codex!, status: "missing" as const },
+        account(WORK, {
+          ...{ status: "missing", ownSignIn: "not-signed-in", label: "Work", title: "Work" },
+        }),
+        ...others,
+      ],
+    },
+  };
+};
+/** The Sign in buttons in the rows, by what a screen reader hears, and the one under Create. */
+const signIns = (at: Awaited<ReturnType<typeof open>>) =>
+  at
+    .all((props) => /^Sign in/.test(String(props["aria-label"] ?? props.children)))
+    .map((node) => String(node.props["aria-label"] ?? "under Create").replaceAll("\u00a0", " "));
+const ROWS = ["Sign in to Codex", "Sign in to Codex · Work"];
+
+for (const [first, ready] of [
+  [true, false],
+  [false, true],
+] as const)
+  it(`#7752: ${first ? "first setup with no agent ready" : "New bot with another agent ready"} has Sign in for one that is signed out, which opens its own row and comes back to what was typed`, async () => {
+    if (first) remember("new-bot", null);
+    else typed();
+    const at = await open(codexOut(ready ? "ready" : "not-found"), true, first);
+    if (!first) await at.press(at.radio(OPENCODE));
+    if (first)
+      await act(async () =>
+        (
+          at.all((props) => props.id === "b-job", "textarea")[0]!.props.onChange as (
+            e: object,
+          ) => void
+        )({ target: { value: "Plans trips." } }),
+      );
+    expect(signIns(at)).toEqual(ROWS);
+    expect(at.radio(CODEX).props["aria-label"]).toBe("Codex, Not signed in");
+    expect(words(at.radio(CODEX))).toContain("Not signed in");
+    await at.press(at.all((props) => props["aria-label"] === ROWS[0])[0]);
+    expect(at.asked).toEqual([{ open: "codex", from: "new-bot" }]);
+    expect(at.sent).toEqual([]);
+    await at.now(stateOf(ready ? "ready" : "not-found"));
+    await at.press(at.button("Done"));
+    expect(at.radio(CODEX).props["aria-disabled"]).toBeUndefined();
+    expect(signIns(at)).toEqual([]);
+    expect(
+      at.all((props) => props.value === (first ? "Plans trips." : "Plan a walk."), "textarea"),
+    ).toHaveLength(1);
+  });
+
+it("#7752: a subscription added for an agent opens its own page to sign in", async () => {
+  typed();
+  const opened: string[] = [];
+  const forget = setProvidersPageHandler((id) => void opened.push(id));
+  const at = await open(codexOut("ready"));
+  await at.press(at.radio(OPENCODE));
+  await at.press(at.all((props) => /Work$/.test(String(props["aria-label"])) && !props.role)[0]);
+  forget();
+  expect(opened).toEqual([WORK]);
+});
+
+it("#7752: the one chosen has Sign in once, under Create", async () => {
+  typed();
+  const at = await open(codexOut("ready"));
+  expect(at.chosen()).toEqual([CODEX]);
+  expect(signIns(at)).toEqual([ROWS[1], "under Create"]);
+});
+
+it("#7752: a person who may not set agents up there, or whose computer is away, has no Sign in", async () => {
+  typed();
+  const at = await open(codexOut("ready"), false);
+  expect(signIns(at)).toEqual([]);
+  expect(at.radio(CODEX).props["aria-label"]).toBe("Codex, Not signed in");
+  const away = await open(codexOut("ready"));
+  await away.press(away.radio(OPENCODE));
+  expect(signIns(away)).toEqual(ROWS);
+  await away.now(codexOut("ready", { status: "reconnecting" }));
+  expect(signIns(away)).toEqual([]);
 });
 
 it("#7464: an account with no paid plan named says so in New bot and can be chosen, as Claude Code doesn't always name one", async () => {

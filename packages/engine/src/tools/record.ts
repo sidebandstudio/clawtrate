@@ -16,7 +16,7 @@ import {
 import { cronWords, everyWords, zoneCity } from "../checkins/schedule-words.ts";
 import { soonAfterRun } from "../checkins/bot-changes.ts";
 import { NO_TEAM_FILES, teamChatRefusal, teamRunRefusal } from "../checkins/team-target.ts";
-import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
+import { BOT_CHECKINS_FULL, MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { keptFromBot, notSentTo, passGoogleRead } from "../connections/google-models.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
@@ -24,7 +24,7 @@ import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
 import { LAST_SHOWN_AT } from "../tasks/shown.ts";
 import { personBegan, startPastLimit } from "../turns/run-limit.ts";
 import { startPastWeek } from "../turns/week-limit.ts";
-import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
+import { GAVE_UP, LATE, TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
   lateReply,
@@ -52,6 +52,7 @@ import type {
 } from "../types.ts";
 import {
   ALLOW_RUN,
+  MAX_MESSAGE_FILE_BYTES,
   MAX_MESSAGE_FILES,
   MAX_TASK_FILE_BYTES,
   reachesComputer,
@@ -70,6 +71,7 @@ import { type ChatApproved, chatNoteEvents } from "../turns/chat-note.ts";
 import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
 import { chatPerson, NOT_MANAGING, RUN_READ_OTHERS } from "../devices/writes.ts";
 import { carried, chatOfTurn, forRoutine, speakerColumns, turnPerson } from "../turns/speaker.ts";
+import { NO_ROOM, notHandedLine } from "./no-room.ts";
 import { ownWritten, turnDepth } from "./written.ts";
 
 /**
@@ -106,22 +108,19 @@ export const answersReply = (state: StateView, turn: Turn): boolean => {
 /**
  * The files a handoff carries: those of the request its turn answers, then those of each steer of
  * the person's the agent was given in that turn before the call, in order. A steer not yet given,
- * or sent after the call, stays with the turn. As many as one message carries and the new task
- * has room for; the names of the rest are in `left`.
+ * or sent after the call, stays with the turn. As many as one message of a bot carries, by number and
+ * by size; the names of the rest are in `left`.
  */
 function carriedFiles(state: StateView, turn: Turn): { files: NamedFile[]; left: string[] } {
   const steers = state
-    .messages(turn.taskId)
+    .saidIn(turn)
     .filter(
       (message) =>
-        message.status === "steered" &&
-        message.turnId === turn.id &&
-        state.given(message.id) &&
-        state.sentByClient(message.id),
+        message.status === "steered" && state.given(message.id) && state.sentByClient(message.id),
     );
   const files: NamedFile[] = [];
   const left: string[] = [];
-  let room = MAX_TASK_FILE_BYTES;
+  let room = MAX_MESSAGE_FILE_BYTES;
   for (const file of [state.message(turn.messageId), ...steers].flatMap(
     (message) => message?.files ?? [],
   )) {
@@ -146,7 +145,7 @@ function startedFiles(
 ): { files: TaskFile[]; puts: { file: TaskFile; hash: string }[] } | { refused: string } {
   if (given === undefined) return { files: [], puts: [] };
   if (!takesFiles) return { refused: "Bad files." };
-  const made = newFiles(given, MAX_TASK_FILE_BYTES, newId);
+  const made = newFiles(given, MAX_MESSAGE_FILE_BYTES, newId);
   if ("refused" in made) return made;
   return { files: made.puts.map(({ file }) => file), puts: made.puts };
 }
@@ -540,13 +539,11 @@ export function startTaskFrom(
     persons: handoff !== undefined,
   });
   if (pastWeek !== undefined) return { refused: pastWeek };
-  // A call that does not wait has the reply come back, unless the turn making it answers a reply
-  // that came back: two bots never answer each other's replies on and on.
+  // A call that does not wait has the reply come back, with no turn of its own when the turn
+  // making it answers a reply that came back: two bots never answer each other's on and on.
   const answering = source !== undefined && answersReply(state, source);
-  const replyBack =
-    plan !== undefined ||
-    handoff === "here" ||
-    (tool === "message_bot" && command.payload.replyBack === true && !answering);
+  const comesBack = tool === "message_bot" && command.payload.replyBack === true;
+  const replyBack = plan !== undefined || handoff === "here" || (comesBack && !answering);
   const taskId = newId();
   const named = words(title);
   // A handoff carries the files the person gave the turn so far, from the record alone. The
@@ -626,6 +623,7 @@ export function startTaskFrom(
               firstMessageId,
               ...(handoff && { handoff }),
               ...(replyBack ? { replyBack } : {}),
+              ...(comesBack && !replyBack && { replyLate: true }),
             }),
       },
     },
@@ -761,8 +759,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
    * task the call was made in when it comes, with no turn of its own. With `back`, its program gave
    * the call up while its run went on, and the reply starts a turn there, as one not waited for
    * does, unless that run then ends without finishing. One that came already, its task's first turn
-   * finished, comes back now, unless it is back there already. In a bot team's chat, one that ended
-   * without finishing before the call heard is told now, as its end tells a call that waits no more.
+   * finished, comes back now, unless it is back there already. One that ended without finishing
+   * before the call heard is told now, as its end tells a call that waits no more.
    */
   "handoff.late"(state, command, newId) {
     const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
@@ -778,11 +776,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (first?.status === "queued" || first?.status === "running") {
       return { events: [late], effects: [] };
     }
-    if (
-      first !== undefined &&
-      first.status !== "finished" &&
-      state.botTeamChat(handoff.sourceTaskId)
-    ) {
+    if (first !== undefined && first.status !== "finished") {
       const now = back ? { ...handoff, gaveUp: true } : { ...handoff, replyLate: true };
       const told = unfinishedBack(state, now, first, newId, first.failureKind);
       return told.events.length === 0 ? NONE : { ...told, events: [late, ...told.events] };
@@ -923,11 +917,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const depth = (task.startedBy?.depth ?? 0) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
     if (state.botMadeCheckIns(bot.id) >= MAX_BOT_CHECKINS) {
-      return {
-        refused:
-          `You already have ${MAX_BOT_CHECKINS} check-ins you scheduled, the most a bot may. ` +
-          "The person can remove one.",
-      };
+      return { refused: BOT_CHECKINS_FULL };
     }
     const given = { ...(command.payload.schedule as Payload) };
     if (given.kind === "every") given.anchor = command.at;
@@ -1023,6 +1013,24 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   },
 
   /**
+   * Files a reply links that its full chat didn't take: a line after the reply says so. Said once
+   * for what the person last asked, however often that reply is stored or its turn runs again.
+   */
+  "files.unhanded"(state, command, newId) {
+    const { taskId, names } = command.payload;
+    if (typeof taskId !== "string" || !Array.isArray(names) || names.length === 0)
+      return { refused: "Bad files." };
+    const text = notHandedLine(names.map((name) => shownName(String(name))));
+    const messages = state.messages(taskId);
+    const asked = messages.findLastIndex(({ role }) => role === "person");
+    if (messages.slice(asked + 1).some((each) => each.role === "system" && each.text === text))
+      return { events: [], effects: [] };
+    const ordinal = (messages.at(-1)?.ordinal ?? 0) + 1;
+    const payload = { messageId: newId(), role: "system", text, status: "whole", ordinal };
+    return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
+  },
+
+  /**
    * A file the endpoint has stored, handed over in the task as a bot's message. A `document` name
    * says the file is one format of that document: the files the same turn hands with the same
    * name share one id, which is all a client groups them by.
@@ -1032,9 +1040,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const task = typeof taskId === "string" ? state.task(taskId) : undefined;
     if (task === undefined) return { refused: "That task does not exist." };
     if (typeof size !== "number" || typeof hash !== "string") return { refused: "Bad file." };
-    if (state.taskFileBytes(task.id) + size > MAX_TASK_FILE_BYTES) {
-      return { refused: "This task has no room for more files." };
-    }
+    if (state.taskFileBytes(task.id) + size > MAX_TASK_FILE_BYTES) return { refused: NO_ROOM };
     const messages = state.messages(task.id);
     // A task can hold two files with the same name. Keep the full path out of the hand-off.
     const pathHash = typeof path === "string" ? hashPath(task.id, path) : undefined;
@@ -1174,7 +1180,7 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       );
     if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
     passGoogleRead(db, event.payload.checkInId ?? from, event.taskId);
-    const { turnId, tool, to, firstTurnId, replyBack } = event.payload;
+    const { turnId, tool, to, firstTurnId, replyBack, replyLate } = event.payload;
     if (typeof turnId !== "string") return;
     db.prepare(
       `INSERT INTO handoffs (task_id, source_task_id, source_turn_id, tool, bot_id, turn_id,
@@ -1187,7 +1193,13 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       String(tool),
       String(to),
       typeof firstTurnId === "string" ? firstTurnId : null,
-      replyBack === true ? 1 : event.payload.handoff === "task" ? TASK_ONLY : 0,
+      replyBack === true
+        ? 1
+        : replyLate === true
+          ? LATE
+          : event.payload.handoff === "task"
+            ? TASK_ONLY
+            : 0,
     );
     const { firstMessageId } = event.payload;
     if (typeof firstMessageId !== "string") return;

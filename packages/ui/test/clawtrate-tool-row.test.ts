@@ -358,6 +358,12 @@ describe("a Clawtrate tool row's title", () => {
     });
   });
 
+  it("#7457: a widget action names the widget the engine confirmed", () => {
+    expect(row("make_widget", "Next up")?.done).toBe("Made the widget Next up");
+    expect(row("update_widget", "Next up")?.done).toBe("Updated the widget Next up");
+    expect(row("widget_guide")?.done).toBe("Read the widget guide");
+  });
+
   it("#6634: says what a call did in an app as the engine worded it, and names one made or changed", () => {
     const said = "Added Bench press, 185 lb, to Workout tracker";
     expect(row("change_app_records", said)).toMatchObject({

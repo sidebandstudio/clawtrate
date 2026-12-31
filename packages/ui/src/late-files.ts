@@ -9,6 +9,7 @@ import {
   type Task,
   type Transcript,
 } from "@clawtrate/core";
+import { FOLDER, isFolder } from "./file-refusals.ts";
 import { changeKept, keepsFilesAway, keptFilesOf, limitPreviews } from "./kept-files.ts";
 import type { Attached } from "./kept-files.ts";
 import { drawable } from "./picture-preview.ts";
@@ -29,6 +30,7 @@ export const attachedOf = (list: Iterable<File>, beside: boolean): Attached[] =>
     drawing: drawable(file) ? file : null,
     picture: null,
     ...(beside && { besideSecret: true as const }),
+    ...(isFolder(file) && { file: null, error: FOLDER }),
   }));
 
 /** Whether `file` is the one of this key that could not be read, and still waits for another choice. */
@@ -45,11 +47,14 @@ export function withAdded(
   limit: number,
   insteadOf?: string,
 ): Attached[] | null {
+  // A replacement takes the missing file's place in the question, even with its page removed.
+  const replace = (file: Attached, chosen: Attached): Attached =>
+    file.reading ? { ...chosen, reading: file.reading } : chosen;
   if (insteadOf !== undefined) {
     const [chosen] = added;
     return files.map((file) =>
       chosen && isUnread(file, insteadOf)
-        ? { ...chosen, ...(file.besideSecret && { besideSecret: true as const }) }
+        ? replace(file, { ...chosen, ...(file.besideSecret && { besideSecret: true as const }) })
         : file,
     );
   }
@@ -57,7 +62,7 @@ export function withAdded(
   const restored = files.map((file) => {
     if (!file.missing) return file;
     const at = extra.findIndex((pick) => pick.name === file.name);
-    return at === -1 ? file : extra.splice(at, 1)[0]!;
+    return at === -1 ? file : replace(file, extra.splice(at, 1)[0]!);
   });
   // Messages that came back can hold more than one carries: what is added in place of a file
   // of theirs that is missing doesn't make it more.

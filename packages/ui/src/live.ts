@@ -4,6 +4,7 @@
 // (docs/design/conversation.md, sections 4, 5, 15, 16 and 17).
 
 import {
+  widgetCall,
   engineRowTitle,
   newTaskMade,
   neverRan,
@@ -59,7 +60,7 @@ import {
 } from "@clawtrate/core";
 import type { FolderWords, HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
-import { availableScreen, machineName, sentence } from "./format.ts";
+import { availableScreen, machineName, sentence, sessionMac, waitingForMac } from "./format.ts";
 import { refusalWords } from "./refusal-words.ts";
 
 /** The state avatar's states (section 4). */
@@ -180,6 +181,9 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     ["change a routine's message", "Changing a routine's message", "Changed a routine's message"],
   ],
   ["remove_routine", ["remove a routine", "Removing a routine", "Removed a routine"]],
+  ["widget_guide", ["read the widget guide", "Reading the widget guide", "Read the widget guide"]],
+  ["make_widget", ["make a widget", "Making a widget", "Made a widget"]],
+  ["update_widget", ["update a widget", "Updating a widget", "Updated a widget"]],
   ["list_apps", ["look at your apps", "Looking at your apps", "Looked at your apps"]],
   ["read_app", ["read an app", "Reading an app", "Read an app"]],
   [
@@ -395,6 +399,16 @@ export function clawtrateToolRow(
       done: `Checked whether ${t3} is on`,
       title: t3,
     };
+  if (code === "make_widget" || code === "update_widget") {
+    const title = titleText(widgetCall(call.engineTitle ?? "").name);
+    if (title && !call.existed)
+      return {
+        action,
+        running,
+        done: `${code === "make_widget" ? "Made" : "Updated"} the widget ${title}`,
+        title,
+      };
+  }
   // What changed, in full: "Added Bench press, 185 lb, to Workout tracker".
   const entries = code === "change_app_records" ? titleText(call.engineTitle) : null;
   if (entries !== null) return { action, running, done: entries, title: entries };
@@ -478,6 +492,9 @@ const TOOL_NOUNS: Record<string, string> = {
   change_routine_schedule: "A routine",
   change_routine_message: "A routine",
   remove_routine: "A routine",
+  widget_guide: "Widget guide",
+  make_widget: "A widget",
+  update_widget: "A widget",
   list_apps: "Your apps",
   read_app: "An app",
   read_app_records: "An app's entries",
@@ -582,7 +599,10 @@ export type StatusLineView = {
   thought?: string | null;
   /** It waits for someone else, whom the phrase says. */
   waitsForAnother?: true;
-  /** How long the run has sent nothing, once that is long enough to say (F-642); absent otherwise. */
+  /**
+   * What stands beside the phrase: that the time limit comes (#7312), else how long the run has sent
+   * nothing, once that is long enough to say (F-642); absent otherwise.
+   */
   nothingNew?: string;
 };
 
@@ -621,7 +641,11 @@ export const pausedOn = (
   bot: Bot,
   connection: ConnectionState,
 ): string | undefined =>
-  task.macWaits ? (availableScreen(connection, bot) ?? machineName(connection)) : undefined;
+  !task.macWaits
+    ? undefined
+    : connection.otherComputer?.current
+      ? sessionMac(connection)
+      : (availableScreen(connection, bot) ?? machineName(connection));
 
 /**
  * The status line of a run that is running, waiting or stopping: one phrase
@@ -651,12 +675,14 @@ export function statusLineFor(
     readCall?: (call: ActionCall) => ActionCall;
     /** Whole minutes the run has sent nothing (`NothingNewWatch`), null below the bound (F-642). */
     nothingNewFor?: number | null;
-    /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
-    personAtMac?: boolean | undefined;
+    /** The Mac someone is using, or just the wait flag where the name isn't given. */
+    personAtMac?: string | boolean | undefined;
     /** The computer the bot waits for while someone has control of it (`pausedOn`). */
     pausedOn?: string | undefined;
     /** The run waits while OpenCode loads the person's own tools (`Task.loadsTools`). */
     loadsTools?: boolean | undefined;
+    /** The minutes before the engine's time limit stops the run (`Task.limitIn`). */
+    limitIn?: number | undefined;
     /** The calls that have just ended and still say they run (`phraseCallOf`). */
     quick?: ReadonlySet<string>;
   },
@@ -719,7 +745,9 @@ export function statusLineFor(
     view = {
       state: "thinking",
       badge: null,
-      phrase: options.pausedOn ? `Paused on ${options.pausedOn}` : "Waiting while you use the Mac",
+      phrase: options.pausedOn
+        ? `Paused on ${options.pausedOn}`
+        : waitingForMac(typeof options.personAtMac === "string" ? options.personAtMac : "this Mac"),
       tone: "muted",
       startedAt: null,
       callId: null,
@@ -799,7 +827,20 @@ export function statusLineFor(
   // Reconnecting and catching up keep their own lines, above; a run waiting on someone, also on the
   // person at its Mac, or stopping is never called quiet.
   const minutes = options.nothingNewFor ?? null;
-  if (minutes !== null && !options.pausedOn && !options.personAtMac && canGoQuiet(run, transcript))
+  if (
+    options.limitIn !== undefined &&
+    run.state !== "stopping" &&
+    run.state !== "waiting" &&
+    view.state !== "waiting" &&
+    view.badge !== "blocked"
+  )
+    view.nothingNew = `time limit in ${options.limitIn} min`;
+  else if (
+    minutes !== null &&
+    !options.pausedOn &&
+    !options.personAtMac &&
+    canGoQuiet(run, transcript)
+  )
     view.nothingNew = nothingNewWords(minutes);
   return view;
 }
@@ -1194,6 +1235,7 @@ export function couldNotStart(message: OutgoingMessage): boolean {
  * again, or hears nothing.
  */
 export const ON_ITS_WAY_WORDS = {
+  unconfirmed: "Send unconfirmed",
   takingBack: "Taking it back…",
   again: "Sending again…",
   still: "Still sending…",
@@ -1644,6 +1686,14 @@ function listed(words: string[]): string {
     : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
+export const stopFailure = (bot: string, refusal: string | null) =>
+  refusal === null
+    ? {
+        title: `${bot} may still be working.`,
+        reason: "Clawtrate couldn't confirm that it stopped.",
+      }
+    : { title: `Couldn't stop ${bot}.`, reason: refusal };
+
 /**
  * The notice of a Stop of `run` that didn't go through (#1313), or null. Its id is that one
  * refusal's, by when it came: once it is dismissed, the next one is said, also in the same words.
@@ -1652,12 +1702,7 @@ export function stopNotice(run: Run, bot: string) {
   if (!run.stopError) return null;
   return {
     id: `${run.id}:${run.stopErrorAt ?? ""}:${run.stopError}`,
-    ...(run.stopUnconfirmed
-      ? {
-          title: `${bot} may still be working.`,
-          reason: "Clawtrate couldn't confirm that it stopped.",
-        }
-      : { title: `Couldn't stop ${bot}.`, reason: run.stopError }),
+    ...stopFailure(bot, run.stopUnconfirmed ? null : run.stopError),
   };
 }
 
@@ -1847,6 +1892,16 @@ const CHANGE_FIRST = new Set([
 /** What Try again sends: the message again, the copy the host holds, or its words. */
 export type Resend = Extract<NonNullable<RetryPlan>, { kind: "again" | "retained" | "text" }>;
 
+function turnLimitReason(engine: boolean, limitPage?: string) {
+  if (limitPage !== undefined)
+    return engine
+      ? `Clawtrate stopped it at the time limit set in Settings › ${limitPage}. ${GO_ON}`
+      : `Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. ${GO_ON}`;
+  return engine
+    ? "Clawtrate stopped this reply."
+    : `The gateway confirmed that Clawtrate stopped this reply. ${GO_ON}`;
+}
+
 /**
  * What the failed-turn card says, and what its Try again sends (section 17; #663, #686): its title
  * and reason, a message the gateway couldn't run in plain words (`notRun`), whether it happened on
@@ -1860,6 +1915,8 @@ export function turnErrorOf(
   bot: string,
   /** On the engine: its own words, and its limit stopped it, set now perhaps to another length. */
   connection?: EngineConnection,
+  /** A caller without a Change the limit button supplies the page to name instead. */
+  limitPage?: string,
 ) {
   const engine = connection?.engine === true;
   // No message is known to have started it: said to be for an earlier one, with no Try again.
@@ -1908,11 +1965,9 @@ export function turnErrorOf(
         ? `${notRun.reason} Try again.`
         : notRun.reason
     : ending.kind === "turn-limit"
-      ? engine
-        ? "Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off."
-        : "Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. Send a message to pick up where it left off."
+      ? turnLimitReason(engine, limitPage)
       : ending.kind === "gateway-timeout"
-        ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
+        ? `The gateway ended the turn so it would not hang. ${GO_ON}`
         : ending.kind === "failed"
           ? failedTurnReason(run, ending.reason, connection)
           : null;
@@ -2081,6 +2136,9 @@ function joinedWithAnd(words: readonly string[]): string {
   return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
+/** How a run that ended part way goes on: with the person's next message. */
+export const GO_ON = "Send a message to pick up where it left off.";
+
 /** What a run's restart note says, from its recovery alone: its lines, and what it offers. */
 export type RestartNote = {
   kind: "not-resumed" | "unknown" | "waiting" | "resumed";
@@ -2092,6 +2150,8 @@ export type RestartNote = {
   sendAgain: boolean;
   /** Review work, which takes the person to the last affected action or partial answer. */
   review: boolean;
+  /** `GO_ON` stands under it for whoever can write there: it began, and nothing sends it again. */
+  goesOn?: true;
 };
 
 /**
@@ -2134,6 +2194,7 @@ export function restartNoteOf(run: Run, bot: string): RestartNote | undefined {
         ],
         sendAgain: false,
         review: recovery.target !== undefined,
+        goesOn: true,
       };
     }
   }

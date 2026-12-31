@@ -191,7 +191,9 @@ export async function onEngine(page: Page, { listed = false }: { listed?: boolea
     const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
     // The engine's own words where the fixture says the gateway didn't answer.
     const words = (text: string) =>
-      text === "The gateway didn't answer in time." ? "The engine didn't confirm it." : text;
+      text === "The gateway didn't answer in time."
+        ? "Your bots' computer didn't confirm this. Check whether it changed before you try again."
+        : text;
     clawtrateFixture.invoke = (async (command: Any) => {
       let answer: Any;
       try {

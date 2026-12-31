@@ -68,7 +68,12 @@ function phone() {
         if (kind === "device.push.set") taken.push(payload);
         return null;
       };
-      const push = createPush(host, { call, store, onShell: () => () => {} }, kept, engineId);
+      const push = createPush(
+        host,
+        { bot: () => undefined, call, store, onShell: () => () => {} },
+        kept,
+        engineId,
+      );
       const away = () =>
         store.update((state) => ({
           ...state,

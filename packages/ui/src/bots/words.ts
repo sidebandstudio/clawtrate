@@ -19,6 +19,7 @@ import {
   type SignInFlow,
   type SignInResult,
   type SignInState,
+  type Task,
 } from "@clawtrate/core";
 
 export { providerName };
@@ -65,16 +66,28 @@ export const FIRST_PERMISSION = {
  * no agent given, only what every agent asks about.
  */
 export const askFirstLine = (name: string, agent?: string | null, isNew = false): string =>
-  `${name} asks you before it changes anything or ${asksAboutCommands(agent ?? "", isNew || !agent)}.`;
+  `${name} asks${isNew ? " you" : ""} before it changes anything or ${asksAboutCommands(agent ?? "", isNew || !agent)}.`;
 /** After it, where the bot's apps are and it changes their entries with no card. */
 export const APPS_UNASKED =
-  "It can change entries in its apps without asking. You can undo that under What changed.";
+  "It can change entries in its apps without asking. In a saved app, you can undo that under What changed.";
 /** The same line with the switch off. */
 export const neverAsksLine = (name: string): string =>
   `${name} can change or delete files and run commands without checking with you.`;
 /** And for a bot that has a rule to ask. */
 export const ruleAsksLine = (name: string): string =>
   `${neverAsksLine(name)} A rule can still make it ask.`;
+
+/** After what the switch does: a run goes on as it began. */
+export const ASK_FIRST_NEXT_RUN = "A change here applies from the next run.";
+/** And while the bot is `inARun`. */
+export const ASK_FIRST_STOP = "To end a run, open its chat and press Stop.";
+/** A run of one of `tasks` goes on, or waits for the person. */
+export const inARun = (tasks: readonly Task[]): boolean =>
+  tasks.some(
+    (task) =>
+      task.status === "running" ||
+      (task.status === "waiting" && (task.asking?.live || task.liveHiddenQuestion)),
+  );
 
 /** Under a skill in a bot's folder that the bot works without while it asks first. */
 export const unusedLine = (bot: string) => `Not used while ${bot} asks first.`;
@@ -232,12 +245,17 @@ export const NOT_SET_UP = "Not set up";
 const needsSignIn = ({ status, ownSignIn }: GatewayAccount): boolean =>
   status === "missing" && ownSignIn !== "ready";
 
+/** On the engine, no look at its agent's program has ended yet: nothing is known of it. */
+export const stillLooking = (account: GatewayAccount): boolean => account.status === null;
+
 /**
- * On the engine, why a new bot can't start on an account: its agent's program isn't on `computer`
+ * On the engine, why a new bot can't start on an account: it is still being looked at, or its
+ * agent's program isn't on `computer`
  * (the one its bots run on), is too old or not tried yet there, isn't signed in, couldn't be
  * checked, or has only free models that nobody chose yet. Null for one it can.
  */
 export function engineState(account: GatewayAccount, computer: string): string | null {
+  if (stillLooking(account)) return "Checking…";
   if (account.status === "unchecked") return uncheckedLine(account);
   if (account.status === "not-found") return `Not on ${computer}`;
   if (account.programNeeds === "runs") return "Needs an update";
@@ -294,6 +312,17 @@ export const awaitsLook = (account: GatewayAccount | undefined, computer: string
 export const mayAnswer = (account: GatewayAccount, computer: string): boolean =>
   newBotState(account, computer) === null || awaitsLook(account, computer);
 
+/**
+ * The accounts a new bot is made from: ready once one of them can run it, while the first look at
+ * another agent still runs, which can take 20 seconds (#8492). That one says so, and can't be chosen.
+ */
+export const accountsForNewBot = (accounts: AccountsState, computer: string): AccountsState =>
+  accounts.status === "loading" &&
+  accounts.accounts.some(stillLooking) &&
+  accounts.accounts.some((each) => newBotState(each, computer) === null)
+    ? { ...accounts, status: "ready", modelsStatus: "ready" }
+    : accounts;
+
 /** The engine's agents, as a person reads them: the engine client's `AGENT_NAMES`. */
 export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
   codex: "Codex",
@@ -319,6 +348,8 @@ export function engineCreateLine(
   if (chosen === null)
     return anyReady ? "Choose what this bot runs on." : `No agent is ready on ${computer} yet.`;
   const agent = ENGINE_AGENT_NAMES[chosen.provider] ?? providerName(chosen.provider);
+  if (stillLooking(chosen))
+    return `${named ?? agent} is still being checked, so it can't run this bot yet.`;
   if (chosen.programNeeds === "runs")
     return `${agent} on ${computer} needs an update, so it can't run this bot.`;
   if (chosen.programUntried !== undefined && chosen.status !== "not-found")
@@ -342,6 +373,9 @@ export function engineCreateLine(
 export const goneLine = (name: string): string =>
   `${name} isn't available right now. Choose a subscription.`;
 
+export const updateToAsk = (name: string, computer: string) =>
+  `Update ${name} on ${computer} to use ${ASK_FIRST_LABEL}.`;
+
 /**
  * On the engine, why the bot `name` can't ask before changes on `account`: its agent doesn't do that
  * there yet, or its program on `computer` is too old for it. Null for one it can, and on an account
@@ -355,7 +389,10 @@ export const cantAskLine = (
   account?.asksNotYet
     ? asksNotYetLine(ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider), name)
     : account?.programNeeds === "asks"
-      ? `Update ${ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider)} on ${computer} to use ${ASK_FIRST_LABEL}.`
+      ? updateToAsk(
+          ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider),
+          computer,
+        )
       : null;
 
 /** How old a lock's evidence is, against the connection it is shown on. */
@@ -485,6 +522,11 @@ export const ownSignedOut = (account: GatewayAccount): boolean =>
 export const canAnswer = (account: GatewayAccount, computer: string): boolean =>
   mayAnswer(account, computer) && !account.neverSignedIn && !account.homeChanged;
 
+/** A run hit its limit, or the plan itself last reported a full limit. */
+export const planUsedUp = ({ out, fullUntil }: GatewayAccount, now: number): boolean =>
+  (out !== undefined && (out.until === null || out.until > now)) ||
+  (fullUntil !== undefined && fullUntil > now);
+
 /**
  * The accounts with a paid plan named, then those without one (`namesNoPaidPlan`). Those can still
  * be chosen, as Claude Code doesn't always name a plan somebody pays for, and only a run tells.
@@ -497,8 +539,7 @@ const planNamedFirst = (list: readonly GatewayAccount[]): GatewayAccount[] => [
 /**
  * The plan New bot starts on. The last bot's agent says which agent, else the first Claude or
  * ChatGPT plan that can answer does. On that agent it is the one Providers says new bots start on,
- * while it can answer and isn't used up, else that bot's own or that plan. Null when none can
- * answer, and the person chooses.
+ * while it can answer and isn't used up. Keep the old suggestion if every plan is full.
  */
 export function startingPlan(
   accounts: AccountsState,
@@ -506,21 +547,26 @@ export function startingPlan(
   now: number,
 ): string | null {
   const answers = (each: GatewayAccount) => canAnswer(each, computer);
-  const usedUp = ({ out }: GatewayAccount) =>
-    out !== undefined && (out.until === null || out.until > now);
   const last = accounts.accounts.find((each) => each.id === accounts.bindings.at(-1)?.account);
-  const plan = planNamedFirst(accounts.accounts).find(
+  // Another in its place would stay, once something is typed, after its look has ended.
+  if (last !== undefined && stillLooking(last)) return null;
+  const plans = planNamedFirst(accounts.accounts).filter(
     (each) => readyPlan(each, computer) && answers(each),
   );
+  const plan = plans.find((each) => !planUsedUp(each, now)) ?? plans[0];
+  let fallback: string | null = null;
   for (const from of [last, plan]) {
     if (from === undefined) continue;
     const marked = accounts.accounts.find(
       (each) => each.provider === from.provider && each.startsHere,
     );
-    if (marked && answers(marked) && !usedUp(marked)) return marked.id;
-    if (answers(from)) return from.id;
+    if (marked && answers(marked) && !planUsedUp(marked, now)) return marked.id;
+    if (answers(from)) {
+      if (!planUsedUp(from, now)) return from.id;
+      fallback ??= from.id;
+    }
   }
-  return null;
+  return fallback;
 }
 
 /** What the person does in a sign-in, from the method's kind (section 5). */

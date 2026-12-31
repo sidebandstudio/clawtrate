@@ -22,6 +22,9 @@ import type * as MobileRuntime from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
 const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
   const motion = (await import("./animated-native.ts")).animatedNative();

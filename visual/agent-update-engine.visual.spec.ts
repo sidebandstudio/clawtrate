@@ -15,10 +15,8 @@ import { OPEN, TASK } from "./link-chips-helpers.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
 const OLD = "Update OpenCode on this Mac to use Ask before changes.";
-const FROM_HOMEBREW =
-  "Homebrew installed this copy, and it now only has OpenCode 2, which can't run a bot yet.";
-const YOURSELF =
-  "Clawtrate can't update this copy of OpenCode. Update it to version 1.19.6 the way you installed it, then press Check again.";
+const FROM_HOMEBREW = "Homebrew offers OpenCode 2, but bots need OpenCode 1.";
+const YOURSELF = "Clawtrate can't update this copy of OpenCode to version 1.19.6.";
 const COMMAND = "npm install -g --allow-scripts=opencode-ai@1.19.6 opencode-ai@1.19.6";
 const CAN: Partial<EngineAgent> = {
   programNeeds: "asks",
@@ -84,7 +82,7 @@ async function firstStart(page: Page, is: Partial<EngineAgent>): Promise<Locator
   const shown = page.getByTestId("first-run");
   await expect(shown.getByRole("heading", { name: "What your bots run on" })).toBeVisible();
   const row = shown.locator('[data-agent="opencode"].fr-agent');
-  await expect(row).toContainText("Update OpenCode on this Mac to use it.");
+  await expect(row).toContainText("OpenCode on this Mac needs an update.");
   return row;
 }
 
@@ -251,12 +249,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ["homebrew", HOMEBREW, FROM_HOMEBREW],
       ["yourself", UNKNOWN, YOURSELF],
     ] as const)
-      test(`#5658: on the first start a copy that is the person's to update says so, with only Check again (${name})`, async ({
+      test(`#5658: on the first start a copy that is the person's to update says so, with Get OpenCode and Check again (${name})`, async ({
         page,
       }) => {
         const row = await firstStart(page, is);
         await expect(row).toContainText(line);
-        await expect(row.getByRole("button")).toHaveText(["Check again"]);
+        await expect(row.getByRole("button")).toHaveText(["Get OpenCode", "Check again"]);
         await expect(row.locator("code")).toHaveCount(0);
         await picture(page, `agent-update-first-start-${name}-dark-${size.name}.png`);
       });
@@ -319,8 +317,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       const dialog = await newBotOnOpenCode(page, HOMEBREW);
       const update = dialog.getByTestId("agent-update");
-      await expect(update).toHaveText(FROM_HOMEBREW);
-      await expect(update.getByRole("button")).toHaveCount(0);
+      await expect(update.locator("p")).toHaveText(FROM_HOMEBREW);
+      await expect(update.getByRole("button")).toHaveText(["Get OpenCode", "Check again"]);
+      await expect(update.locator("code")).toHaveCount(0);
       await update.scrollIntoViewIfNeeded();
       await picture(page, `agent-update-new-bot-homebrew-dark-${size.name}.png`);
     });
@@ -363,9 +362,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(update.locator("code")).toBeHidden();
       await update.getByText("Other ways").click();
       await expect(update.locator("code")).toHaveText(COMMAND);
-      await expect(
-        update.getByText("Run this command in Terminal, then press Check again."),
-      ).toBeVisible();
+      await expect(update.getByText("After the update, press Check again.")).toBeVisible();
       await update.scrollIntoViewIfNeeded();
       await picture(page, `agent-update-settings-failed-dark-${size.name}.png`);
     });
@@ -392,7 +389,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(line).toHaveCount(0);
     });
 
-    test("#5658: a bot's settings say how to update a copy Clawtrate can't, with only Check again", async ({
+    test("#5658: a bot's settings say how to update a copy Clawtrate can't, with Get OpenCode and Check again", async ({
       page,
     }) => {
       await openFixture(page, PANE, "dark");
@@ -400,7 +397,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const update = page.getByTestId("bot-settings").getByTestId("agent-update");
       await expect(update.locator("p")).toHaveText(YOURSELF);
       expect(await underCard(update)).toBe(10);
-      await expect(update.getByRole("button")).toHaveText(["Check again"]);
+      await expect(update.getByRole("button")).toHaveText(["Get OpenCode", "Check again"]);
       await expect(update.locator("code")).toHaveCount(0);
       await update.scrollIntoViewIfNeeded();
       await picture(page, `agent-update-settings-yourself-dark-${size.name}.png`);

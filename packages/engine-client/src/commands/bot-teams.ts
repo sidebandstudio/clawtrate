@@ -63,7 +63,15 @@ function entryOf(client: EngineClient, chatId: string, entry: BotTeamEntry): Tea
   if (entry.kind === "request") {
     const { request } = entry;
     return drawnAs(request) === "approval"
-      ? { ...from, kind: "approval", card: approvalCard(request, botId) }
+      ? {
+          ...from,
+          kind: "approval",
+          card: approvalCard(
+            request,
+            botId,
+            client.state.bots.find((bot) => bot.id === botId)?.rules,
+          ),
+        }
       : { ...from, kind: "question", card: questionCard(request) };
   }
   const handed = entry.files.map((file) => {
@@ -81,8 +89,17 @@ function entryOf(client: EngineClient, chatId: string, entry: BotTeamEntry): Tea
   };
 }
 
-const askedOf = ({ taskId, botId, asked, state, actions, run }: BotTeamAsked): TeamAsked => ({
+const askedOf = ({
+  taskId,
+  botId,
+  asked,
+  state,
+  actions,
+  run,
+  openQuestion,
+}: BotTeamAsked): TeamAsked => ({
   ...{ taskKey: taskId, botId, asked: askedBy(asked), state, actions },
+  ...(openQuestion !== undefined && { openQuestion }),
   run: run && runOf(run, [], [], null),
 });
 
@@ -119,7 +136,11 @@ export const BOT_TEAM_COMMANDS = {
       ...given(client, team),
       ...answering(client, proposal),
     });
-    return { teamId: made[0]! };
+    const teamId = made[0]!;
+    // The command waits for the list covering this save. A team already gone can leave it unchanged.
+    return client.state.botTeams?.every((team) => team.id !== teamId)
+      ? { teamId, unavailable: true as const }
+      : { teamId };
   },
   async updateBotTeam({ teamId, revision, team, proposal, stamp }, { client }) {
     keepsTeams(client, stamp);

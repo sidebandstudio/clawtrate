@@ -271,10 +271,24 @@ describe("a bot's tools for its own routines", () => {
     ]);
   });
 
+  it("#7996: scheduling and listing a one-time reminder keep its seconds and fraction", async () => {
+    const e = await engine();
+    const answer = await e.call("schedule_check_in", {
+      text: "Check the tide.",
+      at: "2026-12-21T14:00:45.125+01:00",
+    });
+    const when = "2026-12-21 13:00:45.125 (UTC)";
+    expect(answer.text).toContain(`Its first run is at ${when}.`);
+    const listed = await e.call("list_routines", {});
+    expect(JSON.parse(listed.text).routines).toMatchObject([
+      { runs: { once_at: when }, next_run: when },
+    ]);
+  });
+
   it("#7339: a bot is told when a reminder is skipped, what bringing bots over copies, where the cost is, and no longer that an iPhone can't turn on a brief", () => {
     const described = (name: string) => TOOLS.find((tool) => tool.name === name)!.description;
     expect(described("schedule_check_in")).toContain(
-      "Runs need Clawtrate running and its computer awake: a cron run more than 10 minutes late is skipped, any other comes late. When the person asks for something at a set time, say so once.",
+      "Runs need Clawtrate running and its computer awake. After sleep, a one-time or repeating reminder can run late. A cron run more than 10 minutes late is skipped. When the person asks for something at a set time, say so once.",
     );
     expect(described("list_computers")).toContain(
       "copies bots of OpenClaw or Hermes and moves none of Clawtrate's",
@@ -1049,6 +1063,34 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
     expect(e.checkIn(id)).toMatchObject({ schedule: every, nextRunAt: slot + 60_000 });
   });
 
+  it("#7981: a bot’s routine needs ten minutes across midnight only on consecutive dates", async () => {
+    const e = await engine();
+    await e.call("schedule_check_in", {
+      text: "Look.",
+      every_minutes: 10,
+      new_task_each_time: true,
+    });
+    const [made] = JSON.parse((await e.call("list_routines", {})).text).routines as {
+      id: string;
+    }[];
+    const change = (expression: string) =>
+      e.commit("checkin.update", {
+        checkInId: made!.id,
+        schedule: { kind: "cron", expression, timeZone: "UTC" },
+      }).receipt;
+    expect(change("0,59 0,23 * * 1").status).toBe("accepted");
+    expect(e.checkIn(made!.id)?.nextRunAt).toBe(NOON + 11 * HOUR);
+    expect(change("0,59 0,23 1 * *").status).toBe("accepted");
+    for (const expression of [
+      "0,59 0,23 * * *",
+      "0,59 0,23 * * SAT,SUN",
+      "0,59 0,23 1,31 * *",
+      "0,59 0,1 * * 1",
+    ]) {
+      expect(change(expression).error).toContain("at least 10 minutes");
+    }
+  });
+
   it("#7427: changing a bot's routine refuses a time it would skip and keeps the saved routine", async () => {
     const e = await engine();
     await e.call("schedule_check_in", {
@@ -1112,6 +1154,76 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
     // In a turn the person started, the bot's own first run may be sooner.
     const soon = { text: "Soon.", at: "2026-12-21T12:01:00Z" };
     expect((await e.call("schedule_check_in", soon)).error).toBe(false);
+  });
+});
+
+describe("a bot's routines over weeks", () => {
+  /** Has the bot schedule a one-time reminder ten minutes on, runs it then, and gives its id. */
+  const reminder = async (e: Awaited<ReturnType<typeof engine>>, text: string) => {
+    const at = e.clock.now() + 10 * 60_000;
+    const { text: said } = await e.call("schedule_check_in", {
+      text,
+      at: new Date(at).toISOString(),
+    });
+    const id = /^Scheduled the check-in (\S+)\./.exec(said)?.[1] ?? said;
+    e.clock.jump(10 * 60_000);
+    e.commit("checkin.fire", { checkInId: id, slot: at });
+    expect(e.checkIn(id)).toMatchObject({ enabled: false, lastStatus: "sent" });
+    return id;
+  };
+
+  it("#8839: reminders that already ran don't use up the ten routines a bot may hold, and it reads them as finished", async () => {
+    const e = await engine();
+    for (let n = 1; n <= 10; n++) await reminder(e, `Reminder ${n}.`);
+    const weekly = { text: "Weekly report.", cron: "0 8 * * 1", time_zone: "UTC" };
+    for (let n = 1; n <= 10; n++) {
+      const { text } = await e.call("schedule_check_in", { ...weekly, name: `Report ${n}` });
+      expect(text).toMatch(/^Scheduled the check-in/);
+    }
+    expect((await e.call("schedule_check_in", weekly)).text).toBe(
+      "You already have 10 check-ins you scheduled, the most a bot may. The person can remove one.",
+    );
+    const { routines } = JSON.parse((await e.call("list_routines", {})).text) as {
+      routines: { id: string; state: string }[];
+    };
+    expect(routines.map(({ state }) => state)).toEqual([
+      ...Array<string>(10).fill("finished"),
+      ...Array<string>(10).fill("on"),
+    ]);
+    // Full of routines that still run, a finished one deleted by mistake can be put back all the same.
+    const { id } = routines[0]!;
+    const removed = e.commit("checkin.remove", { checkInId: id }).receipt;
+    expect(removed.status).toBe("accepted");
+    expect(e.commit("checkin.restore", { checkInId: id }).receipt.error).toBeNull();
+    // Given a new time it would run again, so that needs a free place.
+    const again = { routine_id: id, days: ["monday"], time: "08:00", time_zone: "UTC" };
+    expect((await e.call("change_routine_schedule", again)).text).toMatch(/^You already have 10 /);
+    // One that is only paused still holds its place.
+    e.commit("checkin.disable", { checkInId: routines.at(-1)!.id });
+    expect((await e.call("schedule_check_in", weekly)).error).toBe(true);
+  });
+
+  it("#8841: a bot is told the next runs of a cron schedule that isn't a time on days of the week, by their weekdays", async () => {
+    const e = await engine();
+    const said = async (cron: string) =>
+      (await e.call("schedule_check_in", { text: "Report.", cron, time_zone: "Europe/Berlin" }))
+        .text;
+    // Meant as the first Monday of each month, it runs on every Monday and on days 1 to 7.
+    expect(await said("0 9 1-7 * 1")).toContain(
+      "Its first run is at 2026-12-28 09:00 (Europe/Berlin). It runs Monday 2026-12-28 09:00, " +
+        "Friday 2027-01-01 09:00, Saturday 2027-01-02 09:00, Sunday 2027-01-03 09:00, " +
+        "Monday 2027-01-04 09:00, Tuesday 2027-01-05 09:00 and so on. If that isn't what was " +
+        "asked for, remove it and schedule it again.",
+    );
+    expect(await said("0 9 * * 5#L")).toContain(
+      "It runs Friday 2026-12-25 09:00, Friday 2027-01-29 09:00, Friday 2027-02-26 09:00, " +
+        "Friday 2027-03-26 09:00, Friday 2027-04-30 09:00, Friday 2027-05-28 09:00 and so on.",
+    );
+    expect(await said("0 9 * * 1#1,1#3")).toContain(
+      "It runs Monday 2027-01-04 09:00, Monday 2027-01-18 09:00, Monday 2027-02-01 09:00, ",
+    );
+    // A time on days of the week can't be misread so.
+    expect(await said("0 9 * * 1-5")).toMatch(/Its first run is at 2026-12-22 09:00 \(\S+\)\.$/);
   });
 });
 

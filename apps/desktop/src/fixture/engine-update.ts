@@ -31,6 +31,8 @@ const SCENES = {
   "no-feed": { phase: "failed", reason: "no-feed", asked: true },
   // The check failed, with no update asked for.
   "check-no-feed": { phase: "failed", reason: "no-feed" },
+  // The Clawtrate app there runs the engine, so the check found nothing to ask.
+  "check-in-app": { phase: "failed", reason: "not-packaged", detail: "in-app" },
   "cut-off": { phase: "failed", reason: "failed", asked: true, cutOff: true },
   "no-room": {
     ...{ phase: "failed", reason: "failed", asked: true },

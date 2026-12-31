@@ -74,6 +74,22 @@ describe("#1370 F-640: what a table's columns hold, and the first choices", () =
     expect(dateOf("14/05/2026")).toBeNull();
   });
 
+  it("#8915: a column of money is charted, a loss below zero, and two currencies in one column aren't", () => {
+    const months = [
+      ["May", "$1,234.50", "1"],
+      ["June", "$(300.00)", "2"],
+      ["July", "$-", "3"],
+    ];
+    const kinds = columnKinds(months, 3);
+    expect(kinds).toEqual(["text", "number", "number"]);
+    const choice = firstChoice(kinds)!;
+    expect(choice.values).toEqual([1]);
+    const data = chartData(["Month", "Profit", "Rank"], months, kinds, choice);
+    expect(data.rows.map((row) => row.values[0])).toEqual([1234.5, -300, 0]);
+    expect(data.rows.map((row) => row.cells[0])).toEqual(["$1,234.50", "$(300.00)", "$-"]);
+    expect(columnKinds([["$5"], ["€4"]], 1)).toEqual(["text"]);
+  });
+
   it("F-640: the first choices: bars by the first text or date column, of the first column of numbers; a line along dates; none with no numbers", () => {
     expect(firstChoice(columnKinds(body, 5))).toEqual({ kind: "bars", x: 0, values: [2] });
     expect(firstChoice(["date", "number", "number"])).toEqual({ kind: "line", x: 0, values: [1] });

@@ -4,6 +4,7 @@
 import {
   countStoredAppWrites,
   createAppSession,
+  hasQueuedAppWrites,
   MAX_APP_WRITES,
   type AppLink,
   type AppSession,
@@ -20,9 +21,8 @@ const MOST_RESTING = 6;
 export interface OpenApp {
   /** Another one once its session is: a frame belongs to one session. */
   readonly key: string;
+  readonly pairing: string;
   readonly session: AppSession;
-  /** The page it was made from keeps what is set on it in the engine (`AppDetail.values`). */
-  readonly keepsValues: boolean;
   readonly sources: Map<number, AppSource>;
   places: number;
   atRisk(): number;
@@ -37,47 +37,81 @@ let made = 0;
 function storeOf(id: string, pairing?: string) {
   const prefix = `clawtrate.app-writes.${id}:`;
   let seen = new Map<string, string>();
+  // Entries from before #7870 have no pairing and still resume when the app opens.
+  function belongs(entry: { pairing?: unknown }) {
+    return pairing === undefined || entry.pairing === undefined || entry.pairing === pairing;
+  }
   function stored(key: string) {
     const local = extraEntry(key);
     const raw = storage().getItem(key);
     return local?.saved === raw ? local.value : raw;
   }
   return {
-    current(writeId: string) {
+    current(writeId: string, peek = false) {
       try {
         const key = prefix + writeId;
         const raw = stored(key);
-        if (raw === seen.get(key)) return true;
-        if (!raw) return false;
+        const old = seen.get(key);
+        if (!raw || !old) return false;
+        if (raw === old) return true;
+        // Checking whether two edits can combine doesn't accept the other window's write.
+        if (peek) return false;
         const entry = JSON.parse(raw);
-        if (entry?.id !== writeId || typeof entry.refused !== "string") {
+        const before = JSON.parse(old);
+        const retry =
+          typeof entry?.attempt === "string" &&
+          (entry.attempt !== before.attempt || entry.change?.discarded === true);
+        if (
+          entry?.id !== writeId ||
+          entry.pairing !== before.pairing ||
+          (!retry && typeof entry.refused !== "string")
+        ) {
           seen.delete(key);
           return false;
         }
         seen.set(key, raw);
-        return { refused: entry.refused as string };
+        return retry ? { replaced: raw } : { refused: entry.refused as string };
       } catch (error) {
         return !(error instanceof SyntaxError);
       }
     },
-    read(): string | null {
-      seen = new Map();
-      for (const [key, entry] of extraEntries())
-        if (key.startsWith(prefix)) seen.set(key, entry.value);
+    discardRetry(slot: string) {
+      const key = prefix + slot;
+      const old = seen.get(key);
       try {
-        for (const key of seen.keys()) {
+        if (!old || stored(key) !== old) return false;
+        const value = JSON.stringify({
+          ...JSON.parse(old),
+          change: { discarded: true },
+          refused: null,
+        });
+        storage().setItem(key, value);
+        seen.set(key, value);
+        dropEntry(key, false);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    entries(limit: number) {
+      const found = new Map<string, string>();
+      for (const [key, entry] of extraEntries())
+        if (key.startsWith(prefix) && belongs(JSON.parse(entry.value))) found.set(key, entry.value);
+      try {
+        for (const key of found.keys()) {
           const raw = stored(key);
-          if (raw) seen.set(key, raw);
-          else seen.delete(key);
+          if (raw && belongs(JSON.parse(raw))) found.set(key, raw);
+          else found.delete(key);
         }
         const local = storage();
-        for (let i = 0; i < local.length && seen.size < MAX_APP_WRITES; i++) {
+        for (let i = 0; i < local.length && found.size < limit; i++) {
           const key = local.key(i);
-          if (!key?.startsWith(prefix) || seen.has(key)) continue;
+          if (!key?.startsWith(prefix) || found.has(key)) continue;
           const value = local.getItem(key);
           if (!value) continue;
           try {
-            if (prefix + JSON.parse(value)?.id === key) seen.set(key, value);
+            const entry = JSON.parse(value);
+            if (prefix + entry?.id === key && belongs(entry)) found.set(key, value);
           } catch {
             // One damaged entry leaves the others readable.
           }
@@ -85,6 +119,10 @@ function storeOf(id: string, pairing?: string) {
       } catch {
         // Storage may be unavailable.
       }
+      return found;
+    },
+    read(): string | null {
+      seen = this.entries(MAX_APP_WRITES);
       return seen.size ? `[${[...seen.values()].join(",")}]` : null;
     },
     write(kept: string | null) {
@@ -97,9 +135,11 @@ function storeOf(id: string, pairing?: string) {
       }
       for (const key of seen.keys()) {
         if (next.has(key)) continue;
-        dropEntry(key);
+        const local = extraEntry(key);
+        if (local && belongs(JSON.parse(local.value))) dropEntry(key);
         try {
-          storage().removeItem(key);
+          const raw = storage().getItem(key);
+          if (raw && belongs(JSON.parse(raw))) storage().removeItem(key);
         } catch {
           // Storage may be unavailable.
         }
@@ -123,19 +163,28 @@ function storeOf(id: string, pairing?: string) {
   };
 }
 
-function linkOf(bridge: ClawtrateBridge, gatewayId: string, appId: string): AppLink {
+function linkOf(
+  bridge: ClawtrateBridge,
+  gatewayId: string,
+  appId: string,
+  pairing: string,
+): AppLink {
   const on = () => ({
     appId,
     stamp: { gatewayId, target: bridge.getState().connection.target },
   });
   return {
+    values: async () => (await bridge.invoke({ type: "readApp", ...on() })).values!,
     records: (after) =>
       bridge.invoke({ type: "readAppRecords", ...on(), ...(after !== undefined && { after }) }),
     changes: (after) => bridge.invoke({ type: "readAppChanges", ...on(), after }),
-    write: (writeId, change) =>
-      "ops" in change
-        ? bridge.invoke({ type: "writeApp", ...on(), writeId, ...change })
-        : bridge.invoke({ type: "setAppValues", ...on(), writeId, ...change }),
+    write(writeId, change) {
+      if (pairingOf(bridge) !== pairing) return Promise.resolve({ outcome: "unsent" as const });
+      const entry = { ...on(), writeId, pairingId: pairing || null };
+      return "ops" in change
+        ? bridge.invoke({ type: "writeApp", ...entry, ...change })
+        : bridge.invoke({ type: "setAppValues", ...entry, ...change });
+    },
   };
 }
 
@@ -152,12 +201,40 @@ export function pendingAppWrites(gatewayId: string, appId: string): number {
   return countStoredAppWrites(storeOf(id).read());
 }
 
+// A session loads at most MAX_APP_WRITES. Several windows together can leave more.
+export function appWritesToDelete(gatewayId: string, appId: string) {
+  const entries = storeOf(nameOf(gatewayId, appId)).entries(Infinity);
+  for (const [key, value] of entries) if (!countStoredAppWrites(`[${value}]`)) entries.delete(key);
+  return entries;
+}
+
+export function forgetConfirmedWrites(entries: ReadonlyMap<string, string>) {
+  for (const [key, value] of entries) {
+    const local = extraEntry(key);
+    const confirmed = local?.value === value;
+    if (confirmed) dropEntry(key);
+    try {
+      const saved = storage().getItem(key);
+      if (saved !== null && (saved === value || (confirmed && saved === local.saved)))
+        storage().removeItem(key);
+    } catch {
+      // Storage may be unavailable.
+    }
+  }
+}
+
 /** The app as it is open already, with version `n` read; null when either has to be read. */
-export function openAlready(gatewayId: string, appId: string, n: number): OpenApp | null {
+export function openAlready(
+  gatewayId: string,
+  appId: string,
+  n: number,
+  pairing = "",
+): OpenApp | null {
   const app = open.get(nameOf(gatewayId, appId));
   // One that keeps values starts with the newest, which another device may have set.
-  if (!app || app.session.state.status === "closed" || !app.sources.has(n)) return null;
-  return app.keepsValues && app.places === 0 ? null : app;
+  if (!app || app.pairing !== pairing) return null;
+  if (app.session.state.status === "closed" || !app.sources.has(n)) return null;
+  return app.session.keepsValues && app.places === 0 ? null : app;
 }
 
 const opening = new Map<string, Promise<OpenApp>>();
@@ -173,9 +250,10 @@ export function openApp(
   trial: boolean,
 ): Promise<OpenApp> {
   if (trial) return readApp(bridge, gatewayId, appId, n, true);
-  const already = openAlready(gatewayId, appId, n);
+  const pairing = pairingOf(bridge);
+  const already = openAlready(gatewayId, appId, n, pairing);
   if (already) return Promise.resolve(already);
-  const asked = `${nameOf(gatewayId, appId)}.${n}`;
+  const asked = JSON.stringify([gatewayId, appId, n, pairing]);
   const going =
     opening.get(asked) ??
     readApp(bridge, gatewayId, appId, n, false).finally(() => opening.delete(asked));
@@ -199,9 +277,12 @@ async function readApp(
     bridge.invoke({ type: "readApp", ...on }),
   ]);
   const now = trial ? undefined : open.get(id);
+  if (pairingOf(bridge) !== pairing || (now?.pairing && !pairing))
+    throw new Error("The connection changed.");
   const { values } = detail;
   const goesOn =
     now &&
+    now.pairing === pairing &&
     now.session.state.status !== "closed" &&
     (values === undefined || now.places > 0 || store.read() !== null);
   if (goesOn) {
@@ -210,29 +291,29 @@ async function readApp(
   }
   now?.stop();
   const session = createAppSession({
-    ...{ appId, gatewayId, link: linkOf(bridge, gatewayId, appId) },
+    ...{ appId, gatewayId, link: linkOf(bridge, gatewayId, appId, pairing) },
     ...(values && { values }),
     ...(trial ? { trial: source.collections } : { store }),
   });
-  // A form on another computer still counts as drawn. On return, retire its
-  // session before the new pairing can pick it up, even before React unmounts it.
-  let away = false;
   function follow(state: ClawtrateState) {
     const { connection } = state;
-    if (connection.status === "connected" && connection.gatewayId !== null) {
-      const here = connection.gatewayId === gatewayId;
-      if (here && away && pairing && !connection.pairingId) return;
-      if (here && (away || app.places === 0) && (connection.pairingId ?? "") !== pairing) {
-        app.stop();
-        return;
-      }
-      away = !here;
+    if (
+      connection.status === "connected" &&
+      connection.gatewayId === gatewayId &&
+      (connection.pairingId ?? "") !== pairing
+    ) {
+      // Wait for a missing pairing. A different one retires even a drawn session.
+      if (connection.pairingId) app.stop();
+      return;
     }
     session.follow(state);
   }
   let unfollow: (() => void) | undefined;
   const app: OpenApp = {
-    ...{ key: String(++made), session, keepsValues: values !== undefined, places: 0 },
+    key: String(++made),
+    pairing,
+    session,
+    places: 0,
     sources: new Map([[n, source]]),
     atRisk: () => (trial ? 0 : atRisk(`clawtrate.app-writes.${id}:`)),
     stop() {
@@ -251,20 +332,20 @@ async function readApp(
 function leftToSend(name: string, pairing: string): boolean {
   const already = open.get(name);
   if (already && already.session.state.status !== "closed") return false;
-  const kept = JSON.parse(storeOf(name).read() ?? "[]") as {
+  const kept = storeOf(name, pairing).read();
+  if (!kept || !hasQueuedAppWrites(kept)) return false;
+  // A saved page has no records. Leave a mixed queue for the person to open.
+  const entries = JSON.parse(kept) as {
     change?: { ops?: unknown };
     refused?: unknown;
     pairing?: unknown;
   }[];
-  return (
-    // A refusal stays for review and holds later edits to its record. An unmarked
-    // entry still waiting to go, or a page's settings, waits for the app to open.
-    kept.every(
-      (entry) =>
-        Array.isArray(entry.change?.ops) &&
-        (entry.pairing === pairing ||
-          (entry.pairing === undefined && typeof entry.refused === "string")),
-    ) && kept.some(({ refused }) => typeof refused !== "string")
+  const records = Array.isArray(entries[0]?.change?.ops);
+  return entries.every(
+    (entry) =>
+      Array.isArray(entry.change?.ops) === records &&
+      (entry.pairing === pairing ||
+        (entry.pairing === undefined && typeof entry.refused === "string")),
   );
 }
 

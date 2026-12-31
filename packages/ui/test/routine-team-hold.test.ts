@@ -397,6 +397,16 @@ describe("an open routine menu", () => {
   };
   const more = "More for Morning check, Otto";
 
+  it("#7565: a held routine's menu leads to the team's live check without starting a run", async () => {
+    const view = await shown(rows([held]), {}, [], async () => ({ ...held, runGuard: guard }));
+    await view.press(view.named(more));
+    expect(view.named("Run once now")).toBeUndefined();
+    await view.press(view.named("Runs and details"));
+    expect(view.nav().routine).toBe(held.id);
+    expect(view.sent.some((each) => each.type === "readRoutineTeam")).toBe(true);
+    expect(view.sent.filter((each) => WRITES.test(each.type))).toEqual([]);
+  });
+
   it("#7211: the row menu stays for unrelated changes and closes on a new revision or removal", async () => {
     const view = await shown(rows([first]));
     await view.press(view.named(more));

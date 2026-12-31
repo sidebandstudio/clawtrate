@@ -547,8 +547,8 @@ describe("a copy of a bot and the files the person gave it", () => {
 
       writeFileSync(path, TRIP);
       await w.duplicate("Copy");
-      expect(w.status("copy")).toEqual(["ready", null]);
-      expect(readdirSync(join(w.root, "copy", "references")).sort()).toEqual([
+      expect(w.status("copy-2")).toEqual(["ready", null]);
+      expect(readdirSync(join(w.root, "copy-2", "references")).sort()).toEqual([
         "hotel.md",
         "trip.txt",
       ]);
@@ -629,9 +629,9 @@ describe("a copy of a bot and the files the person gave it", () => {
     expect(bots.listed("notes")).toEqual([hotel]);
 
     await w.duplicate("Copy");
-    expect(w.status("copy")).toEqual(["ready", null]);
-    expect(bots.listed("copy")).toEqual([hotel]);
-    expect(readdirSync(join(w.root, "copy", "references"))).toEqual(["hotel.md"]);
+    expect(w.status("copy-2")).toEqual(["ready", null]);
+    expect(bots.listed("copy-2")).toEqual([hotel]);
+    expect(readdirSync(join(w.root, "copy-2", "references"))).toEqual(["hotel.md"]);
   });
 
   it("#4243: a copy that fails leaves no bot, no task and no folder, and names a file of the bot's own that changed", async () => {

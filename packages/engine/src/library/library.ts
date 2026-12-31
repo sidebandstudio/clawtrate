@@ -209,6 +209,8 @@ export function createLibrary(options: {
   /** The store of the bytes: `library/` in the engine's home. */
   store: FileStore;
   now: () => number;
+  /** Does what clears away once a copied engine's bots work here (`copied.ts`). */
+  later?(work: () => void): void;
 }): Library {
   const { record, botsRoot, store, now } = options;
   const rows: LibraryRows = record.libraryRows();
@@ -380,9 +382,14 @@ export function createLibrary(options: {
     }
   };
   // What a crash left between bytes and record, and text past its time.
-  tidy();
-  const timer = setInterval(tidy, LIBRARY_CLEAN_EVERY_MS);
-  timer.unref();
+  let timer: NodeJS.Timeout | undefined;
+  const keepTidy = () => {
+    if (!record.isOpen) return;
+    tidy();
+    timer = setInterval(tidy, LIBRARY_CLEAN_EVERY_MS).unref();
+  };
+  if (options.later) options.later(keepTidy);
+  else keepTidy();
   const copies = createCopies({ record, rows, botsRoot, store, now });
   /**
    * A call that changes what bots share: with a team, kept as a change of each bot it reaches, but
@@ -664,6 +671,7 @@ export function createLibrary(options: {
           gives = givingWay([botId], skill, payload.archiveOwn === true).length > 0;
         }
         rows.switchBot(skillId, botId, payload.on, caller?.from, now(), gives);
+        record.filesChanged(botId);
         return {};
       }),
       // A switch with `archiveOwn` as if it never was; an edit from a bot's copy, by the version

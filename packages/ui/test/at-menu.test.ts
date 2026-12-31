@@ -240,3 +240,12 @@ describe("the @ menu once something is typed", () => {
     expect(typed([...rows, botRow("Bedside")], "Bed").more).toBe(true);
   });
 });
+
+it("#8860: a name typed in full comes first also when a Mac wrote its accents apart", () => {
+  const file = (name: string): MenuRow => ({ kind: "file", name, description: null, insert: name });
+  const rows = [
+    ...Array.from({ length: MAX_SHOWN }, (_, n) => file(`my-r\u00e9sum\u00e9.md-${n}`)),
+    file("re\u0301sume\u0301.md"),
+  ];
+  expect(shownAt(rows, "r\u00e9sum\u00e9.md").rows[0]).toBe(rows.at(-1));
+});

@@ -345,6 +345,8 @@ async function withOwn(
   });
   const quit = async () => {
     runtime.client.stop();
+    // As the app's own quit: a folder removed under its last save can stay.
+    await runtime.written();
     await local.stop();
   };
   onTestFinished(quit);
@@ -538,6 +540,7 @@ describe("joining this Mac's background engine", () => {
               payload.mailFiles,
               payload.t3Code,
               payload.drafts,
+              payload.limitIn,
             ]);
           send(data);
         };
@@ -545,7 +548,7 @@ describe("joining this Mac's background engine", () => {
       },
     });
     await connected(client!);
-    expect(said.at(-1)).toEqual([true, true, true, true, true]);
+    expect(said.at(-1)).toEqual([true, true, true, true, true, true]);
   });
 
   it("#4124: ten starts leave one device", async () => {
@@ -1766,6 +1769,42 @@ describe("what keeps the app from joining by itself again", () => {
     await offers(at, "device-removed", devices);
   });
 
+  it.each([
+    ["the connection there stops", ({ engine }: ThisMac) => engine!.stop()],
+    ["the waits there end", ({ quit }: ThisMac) => quit()],
+  ] as const)(
+    "#8645: a quit waits until the session the engine ended is out of the file, as %s",
+    async (_, quits) => {
+      const at = mac();
+      const { owner, devices } = await background(at.home);
+      const sealed = sealedComputerStore(at.kept, fakeBox());
+      const removing = Promise.withResolvers<void>();
+      const slow = Promise.withResolvers<void>();
+      const store: typeof sealed = {
+        ...sealed,
+        async save(kept, requireSave) {
+          if (kept === null) {
+            removing.resolve();
+            await slow.promise;
+          }
+          return sealed.save(kept, requireSave);
+        },
+      };
+      const { here, client } = await start(at, { store });
+      await connected(client!);
+      await owner.call("device.revoke", { deviceId: (await devices())[0]!.id });
+      await removing.promise;
+      let over = false;
+      const quitting = quits(here).then(() => (over = true));
+      // Time for a quit that doesn't wait to be over.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(over).toBe(false);
+      slow.resolve();
+      await quitting;
+      expect(existsSync(at.kept)).toBe(false);
+    },
+  );
+
   it("#4124: a device removed at the engine while the app was closed isn't joined again", async () => {
     const at = mac();
     const { owner, devices } = await background(at.home);
@@ -2399,6 +2438,22 @@ describe("each state the background engine can be in", () => {
       "held closed with no copy of its record",
       { ok: false, reason: "held", why: "no-copy", version: "2.0.0" },
       { state: "held", version: "2.0.0", why: "no-copy" },
+    ],
+    [
+      "held closed by a file it can't use",
+      { ok: false, reason: "held", why: "blocked", version: "2.0.0" },
+      { state: "held", version: "2.0.0", why: "blocked", stays: true },
+    ],
+    [
+      "held closed by a file it names, with a service that tries again",
+      {
+        ...{ ok: false, reason: "busy", closed: "held", why: "blocked", version: "2.0.0" },
+        ...{ service: true, detail: `Another program is using ${"a".repeat(600)}.` },
+      },
+      {
+        ...{ state: "held", version: "2.0.0", why: "blocked", stays: true, retries: true },
+        reason: `Another program is using ${"a".repeat(475)}`,
+      },
     ],
     [
       "too old to say which it is",
@@ -3185,6 +3240,28 @@ describe("starting and updating this Mac's background engine", () => {
     expect(await here.press.back(shown, "1.9.0")).toEqual(changed);
     expect(ran()).toEqual([]);
   });
+
+  it.each([
+    ["#5673", "its copy is gone", { why: "failing", copyGone: true }, {}],
+    [
+      "#5672",
+      "a file is in the way",
+      { why: "blocked", service: true },
+      { why: "blocked", reason: "Words of its own.", retries: true },
+    ],
+  ] as const)(
+    "%s: Go back isn't offered while %s, and one from a page already open runs nothing",
+    async (_issue, _when, said, why) => {
+      const { here, now, ran } = await heldClosed(mac());
+      const shown = drawn(here);
+      expect(here.shown()).toHaveProperty("back", "1.9.0");
+      Object.assign(now.said, said);
+      expect(await here.press.back(shown, "1.9.0")).toEqual({ kind: "changed" });
+      expect(here.shown()).toEqual({ state: "held", version: "2.0.0", app: "on", ...why });
+      expect(await here.press.back(drawn(here), null)).toMatchObject({ kind: "refused" });
+      expect(ran()).toEqual([]);
+    },
+  );
 
   it("#4124: with no version kept that can be named, the page names none, and Go back still asks", async () => {
     const at = mac();

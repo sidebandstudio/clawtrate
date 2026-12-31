@@ -140,7 +140,7 @@ it("#4144: the card asks with its words, Allow and Don't allow, and each press s
   expect(card.label).toBe("Let Ada work without asking you first? Needs your answer.");
   expect(card.text).toContain(
     "From its next run, Ada changes things and runs commands without asking you. This run still " +
-      "asks. You can turn Ask before changes back on in Ada's settings.",
+      "asks. Ask before changes can be turned back on.",
   );
   expect(card.text).not.toContain(NOT_HERE);
   expect(card.buttons).toEqual(["Allow", "Don't allow"]);
@@ -271,7 +271,7 @@ it("#4144: the card's words here and the engine's, which an older app shows, are
   expect(`${title} ${line}`).toBe(STOP_ASKING_WORDS.prompt("Ada"));
 });
 
-it("#4144: the line names who allowed it, says You only to the owner in their own app, and has no button", async () => {
+it("#4144: the line names who allowed it, says You only to the owner in their own app, and offers no switch without a connection", async () => {
   const said = async (by: Pick<Line, "by" | "device">, scopes: string[]) => {
     state.connection.scopes = scopes;
     let view!: Renderer;

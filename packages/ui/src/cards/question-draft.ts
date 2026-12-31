@@ -5,6 +5,7 @@
 
 import {
   MAX_MARKDOWN_NESTING,
+  trimTyped,
   type PersonShown,
   type QuestionAnswer,
   type QuestionCard,
@@ -67,11 +68,11 @@ export function answersOf(
   return Object.fromEntries(
     items.map((item) => {
       const draft = draftOf(drafts, item.id);
-      const typed = draft.own.trim();
+      const typed = trimTyped(draft.own);
       return [
         item.id,
         typed !== ""
-          ? [typed]
+          ? [item.secret ? draft.own.replace(/[\r\n]+$/u, "") : typed]
           : draft.picked.map((index) => ({ option: item.options[index]!.index })),
       ];
     }),

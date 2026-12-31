@@ -161,43 +161,44 @@ describe("#5363: a memory longer than a turn is given", () => {
     (await memory(peer, botId))
       .filter((item) => item.leftOut)
       .map((item) => item.text.split(" ").slice(0, 2).join(" "));
+  const LONG = "But your memory is too long. At the start of a turn you get only part of it, ";
   const SHORTEN =
-    "But your memory is too long. At the start of a turn you get only its first part, so you won't see this note next time. Shorten your memory now: put notes that belong together into one with replace_memory, and forget what is no longer true. Forgotten notes go to the archive, and the person can put them back. Ask the person before you drop something they told you to keep.";
+    "Shorten your memory now: put notes that belong together into one with replace_memory, and forget what is no longer true. Forgotten notes go to the archive, and the person can put them back. Ask the person before you drop something they told you to keep.";
+  const GIVEN = `${LONG}this note but not every other one. ${SHORTEN}`;
+  const NOT_GIVEN = `${LONG}so you won't see this note next time. ${SHORTEN}`;
 
-  it("#7954: Preview context and a new chat stop before the same whole note as Memory", async () => {
+  it("#7954: Preview context and a new chat leave out the same whole notes as Memory", async () => {
     const e = await setUp();
     const botId = await bot(e.peer, "Fern");
     const path = join(e.home, "bots", botId, "MEMORY.md");
-    const first = "- Meet at the café.";
-    const next = "- Take the ferry";
-    const rest = " only on Sundays. On weekdays take the train.";
-    const prefix = (last: string) =>
-      "x".repeat(TURN_MEMORY_MAX_BYTES - Buffer.byteLength(`\n${last}`)) + "\n" + last;
-    // At the end of the first note, inside the next, and before its continuation line.
-    for (const [fits, more] of [
-      [first, `\n${next}${rest}`],
-      [`${first}\n${next}`, rest],
-      [`${first}\n${next}\n`, rest],
-      // The entire look ahead is indentation, with the condition still to come.
-      [`${first}\n${next}\n`, " ".repeat(64) + rest.trimStart()],
-      [`${first}\n~~~\nTake the ferry`, `${rest}\n~~~`],
-    ] as const) {
-      const taskId = await task(e.peer, botId, "Trip");
-      writeFileSync(path, prefix(fits) + more + "\n");
-      expect(await cutOf(e.peer, botId)).toEqual(["Take the"]);
-      const context = (await ask(e.peer, "read", "task.context", {
-        botId,
-        taskId,
-      })) as unknown as TurnContext;
-      const preview = context.parts.map((part) => part.text).join("");
-      expect(preview).toContain(first);
-      expect(preview).not.toContain("Take the ferry");
-      expect(preview).toContain("[Left out to fit: the rest of MEMORY.md.]");
-      expect((await given(e, taskId, "Hello")).text).toBe(preview);
+    const last = "- Meet at the café.";
+    // Of the older note, nothing fits, or all but its first letter.
+    for (const old of [
+      "- Take the ferry\n only on Sundays. On weekdays take the train.",
+      "~~~\nTake the ferry\nonly on Sundays.\n~~~",
+    ]) {
+      for (const room of [0, old.length, old.length + 1]) {
+        const taskId = await task(e.peer, botId, "Trip");
+        const filler = "x".repeat(TURN_MEMORY_MAX_BYTES - Buffer.byteLength(`- \n${last}`) - room);
+        writeFileSync(path, `${old}\n- ${filler}\n${last}\n`);
+        const fits = room > old.length;
+        expect(await cutOf(e.peer, botId)).toEqual(
+          fits ? [] : [expect.stringMatching(/^Take the/)],
+        );
+        const context = (await ask(e.peer, "read", "task.context", {
+          botId,
+          taskId,
+        })) as unknown as TurnContext;
+        const preview = context.parts.map((part) => part.text).join("");
+        expect(preview).toContain(last);
+        expect(preview.includes("Sundays")).toBe(fits);
+        expect(preview.includes("[Left out to fit: the rest of MEMORY.md.]")).toBe(!fits);
+        expect((await given(e, taskId, "Hello")).text).toBe(preview);
+      }
     }
   });
 
-  it("#5363: a bot that saves or corrects a note it won't be given hears so, with what to do, and isn't given it", async () => {
+  it("#5363: a bot that saves or corrects a note in a full memory hears so, with what to do, and whether it is given it", async () => {
     const e = await setUp();
     const botId = await bot(e.peer, "Fern");
     const taskId = await task(e.peer, botId, "Trip");
@@ -205,28 +206,30 @@ describe("#5363: a memory longer than a turn is given", () => {
     expect(before).toContain(`Remembered in your memory: ${NOTE}`);
     expect(before).not.toContain("too long");
 
-    writeFileSync(join(e.home, "bots", botId, "MEMORY.md"), `${FULL.join("\n")}\n`);
+    writeFileSync(join(e.home, "bots", botId, "MEMORY.md"), `- Old plan.\n${FULL.join("\n")}\n`);
     expect(answered(await turn(e.peer, taskId, `remember for you: ${NOTE}`))).toContain(
-      `Remembered in your memory: Anna prefers trains. ${SHORTEN}`,
+      `Remembered in your memory: Anna prefers trains. ${GIVEN}`,
     );
-    expect(answered(await turn(e.peer, taskId, "remember here: Book on Friday."))).toContain(
-      `Remembered in this task's notes: Book on Friday. ${SHORTEN}`,
-    );
+    // The chat's own notes have room of their own.
+    const here = answered(await turn(e.peer, taskId, "remember here: Book on Friday."));
+    expect(here).toContain("Remembered in this task's notes: Book on Friday.");
+    expect(here).not.toContain("too long");
     const corrected = `correct for you: ${NOTE} => Anna prefers buses.`;
     expect(answered(await turn(e.peer, taskId, corrected))).toContain(
-      `“${NOTE}” is now “Anna prefers buses.”. ${SHORTEN}`,
+      `“${NOTE}” is now “Anna prefers buses.”. ${GIVEN}`,
     );
-    // Saved again, as by a bot that didn't see it, it is there and still not given.
-    expect(answered(await turn(e.peer, taskId, "remember for you: Anna prefers buses."))).toContain(
-      `Already remembered in your memory: Anna prefers buses. ${SHORTEN}`,
+    // Saved again, as by a bot that didn't see it, an old one is there and still not given.
+    expect(answered(await turn(e.peer, taskId, "remember for you: Old plan."))).toContain(
+      `Already remembered in your memory: Old plan. ${NOT_GIVEN}`,
     );
-    const same = "correct for you: Anna prefers buses. => Anna prefers buses.";
+    const same = "correct for you: Old plan. => Old plan.";
     expect(answered(await turn(e.peer, taskId, same))).toContain(
-      `Already says that in your memory: Anna prefers buses. ${SHORTEN}`,
+      `Already says that in your memory: Old plan. ${NOT_GIVEN}`,
     );
     const next = await given(e, await task(e.peer, botId, "Next"), "Hello");
-    expect(next.text).toContain("Bed 1");
-    expect(next.text).not.toContain("Anna prefers");
+    expect(next.text).toContain("Bed 9");
+    expect(next.text).toContain("Anna prefers buses.");
+    expect(next.text).not.toContain("Old plan");
   });
 
   it("#5363: a correction of a link or of the formatting alone says nothing of the length while the bot is given it", async () => {
@@ -257,16 +260,12 @@ describe("#5363: a memory longer than a turn is given", () => {
 
     const notes = join(folder, "memory", "tasks", `${garden}.md`);
     writeFileSync(notes, `- Water at six.\n${FULL.slice(6).join("\n")}\n`);
-    expect(await cutOf(e.peer, botId)).toEqual(["Bed 9:"]);
-    // Its own past the limit: nothing of any conversation reaches it either.
+    expect(await cutOf(e.peer, botId)).toEqual(["Water at", "Bed 6:"]);
+    // Its own past the limit: each conversation's still has its share.
     writeFileSync(join(folder, "MEMORY.md"), `# Beds\n\n${FULL.join("\n")}\n`);
-    expect(await cutOf(e.peer, botId)).toEqual(
-      expect.arrayContaining(["Bed 9:", "Book on", "Water at"]),
-    );
-    expect(await cutOf(e.peer, botId)).not.toContain("Bed 5:");
+    expect(await cutOf(e.peer, botId)).toEqual(["Bed 0:", "Water at", "Bed 6:", "Bed 7:"]);
     const next = await given(e, garden, "Hello");
-    expect(next.text).toContain(FULL[7]);
-    expect(next.text).not.toContain(FULL[9]);
+    expect(next.text).toContain(`(this conversation):\n\n${FULL.slice(8).join("\n").trimEnd()}`);
   });
 
   it("#5363: with the person's profile too long, the bot is told to tell the person and never to shorten it", async () => {
@@ -274,14 +273,14 @@ describe("#5363: a memory longer than a turn is given", () => {
     const botId = await bot(e.peer, "Fern");
     const taskId = await task(e.peer, botId, "Trip");
     mkdirSync(join(e.home, "profile"), { recursive: true });
-    writeFileSync(join(e.home, "profile", "USER.md"), `${FULL.slice(0, 3).join("\n")}\n`);
+    writeFileSync(join(e.home, "profile", "USER.md"), `${FULL.join("\n")}\n`);
     const said = answered(await turn(e.peer, taskId, `remember about me: ${NOTE}`));
     expect(said).toContain(
-      "Remembered in the person's profile: Anna prefers trains. But the person's profile is too long. At the start of a turn you get only its first part, so you won't see this note next time. Tell the person that it's too long, and suggest what to shorten.",
+      "Remembered in the person's profile: Anna prefers trains. But the person's profile is too long. At the start of a turn you get only part of it, this note but not every other one. Tell the person that it's too long, and suggest what to shorten.",
     );
     expect(said).not.toMatch(/Shorten your|replace_memory/);
     // The person's list says the same, and nothing of the bot's own memory, which still has room.
-    expect(await cutOf(e.peer, botId)).toEqual(["Bed 2:", "Anna prefers"]);
+    expect(await cutOf(e.peer, botId)).toEqual(["Bed 0:"]);
     expect(answered(await turn(e.peer, taskId, `remember for you: ${NOTE}`))).not.toContain(
       "too long",
     );

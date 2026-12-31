@@ -23,7 +23,7 @@ import {
   ALLOWED_LABEL,
   allowedAskedLine,
   allowedLead,
-  readPermission,
+  mayNotAskAgain,
   ASK_FIRST_GROUP,
   askFirstAround,
   askFirstLead,
@@ -170,6 +170,14 @@ export function BotRules({
   const [unread, setUnread] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
   const [picked, setPicked] = useState<readonly string[] | null>(null);
+  // Another rule can bring back a fresh array of the same files. Only a changed file rule
+  // or a different bot replaces the choices still being edited.
+  const filesKey = JSON.stringify([state.connection.gatewayId, bot.id, bot.rules?.writeOnly]);
+  const [pickedFor, setPickedFor] = useState(filesKey);
+  if (pickedFor !== filesKey) {
+    setPickedFor(filesKey);
+    setPicked(null);
+  }
   useEffect(() => {
     let live = true;
     readFolderStart(bridge, bot.id, "").then(
@@ -211,7 +219,6 @@ export function BotRules({
         setBusy(false);
         setChoice("");
         setKind("deny");
-        setPicked(null);
       },
       (failure: unknown) => {
         setBusy(false);
@@ -258,6 +265,11 @@ export function BotRules({
       ? rulePreview(state, bot, task, agent, line?.patterns ?? [choice])
       : null;
   const files = picked ?? bot.rules?.writeOnly ?? [];
+  const saveFiles = () =>
+    run(async () => {
+      await save(withOnlyFiles(bot.rules, files), "Files saved");
+      setPicked(null);
+    });
   const off = !admin || busy;
   return (
     <>
@@ -366,7 +378,7 @@ export function BotRules({
               bot.permissions !== "full",
               decides,
               hasAskRule(bot),
-              bot.allowed.some(readPermission),
+              bot.allowed.some((action) => mayNotAskAgain(action, bot.rules)),
             )}
           </p>
           <AllowedList
@@ -486,7 +498,7 @@ export function BotRules({
               disabled={
                 off || !entries?.length || (picked === null && bot.rules?.writeOnly !== undefined)
               }
-              onClick={() => write(withOnlyFiles(bot.rules, files), "Files saved")}
+              onClick={saveFiles}
             >
               {bot.rules?.writeOnly === undefined ? `Use ${ONLY_FILES_LABEL}` : "Save files"}
             </button>

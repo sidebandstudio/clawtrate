@@ -15,7 +15,15 @@ import {
 } from "../wire/frames.ts";
 import { botNamed } from "./message-bot.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
-import { askedIn, defineTool, madeBefore, nextAskId, refuse, type ToolContext } from "./tool.ts";
+import {
+  askedIn,
+  defineTool,
+  madeBefore,
+  nextAskId,
+  refuse,
+  receiptRefusal,
+  type ToolContext,
+} from "./tool.ts";
 
 const TOOL = "propose-bot-team";
 /** The first line of a bot's job is given up to this many characters. */
@@ -189,7 +197,8 @@ export const proposeBotTeam = defineTool({
       { botId, taskId, turnId, ...proposed },
       nextAskId(context, TOOL, proposed),
     );
-    return receipt.status === "refused" ? refuse(receipt.error ?? "Refused.") : SHOWN;
+    if (receipt.status === "refused") throw receiptRefusal(receipt);
+    return SHOWN;
   },
 });
 
