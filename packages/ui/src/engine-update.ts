@@ -20,6 +20,7 @@ import {
   updateBusy,
   updateDiskFull,
   updateFileKept,
+  updateInApp,
   updateNoRoom,
   updateUnexpected,
   updateUnfinished,
@@ -180,6 +181,7 @@ const DETAILS: Record<EngineUpdateDetail, (on: string, missing: number | undefin
   "disk-full": (on) => `${updateDiskFull(`on ${on}`)} ${MAKE_ROOM}`,
   unfinished: (on) => updateUnfinished(`on ${on}`),
   unexpected: (on) => updateUnexpected(on),
+  "in-app": (on) => updateInApp(`on ${on}`),
 };
 
 /**
@@ -226,7 +228,7 @@ const checkFailed = (
   const on = machineName(connection);
   const there = updatedElsewhere(connection);
   const line =
-    detail === "disk-full" || detail === "unfinished"
+    detail === "disk-full" || detail === "unfinished" || detail === "in-app"
       ? DETAILS[detail](on, undefined)
       : reason === "failed"
         ? undefined
