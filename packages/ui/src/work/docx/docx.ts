@@ -629,7 +629,15 @@ class Builder {
    * Open fields, innermost last: in their code or their result, the marks of the run they begin
    * in, and a page field's result.
    */
-  private fields: Array<{ state: "code" | "result"; code: string; marks: Marks; page?: true }> = [];
+  private fields: Array<{
+    state: "code" | "result";
+    code: string;
+    marks: Marks;
+    page?: true;
+    /** A form's tick or choice, and the characters read before it: shown if no result adds any. */
+    choice: string;
+    from: number;
+  }> = [];
   private inCode = 0;
   /** Reading a header or footer: a page number's or count's field is matched there. */
   private inFrame = false;
@@ -1269,9 +1277,8 @@ class Builder {
         // Open fields kept as a stack, with a count of those still in their code: no search.
         const open = this.fields.at(-1);
         if (type === "begin") {
-          // A form's tick or choice is kept beside the field, which stores no result for it.
-          if (this.inCode === 0) this.text(formChoice(child(each, "w:ffData")), marks, pieces);
-          this.fields.push({ state: "code", code: "", marks });
+          const choice = this.inCode === 0 ? formChoice(child(each, "w:ffData")) : "";
+          this.fields.push({ state: "code", code: "", marks, choice, from: this.chars });
           this.inCode += 1;
         } else if (type === "separate" && open?.state === "code") {
           open.state = "result";
@@ -1294,6 +1301,7 @@ class Builder {
             if (field) here().push({ kind: "page-field", field, text: "", marks: open.marks });
           }
           if (open.page) this.pageField = null;
+          if (this.chars === open.from) this.text(open.choice, open.marks, pieces);
         }
         continue;
       }
@@ -1450,9 +1458,10 @@ function formChoice(data: XmlNode | undefined): string {
   if (box) return isOn(child(box, "w:checked") ?? child(box, "w:default")) ? "☒" : "☐";
   const list = child(data, "w:ddList");
   if (!list) return "";
-  const picked = (child(list, "w:result") ?? child(list, "w:default"))?.attrs["w:val"];
-  const entry = elements(list, "w:listEntry")[intIn(picked ?? "0", 0, 1_000) ?? 0];
-  return entry?.attrs["w:val"] ?? "";
+  const entries = elements(list, "w:listEntry");
+  const at = (name: string) =>
+    intIn(child(list, name)?.attrs["w:val"] ?? "", 0, entries.length - 1);
+  return entries[at("w:result") ?? at("w:default") ?? 0]?.attrs["w:val"] ?? "";
 }
 
 const sameMarks = (a: Marks, b: Marks) =>

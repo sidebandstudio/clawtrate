@@ -745,7 +745,9 @@ function cellValue(
   if (!shape || shape.kind === "plain" || !Number.isFinite(Number(text))) return text;
   if (shape.kind === "date") return dateText(Number(saved), shape, from1904) ?? text;
   if (shape.kind === "digits") {
-    const whole = /^(-?)(\d+)$/.exec(text);
+    // Some programs save a whole number as 2134.0 or 2.134E+3.
+    const number = Number(text);
+    const whole = /^(-?)(\d+)$/.exec(Number.isSafeInteger(number) ? String(number) : text);
     return whole ? whole[1]! + masked(whole[2]!, shape.mask) : text;
   }
   if (shape.zero && Number(text) === 0) return shape.zero;

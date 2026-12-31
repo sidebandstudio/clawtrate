@@ -348,6 +348,13 @@ describe("a Word document read into plain kinds", () => {
     const form = (data: string) =>
       `<w:r><w:fldChar w:fldCharType="begin"><w:ffData>${data}</w:ffData></w:fldChar></w:r>` +
       '<w:r><w:instrText> FORM </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>';
+    const stored = (data: string, result: string) =>
+      form(data).replace(
+        '<w:r><w:fldChar w:fldCharType="end"/>',
+        `<w:r><w:fldChar w:fldCharType="separate"/></w:r>${result}$&`,
+      );
+    const south =
+      '<w:ddList><w:result w:val="1"/><w:listEntry w:val="North"/><w:listEntry w:val="South"/></w:ddList>';
     const box = (state: string) => form(`<w:checkBox><w:sizeAuto/>${state}</w:checkBox>`);
     const list = (picked: string) =>
       form(
@@ -368,6 +375,8 @@ describe("a Word document read into plain kinds", () => {
         box('<w:default w:val="0"/><w:checked/>') + run(" Yes ") + box("") + run(" No"),
         box('<w:default w:val="1"/>') + run(" Later"),
         list('<w:result w:val="1"/>') + run(", ") + list(""),
+        list('<w:result w:val="2"/><w:default w:val="1"/>'),
+        stored(south, run("So") + run("uth")) + run(", ") + stored(south, "") + run("."),
         run("Done ") + emoji + reading,
       ]
         .map((runs) => para(runs))
@@ -379,6 +388,8 @@ describe("a Word document read into plain kinds", () => {
       "☒ Yes ☐ No",
       "☒ Later",
       "South, North",
+      "South",
+      "South, South.",
       "Done \u{1F600}東京",
     ]);
     expect(doc.left).toEqual([]);
