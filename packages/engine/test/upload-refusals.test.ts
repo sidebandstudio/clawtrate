@@ -1,5 +1,6 @@
 // What a person is told when a file of theirs can't go up (#7027): which file, why, and what to do.
-// And that a file is on the disk before the record names it (#8659).
+// And that a file is on the disk before the record names it (#8659), and that a file which goes
+// again after a lost connection isn't counted beside its own first try (#8761).
 // A full disk is a stand-in for the system's own write; every name is invented.
 import { randomUUID } from "node:crypto";
 import type * as Fs from "node:fs";
@@ -8,10 +9,19 @@ import type * as FsPromises from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import type { Caller } from "../src/devices/devices.ts";
 import { NothingKept } from "../src/nothing-kept.ts";
 import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createUploads, UPLOAD_LEAST_MINUTES } from "../src/tools/uploads.ts";
-import { FAULT_LINE, MAX_FILE_NAME_BYTES } from "../src/wire/frames.ts";
+import { NO_ROOM } from "../src/tools/no-room.ts";
+import { MAX_UNSENT_FILE_BYTES } from "../src/tools/put.ts";
+import {
+  FAULT_LINE,
+  MAX_FILE_NAME_BYTES,
+  MAX_SENT_FILE_BYTES,
+  MAX_TASK_FILE_BYTES,
+  TOO_MUCH_WAITING,
+} from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
@@ -109,7 +119,8 @@ async function uploads() {
     kind: string,
     payload: Record<string, unknown>,
     owner: AbortSignal = connection.signal,
-  ) => made.callers[kind]!(payload, owner);
+    caller?: Caller,
+  ) => made.callers[kind]!(payload, owner, caller);
   /** A file of four bytes, all of it come: its upload's id, or the first refusal on the way. */
   const come = async (
     name: string,
@@ -129,9 +140,22 @@ async function uploads() {
     const end = await call("file.put.end", up);
     return "refused" in end ? end.refused : null;
   };
+  /** Leaves room for `room` bytes and no more in the chat, or among all the files that wait. */
+  const fill = (what: "chat" | "waiting", room: number) => {
+    const most = what === "chat" ? MAX_TASK_FILE_BYTES : MAX_UNSENT_FILE_BYTES;
+    const [type, hash] = ["application/zip", "c".repeat(64)];
+    const fileIds: string[] = [];
+    for (let left = most - room; left > 0; left -= MAX_SENT_FILE_BYTES) {
+      const size = Math.min(left, MAX_SENT_FILE_BYTES);
+      const { receipt } = commit("file.put", { taskId, name: "a.zip", type, size, hash });
+      fileIds.push(receipt.made[0]!);
+      // A draft's file is its chat's, and doesn't wait to be sent.
+      if (what === "chat") commit("file.keep", { taskId, fileIds: fileIds.slice(-1) });
+    }
+  };
   const stored = () => (existsSync(join(home, "files")) ? readdirSync(join(home, "files")) : []);
   return {
-    ...{ put, come, call, clock, connection, stored, sweep, sweeps, home },
+    ...{ put, come, call, clock, connection, stored, sweep, sweeps, home, fill, taskId },
     close: () => made.close(),
     deleteTask: () => void commit("task.delete", { taskId }),
     unsentBytes: () => record.view((state) => state.unsentFileBytes()),
@@ -374,4 +398,85 @@ it("#8659: a sweep that fails hides neither a file that went up nor why one didn
   expect(await put("beds.pdf")).toBeNull();
   Object.assign(disk, { fails: "folder", code: "EIO" });
   await expect(put("beds.pdf")).rejects.toThrow(FAULT_LINE);
+});
+
+const FULL = [
+  { what: "chat", said: NO_ROOM },
+  { what: "waiting", said: TOO_MUCH_WAITING },
+] as const;
+
+it.each(FULL)(
+  "#8761: a file goes again once its lost first try is given up, and another one still doesn't fit ($what)",
+  async ({ what, said }) => {
+    const { call, come, fill, left, taskId } = await uploads();
+    fill(what, 7);
+    const up = await come("beds.pdf");
+    const back = new AbortController().signal;
+    const begin = () => call("file.put.begin", { taskId, name: "beds.pdf", size: 4 }, back);
+    // The first connection hasn't closed here: its upload counts until it is gone.
+    expect(await begin()).toEqual({ refused: said });
+    expect(await call("file.put.end", { ...up, lost: true }, back)).toEqual(NOT_OPEN);
+    expect(left()).toEqual([]);
+    expect(await begin()).toMatchObject({ value: {} });
+    // What the first connection still carried changes nothing.
+    expect(await call("file.put.end", up)).toEqual(NOT_OPEN);
+    expect(await begin()).toEqual({ refused: said });
+  },
+);
+
+it.each(FULL)(
+  "#8761: a lost first try that is being saved counts until its file is dropped ($what)",
+  async ({ what, said }) => {
+    const { call, come, fill, taskId } = await uploads();
+    fill(what, 7);
+    const up = await come("beds.pdf");
+    const go = slowDisk("file");
+    const first = call("file.put.end", up);
+    await reached("file");
+    const back = new AbortController().signal;
+    const begin = () => call("file.put.begin", { taskId, name: "beds.pdf", size: 4 }, back);
+    const lost = call("file.put.end", { ...up, lost: true }, back);
+    expect(await begin()).toEqual({ refused: said });
+    go();
+    expect(await lost).toEqual(await first);
+    expect(await begin()).toEqual({ refused: said });
+    const { fileId } = ((await first) as { value: { fileId: string } }).value;
+    await call("file.drop", { fileId }, back);
+    expect(await begin()).toMatchObject({ value: {} });
+  },
+);
+
+it("#8761: only the device that began an upload can say that it is lost", async () => {
+  const { call, connection, left, taskId } = await uploads();
+  const { signal } = connection;
+  const from = (deviceId: string): Caller => ({ deviceId, host: "engine.test" });
+  const phone = from("phone");
+  const begun = await call("file.put.begin", { taskId, name: "beds.pdf", size: 4 }, signal, phone);
+  const { uploadId } = (begun as { value: { uploadId: string } }).value;
+  const lost = (caller?: Caller) =>
+    call("file.put.end", { uploadId, lost: true }, new AbortController().signal, caller);
+  for (const other of [from("tablet"), undefined]) {
+    expect(await lost(other)).toEqual(NOT_OPEN);
+    expect(left()).toEqual([uploadId]);
+  }
+  const piece = { uploadId, offset: 0, bytes: "YmU=" };
+  expect(await call("file.put.piece", piece, signal, phone)).toEqual({ value: { received: 2 } });
+  expect(await lost(phone)).toEqual(NOT_OPEN);
+  expect(left()).toEqual([]);
+});
+
+it("#8761: an upload goes by the id its client gave it, unless that is no id or is taken", async () => {
+  const { call, taskId, left } = await uploads();
+  const given = randomUUID();
+  const begin = async (uploadId: unknown) => {
+    const begun = await call("file.put.begin", { taskId, name: "beds.pdf", size: 0, uploadId });
+    return (begun as { value: { uploadId: string } }).value.uploadId;
+  };
+  expect(await begin(given)).toBe(given);
+  const others = [await begin(given), await begin("../record"), await begin(given.toUpperCase())];
+  expect(left().toSorted()).toEqual([given, ...others].toSorted());
+  expect(new Set([given, given.toUpperCase(), ...others]).size).toBe(5);
+  // One that ended is taken too, while its file waits to be sent.
+  expect(await call("file.put.end", { uploadId: given })).toMatchObject({ value: {} });
+  expect(await begin(given)).not.toBe(given);
 });
