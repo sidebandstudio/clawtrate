@@ -264,6 +264,7 @@ import {
   FOLLOW_SCOPE,
   readScope,
 } from "./wire/scopes.ts";
+import { markOf, sinceHeld } from "./shell-marks.ts";
 import type { MachineHub, MachineLink } from "./remote.ts";
 import { isComputerName, type NotPutBack, putNameBack, renameOf } from "./computer-renames.ts";
 import { cardSetting, settingCommand } from "./setting-changes.ts";
@@ -748,6 +749,8 @@ interface Connection {
   changes: boolean;
   /** Each task it holds as text, while it is sent only what changed; none before the first shell. */
   rows: ReadonlyMap<string, string> | undefined;
+  /** The marks of the tasks it holds from before, until its first shell; undefined when it takes none. */
+  holds: string | undefined;
   /** How many shells it was sent since the whole one (`ShellChanges`). */
   nth: number;
   /** The tasks in which a run ended or a request opened since the last of them. */
@@ -2643,6 +2646,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       seesPeople(connection),
       whoseLinks(connection),
       connection.needsPlan,
+      connection.holds !== undefined,
       apart,
       [...connection.kinds].sort(),
     ]
@@ -2745,17 +2749,35 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.rows = view.rows ??= new Map(
         frame.tasks.map((task) => [task.id, JSON.stringify(task)]),
       );
-    const { rows } = connection;
-    if (held === undefined || rows === undefined) return (view.whole ??= JSON.stringify(frame));
+    const { rows, holds } = connection;
+    const marked = (tasks: readonly { id: string }[]) =>
+      holds === undefined ? [] : tasks.map(({ id }) => markOf(rows?.get(id) ?? ""));
+    const back = held === undefined && holds ? sinceHeld(marked(frame.tasks), holds) : undefined;
+    if (holds) connection.holds = "";
+    if (rows === undefined || (held === undefined && back === undefined))
+      return (view.whole ??= JSON.stringify({
+        ...frame,
+        ...(holds !== undefined && { marks: marked(frame.tasks).join("") }),
+      }));
     const nth = (connection.nth += 1);
-    const at = [...frame.tasks.keys()].filter(
-      (place) => rows.get(frame.tasks[place]!.id) !== held.get(frame.tasks[place]!.id),
-    );
-    const gone = [...held.keys()].filter((id) => !rows.has(id));
+    const at =
+      back?.at ??
+      [...frame.tasks.keys()].filter(
+        (place) => rows.get(frame.tasks[place]!.id) !== held?.get(frame.tasks[place]!.id),
+      );
+    const gone = [...(held?.keys() ?? [])].filter((id) => !rows.has(id));
     const tasks = at.map((place) => frame.tasks[place]!);
     const news = told.filter((id) => rows.has(id));
-    const changed = { nth, at, gone, of: rows.size, ...(news.length > 0 && { news }) };
-    return JSON.stringify({ ...frame, tasks, changed, ...(lostWidgets && { widgets: [] }) });
+    const changed = {
+      ...{ nth, at, gone, of: rows.size },
+      ...(back && { lost: back.lost }),
+      ...(news.length > 0 && { news }),
+    };
+    return JSON.stringify({
+      ...{ ...frame, tasks, changed },
+      ...(holds !== undefined && { marks: marked(tasks).join("") }),
+      ...(lostWidgets && { widgets: [] }),
+    });
   };
   const sendShell = (connection: Connection, text = nextShell(connection)): void => {
     connection.shellOut = "out";
@@ -4173,6 +4195,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.appsStay = frame.appsStay === true;
       connection.changes = frame.changes === true;
       connection.rows = undefined;
+      connection.holds = frame.holds;
       connection.nth = 0;
       shellViews.clear();
       if (takesShell(connection)) sendShell(connection);
@@ -4791,6 +4814,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       }),
       widgets: true as const,
       shellChanges: true,
+      shellMarks: true,
       // A machine's own bots may be moved here on its link (`move.ts`), while this takes them.
       // One moved here keeps its weekly limit, and arrives with all that limits it.
       ...(scopes.includes("work") && {
@@ -5253,6 +5277,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       widgetVersion: undefined,
       changes: false,
       rows: undefined,
+      holds: undefined,
       nth: 0,
       news: new Set(),
       tasks: new Map(),
