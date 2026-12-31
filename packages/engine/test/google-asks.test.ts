@@ -2252,7 +2252,7 @@ function becomes(s: Awaited<ReturnType<typeof setup>>, what: string) {
   writeFileSync(file, JSON.stringify({ ...bot, createdAt: 7 }));
 }
 const given = (s: Awaited<ReturnType<typeof setup>>) =>
-  s.record.shell().connections!.find(({ address }) => address === DESK)!.grants.length;
+  s.record.shell().connections!.find(({ address }) => address === DESK)!.grants;
 const HELD =
   "Clawtrate couldn't open your settings file, so this run has no connected accounts. What the owner allowed is kept, and a later run can use it once the file opens.";
 
@@ -2369,6 +2369,7 @@ it.each(
   async ({ tool, capability, input, what }) => {
     const s = await setup();
     s.grant(capability, modeOf(capability));
+    const before = given(s);
     const { call, card, cards, answer } = await s.chat();
     const opened = card();
     const reply = call(tool, input);
@@ -2383,7 +2384,7 @@ it.each(
     expect(refused).toBe(what !== OPEN_AGAIN);
     if (what === CLOSED) expect(text).toBe(HELD);
     expect(s.fake.sent.length + s.fake.drafts.length).toBe(what === OPEN_AGAIN ? 1 : 0);
-    expect(given(s)).toBe(LOST.includes(what) ? 0 : 1);
+    expect(given(s)).toEqual(LOST.includes(what) ? [] : before);
   },
 );
 
@@ -2430,6 +2431,7 @@ it.each([...LOST, CLOSED])(
   async (what) => {
     const s = await setup();
     s.grant("calendar-read");
+    const before = given(s);
     const { call } = await s.chat();
     s.fake.beforeApi = async () => becomes(s, what);
     const { text, refused } = await call("read_calendar");
@@ -2437,7 +2439,7 @@ it.each([...LOST, CLOSED])(
     expect(text).not.toContain("Harbour lunch");
     if (what === CLOSED) expect(text).toBe(HELD);
     expect(s.fake.api).toHaveLength(1);
-    expect(given(s)).toBe(LOST.includes(what) ? 0 : 1);
+    expect(given(s)).toEqual(LOST.includes(what) ? [] : before);
   },
 );
 

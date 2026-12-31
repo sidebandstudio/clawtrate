@@ -319,7 +319,6 @@ async function engine({
     log,
     shown,
     question,
-    folder,
     endpoint,
     files,
     server,
