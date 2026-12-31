@@ -3169,7 +3169,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       closed = true;
       closing.abort();
       unwatchFolders();
-      const ending = [...signIns.values()].map((going) => {
+      const ending: (Promise<unknown> | undefined)[] = [...signIns.values()].map((going) => {
         going.over = true;
         going.tell("stopped");
         going.stop();
