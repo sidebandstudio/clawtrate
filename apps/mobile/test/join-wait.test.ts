@@ -421,8 +421,9 @@ describe("#4647: a phone already connected lets a new device in", () => {
     expect(await join.outcome).toBe("paired");
   });
 
-  it("#4280: with a Mac's two engines paired, the question says which one a new device asked", async () => {
+  it("#4280: with a Mac's two engines paired, the question says which one a new device asked, and each answer goes to that one", async () => {
     const machines = createStore<readonly Runtime[]>([]);
+    const sent: { withApp: boolean; command: BridgeCommand }[] = [];
     const engine = (withApp: boolean) => ({
       machines,
       client: {
@@ -432,7 +433,10 @@ describe("#4647: a phone already connected lets a new device in", () => {
         },
         store: { subscribe: () => () => {} },
       },
-      send: async () => ({ kind: "answered" }),
+      send: async (command: BridgeCommand) => {
+        sent.push({ withApp, command });
+        return { kind: "answered" };
+      },
       redact: (text: string) => text,
       engineSession: { computer: "Studio", named: true, withApp },
     });
@@ -440,10 +444,19 @@ describe("#4647: a phone already connected lets a new device in", () => {
     machines.set(both);
     const count = alerts.length;
     onTestFinished(askJoins(both, "dark"));
-    for (const [at, where] of ["Studio", "Studio (while Clawtrate is open)"].entries()) {
+    const answers = [
+      ["Studio", JOIN_WORDS.no],
+      ["Studio (while Clawtrate is open)", JOIN_WORDS.letIn],
+    ] as const;
+    for (const [at, [where, answer]] of answers.entries()) {
       const { message, press } = await nextAlert(count + at + 1);
       expect(message).toBe(JOIN_WORDS.asked("Phone", where, clockTime(0)));
-      press(JOIN_WORDS.no);
+      press(answer);
     }
+    const [background, own] = both.map(({ client }) => client.state.joining!.requests[0]!.id);
+    expect(sent).toEqual([
+      { withApp: false, command: { type: "answerJoin", requestId: background, yes: false } },
+      { withApp: true, command: { type: "answerJoin", requestId: own, yes: true } },
+    ]);
   });
 });

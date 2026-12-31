@@ -90,7 +90,7 @@ export type Runtime = {
     host: string;
     name: string;
     engineId?: string;
-    forget(replacement?: EngineSession, saved?: () => void): Promise<void>;
+    forget(replacement?: EngineSession, saved?: (session: EngineSession) => void): Promise<void>;
   };
   machines?: Store<readonly Runtime[]>;
   send: <C extends BridgeCommand>(
@@ -397,9 +397,11 @@ function createRuntime(
         keepWay(engine.lan);
         withApp = engine.withApp;
       }
-      if (!gatewayName || (gatewayName === keptName && withApp === was)) return;
-      keptName = gatewayName;
-      keepMachine(READS_STORE, scope!, gatewayName, withApp);
+      // A welcome may leave the computer out: what it says is then kept with the last name.
+      const name = gatewayName ?? keptName;
+      if (!name || (name === keptName && withApp === was)) return;
+      keptName = name;
+      keepMachine(READS_STORE, scope!, name, withApp);
     });
   // A fresh code for the same engine replaces just its old session.
   const join: EngineJoin = {
@@ -407,7 +409,7 @@ function createRuntime(
     deviceModel: ios.deviceModel,
     loopback: ios.simulator,
     learn: (code) => secrets.learn(ENGINE_CODE, code),
-    joined: async (at, device, name, engineId, pin, saved) => {
+    joined: async (at, device, name, engineId, pin, saved, said) => {
       const next = {
         host: at,
         id: device.id,
@@ -422,9 +424,15 @@ function createRuntime(
           (each) =>
             (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) === engineId,
         );
-      if (previous) return previous.engineSession!.forget(next, saved);
+      // The app's own engine can close before the session's first welcome: its name is kept now.
+      const keep = (session: EngineSession) => {
+        saved();
+        if (said.computer)
+          keepMachine(READS_STORE, sessionScope(session), said.computer, said.withApp);
+      };
+      if (previous) return previous.engineSession!.forget(next, keep);
       await ios.engineSessions.save(next);
-      saved();
+      keep(next);
       addMachine(ios, next, ended ? shown : undefined);
     },
   };
@@ -600,7 +608,7 @@ function createRuntime(
                 if (next.kept)
                   await Promise.all([drafts.saveBeforePairing(), openApps.saveBeforePairing()]);
                 await ios.engineSessions.save(next, joined);
-                saved?.();
+                saved?.(next);
               });
               // A late answer on the old connection must not overwrite the new session's work.
               await Promise.all([drafts.handOver(), openApps.handOver()]);
