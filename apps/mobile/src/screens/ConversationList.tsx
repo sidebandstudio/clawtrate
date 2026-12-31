@@ -36,7 +36,7 @@ import {
   type HeldRow,
 } from "../components/TaskActions.tsx";
 import { HeldMenu } from "../components/ChatMenuButton.tsx";
-import { Button, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
+import { Button, Name, RoundButton, Txt, UnreadDot, foldState } from "../components/ui.tsx";
 import { loadFolded, toggleFolded } from "../folded.ts";
 import { homeArrangement } from "../lists.ts";
 import {
@@ -253,7 +253,7 @@ const ConversationCell = memo(function ConversationCell({
           testID={`pane-fold-${redact(item.bot.id)}`}
           accessibilityRole="button"
           accessibilityLabel={redact(`${item.bot.name}'s tasks`)}
-          accessibilityState={{ expanded: item.fold === "open" }}
+          {...foldState(item.fold === "open")}
           onPress={() => onFold(item.bot.id)}
           style={({ pressed }) => ({
             width: TOUCH.taskRow,

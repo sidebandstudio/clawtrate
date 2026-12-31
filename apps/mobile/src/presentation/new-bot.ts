@@ -316,7 +316,13 @@ export function botAccounts(
     : shared.filter((a) => on !== undefined && engineState(a, on) === null);
   const setup =
     ready && on && !answering.length && engineAgents?.length
-      ? { rows: engineAgents, computer: on }
+      ? {
+          // Free models are one press away, so they come first, as on the Mac.
+          rows: engineAgents.toSorted(
+            (a, b) => Number(b.freeModels === "offered") - Number(a.freeModels === "offered"),
+          ),
+          computer: on,
+        }
       : null;
   return { accounts, currentRead, failed, ready, shared, on, answering, setup };
 }

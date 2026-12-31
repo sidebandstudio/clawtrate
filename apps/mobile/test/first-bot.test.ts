@@ -13,7 +13,7 @@ import {
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import { impactAsync, notificationAsync } from "expo-haptics";
 import { createElement } from "react";
-import { Linking } from "react-native";
+import { AccessibilityInfo, Linking } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createAttached } from "../src/attached.ts";
@@ -580,6 +580,18 @@ it("#5572: a refused first bot says the engine's reason, in the desktop's words"
   p.send.mockRejectedValueOnce(new Error("Another bot is already called Juniper."));
   await p.submit();
   expect(p.flow.first?.note).toBe(
+    "Couldn't create Juniper. Another bot is already called Juniper.",
+  );
+});
+
+it("#8954: VoiceOver hears that the first bot is being made, then why it wasn't", async () => {
+  const said = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+  const p = await phone();
+  said.mockClear();
+  p.send.mockRejectedValueOnce(new Error("Another bot is already called Juniper."));
+  await p.submit();
+  await p.redraw();
+  expect(said.mock.calls.map(([words]) => words)).toContain(
     "Couldn't create Juniper. Another bot is already called Juniper.",
   );
 });

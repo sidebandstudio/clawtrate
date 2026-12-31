@@ -63,6 +63,7 @@ import { refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import {
   ENDING_WORDS as W,
   onEngine,
+  stoppedResend,
   turnErrorPlan,
   type RunLineRow,
   type StopNoteRow,
@@ -79,7 +80,7 @@ import { CodeBlock, copy } from "./ActionCard.tsx";
 import { HelpSheet } from "./HelpSheet.tsx";
 import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { SystemLine } from "./SystemLine.tsx";
-import { Button, RoundButton, Txt } from "./ui.tsx";
+import { Button, RoundButton, Txt, foldState } from "./ui.tsx";
 
 /**
  * What an ending acts in: the task, its bot's id and name, the gateway the chat was opened on, and
@@ -95,11 +96,79 @@ export type EndingEnv = {
   onOpenTask?: ((target: { botId: string; key: string }) => void) | undefined;
 };
 
-/** The stop's note, or a finish that beat Stop: 13 points of muted text after the run's mark. */
-export function StopNote({ row }: { row: StopNoteRow }) {
+/**
+ * Send again under the note of a run stopped before its bot had the message: that message once
+ * more, with its files and links, as the desktop's button sends it, once per press.
+ */
+function SendStoppedAgain({ runId, env }: { runId: string; env: EndingEnv }) {
+  const { client, send, redact } = useRuntime();
+  const [sending, setSending] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const pressing = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const press = async () => {
+    if (pressing.current || AppState.currentState !== "active") return;
+    // What the chat holds now: another device may have sent it since this was drawn.
+    const state = client.store.get();
+    const waits = sendWait(env.opened, state);
+    if (waits) return setRefused(waitWords(waits, state.connection));
+    if (!canOperate(state.connection)) return setRefused(TASK_ACTION_WORDS.connectionChanged);
+    const transcript = state.transcripts[env.taskKey];
+    const run = transcript?.runs.find((each) => each.id === runId);
+    const messageId = transcript && run ? stoppedResend(run, transcript) : null;
+    if (messageId === null) return;
+    pressing.current = true;
+    setRefused(null);
+    setSending(true);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    try {
+      await send({ type: "sendAgain", key: env.taskKey, messageId });
+    } catch (error) {
+      if (!mounted.current) return;
+      const words = W.notSentAgain(refusalWords(error, redact));
+      setRefused(words);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+      AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
+    } finally {
+      pressing.current = false;
+      if (mounted.current) setSending(false);
+    }
+  };
+  return (
+    <View
+      // Under the note's words, which start after its mark.
+      style={{ alignItems: "flex-start", gap: S["space-2"], paddingLeft: 24 + S["space-2"] }}
+    >
+      {refused && (
+        <Txt testID="stop-note-refused" size={S["text-sm"]} color="danger">
+          {refused}
+        </Txt>
+      )}
+      <Button
+        testID="stop-note-send-again"
+        label={W.sendAgain}
+        busy={sending}
+        disabled={sending}
+        onPress={() => void press()}
+      />
+    </View>
+  );
+}
+
+/**
+ * The stop's note, or a finish that beat Stop: 13 points of muted text after the run's mark, with
+ * Send again under it where the row offers it.
+ */
+export function StopNote({ row, env }: { row: StopNoteRow; env?: EndingEnv | undefined }) {
   const { c } = useTheme();
   const rest = row.text.split("\n")[0]!.slice(row.lead.length);
-  return (
+  const note = (
     <View
       testID="stop-note"
       accessible
@@ -132,6 +201,14 @@ export function StopNote({ row }: { row: StopNoteRow }) {
             : [],
         )}
       </View>
+    </View>
+  );
+  if (!row.sendAgain || !env) return note;
+  // Beside the words, not in them: VoiceOver reads the note as one, and the button is its own.
+  return (
+    <View style={{ gap: S["space-2"] }}>
+      {note}
+      <SendStoppedAgain runId={row.runId} env={env} />
     </View>
   );
 }
@@ -820,7 +897,7 @@ export function TurnError({
             <Pressable
               testID="turn-error-raw-toggle"
               accessibilityRole="button"
-              accessibilityState={{ expanded: rawOpen }}
+              {...foldState(rawOpen)}
               onPress={() => showRaw(!rawOpen)}
               style={{
                 minHeight: TOUCH.roundButton,
