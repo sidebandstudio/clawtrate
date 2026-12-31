@@ -653,6 +653,7 @@ async function missingFile(page: Page, name: string, lists: { late: boolean }) {
       await row(page, name).getByRole("button", { name: "View file" }).click({ timeout: 1_000 });
     await expect(row(page, name)).toHaveAttribute("data-missing", "", { timeout: 5_000 });
   }).toPass();
+  lists.late = false;
   if (await close.isVisible()) {
     await close.click();
     await options.click();
