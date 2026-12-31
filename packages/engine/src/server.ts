@@ -94,13 +94,7 @@ import {
   whoseMessages,
   whoseRoutine,
 } from "./devices/whose.ts";
-import {
-  chatPerson,
-  isTheirs,
-  RUN_TAKES_NO_ANSWER,
-  unmarkedChanges,
-  writesIn,
-} from "./devices/writes.ts";
+import { RUN_TAKES_NO_ANSWER, unmarkedChanges, writesIn, type Writer } from "./devices/writes.ts";
 import { tells } from "./devices/waits.ts";
 import type { ListedRun } from "./checkins/state.ts";
 import { heldOfRead } from "./checkins/reads.ts";
@@ -804,6 +798,8 @@ interface Connection {
    * follow of one leaves a reply in it unread.
    */
   unseen: Set<string>;
+  /** The task its last frame followed: one it only holds is said to be unseen in the next. */
+  opened: string | undefined;
   /** The task whose chat it said somebody is at (`task.present`), and until when that holds. */
   present: { taskId: string; until: number } | undefined;
   /**
@@ -4123,7 +4119,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.tasks.has(taskId))
       return { t: "answer", id, ok: false, reason: "not followed" };
     if (payload.unseen) connection.unseen.add(taskId);
-    else connection.unseen.delete(taskId);
+    else {
+      connection.unseen.delete(taskId);
+      chatRead(taskId, viewerOf(connection));
+    }
     return { t: "answer", id, ok: true, value: null };
   };
 
@@ -5327,7 +5326,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (!scopes.includes(FOLLOW_SCOPE) && role !== "unclaimed")
           return refuse(connection, "credential");
         follow(connection, frame);
-        if (frame.stream === "task") catchUpLive(connection, frame.taskId);
+        if (frame.stream === "task") {
+          connection.opened = frame.taskId;
+          catchUpLive(connection, frame.taskId);
+        }
         return;
       case "unfollow":
         if (frame.stream === "shell") {
@@ -5410,6 +5412,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       tasks: new Map(),
       live: new Map(),
       unseen: new Set(),
+      opened: undefined,
       present: undefined,
       parts: false,
       buffered: 0,
@@ -5455,7 +5458,6 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (connection.scopes === undefined && connection.waiting === undefined) socket.terminate();
     });
     socket.on("message", (data, isBinary) => {
-      heard(connection);
       if (isBinary || !Buffer.isBuffer(data) || data.length > MAX_CLIENT_FRAME_BYTES) {
         return refuse(connection, "malformed");
       }
@@ -5465,9 +5467,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } catch {
         return refuse(connection, "malformed");
       }
+      heard(connection, frame);
       receive(connection, frame);
     });
     socket.on("close", (code) => {
+      // 1006: cut, or gone without a close frame. One that closed properly was still there.
+      if (closing === undefined && code !== 1006) heard(connection);
       cancelDeadline();
       connection.pending.clear();
       connection.refreshes.clear();
@@ -5487,17 +5492,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         }
       }
       if (deviceId === undefined || deviceConnected(deviceId)) return;
-      const missed = unheard.get(deviceId) ?? [];
-      unheard.delete(deviceId);
       try {
         devices.flush(deviceId);
         screens?.disconnected(deviceId);
-        // Cut, or gone without a close frame. One that closed properly was still there.
-        if (code === 1006 && closing === undefined)
-          for (const { event, again } of missed) if (!answeredSince(event)) again();
       } catch {
         // The record was closed first: what it last wrote stands.
       }
+      if (closing === undefined && code === 1006) doOver();
     });
     socket.on("pong", (value) => {
       heard(connection);
@@ -5663,21 +5664,66 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   tools?.listening(`http://${local}${MCP_PATH}`);
 
   /**
-   * By device, what it was taken to be showing since its sockets last sent anything. One that lost
-   * its network looks connected until the ping cuts it, and then this is done over without it.
+   * What was taken to be seen on the devices in `on`, none of which has sent anything since. One
+   * that lost its network looks connected until the ping cuts it: once each of them is cut, it is
+   * done `again` without them. `untilRead`: seeing the chat on any other device drops it.
    */
-  const unheard = new Map<string, { event: StoredEvent; again: () => void }[]>();
-  const unlessHeard = (deviceId: string, event: StoredEvent, again: () => void): void => {
-    unheard.set(deviceId, [...(unheard.get(deviceId) ?? []), { event, again }]);
+  type Unproved = {
+    event: StoredEvent;
+    on: (string | undefined)[];
+    untilRead: boolean;
+    again: () => void;
   };
-  const heard = (connection: Connection): void => {
+  let unproved: Unproved[] = [];
+  /** The owner's own app has no device: it is on this computer, with no network to lose. */
+  const unlessProved = (each: Unproved): void => {
+    if (!each.on.includes(undefined)) unproved.push(each);
+  };
+  const isWriter = (writer: Writer, taskId: string): boolean =>
+    record.view((state) => writesIn(state, writer, taskId));
+  const chatRead = (taskId: string, reader: Writer): void => {
+    if (unproved.length > 0 && isWriter(reader, taskId))
+      unproved = unproved.filter((each) => !each.untilRead || each.event.taskId !== taskId);
+  };
+  const heard = (connection: Connection, frame?: ClientFrame): void => {
+    const { deviceId, opened } = connection;
     connection.answered = true;
-    if (connection.deviceId !== undefined) unheard.delete(connection.deviceId);
+    connection.opened = undefined;
+    if (deviceId !== undefined) unproved = unproved.filter(({ on }) => !on.includes(deviceId));
+    const holds = frame?.t === "call" && frame.kind === UNSEEN && frame.payload.unseen === true;
+    if (opened === undefined || holds || connection.unseen.has(opened)) return;
+    try {
+      chatRead(opened, viewerOf(connection));
+    } catch (error) {
+      lastError = error;
+    }
   };
-  const answeredSince = ({ kind, payload }: StoredEvent): boolean =>
-    kind === "request.changed" &&
-    record.view((state) => state.request(String(payload.turnId), String(payload.requestId)))
-      ?.status !== "open";
+  const doOver = (): void => {
+    const due = unproved.filter(({ on }) => !on.some((id) => deviceConnected(id!)));
+    unproved = unproved.filter((each) => !due.includes(each));
+    for (const { event, again } of due) {
+      const { turnId, requestId } = event.payload;
+      try {
+        if (
+          event.kind !== "request.changed" ||
+          record.view((state) => state.request(String(turnId), String(requestId)))?.status ===
+            "open"
+        )
+          again();
+      } catch (error) {
+        lastError = error;
+      }
+    }
+  };
+
+  /** The device of each connection on which the person whose chat it is has it in sight. */
+  const readersOf = (taskId: string): (string | undefined)[] =>
+    [...connections]
+      .filter(
+        (each) =>
+          each.tasks.has(taskId) && !each.unseen.has(taskId) && isWriter(viewerOf(each), taskId),
+      )
+      .map(({ deviceId }) => deviceId);
 
   /**
    * A socket holding a task out of sight (`task.unseen`) doesn't count as reading it.
@@ -5701,20 +5747,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     try {
       if (failed && !record.view((state) => state.failedRoutineRun(String(event.payload.turnId))))
         return;
-      const whose = record.view((state) =>
-        state.team() ? { person: chatPerson(state, taskId) } : undefined,
-      );
-      const reads = (connection: Connection) =>
-        connection.tasks.has(taskId) &&
-        !connection.unseen.has(taskId) &&
-        (whose === undefined || isTheirs(viewerOf(connection), whose.person));
-      const readers = [...connections].filter(reads);
-      if (readers.length > 0) {
-        const [{ deviceId } = {}] = readers;
-        if (deviceId !== undefined && readers.every((each) => each.deviceId === deviceId))
-          unlessHeard(deviceId, event, () => markUnread(event));
-        return;
-      }
+      const on = readersOf(taskId);
+      if (on.length > 0)
+        return unlessProved({ event, on, untilRead: true, again: () => markUnread(event) });
       record.commit({
         id: `${REPORT_ID_PREFIX}unread:${event.eventId}`,
         kind: "task.mark",
@@ -5747,26 +5782,24 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     tell(event, event.taskId);
   };
 
-  /** `late` is the one device to tell, once its socket was cut: not of an answer read meanwhile. */
+  /** `late` is the one device to tell, once its socket was cut. */
   const tell = (event: StoredEvent, taskId: string, late?: string): void => {
     if (notifier === undefined) return;
     const { payload } = event;
     try {
+      const answer = payload.status === "finished";
       const targets = alertTargets().filter(({ id }) => {
         if (late !== undefined && id !== late) return false;
         if (!deviceConnected(id)) return true;
-        unlessHeard(id, event, () => tell(event, taskId, id));
+        const on = answer ? [id, ...readersOf(taskId)] : [id];
+        unlessProved({ event, on, untilRead: answer, again: () => tell(event, taskId, id) });
         return false;
       });
       if (targets.length === 0) return;
       const moment = record.view((state) => {
         const kind = pushKindOf(event, state);
-        const task = state.task(taskId);
-        const botId = task?.botId;
+        const botId = state.task(taskId)?.botId;
         if (kind === undefined || botId === undefined || state.bot(botId) === undefined) {
-          return undefined;
-        }
-        if (late !== undefined && !task?.unread && (kind === "finished" || kind === "routine")) {
           return undefined;
         }
         const brief = targets.some(({ key }) => key !== null)
@@ -5899,6 +5932,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       (event.kind === "request.changed" && event.payload.status === "open")
     )
       for (const { rows, news } of connections) if (rows) news.add(event.taskId!);
+    if (event.kind === "task.marked" && event.payload.unread === false)
+      chatRead(event.taskId!, (event.payload.speaker ?? {}) as Writer);
     markUnread(event);
     notify(event);
     screens?.event(event);
