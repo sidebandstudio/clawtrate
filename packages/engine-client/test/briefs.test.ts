@@ -436,6 +436,37 @@ describe("#3558: a brief routine that names its chat", () => {
     return key;
   }
 
+  it("#8662: a duplicate points only to the brief that blocked it, even after replacement", async () => {
+    const { me, wren } = await setUp();
+    const chat = await wrensChat(me, wren);
+    const create = (commandId: string) =>
+      me.apply({
+        type: "createBriefRoutine",
+        commandId,
+        input: { ...briefRoutine(wren), taskId: chat },
+        stamp: stamp(me.client),
+      });
+    const first = await create("first-brief");
+    if (first.status !== "saved") throw new Error("No first brief");
+    expect(await create("second-brief")).toMatchObject({
+      status: "refused",
+      existingBrief: { id: first.routine.id, botId: wren, sharedSessionKey: chat },
+    });
+    expect(routineWrites(me)).toHaveLength(2);
+    await me.apply({
+      type: "removeRoutine",
+      id: first.routine.id,
+      stamp: stamp(me.client),
+      listedOn: me.client.state.connection.hello,
+    });
+    expect(await create("replacement-brief")).toMatchObject({ status: "saved" });
+    expect(await create("second-brief")).toEqual({
+      status: "refused",
+      error: "That chat already has a brief routine.",
+    });
+    expect(me.client.state.routines.routines).toHaveLength(1);
+  });
+
   it("#3558: sends its taskId on checkin.create to an engine whose welcome says briefRoutines", async () => {
     const { me, wren } = await setUp();
     expect(me.client.state.connection.briefRoutines).toBe(true);

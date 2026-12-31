@@ -737,7 +737,7 @@ export type RoutineWrite =
    * confirmed gateway identity yet, or the viewer that asked has gone away.
    */
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
-  | { status: "refused"; error: string }
+  | { status: "refused"; error: string; existingBrief?: Routine }
   /** Sent, with no answer that settles it: it may or may not have landed. */
   | { status: "unknown"; error: string }
   /**

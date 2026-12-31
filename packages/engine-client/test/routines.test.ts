@@ -1175,7 +1175,7 @@ describe("routines on the engine", () => {
       stamp: stampHere,
     };
     expect(await me.apply({ ...check, reuseKey: true })).toEqual({ status: "missing" });
-    await expect(me.apply(check)).rejects.toThrow(/Routines/);
+    await expect(me.apply(check)).rejects.toThrow(/couldn’t confirm this save/);
     const old = await peer(address, {
       reshape(frame) {
         if (frame.t === "welcome") delete frame.routineGuards;
@@ -1183,7 +1183,7 @@ describe("routines on the engine", () => {
     });
     await connected(old.client);
     await expect(old.apply({ ...check, reuseKey: true, stamp: stamp(old.client) })).rejects.toThrow(
-      /Routines/,
+      /couldn’t confirm this save/,
     );
     expect(writes(old)).toEqual([]);
   });

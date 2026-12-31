@@ -1,5 +1,7 @@
-import { useContext, useState } from "react";
+import { gatewayStamp } from "@clawtrate/core";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { settingAddress, SETTING_LABELS, type SettingLink } from "@clawtrate/engine/wire";
+import { BriefShellContext } from "../brief/shell.ts";
 import { useBridgeIfAny } from "../bridge.tsx";
 import { OpenSettings } from "../settings-close.ts";
 import { ThreadLinksContext } from "../ThreadLink.tsx";
@@ -10,6 +12,7 @@ import { requestBotSettings } from "./settings-request.ts";
 export function SettingLinkButton({ link }: { link: SettingLink }) {
   const links = useContext(ThreadLinksContext);
   const bridge = useBridgeIfAny();
+  const shell = useContext(BriefShellContext);
   const settings = useContext(OpenSettings);
   const { part, botId, engine } = link;
   const label = SETTING_LABELS[part];
@@ -26,6 +29,35 @@ export function SettingLinkButton({ link }: { link: SettingLink }) {
     );
   };
   if (!current()) return <>{label}</>;
+  if (part === "routine") {
+    const id = link.routineId;
+    if (!id || !shell) return <>{label}</>;
+    return (
+      <OpenRoutine
+        key={settingAddress(link)}
+        label={label}
+        bot={bot.name}
+        read={async () => {
+          if (!current()) return false;
+          const { connection } = bridge.getState();
+          const routine = await bridge.invoke({
+            type: "readRoutine",
+            id,
+            stamp: gatewayStamp(connection),
+          });
+          if (
+            !current() ||
+            bridge.getState().connection.hello !== connection.hello ||
+            routine?.id !== id ||
+            routine.botId !== botId
+          )
+            return false;
+          return true;
+        }}
+        open={() => shell.openRoutine({ id, botId })}
+      />
+    );
+  }
   if (part === "week-limit")
     return bot.weekLimit === undefined ? (
       <>{label}</>
@@ -46,6 +78,48 @@ export function SettingLinkButton({ link }: { link: SettingLink }) {
     >
       {label}
     </button>
+  );
+}
+
+function OpenRoutine({
+  label,
+  bot,
+  read,
+  open,
+}: {
+  label: string;
+  bot: string;
+  read: () => Promise<boolean>;
+  open: () => void;
+}) {
+  const [state, setState] = useState<"idle" | "reading" | "failed">("idle");
+  const attempt = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      attempt.current += 1;
+    },
+    [],
+  );
+  return (
+    <>
+      <button
+        type="button"
+        className="link-button"
+        aria-label={label + " for " + bot}
+        disabled={state === "reading"}
+        onClick={async () => {
+          const order = ++attempt.current;
+          setState("reading");
+          const found = await read().catch(() => false);
+          if (order !== attempt.current) return;
+          setState(found ? "idle" : "failed");
+          if (found) open();
+        }}
+      >
+        {label}
+      </button>
+      {state === "failed" && <span role="status"> Couldn’t open this routine.</span>}
+    </>
   );
 }
 

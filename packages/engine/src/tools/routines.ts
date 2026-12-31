@@ -10,7 +10,7 @@ import type { ListedCheckIn, ShownCheckIn } from "../checkins/state.ts";
 import type { CommitResult } from "../types.ts";
 import type { RoutineChange, TaskLine } from "../wire/frames.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
-import { defineTool, refuse, type ToolContext, type ToolResult } from "./tool.ts";
+import { defineTool, receiptRefusal, refuse, type ToolContext, type ToolResult } from "./tool.ts";
 
 type Day = (typeof ROUTINE_DAYS)[number];
 
@@ -158,9 +158,15 @@ function names(context: ToolContext, checkInId: string): void {
 
 /** Why the change would be refused now, by its command's own decider. */
 function changeRefusal(context: ToolContext, ...asked: Parameters<typeof changeOf>) {
-  const refused = context.refusal("checkin.bot.change", changeOf(...asked));
-  if (refused !== undefined) names(context, asked[1]);
-  return refused;
+  // A refusal with a link throws before the approval question. Keep its read too.
+  try {
+    const refused = context.refusal("checkin.bot.change", changeOf(...asked));
+    if (refused !== undefined) names(context, asked[1]);
+    return refused;
+  } catch (error) {
+    names(context, asked[1]);
+    throw error;
+  }
 }
 
 /** Commits the bot's change and gives its line, or a refusal the agent reads. */
@@ -175,7 +181,7 @@ function change(
     "checkin.bot.change",
     changeOf(context, checkInId, what, given),
   );
-  if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+  if (result.receipt.status === "refused") throw receiptRefusal(result.receipt);
   const sent = result.events.find((event) => event.kind === "message.sent");
   return sent?.payload.line as Line;
 }

@@ -573,7 +573,7 @@ function chatOf(
   brief: boolean,
   target: CheckInTarget,
   imported: boolean,
-): string | { refused: string } {
+): string | { refused: string; refusedDetail?: { briefId: string } } {
   const taskId = payload.taskId;
   if (!brief && !imported) return { refused: CHAT_ONLY_BRIEF };
   if (target !== "one-task") return { refused: CHAT_ONE_TASK };
@@ -585,7 +585,9 @@ function chatOf(
   if (service !== undefined) return { refused: chatFromService(service) };
   if (!brief) return task.id;
   if (task.startedBy !== null) return { refused: CHAT_STARTED_BY_BOT };
-  if (state.briefOfTask(task.id) !== undefined) return { refused: CHAT_HAS_BRIEF };
+  const existing = state.briefOfTask(task.id);
+  if (existing !== undefined)
+    return { refused: CHAT_HAS_BRIEF, refusedDetail: { briefId: existing.id } };
   return task.id;
 }
 
