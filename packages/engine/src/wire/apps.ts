@@ -247,6 +247,7 @@ export interface AppExport extends AppRecordsPage {
 export interface RemovedApp extends AppSummary {
   removedAt: number;
   purgedAt: number;
+  page?: true;
   readOnly?: true;
   recordCount: number;
 }

@@ -1,7 +1,13 @@
 // A bot's rules on iPhone, in a system grouped form: what the engine stops the bot from doing,
 // whether each holds, what it asks about first, what it does without asking, what can be added, and
 // the only files it may change. The words are the Mac's (`packages/ui/src/bots/rule-words.ts`).
-import type { AllowedAction, Bot, BotRulesChange, WorkspaceEntry } from "@clawtrate/core";
+import type {
+  AllowedAction,
+  Bot,
+  BotRulesChange,
+  ClawtrateState,
+  WorkspaceEntry,
+} from "@clawtrate/core";
 import {
   Button as UIButton,
   Form,
@@ -37,7 +43,9 @@ import { AccessibilityInfo } from "react-native";
 import {
   ALLOWED_LABEL,
   allowedAskedLine,
+  allowedFileNote,
   allowedLead,
+  allowedOnlyOn,
   allowedRemoved,
   allowedRow,
   ASK_FIRST_GROUP,
@@ -124,7 +132,7 @@ export function ProfileRules({
   name,
   shown,
   offer,
-  t3Code,
+  state,
 }: {
   bot: Bot;
   /** The bot's agent program (`claude`, `codex`), for its statuses' words. */
@@ -135,8 +143,7 @@ export function ProfileRules({
   shown: ShownStamp | null;
   /** What the bot can be made to ask about first; undefined on an engine that can't, for the page without it. */
   offer: AskOffer | undefined;
-  /** Whether T3 Code is on, whose tools are then offered. */
-  t3Code: boolean;
+  state: Pick<ClawtrateState, "connection" | "workMachines" | "t3Code">;
 }) {
   const { client, send, redactExcerpt } = useRuntime();
   const { c, scheme } = useTheme();
@@ -147,6 +154,10 @@ export function ProfileRules({
   const [entries, setEntries] = useState<readonly WorkspaceEntry[]>([]);
   const [picked, setPicked] = useState<{ from: string; paths: string[] } | null>(null);
   const savedFiles = fileKey(bot);
+  const home =
+    state.connection.computer === "this computer" ? undefined : state.connection.computer;
+  const showComputer =
+    bot.worksOn !== undefined || bot.allowed?.some((action) => action.on !== undefined);
   if (picked && picked.from !== savedFiles) setPicked(null);
   useEffect(() => {
     let live = true;
@@ -190,7 +201,7 @@ export function ProfileRules({
   // On an engine that can't ask first, a tool can only be turned off, as each rule says it.
   const linesOf = (current: Bot) =>
     offer
-      ? toolChoices(current, agent, offer, t3Code)
+      ? toolChoices(current, agent, offer, state.t3Code === true)
       : ruleChoices(current).map(({ pattern, title, detail }) => ({
           key: pattern,
           title,
@@ -368,6 +379,11 @@ export function ProfileRules({
           >
             {bot.allowed.map((action, index) => {
               const row = allowedRow(action);
+              const note = allowedFileNote(bot.rules, action);
+              const computer =
+                action.on === undefined
+                  ? home
+                  : state.workMachines?.find((machine) => machine.id === action.on)?.name;
               return (
                 <SwipeActions key={JSON.stringify(action)} modifiers={[surface]}>
                   <VStack
@@ -385,6 +401,16 @@ export function ProfileRules({
                     >
                       {redactExcerpt(row.detail)}
                     </UIText>
+                    {showComputer && (
+                      <Words color="text-muted" sub>
+                        {redactExcerpt(allowedOnlyOn(computer))}
+                      </Words>
+                    )}
+                    {note && (
+                      <Words color="text-muted" sub>
+                        {note}
+                      </Words>
+                    )}
                   </VStack>
                   <SwipeActions.Actions edge="trailing" allowsFullSwipe={false}>
                     <UIButton

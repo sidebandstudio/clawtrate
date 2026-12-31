@@ -4,6 +4,7 @@
 // (docs/design/conversation.md, sections 4, 5, 15, 16 and 17).
 
 import {
+  widgetCall,
   engineRowTitle,
   newTaskMade,
   neverRan,
@@ -180,6 +181,9 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     ["change a routine's message", "Changing a routine's message", "Changed a routine's message"],
   ],
   ["remove_routine", ["remove a routine", "Removing a routine", "Removed a routine"]],
+  ["widget_guide", ["read the widget guide", "Reading the widget guide", "Read the widget guide"]],
+  ["make_widget", ["make a widget", "Making a widget", "Made a widget"]],
+  ["update_widget", ["update a widget", "Updating a widget", "Updated a widget"]],
   ["list_apps", ["look at your apps", "Looking at your apps", "Looked at your apps"]],
   ["read_app", ["read an app", "Reading an app", "Read an app"]],
   [
@@ -394,6 +398,16 @@ export function clawtrateToolRow(
       done: `Checked whether ${t3} is on`,
       title: t3,
     };
+  if (code === "make_widget" || code === "update_widget") {
+    const title = titleText(widgetCall(call.engineTitle ?? "").name);
+    if (title && !call.existed)
+      return {
+        action,
+        running,
+        done: `${code === "make_widget" ? "Made" : "Updated"} the widget ${title}`,
+        title,
+      };
+  }
   // What changed, in full: "Added Bench press, 185 lb, to Workout tracker".
   const entries = code === "change_app_records" ? titleText(call.engineTitle) : null;
   if (entries !== null) return { action, running, done: entries, title: entries };
@@ -477,6 +491,9 @@ const TOOL_NOUNS: Record<string, string> = {
   change_routine_schedule: "A routine",
   change_routine_message: "A routine",
   remove_routine: "A routine",
+  widget_guide: "Widget guide",
+  make_widget: "A widget",
+  update_widget: "A widget",
   list_apps: "Your apps",
   read_app: "An app",
   read_app_records: "An app's entries",
@@ -1642,6 +1659,14 @@ function listed(words: string[]): string {
     : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
+export const stopFailure = (bot: string, refusal: string | null) =>
+  refusal === null
+    ? {
+        title: `${bot} may still be working.`,
+        reason: "Clawtrate couldn't confirm that it stopped.",
+      }
+    : { title: `Couldn't stop ${bot}.`, reason: refusal };
+
 /**
  * The notice of a Stop of `run` that didn't go through (#1313), or null. Its id is that one
  * refusal's, by when it came: once it is dismissed, the next one is said, also in the same words.
@@ -1650,12 +1675,7 @@ export function stopNotice(run: Run, bot: string) {
   if (!run.stopError) return null;
   return {
     id: `${run.id}:${run.stopErrorAt ?? ""}:${run.stopError}`,
-    ...(run.stopUnconfirmed
-      ? {
-          title: `${bot} may still be working.`,
-          reason: "Clawtrate couldn't confirm that it stopped.",
-        }
-      : { title: `Couldn't stop ${bot}.`, reason: run.stopError }),
+    ...stopFailure(bot, run.stopUnconfirmed ? null : run.stopError),
   };
 }
 
@@ -1858,6 +1878,8 @@ export function turnErrorOf(
   bot: string,
   /** On the engine: its own words, and its limit stopped it, set now perhaps to another length. */
   connection?: EngineConnection,
+  /** The page of Settings that holds the time limit in this app. */
+  limitPage = "General",
 ) {
   const engine = connection?.engine === true;
   // No message is known to have started it: said to be for an earlier one, with no Try again.
@@ -1907,7 +1929,7 @@ export function turnErrorOf(
         : notRun.reason
     : ending.kind === "turn-limit"
       ? engine
-        ? "Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off."
+        ? `Clawtrate stopped it at the time limit set in Settings › ${limitPage}. Send a message to pick up where it left off.`
         : "Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. Send a message to pick up where it left off."
       : ending.kind === "gateway-timeout"
         ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."

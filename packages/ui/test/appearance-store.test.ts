@@ -529,7 +529,7 @@ describe("F-774: themes made on this device", () => {
     const store = createAppearanceStore(page.host);
     store.start();
     const undo = store.deleteTheme(id)!;
-    expect(here.storage.has("saved-themes")).toBe(false);
+    expect(here.storage.get("saved-themes")).toBe("[]");
     expect(store.restoreTheme(undo)).toBe(true);
     expect.soft(JSON.parse(here.storage.get("saved-themes")!)).toEqual([record]);
     expect(page.style.has("--future")).toBe(false);
