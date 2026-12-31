@@ -2112,7 +2112,9 @@ function stoppedSchema(home: string): number | undefined {
     if (unlessGone(() => lstatSync(join(home, RECORD))) === undefined) return 0;
     const lock = takeHomeLock(home);
     try {
-      return recordSchema(home);
+      // One that says no schema, or none there can be, can't be told either.
+      const schema = recordSchema(home);
+      return Number.isSafeInteger(schema) && schema! >= 0 ? schema : undefined;
     } finally {
       lock.release();
     }

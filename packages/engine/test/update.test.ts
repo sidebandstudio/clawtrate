@@ -852,6 +852,8 @@ describe("a look that fails during an update", () => {
     ["one the version before reads", undefined],
     ["one changed for this version", "record-newer"],
     ["one that can't be read", "failed"],
+    ["one whose schema is no number", "failed"],
+    ["one whose schema is below none", "failed"],
     ["one another program holds", "failed"],
     ["not there", undefined],
   ] as const) {
@@ -864,6 +866,12 @@ describe("a look that fails during an update", () => {
       const path = seedRecord(s.home);
       if (said === "record-newer") openDatabase(path).close();
       if (state === "one that can't be read") writeFileSync(path, "No record. ".repeat(1000));
+      if (state.startsWith("one whose schema")) {
+        const db = new DatabaseSync(path);
+        const schema = state.endsWith("number") ? "not-a-schema" : "-1";
+        db.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(schema);
+        db.close();
+      }
       if (state === "not there") rmSync(path);
       if (state === "one another program holds") {
         const other = new DatabaseSync(path);
