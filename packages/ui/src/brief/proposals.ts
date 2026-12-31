@@ -293,6 +293,8 @@ export function useProposal(
   line: Proposed,
   name: string,
   messageId: string | undefined,
+  // The iPhone uses this hint. The desktop card supplies its own explanation.
+  olderEngine = "Update the engine to turn this on from chat.",
 ) {
   const now = useHourClock();
   const key = proposalKey(env.connection.gatewayId, line);
@@ -344,11 +346,7 @@ export function useProposal(
       change ? "Cancelled. The brief stays as it was." : "Cancelled. Nothing was set up.",
     );
   if (env.connection.proposalReceipts !== true)
-    return said(
-      "proposal-older",
-      `${name} proposed ${proposedWords(line)}.`,
-      "This version of the engine can't turn this on from chat.",
-    );
+    return said("proposal-older", `${name} proposed ${proposedWords(line)}.`, olderEngine);
   if (refused)
     return said("proposal-taken", "Couldn't turn it on. This chat already has a brief routine.");
   if (change && shown === null) return null;
