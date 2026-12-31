@@ -49,6 +49,7 @@ import { wasAllowedLine } from "../bots/rule-words.ts";
 import { RoutineSummary } from "../routines/RoutineSummary.tsx";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS } from "../bots/MacLevel.tsx";
+import { SettingLinkButton } from "../bots/SettingLink.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { refusalWords } from "../live.ts";
@@ -1134,6 +1135,16 @@ function PendingApproval({
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} sender={null} />
       <ConversationSent toBot={card.plugin?.toBot} />
       {!view.asked?.command && reasons}
+      {card.stopAsking &&
+        card.agentId &&
+        env.connected &&
+        mayChange &&
+        !env.connection.onlyReads &&
+        env.connection.gatewayId && (
+          <SettingLinkButton
+            link={{ engine: env.connection.gatewayId, botId: card.agentId, part: "ask-first" }}
+          />
+        )}
       {externalDisk && (
         <p className="request-reason">
           On an external disk, {env.bot?.name ?? "the bot"} asks each time.

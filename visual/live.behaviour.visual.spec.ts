@@ -8,6 +8,7 @@ import type { ClawtrateState } from "../packages/core/src/types.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
+  keysIn,
   openFixture,
   openRunActions,
   OTTO_DISK,
@@ -1679,7 +1680,8 @@ test.describe("steering, queueing and holding", () => {
       await page.getByRole("button", { name: "How to send: Now" }).click();
       const menu = page.getByRole("menu", { name: "How to send" });
       const rows = menu.locator(".menu-item");
-      const names = ["Tell it now↵", "Send when it's done⌥↵", "Start as new task⇧⌘↵"];
+      const named = await keysIn(page);
+      const names = ["Tell it now↵", "Send when it's done⌥↵", "Start as new task⇧⌘↵"].map(named);
       await expect(rows).toHaveText(names);
       await page.keyboard.press("ArrowDown");
       const place = (await rows.nth(1).boundingBox())!;
@@ -1762,7 +1764,7 @@ test.describe("steering, queueing and holding", () => {
     await field(page).fill("Then send me a summary");
     await page.getByRole("button", { name: "How to send: Now" }).click();
     const menu = page.getByRole("menu", { name: "How to send" });
-    await expect(menu.locator(".menu-hint")).toHaveText(["↵", "⌥↵", "⇧⌘↵"]);
+    await expect(menu.locator(".menu-hint")).toHaveText(["↵", "⌥↵", "⇧⌘↵"].map(await keysIn(page)));
     expect(await unevenShortcuts(page)).toEqual([]);
     const tick = (await menu.locator('[aria-checked="true"] .glyph').boundingBox())!;
     for (const hint of await menu.locator(".menu-hint").all()) {
@@ -2170,7 +2172,9 @@ test.describe("keyboard", () => {
     await page.getByRole("button", { name: "Send", exact: true }).focus();
     await page.keyboard.press("Shift+F10");
     const menu = page.getByRole("menu", { name: "How to send" });
-    await expect(menu.getByRole("menuitem")).toHaveText(["Send↵", "Start as new task⇧⌘↵"]);
+    await expect(menu.getByRole("menuitem")).toHaveText(
+      ["Send↵", "Start as new task⇧⌘↵"].map(await keysIn(page)),
+    );
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await expect(announcer(page)).toHaveText("Started as a new task");
@@ -2185,6 +2189,7 @@ test("F-467: Cmd/Ctrl+/ shows every keyboard shortcut; Escape closes the list an
   await page.keyboard.press("ControlOrMeta+/");
   const list = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   await expect(list).toBeFocused();
+  const named = await keysIn(page);
   for (const keys of [
     "↵",
     "⇧↵",
@@ -2205,7 +2210,7 @@ test("F-467: Cmd/Ctrl+/ shows every keyboard shortcut; Escape closes the list an
     "⌘,",
     "⌘/",
   ]) {
-    await expect(list.locator("kbd", { hasText: keys }).first()).toBeVisible();
+    await expect(list.locator("kbd", { hasText: named(keys) }).first()).toBeVisible();
   }
   await page.keyboard.press("Escape");
   await expect(list).toHaveCount(0);

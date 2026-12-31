@@ -7,6 +7,7 @@ import {
   USER_TEMPLATES,
   addMemoryItem,
   changeMemoryItem,
+  cutMemoryItem,
   editMemoryItem,
   memoryItems,
   memoryItemSource,
@@ -112,6 +113,20 @@ describe("memory items", () => {
     );
     const [tea] = memoryItems(content);
     expect(changeMemoryItem(content, tea!, null)).toBe(content.replace("- Prefer tea.\n", ""));
+  });
+
+  it("#8563: notes with only a § line between them are separate, and removing one leaves the rest", () => {
+    const content = "Likes tea.\n§\nThe server is in Oslo.\nIt restarts on Sundays.\n§\n- Runs.\n";
+    expect(texts(content)).toEqual([
+      "Likes tea.",
+      "The server is in Oslo.\nIt restarts on Sundays.",
+      "Runs.",
+    ]);
+    expect(texts(content.replaceAll("\n", "\r\n"))).toEqual(texts(content));
+    const rest = cutMemoryItem(content, memoryItems(content)[1]!)!;
+    expect(texts(rest)).toEqual(["Likes tea.", "Runs."]);
+    // The sign among other words is one of them.
+    expect(texts("See § 4 of the lease.\n")).toEqual(["See § 4 of the lease."]);
   });
 
   it("F-212: an added item goes at the end and leaves what is there as it was", () => {

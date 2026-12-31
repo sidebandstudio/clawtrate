@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   ClaudeAdapter,
   type ClaudeAdapterOptions,
@@ -102,7 +103,12 @@ async function firstRuns() {
   const version = Promise.withResolvers<{ code: number; stdout: string; stderr: string }>();
   const startProgram: StartProgram = () => ({ ended: version.promise, stop() {} });
   const clock = manualClock();
-  const record = testRecord(recordPath(), { newId: randomUUID });
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
+  // The record's bot is on Claude Code as well, so its runs are on the bot's own plan.
+  const db = new DatabaseSync(path);
+  db.exec("UPDATE bots SET agent = 'claude'");
+  db.close();
   const runner = createTurnRunner({
     record,
     agents: new Map([
@@ -155,6 +161,13 @@ async function firstRuns() {
   const statuses = () => turns().map((turn) => turn.failureKind ?? turn.status);
   const stop = (turnId: string) =>
     record.commit({ id: randomUUID(), kind: "turn.stop", payload: { turnId }, at: clock.now() });
+  /** Try again on the message `messageId`, as an app sends it. */
+  const again = (messageId: string) => {
+    const { text } = sent().find((each) => each.id === messageId)!;
+    const payload = { taskId, text, again: messageId };
+    return record.commit({ id: randomUUID(), kind: "message.send", payload, at: clock.now() })
+      .receipt;
+  };
   /** Send now on the waiting message `text`. */
   const sendNow = (text: string) => {
     const messageId = sent().find((each) => each.text === text)!.id;
@@ -167,6 +180,7 @@ async function firstRuns() {
       programs,
       clock,
       send,
+      again,
       sendNow,
       times,
       statuses,
@@ -243,6 +257,24 @@ it("#6228: a message Claude Code took before it ended stays in that run and isn'
   await settled();
   expect(e.statuses()).toEqual(["process-ended"]);
   expect(e.times("Extra")).toBe(1);
+});
+
+it("#6185: a message Claude Code took and never answered goes along with Try again, once", async () => {
+  const e = await endsWithExtra(["queued", "started"]);
+  const first = e.sent()[0]!.id;
+  const { error, made } = e.again(first);
+  expect(error).toBeNull();
+  // Pressed once more, it is the message the first press made.
+  expect(e.again(first)).toMatchObject({ error: null, made: [made[0]] });
+  const words = e.sent().flatMap(({ role, text }) => (role === "person" ? [text] : []));
+  expect(words).toEqual(["First", "Extra", "First\n\nExtra"]);
+  e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+  await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+  await vi.waitFor(() => expect(e.programs[1]!.got).toHaveLength(1));
+  e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+  await settled();
+  expect(e.times("Extra")).toBe(2);
+  expect(e.programs).toHaveLength(2);
 });
 
 it("#6093: a message given to a Claude Code that never says what it takes isn't given again when it ends", async () => {

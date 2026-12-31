@@ -8,19 +8,29 @@ import { hashText } from "../../src/bots/files.ts";
 import { createBot } from "../../src/bots/index.ts";
 import { botCallers, botReaders } from "../../src/bots/work.ts";
 import { listMemory, listProfile, watchMemory } from "../../src/memory/index.ts";
-import { createTask, recordPath, testRecord } from "../helpers.ts";
+import { createTask, recordPath, testAccess, testRecord } from "../helpers.ts";
 import { manualClock, owner, serve } from "../socket.ts";
 
 const disk = vi.hoisted(() => ({
   replacing: undefined as ((path: string) => void) | undefined,
   held: undefined as string | undefined,
+  /** Held for one opening alone. */
+  heldOnce: undefined as string | undefined,
+  /** What nothing can be looked up at. */
+  closed: undefined as string | undefined,
 }));
 vi.mock("node:fs", async (load) => {
   const fs = await load<typeof Fs>();
   return {
     ...fs,
+    lstatSync(...args: Parameters<typeof fs.lstatSync>) {
+      if (args[0] === disk.closed) throw Object.assign(new Error("closed"), { code: "EACCES" });
+      return fs.lstatSync(...args);
+    },
     openSync(...args: Parameters<typeof fs.openSync>) {
-      if (args[0] === disk.held) throw Object.assign(new Error("held"), { code: "EBUSY" });
+      const once = args[0] === disk.heldOnce;
+      if (once) disk.heldOnce = undefined;
+      if (once || args[0] === disk.held) throw Object.assign(new Error("held"), { code: "EBUSY" });
       return fs.openSync(...args);
     },
     rmSync(...args: Parameters<typeof fs.rmSync>) {
@@ -36,6 +46,8 @@ vi.mock("node:fs", async (load) => {
 afterEach(() => {
   disk.replacing = undefined;
   disk.held = undefined;
+  disk.heldOnce = undefined;
+  disk.closed = undefined;
 });
 
 const botId = "bot-1";
@@ -441,6 +453,45 @@ it("#6117: unreadable bot settings stop a save after its original half second", 
   expect(e.read()).toBe(before);
   disk.held = undefined;
   expect(await e.answered(e.save())).toMatchObject({ ok: true });
+});
+
+const NOT_VERIFIED =
+  "Clawtrate couldn't verify this bot's settings. Close any program using them and try again.";
+
+it.each([
+  ["settings can't be read", "held", "bot.json"],
+  ["folder can't be looked at", "closed", "."],
+] as const)("#8610: a save while the bot's %s changes nothing", async (_what, how, name) => {
+  const e = await setUp("MEMORY.md");
+  const access = testAccess(e.record, e.db, botId);
+  disk[how] = join(e.botsRoot, botId, name);
+  const saved = e.save();
+  for (let n = 0; n < 6; n++) {
+    await e.ping();
+    e.clock.advance(100);
+  }
+  expect(await e.answered(saved)).toMatchObject({ ok: false, reason: NOT_VERIFIED });
+  expect(e.read()).toBe(before);
+  // Neither would come back with the folder.
+  expect(access()).toEqual({ connection_grants: 1, chat_links: 1 });
+  expect(e.record.view((state) => state.bot(botId)?.status)).toBe("ready");
+  disk[how] = undefined;
+  expect(await e.answered(e.save())).toMatchObject({ ok: true });
+  expect(access()).toEqual({ connection_grants: 1, chat_links: 1 });
+});
+
+it("#8610: settings held for one look don't let a save into another bot's folder", async () => {
+  const e = await setUp("references/list.md");
+  const settings = join(e.botsRoot, botId, "bot.json");
+  const other = { ...JSON.parse(readFileSync(settings, "utf8")), createdAt: 5 };
+  writeFileSync(settings, JSON.stringify(other));
+  const add = () => botCallers(e)["bot.reference.add"]!({ botId, name: "list.md", text: "Eggs." });
+  disk.heldOnce = settings;
+  expect(add()).toEqual({ refused: NOT_VERIFIED });
+  expect(disk.heldOnce).toBeUndefined();
+  expect(e.read()).toBe(before);
+  expect(add()).toEqual({ refused: expect.stringContaining("folder is missing") });
+  expect(e.read()).toBe(before);
 });
 
 it.each(["new record", "new folder with copied settings"])(
