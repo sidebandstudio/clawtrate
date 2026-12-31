@@ -3553,7 +3553,7 @@ describe("a look cut short", () => {
   });
 
   it("#8989: no app is told the file of a program that doesn't start, a Member's or an Owner's", async () => {
-    const file = "2049 77 512 1 /home/someone/.local/bin/claude";
+    const file = "2049 77 512 1 /opt/tools/bin/claude";
     /** All that an app is told of one subscription's look. */
     const TOLD =
       "subscription agent state plan signedOutBecause launcherRefused sameCopy checkFailed " +
@@ -3615,7 +3615,7 @@ describe("a look cut short", () => {
       member.send({ t: "follow", stream: "shell" });
       const shell = await until(member, (frame) => frame.t === "shell");
       expect(shell.agents).toMatchObject([{ agent: "claude", sameCopy: true }]);
-      for (const each of told) expect(each).not.toContain("/home/someone");
+      for (const each of told) expect(each).not.toContain("/opt/tools");
     }
   });
 
