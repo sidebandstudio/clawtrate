@@ -37,9 +37,13 @@ setUpRailWorld();
 const kept = new Map<string, string>();
 let full = false;
 /** Whether it refuses what is written under `name`, a shorter value too. It still lets one go. */
-let refuses: (name: string) => boolean = () => false;
+let refuses: (name: string, value: string) => boolean = () => false;
 /** Whether it doesn't let go of what is under `name` either: then nothing can be written down. */
 let locks: (name: string) => boolean = () => false;
+/** What the engine says to a command, or how it fails; undefined where it does as ever. */
+let engine: (command: BridgeCommand) => unknown = () => undefined;
+/** The messages that wait in the chat. */
+let outbox: unknown[] = [];
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   vi.stubGlobal("requestAnimationFrame", () => 1);
@@ -51,7 +55,7 @@ beforeEach(() => {
     key: (at: number) => [...kept.keys()][at] ?? null,
     getItem: (name: string) => kept.get(name) ?? null,
     setItem: (name: string, value: string) => {
-      if (refuses(name)) throw new Error("QuotaExceededError");
+      if (refuses(name, value)) throw new Error("QuotaExceededError");
       if (full && value.length > (kept.get(name)?.length ?? 0))
         throw new Error("QuotaExceededError");
       kept.set(name, value);
@@ -68,6 +72,8 @@ afterEach(() => {
   kept.clear();
   full = disk.held = false;
   refuses = locks = () => false;
+  engine = () => undefined;
+  outbox = [];
 });
 
 const none = () => {};
@@ -102,6 +108,8 @@ async function start(dir: string | null, task = "t1") {
   const invoke = async (command: BridgeCommand): Promise<unknown> => {
     const waiting = answerWaitingFiles(command, files, () => false);
     if (waiting) return waiting.answer;
+    const said = await engine(command);
+    if (said !== undefined) return said;
     if (command.type === "listArchived") return { tasks: [], more: false };
     if (command.type === "readComposerMenu") return [];
     if (command.type === "releaseAttachments") return files.release(command.attachmentIds);
@@ -141,7 +149,13 @@ async function start(dir: string | null, task = "t1") {
   const box = () =>
     createElement(Box, {
       ...{ bot: { id: "ada", name: "Ada" }, gateway: "engine:garden", gatewayId: "garden" },
-      ...{ ...shown, transcript: TRANSCRIPT, connected: true, canAnswer: true, newTasks: true },
+      ...{
+        ...shown,
+        transcript: { ...TRANSCRIPT, outbox },
+        connected: true,
+        canAnswer: true,
+        newTasks: true,
+      },
       ...{ notesHost: {}, quoteWrap: {}, notices: [], focusRef: { current: null } },
       ...{ attachFiles, onAnnounce: none, onLateFiles: none, onReview: none, onNotice: none },
       ...{ onDismissNotice: none, onClearNotices: none },
@@ -218,6 +232,8 @@ async function start(dir: string | null, task = "t1") {
       const { props } = tree.root.findAllByProps({ "data-testid": "send" })[0]!;
       return { off: props.disabled as unknown, why: props["aria-description"] as unknown };
     },
+    /** The words in the box. */
+    typed: () => (field() as unknown as { value: string }).value,
     /** Every word the box shows. */
     words: () => drawnText(tree.root),
     /** What the box says of files that weren't kept. */
@@ -1654,5 +1670,267 @@ it.each([
     await app.press();
     expect(app.sent.at(-1)).toEqual({ text: "And this", files: ["The moss."] });
     await app.exit();
+  },
+);
+
+/** Sends what is in the box, and gives what went. */
+async function goes(app: App) {
+  const went: [text: string, files: number][] = [];
+  engine = (command) => {
+    if (command.type !== "sendMessage") return undefined;
+    went.push([command.text, command.attachmentIds?.length ?? 0]);
+    return { messageId: "m3" };
+  };
+  await app.press();
+  return went;
+}
+
+/** plan.txt and beds.txt are in the box with the words, plan.txt or the other one on the engine. */
+async function onePerList(dir: string, onEngine: string) {
+  const before = await start(dir);
+  await before.type("Water these");
+  const other = onEngine === "plan.txt" ? "beds.txt" : "plan.txt";
+  await before.add(other, `In ${other}`);
+  await waitUntil(() => named().length === 1 && before.has(named()[0]!.id), "one saved");
+  await settled();
+  await before.exit();
+  const info = { id: "e1", fileName: onEngine, mimeType: "text/plain", sizeBytes: 13 };
+  kept.set(LIST.replace("held", "engine"), JSON.stringify([info]));
+  kept.set(ORDER, JSON.stringify(["e1", named()[0]!.id]));
+  const app = await start(dir);
+  expect([app.chips().length, app.lost()]).toEqual([2, []]);
+  return app;
+}
+
+it.each(["beds.txt", "plan.txt"])(
+  "#8642: a file taken off never goes unasked at the next start once the other one is sent, where its list can't be changed (on the engine: %s)",
+  async (onEngine) => {
+    const dir = join(tempDir("removed-file-"), "waiting-files");
+    const app = await onePerList(dir, onEngine);
+    const list = onEngine === "plan.txt" ? LIST.replace("held", "engine") : LIST;
+    disk.held = true;
+    refuses = EVERY;
+    locks = (name) => name === list;
+    await app.takeOff("plan.txt");
+    expect(app.chips()).toHaveLength(1);
+    expect(app.lost()).toEqual([stuckNote("plan.txt")]);
+    expect(await goes(app)).toEqual([["Water these", 1]]);
+    // Nor in this window, by the minute's look or in the box drawn again.
+    await app.minute();
+    await app.reopenChat();
+    expect(app.chips()).toEqual([]);
+    await app.exit();
+    working();
+
+    for (let starts = 0; starts < 2; starts += 1) {
+      const later = await start(dir);
+      expect(later.chips().join()).toContain("plan.txt");
+      expect(later.lost()).toEqual([CHECK]);
+      await later.type("And the hedge");
+      expect(await goes(later)).toEqual([]);
+      await later.exit();
+    }
+    const last = await start(dir);
+    for (const name of ["plan.txt", "beds.txt"]) await last.takeOff(name);
+    expect(await goes(last)).toEqual([["And the hedge", 0]]);
+    await last.exit();
+  },
+);
+
+it("#8642: once the storage works again in the same window, a file taken off is gone from it, and so is the one that was sent", async () => {
+  const dir = join(tempDir("removed-file-"), "waiting-files");
+  const app = await onePerList(dir, "beds.txt");
+  disk.held = true;
+  refuses = EVERY;
+  locks = (name) => name === LIST;
+  await app.takeOff("plan.txt");
+  expect(await goes(app)).toEqual([["Water these", 1]]);
+  working();
+  await app.minute();
+  expect([kept.has(LIST), kept.has(LIST.replace("held", "engine"))]).toEqual([false, false]);
+  await app.type("And the hedge");
+  expect(await goes(app)).toEqual([["And the hedge", 0]]);
+  await app.exit();
+});
+
+const SENDING = "clawtrate.draft-sending.";
+const isCopy = (name: string) => name.startsWith(SENDING);
+/** The copies the storage has of messages on their way. */
+const copies = () => [...kept].filter(([name]) => isCopy(name)).map(([, value]) => value);
+const BACK = [
+  { id: "f1", fileName: "plan.txt", mimeType: "text/plain", sizeBytes: 13 },
+  { id: "f2", fileName: "beds.txt", mimeType: "text/plain", sizeBytes: 11 },
+];
+/** From now on the storage has no more room than what it holds takes. */
+function fillUp() {
+  const size = () => [...kept].reduce((sum, [name, value]) => sum + name.length + value.length, 0);
+  const { setItem } = localStorage;
+  const most = size();
+  localStorage.setItem = (name, value) => {
+    const was = kept.has(name) ? name.length + kept.get(name)!.length : 0;
+    if (size() - was + name.length + value.length > most) throw new Error("QuotaExceededError");
+    setItem(name, value);
+  };
+}
+/**
+ * The message is in the box again with both files, after `how`. `fault` came once its copy was kept
+ * and before the engine answered.
+ */
+async function backInBox(dir: string, how: string, fault: () => void) {
+  if (how === "Edit") {
+    outbox = [
+      {
+        ...{ id: "m2", text: "Water these", mode: "queue", status: "queued", runId: "r2" },
+        ...{ messageSeq: null, leftAt: 1, createdAt: 1, error: null, quotes: [] },
+        attachments: BACK.map(({ id: _, ...file }) => file),
+      },
+    ];
+    engine = (command) => {
+      if (command.type === "findSent") return { found: "taken-back", reason: "" };
+      if (command.type !== "takeBackMessage") return undefined;
+      if (!command.look) fault();
+      return { text: "Water these", links: [], attachments: BACK };
+    };
+    const app = await start(dir);
+    await app.choose("Edit");
+    outbox = [];
+    await app.limit(null);
+    expect([app.typed(), app.chips().length]).toEqual(["Water these", 2]);
+    return app;
+  }
+  const app = await start(dir);
+  await app.type("Water these");
+  await app.add("plan.txt", "The old plan.");
+  await app.add("beds.txt", "Beds first.");
+  await waitUntil(() => named().length === 2 && named().every(({ id }) => app.has(id)), "saved");
+  await settled();
+  engine = ({ type }) => {
+    if (type !== "sendMessage") return type === "findSent" ? { found: "not-sent" } : undefined;
+    fault();
+    throw new Error("Your bot has no room for this.");
+  };
+  await app.press();
+  expect([app.typed(), app.chips().length]).toEqual(["Water these", 2]);
+  return app;
+}
+
+it.each([
+  ["a send that failed", "full"],
+  ["a send that failed", "locked"],
+  ["Edit", "full"],
+  ["Edit", "locked"],
+])(
+  "#8642: after %s, a file taken off stays off at the next start and no words are repeated, where the copy can't be deleted (storage: %s)",
+  async (how, state) => {
+    const dir = join(tempDir("removed-file-"), "waiting-files");
+    const app = await backInBox(dir, how, () => {
+      locks = isCopy;
+      if (state === "full") fillUp();
+    });
+    await app.takeOff("plan.txt");
+    expect(app.chips()).toHaveLength(1);
+    // Other words than those of the copy: with the same ones a start can tell that they are back.
+    await app.type("Water these today");
+    await app.exit();
+    working();
+
+    const later = await start(dir);
+    expect(later.typed()).toBe("Water these today");
+    expect(later.chips()).toEqual([expect.stringContaining("beds.txt")]);
+    expect(later.lost()).toEqual([]);
+    expect(await goes(later)).toEqual([["Water these today", 1]]);
+    await later.exit();
+  },
+);
+
+it.each(["a send that failed", "Edit"])(
+  "#8642: after %s, a file its undeletable copy would bring back stays on the message until it can be taken off",
+  async (how) => {
+    const dir = join(tempDir("removed-file-"), "waiting-files");
+    const app = await backInBox(dir, how, () => {
+      locks = isCopy;
+      refuses = isCopy;
+    });
+    expect(copies()).toHaveLength(1);
+    await app.takeOff("plan.txt");
+    expect(app.chips()).toHaveLength(2);
+    expect(app.lost()).toEqual([REFUSED]);
+    await app.press();
+    // The box drawn again has it as it was: once.
+    await app.reopenChat();
+    expect([app.typed(), app.chips().length]).toEqual(["Water these", 2]);
+    expect(app.lost()).toEqual([REFUSED]);
+
+    working();
+    await app.choose("Try again");
+    expect(app.chips()).toEqual([expect.stringContaining("beds.txt")]);
+    expect([app.lost(), copies()]).toEqual([[], []]);
+    await app.type("Water these today");
+    await app.exit();
+
+    const later = await start(dir);
+    expect(later.typed()).toBe("Water these today");
+    expect(later.chips()).toEqual([expect.stringContaining("beds.txt")]);
+    expect(await goes(later)).toEqual([["Water these today", 1]]);
+    await later.exit();
+  },
+);
+
+it("#8642: a copy that couldn't be deleted goes once the storage lets it, with nothing taken off", async () => {
+  const dir = join(tempDir("removed-file-"), "waiting-files");
+  const app = await backInBox(dir, "a send that failed", () => {
+    locks = isCopy;
+    refuses = isCopy;
+  });
+  await app.type("Water these today");
+  expect(copies()).toHaveLength(1);
+  working();
+  await app.minute();
+  expect(copies()).toEqual([]);
+  await app.exit();
+  const later = await start(dir);
+  expect(later.typed()).toBe("Water these today");
+  expect(later.chips()).toHaveLength(2);
+  await later.exit();
+});
+
+it.each([
+  ["the copy can be changed", false],
+  ["it can't be", true],
+])(
+  "#8642: a file taken off while the engine is asked about its message stays off once that says it didn't go (%s)",
+  async (_, isFixed) => {
+    const dir = join(tempDir("removed-file-"), "waiting-files");
+    const before = await backInBox(dir, "a send that failed", () => {
+      locks = isCopy;
+      // It takes that the words are back, not why, and then nothing more.
+      refuses = (name, value) =>
+        isCopy(name) && (value.includes('"said"') || copies().join().includes('"back"'));
+    });
+    await before.exit();
+    working();
+    expect(copies()).toHaveLength(1);
+
+    const answer = Promise.withResolvers<unknown>();
+    engine = ({ type }) => (type === "findSent" ? answer.promise : undefined);
+    const app = await start(dir);
+    expect(app.chips()).toHaveLength(2);
+    if (isFixed) refuses = isCopy;
+    await app.takeOff("plan.txt");
+    expect(app.chips()).toHaveLength(isFixed ? 2 : 1);
+    expect(app.lost()).toEqual(isFixed ? [REFUSED] : []);
+    working();
+    await act(async () => answer.resolve({ found: "not-sent" }));
+    await settled();
+    expect(app.typed()).toBe("Water these");
+    expect(app.chips()).toHaveLength(isFixed ? 2 : 1);
+    expect(app.chips().join()).toContain("beds.txt");
+    expect(copies()).toEqual([]);
+    await app.exit();
+
+    const later = await start(dir);
+    expect(later.typed()).toBe("Water these");
+    expect(later.chips()).toHaveLength(isFixed ? 2 : 1);
+    await later.exit();
   },
 );

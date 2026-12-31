@@ -372,6 +372,13 @@ export function mayHaveLeft(key: string): boolean {
   return isUnsure(key);
 }
 
+/** When a list of the draft `key` is written: first the one with what left first, and can't go yet. */
+function turnOf(key: string, list: readonly AttachmentInfo[]): number {
+  const gone = stuckFilesOf(key);
+  const at = gone.findIndex(({ id }) => list.some((each) => each.id === id));
+  return at < 0 ? gone.length : at;
+}
+
 /**
  * Writes down that the person takes `file` off the draft `key`, before anything else goes of it. A
  * start then has it off, or asks. False where neither can be written: then it must stay on the
@@ -396,16 +403,22 @@ export function takesOff(key: string, file: Attached): boolean {
     const rest = without(saved.files, gone);
     if (!saved.files.some(({ id }) => id === info.id)) done = true;
     else {
+      /** What left before would be alone, with nothing to ask of it. */
+      let isAlone = false;
       if (!asks || rest.length !== 1 || putAsk(key))
-        for (const [at, name] of names.entries()) {
-          const left = without(saved.lists[at]!, gone);
-          if (left.length < saved.lists[at]!.length) put(name, left);
+        for (const [list, name] of saved.lists
+          .map((each, at) => [each, names[at]!] as const)
+          .toSorted(([a], [b]) => turnOf(key, a) - turnOf(key, b))) {
+          const left = without(list, gone);
+          if (left.length === list.length || put(name, left)) continue;
+          isAlone = rest.length === 0 && stuck.has(key) && !putAsk(key);
+          if (isAlone) break;
         }
       const after = savedAt(key);
       const listed = after?.files ?? saved.files;
-      const back = without(listed, without(listed, gone));
+      const back = gone.filter(({ id }) => listed.some((each) => each.id === id));
       const isOff = back.length === 0 && !asks;
-      done = listed.length === 0 || isOff || mark(key, listed.length);
+      done = listed.length === 0 || isOff || (!isAlone && mark(key, listed.length));
       if (done && back.length > 0) setStuck(key, back);
       // Nothing is left to ask.
       if (isOff && listed.length > 0 && isAsked(key))
@@ -566,10 +579,8 @@ function setKept(key: string, files: readonly Attached[]): void {
   // Of one file alone a start asks only where the storage took that.
   const stays = lists.reduce((count, { now }) => count + now.length, 0);
   let holds = asks && !asked && stays === 1;
-  // What had left before goes first: only with it gone, or asked of, may the last file beside it go.
-  const isStuck = ({ was }: { was: readonly AttachmentInfo[] }) =>
-    without(was, stuckFilesOf(key)).length < was.length;
-  const inTurn = waits ? [...lists.filter(isStuck), ...lists.filter((l) => !isStuck(l))] : lists;
+  // Only with that gone, or asked of, may the last file beside it go.
+  const inTurn = lists.toSorted((a, b) => turnOf(key, a.was) - turnOf(key, b.was));
   for (const { name, was, now } of inTurn) {
     const others = holds ? without(was, now) : [];
     if (others.length > 0) {

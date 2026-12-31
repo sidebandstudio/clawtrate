@@ -16,6 +16,7 @@ import {
   takesOff,
   unsureFilesOf,
 } from "../src/kept-files.ts";
+import { endStale, keepsSend, keepSend, leavesSends } from "../src/kept-sends.ts";
 
 const TASK = "agent:otto:disk";
 const FILE = attachedAs({
@@ -366,5 +367,83 @@ describe("#8608: a draft's list the storage has no room to make longer", () => {
     expect(localStorage.getItem(held)).toBeNull();
     keepFiles(SCOPE, "other", []);
     expect(isUnsure(here)).toBe(false);
+  });
+});
+
+describe("#8642: the copy of a message that is over, which the storage doesn't let go of", () => {
+  const HERE = `engine:copies|${TASK}`;
+  const plan = { id: "h-1", fileName: "plan.txt", mimeType: "text/plain", sizeBytes: 1 };
+  const send = (id: string) => ({
+    ...{ id, at: 1, text: "Water these", handTo: null, chips: [], tasks: [], quotes: [] },
+    files: [{ name: plan.fileName, mimeType: "text/plain", bytes: 1, info: null, held: plan }],
+  });
+  const nameOf = (id: string) => `clawtrate.draft-sending.${HERE}|${id}`;
+  /** A storage that deletes nothing while `locked`, and takes nothing while `closed`. */
+  function storage() {
+    const kept = new Map<string, string>();
+    const state = { kept, locked: false, closed: false };
+    vi.stubGlobal("localStorage", {
+      get length() {
+        return kept.size;
+      },
+      key: (at: number) => [...kept.keys()][at] ?? null,
+      getItem: (name: string) => kept.get(name) ?? null,
+      setItem: (name: string, value: string) => {
+        if (state.closed) throw new Error("QuotaExceededError");
+        kept.set(name, value);
+      },
+      removeItem: (name: string) => {
+        if (state.locked) throw new Error("NoModificationAllowedError");
+        kept.delete(name);
+      },
+    });
+    onTestFinished(() => {
+      state.locked = state.closed = false;
+      endStale();
+      vi.unstubAllGlobals();
+    });
+    return state;
+  }
+
+  it("holds a file the engine gave back by another id, and no other file", () => {
+    const state = storage();
+    const copy = keepSend(HERE, send("s-1"));
+    state.locked = state.closed = true;
+    copy.settled();
+    expect(leavesSends(HERE, { ...plan, id: "e-9" })).toBe(false);
+    expect(leavesSends(HERE, { ...plan, id: "e-9", fileName: "beds.txt" })).toBe(true);
+    expect(leavesSends("engine:copies|other", plan)).toBe(true);
+    expect(keepsSend("s-1")).toBe(false);
+    state.closed = false;
+    expect(leavesSends(HERE, { ...plan, id: "e-9" })).toBe(true);
+    expect(state.kept.get(nameOf("s-1"))).toBe("null");
+    state.locked = false;
+    endStale();
+    expect(state.kept.has(nameOf("s-1"))).toBe(false);
+  });
+
+  it("is a message again once it is kept under the same id, and then stays", () => {
+    const state = storage();
+    const first = keepSend(HERE, send("s-2"));
+    state.locked = state.closed = true;
+    first.settled();
+    const again = keepSend(HERE, send("s-2"));
+    state.locked = state.closed = false;
+    endStale();
+    expect(again.kept()).toBe(true);
+    expect(keepsSend("s-2")).toBe(true);
+    again.settled();
+    expect(state.kept.size).toBe(0);
+  });
+
+  it("doesn't keep the host from hearing which files are still named", async () => {
+    const state = storage();
+    state.kept.set(nameOf("s-3"), "null");
+    state.kept.set(nameOf("s-4"), JSON.stringify(send("s-4")));
+    vi.resetModules();
+    const { followHeldFiles } = await import("../src/kept-files.ts");
+    const invoke = vi.fn(async () => []);
+    followHeldFiles({ info: { kind: "desktop" }, invoke, send: invoke } as never)();
+    expect(invoke).toHaveBeenCalledWith({ type: "sweepAttachments", attachmentIds: [plan.id] });
   });
 });
