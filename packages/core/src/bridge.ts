@@ -4437,8 +4437,12 @@ function replyQuotes(value: unknown): ReplyQuote[] {
 }
 
 function messageText(value: unknown): string {
-  if (typeof value !== "string" || value.length > MAX_MESSAGE_CHARS)
-    throw new Error("invalid text");
+  if (typeof value !== "string") throw new Error("invalid text");
+  // The box shows this under the words it puts back.
+  if (value.length > MAX_MESSAGE_CHARS)
+    throw new Error(
+      `A message can have up to ${MAX_MESSAGE_CHARS.toLocaleString("en-US")} characters. Shorten it, or add the text as a file.`,
+    );
   return value;
 }
 
@@ -4446,7 +4450,13 @@ function messageText(value: unknown): string {
 const MAX_PROTOCOL_OPTIONS = 64;
 
 function answer(item: unknown): QuestionAnswer {
-  if (typeof item === "string" && item.length <= MAX_ANSWER_CHARS) return item;
+  if (typeof item === "string") {
+    if (item.length > MAX_ANSWER_CHARS)
+      throw new Error(
+        `An answer can have up to ${MAX_ANSWER_CHARS.toLocaleString("en-US")} characters. Shorten it.`,
+      );
+    return item;
+  }
   if (item !== null && typeof item === "object" && !Array.isArray(item)) {
     const entries = Object.entries(item as Record<string, unknown>);
     const option = (item as { option?: unknown }).option;

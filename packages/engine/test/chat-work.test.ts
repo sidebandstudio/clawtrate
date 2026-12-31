@@ -2719,6 +2719,27 @@ it("#6218: a message that waits, already settled for its chat, goes too once its
   expect([f.opened.length, f.posts]).toEqual([1, []]);
 });
 
+it("#8885: two messages that wait, already settled for their chat, go in one look once their work may not go on", async () => {
+  const { f, linked } = await atWork();
+  const first = f.ask(linked, [...asks("ls", "command", "ls"), say("Listed.")]);
+  await f.card(first.turnId);
+  const asked = [first, f.ask(linked), f.ask(linked)];
+  const ids = f.record.view((state) => asked.map((each) => state.turn(each.turnId)!.messageId));
+  // With none left open, the look itself takes each back, and each one taken back is looked at too.
+  f.db.exec("UPDATE chat_events SET state = 'settled', outcome = 'ended'");
+  f.db.exec("UPDATE chat_links SET work = work + 1");
+  expect(() => f.chat.sweep()).not.toThrow();
+  expect(await f.over(first.turnId)).toBe("stopped");
+  const left = f.record.view((state) => state.messages(first.taskId));
+  expect(left.filter(({ role }) => role === "person").map(({ id }) => id)).toEqual([ids[0]]);
+  expect(asked.map(({ turnId }) => f.record.view((state) => state.turn(turnId)?.status))).toEqual([
+    "stopped",
+    undefined,
+    undefined,
+  ]);
+  expect([f.opened.length, f.posts]).toEqual([1, []]);
+});
+
 it("#4187: a call of the engine's tools after the right ended is refused, even before anything swept", async () => {
   const f = await open({ team: true });
   const linked = f.working(SAM);
