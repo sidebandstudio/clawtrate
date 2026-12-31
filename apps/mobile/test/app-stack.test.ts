@@ -2621,8 +2621,13 @@ describe("F-207: a tapped notification", () => {
       machines.set([ended]);
       lostMachine.set(other);
     });
+    // Beside another that says the same, this one isn't told apart by it.
+    await act(async () => {
+      machines.set([pair(machines, 3, true)]);
+      lostMachine.set(ended);
+    });
     expect(vi.mocked(Alert.alert).mock.calls.map(([title]) => title)).toEqual(
-      [where, "Forge"].map((name) => `This iPhone is no longer connected to ${name}.`),
+      [where, "Forge", "Forge"].map((name) => `This iPhone is no longer connected to ${name}.`),
     );
   });
 
