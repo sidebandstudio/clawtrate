@@ -7,6 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { writeFileSync } from "node:fs";
 import { join, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { AgentLook } from "../src/adapter.ts";
 import { acpFileOnWindows, findAcpProgram } from "../src/acp/launch.ts";
 import { OPENCODE } from "../src/acp/opencode.ts";
 import { ClaudeAdapter } from "../src/claude/adapter.ts";
@@ -855,16 +856,55 @@ describe("#5684: a launcher on Windows that Clawtrate doesn't start", () => {
       const files = madeUp({ [`${FOLDER}\\${name}.cmd`]: "@echo made up\r\n" });
       const path = `${FOLDER};C:\\Other`;
       expect(await looks(files, path)(name)).toEqual({ found: false, launcherRefused: true });
-      // What the search for the program asks anyway, and nothing for the launcher on top of it: the
-      // second time its .cmd is opened, to see whether npm or pnpm wrote it.
+      // What the search for the program asks anyway, and for the launcher only its .bat on top of it.
+      // The second time its .cmd is opened, to see whether npm or pnpm wrote it.
       expect(files.asked).toEqual([
         `${FOLDER}\\${name}.exe`,
         `${FOLDER}\\${name}.cmd`,
+        `${FOLDER}\\${name}.bat`,
         `${FOLDER}\\${name}.cmd`,
         `C:\\Other\\${name}.exe`,
         `C:\\Other\\${name}.cmd`,
+        `C:\\Other\\${name}.bat`,
       ]);
       expect(files.heads.map(([path]) => path)).toEqual([`${FOLDER}\\${name}.cmd`]);
+    });
+
+    it(`#9023: ${name}: a .bat alone is said to be there too, and is never opened or started`, async () => {
+      const files = madeUp({ [`${FOLDER}\\${name}.bat`]: "@echo made up\r\n" });
+      expect(await looks(files, `C:\\Other;${FOLDER}`)(name)).toEqual({
+        found: false,
+        launcherRefused: true,
+      });
+      expect(files.heads).toEqual([]);
+    });
+
+    it(`#9023: ${name}: a slow folder keeps a look waiting no longer for the .bat: its two launchers are asked for at the same moment`, async () => {
+      const share = "\\\\server\\tools";
+      const made = madeUp({});
+      const waiting: [path: string, answer: () => void][] = [];
+      const files: WindowsFiles = {
+        ...made,
+        isFile: async (path) => {
+          await new Promise<void>((answer) => waiting.push([path, answer]));
+          return made.isFile(path);
+        },
+      };
+      let answer: AgentLook | undefined;
+      void looks(files, share)(name).then((found) => (answer = found));
+      // What the share is asked before each of its answers: as many waits as with the .cmd alone.
+      const waits: string[][] = [];
+      while (answer === undefined && waits.length < 5) {
+        await sleep(1);
+        const asked = waiting.splice(0);
+        if (asked.length > 0) waits.push(asked.map(([path]) => path));
+        for (const [, answers] of asked) answers();
+      }
+      expect(waits).toEqual([
+        [`${share}\\${name}.exe`],
+        [`${share}\\${name}.cmd`, `${share}\\${name}.bat`],
+      ]);
+      expect(answer).toEqual({ found: false });
     });
 
     it(`#5684: ${name}: npm's own launcher whose program is gone is said to be there`, async () => {
@@ -880,8 +920,8 @@ describe("#5684: a launcher on Windows that Clawtrate doesn't start", () => {
       const other = name === "claude" ? "codex" : "claude";
       const files = madeUp({
         [`${FOLDER}\\${other}.cmd`]: "made up",
+        [`${FOLDER}\\${other}.bat`]: "made up",
         [`${FOLDER}\\${name}.ps1`]: "made up",
-        [`${FOLDER}\\${name}.bat`]: "made up",
         [`${FOLDER}\\${name}`]: "made up",
         [`C:\\Elsewhere\\${name}.cmd`]: "made up",
       });

@@ -445,16 +445,21 @@ export async function windowsProgramOnPath(
 }
 
 /**
- * `files` for one search of the PATH for `name`, and whether that search met a `<name>.cmd`: where
- * it found no program, that is a launcher Clawtrate doesn't start. Nothing is asked for it that the
- * search doesn't ask anyway, so a slow PATH folder costs a look no more time.
+ * `files` for one search of the PATH for `name`, and whether that search met a `<name>.cmd` or a
+ * `<name>.bat`: where it found no program, that is a launcher Clawtrate doesn't start. The search
+ * asks for the `.cmd` anyway. The `.bat` is asked for at the same moment, so a slow PATH folder
+ * costs a look no more time, and it is never opened.
  */
 export function notingLauncher(name: string, files: WindowsFiles) {
   let met = false;
   const isFile = async (path: string) => {
-    const there = await files.isFile(path);
-    met ||= there && win32.basename(path) === `${name}.cmd`;
-    return there;
+    if (win32.basename(path) !== `${name}.cmd`) return files.isFile(path);
+    const [cmd, bat] = await Promise.all([
+      files.isFile(path),
+      files.isFile(win32.join(win32.dirname(path), `${name}.bat`)),
+    ]);
+    met ||= cmd || bat;
+    return cmd;
   };
   return { files: { ...files, isFile }, met: () => met };
 }
