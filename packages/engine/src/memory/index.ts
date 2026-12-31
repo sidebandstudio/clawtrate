@@ -555,9 +555,15 @@ export function remember(
       const after = memoryItems(next);
       // Compared as it would be saved: `**Likes tea.**` is saved as `Likes tea.`.
       const added = after.length === items.length + 1 ? after.at(-1)!.text : undefined;
-      const there = items.find((item) =>
-        reference ? item.text === added : oneLine(item.text) === oneLine(added ?? line),
+      const words = oneLine(added ?? line);
+      const alike = items.filter((item) =>
+        reference ? item.text === added : oneLine(item.text) === words,
       );
+      // A bot can repeat a link from any of several notes with the same label.
+      const links = source.by === "bot" ? linksOf(line) : "";
+      const there = links
+        ? alike.find((item) => linksOf(sourceText(content, item)) === links)
+        : alike[0];
       if (there !== undefined) {
         saved = { text: there.text, existed: true };
         return undefined;
@@ -567,7 +573,6 @@ export function remember(
         // A bot saves to MEMORY.md, but the person may have corrected its own USER.md.
         // Both share an archive. Follow each correction only in the file where it was made.
         const past = archivedReplacements(place, botId, file);
-        const words = oneLine(added ?? line);
         for (const each of scope === "bot" ? BOT_FILES : [file]) {
           const changes = past.filter((entry) => entry.file === each.path);
           const matches = changes.filter(
@@ -598,6 +603,7 @@ export function remember(
           throw new BotError("invalid", reason);
         }
       }
+      if (alike.length > 0) throw new BotError("invalid", asMessage(SAME_WORDS));
       // Appended inside an open comment or fence, it would be no item at all.
       if (added === undefined) {
         throw new BotError("invalid", "the end of that file would hide a new item");
