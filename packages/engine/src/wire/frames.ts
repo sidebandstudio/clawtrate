@@ -4174,6 +4174,8 @@ export interface ShellTask extends Task {
    * Never in the record, so a restart ends it. An app from before it ignores it.
    */
   loadsTools?: true;
+  /** Only while the engine checks an app for the task's running turn. */
+  checkingApp?: true;
   /**
    * In the last minutes before the time limit stops its run: how many whole minutes are left, as the
    * engine counts them. Absent while the run waits for the person. To an app that asks alone

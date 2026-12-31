@@ -100,6 +100,7 @@ import { removeSubscription, SETTING_CHANGE_TOOLS } from "./change-setting.ts";
 import { APPS_OFF } from "../apps/on.ts";
 import { makeWidget, updateWidget, widgetGuide } from "./widgets.ts";
 import { APP_TOOLS } from "./apps.ts";
+import { loadingTasks, type LoadingTasks } from "../turns/loading.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
@@ -389,6 +390,8 @@ export interface ToolEndpoint extends ToolGrants {
   readonly computer?: Record<string, DirectRequest | DirectCall>;
   /** The task whose bot waits while someone uses the engine's Mac, and each change of it. */
   readonly personAtMac?: MacTask;
+  /** Turns checking an app, including calls only identified by their receipt once done. */
+  readonly checkingApps?: Pick<LoadingTasks, "has" | "subscribe">;
   /** The task whose bot has the engine's Mac, where its screen can be watched. */
   readonly macSession?: MacSession;
   /** Why the turn can't have the engine's Mac now: another run has it. */
@@ -602,6 +605,13 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const stillAsking = new Set<string>();
   /** Runs under way that called the Mac's `computer` tool. */
   const onMac = new Set<string>();
+  const checkingApps = loadingTasks();
+  const checkingApp = (turnId: string) => {
+    // A second call in the same turn waits until the first has closed its browser.
+    if (checkingApps.has(turnId)) return null;
+    checkingApps.set(turnId, true);
+    return () => checkingApps.set(turnId, false);
+  };
   /** Runs under way whose question calls ended for their routine's next run (#5349). */
   const gaveWay = new Set<string>();
   /** Calls waiting on another task's turn, across the engine. */
@@ -1056,7 +1066,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           };
           const call = {
             ...context,
-            ...(turnId === undefined ? {} : { turnId }),
+            ...(turnId === undefined ? {} : { turnId, checkingApp: () => checkingApp(turnId) }),
             ...(offered && {
               offered: {
                 ...offered,
@@ -1371,6 +1381,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       waiter?.resolve(answer);
       return waiter !== undefined;
     },
+    checkingApps,
     usedMac: (turnId) => onMac.has(turnId),
     ...(computer &&
       options.computerHost && {

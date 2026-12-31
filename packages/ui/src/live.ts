@@ -4,6 +4,7 @@
 // (docs/design/conversation.md, sections 4, 5, 15, 16 and 17).
 
 import {
+  APP_UNPUBLISHED,
   widgetCall,
   engineRowTitle,
   newTaskMade,
@@ -462,6 +463,23 @@ export function failedCallKept(
   return failedCallEndedOn(run, ctx);
 }
 
+/** Offer another check only for the latest request, after the bot has finished its own retries.
+ * A later app call supersedes this one. Other actions, such as reading a file, do not. */
+export function appToRetry(run: Run | undefined) {
+  if (run?.state !== "completed") return;
+  const step = run.steps.findLast(
+    ({ engineTool }) => engineTool === "make_app" || engineTool === "revise_app",
+  );
+  const tool = step?.engineTool;
+  if (
+    (tool === "make_app" || tool === "revise_app") &&
+    step?.status === "failed" &&
+    step.toolCallId &&
+    step.result?.text === APP_UNPUBLISHED[tool]
+  )
+    return { runId: run.id, callId: step.toolCallId };
+}
+
 /** A run's last call, when it failed (`failedCallKept`). */
 export function failedCallEndedOn(
   run: Run,
@@ -679,6 +697,8 @@ export function statusLineFor(
     pausedOn?: string | undefined;
     /** The run waits while OpenCode loads the person's own tools (`Task.loadsTools`). */
     loadsTools?: boolean | undefined;
+    /** The turn whose app the engine is checking, including before a tool receipt arrives. */
+    checkingApp?: string | undefined;
     /** The minutes before the engine's time limit stops the run (`Task.limitIn`). */
     limitIn?: number | undefined;
     /** The calls that have just ended and still say they run (`phraseCallOf`). */
@@ -747,6 +767,17 @@ export function statusLineFor(
         ? `Paused on ${options.pausedOn}`
         : waitingForMac(typeof options.personAtMac === "string" ? options.personAtMac : "this Mac"),
       tone: "muted",
+      startedAt: null,
+      callId: null,
+    };
+  } else if (options.engine && options.checkingApp === run.id) {
+    view = {
+      state: "working",
+      badge: null,
+      phrase: "Still checking the app",
+      ownTool: true,
+      tool: "clawtrate",
+      tone: "live",
       startedAt: null,
       callId: null,
     };
@@ -837,6 +868,7 @@ export function statusLineFor(
     minutes !== null &&
     !options.pausedOn &&
     !options.personAtMac &&
+    options.checkingApp !== run.id &&
     canGoQuiet(run, transcript)
   )
     view.nothingNew = nothingNewWords(minutes);

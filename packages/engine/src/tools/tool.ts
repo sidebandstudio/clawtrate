@@ -132,6 +132,8 @@ export interface ToolContext {
    * reason is `SESSION_ENDED` for the last two, where the program didn't give the call up.
    */
   readonly signal: AbortSignal;
+  /** Show this turn's app check until released, or null while it already has one. */
+  checkingApp?(): (() => void) | null;
   /** Commits a command with the engine's own scope, under `id` when given, else one of its own. */
   commit(kind: string, payload: Payload, id?: string): CommitResult;
   /**
