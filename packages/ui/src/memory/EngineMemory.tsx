@@ -21,7 +21,7 @@ import { PlusIcon } from "../icons.tsx";
 import { PageAction } from "../settings/parts.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { BotNotes, NotePage } from "./BotNotes.tsx";
-import { NoteSharing } from "./NoteSharing.tsx";
+import { NoteSharing, type ShareFocus } from "./NoteSharing.tsx";
 import { PREVIEW_CONTEXT } from "./context-preview.ts";
 import { ContextPreview } from "./ContextPreview.tsx";
 import { noteMemoryChanged, useMemoryChanges } from "./memory-changes.ts";
@@ -312,17 +312,27 @@ export function useMemoryItems({
     [bridge, botId, online, revision, changes, visible, connection.connectedAt, missingFolder],
   );
 
+  // Undo re-creates the row. Match the lasting entry id on the next list, never a later refresh.
+  const shareFocus = useRef<ShareFocus | null>(null);
+  useEffect(() => {
+    // Sharing may have stopped while the note was missing. Undo still restored the note.
+    const pending = shareFocus.current;
+    shareFocus.current = null;
+    if (pending && !pending.teamId && visible && !loadError) announce("Memory saved");
+  }, [items, loadError, visible, announce]);
+
   /** Runs a change and says so once it is made; `failed` takes the reason when it isn't. */
   async function write(
     run: () => Promise<void>,
-    said: string,
+    said: string | ShareFocus,
     failed: (error: string) => void = setActionError,
   ): Promise<boolean> {
     setBusy(true);
     setActionError(null);
     try {
       await run();
-      announce(said);
+      if (typeof said === "string") announce(said);
+      else shareFocus.current = said;
       return true;
     } catch (error) {
       failed(errorText(error));
@@ -386,7 +396,7 @@ export function useMemoryItems({
         onSelect: () =>
           void write(
             () => edits.putBack(receipt),
-            "Memory saved",
+            item.entryId && item.sharedWith?.length ? { entryId: item.entryId } : "Memory saved",
             (error) => setLost({ text: receipt.words, error: notPutBack(error, whose) }),
           ),
       },
@@ -544,6 +554,13 @@ export function useMemoryItems({
                   connection={connection}
                   locked={locked || draft !== null}
                   write={write}
+                  stopButton={(teamId, button) => {
+                    const pending = shareFocus.current;
+                    if (!visible || !pending || pending.entryId !== item.entryId) return;
+                    if (pending.teamId !== undefined && pending.teamId !== teamId) return;
+                    shareFocus.current = null;
+                    button.focus();
+                  }}
                 />
               )}
           </div>

@@ -17,6 +17,9 @@ function whoGetsIt(names: string[], team: string, source: string) {
   return `${who} ${gets} in ${team}, and so do bots you add later. Clawtrate gives them none of ${source}'s other notes. Sharing doesn't change which files your bots can open.`;
 }
 
+/** A share names its team. Undo returns to the first team still sharing the note. */
+export type ShareFocus = { entryId: string; teamId?: string };
+
 export function NoteSharing({
   botId,
   bots,
@@ -29,6 +32,7 @@ export function NoteSharing({
   entryId,
   revision,
   write,
+  stopButton,
 }: {
   botId: string;
   bots: readonly Bot[];
@@ -40,7 +44,8 @@ export function NoteSharing({
   id: string;
   entryId: string;
   revision: string;
-  write: (run: () => Promise<void>, said: string) => Promise<boolean>;
+  write: (run: () => Promise<void>, said: string | ShareFocus) => Promise<boolean>;
+  stopButton: (teamId: string, button: HTMLButtonElement) => void;
 }) {
   const bridge = useBridge();
   const [choice, setChoice] = useState<string | null>(null);
@@ -48,8 +53,7 @@ export function NoteSharing({
   const opener = useRef<HTMLButtonElement>(null);
   const select = useRef<HTMLSelectElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
-  const status = useRef<HTMLDivElement>(null);
-  const focus = useRef<"opener" | "status" | null>(null);
+  const returnToOpener = useRef(false);
   const source = bots.find((bot) => bot.id === botId);
   const shared = teams.filter((t) => sharedWith.includes(t.id));
   const choices = teams.filter(
@@ -69,16 +73,13 @@ export function NoteSharing({
     if (choice !== null) (select.current ?? confirm.current)?.focus();
   }, [choice]);
   useEffect(() => {
-    if (!focus.current || locked || choice !== null) return;
-    const target = focus.current === "opener" ? opener.current : status.current;
-    if (target) {
-      target.focus();
-      focus.current = null;
-    }
+    if (!returnToOpener.current || locked || choice !== null || !opener.current) return;
+    returnToOpener.current = false;
+    opener.current.focus();
   }, [choice, locked, sharedWith, ended]);
   if (!source) return null;
   const cancel = () => {
-    focus.current = "opener";
+    returnToOpener.current = true;
     setChoice(null);
   };
   const share = async (team: BotTeam) => {
@@ -94,10 +95,9 @@ export function NoteSharing({
             entryId,
             stamp: gatewayStamp(connection),
           }),
-        `Shared with ${team.name}.`,
+        { entryId, teamId: team.id },
       )
     ) {
-      focus.current = "status";
       setChoice(null);
     }
   };
@@ -114,7 +114,7 @@ export function NoteSharing({
         stopped,
       )
     ) {
-      focus.current = "status";
+      returnToOpener.current = true;
       setEnded(true);
       setChoice(null);
     }
@@ -186,15 +186,19 @@ export function NoteSharing({
         </div>
       )}
       {(shared.length > 0 || ended) && (
-        <div className="memory-sharing" tabIndex={-1} ref={status}>
+        <div className="memory-sharing">
           {shared.map((team) => (
             <div className="b-actions" key={team.id}>
-              <span>Shared with {team.name}</span>
+              {/* The focused button speaks the status first, once. */}
+              <span aria-hidden="true">Shared with {team.name}</span>
               <button
                 type="button"
                 className="button"
                 data-size="sm"
-                aria-label={`Stop sharing with ${team.name}`}
+                ref={(button) => {
+                  if (button && !locked) stopButton(team.id, button);
+                }}
+                aria-label={`Shared with ${team.name}. Stop sharing`}
                 disabled={locked}
                 onClick={() => void stop(team.id)}
               >

@@ -4,7 +4,7 @@ import { startRecordingEngine } from "./recording-engine.ts";
 import { seedBot, seedWriteMemory } from "./seed.ts";
 import { openViewer } from "./viewer.ts";
 
-test("#8114: share a single note by keyboard and stop from another window before the helper runs again", async ({
+test("#8114: Share and Undo focus Stop sharing with the team announced once, and a second window can stop it", async ({
   page,
   context,
 }) => {
@@ -64,20 +64,35 @@ test("#8114: share a single note by keyboard and stop from another window before
 
     const { gatewayId, target } = viewer.state().connection;
     const stamp = { gatewayId, target };
-    const { teamId } = await viewer.call<{ teamId: string }>({
-      type: "createBotTeam",
-      team: {
-        name: "Research",
-        leadBotId: moss,
-        goal: "",
-        example: "",
-        route: "lead",
-        members: [moss, june].map((botId) => ({ botId, role: "" })),
-      },
-      stamp,
-    });
+    const createTeam = (name: string) =>
+      viewer.call<{ teamId: string }>({
+        type: "createBotTeam",
+        team: {
+          name,
+          leadBotId: moss,
+          goal: "",
+          example: "",
+          route: "lead",
+          members: [moss, june].map((botId) => ({ botId, role: "" })),
+        },
+        stamp,
+      });
+    const { teamId } = await createTeam("Research");
     await viewer.call({ type: "openBotTeamChat", teamId, stamp });
 
+    const stop = (name: string) =>
+      note.getByRole("button", { name: `Shared with ${name}. Stop sharing`, exact: true });
+    const focused = async (name: string) => {
+      await expect(stop(name)).toBeFocused();
+      await expect(note.getByText(`Shared with ${name}`, { exact: true })).toBeVisible();
+      await expect(stop(name)).toHaveAccessibleDescription("");
+      await expect(stop(name)).toHaveCSS("outline-style", "solid");
+      await expect(stop(name)).toHaveCSS("border-radius", /[1-9]/);
+      await expect(
+        page.locator('[role="status"], [aria-live]').filter({ hasText: `Shared with ${name}` }),
+      ).toHaveCount(0);
+      await expect(note.locator(".memory-sharing[tabindex]")).toHaveCount(0);
+    };
     await expect(share).toBeVisible();
     const line = "Clawtrate gives these only to Moss, except the ones you share.";
     await expect(memory.getByText(line, { exact: true })).toBeVisible();
@@ -90,7 +105,7 @@ test("#8114: share a single note by keyboard and stop from another window before
     ).toBeVisible();
     await expect(note.getByRole("button", { name: "Share", exact: true })).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(note.getByText("Shared with Research", { exact: true })).toBeVisible();
+    await focused("Research");
     await expect(memory.getByText(line, { exact: true })).toBeVisible();
     await note.getByRole("button", { name: "Forget", exact: true }).click();
     const missing = memory.getByText(
@@ -98,9 +113,26 @@ test("#8114: share a single note by keyboard and stop from another window before
       { exact: true },
     );
     await expect(missing).toBeVisible();
-    await memory.getByRole("button", { name: "Undo", exact: true }).click();
+    const undo = memory.getByRole("button", { name: "Undo", exact: true });
+    await undo.press("Enter");
     await expect(missing).toHaveCount(0);
-    await expect(note.getByText("Shared with Research", { exact: true })).toBeVisible();
+    await focused("Research");
+    await createTeam("Writing");
+    await share.press("Enter");
+    await note.getByRole("button", { name: "Share", exact: true }).press("Enter");
+    await focused("Writing");
+    const stops = note.getByRole("button", { name: /^Shared with .*\. Stop sharing$/ });
+    await expect(stops).toHaveCount(2);
+    await note.getByRole("button", { name: "Forget", exact: true }).press("Enter");
+    await expect(missing).toBeVisible();
+    await undo.press("Enter");
+    await expect(stops).toHaveCount(2);
+    await expect(stops.first()).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(stops.last()).toBeFocused();
+    await stop("Writing").press("Enter");
+    await expect(stop("Writing")).toHaveCount(0);
+    await expect(stop("Research")).toBeVisible();
     const second = await context.newPage();
     const shared = await openNote(second);
     await openMoss(page);
