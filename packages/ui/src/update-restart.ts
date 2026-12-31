@@ -157,6 +157,8 @@ function quitLine(attempt: NonNullable<DesktopUpdateSnapshot["lastAttempt"]>) {
 export function attemptLine(
   attempt: DesktopUpdateSnapshot["lastAttempt"],
   runningTrack: DesktopUpdateSnapshot["runningTrack"],
+  /** Nothing is offered yet, so the next step is a check. */
+  unchecked = true,
 ) {
   if (!attempt) return null;
   if (attempt.running) {
@@ -166,7 +168,7 @@ export function attemptLine(
     const target = versionLabel(attempt.target, attempt.track);
     if (attempt.kind === "target-running") return `Clawtrate ${running} is running.`;
     if (attempt.kind === "old-version-running")
-      return `Clawtrate ${running} is running, not ${target}.${quitLine(attempt)} Check for updates to try again.`;
+      return `Clawtrate ${running} is running, not ${target}.${quitLine(attempt)}${unchecked ? " Check for updates to try again." : ""}`;
     return `Clawtrate ${running} is running. Clawtrate couldn't confirm that it restarted into ${target}.${quitLine(attempt)}`;
   }
   return `Clawtrate couldn't confirm that it restarted into ${versionLabel(attempt.target, attempt.track)}.`;

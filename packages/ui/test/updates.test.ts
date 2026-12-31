@@ -67,6 +67,7 @@ function render(
   extra: Partial<DesktopUpdateSnapshot> = {},
   pending: UpdateTrack | null = null,
   onOpenSending: (() => void) | null = null,
+  device?: string,
 ) {
   const s = { ...snapshot, ...extra, state };
   const html = renderToStaticMarkup(
@@ -76,6 +77,7 @@ function render(
         snapshot: s,
         ...idleReading,
         onOpenSending,
+        device,
       }),
     ),
   ).replaceAll("&#x27;", "'");
@@ -561,11 +563,7 @@ it("F-231: a previous attempt gives retry advice only on its idle startup track"
   const idle = { kind: "not-checked" } as const;
   const advice = "Check for updates to try again.";
   expect(render(idle, startup).html).toContain(advice);
-  for (const extra of [
-    { revision: 1 },
-    { selectedTrack: "nightly" as const },
-    { pendingTrack: "nightly" as const },
-  ])
+  for (const extra of [{ selectedTrack: "nightly" as const }, { pendingTrack: "nightly" as const }])
     expect(render(idle, { ...startup, ...extra }).html).not.toContain(advice);
   for (const state of [
     ...cases.filter(([state]) => state.kind !== "not-checked").map(([state]) => state),
@@ -574,6 +572,75 @@ it("F-231: a previous attempt gives retry advice only on its idle startup track"
     ),
   ])
     expect(render(state, startup).html).not.toContain(advice);
+});
+
+it("#8654: an update that didn't go in is said beside the offer, until the person tries again", () => {
+  const lastAttempt = {
+    kind: "old-version-running",
+    from: "1.0.0",
+    running: "1.0.0",
+    target: "1.1.0",
+    track: "stable",
+  } as const;
+  const said = "Clawtrate 1.0.0 is running, not 1.1.0.";
+  const offered = {
+    kind: "offered",
+    version: "1.1.0",
+    offerId: "shown",
+    releaseDate: "2026-11-01",
+  } as const;
+  const states: DesktopUpdateState[] = [
+    { kind: "not-checked" },
+    { kind: "checking" },
+    offered,
+    { kind: "failed", stage: "check", reason: "unreachable" },
+    // Downloaded with no press.
+    { kind: "verified", offerId: "opaque", version: "1.1.0", size: 100 },
+  ];
+  for (const state of states) {
+    const { html } = render(state, { lastAttempt });
+    // On the screen and for a screen reader.
+    expect(html.split(said), state.kind).toHaveLength(3);
+    expect(render(state, { lastAttempt: { ...lastAttempt, triedAgain: true } }).html).not.toContain(
+      said,
+    );
+  }
+  const beside = render(offered, { lastAttempt });
+  expect(beside.actions).toEqual(["Download"]);
+  expect(beside.html).not.toContain("Check for updates to try again.");
+  expect(render({ kind: "nothing-newer" }, { lastAttempt }).html).not.toContain(said);
+  // The progress of a download is read out again and again, and this line isn't.
+  const running = { kind: "downloading", version: "1.1.0", received: 1, expected: 9 } as const;
+  expect(render(running, { lastAttempt }).html.split(said)).toHaveLength(2);
+  // What else a start finds is still said once.
+  const other = { ...lastAttempt, kind: "unconfirmed", running: "1.5.0" } as const;
+  expect(render(offered, { lastAttempt: other }).html).not.toContain("couldn't confirm");
+});
+
+it("#8654: on Windows a failed download or hand-over also offers the installer to run by hand", () => {
+  const failures: DesktopUpdateState[] = [
+    { kind: "handoff-failed", version: "1.1.0", reason: "installer-failed" },
+    { kind: "handoff-failed", version: "1.1.0", reason: "artifact-changed" },
+    { kind: "handoff-failed", version: "1.1.0", reason: "no-installer-path" },
+    { kind: "failed", stage: "download", reason: "write-failed" },
+    { kind: "failed", stage: "download", reason: "hash-mismatch" },
+  ];
+  const link =
+    'href="https://clawtrate.dev/download/windows/" target="_blank" rel="noreferrer noopener">Open download page</a>';
+  for (const state of failures) {
+    const { actions, html } = render(state, {}, null, null, "Windows");
+    expect(actions).toEqual(["Check for updates"]);
+    expect(html).toContain("Install the update yourself");
+    expect(html).toContain("To update, download the new installer, quit Clawtrate, then run it.");
+    expect(html).toContain(link);
+    expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
+    expect(shownUpdateAction({ ...snapshot, state }, null, true)).toBe("Open download page");
+    for (const device of ["Mac", "Linux", undefined])
+      expect(render(state, {}, null, null, device).html).not.toContain("Open download page");
+    expect(shownUpdateAction({ ...snapshot, state }, null)).toBe("Check for updates");
+  }
+  for (const [state] of cases.filter(([{ kind }]) => kind !== "handoff-failed"))
+    expect(render(state, {}, null, null, "Windows").html).not.toContain("Open download page");
 });
 
 const failure = {

@@ -2198,6 +2198,42 @@ it("an update the system refused before any handoff reports no quit, finished or
   expect(attempt).not.toHaveProperty("quit");
 });
 
+it("#8654: after an update that didn't go in, the app's own check keeps the attempt until the person tries again", async () => {
+  const attempt = {
+    target: "1.1.0",
+    from: "1.0.0",
+    track: "stable",
+    time: "2026-11-23T00:00:00.000Z",
+    phase: "handoff",
+  };
+  await store().set("attempt", JSON.stringify(attempt));
+  const service = await start({ installer: installStandIn() });
+  const { lastAttempt } = service.get();
+  expect(lastAttempt).toMatchObject({ kind: "old-version-running", target: "1.1.0" });
+  await service.checkQuietly();
+  const { state } = service.get();
+  if (state.kind !== "offered") throw Error(JSON.stringify(state));
+  expect(service.get().revision).toBeGreaterThan(0);
+  expect(service.get().lastAttempt).toEqual(lastAttempt);
+  // A download of the app's own isn't the person trying again.
+  await service.setBackgroundDownload(true);
+  await vi.waitFor(() => expect(service.get().install.kind).toBe("restart-available"));
+  expect(service.get().lastAttempt).toEqual(lastAttempt);
+  await service.restart(state.offerId, () => "cancel");
+  expect(service.get().lastAttempt).toEqual(lastAttempt);
+  await service.restart(state.offerId);
+  expect(service.get().lastAttempt).toEqual({ ...lastAttempt, triedAgain: true });
+  service.shutdown();
+
+  await store().set("attempt", JSON.stringify(attempt));
+  await store().set("backgroundDownload", "false");
+  const next = await start({ installer: installStandIn() });
+  const id = await offer(next);
+  expect(next.get().lastAttempt).toEqual(lastAttempt);
+  await next.download(id);
+  expect(next.get().lastAttempt).toEqual({ ...lastAttempt, triedAgain: true });
+});
+
 it("a quit recorded while the clock moved back is still a finished quit, of no time", async () => {
   rmSync(join(dir.path, "preferences.json.quit"), { force: true });
   const installer: UpdateInstaller = {

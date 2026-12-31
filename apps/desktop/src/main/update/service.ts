@@ -412,6 +412,13 @@ export class DesktopUpdateService {
     );
   }
 
+  /** Another try begins, so the screen stops reporting the last one. */
+  private triedAgain() {
+    const { lastAttempt } = this.snapshot;
+    if (lastAttempt)
+      this.snapshot = { ...this.snapshot, lastAttempt: { ...lastAttempt, triedAgain: true } };
+  }
+
   private reply(outcome: DesktopUpdateOutcome): DesktopUpdateReply {
     return { outcome, snapshot: this.snapshot };
   }
@@ -999,6 +1006,7 @@ export class DesktopUpdateService {
       lastOffer: { version: state.version, releaseDate: state.releaseDate },
     });
     this.downloadingInBackground = background;
+    if (!background) this.triedAgain();
     await this.runWork(
       engine,
       {
@@ -1191,6 +1199,7 @@ export class DesktopUpdateService {
       this.publish({ kind: "handoff-failed", version, reason, ...this.failureFor(reason) });
       return this.reply("accepted");
     };
+    this.triedAgain();
     this.publish({ kind: "preparing", version, offerId: id });
     const file = await engine.verifiedArtifact(id, selectedTrack, version);
     if (this.closed) return this.reply("superseded");
