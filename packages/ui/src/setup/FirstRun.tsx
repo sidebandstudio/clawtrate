@@ -1475,6 +1475,8 @@ function HomeSignIn({
 type RunRepair = {
   account: GatewayAccount;
   status: EngineAgent["state"];
+  /** Its last check was answered: one that failed found nothing. */
+  answered: boolean;
   checkAgain: () => void;
   current: () => boolean;
   canStop: () => boolean;
@@ -1833,12 +1835,14 @@ export function FirstRun({
           mark(agent, { install: undefined, signIn: undefined, missed });
       });
   };
+  /** Check again was pressed and answered, and found no copy that starts. */
+  const missedAgain = (row: EngineAgent) =>
+    done[row.agent]?.missed === true && repair?.answered !== false;
   /** Check again found the very copy the look before it found. */
-  const foundAgain = (row: EngineAgent) =>
-    done[row.agent]?.missed === true && row.sameCopy === true;
+  const foundAgain = (row: EngineAgent) => missedAgain(row) && row.sameCopy === true;
   const openAgain = (row: EngineAgent) =>
     row.state === "not-found" &&
-    done[row.agent]?.missed &&
+    missedAgain(row) &&
     onWindows(row.installCommand) && (
       <p className="fr-line" role="status">
         {foundAgain(row) ? W.oldCopyFirst : W.openAgain(machineName({ computer }))}

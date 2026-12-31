@@ -215,6 +215,29 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(page, `${name}-run-dark-${size.name}.png`);
       });
 
+    test("#8989: Sign in under a failed run says the old copy is still found only after a check that was answered", async ({
+      page,
+    }) => {
+      const still =
+        "Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.";
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await answers(page, { refreshAccounts: undefined });
+      await signedOutRun(page, [row("claude", "not-signed-in")], "not-signed-in");
+      await page.getByTestId("agent-missing").getByRole("button", { name: "Sign in" }).click();
+      await agents(page, [broken(true)], PC);
+      const shown = page.getByTestId("run-sign-in").locator(".fr-card");
+      const again = shown.getByRole("button", { name: "Check again" });
+      await answers(page, { refreshAccounts: "refuse" });
+      await again.click();
+      await expect.poll(() => calls(page)).toHaveLength(1);
+      await expect(again).toBeVisible();
+      await expect(shown).not.toContainText(still);
+      await answers(page, { refreshAccounts: undefined });
+      await again.click();
+      await expect(shown).toContainText(still);
+    });
+
     test("#5684: the card of a run that found no program says it, and Set up opens setup there", async ({
       page,
     }) => {

@@ -464,7 +464,7 @@ describe("#8989: Check again under a program that doesn't start", () => {
     const checkAgain = vi.fn(() => void (repair.status = "looking"));
     const repair = {
       account: { id: "claude:claude", provider: "claude", subscription: "claude" } as never,
-      status: "unchecked" as "unchecked" | "looking",
+      ...{ status: "unchecked" as "unchecked" | "looking", answered: true },
       ...{ checkAgain, note: () => {}, current: () => true, canStop: () => true },
     };
     // Found for the first time, as the page opened.
@@ -479,6 +479,11 @@ describe("#8989: Check again under a program that doesn't start", () => {
     repair.status = "unchecked";
     await page.give(same);
     expect(page.words()).toContain(STILL);
+    // The next check fails: the row is as the look before left it, and this one found nothing.
+    repair.answered = false;
+    await page.give(same);
+    expect(page.words()).not.toContain(STILL);
+    repair.answered = true;
     await page.give(broken);
     expect(page.words()).not.toContain(STILL);
   });

@@ -561,6 +561,7 @@ it("#8989: a program that couldn't be checked has Get help beside Check again, w
     ["needs-plan", []],
   ] as const) {
     const press = {
+      answered: true,
       checkAgain: () => {},
       note: () => {},
       current: () => true,

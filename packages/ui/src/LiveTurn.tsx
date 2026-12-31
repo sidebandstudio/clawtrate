@@ -1515,6 +1515,7 @@ function RunEndingCard({
             repair={{
               account,
               status,
+              answered: check.phase === "checked",
               checkAgain,
               current: () =>
                 activeCheck.current?.plan === check.plan && canCheck(bridge.getState(), check.plan),
