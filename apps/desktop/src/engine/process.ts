@@ -166,17 +166,19 @@ const isHeld = (data: unknown): data is EngineHeld => {
     whole(failed.needed) &&
     whole(failed.free) &&
     (failed.copyGone === undefined || failed.copyGone === true) &&
+    (failed.record === undefined || failed.record === true) &&
     (failed.reason === undefined ||
       (typeof failed.reason === "string" && failed.reason.length <= 500))
   );
 };
 
 /** What the held engine's fields carry on, past its code. */
-const heldFields = ({ failures, reason, needed, free, copyGone }: EngineHeld) => ({
+const heldFields = ({ failures, reason, needed, free, copyGone, record }: EngineHeld) => ({
   ...(failures !== undefined && { failures }),
   ...(reason !== undefined && { reason }),
   ...(needed !== undefined && free !== undefined && { needed, free }),
   ...(copyGone && { copyGone }),
+  ...(record && { record }),
 });
 
 const isPortTaken = (data: unknown): data is EnginePortTaken => {
@@ -588,7 +590,8 @@ export function heldDetail(
   const here = platform === "darwin" ? "this Mac" : "this computer";
   const reason = held.reason === undefined ? "" : ` ${clause(held.reason)}.`;
   if (held.why === "blocked") {
-    return `Clawtrate can't go on with this update yet.${reason} Your chats are safe. Fix that, then try again. If it goes on, restart ${here}.`;
+    const what = held.record ? "open your chats" : "go on with this update";
+    return `Clawtrate can't ${what} yet.${reason} Your chats are safe. Fix that, then try again. If it goes on, restart ${here}.`;
   }
   if (held.why === "no-copy") {
     if (held.needed !== undefined && held.free !== undefined) {

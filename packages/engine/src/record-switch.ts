@@ -61,6 +61,7 @@ import {
   SWITCH_FILE,
 } from "./record-copy.ts";
 import { HomeInUseError } from "./home.ts";
+import { fileBlocked } from "./update-words.ts";
 import {
   EARLIER_ANSWERS_MIGRATION,
   flushToDrive,
@@ -333,13 +334,49 @@ export class HeldStart extends Error {
   readonly why: HeldWhy;
   /** For a copy the disk had no room for: the room it needed and the room there was, in bytes. */
   readonly room: { needed: number; free: number } | undefined;
-  constructor(why: HeldWhy, detail: string, room?: { needed: number; free: number }) {
+  /** Another program has the record itself (`blocked`), whether or not an update is under way. */
+  readonly record: boolean;
+  constructor(
+    why: HeldWhy,
+    detail: string,
+    room?: { needed: number; free: number },
+    record = false,
+  ) {
     super(detail);
     this.name = "HeldStart";
     this.why = why;
     this.room = room;
+    this.record = record;
   }
 }
+
+/**
+ * The file of the record at `path` that another program has, where `error`, met on opening the
+ * record, comes from that; undefined for any other cause. SQLite says it is busy for a lock on the
+ * record. For a file Windows refuses to open it has one code (`SQLITE_CANTOPEN`), whether another
+ * program has it or this user may not open it, so the file is asked for once more: only a file in
+ * use answers `EBUSY`. To be called with no connection of this process open on the record: closing
+ * the file would let go of its locks.
+ */
+function recordInUse(path: string, error: unknown): string | undefined {
+  // As `openHomeRecord` says busy.
+  if (error instanceof HomeInUseError) return path;
+  const { errcode } = (error ?? {}) as { errcode?: unknown };
+  if (typeof errcode !== "number") return undefined;
+  if ((errcode & 255) === 5 || (errcode & 255) === 6) return path;
+  return [path, `${path}-wal`].find((file) => {
+    try {
+      closeSync(openSync(file, "r+"));
+      return false;
+    } catch (refused) {
+      return (refused as NodeJS.ErrnoException).code === "EBUSY";
+    }
+  });
+}
+
+/** The start another program's hold on `file`, the record's, ends. */
+const inUse = (file: string): HeldStart =>
+  new HeldStart("blocked", fileBlocked("EBUSY", file, process.platform), undefined, true);
 
 /**
  * `error`, met on a note or a copy while a start decided, as that start ends with it: held as
@@ -626,7 +663,8 @@ function openOrBlocked(home: string, options: StartOpen, lock: HomeLock): Decide
   try {
     return openLocked(home, options, lock);
   } catch (error) {
-    if (!(error instanceof HeldStart) || !existsSync(join(home, RECORD))) throw error;
+    if (!(error instanceof HeldStart) || error.record || !existsSync(join(home, RECORD)))
+      throw error;
     let db: DatabaseSync;
     try {
       db = holdRaw(join(home, RECORD));
@@ -659,13 +697,16 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const { version, now } = options;
   const reads = options.reads ?? SCHEMA_VERSION;
   const recordPath = join(home, RECORD);
-  const peek = peekRecord(recordPath);
+  const looked = peekRecord(recordPath);
+  const peek = typeof looked === "string" ? undefined : looked;
   // A record at this version's schema and open to apps has nothing left to decide: a note that can't
   // be read is then one of an update that is over. Any other could name this very record and its copy.
   const over = peek !== undefined && peek.schema === reads && peek.opened >= peek.schema;
   const notes = over
     ? { found: readAttempt(home), pending: readSwitch(home), back: readBack(home) }
     : unlessBlocked(home, () => readNotes(home));
+  // Never taken for a record that isn't there, or for one with nothing to decide.
+  if (typeof looked === "string") throw inUse(looked);
   const { found, pending } = notes;
   // A service start launched through the previous current link can arrive just after the
   // updater lets go of the home. It must not migrate the record we just put back.
@@ -801,7 +842,11 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   } catch (error) {
     if (error instanceof HeldStart) return held(error.why, error.message, error.room);
     // Before its attempt is noted, nothing was changed.
-    if (attempt === undefined || !isFull(error)) throw error;
+    if (attempt === undefined) {
+      const file = recordInUse(recordPath, error);
+      throw file === undefined ? error : inUse(file);
+    }
+    if (!isFull(error)) throw error;
     const full = new NoSpaceError(error);
     try {
       writeAttempt(home, { ...attempt, reason: full.message });
@@ -861,16 +906,18 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
 
 /**
  * The schema the record says and the one it was last opened to apps at, read without holding it;
- * undefined for none, or one held.
+ * the file of it that another program has; undefined for none, or one that can't be read.
  */
-function peekRecord(path: string): { schema: number; opened: number } | undefined {
+function peekRecord(path: string): { schema: number; opened: number } | string | undefined {
   if (!existsSync(path)) return undefined;
   let db: DatabaseSync | undefined;
   try {
     db = holdRaw(path);
     return { schema: schemaOf(db), opened: openedFor(db) };
-  } catch {
-    return undefined;
+  } catch (error) {
+    db?.close();
+    db = undefined;
+    return recordInUse(path, error);
   } finally {
     db?.close();
   }

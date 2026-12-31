@@ -840,6 +840,10 @@ describe("what the app says when its engine can't start", () => {
       new EngineHeldError("blocked", { reason: "Another program is using engine-start.json." }),
       new EngineHeldError("no-copy", { reason: "The copy couldn't be written." }),
       new EngineHeldError("blocked", { reason: "The disk is full." }),
+      new EngineHeldError("blocked", {
+        reason: "Another program is using record.sqlite.",
+        record: true,
+      }),
     ];
     const words = [
       "Clawtrate's engine failed to start 3 times after this update, so it put its records back and stopped trying. The last failure: Port 4790 is in use by another program; the engine keeps its port for its devices. Fix that and try again, or reinstall the version of Clawtrate you had before.",
@@ -849,6 +853,7 @@ describe("what the app says when its engine can't start", () => {
       `Clawtrate can't go on with this update yet. Another program is using engine-start.json. Your chats are safe. Fix that, then try again. If it goes on, restart ${process.platform === "darwin" ? "this Mac" : "this computer"}.`,
       "Clawtrate couldn't keep a copy of its records before this update changes them, so the update wasn't installed. The copy couldn't be written. Try again, or reinstall the version of Clawtrate you had before.",
       `Clawtrate can't go on with this update yet. The disk is full. Your chats are safe. Fix that, then try again. If it goes on, restart ${process.platform === "darwin" ? "this Mac" : "this computer"}.`,
+      `Clawtrate can't open your chats yet. Another program is using record.sqlite. Your chats are safe. Fix that, then try again. If it goes on, restart ${process.platform === "darwin" ? "this Mac" : "this computer"}.`,
     ];
     for (const [at, held] of helds.entries()) {
       expect(heldDetail(held.held)).toBe(words[at]);
