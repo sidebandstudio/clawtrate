@@ -93,10 +93,12 @@ import {
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
 import { quietOnCall, type HiddenTask } from "./unread.ts";
+import { TellInRail } from "./newest-change.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import { useChatCovered } from "./open-over-window.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
+import { ChatOrigin, useChatOrigin } from "./chat-origin.ts";
 import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
 import { leaveDraft, messageBox, resumeDraft, takeCaret } from "./draft-caret.ts";
 import {
@@ -1070,6 +1072,23 @@ export function Shell({
   }
   // Delete bot…: the bot as it was when chosen, so the result stays after it leaves the rail.
   const [deleting, setDeleting] = useState<DeletedBot | null>(null);
+  const focusAfterDelete = useRef(false);
+  useEffect(() => {
+    if (!focusAfterDelete.current) return;
+    focusAfterDelete.current = false;
+    const shell = shellRef.current;
+    if (!shell) return;
+    [
+      shell.querySelector<HTMLElement>(".composer-input"),
+      ...Array.from(shell.querySelectorAll<HTMLButtonElement>(".rail-notice .button")).filter(
+        (button) => button.textContent === UNDO,
+      ),
+      shell.querySelector<HTMLElement>(".conversation .empty-actions > button"),
+      shell.querySelector<HTMLElement>(".conversation h1"),
+    ]
+      .find(canFocus)
+      ?.focus();
+  }, [deleting]);
   // The last bot gone under its delete's dialog opens no first run over the dialog or its Undo.
   const agentsPageOpen =
     interactive &&
@@ -1121,8 +1140,9 @@ export function Shell({
     });
   /** A chat of one's own with the bot, from another person's: open, with the cursor in its composer. */
   const newChat = async ({ id }: { id: string }) => {
+    const stillHere = captureChat();
     const { key } = await bridge.invoke({ type: "newTask", botId: id, label: null });
-    if (bridge.getState().botHomeId !== botHomeId) return;
+    if (!stillHere()) return;
     focusCreatedComposer.current = { botId: id, target: firstTarget };
     setComposerAsks((n) => n + 1);
     selection.selectTask(id, key);
@@ -1133,13 +1153,15 @@ export function Shell({
     const action = { label: UNDO, undo: true, onSelect: () => void restore() };
     const on = stamp.gatewayId === null ? {} : { on: stamp.gatewayId };
     const restore = async () => {
+      const stillHere = captureChat();
       const outcome = await restoreDeletedBot(
         bridge.invoke,
         { botId: gone.id, name, stamp },
         () => {
           botRestored(stamp.gatewayId, gone.id);
           haptic("return");
-          if (gone.open !== null) latestSelection.current.selectTask(gone.id, gone.open);
+          if (gone.open !== null && stillHere())
+            latestSelection.current.selectTask(gone.id, gone.open);
         },
       );
       if (outcome.kind === "refused")
@@ -1459,6 +1481,21 @@ export function Shell({
     listShown: onePane && view === "list",
   });
   const conversationVisible = showingBot !== null;
+  const captureChat = useChatOrigin(
+    bot?.id,
+    task?.key,
+    conversationVisible
+      ? "chat"
+      : settingsShown
+        ? "settings"
+        : routinesOpen
+          ? "routines"
+          : apps
+            ? "apps"
+            : onePane && view === "list"
+              ? "list"
+              : "covered",
+  );
 
   // Older hosts can keep following a hidden chat as read. Remember its last visible activity
   // for the badge, without losing an unread reply that arrived before the window hid.
@@ -3282,7 +3319,7 @@ export function Shell({
       />
     );
 
-  return (
+  const content = (
     <KeptPages>
       <div
         className="shell"
@@ -3831,8 +3868,7 @@ export function Shell({
               agents={engineAgents}
               accounts={state.accounts.accounts}
               limits={firstRunOn ? state.usage?.limits : undefined}
-              firstAccounts={
-                firstRunOn &&
+              setupAccounts={
                 state.accounts.status === "ready" &&
                 state.accounts.modelsStatus === "ready" &&
                 accountRead &&
@@ -3979,6 +4015,12 @@ export function Shell({
             connection={state.connection}
             onClose={(deleted, undo) => {
               setDeleting(null);
+              if (!deleted) return;
+              focusAfterDelete.current = true;
+              if (drawerOpen) {
+                keepFocus.current = true;
+                setPanel(false);
+              }
               if (undo) {
                 offerRestore(deleting, undo.name, undo.stamp);
                 // It was the last bot: Undo stays in reach, and the chat's Get started opens it.
@@ -3992,19 +4034,10 @@ export function Shell({
                 kept.find((each) => each.isDefault) ??
                 kept[0] ??
                 state.bots.find((each) => each.isDefault);
-              if (deleted && main) {
-                // The Work drawer closes first, so the conversation behind it can take focus.
-                if (drawerOpen) setPanel(false);
+              if (main) {
                 const latest = summarize(state.tasksByBot[main.id] ?? [], {}, null).latest;
                 if (latest) selection.selectTask(main.id, latest.key);
                 else selection.selectBot(main.id);
-                // The composer, or, for a Main Bot with no task to write in, the page's heading.
-                requestAnimationFrame(() =>
-                  (
-                    document.querySelector<HTMLElement>(".composer-input") ??
-                    document.querySelector<HTMLElement>(".conversation h1")
-                  )?.focus(),
-                );
               }
             }}
           />
@@ -4026,5 +4059,10 @@ export function Shell({
         )}
       </div>
     </KeptPages>
+  );
+  return (
+    <ChatOrigin.Provider value={captureChat}>
+      <TellInRail.Provider value={themeNotice.tell}>{content}</TellInRail.Provider>
+    </ChatOrigin.Provider>
   );
 }

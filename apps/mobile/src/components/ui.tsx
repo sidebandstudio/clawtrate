@@ -23,6 +23,7 @@ import {
 import {
   type ColorValue,
   Keyboard,
+  Linking,
   Pressable,
   Text,
   type ModalProps,
@@ -336,6 +337,16 @@ export function Button({
     </Pressable>
   );
 }
+
+/** Under a line that says iOS refused Clawtrate the camera or Photos: its own page of Settings. */
+export const PhoneSettings = () => (
+  <Button
+    testID="open-iphone-settings"
+    label="Open iPhone Settings"
+    style={{ minHeight: TOUCH.taskRow }}
+    onPress={() => void Linking.openURL("app-settings:").catch(() => {})}
+  />
+);
 
 /**
  * A system button's look as a screen's one main button: the accent fill, its label in the colour the

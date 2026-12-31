@@ -427,7 +427,7 @@ for (const size of SIZES) {
         "GitHub Copilot",
       ]);
       await expect(agentRow("opencode")).toContainText(
-        "Free models, no account needed, or your own provider. Not on this Mac.",
+        "Use OpenCode without an account or with your own provider. Not on this Mac.",
       );
       await expect(agentRow("kiro")).toContainText("Needs a Kiro account, free or paid.");
       await expect(agentRow("copilot")).toContainText(

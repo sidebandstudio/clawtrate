@@ -111,10 +111,10 @@ export const inPlace = <T>(
  * Whether the person is at the list: a mouse over it, or a row reached by key. A mouse left lying
  * on it while they type elsewhere, or in another window, is not at it.
  */
-export function useAtList(offline: string[], showing: boolean) {
+export function useAtList(offline: string[], showing: boolean, dragging: boolean) {
   const [pointing, setPointing] = useState(false);
   const [focused, setFocused] = useState(false);
-  const { held, rows, moved } = useOfflineRows(offline, pointing && showing);
+  const { held, rows, moved } = useOfflineRows(offline, pointing && showing, dragging);
   useEffect(() => {
     if (!pointing) return;
     const leave = () => setPointing(false);
@@ -154,17 +154,18 @@ export function useAtList(offline: string[], showing: boolean) {
 }
 
 /** A Retry appearing or leaving moves every bot. Hold only the places, never a connection. */
-function useOfflineRows(offline: string[], pointing: boolean) {
+function useOfflineRows(offline: string[], pointing: boolean, dragging: boolean) {
   const [drawn, setDrawn] = useState(offline);
   const changed = steady(drawn, offline) !== drawn;
-  const held = pointing && changed;
+  // A drag uses the places measured at lift, including when the pointer leaves the list.
+  const held = (pointing || dragging) && changed;
   if (changed && !held) setDrawn(offline);
 
   // Start the wait again for a new target, never for another connection change.
   const moved = useRef<(() => void) | null>(null);
   const release = useEffectEvent(() => setDrawn(offline));
   useEffect(() => {
-    if (!held) return;
+    if (!held || dragging) return;
     let timer: ReturnType<typeof setTimeout>;
     const wait = () => {
       clearTimeout(timer);
@@ -176,6 +177,6 @@ function useOfflineRows(offline: string[], pointing: boolean) {
       moved.current = null;
       clearTimeout(timer);
     };
-  }, [held]);
+  }, [held, dragging]);
   return { held, rows: held ? drawn : offline, moved };
 }

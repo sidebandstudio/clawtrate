@@ -10,6 +10,7 @@ import {
   MAX_QUOTED_DRAFTS,
   MAX_QUOTES,
   splitQuotes,
+  trimTyped,
   type Quote,
   type ReplyQuote,
 } from "@clawtrate/core";
@@ -23,6 +24,7 @@ import {
   readDraft,
   removeStoredDraft,
   storage,
+  storedNames,
 } from "./kept-drafts.ts";
 
 /**
@@ -279,6 +281,15 @@ export const quotePlaces = (): { gatewayId: string; taskKey: string }[] =>
     return { gatewayId: key.slice(0, at), taskKey: key.slice(at + 1) };
   });
 
+/** The tasks of `gatewayId` that passages wait in, another window's too. */
+export const tasksWithQuotes = (gatewayId: string): string[] => {
+  const start = `${gatewayId}\n`;
+  const stored = storedNames(keptAt(start)).map((name) => start + name.slice(keptAt(start).length));
+  return [...unkept, ...stored]
+    .filter((key) => key.startsWith(start) && (unkept.has(key) || storedAt(key).quotes.length > 0))
+    .map((key) => key.slice(start.length));
+};
+
 /** Whether passages wait under `taskKey`, for whichever session: a draft holds them there. */
 export const quotesKeptAt = (gatewayId: string | null, taskKey: string): boolean => {
   const key = keyOf({ gatewayId, taskKey });
@@ -446,7 +457,7 @@ export function recalled(text: string): { words: string; quotes: Quote[] } {
   const { command, quotes, words } = splitQuotes(text);
   if (quotes.length === 0) return { words: text, quotes: [] };
   // The command keeps its own line, so the message sent again is the same message.
-  return { words: [command, words.trim()].filter(Boolean).join("\n"), quotes };
+  return { words: [command, trimTyped(words)].filter(Boolean).join("\n"), quotes };
 }
 
 /** A recalled message's passages as a draft holds them, those of replies first. */

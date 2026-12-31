@@ -38,6 +38,7 @@ import {
   View,
 } from "react-native";
 import { ClockRow, ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
+import { useInFront } from "../components/motion.ts";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { NavBarScreen } from "../components/NavBar.tsx";
 import type { SearchBarCommands } from "react-native-screens";
@@ -48,6 +49,7 @@ import {
   SEARCH_WORDS,
 } from "../../../../packages/ui/src/search/rules.ts";
 import { findHistory } from "../../../../packages/ui/src/history-page.ts";
+import { useNewMessages } from "../../../../packages/ui/src/search/changed-chats.ts";
 import { stampOf } from "../../../../packages/ui/src/search/files.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { unreadKey, type SeenMap } from "../../../../packages/ui/src/unread.ts";
@@ -123,6 +125,7 @@ export function Search({
   const now_ = useSyncExternalStore(search.subscribe, search.get);
   const query = now_.text.trim();
   const { connection, routines } = state;
+  useNewMessages(state.transcripts, query, now_.generation, search.refreshMessages);
   const stamp = connection.engine && stampOf(connection);
   const [routineRead, retryRoutines] = useKeyedRead(
     stamp ? JSON.stringify(stamp) : null,
@@ -199,13 +202,23 @@ export function Search({
     letGo();
   };
 
+  const foreground = useInFront(true);
   const cancelCovered = useEffectEvent(cancelOpening);
   useLayoutEffect(() => {
     if (covered && asked.current?.status === "loading") cancelCovered();
-    search.cover(covered);
+    search.cover(covered || !foreground);
     search.roster(kept);
     search.connection(state.connection);
-  }, [search, state.connection, covered, kept, state.bots, state.tasksByBot, state.showGatewayBot]);
+  }, [
+    search,
+    state.connection,
+    covered,
+    foreground,
+    kept,
+    state.bots,
+    state.tasksByBot,
+    state.showGatewayBot,
+  ]);
   // A new query or connection: the result being read for the one before goes, and its task.
   useEffect(() => {
     asked.current = null;
@@ -429,6 +442,7 @@ export function Search({
       open.kind === "routines" ||
       open.kind === "message" ||
       open.kind === "messages" ||
+      open.kind === "older" ||
       open.kind === "latest" ||
       open.kind === "retry-open";
     if (
@@ -501,6 +515,8 @@ export function Search({
         );
         return;
       }
+      case "older":
+        return search.older();
       case "messages": {
         const { action } = open;
         if (action.kind === "retry") return search.retry();

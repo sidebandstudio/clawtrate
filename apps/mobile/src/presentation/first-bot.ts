@@ -23,6 +23,7 @@ import {
   uncheckedAgent,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { asksNotYetLine, notYetOn } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
+import { sentText } from "../../../../packages/ui/src/menu-rows.ts";
 import { botListStamp, editStamp } from "../../../../packages/ui/src/stamp.ts";
 import { makesBots } from "../../../../packages/ui/src/whose.ts";
 import { useAgentSignIn } from "../agent-sign-in.ts";
@@ -127,7 +128,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
     created(botId, {
       botId,
       stamp: use.stamp,
-      text,
+      text: sentText([], text),
       state: automatic ? "send" : "unasked",
       firstMessage: true,
       held,

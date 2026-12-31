@@ -147,7 +147,7 @@
     - paragraph: Otto's tool servers show here after its next run.
     - heading "Only these files" [level=4]
     - paragraph: "A folder covers what's in it. Nothing chosen: no file changes."
-    - status: Couldn't read Otto's folder, so there is nothing to choose from. Not connected to the engine.
+    - status: Couldn't read Otto's folder, so there is nothing to choose from. Clawtrate isn't connected to your bots' computer right now. Try again once it is.
     - button "Try again"
     - button "Use Only these files" [disabled]
   - status

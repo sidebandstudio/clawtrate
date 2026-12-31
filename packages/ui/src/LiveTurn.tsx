@@ -497,6 +497,7 @@ export function ResumedNote({ run, bot }: { run: Run; bot: Pick<Bot, "name"> }) 
  * started recorded, those runs once beside it: its reply or its card stay as they are.
  */
 export const RunEnding = memo(function RunEnding(props: {
+  history?: boolean;
   run: Run;
   bot: Bot;
   transcript: Transcript;
@@ -615,6 +616,7 @@ function WeekOutlasts({
  * note, a finish that beat Stop, a time limit, or a failed turn's card.
  */
 function RunEndingCard({
+  history,
   run,
   bot,
   transcript,
@@ -622,6 +624,7 @@ function RunEndingCard({
   runNow,
   weekHolds = false,
 }: {
+  history?: boolean;
   run: Run;
   bot: Bot;
   transcript: Transcript;
@@ -1341,11 +1344,14 @@ function RunEndingCard({
   }
   // One plan is all its sign-in is for: refused for want of a sign-in, it is signed out.
   const onePlan =
-    (agent === "kiro" || agent === "copilot") &&
-    programs.engineAgents?.some((each) => each.agent === agent && each.signsInBy !== undefined);
+    (agent === "opencode" && run.error?.message?.startsWith("OpenCode isn't signed in.")) ||
+    ((agent === "kiro" || agent === "copilot") &&
+      programs.engineAgents?.some((each) => each.agent === agent && each.signsInBy !== undefined));
   if (
     connection?.engine === true &&
-    (agent === "claude" || agent === "codex" || onePlan) &&
+    (agent === "claude" ||
+      agent === "codex" ||
+      ((agent === "opencode" || agent === "kiro" || agent === "copilot") && onePlan)) &&
     (missing ||
       unpaid ||
       run.error?.kind === "not-signed-in" ||
@@ -1457,6 +1463,7 @@ function RunEndingCard({
             computer={where}
             away={!connection.scopes.includes("owner")}
             hello={connection.hello}
+            stamp={gatewayStamp(connection)}
             first={false}
             opened={look.agent}
             repair={{
@@ -1671,7 +1678,7 @@ function RunEndingCard({
   return (
     <div
       className="card turn-error"
-      role="alert"
+      role={history ? "group" : "alert"}
       data-testid="turn-error"
       data-run={run.id}
       {...(notRun

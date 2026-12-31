@@ -14,6 +14,7 @@ import {
   type SkillPlace,
   type WaitingSkill,
 } from "@clawtrate/core";
+import type { SettingLink } from "@clawtrate/engine/wire";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { canOperate } from "../access.ts";
@@ -321,6 +322,7 @@ function SaveRow({ line, children }: { line: string; children: ReactNode }) {
 }
 
 export function useSkillsSection({
+  initial,
   bots,
   toNav,
   announce,
@@ -331,6 +333,7 @@ export function useSkillsSection({
   toNav: ReactNode;
   announce: (text: string) => void;
   shown: boolean;
+  initial?: SettingLink | null;
   /** Leaves Settings, for a bot's own. */
   onClose: () => void;
 }): SectionView {
@@ -464,6 +467,32 @@ export function useSkillsSection({
   };
   const told = said?.of === place ? asItIs(said) : null;
   const rows = useMemo(() => (listed ? skillRows(listed, bots) : null), [listed, bots]);
+  // A link in a reply opens one shared skill once, after the library arrives.
+  const requested = useRef(initial);
+  const [linked, setLinked] = useState<string | null>(null);
+  useEffect(() => {
+    const link = requested.current;
+    if (!link) return;
+    if (!shown || engineId !== link.engine || link.part !== "shared-skill") {
+      requested.current = null;
+      return;
+    }
+    if (!rows) return;
+    const bot = bots.find((each) => each.id === link.botId);
+    const found = rows.shared.find((each) => each.skill.name === link.skill);
+    if (!bot || !found) {
+      requested.current = null;
+      return;
+    }
+    if (at.page === "list") {
+      setLinked(found.key);
+      setAt({ page: "skill", row: found });
+      return;
+    }
+    requested.current = null;
+    if (at.page === "skill" && at.row.key === found.key)
+      focusOn(`[data-testid="skill-bot-${CSS.escape(bot.id)}"]`);
+  }, [shown, rows, engineId, at, bots]);
   const all: SkillRow[] = rows ? [...rows.shared, ...rows.own] : [];
   const single = bots.length === 1 && bots[0]!.worksOn === undefined ? bots[0]! : null;
   // Once shown, a row keeps its place until the list is opened again.
@@ -1456,7 +1485,7 @@ export function useSkillsSection({
               </SettingsCard>
             </div>
           )}
-          {!single && (
+          {(!single || linked === row.key) && (
             <SettingsGroup
               heading={W.onBots}
               foot={

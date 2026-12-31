@@ -4,6 +4,7 @@ import {
   mentionRows,
   computerOn,
   isPersonsOwn,
+  isDrawnPictureSize,
   isSpeechService,
   isStopNow,
   jsonTextLength,
@@ -32,10 +33,12 @@ import {
   refusedTaskId,
   refusedWeekLimit,
   takenBackSend,
+  trimTyped,
   unansweredSend,
   unsureSend,
   type AttachmentInfo,
   type BridgeResultByType,
+  type ClawtrateBridge,
   type LinkedThread,
   type Bot,
   type MenuRow,
@@ -108,7 +111,9 @@ import {
   type Written,
 } from "./secret-draft.ts";
 import { toldApartFiles } from "./same-name-files.ts";
-import { sameShown, shownStamp } from "./stamp.ts";
+import { sameShown, screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
+import { collectPieces } from "./reduced-picture.ts";
+import { collectBytes } from "./work/content.ts";
 import {
   draftAnew,
   draftArrived,
@@ -182,6 +187,7 @@ import {
   endPrivate,
   filesBack,
   markPrivate,
+  PRIVATE_FILE,
   movePrivate,
   privateCopies,
   privateSent,
@@ -308,6 +314,7 @@ import { ARTIFACT_WORDS } from "./work/artifact.ts";
 import { TEAM_CHAT_WORDS } from "./TeamChat.tsx";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { canFocus } from "./chat-focus.ts";
+import { ChatOrigin } from "./chat-origin.ts";
 import { useGoneLinks } from "./gone-links.ts";
 import { goneLinksNote, linkReach, showLinkBox, toldApart, tooManyLinks } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
@@ -762,6 +769,32 @@ function writeDraftList(key: string, values: string[]): void {
   }
 }
 
+/** Only a sent picture can be read back into the box. Use its original, never its thumbnail. */
+async function recalledPicture(
+  bridge: ClawtrateBridge,
+  key: string,
+  messageKey: string,
+  index: number,
+  chip: Attached,
+  shown: ShownStamp,
+): Promise<Attached | null> {
+  const stamp = await screenStamp(bridge, shown);
+  const read = (offset: number) =>
+    bridge.invoke({ type: "readSentPicture", key, messageKey, index, stamp, offset });
+  const first = await read(0);
+  if (first.status !== "content" && first.status !== "piece") return null;
+  const bytes =
+    first.status === "piece"
+      ? await collectPieces(first, read)
+      : await collectBytes(bridge, first.transfer, first.bytes);
+  if (!(bytes instanceof Uint8Array)) return null;
+  const file = new File([new Uint8Array(bytes)], chip.name, { type: first.mimeType });
+  const restored = attachedOf([file], !!chip.besideSecret)[0]!;
+  // The message carries no original modification date.
+  delete restored.changed;
+  return restored;
+}
+
 /** A matching name alone can be a folder, or a file the app still has to read. */
 const replacesFile = (file: Attached) =>
   !file.besideSecret && !file.missing && !file.error && file.info !== null;
@@ -1011,7 +1044,7 @@ export function quotesRefusal(
 ): string | null {
   if (quotes.length > MAX_QUOTES) return QUOTE_WORDS.over(quotes.length - MAX_QUOTES);
   // As it would go: past the text's own bounds the engine refuses it, so Send is held here.
-  const body = composedText(chips, quotes, words).trim();
+  const body = composedText(chips, quotes, words);
   if (
     quotes.length > 0 &&
     (body.length > MAX_MESSAGE_CHARS || jsonTextLength(body) > MAX_MESSAGE_JSON_CHARS)
@@ -1378,6 +1411,33 @@ export function Composer({
     [gateway, draftTask],
   );
   useEffect(() => keepFiles(gateway, draftTask, files), [gateway, draftTask, files]);
+  // After a restart a private name comes only from the message, never from the draft on disk.
+  useEffect(() => {
+    if (
+      !transcript ||
+      !files.some((file) => file.recalled && file.besideSecret && file.name === PRIVATE_FILE)
+    )
+      return;
+    const names = new Map<string, string>();
+    for (const { key, recalled: sourceFile, name, besideSecret } of files) {
+      if (!sourceFile || !besideSecret || name !== PRIVATE_FILE) continue;
+      const { message, index } = sourceFile;
+      const source =
+        transcript.outbox.find((row) => row.id === message) ??
+        transcript.items.find(
+          (row) =>
+            row.messageId === message || row.idempotencyKey === message || row.id === message,
+        );
+      const found = source?.attachments?.[index]?.fileName;
+      if (found && found !== name) names.set(key, found);
+    }
+    if (names.size)
+      setFiles((current) =>
+        current.map((file) =>
+          names.has(file.key) ? { ...file, name: names.get(file.key)! } : file,
+        ),
+      );
+  }, [files, setFiles, transcript]);
   const changeFiles = useCallback(
     (change: (current: Attached[]) => Attached[]) => {
       const home = homeToWrite();
@@ -1830,6 +1890,14 @@ export function Composer({
     },
     [restoreWords, setText, setHandTo],
   );
+  // A missing private mark proves nothing once a run ends. Only this box knows which
+  // originals it sent without a secret. Keep no names or bytes for recall.
+  const lastFiles = useRef<{
+    draft: string;
+    sendId: string;
+    messageId?: string;
+    ordinary: boolean[];
+  } | null>(null);
   // One submit sends once: while a send is on its way, another does nothing.
   const submitting = useRef(false);
   // What came back while the box handed something off goes in once that is out.
@@ -2255,16 +2323,18 @@ export function Composer({
   if (leftOut && ((text === "" && textAlone) || draftHome(leftOut.draft) !== draftKey))
     setLeftOut(null);
   /** The example in a task of its own, unsent: this draft stays where it is. */
+  const captureChat = useContext(ChatOrigin);
   const startingExample = useRef(false);
   const exampleInNewTask = async () => {
     if (!leftOut || !openTask || gatewayId === null || !connected || startingExample.current)
       return;
     startingExample.current = true;
+    const stillHere = captureChat();
     try {
       const { key } = await bridge.invoke({ type: "newTask", botId: bot.id, label: null });
       // The person went elsewhere meanwhile: they stay there.
-      if (!here.current || bridge.getState().connection.gatewayId !== gatewayId) return;
-      setLeftOut(null);
+      if (!stillHere() || bridge.getState().connection.gatewayId !== gatewayId) return;
+      if (here.current) setLeftOut(null);
       addLinkWords({ gatewayId, taskKey: key, text: leftOut.words, onlyEmpty: true });
       openTask(bot.id, key);
     } catch (error) {
@@ -2471,7 +2541,7 @@ export function Composer({
       sent !== undefined &&
       card?.status === "answered" &&
       typeof given?.optionId !== "string" &&
-      (typeof given?.text !== "string" || given.text === text.trim());
+      (typeof given?.text !== "string" || given.text === trimTyped(text));
     if (secret || confirmed) return clearAnswer(draftKey, text, meantFor);
     if (sent === null) endWhy(draftKey);
     setDraftAnswers(draftKey, null);
@@ -3316,6 +3386,16 @@ export function Composer({
           return;
         }
         for (const listener of [...sentListeners]) listener(taskKey);
+        lastFiles.current =
+          engine && taken.length
+            ? {
+                draft: draftKey,
+                sendId,
+                ordinary: taken
+                  .filter((file) => file.info)
+                  .map((file) => !file.besideSecret && !file.onEngine),
+              }
+            : null;
         const answer = await out(
           bridge.invoke({
             type: "sendMessage",
@@ -3331,6 +3411,8 @@ export function Composer({
           }),
         );
         // It went, whatever its answer says: without the engine's id, Edit goes by `sendId` alone.
+        if (lastFiles.current?.sendId === sendId && answer?.messageId)
+          lastFiles.current.messageId = answer.messageId;
         if (marks) privateSent(draftHome(draftKey), sendId, answer?.messageId);
         // The reading view gives way to this conversation, at its latest message, where the reply
         // comes, with the composer's focus there: the view it was asked from, only while that
@@ -4017,14 +4099,78 @@ export function Composer({
         item?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n") ??
         "";
       const replies = pending ? pending.quotes : item?.quotes;
-      if (last.trim() || replies?.length) {
+      const sent = pending ? pending.attachments : item?.attachments;
+      if (last.trim() || replies?.length || sent?.length) {
         event.preventDefault();
         // Trailing whitespace can belong to a quoted table's last row.
         const back = recalled(last);
-        const words = back.words.trim();
+        const words = trimTyped(back.words);
         setText(words, { answers: null });
         setHandTo(wentTo === undefined ? null : goesBackTo(wentTo));
         bringBack(place, back.quotes, replies);
+        if (sent?.length) {
+          // Sent ids can't be reused. Each place blocks Send until recovered, replaced or removed.
+          const messageKey = pending ? pending.id : (item?.idempotencyKey ?? item?.messageId);
+          const sendId = pending ? (pending.idempotencyKey ?? pending.id) : item?.idempotencyKey;
+          const local = lastFiles.current;
+          const known =
+            local?.draft === draftKey &&
+            (sendId !== undefined
+              ? local.sendId === sendId
+              : local.messageId !== undefined && local.messageId === item?.messageId);
+          const attachments = sent.map(({ fileName, mimeType, sizeBytes }) => ({
+            id: randomId(),
+            fileName,
+            mimeType: mimeType ?? "application/octet-stream",
+            sizeBytes: sizeBytes ?? 0,
+          }));
+          const saved =
+            engine && messageKey
+              ? filesBack(draftKey, pending?.id ?? item?.messageId ?? messageKey, {
+                  attachments,
+                  ...(sendId && { sendId }),
+                })
+              : attachments;
+          const chips = saved.map((info, index): Attached => ({
+            ...attachedAs(info),
+            ...((secretNow.current !== null || !known || !local?.ordinary[index]) && {
+              besideSecret: true as const,
+            }),
+            recalled: { message: messageKey ?? item?.id ?? "", index },
+            info: null,
+            missing: "sent",
+          }));
+          setFiles((current) => [...current, ...chips]);
+          if (messageKey) {
+            const { botHomeId, connection } = bridge.getState();
+            const shown = shownStamp(connection);
+            const restore = async () => {
+              for (const [index, chip] of chips.entries()) {
+                if (chip.besideSecret || !isDrawnPictureSize(chip.mimeType, chip.bytes)) continue;
+                const picture = await recalledPicture(
+                  bridge,
+                  taskKey,
+                  messageKey,
+                  index,
+                  chip,
+                  shown,
+                ).catch(() => null);
+                if (
+                  !here.current ||
+                  draftNow.current !== draftKey ||
+                  bridge.getState().botHomeId !== botHomeId
+                )
+                  return;
+                // A replacement of the same name is a new chip, even if the names repeat.
+                if (picture)
+                  setFiles((current) =>
+                    current.map((file) => (file.key === chip.key ? picture : file)),
+                  );
+              }
+            };
+            void restore();
+          }
+        }
         const field = event.currentTarget;
         const end = words.length;
         requestAnimationFrame(() => field.setSelectionRange(end, end));

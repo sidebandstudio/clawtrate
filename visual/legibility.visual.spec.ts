@@ -3,6 +3,7 @@
 // translucent fills composited over their real parents. Text behind the Work
 // drawer's scrim is inert and deliberately concealed, so it is not measured.
 import { expect, test, type Page } from "@playwright/test";
+import type { TranscriptItem } from "../packages/core/src/index.ts";
 import { CARD_SCENES } from "../apps/desktop/src/fixture/cards.ts";
 import {
   contextFor,
@@ -14,6 +15,7 @@ import {
   STATE_SCENES,
   THEMES,
 } from "./fixture.ts";
+import { OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 import { LIVE_VIEWS } from "./live-scenes.ts";
 
 type Finding = { text: string; size: number; ratio: number; color: string; background: string };
@@ -218,6 +220,44 @@ SCENES.push({
   prepare: async (page) => {
     await page.keyboard.press("ControlOrMeta+/");
     await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+  },
+});
+
+SCENES.push({
+  name: "code in your own message",
+  query: OPEN,
+  prepare: async (page) => {
+    await page.evaluate(
+      ({ task, text }) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => {
+          const transcript = state.transcripts[task]!;
+          const item: TranscriptItem = {
+            id: "sent-code",
+            role: "user",
+            timestamp: (transcript.items.at(-1)?.timestamp ?? 0) + 60_000,
+            blocks: [{ kind: "text", text }],
+            model: null,
+            messageId: "sent-code",
+          };
+          const items = [...transcript.items, item];
+          return {
+            ...state,
+            transcripts: { ...state.transcripts, [task]: { ...transcript, items } },
+          };
+        });
+      },
+      {
+        task: TASK,
+        text: [
+          "    if ready:\n        start()",
+          "and `this` one:",
+          '```ts\n// Two rooms\nconst rooms = ["hall", 2];\n```',
+          "```\nplain\n```",
+        ].join("\n\n"),
+      },
+    );
+    await expect(page.locator('.msg[data-role="user"] .reply-code')).toHaveCount(3);
   },
 });
 

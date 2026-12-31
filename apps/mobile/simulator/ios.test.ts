@@ -1552,7 +1552,7 @@ describe("the iOS app", () => {
       // picture and then the PDF, with the words directly beneath them.
       const drawn = await layout();
       const picture = drawn.get("sent-picture")?.find((each) => each.text === alt);
-      const pdf = drawn.get("sent-file")?.find((each) => each.text.startsWith("plan.pdf"));
+      const pdf = drawn.get("bot-file-info")?.find((each) => each.text.startsWith("plan.pdf"));
       const bubble = drawn.get("turn-user")?.find((each) => each.text.includes(words));
       expect(picture && pdf && bubble, "the picture, the PDF and the words on screen").toBeTruthy();
       expect(picture!.y2, "the picture's bottom against the PDF's top").toBeLessThanOrEqual(
@@ -4119,7 +4119,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-687: iPhone sent files keep the file name and size together",
+    "on the engine: F-687: iPhone sent files keep the file name, its size and Save together",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -4142,7 +4142,7 @@ describe("the iOS app", () => {
       try {
         launch({ fresh: true, engine: true });
         const fileRow = {
-          id: "sent-file",
+          id: "bot-file-info",
           text: `${lit("field-notes.md")}, [\\d.]+ (?:B|KB|MB)`,
         };
         await steps("value-sent-file", [
@@ -4156,20 +4156,18 @@ describe("the iOS app", () => {
           ),
           ...scrollToChat(fileRow, "DOWN", TRANSCRIPT_SCROLL_MS),
         ]);
-        // The row's label names both whatever is drawn, so read where each sits: the name whole
-        // in the row, and the size after it on the name's line.
         const at = await layout();
-        const [row, name, size] = ["sent-file", "sent-file-name", "sent-file-size"].map(
+        const [row, file, save] = ["bot-file", fileRow.id, "bot-file-save"].map(
           (id) => at.get(id)?.[0],
         );
-        if (!row || !name || !size)
+        if (!row || !file || !save)
           throw new Error(
-            `The sent file's row, name and size: ${JSON.stringify([row, name, size])}`,
+            `The sent file's row, name and Save: ${JSON.stringify([row, file, save])}`,
           );
-        expect(name.x1).toBeGreaterThanOrEqual(row.x1);
-        expect(size.x1).toBeGreaterThan(name.x2);
-        expect(size.x2).toBeLessThanOrEqual(row.x2);
-        expect(Math.abs(size.y1 + size.y2 - (name.y1 + name.y2)) / 2).toBeLessThanOrEqual(2);
+        expect(file.x1).toBeGreaterThanOrEqual(row.x1);
+        expect(save.x1).toBeGreaterThanOrEqual(file.x2);
+        expect(save.x2).toBeLessThanOrEqual(row.x2);
+        expect(Math.max(file.y2, save.y2)).toBeLessThanOrEqual(row.y2);
         if (!pictures) return;
         await shoot(`chat-sent-file-${duo ? "folded" : "iphone"}`, "dark");
         if (canUnfold) {
@@ -4191,7 +4189,7 @@ describe("the iOS app", () => {
             { runFlow: { when: { visible: latest }, commands: [tap(latest), still] } },
             ...scrollToChat(fileRow, "UP", LARGEST_TEXT_SCROLL_MS),
           ]);
-          // The name and size sit together in the file's row.
+          // The name and size stand above Save in the file's row.
           // Bring its top below the pinned chat header before taking the picture.
           await until(
             "the sent file row below the chat header",
@@ -9094,7 +9092,10 @@ describe("the iOS app", () => {
           capture(`2818-profile-delete-${form}`, "dark"),
           tap({ id: "profile-delete" }),
           waitFor({ id: "bot-delete-title", text: lit("Delete Pip?") }, 30_000),
-          see({ id: "bot-delete-lead", text: lit("Deleting Pip can't be undone.") }),
+          see({
+            id: "bot-delete-lead",
+            text: lit("You can undo this right after you delete Pip."),
+          }),
           // The app names the engine's computer, though it holds the owner's credential.
           see({ text: `${lit(ENGINE_COMPUTER)} removes` }),
           // The folder switch starts off; on, the folder moves to what goes.
@@ -9104,6 +9105,8 @@ describe("the iOS app", () => {
         await picturedSteps("engine-delete-bot-confirm", [
           // The flow's first touch, after the shot: a tap the Simulator drops is tapped again.
           ...tapUntilShown(folder, { ...folder, checked: true }, "Turn on the folder switch"),
+          // With its folder gone there is nothing to bring back.
+          see({ id: "bot-delete-lead", text: lit("Deleting Pip can't be undone.") }),
           scrollTo({ id: "bot-delete-type" }, "DOWN"),
           capture(`2818-delete-sheet-folder-${form}`, "dark"),
           tap({ id: "bot-delete-type" }),
@@ -9213,7 +9216,8 @@ describe("the iOS app", () => {
         const [typingFoot] = typing.get("new-bot-foot")!;
         // Under the header, above the foot that sits on the keyboard, with Next whole in it.
         expect(field!.y1).toBeGreaterThanOrEqual(typing.get("new-bot-close")![0]!.y2);
-        expect(field!.y2).toBeLessThanOrEqual(typingFoot!.y1);
+        // The two meet, and each is read in whole points.
+        expect(field!.y2).toBeLessThanOrEqual(typingFoot!.y1 + 1);
         expect(typing.get("new-bot-next")![0]!.y2).toBeLessThanOrEqual(typingFoot!.y2);
         // A job taller than the room the keyboard leaves: as it grows a line at a time, the line
         // being typed stays above the foot.
@@ -9594,7 +9598,7 @@ describe("the iOS app", () => {
         process.env.CLAWTRATE_IOS_ENGINE = shared.url;
         process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = shared.credential;
       }
-      const start = { id: "providers-sign-in-start-kiro", text: "Sign in" };
+      const start = { id: "providers-sign-in-start-kiro", text: "Sign in, .*" };
       const question = { text: lit("How do you sign in to Kiro?") };
       await picturedSteps("engine-kiro-sign-in", [
         waitFor({ id: "home" }, 120_000),
@@ -10722,7 +10726,7 @@ describe("the iOS app", () => {
             capture(`engine-fast-refused-${tag}`, "dark"),
             see({
               ...refused,
-              text: lit(noFastModeWords("This model", "In Clawtrate on your computer")),
+              text: lit(noFastModeWords("This model")),
             }),
           ]);
           // The line was for the model refused; Garden Small offers no fast mode, so nothing is

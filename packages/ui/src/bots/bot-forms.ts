@@ -271,6 +271,10 @@ export async function askedAlone(id: string, ask: () => Promise<void>): Promise<
   await shared.request(lockOf(id), { ifAvailable: true }, (lock) => (lock ? ask() : undefined));
 }
 
+/** Whether the words `key` are a form's, a new bot's or a new app's (`app-request.ts`), and no chat's. */
+export const isForm = (key: string): boolean =>
+  [MARK, "|new-app|"].some((mark) => `${key}|`.includes(mark));
+
 /** Whether what is written to the storage is a form whose Create is about to go. */
 export const isPressedForm = (key: string, value: string): boolean =>
   key.includes(MARK) && value.includes('"create":{');
