@@ -1725,6 +1725,28 @@ const teamsPage = async (
 };
 
 describe("Describe a team", () => {
+  it("#7982: examples can replace each other but never a description you edited", async () => {
+    const page = await teamsPage();
+    await page.open();
+    await page.press("Real estate");
+    expect(page.button("Release check")!.props.disabled).toBe(false);
+    await page.press("Release check");
+    expect(page.value(GOAL)).toMatch(/^Check what still needs testing/);
+    const mine = "Check the release and include the fixes from Tuesday.";
+    await page.type(GOAL, mine);
+    for (const example of ["Sales outreach", "Release check", "Real estate"])
+      expect(page.button(example)!.props.disabled).toBe(true);
+    await leaveAll();
+    const back = await teamsPage();
+    await back.open();
+    expect(back.value(GOAL)).toBe(mine);
+    expect(back.button("Real estate")!.props.disabled).toBe(true);
+    await back.type(GOAL, "");
+    expect(back.button("Real estate")!.props.disabled).toBe(false);
+    await back.press("Real estate");
+    expect(back.value(GOAL)).toMatch(/^Find listings/);
+  });
+
   for (const [way, take] of [ESCAPE, CLOSE, CANCEL]) {
     it(`#5912: ${way} on Describe a team asks before a description goes`, async () => {
       const page = await teamsPage();
