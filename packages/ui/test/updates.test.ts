@@ -4,6 +4,7 @@ import {
   type DesktopUpdateFailure,
   type DesktopUpdateSnapshot,
   type DesktopUpdateState,
+  type FailedUpdateTry,
   type UpdateTrack,
 } from "@clawtrate/core";
 import { createElement } from "react";
@@ -67,6 +68,7 @@ function render(
   extra: Partial<DesktopUpdateSnapshot> = {},
   pending: UpdateTrack | null = null,
   onOpenSending: (() => void) | null = null,
+  device?: string,
 ) {
   const s = { ...snapshot, ...extra, state };
   const html = renderToStaticMarkup(
@@ -76,6 +78,7 @@ function render(
         snapshot: s,
         ...idleReading,
         onOpenSending,
+        device,
       }),
     ),
   ).replaceAll("&#x27;", "'");
@@ -323,7 +326,9 @@ it.each(restartFailures)("F-231: explains the installer refusal %s", (reason, li
   expect(failed.footer).toBe(true);
   if (reason === "attempt-not-saved" || reason === "installer-failed") return;
   const unavailable = render(verified, { install: { kind: "unavailable-in-this-build", reason } });
-  expect(unavailable.actions).toEqual(reason === "artifact-changed" ? ["Check for updates"] : []);
+  expect(unavailable.actions).toEqual(
+    reason === "artifact-changed" || reason === "inspection-failed" ? ["Check for updates"] : [],
+  );
   expect(unavailable.html).toContain(line);
   const spoken = unavailable.html.match(/role="status">([^<]*)</)?.[1];
   expect(spoken?.split(line)).toHaveLength(2);
@@ -559,11 +564,7 @@ it("F-231: a previous attempt gives retry advice only on its idle startup track"
   const idle = { kind: "not-checked" } as const;
   const advice = "Check for updates to try again.";
   expect(render(idle, startup).html).toContain(advice);
-  for (const extra of [
-    { revision: 1 },
-    { selectedTrack: "nightly" as const },
-    { pendingTrack: "nightly" as const },
-  ])
+  for (const extra of [{ selectedTrack: "nightly" as const }, { pendingTrack: "nightly" as const }])
     expect(render(idle, { ...startup, ...extra }).html).not.toContain(advice);
   for (const state of [
     ...cases.filter(([state]) => state.kind !== "not-checked").map(([state]) => state),
@@ -572,6 +573,213 @@ it("F-231: a previous attempt gives retry advice only on its idle startup track"
     ),
   ])
     expect(render(state, startup).html).not.toContain(advice);
+});
+
+it("#8654: an update that didn't go in is said beside the offer, until the person tries again", () => {
+  const lastAttempt = {
+    kind: "old-version-running",
+    from: "1.0.0",
+    running: "1.0.0",
+    target: "1.1.0",
+    track: "stable",
+  } as const;
+  const said = "Clawtrate 1.0.0 is running, not 1.1.0.";
+  const offered = {
+    kind: "offered",
+    version: "1.1.0",
+    offerId: "shown",
+    releaseDate: "2026-11-01",
+  } as const;
+  const states: DesktopUpdateState[] = [
+    { kind: "not-checked" },
+    { kind: "checking" },
+    offered,
+    { kind: "failed", stage: "check", reason: "unreachable" },
+    // Downloaded with no press.
+    { kind: "verified", offerId: "opaque", version: "1.1.0", size: 100 },
+  ];
+  for (const state of states) {
+    const { html } = render(state, { lastAttempt });
+    // On the screen and for a screen reader.
+    expect(html.split(said), state.kind).toHaveLength(3);
+    expect(render(state, { lastAttempt: { ...lastAttempt, triedAgain: true } }).html).not.toContain(
+      said,
+    );
+  }
+  const beside = render(offered, { lastAttempt });
+  expect(beside.actions).toEqual(["Download"]);
+  expect(beside.html).not.toContain("Check for updates to try again.");
+  // No installer waits by now, so nothing may suggest quitting for one.
+  const stopped = render(offered, { lastAttempt: { ...lastAttempt, quit: "not-finished" } });
+  expect(stopped.html).toContain(`${said} No finished quit was recorded for this update.</small>`);
+  expect(render({ kind: "nothing-newer" }, { lastAttempt }).html).not.toContain(said);
+  // The progress of a download is read out again and again, and this line isn't.
+  const running = { kind: "downloading", version: "1.1.0", received: 1, expected: 9 } as const;
+  expect(render(running, { lastAttempt }).html.split(said)).toHaveLength(2);
+  // What else a start finds is still said once.
+  const other = { ...lastAttempt, kind: "unconfirmed", running: "1.5.0" } as const;
+  expect(render(offered, { lastAttempt: other }).html).not.toContain("couldn't confirm");
+});
+
+it("#8654: on Windows a failed download or hand-over also offers the installer to run by hand", () => {
+  const failures: DesktopUpdateState[] = [
+    { kind: "handoff-failed", version: "1.1.0", reason: "installer-failed" },
+    { kind: "handoff-failed", version: "1.1.0", reason: "artifact-changed" },
+    { kind: "handoff-failed", version: "1.1.0", reason: "no-installer-path" },
+    { kind: "failed", stage: "download", reason: "write-failed" },
+    { kind: "failed", stage: "download", reason: "hash-mismatch" },
+  ];
+  const link =
+    'href="https://clawtrate.dev/download/windows/" target="_blank" rel="noreferrer noopener">Open download page</a>';
+  for (const state of failures) {
+    const { actions, html } = render(state, {}, null, null, "Windows");
+    expect(actions).toEqual(["Check for updates"]);
+    expect(html).toContain("Install the update yourself");
+    expect(html).toContain("To update, download the new installer, quit Clawtrate, then run it.");
+    expect(html).toContain(link);
+    expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
+    expect(shownUpdateAction({ ...snapshot, state }, null, true)).toBe("Open download page");
+    for (const device of ["Mac", "Linux", undefined])
+      expect(render(state, {}, null, null, device).html).not.toContain("Open download page");
+    expect(shownUpdateAction({ ...snapshot, state }, null)).toBe("Check for updates");
+  }
+  for (const [state] of cases.filter(([{ kind }]) => kind !== "handoff-failed"))
+    expect(render(state, {}, null, null, "Windows").html).not.toContain("Open download page");
+});
+
+it("#8696: the reason and the installer to run by hand stay beside a later offer", () => {
+  const offered = (version: string) =>
+    ({ kind: "offered", version, offerId: "shown", releaseDate: "2026-11-01" }) as const;
+  const kept = (state: FailedUpdateTry) =>
+    ({ lastFailure: { version: "1.1.0", track: "stable", state } }) as const;
+  const handOver = kept({ kind: "handoff-failed", version: "1.1.0", reason: "installer-failed" });
+  const said = "Clawtrate 1.1.0 wasn't installed. Couldn't hand the update to the installer.";
+  const row = "Install the update yourself";
+  const shown = (
+    state: DesktopUpdateState,
+    extra: Partial<DesktopUpdateSnapshot> = handOver,
+    pending: UpdateTrack | null = null,
+  ) => render(state, extra, pending, null, "Windows");
+
+  const beside = shown(offered("1.1.0"));
+  expect(beside.actions).toEqual(["Download"]);
+  // On the screen and for a screen reader.
+  expect(beside.html.split(said)).toHaveLength(3);
+  expect(beside.html).toContain(row);
+  expect(beside.html.match(/data-variant="primary"/g)).toHaveLength(1);
+  const now = { ...snapshot, ...handOver, state: offered("1.1.0") };
+  expect(shownUpdateAction(now, null, true)).toBe("Open download page");
+  // A newer version is offered: the reason still names the one that failed.
+  const newer = shown(offered("1.2.0")).html;
+  expect(newer).toContain("Clawtrate 1.2.0 is available.");
+  expect(newer).toContain(said);
+  expect(newer).toContain(row);
+  const download = kept({ kind: "failed", stage: "download", reason: "write-failed" });
+  expect(shown(offered("1.1.0"), download).html).toContain(
+    "Clawtrate 1.1.0 wasn't installed. Couldn't save the update on this device.",
+  );
+  // Where the app can't tell how it's installed, that comes first.
+  const install = {
+    kind: "unavailable-in-this-build",
+    reason: "windows-registration-failed",
+  } as const;
+  expect(shown(offered("1.1.0"), { ...handOver, install }).html).toContain(
+    "so it can't download the update yet.",
+  );
+  // The progress of a download is read out again and again, and this line isn't.
+  const running = { kind: "downloading", version: "1.1.0", received: 1, expected: 9 } as const;
+  expect(shown(running).html.split(said)).toHaveLength(2);
+
+  // Downloaded again and ready: nothing beside it may say that no update installs here.
+  const elsewhere = kept({
+    kind: "handoff-failed",
+    version: "1.1.0",
+    reason: "no-installer-path",
+  });
+  const ready = shown(
+    { kind: "verified", offerId: "opaque", version: "1.1.0", size: 100 },
+    { ...elsewhere, install: { kind: "restart-available", offerId: "opaque" } },
+  );
+  expect(ready.html).toContain("Ready to install.");
+  expect(ready.html).toContain("Clawtrate 1.1.0 wasn't installed. Couldn't install it from here.");
+  expect(ready.html).not.toContain("can't install updates on this system");
+  expect(ready.actions).toEqual(["Restart to Update"]);
+  expect(ready.html.match(/data-variant="primary"/g)).toHaveLength(1);
+  // Stopped for too little room since: the way by hand says so first, as it takes that room too.
+  const didNotFit = { lastFailure: { ...handOver.lastFailure, noRoom: "1.1.0" } };
+  const downloaded = (version: string) =>
+    shown(
+      { kind: "verified", offerId: "opaque", version, size: 100 },
+      { ...didNotFit, install: { kind: "restart-available", offerId: "opaque" } },
+    ).html;
+  const noRoom = downloaded("1.1.0");
+  expect(noRoom).toContain(said);
+  expect(noRoom).toContain(
+    `${row}</span><small class="sp-line">The update didn't fit on the disk. Free up space first, then download the new installer, quit Clawtrate and run it.</small>`,
+  );
+  expect(noRoom).toContain("Open download page");
+  expect(noRoom).not.toContain("To update, download the new installer");
+  expect(ready.html).toContain("To update, download the new installer");
+  expect(ready.html).not.toContain("didn't fit");
+  // Nobody measured a newer one, whether it is found, ready or couldn't be downloaded.
+  const unreachable = {
+    kind: "failed",
+    stage: "download",
+    reason: "unreachable",
+    lastOffer: { version: "1.2.0", releaseDate: "2026-11-01" },
+  } as const;
+  for (const html of [
+    shown(offered("1.2.0"), didNotFit).html,
+    downloaded("1.2.0"),
+    shown(unreachable, didNotFit).html,
+    // Nor any at all, where the first download fails.
+    shown(unreachable, {}).html,
+  ]) {
+    expect(html).toContain("To update, download the new installer");
+    expect(html).not.toContain("didn't fit");
+  }
+  // A folder no update can go into has its own notice, and that alone.
+  const quoted = {
+    ...kept({ kind: "handoff-failed", version: "1.1.0", reason: "windows-folder-quote" }),
+    install: { kind: "unavailable-in-this-build", reason: "windows-folder-quote" },
+  } as const;
+  const alone = shown(offered("1.1.0"), quoted).html;
+  expect(alone).toBe(shown(offered("1.1.0"), { install: quoted.install }).html);
+  expect(alone).toContain("has an apostrophe");
+  // Beside an attempt at the same version, that version is named once, on one line.
+  const lastAttempt = {
+    kind: "old-version-running",
+    from: "1.0.0",
+    running: "1.0.0",
+    target: "1.1.0",
+    track: "stable",
+  } as const;
+  expect(shown(offered("1.2.0"), { ...download, lastAttempt }).html).toContain(
+    ">Clawtrate 1.0.0 is running, not 1.1.0. Couldn't save the update on this device.</small>",
+  );
+  const other = { ...lastAttempt, target: "1.0.5" } as const;
+  expect(shown(offered("1.1.0"), { ...download, lastAttempt: other }).html).toContain(
+    "is running, not 1.0.5. Clawtrate 1.1.0 wasn't installed. Couldn't save",
+  );
+
+  // A check that failed is no failed update: it offers no installer, and hides no earlier reason.
+  const offline = { kind: "failed", stage: "check", reason: "unreachable" } as const;
+  expect(shown(offline, {}).html).not.toContain(row);
+  expect(shown(offline).html).toContain(said);
+  expect(shown(offline).html).toContain(row);
+
+  // The failure itself says it once, and a check with nothing newer leaves nothing to install.
+  expect(shown(handOver.lastFailure.state).html).not.toContain("wasn't installed");
+  const quiet = [
+    shown({ kind: "nothing-newer" }),
+    shown(offered("1.2.0"), { ...handOver, selectedTrack: "nightly" }),
+    shown({ kind: "not-checked" }, handOver, "nightly"),
+    shown(offered("1.1.0"), {}),
+  ];
+  for (const { html } of quiet) {
+    expect(html).not.toContain(said);
+    expect(html).not.toContain(row);
+  }
 });
 
 const failure = {
@@ -609,7 +817,7 @@ it("F-231: a failed inspection says where it stopped, under the message it expla
   );
   expect(message).toBeGreaterThan(-1);
   expect(reason).toBeGreaterThan(message);
-  expect(shown.actions).toEqual(["Copy details"]);
+  expect(shown.actions).toEqual(["Copy details", "Check for updates"]);
   const failed = render(
     { kind: "handoff-failed", version: "1.1.0", reason: "inspection-failed", failure },
     { install },
@@ -622,7 +830,7 @@ it("F-231: a failed inspection says where it stopped, under the message it expla
   const bare = render(verified, {
     install: { kind: "unavailable-in-this-build", reason: "inspection-failed" },
   });
-  expect(bare.actions).toEqual([]);
+  expect(bare.actions).toEqual(["Check for updates"]);
   expect(bare.html).not.toContain("update checker");
 });
 it.each([
@@ -690,15 +898,15 @@ it("F-231: says when the check left a copy it couldn't remove, and that it tries
 it.each([
   [
     { quit: "not-finished" },
-    "Clawtrate 1.0.0 is running, not 1.1.0. No finished quit was recorded for this update, and macOS installs it only after the app quits. Check for updates to try again.",
+    "Clawtrate 1.0.0 is running, not 1.1.0. No finished quit was recorded for this update. Check for updates to try again.",
   ],
   [
     { quit: "finished", quitMs: 23_400 },
-    "Clawtrate 1.0.0 is running, not 1.1.0. The app quit for the update after 23 s, but macOS didn't install it. Check for updates to try again.",
+    "Clawtrate 1.0.0 is running, not 1.1.0. The app quit for the update after 23 s. Check for updates to try again.",
   ],
   [
     { quit: "finished" },
-    "Clawtrate 1.0.0 is running, not 1.1.0. The app quit, but macOS didn't install the update. Check for updates to try again.",
+    "Clawtrate 1.0.0 is running, not 1.1.0. The app finished quitting. Check for updates to try again.",
   ],
   [{}, "Clawtrate 1.0.0 is running, not 1.1.0. Check for updates to try again."],
 ] as const)(
@@ -719,6 +927,23 @@ it.each([
     ).toBe(line);
   },
 );
+
+it("#6315: after an update that didn't take, says that the record of the quit couldn't be read, and nothing about the quit", () => {
+  const attempt = {
+    kind: "old-version-running",
+    target: "1.1.0",
+    from: "1.0.0",
+    track: "stable",
+    running: "1.0.0",
+    quit: "not-read",
+  } as const;
+  expect(attemptLine(attempt, "stable")).toBe(
+    "Clawtrate 1.0.0 is running, not 1.1.0. Clawtrate couldn't read whether the app finished quitting for the update. Check for updates to try again.",
+  );
+  expect(attemptLine({ ...attempt, kind: "unconfirmed", running: "1.0.1" }, "stable")).toBe(
+    "Clawtrate 1.0.1 is running. Clawtrate couldn't confirm that it restarted into 1.1.0. Clawtrate couldn't read whether the app finished quitting for the update.",
+  );
+});
 
 it("F-554: an offer's list is open, a skipped build's and the running build's closed, as plain text; nothing without lists", () => {
   const offered: DesktopUpdateState = {
@@ -938,6 +1163,25 @@ it("#5864: an update that installs by itself says that it waits for a message, w
   // With none on its way, or an update left for Restart to Update, nothing waits for one.
   expect(render(state, byItself).html).not.toContain(line);
   expect(render(state, waits, null, () => {}).html).not.toContain(line);
+});
+
+it("#8342: the idle install switch names the screen saver as well as a locked screen", () => {
+  const { html } = render(
+    { kind: "nothing-newer" },
+    { backgroundDownload: true, idleInstall: true },
+  );
+  expect(html).toContain("the screen is locked or the screen saver is on");
+  expect(html).toContain("no bot on this Mac");
+});
+
+it("#7455: where an install asks for a password, the switch says that the update waits for the person", () => {
+  const on = { backgroundDownload: true, idleInstall: true } as const;
+  const waits = "an update needs an administrator's password";
+  const idle = "Only when the screen is locked";
+  const asks = render({ kind: "nothing-newer" }, { ...on, asksPassword: true }).html;
+  expect([asks.includes(waits), asks.includes(idle)]).toEqual([true, false]);
+  const free = render({ kind: "nothing-newer" }, on).html;
+  expect([free.includes(waits), free.includes(idle)]).toEqual([false, true]);
 });
 
 it("#5864: the chat an update waits for is the one with a message still on its way", () => {

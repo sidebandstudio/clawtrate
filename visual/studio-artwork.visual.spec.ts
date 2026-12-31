@@ -11,6 +11,7 @@ import {
   SIZES,
 } from "./fixture.ts";
 import { fullDesign, interfaceDesign } from "../packages/ui/test/studio-design.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 import { themeInUse } from "./theme-helpers.ts";
 
 test.beforeEach(async ({ page }) => enableExtended(page));
@@ -343,10 +344,29 @@ test("No names the model in the picker after switching programs", async ({ page 
   await expect(card.getByText("Only Codex Luna will design the theme.")).toBeVisible();
 });
 
-test("without a ChatGPT plan Yes keeps No, offers Subscriptions and sends nothing", async ({
+test("#8548: without a paid plan Studio opens Codex sign-in and sends nothing", async ({
   page,
 }) => {
   await openFixture(page, SCENE + "&illustration=no-plan");
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      engineAgents: [
+        {
+          agent: "codex",
+          state: "not-signed-in",
+          canInstall: true,
+          canSignIn: true,
+          installCommand: null,
+          installing: false,
+          installUnfinished: false,
+          signingIn: false,
+          lastSignIn: null,
+        },
+      ],
+    }));
+  });
   const card = await designer(page);
   const yes = card.getByRole("button", { name: "Yes", exact: true });
   const no = card.getByRole("button", { name: "No", exact: true });
@@ -354,15 +374,13 @@ test("without a ChatGPT plan Yes keeps No, offers Subscriptions and sends nothin
   await expect(no).toHaveAttribute("aria-pressed", "true");
   await yes.click();
   await expect(no).toHaveAttribute("aria-pressed", "true");
-  await expect(billing).toHaveText(
-    "GPT Image needs a ChatGPT plan. Connect one in Providers, or continue without it.",
-  );
+  await expect(billing).toHaveText("GPT Image needs a paid ChatGPT plan. Sign in");
   expect(await request(page)).toBeNull();
   await no.click();
   await expect(billing).toHaveText("Only Claude Code Sonnet will design the theme.");
   await yes.click();
-  await billing.getByRole("link", { name: "Providers" }).click();
-  await expect(settingsPage(page).locator("#b-section-title")).toHaveText("Providers");
+  await billing.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByTestId("first-run").locator('[data-agent="codex"]')).toBeVisible();
 });
 
 test("a reference keeps the local wallpaper until a new Yes discloses both actions, and Undo restores it", async ({

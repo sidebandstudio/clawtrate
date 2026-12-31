@@ -64,8 +64,7 @@ export function botNotYet(
 }
 
 /**
- * Why the bot, which asks first, can't be put on `agent` on this engine's computer, where a copy of
- * it goes too; null for one that can.
+ * Why a bot that asks first can't use `agent` on this engine's computer; null if it can.
  */
 export function cantGoHere(
   accounts: Pick<ClawtrateState["accounts"], "accounts">,

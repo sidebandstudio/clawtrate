@@ -1,13 +1,19 @@
 import { runsComputer } from "../access.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { canRetryEngineCheck } from "../engine-update.ts";
+import { appUpdatesIt, canRetryEngineCheck } from "../engine-update.ts";
 import { ChevronIcon } from "../icons.tsx";
 import type { Machine } from "../setup/MachinesSection.tsx";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { botListStamp } from "../stamp.ts";
 import type { useDesktopUpdateSnapshot } from "../update-reading.ts";
 import { shownUpdateAction } from "../Updates.tsx";
-import { computerUseShown, computerUseWords, macBots } from "./ComputerUsePage.tsx";
+import {
+  asksForMac,
+  computerUseShown,
+  computerUseWords,
+  macBots,
+  macTasks,
+} from "./ComputerUsePage.tsx";
 import { RowState } from "./parts.tsx";
 import { engineState, UPDATES_PAGE_WORDS } from "./UpdatesPage.tsx";
 
@@ -44,14 +50,15 @@ export function MacUse({ pages }: { pages: ComputerPages }) {
     return null;
   const bots = macBots(state.bots);
   const allowed = bots.filter((bot) => bot.canUseMac).length;
+  const tasks = macTasks(bots, state.tasksByBot).length;
   const W = computerUseWords;
   const line = !bots.length
     ? state.bots.length
       ? W.noneHere
       : W.noBots
     : allowed === 0
-      ? W.asks
-      : `${allowed} ${allowed === 1 ? "bot" : "bots"} can start a session without asking.`;
+      ? (asksForMac(tasks, state.connection.macTaskAccess === true) ?? W.asks)
+      : W.goAheadHere(allowed, tasks);
   return (
     <div className="facts settings-card">
       <OpenRow title={W.section} line={line} open={() => pages.open("computer-use")} />
@@ -82,8 +89,9 @@ export function ComputerDetails({
   const app = machine.kind === "here" && connection.bundledEngine;
   const manage = machine.current && connection.canManage && runsComputer(connection);
   const failed = engineUpdate?.phase === "failed" && !engineUpdate.asked && !engineUpdate.ssh;
+  const byApp = manage && !app && failed && engineUpdate.detail === "in-app";
   const status =
-    manage && !app && engineUpdate
+    manage && !app && engineUpdate && !byApp
       ? failed
         ? { tone: "danger" as const, words: "Couldn't check for updates." }
         : engineState(state, !!reading?.engine, false)
@@ -104,6 +112,7 @@ export function ComputerDetails({
             <span className="settings-card-title other-wrap">
               {UPDATES_PAGE_WORDS.engine(version)}
             </span>
+            {byApp && <small role="status">{appUpdatesIt(connection)}</small>}
             {status && (
               <small role="status">
                 <RowState tone={status.tone}>{status.words}</RowState>

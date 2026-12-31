@@ -134,20 +134,32 @@ test("#6501: a late refusal preserves focus when the person went back to the dra
 });
 
 async function changeDuringRun(page: Page, how: "pointer" | "keyboard" | "moved") {
-  // Hold only the first press on its way to the host. All reads and replies go through.
+  // Hold the first press on its way to the host, and from then on each read for the review until
+  // the test lets it go, so that what the person does and what is read never race.
   const held = Promise.withResolvers<() => void>();
+  let holds = false;
+  const reads: (() => void)[] = [];
   let presses = 0;
   let sent = 0;
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((message) => {
-      const { command } = JSON.parse(String(message)) as { command?: { type: string } };
+      const { command } = JSON.parse(String(message)) as {
+        command?: { type: string; review?: true };
+      };
       if (command?.type === "sendMessage") sent++;
       if (command?.type === "runRoutineNow" && ++presses === 1) {
         held.resolve(() => server.send(message));
+      } else if (holds && command?.type === "readRoutine" && command.review) {
+        reads.push(() => server.send(message));
       } else server.send(message);
     });
   });
+  /** Once so many reads for the review wait, the last of them included, they go on. */
+  const readsGo = async (count: number) => {
+    await expect.poll(() => reads.length).toBe(count);
+    for (const go of reads.splice(0)) go();
+  };
   const { chat, run, reviewEdit } = await reviewGreen(page);
   expect(presses).toBe(0);
   const draft = page.getByTestId("composer-input");
@@ -156,13 +168,18 @@ async function changeDuringRun(page: Page, how: "pointer" | "keyboard" | "moved"
   if (how === "keyboard") await run.press("Enter");
   else await run.click();
   const forward = await held.promise;
+  holds = true;
   const red = "Count red pots only.";
   await change(red);
+  // The page has heard of the change before the press is answered.
+  await expect.poll(() => reads.length).toBe(1);
   if (how === "moved") {
     await draft.focus();
     await expect(draft).toBeFocused();
   }
   forward();
+  // The refusal reads it once more.
+  await readsGo(2);
   await expect(chat.getByTestId("run-note")).toHaveAttribute("data-tone", "danger");
   const review = chat.getByRole("button", { name: "Review", exact: true });
   await expect(review).toBeVisible();
@@ -175,11 +192,22 @@ async function changeDuringRun(page: Page, how: "pointer" | "keyboard" | "moved"
     await page.keyboard.press("Tab");
     await expect(review).toBeFocused();
   }
-  await reviewEdit(red);
-  await expect(chat.getByTestId("run-review")).toBeFocused();
+  // It changes once more, and is read again: Review goes, and comes back with the keyboard on it.
+  const card = chat.getByTestId("run-review");
+  const last = "Count pink pots only.";
+  await change(last);
+  await expect(card).toHaveAttribute("data-status", "checking");
+  await expect(review).toHaveCount(0);
+  await expect(how === "moved" ? draft : card).toBeFocused();
+  await readsGo(1);
+  await expect(review).toBeVisible();
+  await expect(how === "moved" ? draft : review).toBeFocused();
+  holds = false;
+  await reviewEdit(last);
+  await expect(card).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(draft).toHaveValue(words);
   expect(sent).toBe(0);
   expect(presses).toBe(1);
-  expect(await read()).toMatchObject({ enabled: true, text: red, nextRunAt });
+  expect(await read()).toMatchObject({ enabled: true, text: last, nextRunAt });
 }

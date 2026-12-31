@@ -11,21 +11,27 @@ import {
   type BotDeleteRead,
   type BotEnds,
   type BotRoutinesNow,
+  type ClawtrateBridge,
   type ConfirmTarget,
   type ConnectionState,
+  type GatewayStamp,
 } from "@clawtrate/core";
 import {
+  appsGoLine,
+  appsStayLine,
   botGoesLine,
   FOLDER_LINE,
   leadLine,
   onlyCopyLine,
   saidElsewhereLine,
+  TASKS_LINE,
   TASKS_STAY,
 } from "@clawtrate/engine/delete-words";
 import { atStart } from "../format.ts";
 import { dueWords } from "../routines/words.ts";
+import { couldnt } from "../task-menu.ts";
 
-export { leadLine };
+export { appsGoLine, leadLine };
 
 /**
  * Reads where only the newest counts: each call starts one and returns whether it is still the
@@ -124,9 +130,9 @@ export const undoable = (
  * Under the title: whether the delete can be undone. For one whose move here hasn't ended
  * (`arriving`), first that this may be all there is of it.
  */
-export const undoLine = (name: string, undo: boolean, arriving = false): string => {
+export const undoLine = (name: string, undo: boolean | "while-gone", arriving = false): string => {
   const line = undo
-    ? `You can undo this for a few seconds after you delete ${name}.`
+    ? `You can undo this ${undo === true ? "for a few seconds" : "right"} after you delete ${name}.`
     : `Deleting ${arriving ? "it" : name} can't be undone.`;
   return arriving ? `${onlyCopyLine(name)} ${line}` : line;
 };
@@ -150,6 +156,16 @@ const endsLine = ({ accounts, links }: BotEnds = { accounts: null, links: null }
   const line = `${its.join(", ")}, and work queued or in progress; Undo doesn't bring these back`;
   return line[0]!.toUpperCase() + line.slice(1);
 };
+
+/** Who waits for the bot's answer, and that a delete leaves it without one, Undo or not (#6680). */
+export function waitingLine(
+  name: string,
+  { bot, by, team }: NonNullable<BotDeleteRead["waiting"]>[number],
+): string {
+  const chat = team === null ? `A chat with ${bot}` : `A chat of the team ${team}`;
+  const inTeam = by === "bot" && team !== null ? ` in the team ${team}` : "";
+  return `${by === "bot" ? bot : chat} is waiting for ${name}'s answer${inTeam}, and won't get it.`;
+}
 
 /** Over the routines a delete stops, each with when it is due (#6708). */
 export const ROUTINES_STOP = "Routines that will stop";
@@ -177,13 +193,13 @@ export const routinesUndoLine = ({ on, paused }: BotRoutinesNow): string =>
     .join(" ");
 
 /** Said once Undo has the bot back with a routine to run, as the engine planned it; else null. */
-export function backWords(name: string, routines: BotRoutinesNow, now: number): string | null {
+export function backWords(back: string, routines: BotRoutinesNow, now: number): string | null {
   const [next] = routines.on;
   const due = next === undefined ? null : dueWords(next, now);
   if (next === undefined || due === null) return null;
   return next.lead === undefined
-    ? `${UNDO_DELETE.back(name)}. Its next routine is ${next.name}, due ${due}.`
-    : `${UNDO_DELETE.back(name)}. ${next.lead}’s team routine ${next.name} is due ${due}.`;
+    ? `${back}. Its next routine is ${next.name}, due ${due}.`
+    : `${back}. ${next.lead}’s team routine ${next.name} is due ${due}.`;
 }
 
 /** The notice after a delete, with Undo, and what Undo came to. */
@@ -191,8 +207,35 @@ export const UNDO_DELETE = {
   deleted: (name: string) => `${name} was deleted`,
   /** Announced: the sidebar shows it. */
   back: (name: string) => `${name} is back`,
+  /** Another bot took its name meanwhile. */
+  backAs: (name: string, now: string) => `${name} is back as ${now}`,
   failed: (name: string) => `bring ${name} back`,
 } as const;
+
+export async function restoreDeletedBot(
+  invoke: ClawtrateBridge["invoke"],
+  { botId, name, stamp }: { botId: string; name: string; stamp: GatewayStamp },
+  restored: () => void,
+) {
+  const outcome = await invoke({ type: "restoreBot", botId, stamp }).catch((failure: unknown) => ({
+    kind: "refused" as const,
+    message: failure instanceof Error ? failure.message : String(failure),
+    again: true,
+  }));
+  if (outcome.kind === "refused")
+    return { ...outcome, text: couldnt(UNDO_DELETE.failed(name), outcome.message) };
+
+  restored();
+  // Only the engine knows when the routines run next, now that it has planned them again.
+  const now = await invoke({ type: "readBotDelete", botId }).catch(() => null);
+  const back =
+    outcome.name === undefined ? UNDO_DELETE.back(name) : UNDO_DELETE.backAs(name, outcome.name);
+  const next = now?.routines && backWords(back, now.routines, Date.now());
+  return {
+    kind: "restored" as const,
+    next: next ?? (outcome.name === undefined ? null : `${back}.`),
+  };
+}
 
 /**
  * Said by the Delete button: what doesn't come back, true to the choice as it is. The lead under
@@ -230,14 +273,25 @@ export function deleteLines(
   name: string,
   read: Pick<
     BotDeleteRead,
-    "workspace" | "folder" | "createdAt" | "sharedWith" | "sharedOmitted" | "ends"
+    | "workspace"
+    | "folder"
+    | "createdAt"
+    | "sharedWith"
+    | "sharedOmitted"
+    | "ends"
+    | "apps"
+    | "unsavedApps"
   >,
   removeFolder: boolean,
   /** On the engine, the machine the bot lives on. */
   on?: string,
   /** The app offers Undo after this delete (`undoable`). */
   undo = false,
-): { goes: string[]; stays: string[] } {
+  /** Another computer it works on, by its name: its folder there is never touched. */
+  works?: string,
+  /** The Mac dialog names saved apps above the lists. The sheet keeps them in the lists. */
+  savedAppsAt: "list" | "lead" = "list",
+): { goes: string[]; stays: string[]; savedApps?: string } {
   const said = saidElsewhereLine(name);
   const folder = removeFolder && canRemoveFolder(read);
   const shared = read.folder === "shared" ? sharedLine(read) : null;
@@ -246,16 +300,35 @@ export function deleteLines(
   // pauses its routines (packages/engine/src/bots/record.ts, "bot.purged").
   if (on !== undefined) {
     const bot = botGoesLine(name);
-    return folder
-      ? { goes: [bot, "Its tasks", "Its routines", FOLDER_LINE], stays: [said] }
-      : {
-          goes: undo ? [bot, endsLine(read.ends)] : [bot],
-          stays: [
+    const apps = read.apps && !read.apps.stay ? [appsGoLine(read.apps)] : [];
+    const saved = read.apps?.stay ? appsStayLine(read.apps.count, read.apps.names) : undefined;
+    const kept = saved && savedAppsAt === "list" ? [saved] : [];
+    let savedApps = savedAppsAt === "lead" ? saved : undefined;
+    if (read.unsavedApps) {
+      const what = read.unsavedApps === 1 ? "1 unsaved app" : `${read.unsavedApps} unsaved apps`;
+      const loss = folder
+        ? `${what} and all entries in ${read.unsavedApps === 1 ? "it" : "them"} will be deleted.`
+        : `${what} and ${read.unsavedApps === 1 ? "its" : "their"} entries will be hidden.`;
+      const reminder = "Saved apps stay in Apps.";
+      if (savedAppsAt === "lead" && !read.apps) savedApps = reminder;
+      apps.push(savedAppsAt === "list" && !saved ? `${loss} ${reminder}` : loss);
+    }
+    const there = works === undefined ? [] : [`Its working files on ${works}`];
+    return {
+      ...(savedApps && { savedApps }),
+      goes: folder
+        ? [bot, TASKS_LINE, "Its routines", ...apps, FOLDER_LINE]
+        : [bot, ...apps, ...(undo ? [endsLine(read.ends)] : [])],
+      stays: folder
+        ? [...kept, ...there, said]
+        : [
+            ...kept,
             undo ? TASKS_STAY : `${TASKS_STAY}; the app can't bring them back`,
             shared ? `${FOLDER_LINE}. ${shared}.` : FOLDER_LINE,
+            ...there,
             said,
           ],
-        };
+    };
   }
   const goes = [
     botGoesLine(name),
@@ -285,10 +358,17 @@ export function deleteLines(
 export type ResultLine = { text: string; tone?: "danger" | "warn" };
 
 /** Said when the list no longer shows the bot but no answer said the gateway deleted it. */
-const folderUnknown = (name: string): ResultLine => ({
-  text: `What became of ${name}'s folder is the gateway's to say.`,
+const folderUnknown = (name: string, on?: string): ResultLine => ({
+  text:
+    on === undefined
+      ? `What became of ${name}'s folder is the gateway's to say.`
+      : `Clawtrate doesn't know what became of ${name}'s folder.`,
 });
-const unlistedTitle = (name: string) => `${name} is no longer listed on this gateway`;
+const unlistedTitle = (name: string, on?: string) =>
+  `${name} is no longer listed on ${on ?? "this gateway"}`;
+/** Before why the list couldn't be read again, after Check again. */
+export const listUnread = (on?: string): string =>
+  `Couldn't read ${on === undefined ? "the gateway's bot list" : `the bot list on ${on}`}`;
 /** After a partial clean-up: nothing is sent again, so what is left is the gateway's. */
 export const LEFT_LINE = "What is left has to be handled on the gateway's machine.";
 const leftLine = (on?: string) =>
@@ -330,7 +410,7 @@ const listedLine = (
         text:
           on === undefined
             ? `The gateway no longer lists ${name}.`
-            : `${name} is no longer on ${on}.`,
+            : `${name} is no longer listed on ${on}.`,
       }
     : outcome.listed === true
       ? {
@@ -412,12 +492,12 @@ export function resultView(
     // Whatever failed once the request left: the list, read again, says whether it is listed.
     case "unconfirmed":
       return {
-        title: gone ? unlistedTitle(name) : `${who} didn't confirm the delete`,
+        title: gone ? unlistedTitle(name, on) : `${who} didn't confirm the delete`,
         tone: "warn",
         lines: [
           { text: `${who} didn't confirm the delete: ${outcome.message}`, tone: "warn" },
           listed,
-          ...(gone ? [folderUnknown(name)] : []),
+          ...(gone ? [folderUnknown(name, on)] : []),
         ],
         check: true,
       };
@@ -531,8 +611,12 @@ export function changedLine(name: string, outcome: BotDeleteOutcome, on?: string
       return `${name}'s workspace folder has changed on the gateway. Nothing was sent, and the folder box is cleared. Check what goes, then delete again.`;
     case "shared":
       return `${sharedLine(outcome.read) ?? "Another bot now uses this folder"}, so Clawtrate won't ask to remove its workspace folder. Nothing was sent. Check what goes, then delete again.`;
+    case "apps":
+      return `${name}'s apps have changed since you looked. Nothing was deleted. Check what goes, then delete again.`;
     case "changed":
       return `${name} has changed on ${at} since you looked. Nothing was sent. Check what goes, then delete again.`;
+    case "messages":
+      return "This bot has new messages.";
     case "files":
       return `Clawtrate can't remove ${name}'s folder now. Nothing was sent. Check what goes, then delete again.`;
   }

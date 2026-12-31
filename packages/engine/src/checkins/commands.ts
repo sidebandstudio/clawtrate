@@ -1,6 +1,7 @@
 import { hashText } from "../bots/files.ts";
-import { canPause } from "./helper.ts";
-import { teamTargetRefusal, teamChatRefusal, teamHold } from "./team-target.ts";
+import { canPause, helperRemovalMark } from "./helper.ts";
+import { NO_TEAM_FILES, teamChatRefusal, teamHold, teamTargetRefusal } from "./team-target.ts";
+import { verifyTeamCreate } from "./team-create.ts";
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { proposalReceipt } from "../briefs/propose.ts";
 import { runsIn } from "../devices/writes.ts";
@@ -17,14 +18,18 @@ import { routinePastLimit } from "../turns/run-limit.ts";
 import { personPastWeek, routinePastWeek } from "../turns/week-limit.ts";
 import {
   isOffered,
+  MAX_MESSAGE_FILES,
+  MAX_SENT_FILE_BYTES,
   MISSED_REASONS,
   NOT_OFFERED_LINE,
   PLAN_SKIPPED,
   TEAM_UNCONFIRMED,
   type ChatService,
   type MissedWhy,
+  type RoutineFile,
 } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { chosenFiles, lostLine, sameFiles } from "./files.ts";
 import { reworded } from "./words.ts";
 import {
   carriedRoutine,
@@ -33,6 +38,8 @@ import {
   SERVICE_NAMES,
   type From,
 } from "../turns/speaker.ts";
+import { nameRefusal } from "../tools/put.ts";
+import { servedType } from "../tools/send-file.ts";
 import type {
   Command,
   Decider,
@@ -46,17 +53,25 @@ import type {
 } from "../types.ts";
 import {
   BOT_MIN_EVERY_MS,
+  clockParts,
+  isTime,
   isTooSoonAfter,
+  lastRun,
   missedSlots,
   nextRun,
   parseSchedule,
+  sameSchedule,
+  shortestGap,
   slotToFire,
+  wallMinute,
   type Schedule,
 } from "./schedule.ts";
 import {
   BRIEF_READS,
+  isOver,
   MAX_BOT_CHECKINS,
   REMOVED_KEEP_MS,
+  skippedThrough,
   type BriefDelivery,
   type BriefRead,
   type CheckIn,
@@ -102,18 +117,22 @@ function openTask(state: StateView, checkIn: CheckIn, taskId: string | null): Ta
   return state.chatService(task.id) === undefined ? task : undefined;
 }
 
-/** What the person reviewed for Run now or team confirmation. A claim changes the speaker
- * without changing the edit id. An unusable chat must never be replaced by a new one here. */
+/**
+ * What the person reviewed for Run now or team confirmation, with the exact bytes of its files and
+ * whether each is still there, which no change of the routine tells. A claim changes the speaker
+ * without changing the edit id. An unusable chat must never be replaced by a new one here.
+ */
 function runGuard(state: StateView, checkIn: CheckIn): string | undefined {
   const { id, botId, name, text, schedule, target } = checkIn;
   const { purpose = null, reads = null, deliver = null } = checkIn;
   const { person, of = null, unproven = null } = state.checkInSpeaker(id);
   const kept = target === "one-task" ? checkIn.taskId : null;
   if (kept !== null && openTask(state, checkIn, kept) === undefined) return undefined;
+  const files = state.keptFiles(id).map((file) => [file.id, file.hash, file.lost === true]);
   return hashText(
     JSON.stringify([
       ...[id, botId, name, text, schedule, target, purpose, reads, deliver],
-      ...[person, of, unproven, kept],
+      ...[person, of, unproven, kept, files],
     ]),
   );
 }
@@ -162,22 +181,6 @@ const changed = (checkIn: CheckIn, fields: Payload): NewEvent => ({
 export const lineZone = (schedule: Schedule): string =>
   schedule.kind === "cron" ? schedule.timeZone : "UTC";
 
-function clockParts(at: number, timeZone: string) {
-  return Object.fromEntries(
-    new Intl.DateTimeFormat("en-GB", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    })
-      .formatToParts(new Date(at))
-      .map((part) => [part.type, part.value]),
-  );
-}
-
 /** `at` as a line gives it: `2026-12-24 09:00 (UTC)`. */
 export function clockTime(at: number, timeZone: string): string {
   if (Number.isNaN(new Date(at).getTime())) return "a time past what a date holds";
@@ -221,20 +224,12 @@ function missedGap(checkIn: CheckIn, missed: readonly Missed[]) {
 
 function missedFields(checkIn: CheckIn, dueAt: number) {
   const timeZone = lineZone(checkIn.schedule);
-  const parts = clockParts(dueAt, timeZone);
-  const wallAt = Date.UTC(
-    Number(parts.year),
-    Number(parts.month) - 1,
-    Number(parts.day),
-    Number(parts.hour),
-    Number(parts.minute),
-  );
   return {
     kind: "routine-missed",
     name: checkIn.name,
     dueAt,
     timeZone,
-    wallAt,
+    wallAt: wallMinute(dueAt, timeZone),
   } satisfies Message["missedRun"];
 }
 
@@ -257,13 +252,14 @@ const planOutLine = (checkIn: CheckIn, plan: PlanOut): string =>
   `“${checkIn.name}” didn't run: ${plan.name}${PLAN_SKIPPED}`;
 
 /**
- * One run of a check-in: its record, and what it sends. With `next`, the schedule moves to it
- * (null: no run is left, so it turns off); without, it stays where it was. `away`: why the
- * machine its bot works on couldn't run it when it came due. `pastLimit`: why its bot's limit skips
- * it, when nothing else does, with the lines that says in the bot's chat; `week`, for its weekly
- * limit. `out`: its bot's plan, used up at `at`, when the run came due. `ends`: the turn that only
+ * One run of a check-in: its record, and what it sends. Only a scheduled run moves the schedule
+ * past the time of the tick (`tickAt`). `away`: why the machine its bot works on couldn't run it
+ * when it came due. `pastLimit`: why its bot's limit skips it, when nothing else does, with the
+ * lines that says in the bot's chat; `week`, for its weekly limit. `out`: its bot's plan, used up
+ * when the run came due. `ends`: the turn that only
  * waits for an answer, which gives way to this run where it is the last run's and waits for no approval.
  * `missed`: the runs before this one, or with no `slot` up to it, that nothing ran, oldest first.
+ * `lost`: its files found gone just now, which keep it from starting.
  */
 function run(
   state: StateView,
@@ -271,13 +267,14 @@ function run(
   slot: number | null,
   due: number,
   newId: () => string,
-  next?: number | null,
+  tickAt?: number,
   tooSoon = false,
   away?: string,
   pastLimit?: { reason: string; lines: NewEvent[]; week: boolean },
   out?: { plan: PlanOut; at: number },
   ends?: string,
   missed: readonly Missed[] = [],
+  lost: readonly RoutineFile[] = [],
 ): Decision {
   const events: NewEvent[] = [];
   let effects: NewEffect[] = [];
@@ -347,7 +344,7 @@ function run(
   const last = state.lastSentRun(checkIn.id);
   const lastTurn = last?.turnId == null ? undefined : state.turn(last.turnId);
   // A run by hand holds up no planned one: in one chat that waits behind it, else both work.
-  const holdsUp = next === undefined || state.lastPlannedRun(checkIn.id)?.id === last?.id;
+  const holdsUp = tickAt === undefined || state.lastPlannedRun(checkIn.id)?.id === last?.id;
   // In one chat it can be queued behind the run that gave way to it, which may ask for an approval.
   const ahead = lastTurn?.status === "queued" ? state.runningTurn(lastTurn.taskId) : lastTurn;
   const open =
@@ -362,7 +359,8 @@ function run(
     ready(state, checkIn.botId) &&
     unrunnable === undefined &&
     pastLimit === undefined &&
-    out === undefined;
+    out === undefined &&
+    lost.length === 0;
   if (unchosen) {
     // Nothing is made for it, as for a failure, but nothing failed.
     status = "skipped-no-subscription";
@@ -386,7 +384,7 @@ function run(
     reason =
       open.length > 0 ? "the last run is waiting for you." : "Its last run has not finished.";
   } else if (
-    next !== undefined &&
+    tickAt !== undefined &&
     checkIn.purpose === "brief" &&
     taskId !== null &&
     state.pendingRetries({ taskId }).length > 0
@@ -425,6 +423,11 @@ function run(
         kind: "routine-plan-out",
         plan,
       });
+  } else if (lost.length > 0) {
+    // Nothing is made for it, and no other file of that name is taken. Until it is chosen again
+    // the times it comes due pass without a word (`checkin.fire`): this is the one time it is said.
+    status = "failed";
+    reason = lostLine(lost);
   } else {
     // A bot's own check-in is its words, never the person's.
     const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};
@@ -434,6 +437,10 @@ function run(
       checkInId: checkIn.id,
       ...from,
       ...(speaker && { speaker }),
+      ...(checkIn.files && {
+        files: checkIn.files.map((file) => ({ ...file, from: file.id })),
+        copiedFromRoutine: checkIn.id,
+      }),
       botId: checkIn.botId,
     });
     events.push(...sent.events);
@@ -448,7 +455,15 @@ function run(
     fields.teamHold = null;
     fields.pausedReason = "person";
   }
-  if (next !== undefined) {
+  if (tickAt !== undefined) {
+    const next = afterFiring(state, checkIn, tickAt);
+    if (checkIn.skipAt !== undefined && checkIn.skipAt <= (slot ?? due)) fields.skipAt = null;
+    if (
+      fields.skipAt === null ||
+      checkIn.skipThrough !== undefined ||
+      checkIn.movedThrough !== undefined
+    )
+      fields.skipThrough = Math.max(checkIn.skipThrough ?? tickAt, tickAt);
     Object.assign(fields, { nextRunAt: next }, next === null ? { enabled: false } : {});
   }
   // A one-time routine at either limit stays, marked as not run, until it has.
@@ -490,7 +505,8 @@ function run(
   };
   // The tools end that turn's question calls on it (`tools/server.ts`).
   const gaveWay = givesWay && status === "sent" ? { ends } : {};
-  const payload = { checkInId: checkIn.id, run: ran, fields, ...gaveWay };
+  const gone = status === "failed" && lost.length > 0 ? { lost: lost.map((file) => file.id) } : {};
+  const payload = { checkInId: checkIn.id, run: ran, fields, ...gaveWay, ...gone };
   events.push({ kind: "checkin.ran", payload });
   return { events, effects };
 }
@@ -639,10 +655,11 @@ function chatOf(
   return task.id;
 }
 
-/** The first run once it is turned on at `at`, or why it cannot be. */
-function firstRun(schedule: Schedule, at: number): number | string {
-  return nextRun(schedule, at) ?? "That time has passed.";
-}
+const PASSED = "That time has passed.";
+
+/** Those of the routine's files that `ids`, the engine's own, say are gone. */
+const foundLost = (checkIn: CheckIn | undefined, ids: unknown): RoutineFile[] =>
+  Array.isArray(ids) ? (checkIn?.files?.filter(({ id }) => ids.includes(id)) ?? []) : [];
 
 function checkInOf(state: StateView, command: Command): CheckIn | undefined {
   const id = text(command.payload, "checkInId");
@@ -672,7 +689,10 @@ export function restoreBlocked(
   state: StateView,
   checkIn: CheckIn,
 ): { full: boolean; brief: CheckIn | undefined } {
-  const full = checkIn.madeBy === "bot" && state.botMadeCheckIns(checkIn.botId) >= MAX_BOT_CHECKINS;
+  const full =
+    checkIn.madeBy === "bot" &&
+    !isOver(state, checkIn) &&
+    state.botMadeCheckIns(checkIn.botId) >= MAX_BOT_CHECKINS;
   // A brief that named its chat isn't put back beside one made for that chat since.
   const chat = checkIn.purpose === "brief" && checkIn.target === "one-task" ? checkIn.taskId : null;
   const there = chat === null ? undefined : state.briefOfTask(chat);
@@ -690,24 +710,46 @@ function whyMissed({ slept, began }: Payload, slot: number): { why?: MissedWhy }
 }
 
 /** The next run of a check-in that has just fired at `due`: none left for a `once`. */
-const afterFiring = (checkIn: CheckIn, at: number): number | null =>
-  checkIn.schedule.kind === "once" ? null : nextRun(checkIn.schedule, at);
+const afterFiring = (state: StateView, checkIn: CheckIn, at: number): number | null =>
+  checkIn.schedule.kind === "once" ? null : state.nextCheckInRun(checkIn, at);
 
 /** Why a client's command that names who made a check-in is refused. */
 const MADE_BY_REFUSED = "Who made a routine is not given: the engine sets it.";
 /** Why a client's `checkin.create` that names a source is refused: only the import gives one. */
 const SOURCE_REFUSED = "A routine's source is the import's to give, not a client's.";
 
+/** The files of a routine that came here without their bytes, from a move, to be chosen again. */
+const lostFilesOf = (given: unknown, newId: () => string): RoutineFile[] =>
+  (Array.isArray(given) ? given.slice(0, MAX_MESSAGE_FILES) : []).flatMap((file) =>
+    isObject(file) && nameRefusal(file.name) === undefined
+      ? [
+          {
+            id: newId(),
+            name: file.name as string,
+            type: servedType(typeof file.type === "string" ? file.type : ""),
+            size:
+              typeof file.size === "number" &&
+              Number.isSafeInteger(file.size) &&
+              file.size >= 0 &&
+              file.size <= MAX_SENT_FILE_BYTES
+                ? file.size
+                : 0,
+          },
+        ]
+      : [],
+  );
+
 /**
  * A check-in from a command's payload, made by `by`; one with a `source` is the import's. Only the
  * engine says who made one: `checkin.create` is a person's, or the import's when the import
- * commits it, and a bot's own comes from its tool.
+ * commits it, and a bot's own comes from its tool, which says the chat it `runsIn`, if one.
  */
 export function createCheckIn(
   state: StateView,
   command: Command,
   newId: () => string,
   by: "person" | "bot",
+  runsIn: string | null = null,
 ): Decision {
   const { payload, at } = command;
   const botId = text(payload, "botId");
@@ -717,16 +759,49 @@ export function createCheckIn(
   if (!isOffered(state.bot(botId)?.agent)) return { refused: NOT_OFFERED_LINE };
   const fields = fieldsOf(payload, false);
   if (typeof fields === "string") return { refused: fields };
+  const team = command.kind === "checkin.team.create";
+  if (team) {
+    const refusal = verifyTeamCreate(state, command, fields);
+    if (refusal) return { refused: refusal };
+  }
   const brief = briefFields(payload);
   if (typeof brief === "string") return { refused: brief };
   const sourceId = text(payload, "source") ?? null;
-  // Importing the same schedule again makes nothing.
-  if (sourceId !== null && state.checkInOfSource(sourceId) !== undefined) return NOTHING;
-  // Nor one the person removed.
+  const schedule = fields.schedule as Schedule;
+  // An imported schedule never fires until a person turns it on.
+  const imported = sourceId !== null;
+  const movedThrough = imported ? payload.movedThrough : undefined;
+  if (
+    movedThrough !== undefined &&
+    (!isTime(movedThrough) || schedule.kind === "once" || brief.purpose === "brief")
+  )
+    return { refused: "That skipped time doesn't belong to this routine." };
+  const existing = sourceId === null ? undefined : state.checkInOfSource(sourceId);
+  if (existing !== undefined) {
+    // A move can stop after the routine landed but before its bot left the other machine.
+    if (existing.movedThrough === undefined && movedThrough === undefined) return NOTHING;
+    const rescheduled = !sameSchedule(existing.schedule, schedule);
+    if (!rescheduled && (movedThrough ?? -1) <= (existing.movedThrough ?? -1)) return NOTHING;
+    if (
+      existing.botId !== botId ||
+      !state.bot(botId)?.arriving ||
+      existing.pausedReason !== "imported" ||
+      existing.purpose === "brief" ||
+      brief.purpose === "brief"
+    )
+      return {
+        refused: "The routine changed during the move. Its skipped time could not be kept.",
+      };
+    const change = { schedule, movedThrough: movedThrough ?? null, changeId: newId() };
+    return { events: [changed(existing, change)], effects: [] };
+  }
+  // Never import one the person removed.
   if (sourceId !== null && state.checkInSourceRemoved(sourceId)) return NOTHING;
-  // A brief routine whose runs stay in one task may name that task: the person's own chat.
+  // The dedicated command has already verified the root. Ordinary creates keep their own rules.
   let chat: string | null = null;
-  if ("taskId" in payload) {
+  if (team) {
+    chat = payload.taskId as string;
+  } else if ("taskId" in payload) {
     const isBrief = brief.purpose === "brief";
     const named = chatOf(state, payload, botId, isBrief, fields.target!, sourceId !== null);
     if (typeof named !== "string") return named;
@@ -734,11 +809,8 @@ export function createCheckIn(
     if (changed) return { refused: changed };
     chat = named;
   }
-  const schedule = fields.schedule as Schedule;
-  // An imported schedule never fires until a person turns it on.
-  const imported = sourceId !== null;
-  const next = imported ? null : firstRun(schedule, at);
-  if (typeof next === "string") return { refused: next };
+  const next = imported ? null : nextRun(schedule, at);
+  if (!imported && next === null) return { refused: PASSED };
   const checkIn = {
     ...fields,
     ...(brief.purpose === "brief" ? brief : {}),
@@ -747,11 +819,31 @@ export function createCheckIn(
     enabled: !imported,
     pausedReason: imported ? "imported" : null,
     nextRunAt: next,
+    ...(movedThrough !== undefined && { movedThrough }),
     madeBy: imported ? "import" : by,
     sourceId,
     ...(chat === null ? {} : { taskId: chat }),
   };
-  return { events: [{ kind: "checkin.created", payload: { checkIn } }], effects: [] };
+  // After the routine's own id, which is the first a create makes.
+  const files =
+    payload.files === undefined
+      ? undefined
+      : chosenFiles(state, botId, payload.files, newId, {
+          from: command.from,
+          runsIn: chat ?? runsIn,
+        });
+  if (files !== undefined && "refused" in files) return files;
+  if (files?.files.length && chat !== null && state.teamDestination(chat) !== undefined)
+    return { refused: NO_TEAM_FILES };
+  const lostFiles = imported ? lostFilesOf(payload.lostFiles, newId) : [];
+  const kept = {
+    ...(files !== undefined && files.files.length > 0 && { files: files.files }),
+    ...(lostFiles.length > 0 && { lostFiles }),
+  };
+  return {
+    events: [{ kind: "checkin.created", payload: { checkIn, ...kept } }, ...(files?.drops ?? [])],
+    effects: [],
+  };
 }
 
 /** Only a person reviewing their own proven chat can replace the migration hold.
@@ -800,7 +892,7 @@ export function teamConfirmation(
     return;
   const guard = runGuard(state, routine);
   if (!guard || (schedule.kind === "once" && state.ranAt(id, schedule.at))) return;
-  const next = firstRun(schedule, at);
+  const next = state.nextCheckInRun(routine, at);
   if (typeof next !== "number" || next <= at) return;
   const proof = hashText(
     JSON.stringify([
@@ -829,13 +921,17 @@ function runNow(
   if (!ready(state, checkIn.botId)) return { refused: notReady(state, checkIn.botId) };
   const held = teamTargetRefusal(state, checkIn, command.at);
   if (held !== undefined) return { refused: held };
+  const lost = checkIn.files?.filter((file) => file.lost) ?? [];
   if (reviewed) {
     const guard = reviewGuard(state, checkIn);
     if (guard === undefined) return { refused: "The chat this routine runs in can't be used now." };
-    if (command.payload.runGuard !== guard) return CHANGED;
+    // A file found gone at this very press is a change too, and the one to name.
+    if (command.payload.runGuard !== guard)
+      return lost.length > 0 ? { refused: lostLine(lost) } : CHANGED;
   }
   const unrunnable = whyNotRun(state, checkIn);
   if (unrunnable !== undefined) return { refused: unrunnable };
+  if (lost.length > 0) return { refused: lostLine(lost) };
   // A person's Run now is new work: refused at the bot's weekly limit, as their message is.
   const pastWeek = personPastWeek(state, state.bot(checkIn.botId)!, command);
   if (pastWeek !== undefined) return pastWeek;
@@ -844,6 +940,10 @@ function runNow(
 
 /** The check-in commands. */
 export const CHECKIN_DECIDERS: Record<string, Decider> = {
+  "checkin.team.create"(state, command, newId) {
+    return createCheckIn(state, command, newId, "person");
+  },
+
   "checkin.create"(state, command, newId) {
     if ("madeBy" in command.payload) return { refused: MADE_BY_REFUSED };
     // The import commits under the engine's own ids, which no client may send.
@@ -901,30 +1001,122 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
       }
     }
     const given = { ...fieldsGiven, ...brief };
-    if (Object.keys(given).length === 0) return NOTHING;
-    const fields: Payload = { ...given, changeId: newId() };
-    if (fieldsGiven.schedule !== undefined && checkIn.enabled) {
-      const next = firstRun(fieldsGiven.schedule, command.at);
-      if (typeof next === "string") return { refused: next };
-      fields.nextRunAt = next;
+    const changeId = newId();
+    const chosen =
+      command.payload.files === undefined
+        ? undefined
+        : chosenFiles(state, checkIn.botId, command.payload.files, newId, {
+            from: command.from,
+            current: checkIn.files,
+            runsIn: target === "one-task" ? checkIn.taskId : null,
+          });
+    if (chosen !== undefined && "refused" in chosen) return chosen;
+    // A team's routine takes no file: not in place of a missing one either. It can only let one go.
+    if (
+      target === "one-task" &&
+      chosen?.files.some(({ id }) => !checkIn.files?.some((file) => file.id === id)) &&
+      state.scheduledTeam(checkIn.id, checkIn.taskId ?? undefined) !== undefined
+    )
+      return { refused: NO_TEAM_FILES };
+    const files = chosen && !sameFiles(checkIn.files, chosen.files) ? chosen : undefined;
+    if (Object.keys(given).length === 0 && files === undefined) return NOTHING;
+    const fields: Payload = { ...given, changeId };
+    const schedule = fieldsGiven.schedule ?? checkIn.schedule;
+    // Recomputing an unchanged schedule would step over a run already due on the next tick.
+    const rescheduled =
+      fieldsGiven.schedule !== undefined && !sameSchedule(checkIn.schedule, schedule);
+    if (rescheduled || (isBrief && skippedThrough(checkIn) !== undefined)) {
+      // Only the owner editing the current version can supersede a live skip.
+      if (
+        checkIn.skipAt !== undefined &&
+        checkIn.skipAt > command.at &&
+        (command.kind !== "checkin.update" ||
+          command.from?.owner !== true ||
+          command.payload.clearSkipAt !== checkIn.skipAt ||
+          typeof command.payload.ifChange !== "string")
+      )
+        return { refused: "A run is set to skip. Undo the skip before changing the schedule." };
+      // Only the previous computer has the receipts for those runs.
+      if (checkIn.movedThrough !== undefined && checkIn.movedThrough > command.at)
+        return {
+          refused:
+            "This computer's clock is behind the last run time. Wait for it to catch up before changing the schedule.",
+        };
+      const { skipAt, ...unskipped } = checkIn;
+      const live = skipAt !== undefined && skipAt > command.at;
+      const through = skippedThrough(live ? unskipped : checkIn);
+      // A move carries the cutoff, not the receipts. It still holds when the new schedule's last
+      // time up to it was one of the old schedule's; any other time is the new schedule's to run.
+      const last =
+        through === undefined || isBrief || schedule.kind === "once"
+          ? null
+          : lastRun(schedule, through);
+      const decided = last !== null && nextRun(checkIn.schedule, last - 1) === last;
+      if (skipAt !== undefined) fields.skipAt = null;
+      if (decided) fields.skipThrough = through;
+      else {
+        if (checkIn.skipThrough !== undefined) fields.skipThrough = null;
+        if (checkIn.movedThrough !== undefined) fields.movedThrough = null;
+      }
+      const upcomingOnce = schedule.kind === "once" && schedule.at > command.at;
+      if (checkIn.enabled || upcomingOnce) {
+        // A new schedule drops the skip but still shares this routine's fire receipts.
+        const next = state.nextCheckInRun({ id: checkIn.id, schedule }, command.at);
+        if (next === null)
+          return {
+            refused: upcomingOnce
+              ? "This routine already ran or skipped that time. Choose another time."
+              : PASSED,
+          };
+        if (checkIn.enabled) fields.nextRunAt = next;
+      }
     }
-    // A bot's own change of it says whose it is instead (`checkin.bot.change`).
-    if (fieldsGiven.schedule !== undefined) fields.askedFor = true;
+    if (fieldsGiven.schedule !== undefined) {
+      // A routine the bot made keeps its ten-minute minimum even when a person changes the time.
+      if (checkIn.madeBy === "bot") {
+        const next = nextRun(fieldsGiven.schedule, command.at);
+        const last = state.lastPlannedRun(checkIn.id);
+        const gap = shortestGap(fieldsGiven.schedule);
+        if (
+          (gap !== undefined && gap < BOT_MIN_EVERY_MS) ||
+          (next !== null && last && isTooSoonAfter(next, last.firedAt))
+        ) {
+          return {
+            refused: `A bot made this routine. Leave at least ${BOT_MIN_EVERY_MS / 60_000} minutes between scheduled runs.`,
+          };
+        }
+      }
+      // A bot's own change of it says whose it is instead (`checkin.bot.change`).
+      fields.askedFor = true;
+    }
     // Saved from a proposal's card: its receipt, of the routine as this write leaves it.
-    const after = {
-      ...checkIn,
-      ...(fieldsGiven.schedule ? { schedule: fieldsGiven.schedule } : {}),
-    };
+    const after = { ...checkIn, schedule };
     const receipt = proposalReceipt(state, command, "changed", after);
     if (receipt !== undefined && "refused" in receipt) return receipt;
     const words = reworded(checkIn, given as Payload);
     const event = changed(checkIn, fields);
+    if (files !== undefined) event.payload.files = files.files;
     if (words.length > 0) {
       const rest = !(words.includes("name") && words.includes("text"));
       const named = words.join() === "name";
       event.payload.speaker = { ...SENDER, ...(rest && { rest }), ...(named && { named }) };
     }
-    return { events: [event, ...(receipt ? [receipt.event] : [])], effects: [] };
+    return {
+      events: [event, ...(receipt ? [receipt.event] : []), ...(files?.drops ?? [])],
+      effects: [],
+    };
+  },
+
+  /**
+   * The engine's, before Run now: the files of the routine whose bytes it found gone. Run now is
+   * refused with their names, and no time it comes due says them again.
+   */
+  "checkin.lost"(state, command) {
+    const checkIn = checkInOf(state, command);
+    const lost = foundLost(checkIn, command.payload.lost).map((file) => file.id);
+    if (checkIn === undefined || lost.length === 0) return NOTHING;
+    const event = changed(checkIn, {});
+    return { events: [{ ...event, payload: { ...event.payload, lost } }], effects: [] };
   },
 
   "checkin.confirmTeam"(state, command, newId) {
@@ -968,8 +1160,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if (schedule.kind === "once" && state.ranAt(checkIn.id, schedule.at)) {
       return { refused: "It has already run at that time." };
     }
-    const next = firstRun(checkIn.schedule, command.at);
-    if (typeof next === "string") return { refused: next };
+    const next = state.nextCheckInRun(checkIn, command.at);
+    if (next === null) return { refused: PASSED };
     const fields = {
       enabled: true,
       pausedReason: null,
@@ -996,6 +1188,44 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     }
     const reason = command.payload.pausedReason === "imported" ? "imported" : "person";
     const fields = { enabled: false, pausedReason: reason, nextRunAt: null, changeId: newId() };
+    return { events: [changed(checkIn, fields)], effects: [] };
+  },
+
+  "checkin.skip"(state, command, newId) {
+    const checkIn = checkInOf(state, command);
+    if (checkIn === undefined) return GONE;
+    const { ifChange, slot, skip = true } = command.payload;
+    // A run can move the time without an edit. Undo can bring the same time back.
+    if (
+      ifChange !== (checkIn.changeId ?? null) ||
+      slot !== (skip ? checkIn.nextRunAt : checkIn.skipAt)
+    )
+      return CHANGED;
+    if (
+      typeof skip !== "boolean" ||
+      typeof slot !== "number" ||
+      slot <= command.at ||
+      (skip && !checkIn.enabled) ||
+      checkIn.schedule.kind === "once" ||
+      checkIn.purpose === "brief"
+    )
+      return { refused: "Choose an upcoming time of an active repeating routine." };
+    if (!isOffered(state.bot(checkIn.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
+    if (!skip) {
+      // A pause leaves no time to move back, and a clock change can leave an earlier run due.
+      // Undo changes the revision, but leaves a helper's removal free to resume the routine.
+      const mark = helperRemovalMark(checkIn);
+      const changeId = (mark ?? "") + newId();
+      const fields: Payload = { skipAt: null, changeId };
+      if (checkIn.nextRunAt !== null && slot < checkIn.nextRunAt) fields.nextRunAt = slot;
+      return { events: [changed(checkIn, fields)], effects: [], ...(mark && { made: [changeId] }) };
+    }
+    if (checkIn.skipAt !== undefined && checkIn.skipAt > command.at)
+      return { refused: "This routine already has a run set to skip." };
+    const nextRunAt = state.nextCheckInRun(checkIn, slot);
+    if (nextRunAt === null) return { refused: "There is no later run." };
+    const fields: Payload = { skipAt: slot, nextRunAt, changeId: newId() };
+    if (checkIn.skipAt !== undefined) fields.skipThrough = skippedThrough(checkIn);
     return { events: [changed(checkIn, fields)], effects: [] };
   },
 
@@ -1054,7 +1284,7 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const on = checkIn.enabled || resumes;
     const why = on && !botRemoved && teamTargetRefusal(state, checkIn, command.at);
     if (why) return { refused: why };
-    const next = on && !botRemoved ? nextRun(checkIn.schedule, command.at) : null;
+    const next = on && !botRemoved ? state.nextCheckInRun(checkIn, command.at) : null;
     const fields: Payload = !on
       ? {}
       : botRemoved
@@ -1093,9 +1323,10 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
 
   /**
    * The scheduler's: a run that is due, with `away`, the name of its bot's machine when that isn't
-   * connected, or when `two` computers have connected on its join, and `ends`, the last run's turn
-   * when that only waits for an answer. `slept` is when the computer last slept, and `began` when
-   * it and the engine started, which tell why a run was missed. Its command id is made from the
+   * connected, or when `two` computers have connected on its join, `ends`, the last run's turn
+   * when that only waits for an answer, and `lost`, its files whose bytes were found gone. `slept` is
+   * when the computer last slept, and `began` when it and the engine started, which tell why a run
+   * was missed. Its command id is made from the
    * check-in and the slot, so the same run is decided once; a slot the schedule has moved past does
    * nothing.
    */
@@ -1107,7 +1338,14 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     // A `once` fires at its own time and no other.
     const { schedule } = checkIn;
     if (schedule.kind === "once" && due !== schedule.at) return NOTHING;
-    const slot = slotToFire(schedule, due, command.at);
+    // Use the time we can send for the record, limits and next run. A file check begun
+    // within the grace period keeps that run if there is no current one to send.
+    const slotAt = (at: number) =>
+      slotToFire(schedule, due, at, (after) => state.nextCheckInRun(checkIn, after));
+    const { scanAt } = command.payload;
+    const slot =
+      slotAt(command.at) ??
+      (isTime(scanAt) && scanAt >= due && scanAt < command.at ? slotAt(scanAt) : null);
     // Decide the slot once, before anything can create a replacement chat, end a question
     // or add a line there. No turn or task was started by this attempt. What an earlier run left
     // waiting ends with it, so nothing of it starts once the team is kept or put back.
@@ -1137,7 +1375,13 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     // schedule or a change of the clock says. A person's Run now is none of the bot's.
     const last = checkIn.madeBy === "bot" ? state.lastPlannedRun(checkIn.id) : undefined;
     const tooSoon = last !== undefined && isTooSoonAfter(command.at, last.firedAt);
-    const next = afterFiring(checkIn, command.at);
+    // A file of it is gone and that was said: its times pass until the person chooses it again.
+    if (checkIn.files?.some((file) => file.lost)) {
+      const next = afterFiring(state, checkIn, command.at);
+      const passed = next === null ? { nextRunAt: null, enabled: false } : { nextRunAt: next };
+      return { events: [changed(checkIn, passed)], effects: [] };
+    }
+    const lost = foundLost(checkIn, command.payload.lost);
     const machine = text(command.payload, "away");
     const away =
       machine &&
@@ -1149,15 +1393,38 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const week = routinePastWeek(state, checkIn, command.at, newId);
     const daily = week ? undefined : routinePastLimit(state, checkIn, command.at, newId);
     const pastLimit = week ? { ...week, week: true } : daily && { ...daily, week: false };
-    const plan = planOut(state, checkIn, command.at);
+    // A one-time routine has no next time: its run fails out loud, where a skip could go unseen.
+    const plan = schedule.kind === "once" ? undefined : planOut(state, checkIn, command.at);
     const out = plan && { plan, at: command.at };
     const ends = text(command.payload, "ends");
     const slots =
       schedule.kind === "cron" && slot !== due
-        ? missedSlots(schedule, due, slot, command.at, checkIn.lastRunAt)
+        ? missedSlots(schedule, due, slot, command.at, checkIn.lastRunAt, (after) =>
+            state.nextCheckInRun(checkIn, after),
+          )
         : [];
     const missed = slots.map((each) => ({ slot: each, ...whyMissed(command.payload, each) }));
-    return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit, out, ends, missed);
+    return run(
+      ...([state, checkIn, slot, due, newId, command.at, tooSoon] as const),
+      ...([away, pastLimit, out, ends, missed, lost] as const),
+    );
+  },
+
+  /**
+   * In a copied record (`copied.ts`): the run that came due at `slot` before its bots worked here is
+   * missed, whatever its schedule, as the engine it was copied from may have run it. One line says it
+   * for all such runs in a row.
+   */
+  "checkin.passed"(state, command, newId) {
+    const checkIn = checkInOf(state, command);
+    const slot = command.payload.slot;
+    if (checkIn === undefined || !checkIn.enabled || typeof slot !== "number") return NOTHING;
+    if (checkIn.nextRunAt !== slot) return NOTHING;
+    const missed = checkIn.lastStatus === "skipped-missed" ? [] : [{ slot }];
+    return run(
+      ...([state, checkIn, null, slot, newId, command.at, false] as const),
+      ...([undefined, undefined, undefined, undefined, missed] as const),
+    );
   },
 
   /**
@@ -1169,7 +1436,7 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const slot = command.payload.slot;
     if (checkIn === undefined || !checkIn.enabled || typeof slot !== "number") return NOTHING;
     if (checkIn.nextRunAt !== slot) return NOTHING;
-    const next = afterFiring(checkIn, Math.max(slot, command.at));
+    const next = afterFiring(state, checkIn, Math.max(slot, command.at));
     const fields = next === null ? { nextRunAt: null, enabled: false } : { nextRunAt: next };
     return { events: [changed(checkIn, fields)], effects: [] };
   },

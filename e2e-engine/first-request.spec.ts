@@ -58,7 +58,8 @@ const JOB = "Keeps my notes in order.";
 /** Claude Code's default subscription, chosen in each case: Codex is the engine's starting one. */
 const CLAUDE = "claude:claude";
 const CODEX = "codex:codex";
-const NOT_CONFIRMED = "The engine didn't confirm it.";
+const NOT_CONFIRMED =
+  "Your bots' computer didn't confirm this. Check whether it changed before you try again.";
 
 /**
  * Once every motion on the page that ends has ended: a picture shows the still pose. What a new
@@ -396,7 +397,11 @@ for (const size of SIZES)
         // it, and the engine never had it; the third goes as it is.
         const creates = await routeCreates(page, (turn) =>
           turn === 1
-            ? { as: "never", words: "Not connected to the engine." }
+            ? {
+                as: "never",
+                words:
+                  "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+              }
             : turn === 2
               ? { as: "never", words: NOT_CONFIRMED }
               : { as: "go" },
@@ -418,7 +423,7 @@ for (const size of SIZES)
         // A Create that never went: said, and everything kept, in view, with Create and ask enabled.
         await dialog.getByRole("button", { name: "Create and ask" }).click();
         await expect(dialog.getByTestId("create-not-sent")).toHaveText(
-          "Couldn't create Wrenna. Not connected to the engine.",
+          "Couldn't create Wrenna. Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
         );
         await kept(page, asked);
         await picture(page, "new-bot-request-not-sent", { whole: line(page) });
@@ -828,6 +833,14 @@ for (const there of [false, true])
       if (there) {
         await expect(dialog.getByText("Another bot is already called Wrenna.")).toBeVisible();
         expect(engine.turns).toEqual([]);
+        // #8491: said before a Create is sent.
+        expect(creates.sent.map((each) => each.account)).toEqual([home, home]);
+        await dialog.getByRole("textbox", { name: "Name" }).fill("Wrenna two");
+        await dialog.getByRole("button", { name: "Next" }).click();
+        await expect(request(page)).toHaveValue(ASKED);
+        await dialog.getByRole("button", { name: "Create and ask" }).click();
+        await expect(dialog).toHaveCount(0);
+        await inItsChat(page, "Wrenna two");
       } else {
         await expect(dialog).toHaveCount(0);
         await inItsChat(page, "Wrenna");
@@ -1978,6 +1991,7 @@ for (const drafted of [false, true])
         await expect(dialog.getByRole("heading", { name: "New bot" })).toBeVisible();
         await expect(name).toHaveValue("");
         await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue("");
+        await name.fill("Wrenna");
         await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
         await dialog.getByRole("button", { name: "Next" }).click();
         await expect(request(page)).toHaveValue("");

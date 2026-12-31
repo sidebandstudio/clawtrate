@@ -4,8 +4,8 @@
 // choose; Home and End go to the ends; Space or Enter chooses. On the engine
 // there is no gateway to choose, each plan goes by its one name, the plans that
 // can answer come first and the rest under "Other", and an account that can't
-// answer says why and can't be chosen; one that only waits to be set up has Set up beside it, and
-// one whose agent is too old there has Update under it.
+// answer says why and can't be chosen; one that only waits to be set up, or whose agent isn't on the
+// computer, has Set up beside it, and one whose agent is too old there has Update under it.
 
 import {
   labelKey,
@@ -24,7 +24,7 @@ import { AgentUpdate } from "../setup/FirstRun.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
 import { StateDot } from "./parts.tsx";
 import { KNOWN_PROVIDERS } from "./provider-tiles.ts";
-import { providerName as programName, providerPlan } from "./runs-on-words.ts";
+import { providerName as programName, providerPlan, usedUpLine } from "./runs-on-words.ts";
 import {
   accountGroups,
   accountLine,
@@ -134,9 +134,17 @@ export function AccountChoices({
   keptToo?: boolean;
   /**
    * On the engine: the computer its bots run on, named in an account's state, and what opens the
-   * step that sets an agent up, for a person who may. Null on a gateway.
+   * step that sets an agent up, for a person who may. `installs`: the agents that step can put on
+   * that computer now, if they aren't on it. Null on a gateway.
    */
-  engine?: { computer: string; onSetUp?: ((agent: EngineAgentKind) => void) | undefined } | null;
+  engine?: {
+    computer: string;
+    showUsedUp?: boolean;
+    onSetUp?: ((agent: EngineAgentKind) => void) | undefined;
+    /** The way to sign an account in, for one that is signed out. */
+    signIn?: ((account: GatewayAccount) => (() => void) | undefined) | undefined;
+    installs?: readonly EngineAgentKind[];
+  } | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   // Only the engine's accounts carry a title of its own; a gateway's keep their names and groups.
@@ -152,9 +160,23 @@ export function AccountChoices({
     ),
     ...(engine ? [] : [GATEWAY_CHOICE]),
   ];
-  // One that waits for its free models to be chosen: the person who may has the way there.
+  // An agent that isn't on the computer: its Set up stands once, on the first of its accounts.
+  const missing = new Map<string, string>();
+  for (const { accounts: rows } of engine ? groups : [])
+    for (const { id, provider, status } of rows)
+      if (
+        status === "not-found" &&
+        !missing.has(provider) &&
+        engine?.installs?.some((agent) => agent === provider)
+      )
+        missing.set(provider, id);
+  const isMissing = (account: GatewayAccount) => missing.get(account.provider) === account.id;
+  // One that waits for its free models to be chosen, or for its agent: the person who may has the
+  // way there.
   const setUp = (account: GatewayAccount) =>
-    account.freeModels === "offered" && unready(account) !== null ? engine?.onSetUp : undefined;
+    isMissing(account) || (account.freeModels === "offered" && unready(account) !== null)
+      ? engine?.onSetUp
+      : undefined;
   // An agent too old there for any bot: its update stands once, under the first of its accounts.
   const old = new Map<string, string>();
   for (const { accounts: rows } of engine ? groups : [])
@@ -188,7 +210,7 @@ export function AccountChoices({
     name: string,
     state: string | null,
     logo: React.ReactNode = null,
-    /** Its state is said by the button beside it. */
+    /** Its state is said by the button beside it, or by its line. */
     quiet = false,
   ) => (
     <button
@@ -236,16 +258,23 @@ export function AccountChoices({
               const line = accountLine(account, accounts, bots, now);
               const onSetUp = setUp(account);
               const why = unready(account);
+              const onSignIn = why === null || onSetUp ? undefined : engine?.signIn?.(account);
               const state =
                 account.freeModels === "offered" && why !== null && !onSetUp
                   ? `${why}. ${OWNER_DOES}`
                   : why;
+              const limit =
+                engine?.showUsedUp && chosen === account.id ? usedUpLine(account, now) : null;
               const title = plans ? programName(account, accounts.accounts) : account.title;
               // Each plan's grey line is the plan itself, as on the Subscriptions page.
-              const sub = plans ? providerPlan(account) : account.detail;
+              const sub = account.namesNoPaidPlan
+                ? "Needs a paid plan"
+                : plans
+                  ? providerPlan(account)
+                  : account.detail;
               const name = (
                 title !== undefined
-                  ? [title, sayAlong(sub ?? undefined), state]
+                  ? [title, sayAlong(sub ?? undefined), limit, state]
                   : [accountName(account, accounts), line.kind, line.state?.word, line.users]
               )
                 .filter(Boolean)
@@ -253,13 +282,20 @@ export function AccountChoices({
               // On the engine, its agent's logo beside it; a gateway's rows draw none.
               const agent = engine ? engineAgentLogo(account.provider) : null;
               return (
-                <li key={account.id} className={onSetUp && "b-choice-set-up"}>
+                <li key={account.id} className={(onSetUp ?? onSignIn) && "b-choice-set-up"}>
                   {radio(
                     account.id,
                     <AccountText
                       account={account}
                       title={title}
-                      sub={sub}
+                      // Where a button takes the state's place, the state is its line.
+                      sub={
+                        onSignIn || (onSetUp && isMissing(account))
+                          ? why
+                          : limit
+                            ? [sub, limit].filter(Boolean).join(" · ")
+                            : sub
+                      }
                       accounts={accounts}
                       bots={bots}
                       now={now}
@@ -267,13 +303,26 @@ export function AccountChoices({
                     name,
                     state,
                     agent && <AgentLogo logo={agent} className="b-agent-logo" />,
-                    onSetUp !== undefined,
+                    onSetUp !== undefined || onSignIn !== undefined,
+                  )}
+                  {onSignIn && (
+                    <button
+                      type="button"
+                      className="button"
+                      data-size="sm"
+                      disabled={disabled}
+                      aria-label={`Sign in to ${title ?? uncheckedAgent(account)}`}
+                      onClick={onSignIn}
+                    >
+                      Sign in
+                    </button>
                   )}
                   {onSetUp && (
                     <button
                       type="button"
                       className="button"
                       data-size="sm"
+                      disabled={disabled}
                       aria-label={`Set up ${uncheckedAgent(account)}`}
                       onClick={() => onSetUp(account.provider as EngineAgentKind)}
                     >

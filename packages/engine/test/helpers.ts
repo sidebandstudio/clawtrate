@@ -4,16 +4,28 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { createBot } from "../src/bots/index.ts";
 import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { asideName, copyName, WRITTEN_FILE } from "../src/record-copy.ts";
 import { ENGINE_ID, MIGRATIONS, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
-const BEFORE_APP_MESSAGES = "ALTER TABLE messages DROP COLUMN app_id;";
+/** A record with only the latest migration undone: no change kept that its check had no answer. */
+export const BEFORE_LAST_MIGRATION = "ALTER TABLE task_changes DROP COLUMN unchecked;";
+const BEFORE_APP_WIDGETS = `${BEFORE_LAST_MIGRATION}
+  DROP INDEX app_records_by_collection; ALTER TABLE widgets DROP COLUMN app_json;`;
+const BEFORE_WIDGETS = `${BEFORE_APP_WIDGETS} DROP TABLE widgets; ALTER TABLE devices DROP COLUMN shows_widgets;`;
+const BEFORE_SKIP = `${BEFORE_WIDGETS} ALTER TABLE check_ins DROP COLUMN skip_at;
+  ALTER TABLE check_ins DROP COLUMN skip_through;
+  ALTER TABLE check_ins DROP COLUMN moved_through;`;
+/** Routines kept no files before `ROUTINE_FILES_MIGRATION`. */
+export const BEFORE_ROUTINE_FILES = `${BEFORE_SKIP} DROP TABLE check_in_files; ALTER TABLE files DROP COLUMN for_routine;`;
+/** No message named the app it was written from. */
+const BEFORE_APP_MESSAGES = `${BEFORE_ROUTINE_FILES} ALTER TABLE messages DROP COLUMN app_id;`;
 /** No app was kept before its migration (`APPS_MIGRATION`). */
-const BEFORE_APPS = `DROP TABLE app_access; DROP TABLE app_changes; DROP TABLE app_removed_records; DROP TABLE app_records;
-  DROP TABLE app_versions; DROP TABLE apps; ${BEFORE_APP_MESSAGES}`;
+const BEFORE_APPS = `${BEFORE_APP_MESSAGES} DROP TABLE app_access; DROP TABLE app_changes; DROP TABLE app_removed_records; DROP TABLE app_records;
+  DROP TABLE app_versions; DROP TABLE apps;`;
 const BEFORE_SAVED_ANSWERS = `${BEFORE_APPS} DROP TABLE saved_answers;`;
 /** Before team chat receipts could be found by task id. */
 export const BEFORE_TEAM_CHAT_RECEIPT = `${BEFORE_SAVED_ANSWERS} DROP INDEX receipts_by_team_chat;`;
@@ -264,8 +276,6 @@ export const BEFORE_CONNECTIONS = `${BEFORE_PROGRESS} DROP TABLE connection_log;
 export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COLUMN tools_json;`;
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
-/** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_APP_MESSAGES;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;
@@ -681,6 +691,12 @@ export function testRecord(path = recordPath(), options: RecordOptions = {}): En
   return record;
 }
 
+/** A folder with one of its own for each bot, as made at `at`: `testRecord`'s `bot-1` was at 0. */
+export function botFolders(ids: string[] = ["bot-1"], root = tempDir("bots-"), at = 0): string {
+  for (const id of ids) createBot(root, { id, name: "Bot", agent: "codex", at });
+  return root;
+}
+
 export function testConnection(record: EngineRecord, botId?: string) {
   const account = {
     provider: "google",
@@ -705,6 +721,35 @@ export function testConnection(record: EngineRecord, botId?: string) {
     if (receipt.status !== "accepted") throw new Error("Missing grant");
   }
   return { account, connectionId };
+}
+
+/** Gives a bot an account and a Slack link, and counts what it has of each when called. */
+export function testAccess(record: EngineRecord, path: string, botId: string) {
+  const asked = <T>(ask: (db: DatabaseSync) => T): T => {
+    const db = new DatabaseSync(path);
+    try {
+      return ask(db);
+    } finally {
+      db.close();
+    }
+  };
+  testConnection(record, botId);
+  asked((db) =>
+    db
+      .prepare(
+        `INSERT INTO chat_links (id, service, installation_id, workspace_id, place_id, sender_id,
+           person_id, bot_id, audience, name, linked_at)
+         VALUES ('l1', 'slack', 'i1', 'w1', 'c1', 's1', 'p1', ?, 'shared', 'Plans', 1)`,
+      )
+      .run(botId),
+  );
+  const count = (db: DatabaseSync, table: string) =>
+    db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE bot_id = ?`).get(botId)!.n;
+  return () =>
+    asked((db) => ({
+      connection_grants: count(db, "connection_grants"),
+      chat_links: count(db, "chat_links"),
+    }));
 }
 
 export const createTask = (record: EngineRecord, id = "create-1", at = 1000) =>

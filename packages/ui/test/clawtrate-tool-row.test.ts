@@ -167,6 +167,17 @@ describe("which calls the live line draws as a Clawtrate tool row", () => {
     },
   );
 
+  it("#6984: the app guide says an app is being worked on until the next call", () => {
+    const guide = own("list_apps", "App guide", { status: "done" });
+    expect(viewOf([guide]).phrase).toBe("Working on an app");
+    expect(viewOf([guide, own("make_app")], { quiet: true }).phrase).toBe("Making an app");
+    expect(viewOf([guide, own("list_apps", undefined, { status: "done" })]).phrase).toBe(
+      "Thinking",
+    );
+    expect(viewOf([{ ...guide, status: "failed" }]).phrase).toBe("Thinking");
+    expect(viewOf([guide], { engine: false }).phrase).toBe("Thinking");
+  });
+
   it("#49: a look at whether T3 Code is on says so, and a list of a project's threads says that", () => {
     const row = (title?: string) => {
       const { engineTitle, ...call } = own("list_t3_threads", title);
@@ -345,6 +356,12 @@ describe("a Clawtrate tool row's title", () => {
       done: "Already remembered “Keeps a weekly plan.”",
       title: "Keeps a weekly plan.",
     });
+  });
+
+  it("#7457: a widget action names the widget the engine confirmed", () => {
+    expect(row("make_widget", "Next up")?.done).toBe("Made the widget Next up");
+    expect(row("update_widget", "Next up")?.done).toBe("Updated the widget Next up");
+    expect(row("widget_guide")?.done).toBe("Read the widget guide");
   });
 
   it("#6634: says what a call did in an app as the engine worded it, and names one made or changed", () => {

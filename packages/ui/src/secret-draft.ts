@@ -3,7 +3,16 @@
 // it, and they are for this page alone (`isSecretDraft`), until the box is empty. A message begun
 // before the question came is none of it: it is set aside, kept as it stood, until nothing asks for
 // a secret any more or the box is cleared.
-import { both, isSecretDraft, keptDraft, onDropped, readDraft, writeEntry } from "./kept-drafts.ts";
+import { trimTyped } from "@clawtrate/core";
+import {
+  both,
+  isSecretDraft,
+  keptBeside,
+  keptDraft,
+  onDropped,
+  readDraft,
+  writeEntry,
+} from "./kept-drafts.ts";
 import { draftAnswers, wroteAnswers } from "./draft-answers.ts";
 import type { SendMode } from "./live.ts";
 
@@ -17,6 +26,8 @@ export const SECRET_WORDS = {
     title: "That question is still open.",
     text: "To answer it, remove what you added beside your answer. What you typed won't be sent as a message.",
   },
+  /** Several questions are open, and one of them asks for a secret (`mustChoose`). */
+  choose: { title: "Choose which question this answers.", text: "" },
   clear: "Clear",
 };
 
@@ -25,6 +36,8 @@ interface Secret {
   to: string;
   /** Of each character in the box, whether it is of the message that stood there before. */
   stood: boolean[];
+  /** Typed as the run that asks was being stopped (`Written.passing`). */
+  passing?: true;
 }
 const secrets = new Map<string, Secret>();
 /** The message set aside from the box of `key`, as it stood, until it is put back. */
@@ -42,6 +55,11 @@ export interface Written {
   message?: true;
   /** Not all of them is its answer: that is held back until the box is empty. */
   mixed?: true;
+  /**
+   * The run that asks is being stopped: what is new may be its answer still. Once the question has
+   * closed it is the person's to send or to clear (`letPass`).
+   */
+  passing?: true | undefined;
   /** Where what is new stands, when known: around it all is as it was. */
   at?: { from: number; to: number } | undefined;
   /** The words of the message that has just gone out of them. */
@@ -90,11 +108,12 @@ export function writeWords(key: string, words: string, how: Written): void {
   // Where some of the message was changed and nothing says to what, it may still be there.
   const unsure = !sure && stood.slice(from, rest).includes(true);
   // Only where its place is told: else nothing says which of these words are the message.
-  if (message && sure) setAside(key, words.slice(from, until).trim(), true);
+  if (message && sure) setAside(key, trimTyped(words.slice(from, until)), true);
   // A message, or the answer to another question, holds the answer back.
   const other = message === true || (answers !== null && answers !== to);
   secrets.set(key, {
     to,
+    ...(how.passing && (!held || held.passing) && { passing: true as const }),
     stood:
       mixed || (message && !sure)
         ? Array.from({ length: words.length }, () => true)
@@ -110,6 +129,21 @@ export function writeWords(key: string, words: string, how: Written): void {
 
 /** The question the words of `key` are the secret answer to; null for any other words. */
 export const secretAnswerTo = (key: string): string | null => secretAt(key)?.to ?? null;
+
+/** Whether the words of `key` wait only for a run to have stopped. */
+export const isPassing = (key: string): boolean => secretAt(key)?.passing === true;
+/**
+ * That run has stopped, and its question closed: the words of `key` go where the person sends them,
+ * and are for this page alone until the box is empty. False where they weren't waiting for that.
+ */
+export function letPass(key: string): boolean {
+  const held = secretAt(key);
+  if (!held?.passing) return false;
+  // What stood there before is among them still.
+  if (held.stood.includes(true)) aside.delete(key);
+  secrets.delete(key);
+  return true;
+}
 
 /** The message set aside from the box of `key`; "" for none. */
 export const earlierWords = (key: string): string => aside.get(key) ?? "";
@@ -135,7 +169,7 @@ function wentOut(key: string, words: string): void {
 export function stillHolds(key: string, words: string): boolean {
   if (words === "") return true;
   const beside = `\n${earlierWords(key)}\n`;
-  if ([words, words.trim()].some((each) => beside.includes(`\n${each}\n`))) return true;
+  if ([words, trimTyped(words)].some((each) => beside.includes(`\n${each}\n`))) return true;
   return !secretAt(key) && readDraft(key).startsWith(words);
 }
 /** The box of `key` without the message `words` at its start. A secret answer there stays whole. */
@@ -146,14 +180,16 @@ export function withoutSent(key: string, words: string): string {
   const stood = secretAt(key)?.stood;
   // Beside one, only what is the message for certain is taken out.
   if (stood && (stood.slice(0, words.length).includes(false) || /^\S/.test(rest))) return box;
-  return rest.replace(/^\s+/, "");
+  const next = trimTyped(rest);
+  // Its last space stays: the person may be typing on.
+  return next && next + rest.slice(rest.trimEnd().length);
 }
 
 /** Whether the browser keeps this page's own words for `key`: not another window's, nor older ones. */
 export const keepsOwn = (key: string): boolean =>
   keptDraft(key) === both(earlierWords(key), isSecretDraft(key) ? "" : readDraft(key));
 /** What the browser keeps for `key` that isn't this page's own: another window's words. */
-export const othersWords = (key: string): string => (keepsOwn(key) ? "" : keptDraft(key));
+export const othersWords = (key: string): string => (keepsOwn(key) ? "" : keptBeside(key));
 /** Whether the secret answer in the box of `key` stands beside something else. */
 export const isMixed = (key: string): boolean => secretAt(key)?.stood.includes(true) === true;
 /** `words` are never put in with the secret answer of `key`: they are set aside for its box. */

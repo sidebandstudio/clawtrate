@@ -2,12 +2,14 @@
 // fast mode, Refresh and a turn the agent refused to run on its model, against a real engine in
 // this process.
 import { realpathSync } from "node:fs";
+import { join } from "node:path";
 import type { AgentLook, AgentModel, LookInput } from "@clawtrate/agents";
 import { NO_FAST_MODE, withModelsOf, type ClawtrateState, type Transcript } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
 import { MODEL_REFUSED_LINE } from "../../engine/src/turns/runner.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { machineCatalog } from "../src/fold/accounts.ts";
 import { accountIdOf } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -41,6 +43,35 @@ const replied = (transcript: Transcript | undefined, text: string) =>
   ) === true;
 
 describe("models on the engine", () => {
+  it("#7125: the catalog carries each reported price and leaves an older engine's price absent", () => {
+    const model = {
+      id: "opencode/demo",
+      name: "Demo",
+      isDefault: false,
+      efforts: [],
+      defaultEffort: null,
+      fast: false,
+    };
+    const rows = machineCatalog([
+      {
+        agent: "opencode",
+        models: [
+          { ...model, price: "free" },
+          { ...model, id: "opencode/paid", price: "paid" },
+          { ...model, id: "opencode/unsaid", price: "unknown" },
+          { ...model, id: "opencode/older" },
+        ],
+      },
+    ]);
+    expect(rows.map((each) => each.price)).toEqual([
+      undefined,
+      "free",
+      "paid",
+      "unknown",
+      undefined,
+    ]);
+  });
+
   it("folds an agent's listed models into its accounts, its default first", async () => {
     const { address } = await engine([], listing(LISTED));
     const me = await peer(address);
@@ -195,6 +226,94 @@ describe("models on the engine", () => {
     });
     expect(row()?.modelOverride).toBeUndefined();
     expect(row()?.inheritedModel).toBe("codex/default");
+  });
+
+  it("#6788: each run names the model it was started with, a message's that waited while the model changed too, also after a restart", async () => {
+    const home = join(tempDir("asked-model-"), "home");
+    const hold = { type: "ask", id: "go", kind: "question", prompt: "Go on?" } as const;
+    const say = (text: string) => [{ type: "say", pieces: [text] }] as const;
+    const first = await engine([[hold, ...say("One")], say("Two"), say("Three")], {
+      ...{ ...listing(LISTED), home },
+    });
+    const me = await peer(first.address);
+    await until(me.client, (state) => codexModels(state).length === 3);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Garden" });
+    await me.apply({ type: "openSession", key });
+    const question = await until(me.client, (state) => state.transcripts[key]?.questions[0]);
+    const choose = (model: string) =>
+      me.apply({
+        ...{ type: "setTaskModel", task: { key, botId, sessionId: key } },
+        ...{ stamp: stamp(me.client), patch: { model } },
+      });
+    const send = (text: string, mode: "auto" | "queue") =>
+      me.apply({ type: "sendMessage", key, text, mode, attachmentIds: [] });
+    // Sent for one model, and waiting as another is chosen.
+    await choose("codex/gpt-a");
+    await send("Second", "queue");
+    await choose("codex/gpt-b");
+    const answers = { answer: ["Yes"] };
+    await me.apply({ type: "answerQuestion", key, questionId: question.id, answers });
+    await until(me.client, (state) => replied(state.transcripts[key], "Two"));
+    await send("Third", "auto");
+    await until(me.client, (state) => replied(state.transcripts[key], "Three"));
+    await choose("codex/gpt-a");
+
+    // What the agent was really given, run by run. The first asked for its own default: none named.
+    const given = first.agent.started.map((turn) => turn.choice?.model);
+    expect([given[0], given[2]]).toEqual([undefined, "gpt-b"]);
+    const shown = given.map((model) =>
+      model === undefined ? undefined : { model, unrecorded: true },
+    );
+    const runs = (peer: Peer) => peer.client.state.transcripts[key]?.runs ?? [];
+    await until(me.client, () => runs(me).length === 3 && runs(me)[2]!.state === "completed");
+    expect(runs(me).map((run) => run.asked)).toEqual(shown);
+    // Asked for is never told as what it ran on.
+    expect(runs(me).map((run) => run.model)).toEqual([null, null, null]);
+
+    await first.close();
+    const again = await engine([], { ...listing(LISTED), home });
+    const later = await peer(again.address);
+    await until(later.client, (state) => state.tasksByBot[botId]?.some((each) => each.key === key));
+    await later.apply({ type: "openSession", key });
+    await until(later.client, () => runs(later).length === 3);
+    expect(runs(later).map((run) => run.asked)).toEqual(shown);
+    expect(runs(later).map((run) => run.model)).toEqual([null, null, null]);
+  });
+
+  it("#6788: a reported model stands as before, beside the one asked for only where they differ, also after a restart", async () => {
+    // One with its maker is kept only as the agent's own list has it: another counts as none.
+    const listed = [...LISTED, { ...LISTED[1]!, id: "maker/gpt-c", name: "GPT C" }];
+    for (const [choice, reported, model, asked] of [
+      ["gpt-b", "gpt-b", "gpt-b", undefined],
+      ["gpt-b", "gpt-b-2026", "gpt-b-2026", { model: "gpt-b" }],
+      ["maker/gpt-c", "maker/gpt-c", "maker/gpt-c", undefined],
+      ["gpt-b", "maker/gpt-c", "maker/gpt-c", { model: "gpt-b" }],
+      ["maker/gpt-c", "folder/gpt-c", null, { model: "maker/gpt-c", unrecorded: true }],
+    ] as const) {
+      const home = join(tempDir("reported-model-"), "home");
+      const first = await engine([[{ type: "say", pieces: ["One"] }]], {
+        ...{ ...listing(listed), home, agent: { sessionId: "s-1", ran: { model: reported } } },
+      });
+      const me = await peer(first.address);
+      await until(me.client, (state) => codexModels(state).length === 4);
+      const botId = await bot(me);
+      const key = me.client.state.tasksByBot[botId]![0]!.key;
+      await me.apply({ type: "openSession", key });
+      const task = { key, botId, sessionId: key };
+      const patch = { model: `codex/${choice}` };
+      await me.apply({ type: "setTaskModel", task, stamp: stamp(me.client), patch });
+      await me.apply({ type: "sendMessage", key, text: "Go", mode: "auto", attachmentIds: [] });
+      const run = (from: Peer) => from.client.state.transcripts[key]?.runs[0];
+      await until(me.client, () => run(me)?.state === "completed");
+      expect([run(me)!.model, run(me)!.asked]).toEqual([model, asked]);
+      await first.close();
+      const later = await peer((await engine([], { ...listing(listed), home })).address);
+      await until(later.client, (state) => state.tasksByBot[botId]?.length === 1);
+      await later.apply({ type: "openSession", key });
+      await until(later.client, () => run(later) !== undefined);
+      expect([run(later)!.model, run(later)!.asked]).toEqual([model, asked]);
+    }
   });
 
   it("turns a bot's fast mode on, in the bot and its binding", async () => {

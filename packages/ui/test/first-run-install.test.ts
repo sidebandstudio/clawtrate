@@ -58,14 +58,15 @@ afterEach(async () => {
   tree = undefined;
 });
 
-/** The page with one Codex row; each install is answered when the test says. */
+/** The page with one agent row; each install is answered when the test says. */
 async function mount(first = row()) {
   const answers: ((end: AgentInstallEnd) => void)[] = [];
   const calls: string[] = [];
   bridge = {
-    getState: () => ({}),
+    getState: () => ({ connection: { hello: 1 } }),
     invoke: ({ type }: { type: string }) => {
       calls.push(type);
+      if (type === "refreshAccounts") return Promise.resolve();
       return new Promise((resolve) => answers.push(resolve as never));
     },
   } as unknown as ClawtrateBridge;
@@ -96,10 +97,41 @@ async function mount(first = row()) {
   };
 }
 
-const MAKERS = "With OpenAI's own installer. It keeps going if you leave this page. Show command";
-const LONG = "This can take a few minutes. It keeps going if you leave this page. Show command";
+const MAKERS = "With OpenAI's own installer. It keeps going if you leave this page.";
+const LONG = "This can take a few minutes. It keeps going if you leave this page.";
 
 describe("an install on the first-run page", () => {
+  for (const [agent, name] of [
+    ["claude", "Claude Code"],
+    ["codex", "Codex"],
+  ] as const) {
+    it(`#7222: when the check after installing ${name} times out, Check again brings back sign-in`, async () => {
+      const page = await mount(row({ agent }));
+      await page.press(W.setUp);
+      await page.give({ agent, installStep: "check" });
+      await page.give({
+        agent,
+        state: "unchecked",
+        checkFailed: "timed-out",
+        canInstall: false,
+        canSignIn: false,
+      });
+      await page.answer(0, { result: "installed" });
+      expect(text(tree!.root)).toContain(`Couldn't check ${name}.`);
+      expect(text(tree!.root)).not.toMatch(/Installed|Sign in inside|Step 2 of 2/);
+      expect(page.offers(W.signIn)).toBe(false);
+      await page.press(W.checkAgain);
+      expect(page.calls).toEqual(["installAgent", "refreshAccounts"]);
+      await page.give({ agent, state: "looking" });
+      expect(page.offers(W.checkAgain)).toBe(false);
+      await page.give({ agent, state: "not-signed-in" });
+      expect(page.says()[0]).toBe(W.signIn);
+      expect(page.offers(W.signIn)).toBe(true);
+      await page.press(W.signIn);
+      expect(page.calls).toEqual(["installAgent", "refreshAccounts", "signInAgent"]);
+    });
+  }
+
   it("#6602: names each step the engine gives, with the download's size only when it is known", async () => {
     const page = await mount();
     await page.press(W.setUp);

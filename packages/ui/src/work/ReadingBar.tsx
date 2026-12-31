@@ -7,11 +7,9 @@
 import { useRef, useState, type ReactNode } from "react";
 import { CloseIcon } from "../icons.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
+import { shortcutKeys } from "../shortcut-keys.ts";
 import type { ReaderPlace } from "./reader-steps.ts";
 import type { Step } from "./ReaderSteps.tsx";
-
-/** The keys that step to the previous and next file in the reading view, as the menu shows them. */
-export const STEP_KEYS: Record<Step, string> = { previous: "⌥⌘←", next: "⌥⌘→" };
 
 /** The step a key asks for in the reading view: ⌥⌘← and ⌥⌘→; null for any other key. */
 export function stepKey(event: {
@@ -54,7 +52,7 @@ export function pillMenu({
       ? (["previous", "next"] as const).map((step): MenuEntry => ({
           kind: "item",
           label: step === "previous" ? "Previous file" : "Next file",
-          hint: STEP_KEYS[step],
+          hint: shortcutKeys(step === "previous" ? "⌥⌘←" : "⌥⌘→"),
           disabled: (step === "previous" ? steps.place.previous : steps.place.next) === null,
           onSelect: () => steps.onStep(step),
         }))
@@ -227,7 +225,7 @@ export const editable = (target: EventTarget | null): boolean =>
 
 /**
  * Select-all in the reading view: the file's own text and nothing of the bar, the strip or the
- * composer. A PDF's text is its pages' text layers; any other kind, its body.
+ * composer. Take the text layers of a PDF, or just the lines or changed rows of a comparison.
  */
 export function selectPageText(body: HTMLElement | null): void {
   const selection = window.getSelection();
@@ -238,7 +236,10 @@ export function selectPageText(body: HTMLElement | null): void {
     range.setStartBefore(layers[0]!);
     range.setEndAfter(layers[layers.length - 1]!);
   } else {
-    const content = body.querySelector(".code-view, .reader-preview") ?? body;
+    const content =
+      body.querySelector(
+        ".code-view, .reader-preview, .compare-lines, .reader-compare .artifact-table",
+      ) ?? body;
     range.selectNodeContents(content);
   }
   selection.removeAllRanges();

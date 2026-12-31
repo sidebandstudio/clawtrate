@@ -178,7 +178,8 @@ it("#3202: a failed preview identifies both browser failures without exposing th
     previewInChrome("() => ({})", page, new AbortController().signal),
   ).rejects.toMatchObject({
     name: "ToolRefusal",
-    message: "The temporary browser crashed twice while capturing the page. Nothing was published.",
+    message:
+      "The temporary browser crashed while capturing the page, and a fresh one could not finish it. Nothing was published.",
     cause: {
       message:
         "Target.setDiscoverTargets: browser exited (SIGTRAP). Target.createTarget: command rejected.",

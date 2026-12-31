@@ -3,6 +3,7 @@
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
 import { CHAT_SERVICES, type ChatServiceName } from "./chat-service.ts";
+import type { PageWrite } from "./page-merge.ts";
 import type { AppExportFile } from "./app-export.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
 import type { StatePatch } from "./state-patch.ts";
@@ -156,8 +157,15 @@ import {
   type AppWriteOutcome,
   type PageValues,
   type RemovedApp,
+  MAX_APPS,
 } from "./apps.ts";
-import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
+import type {
+  WorkCode,
+  LocalWorkRequest,
+  LocalWorkResult,
+  WorkJoinResult,
+  WorkMachineRemoval,
+} from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
 import type { ComputerAskAnswer } from "./computer-asks.ts";
 import type { JoinAnswer } from "./joining.ts";
@@ -187,6 +195,7 @@ import {
   type ArchiveResult,
 } from "./task-actions.ts";
 import {
+  MAX_FILE_NAME_CHARS,
   MAX_FILES_READ_PER_RUN,
   MAX_ID_CHARS,
   MAX_MESSAGE_LINE_CHARS,
@@ -212,6 +221,7 @@ import type {
   AgentInstallEnd,
   AgentSignInStart,
   AllowedAction,
+  ReadScope,
   EngineAgentKind,
   ReviewedStart,
   SignInAccount,
@@ -248,6 +258,7 @@ import {
   BRIEF_READS,
   isRoutineRunGuard,
   MAX_DRAFT_KEY_CHARS,
+  MAX_ROUTINE_FILES,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   type BotRoutines,
   type BriefDelivery,
@@ -261,6 +272,8 @@ import {
   type NewRoutine,
   type RoutineDetail,
   type RoutineFields,
+  type RoutineFile,
+  type RoutineFilesNamed,
   type RoutineRevision,
   type RoutineRemove,
   type RoutineKeep,
@@ -280,7 +293,7 @@ import {
   type SearchedTo,
   type RoutineSearch,
 } from "./search.ts";
-import { MAX_MENU_QUERY_CHARS, type MenuRow } from "./composer-menus.ts";
+import { MAX_MENU_QUERY_CHARS, type MenuAnswer } from "./composer-menus.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
   MAX_ROUTINE_NAME_CHARS,
@@ -313,6 +326,7 @@ import {
   type GivenToBot,
   type ImportRunsOn,
   type BotCopySource,
+  type CopyOrigin,
   type BotExportRead,
   type ImportModelCheck,
   type CopyItem,
@@ -322,7 +336,14 @@ import {
 } from "./bot-copy.ts";
 
 export type MacView = {
+  /** Present only when the engine verified the same owner before and after capture. */
+  turnId?: string;
   working: boolean;
+  /**
+   * Beside `working`: the bot takes a picture of that Mac now, or just did. Absent while it does
+   * anything else, and from an engine that doesn't say.
+   */
+  looks?: true;
   control: boolean;
   /** Another view holds control. This viewer can take it with a new press. */
   occupied?: true;
@@ -340,7 +361,14 @@ export type MacInput =
   | ({ action: "scroll"; direction: "up" | "down" | "left" | "right"; amount: number } & MacPoint)
   | { action: "key"; keys: string }
   | { action: "type"; text: string };
-type MacTarget = { key: string; view: string };
+/** `runId` for a view opened from the chat: its control ends with that run. */
+type MacTarget = { key: string; view: string; runId?: string };
+
+/** A retry the connected engine cannot hold to the plan and computer shown. */
+export const UPDATE_TO_TRY_AGAIN = "Update the engine to try this again.";
+
+/** Where a retry may run. Null means the engine's own computer. */
+export type RetryTarget = { subscription: string; worksOn: string | null };
 
 /**
  * What a bot's program kept of "Always allow" in the bot's folder: the texts as its settings file
@@ -374,6 +402,8 @@ export type BridgeCommand =
   | { type: "otherComputerCancel" }
   | { type: "otherComputerUse"; computer: "this" | "other" }
   | { type: "otherComputerForget"; homeId?: string }
+  /** Try secure storage again for a computer paired by code, without connecting again. */
+  | { type: "otherComputerSave"; homeId: string }
   /**
    * A name of the person's own for the computer `homeId`, by SSH or setup code, kept on this one
    * only; null gives it its own name back.
@@ -451,7 +481,16 @@ export type BridgeCommand =
   | { type: "machineAdd"; name: string; by?: string; trust?: string }
   // `homeId`: the machine's own, among several; without it, the one in use.
   // `cancel`: ends the one under way for it instead, such as one that waits on Tailscale's check.
-  | { type: "machineConnectAgain"; by?: string; homeId?: string; cancel?: true; trust?: string }
+  // `newKey`: first has its engine make a new key, where the one devices check is gone or can't be
+  // read. That one answers once it is over: `done`, or `no-new-key` where there is still none.
+  | {
+      type: "machineConnectAgain";
+      by?: string;
+      homeId?: string;
+      cancel?: true;
+      trust?: string;
+      newKey?: true;
+    }
   | { type: "machineRemove"; homeId?: string }
   | { type: "machineForget"; homeId?: string }
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
@@ -512,7 +551,7 @@ export type BridgeCommand =
    * `workMachines`, bring at most `bots` of its own.
    */
   | { type: "moveBots"; botIds: string[] }
-  | { type: "moveAllow"; machineId: string; bots: number }
+  | { type: "moveAllow"; machineId: string; bots: number; linkId?: string }
   /** A yes or a no to a device waiting to join the engine in use (`ClawtrateState.joining`). */
   | { type: "answerJoin"; requestId: string; yes: boolean }
   /**
@@ -554,7 +593,8 @@ export type BridgeCommand =
    * for another task, this one is closed first.
    */
   | { type: "openSession"; key: string; preview?: true; spare?: true }
-  | { type: "closeSession"; key: string }
+  /** `preview`: the hold a preview opened, for a host that counts both. */
+  | { type: "closeSession"; key: string; preview?: true }
   /**
    * Read a task this viewer holds again, as the retry of a failed history read.
    * With `failed`, the host reads only if the task is still in `error` with that error.
@@ -632,7 +672,10 @@ export type BridgeCommand =
   /** Add, or with `remove` take back, this person's reaction on a message the task shows (F-283). */
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
   /** The "Turn time limit", in minutes, for every run this client starts (F-100). */
-  | { type: "setTurnLimit"; minutes: number }
+  // Direct paired sessions are already bound to one computer. A window must supply its stamp.
+  | { type: "setTurnLimit"; minutes: number; stamp?: HelloStamp; seen?: number }
+  /** Whether the bots of an engine that was copied from another computer work there (`engineCopied`). */
+  | { type: "answerCopied"; here: boolean; stamp: HelloStamp }
   /**
    * What the engine says of T3 Code on its computer, for its row under Connections: whether it is
    * there, and why this connection may not turn it on or off for the bots.
@@ -735,22 +778,26 @@ export type BridgeCommand =
   /** Send a held message's words and files again as a new message (Try again on a failed turn). */
   | {
       type: "sendAgain";
+      withoutApp?: string;
       key: string;
       messageId: string;
       pastWeekLimit?: true;
       /** Only while its bot works as this failed run did: on its plan, on its computer. */
       asRun?: string;
+      retryOn?: RetryTarget;
     }
   /** On the engine, that of a run its plan's limit stopped, once the limit resets; or no longer. */
   | { type: "sendAtReset"; key: string; runId: string; cancel?: true }
   | {
       type: "retryNotRun" | "dismissNotRun";
+      withoutApp?: string;
       key: string;
       runId: string;
       stamp?: GatewayStamp;
       pastWeekLimit?: true;
       /** As `sendAgain`'s. */
       asRun?: string;
+      retryOn?: RetryTarget;
     }
   | {
       type: "changeNotRunComputerUse";
@@ -761,12 +808,16 @@ export type BridgeCommand =
       /** "Turn it back on": a new write of `true` when the card has no Put back. */
       turnOn?: boolean;
     }
-  /** A new task under a bot with its first message. The viewer then has it open. */
+  /**
+   * A new task under a bot with its first message. The viewer then has it open; with `aside`, it
+   * runs on its own, open here only if the viewer opens it, which it may before this is answered.
+   */
   | {
       type: "createTask";
       botId: string;
       text: string;
       label: string | null;
+      aside?: true;
       /** As for `sendMessage`. */
       kept?: true;
       linkKeys?: string[];
@@ -800,6 +851,8 @@ export type BridgeCommand =
    */
   | {
       type: "resolveApproval";
+      /** A standing read echoes the file or folder actually shown on the card. */
+      readScope?: ReadScope;
       key: string;
       approvalId: string;
       /** Sent only by the Mac consent card that explains the installation. */
@@ -848,6 +901,8 @@ export type BridgeCommand =
    */
   | {
       type: "listHandedFiles";
+      /** One page after this message ordinal, null for the newest page. */
+      after?: number | null;
       key: string;
       stamp: GatewayStamp;
       named?: { title: string; before: string; until?: string };
@@ -960,9 +1015,9 @@ export type BridgeCommand =
    * On the engine: how the files `names` the person gave the bot stand now, for the answers on
    * screen that read them (#3867). It reads no other file.
    */
-  | { type: "checkBotReferences"; botId: string; names: string[] }
+  | { type: "checkBotReferences"; botId: string; names: string[]; source?: CopyOrigin }
   /** On the engine: the text of one file in the bot's `references/`, as it is now. */
-  | { type: "readBotReference"; botId: string; name: string }
+  | { type: "readBotReference"; botId: string; source?: CopyOrigin; name: string }
   /** On the engine: a person's text file put in the bot's `references/` for it to use. */
   | { type: "addBotReference"; botId: string; name: string; text: string; stamp: GatewayStamp }
   /**
@@ -1074,7 +1129,28 @@ export type BridgeCommand =
     }
   // Changing routines (automation.md sections 9 and 10). The engine refuses each below admin.
   // `stamp` is where a draft was opened: a write waits for it to match.
-  | { type: "createRoutine"; input: NewRoutine; key: string; stamp: GatewayStamp }
+  | {
+      type: "readTeamRoutine";
+      taskId: string;
+      botId: string;
+      teamId: string;
+      teamRevision: number;
+      stamp: GatewayStamp;
+    }
+  | {
+      type: "createTeamRoutine";
+      taskId: string;
+      teamId: string;
+      teamRevision: number;
+      guard: string;
+      input: NewRoutine;
+      commandId: string;
+      stamp: GatewayStamp;
+      /** The same create once more: its first answer never came, and the engine settles its id. */
+      again?: true;
+    }
+  // With reuseKey the editor gives each create its own command id and retries only that payload.
+  | { type: "createRoutine"; input: NewRoutine; key: string; reuseKey?: true; stamp: GatewayStamp }
   /**
    * On an engine that keeps briefs (`ConnectionState.briefs`): make a brief routine, the engine's
    * `checkin.create` with its `purpose`, `reads` and `deliver`, and its `taskId` only on an engine
@@ -1107,7 +1183,30 @@ export type BridgeCommand =
    * After a create whose answer never came: the routine its draft made, found
    * by the draft's key, against `input`. Refused when any other gateway answers.
    */
-  | { type: "checkRoutineCreate"; key: string; input: RoutineFields; stamp: GatewayStamp }
+  | {
+      type: "checkRoutineCreate";
+      key: string;
+      reuseKey?: true;
+      input: RoutineFields;
+      stamp: GatewayStamp;
+    }
+  /**
+   * The files of the chat `key` that a routine's instruction names, before it is saved; reads only.
+   * `files`: the ids chosen for it so far, to be told if its bot can't run with one; `routineId`: the
+   * routine they are for, when it is already made.
+   */
+  | {
+      type: "readRoutineFiles";
+      key: string;
+      text: string;
+      files?: string[];
+      routineId?: string;
+      stamp: GatewayStamp;
+    }
+  /** The files a person's message carried, as a new routine is given them. */
+  | { type: "readMessageFiles"; key: string; messageId: string; stamp: GatewayStamp }
+  /** A file the host holds, sent up for a routine: the save that names it keeps it. */
+  | { type: "addRoutineFile"; key: string; attachmentId: string; stamp: GatewayStamp }
   /** After an edit whose answer never came, as `updateRoutine` was sent it. */
   | {
       type: "checkRoutineUpdate";
@@ -1131,6 +1230,8 @@ export type BridgeCommand =
       original: RoutineFields;
       edit: RoutineFields;
       expected: RoutineRevision;
+      /** Only an edit whose preview warned about this specific skip may clear it. */
+      clearSkipAt?: number;
       stamp: GatewayStamp;
     }
   /**
@@ -1151,6 +1252,15 @@ export type BridgeCommand =
        * once that change is superseded; null, for one that changed nothing, sends nothing.
        */
       ifChange?: string | null;
+      listedOn: number;
+      stamp: GatewayStamp;
+    }
+  | {
+      type: "setRoutineSkip";
+      id: string;
+      slot: number;
+      skip: boolean;
+      ifChange: string | null;
       listedOn: number;
       stamp: GatewayStamp;
     }
@@ -1251,6 +1361,8 @@ export type BridgeCommand =
    */
   | {
       type: "askAgent";
+      /** A skill sample, with the id its page uses to cancel just this try. */
+      sampleId?: string;
       /** A separate artwork request on a subscription offering ChatGPT plan generation. */
       illustration?: true;
       wait?: "short" | "long";
@@ -1263,7 +1375,7 @@ export type BridgeCommand =
       prompt: string;
       schema?: Record<string, unknown>;
     }
-  | { type: "stopAskingAgent" }
+  | { type: "stopAskingAgent"; sampleId?: string }
   | { type: "listAskableSubscriptions" }
   /**
    * On the engine, bringing bots over from another product's home on its computer: the homes it
@@ -1282,6 +1394,8 @@ export type BridgeCommand =
       home: string;
       path?: string;
       bots: string[];
+      /** Sources shown as already here at the time of selection, to update only. */
+      existing?: string[];
       /** One agent for all bots, or one per source, with what the person saw each would run on. */
       agent: EngineAgentKind | Record<string, EngineAgentKind | ReviewedStart>;
       /** For some of `bots`, by source: the picture the list showed, base64 of a PNG. */
@@ -1467,6 +1581,7 @@ export type BridgeCommand =
        * it once. How this press ends says nothing of the one before.
        */
       again?: true;
+      retryOn?: RetryTarget;
       pastWeekLimit?: true;
     }
   /** Undo of a bot the Main Bot made (`bot-requests.ts`): only that bot, only while unwritten to. */
@@ -1503,7 +1618,7 @@ export type BridgeCommand =
     }
   /**
    * On the engine: the bot works on the machine `worksOn` (null: the engine's own computer), on the
-   * account `account` signed in there, from its next task. The engine refuses it when that machine
+   * account `account` signed in there, from its next message on. The engine refuses it when that machine
    * or sign-in is no longer there, and nothing changes.
    */
   | {
@@ -1595,8 +1710,18 @@ export type BridgeCommand =
   | { type: "setBotRunLimit"; botId: string; runsADay: number | null; stamp: GatewayStamp }
   /** On the engine: the bot's runs today, counted now. */
   | { type: "readBotRuns"; botId: string; stamp: GatewayStamp }
-  /** On the engine: how many tokens the bot may use in a week; null for no limit. */
-  | { type: "setBotWeekLimit"; botId: string; limit: WeekLimitAsked | null; stamp: GatewayStamp }
+  /**
+   * On the engine: how many tokens the bot may use in a week; null for no limit. `until`, to put back
+   * a limit for one week only: the end it had. The engine refuses it once that has passed.
+   */
+  | {
+      type: "setBotWeekLimit";
+      botId: string;
+      createdAt?: number;
+      limit: WeekLimitAsked | null;
+      until?: number;
+      stamp: GatewayStamp;
+    }
   /** On the engine: the bot's tokens this week, counted now. */
   | { type: "readBotWeek"; botId: string; stamp: GatewayStamp }
   /**
@@ -1722,10 +1847,19 @@ export type BridgeCommand =
       description: string;
       text: string;
       hash: string;
+      /** The identity of the skill folder, when the engine supplied it. */
+      made?: string;
       stamp: GatewayStamp;
     }
   /** On the engine: one of the bot's own skills archived; `restoreBotSkill` puts it back. */
-  | { type: "removeBotSkill"; botId: string; name: string; stamp: GatewayStamp }
+  | {
+      type: "removeBotSkill";
+      botId: string;
+      name: string;
+      hash?: string;
+      made?: string;
+      stamp: GatewayStamp;
+    }
   | { type: "restoreBotSkill"; botId: string; archived: string; stamp: GatewayStamp }
   /** On an engine with shared skills (`connection.library`): those, and each bot's own. */
   | { type: "listSharedSkills" }
@@ -1790,7 +1924,7 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   /** Takes a shared skill off every bot; `restoreSharedSkill` brings it back on for them. */
-  | { type: "deleteSharedSkill"; skillId: string; stamp: GatewayStamp }
+  | { type: "deleteSharedSkill"; skillId: string; versionId?: string; stamp: GatewayStamp }
   | { type: "restoreSharedSkill"; skillId: string; stamp: GatewayStamp }
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
   /**
@@ -1876,6 +2010,7 @@ export type BridgeCommand =
    * lists, open in this view or not, and each stays at `operator.write`.
    * `newTask` answers the new task's key; the viewer opens it as it opens any task.
    */
+  | { type: "branchTask"; key: string; messageId: string }
   | { type: "newTask"; botId: string; label: string | null }
   /** A bot's replacement first task, "Main" (F-424). */
   | { type: "newMainTask"; botId: string }
@@ -1892,9 +2027,10 @@ export type BridgeCommand =
       patch: TaskModelPatch;
       connectedAt?: number | null;
     }
-  | { type: "renameTask"; key: string; label: string; stamp: GatewayStamp }
+  | { type: "renameTask"; key: string; label: string; seen?: string; stamp: GatewayStamp }
   /** "Regenerate name" (`task-names.ts`): what it did, as `TaskNameOutcome`. `stamp` as for archiving. */
   | { type: "regenerateTaskName"; key: string; sessionId: string; stamp: GatewayStamp }
+  | { type: "dismissSuggestions"; key: string; messageId: string; stamp: GatewayStamp }
   | { type: "pinTask"; key: string; pinned: boolean; stamp: GatewayStamp }
   /**
    * Mark unread or read; `opened` is the read of opening a task, made only while the connection
@@ -1915,6 +2051,7 @@ export type BridgeCommand =
    * listed the task: a restored copy has the same keys, so nothing goes anywhere else.
    */
   | { type: "archiveTask"; key: string; stop: boolean; stamp: GatewayStamp }
+  /** What the question before a settle or a delete says of the task. */
   | { type: "waitingToSettle"; key: string; stamp: GatewayStamp }
   /** Restore an archived task; with `stamp` (where the list was read), as for archiving. */
   | { type: "restoreTask"; key: string; stamp?: GatewayStamp }
@@ -1925,8 +2062,22 @@ export type BridgeCommand =
    */
   | { type: "archiveTasks"; keys: string[]; stamp: GatewayStamp }
   | { type: "restoreTasks"; archived: ArchivedTogether[]; stamp: GatewayStamp }
-  /** Delete a task and its transcript, stopping an active run first. `stamp` as for archiving. */
-  | { type: "deleteTask"; key: string; stamp: GatewayStamp }
+  /** On an engine, as the question before a delete opens: how far in its record the person has seen. */
+  | { type: "readTaskDelete"; key: string; stamp: GatewayStamp }
+  /**
+   * Delete a task and its transcript, stopping an active run first. `stamp` as for archiving.
+   * `seen`: what `readTaskDelete` said. A message after it refuses the delete (`refusedNewMessages`).
+   */
+  | {
+      type: "deleteTask";
+      key: string;
+      stamp: GatewayStamp;
+      seen?: number;
+      reviewedApps?: number;
+      reviewedAppIds?: string[];
+    }
+  /** Of these drafts' chats, which no longer have a row on this engine? */
+  | { type: "missingTasks"; keys: string[]; stamp: HelloStamp }
   /** A bot's archived tasks, read now, the newest first; with `after`, those archived before it. */
   | { type: "listArchived"; botId: string; after?: ArchivedPlace; stamp?: HelloStamp }
   /**
@@ -1944,8 +2095,22 @@ export type BridgeCommand =
    * stops nothing once another bot has the Mac.
    */
   | { type: "stopMac"; key: string; stamp: GatewayStamp }
-  | { type: "viewMac"; key: string; full: boolean; view?: string; stamp: HelloStamp }
-  | { type: "controlMac"; take: boolean; remote?: MacTarget; stamp: HelloStamp }
+  /** `runId` for the chat's own picture: there is none once that run ends. */
+  | {
+      type: "viewMac";
+      key: string;
+      full: boolean;
+      view?: string;
+      runId?: string;
+      stamp: HelloStamp;
+    }
+  | {
+      type: "controlMac";
+      take: boolean;
+      remote?: MacTarget;
+      chat?: { key: string; runId: string };
+      stamp: HelloStamp;
+    }
   | { type: "inputMac"; remote: MacTarget; frameId: string; input: MacInput; stamp: HelloStamp }
   /** A bot's usage, or every bot's (`botId` null), for a period in this person's time zone; read now. */
   | {
@@ -2140,6 +2305,7 @@ export type BridgeCommand =
   | { type: "openBotTeamChat"; teamId: string; stamp: GatewayStamp }
   /** Stops every bot at work in the team's chat `key` (`Task.teamChat`), its lead's run too. */
   | { type: "stopBotTeam"; key: string }
+  | { type: "removeWidget"; widgetId: string; stamp: GatewayStamp }
   // The apps of an engine that keeps them (`ConnectionState.apps`), listed in the state (`apps.ts`).
   /** Keeps an app a bot made, past the task it was made in. */
   | { type: "saveApp"; appId: string; stamp: GatewayStamp }
@@ -2168,22 +2334,28 @@ export type BridgeCommand =
   | { type: "openedApp"; appId: string; stamp: GatewayStamp }
   /** Removes one with its records, kept 30 days for `restoreApp`; `purgeApp` deletes it for good. */
   | { type: "removeApp"; appId: string; stamp: GatewayStamp }
-  | { type: "restoreApp"; appId: string; stamp: GatewayStamp }
+  | { type: "restoreApp"; appId: string; removedAt?: number; stamp: GatewayStamp }
   | { type: "purgeApp"; appId: string; removedAt: number; stamp: GatewayStamp }
   | { type: "listRemovedApps"; stamp: GatewayStamp }
   /**
    * Changes its records, all of `ops` or none. `writeId` is the command's own: sent again under the
    * same one, with the same `ops`, it lands once.
    */
-  | { type: "writeApp"; appId: string; writeId: string; ops: AppOp[]; stamp: GatewayStamp }
-  /** Sets the whole of `AppDetail.values`; the last one wins. `writeId` as for `writeApp`. */
   | {
+      type: "writeApp";
+      appId: string;
+      writeId: string;
+      pairingId?: string | null;
+      ops: AppOp[];
+      stamp: GatewayStamp;
+    }
+  | ({
       type: "setAppValues";
       appId: string;
       writeId: string;
-      values: PageValues;
+      pairingId?: string | null;
       stamp: GatewayStamp;
-    }
+    } & PageWrite)
   /** Takes back one change of its records (`AppChange.change`). */
   | { type: "undoAppChange"; appId: string; change: number; stamp: GatewayStamp }
   /** Runs version `n` from now on: an earlier one, or the one proposed. Its records stay. */
@@ -2238,6 +2410,8 @@ export type BridgeCommand =
       readsOn?: true;
       settled?: true;
       after?: SearchedTo;
+      /** Read only the next page of settled titles. */
+      settledAfter?: SearchedTo;
       stamp?: HelloStamp;
     }
   /** One page of `cron.list` matching the query. */
@@ -2255,7 +2429,7 @@ export type BridgeCommand =
   | { type: "readBotDelete"; botId: string }
   /**
    * `stamp` is where the dialog read, `reviewed` what it showed of the bot, and `typed` what the
-   * person typed to confirm.
+   * person typed to confirm. `seen` is the read's own: a message after it sends nothing away.
    */
   | {
       type: "deleteBot";
@@ -2264,6 +2438,7 @@ export type BridgeCommand =
       deleteFiles: boolean;
       reviewed: BotDeleteReview;
       typed: string;
+      seen?: number;
     }
   /** Finish removing a bot whose cleanup the gateway left unfinished, on the gateway of `stamp`. */
   | { type: "finishBotDelete"; botId: string; stamp: GatewayStamp }
@@ -2271,14 +2446,16 @@ export type BridgeCommand =
   | { type: "restoreBot"; botId: string; stamp: GatewayStamp }
   // Duplicating a bot (`bot-copy.ts`). The read is `operator.read`; the writes need admin.
   /** What Duplicate lists of a bot, read now. */
-  | { type: "readBotCopy"; botId: string }
+  | { type: "readBotCopy"; botId: string; source?: CopyOrigin }
   /**
    * Make the copy: `stamp` is where the dialog read, `copy` what the person ticked, and `account`
    * the account chosen for a model whose own account the source keeps alone (null: none).
    */
   | {
       type: "duplicateBot";
+      worksOn?: string;
       botId: string;
+      source?: CopyOrigin;
       /** With the connection it was read on: a press after a reconnect sends nothing. */
       stamp: ReadStamp;
       name: string;
@@ -2299,10 +2476,16 @@ export type BridgeCommand =
    */
   | { type: "readBotMade"; commandId: string; stamp: GatewayStamp; copyOf?: string }
   /** Gives a bot found that way the files of its Clawtrate file it doesn't have yet. */
-  | { type: "giveBotFiles"; botId: string; stamp: GatewayStamp; attachmentId: string }
+  | {
+      type: "giveBotFiles";
+      botId: string;
+      commandId: string;
+      stamp: GatewayStamp;
+      attachmentId: string;
+    }
   // Export and import (`bot-copy.ts`, `bot-file.ts`). Reading needs `operator.read`; Add Bot, admin.
   /** What a Clawtrate file of this bot would hold, read now. */
-  | { type: "readBotExport"; botId: string }
+  | { type: "readBotExport"; botId: string; source?: CopyOrigin }
   /** Whether this gateway lists a file's model and offers its effort. Writes nothing. */
   | { type: "checkBotImport"; model: string | null; effort: string | null }
   /**
@@ -2338,6 +2521,7 @@ export type BridgeResultByType = {
   otherComputerCancel: boolean;
   otherComputerUse: void;
   otherComputerForget: MachineResult;
+  otherComputerSave: boolean;
   otherComputerRename: MachineResult;
   useBotHome: boolean;
   retryBotHome: void;
@@ -2417,12 +2601,13 @@ export type BridgeResultByType = {
   answerLateQuestion: { messageId: string };
   setReaction: void;
   setTurnLimit: void;
+  answerCopied: void;
   lookT3Code: T3CodeLook;
   setT3Code: void;
   undoSkillChange: { undone: boolean };
   setShowChannelChats: void;
   setShowGatewayBot: void;
-  readComposerMenu: MenuRow[];
+  readComposerMenu: MenuAnswer;
   linkTasks: LinkedThread[];
   attachLibrarySkill: { command: string | null };
   detachLibrarySkill: { detached: boolean };
@@ -2519,15 +2704,21 @@ export type BridgeResultByType = {
   readRoutineHistory: RoutineHistory;
   readCalendarRuns: CalendarRuns;
   readRunConversation: RunConversation;
+  readTeamRoutine: { guard: string } | null;
+  createTeamRoutine: RoutineWrite;
   createRoutine: RoutineWrite;
   createBriefRoutine: RoutineWrite;
   readRoutineCreate: string | null;
   updateBriefRoutine: RoutineWrite;
   checkRoutineCreate: RoutineSaveCheck;
+  readRoutineFiles: RoutineFilesNamed;
+  readMessageFiles: RoutineFile[];
+  addRoutineFile: RoutineFile;
   checkRoutineUpdate: RoutineSaveCheck;
   readRoutine: RoutineDetail | null;
   updateRoutine: RoutineWrite;
   setRoutineEnabled: RoutineWrite;
+  setRoutineSkip: RoutineWrite;
   keepRoutine: RoutineKeep;
   confirmRoutineTeam: RoutineWrite;
   runRoutineNow: RoutineRunNow;
@@ -2668,8 +2859,8 @@ export type BridgeResultByType = {
   readBotReference: { name: string; text: string };
   addBotReference: void;
   removeBotReference: void;
-  saveBotSkill: void;
-  removeBotSkill: { archived: string };
+  saveBotSkill: { hash: string } | void;
+  removeBotSkill: { archived: string; keptOther?: true };
   restoreBotSkill: void;
   listSharedSkills: SkillLibrary;
   readSharedSkill: SharedSkillRead;
@@ -2692,20 +2883,32 @@ export type BridgeResultByType = {
   releaseOpenClawUpdateHold: void;
   setBotPicture: { confirmed: boolean };
   readBotPicture: { read: string | null };
+  branchTask: { key: string };
   newTask: { key: string };
   newMainTask: { key: string };
   listTaskModels: TaskModels;
   setTaskModel: TaskModelReceipt;
   renameTask: void;
   regenerateTaskName: TaskNameOutcome;
+  dismissSuggestions: void;
   pinTask: void;
   markTask: void;
   archiveTask: ArchiveResult;
-  waitingToSettle: { count: number; last: string | null; older?: true };
+  waitingToSettle: {
+    count: number;
+    last: string | null;
+    older?: true;
+    /** The apps made in it that nobody saved, which a delete takes. Absent for none, or not known. */
+    unsavedApps?: number;
+    /** Which ones, from an engine that says so. */
+    unsavedAppIds?: string[];
+  };
   restoreTask: void;
   archiveTasks: ArchivedMany;
   restoreTasks: string[];
+  readTaskDelete: { seen: number };
   deleteTask: void;
+  missingTasks: string[];
   listArchived: ArchivedList;
   changeSidebar: void;
   /** False when that bot no longer had the Mac, so nothing was stopped. */
@@ -2737,13 +2940,14 @@ export type BridgeResultByType = {
   unlinkService: void;
   readServiceWaits: ServiceWaitCard[];
   decideServiceWait: void;
-  createBotTeam: { teamId: string };
+  createBotTeam: { teamId: string; unavailable?: true };
   updateBotTeam: void;
   removeBotTeam: void;
   restoreBotTeam: void;
   /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
   openBotTeamChat: { key: string; botId: string };
   stopBotTeam: void;
+  removeWidget: void;
   saveApp: void;
   savePageAsApp: { appId: string };
   renameApp: void;
@@ -2780,7 +2984,12 @@ export type BridgeResultByType = {
       botId: string;
       savedAt: number;
       saveId: string;
+      /** Its chat's title. An older engine sends only `archivedTitle`. */
+      title?: string;
+      /** The title again, of a settled chat alone. */
       archivedTitle?: string;
+      /** With a team, in a settled chat this person can't restore. */
+      cantChange?: true;
       text: string;
       nextOffset?: number;
     }[];
@@ -2810,6 +3019,8 @@ export type BridgeResultFor<C extends BridgeCommand> = BridgeResultByType[C["typ
 export type HostInfo = {
   kind: "desktop" | "web";
   version: string;
+  /** The app's system, or the web host's kernel, for Get help. */
+  system?: { name: string; version: string };
   /** The name this device gives the gateway when it pairs, for example "Clawtrate Desktop". */
   deviceName?: string;
   /** Set by a host that runs on the person's own computer, for This Mac in Machines and updates. */
@@ -2822,6 +3033,8 @@ export type HostInfo = {
   gatewayBefore?: GatewayBefore;
   /** The host runs on Clawtrate's engine, from its start: no gateway, address or token is asked. */
   engine?: true;
+  /** Only after the desktop host has installed the one-use draft place handlers. */
+  draftReturn?: true;
   /**
    * The update track this build runs on, as the desktop host's update service read it at start.
    * Here so a Beta numbered with three numbers says Beta before, or without, an update reading.
@@ -2861,11 +3074,14 @@ export type ClawtrateBridge = {
   save?(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
   saveAppExport?(file: AppExportFile): Promise<HandedSaveResult>;
   /**
-   * Paste in Connect to another computer: the setup link the clipboard holds, as the desktop host
+   * Paste in Connect to another computer: a work invitation or the setup link the clipboard holds, as the desktop host
    * writes it again, the start alone of one for a newer Clawtrate, or null for anything else.
    * Absent where the host has none.
    */
   pasteSetupLink?(): Promise<string | null>;
+  /** A local confirmation, never a command on the selected computer. */
+  joinWork?(text: string): Promise<WorkJoinResult>;
+  localWork?(request: LocalWorkRequest): Promise<LocalWorkResult>;
   /**
    * Choose folder in Bring your bots over: the system's folder picker, and the folder chosen, or
    * null when it was closed. Absent where the host has none, or isn't on the engine's computer.
@@ -2877,8 +3093,8 @@ export type ClawtrateBridge = {
    */
   gatewayWelcomeSeen?(): Promise<void>;
   /**
-   * Save a file a bot handed over on the engine to a file the person chooses: named by the task's
-   * and the file's ids and the stamp of the engine its row was drawn from, never by its bytes,
+   * Save a file a bot handed over on the engine, or a picture a person sent, to a file the person
+   * chooses: named by the task's and the file's ids and the stamp of the engine its row was drawn from, never by its bytes,
    * which the host reads from the engine itself. Absent where the host has none.
    */
   saveHanded?(file: {
@@ -2911,17 +3127,19 @@ export type ClawtrateBridge = {
   }): Promise<HandedFilesSaveResult>;
   /**
    * Open a picture the viewer holds in the system's default app for its type (#1385): the
-   * desktop host writes its bytes to a file of its own in the app's temporary folder and asks
+   * desktop host saves a checked PNG to Downloads or a chosen folder and asks
    * the system to open it. Only the picture types a conversation draws, checked from the bytes.
    * Absent where the host has no system to ask: the web preview.
    */
   openPicture?(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
+  /** Reveal a recent picture by the host's receipt. The page never supplies a path. */
+  showPicture?(id: string): Promise<boolean>;
   /**
-   * Hear of a task this view had open that the host refused to open again after the
-   * bridge reconnected on its own: the view no longer holds it, and `error` says why.
+   * After the bridge reconnects, a task is held again only once the host accepts its open.
+   * A refusal includes the host's reason, a successful open has no error.
    * Absent where a bridge never reopens tasks itself (the desktop's IPC).
    */
-  onReopenRefused?(listener: (key: string, error: string) => void): () => void;
+  onReopen?(listener: (key: string, error: string | null) => void): () => void;
   /**
    * Each Clawtrate link the host receives from the system, as validated values or
    * as invalid, never the raw link (`chat-link.ts`). Absent where the host
@@ -2934,6 +3152,8 @@ export type ClawtrateBridge = {
    * the web preview and the iPhone app.
    */
   notifications?: DesktopNotifications;
+  /** Opens Tailscale's HTTPS certificate controls in the browser. Only the host knows the URL. */
+  openTailscaleCertificates?(): Promise<boolean>;
   /**
    * Trackpad feedback for a moment, by its kind alone: the desktop host on a Mac, which gives it
    * only to the window in front and never in quick succession. Absent everywhere else.
@@ -3045,18 +3265,21 @@ export type HandedSaveResult = SaveResult | { status: "busy"; message: string };
  * How a save of several handed files into one folder ended: the folder picker closed, nothing
  * written; `busy` when one of them is still being saved from an earlier press, nothing written;
  * or each file's own end, in the order asked, saved under the name it took in the folder. A failed
- * one carries no reason: a file system's own names the folder.
+ * one says why and what to do, never in a file system's own words, which name the folder.
  */
 export type HandedFilesSaveResult =
   | { status: "cancelled" }
   | { status: "busy"; message: string }
   | {
       status: "done";
-      files: Array<{ status: "saved"; name: string } | { status: "failed" }>;
+      files: Array<{ status: "saved"; name: string } | { status: "failed"; message: string }>;
     };
 
-/** How opening a picture in the default app ended: opened, or refused with the reason. */
-export type OpenPictureResult = { status: "opened" } | { status: "failed"; message: string };
+export type SavedPicture = { id: string; downloads: boolean; showLabel: string };
+export type OpenPictureResult =
+  | { status: "opened"; saved: SavedPicture }
+  | { status: "cancelled" }
+  | { status: "failed"; message: string; saved?: SavedPicture };
 
 /** What a host's reference to a start whose answer never came looks like: random, and nothing else. */
 export const START_REF = /^[0-9a-f]{32}$/;
@@ -3092,7 +3315,8 @@ export type BridgeServerMessage =
       taskId?: string;
       linkState?: RefusedLinkState;
       /**
-       * An archive refused because its task is working (`refusedActiveRun`), an Undo on a bot's
+       * An archive refused because its task is working (`refusedActiveRun`), a delete refused for
+       * messages that came since (`refusedNewMessages`), an Undo on a bot's
        * routine line that something made since is in the way of (`refusedUndoBlocked`), or an Undo
        * of a bot's own setting or skill that failed and may work next time (`refusedUndoUnfinished`).
        */
@@ -3138,6 +3362,18 @@ export function refusedActiveRun(error: unknown): boolean {
     typeof error === "object" &&
     error !== null &&
     (error as { kind?: unknown }).kind === "active-run"
+  );
+}
+
+/**
+ * A delete refused because someone wrote there after its question was opened (`seen`): nothing was
+ * deleted, and the question comes again. Said by the error's own field, never by its words.
+ */
+export function refusedNewMessages(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { kind?: unknown }).kind === "new-messages"
   );
 }
 
@@ -3200,6 +3436,14 @@ export function unsureSend(error: unknown): boolean {
   return (error as { kind?: unknown } | null | undefined)?.kind === "send-unsure";
 }
 
+/**
+ * A message whose engine hasn't said what became of it (`findSent`) after this long with a
+ * connection isn't waited for any more: it comes back as one that may have arrived.
+ */
+export const UNSURE_MS = 120_000;
+/** That time is counted by ticks, as the clock on the wall runs on while the device sleeps. */
+export const TICK_MS = 1_000;
+
 /** A message the person took back while its answer was out. Said by the error's own field. */
 export function takenBackSend(error: unknown): boolean {
   return (error as { kind?: unknown } | null | undefined)?.kind === "send-taken-back";
@@ -3228,6 +3472,7 @@ export function refusedWeekLimit(error: unknown): WeekLimitRefused | null {
 /** What a refusal is about, as a field that crosses a host with it. */
 export type RefusedKind =
   | "active-run"
+  | "new-messages"
   | "undo-blocked"
   | "undo-unfinished"
   | "undo-unknown"
@@ -3313,19 +3558,21 @@ export function refusalFields(error: unknown): {
       : { unanswered: true as const };
   const kind: RefusedKind | null = refusedActiveRun(error)
     ? "active-run"
-    : refusedUndoBlocked(error)
-      ? "undo-blocked"
-      : refusedUndoUnknown(error)
-        ? "undo-unknown"
-        : refusedUndoUnfinished(error)
-          ? "undo-unfinished"
-          : refusedOwnSkill(error)
-            ? "own-skill"
-            : unsureSend(error)
-              ? "send-unsure"
-              : takenBackSend(error)
-                ? "send-taken-back"
-                : null;
+    : refusedNewMessages(error)
+      ? "new-messages"
+      : refusedUndoBlocked(error)
+        ? "undo-blocked"
+        : refusedUndoUnknown(error)
+          ? "undo-unknown"
+          : refusedUndoUnfinished(error)
+            ? "undo-unfinished"
+            : refusedOwnSkill(error)
+              ? "own-skill"
+              : unsureSend(error)
+                ? "send-unsure"
+                : takenBackSend(error)
+                  ? "send-taken-back"
+                  : null;
   const files = refusedFiles(error);
   const weekLimit = refusedWeekLimit(error);
   const others = {
@@ -3492,8 +3739,8 @@ const MAX_CALL_VOICE_CHARS = 100;
 /** The longest file path a command may name. */
 const MAX_FILE_PATH_CHARS = 4096;
 /** The engine's own bounds on a skill: its name, description and file (`skill-edits.ts`). */
-const MAX_SKILL_DESCRIPTION_CHARS = 1024;
-const MAX_SKILL_FILE_BYTES = 1024 * 1024;
+export const MAX_SKILL_DESCRIPTION_CHARS = 1024;
+export const MAX_SKILL_FILE_BYTES = 1024 * 1024;
 /** Bots one share may name at once. */
 const MAX_BOTS_SHARED_WITH = 200;
 
@@ -3613,8 +3860,10 @@ function count(value: unknown, max: number, what: string): number {
  * last reported them, or null before it has reported any.
  */
 export type BotSkills = {
-  own: { name: string; editable: boolean; shared?: true }[];
+  own: { name: string; editable: boolean; shared?: true; description?: string }[];
   agent: { name: string; description: string | null }[] | null;
+  /** How shared skills stand with this bot after its last run, when available. */
+  standings?: (SkillStanding & { skillId: string })[];
   /** The shared skills the bot's last run didn't bring it, each with why. */
   left?: { name: string; why: string }[];
   /** Its own skills that wait in its archive, missing when none does. */
@@ -3760,7 +4009,8 @@ function allowedAction(value: unknown): AllowedAction {
   const fits =
     more.length === 0 &&
     ((kind === "command" && key === "command") ||
-      (kind === "file_change" && key === "path") ||
+      ((kind === "file_change" || kind === "read_file" || kind === "read_folder") &&
+        key === "path") ||
       (kind === "tool" && key === "tool"));
   if (!fits) throw new Error("invalid action");
   return {
@@ -3839,11 +4089,28 @@ const pastWeekLimitOf = (value: unknown): { pastWeekLimit?: true } =>
 const asRunOf = (value: unknown): { asRun?: string } =>
   value === undefined ? {} : { asRun: id(value, "run id") };
 
+function retryOnOf(value: unknown): { retryOn?: RetryTarget } {
+  if (value === undefined) return {};
+  const { subscription, worksOn } = record(value, "retry destination");
+  return {
+    retryOn: {
+      subscription: id(subscription, "subscription"),
+      worksOn: worksOn === null ? null : id(worksOn, "computer"),
+    },
+  };
+}
+
 function weekLimitOf(value: unknown): WeekLimitAsked {
   const { tokens, pause, once } = (value ?? {}) as Partial<WeekLimitAsked>;
   if (!isWeekTokens(tokens) || typeof pause !== "boolean" || typeof once !== "boolean")
     throw new Error("invalid weekly limit");
   return { tokens, pause, once };
+}
+
+function weekLimitEnd(value: unknown): { until?: number } {
+  if (value === undefined) return {};
+  if (!Number.isSafeInteger(value)) throw new Error("invalid weekly limit");
+  return { until: value as number };
 }
 
 /** A bot's `closedTo` as a command gives it; the engine checks the ids are other bots'. */
@@ -3923,6 +4190,23 @@ function flag(value: unknown): boolean {
   return value;
 }
 
+/** How far in the engine's record the question before a delete went; absent when none was read. */
+const seenOf = (value: unknown): { seen?: number } =>
+  value === undefined ? {} : { seen: count(value, Number.MAX_SAFE_INTEGER, "place") };
+
+/** The apps a question before a delete named: how many, and which. */
+function reviewedAppsIn(value: Record<string, unknown>) {
+  const { reviewedApps, reviewedAppIds: ids } = value;
+  if (ids !== undefined && (!Array.isArray(ids) || ids.length > MAX_APPS))
+    throw new Error("invalid apps");
+  return {
+    ...(reviewedApps !== undefined && {
+      reviewedApps: count(reviewedApps, Number.MAX_SAFE_INTEGER, "apps"),
+    }),
+    ...(ids !== undefined && { reviewedAppIds: ids.map((each: unknown) => id(each, "app")) }),
+  };
+}
+
 /** What a delete dialog showed of a bot, field by field. */
 function deleteReview(value: unknown): BotDeleteReview {
   const review = record(value, "review");
@@ -3943,6 +4227,7 @@ function deleteReview(value: unknown): BotDeleteReview {
     folder,
     sharedWith: review.sharedWith.map((v) => shortText(v, MAX_SHOWN_NAME_CHARS, "name")),
     sharedOmitted: count(review.sharedOmitted, Number.MAX_SAFE_INTEGER, "count"),
+    ...reviewedAppsIn(review),
   };
 }
 
@@ -4146,13 +4431,18 @@ function replyQuotes(value: unknown): ReplyQuote[] {
       text: shortText(quote.text, MAX_QUOTE_CHARS, "quote"),
       comment: shortText(quote.comment, MAX_QUOTE_CHARS, "comment"),
       ...(quote.cut === true && { cut: true }),
+      ...(quote.tags === true && { tags: true as const }),
     };
   });
 }
 
 function messageText(value: unknown): string {
-  if (typeof value !== "string" || value.length > MAX_MESSAGE_CHARS)
-    throw new Error("invalid text");
+  if (typeof value !== "string") throw new Error("invalid text");
+  // The box shows this under the words it puts back.
+  if (value.length > MAX_MESSAGE_CHARS)
+    throw new Error(
+      `A message can have up to ${MAX_MESSAGE_CHARS.toLocaleString("en-US")} characters. Shorten it, or add the text as a file.`,
+    );
   return value;
 }
 
@@ -4160,7 +4450,13 @@ function messageText(value: unknown): string {
 const MAX_PROTOCOL_OPTIONS = 64;
 
 function answer(item: unknown): QuestionAnswer {
-  if (typeof item === "string" && item.length <= MAX_ANSWER_CHARS) return item;
+  if (typeof item === "string") {
+    if (item.length > MAX_ANSWER_CHARS)
+      throw new Error(
+        `An answer can have up to ${MAX_ANSWER_CHARS.toLocaleString("en-US")} characters. Shorten it.`,
+      );
+    return item;
+  }
   if (item !== null && typeof item === "object" && !Array.isArray(item)) {
     const entries = Object.entries(item as Record<string, unknown>);
     const option = (item as { option?: unknown }).option;
@@ -4294,8 +4590,7 @@ function routineSchedule(value: unknown): RoutineSchedule {
     !(Number.isSafeInteger(everyMs) && (everyMs as number) > 0)
   )
     throw new Error("invalid schedule");
-  // The gateway's own schedule facts: a copy carries them so it runs when the
-  // original did; the form itself never writes them.
+  // A copy carries its original timing. A new interval keeps the first press as its anchor.
   const pacing = (value: unknown): number | undefined => {
     if (value === null || value === undefined) return undefined;
     if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
@@ -4377,6 +4672,22 @@ function deviceIdOf(value: unknown): string {
   if (typeof value !== "string" || value.length === 0 || value.length > MAX_ID_CHARS)
     throw new Error("Invalid device.");
   return value;
+}
+
+function appPairing(value: unknown) {
+  return value === undefined ? {} : { pairingId: value === null ? null : deviceIdOf(value) };
+}
+
+function copyOriginOf(value: unknown): { source?: CopyOrigin } {
+  if (value === undefined) return {};
+  const seen = record(value, "copy source");
+  return {
+    source: {
+      gatewayId: seen.gatewayId === null ? null : id(seen.gatewayId, "gateway"),
+      createdAt: count(seen.createdAt, Number.MAX_SAFE_INTEGER, "creation time"),
+      botSequence: count(seen.botSequence, Number.MAX_SAFE_INTEGER, "bot sequence"),
+    },
+  };
 }
 
 /** A read stamp (`ReadStamp`): the gateway stamp and the connection's start it was read on. */
@@ -4471,7 +4782,32 @@ function routineFields(value: Record<string, unknown>): RoutineFields {
     schedule: routineSchedule(value.schedule),
     target: oneOf(value.target, ["isolated", "main", "other"] as const, "target"),
     delivery: oneOf(value.delivery, ["none", "announce", "webhook", "other"] as const, "delivery"),
+    ...(value.files === undefined ? {} : { files: routineFiles(value.files) }),
   };
+}
+
+function routineFileIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_ROUTINE_FILES)
+    throw new Error("invalid routine files");
+  return value.map((each) => id(each, "file id"));
+}
+
+function routineFiles(value: unknown): RoutineFile[] {
+  if (!Array.isArray(value) || value.length > MAX_ROUTINE_FILES)
+    throw new Error("invalid routine files");
+  return value.map((each) => {
+    const file = record(each, "routine file");
+    if (typeof file.size !== "number" || !Number.isFinite(file.size) || file.size < 0)
+      throw new Error("invalid file size");
+    return {
+      id: id(file.id, "file id"),
+      name: shortText(file.name, MAX_FILE_NAME_CHARS, "file name"),
+      type: shortText(file.type, MAX_FILE_NAME_CHARS, "file type"),
+      size: file.size,
+      ...(file.lost === true ? { lost: true as const } : {}),
+      ...(file.from === undefined ? {} : { from: id(file.from, "file id") }),
+    };
+  });
 }
 
 function shortText(value: unknown, max: number, what: string): string {
@@ -4489,8 +4825,12 @@ function byOf(value: unknown): { by?: string } {
 }
 
 function macTarget(value: unknown): MacTarget {
-  const { key, view } = record(value, "Mac view");
-  return { key: sessionKey(key), view: shortText(view, 64, "view") };
+  const { key, view, runId } = record(value, "Mac view");
+  return {
+    key: sessionKey(key),
+    view: shortText(view, 64, "view"),
+    ...(runId === undefined ? {} : { runId: id(runId, "run id") }),
+  };
 }
 
 function macInput(value: unknown): MacInput {
@@ -4598,12 +4938,64 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
             ? null
             : id(command.sessionKey, "session key"),
       };
+    case "readTeamRoutine":
+    case "createTeamRoutine": {
+      const { type, taskId, teamId, teamRevision, stamp, ...rest } = command;
+      const place = {
+        taskId: id(taskId, "team chat"),
+        teamId: id(teamId, "team"),
+        teamRevision: count(teamRevision, Number.MAX_SAFE_INTEGER, "team revision"),
+        stamp: gatewayStampOf(stamp),
+      };
+      if (!place.stamp.gatewayId || !place.teamRevision) throw new Error("invalid team chat");
+      if (type === "readTeamRoutine") {
+        if (Object.keys(rest).length !== 1) throw new Error("invalid team review");
+        return { type, ...place, botId: botId(rest.botId) };
+      }
+      const { input: raw, guard, commandId, again, ...extra } = rest;
+      const input = record(raw, "team routine");
+      const fields = routineFields(input);
+      const schedule = fields.schedule;
+      if (
+        Object.keys(extra).length ||
+        (again !== undefined && again !== true) ||
+        Object.keys(input).some(
+          (key) => !["botId", "name", "text", "schedule", "target", "delivery"].includes(key),
+        ) ||
+        typeof guard !== "string" ||
+        !/^[0-9a-f]{64}$/u.test(guard) ||
+        typeof commandId !== "string" ||
+        commandId.length > 256 ||
+        !commandId.isWellFormed() ||
+        fields.target !== "other" ||
+        fields.delivery !== "none" ||
+        schedule.kind === "other" ||
+        (schedule.kind === "cron" && (!schedule.tz || !schedule.expr)) ||
+        // Sent again after a lost answer, it has to be the same: its first time can't be the engine's.
+        (schedule.kind === "every" && schedule.anchorMs === undefined) ||
+        schedule.staggerMs !== undefined ||
+        !fields.text.trim() ||
+        fields.text.includes("\0") ||
+        !fields.text.isWellFormed() ||
+        utf8Length(fields.text) > MAX_ENGINE_ROUTINE_TEXT_BYTES
+      )
+        throw new Error("invalid team routine");
+      return {
+        type,
+        ...place,
+        guard,
+        commandId: id(commandId, "create command"),
+        input: { ...fields, botId: botId(input.botId) },
+        ...(again === true && { again }),
+      };
+    }
     case "createRoutine": {
       const input = record(command.input, "routine");
       return {
         type: "createRoutine",
         input: { ...routineFields(input), botId: botId(input.botId) },
         key: shortText(command.key, MAX_DRAFT_KEY_CHARS, "draft key"),
+        ...(command.reuseKey === true && { reuseKey: true as const }),
         stamp: gatewayStampOf(command.stamp),
       };
     }
@@ -4661,7 +5053,33 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "checkRoutineCreate",
         key: shortText(command.key, MAX_DRAFT_KEY_CHARS, "draft key"),
+        ...(command.reuseKey === true && { reuseKey: true as const }),
         input: routineFields(record(command.input, "routine")),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "readRoutineFiles":
+      return {
+        type: "readRoutineFiles",
+        key: sessionKey(command.key),
+        text: shortText(command.text, MAX_ENGINE_ROUTINE_TEXT_BYTES, "instruction"),
+        ...(command.files === undefined ? {} : { files: routineFileIds(command.files) }),
+        ...(command.routineId === undefined
+          ? {}
+          : { routineId: id(command.routineId, "routine id") }),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "readMessageFiles":
+      return {
+        type: "readMessageFiles",
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message id"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "addRoutineFile":
+      return {
+        type: "addRoutineFile",
+        key: sessionKey(command.key),
+        attachmentId: id(command.attachmentId, "attachment id"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "checkRoutineUpdate":
@@ -4683,6 +5101,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         id: id(command.id, "routine id"),
         original: routineFields(record(command.original, "routine")),
         edit: routineFields(record(command.edit, "routine")),
+        ...(command.clearSkipAt === undefined
+          ? {}
+          : { clearSkipAt: count(command.clearSkipAt, Number.MAX_SAFE_INTEGER, "skipped time") }),
         expected: {
           ...routineFields(expected),
           updatedAt,
@@ -4704,6 +5125,16 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : command.ifChange === undefined
             ? {}
             : { ifChange: id(command.ifChange, "routine change") }),
+        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "setRoutineSkip":
+      return {
+        type: "setRoutineSkip",
+        id: id(command.id, "routine id"),
+        slot: count(command.slot, Number.MAX_SAFE_INTEGER, "run time"),
+        skip: flag(command.skip),
+        ifChange: command.ifChange === null ? null : id(command.ifChange, "routine change"),
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -4915,6 +5346,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         throw new Error("invalid shape");
       return {
         type: "askAgent",
+        ...(command.sampleId === undefined ? {} : { sampleId: id(command.sampleId, "sample") }),
         ...(illustration ? { illustration: true as const } : {}),
         ...(wait === undefined ? {} : { wait }),
         subscription: id(command.subscription, "subscription"),
@@ -4928,6 +5360,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     }
     case "stopAskingAgent":
+      return {
+        type: command.type,
+        ...(command.sampleId === undefined ? {} : { sampleId: id(command.sampleId, "sample") }),
+      };
     case "listAskableSubscriptions":
       return { type: command.type };
     case "importHomes":
@@ -4936,11 +5372,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "importPreview", home: importHome(command.home), ...importPath(command.path) };
     case "importStart": {
       const bots = importSources(command.bots);
+      const existing = command.existing === undefined ? undefined : importSources(command.existing);
+      const chosen = new Set(bots);
+      if (existing?.some((source) => !chosen.has(source))) throw new Error("invalid bots");
       let agent: Extract<BridgeCommand, { type: "importStart" }>["agent"];
       if (isEngineAgent(command.agent)) agent = command.agent;
       else {
         const choices = record(command.agent, "agent");
-        if (Object.keys(choices).length !== new Set(bots).size) throw new Error("invalid agent");
+        if (Object.keys(choices).length !== chosen.size) throw new Error("invalid agent");
         agent = Object.fromEntries(
           bots.map((source) => {
             const choice = choices[source];
@@ -4955,6 +5394,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         home: importHome(command.home),
         ...importPath(command.path),
         bots,
+        ...(existing && { existing }),
         agent,
         ...(command.pictures === undefined ? {} : { pictures: importPictures(command.pictures) }),
         ...(command.stamp === undefined ? {} : { stamp: readStampOf(command.stamp) }),
@@ -5127,6 +5567,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotWeekLimit",
         botId: botId(command.botId),
         limit: command.limit === null ? null : weekLimitOf(command.limit),
+        ...(command.createdAt !== undefined && {
+          createdAt: count(command.createdAt, Number.MAX_SAFE_INTEGER, "creation time"),
+        }),
+        ...weekLimitEnd(command.until),
         stamp: gatewayStampOf(command.stamp),
       };
     case "readBotWeek":
@@ -5254,9 +5698,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         botId: botId(command.botId),
         names: command.names.map(referenceName),
+        ...copyOriginOf(command.source),
       };
     case "readBotReference":
-      return { type: command.type, botId: botId(command.botId), name: referenceName(command.name) };
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        name: referenceName(command.name),
+        ...copyOriginOf(command.source),
+      };
     case "addBotReference":
       if (typeof command.text !== "string" || utf8Length(command.text) > MAX_REFERENCE_BYTES)
         throw new Error("A reference file holds at most 1 MB.");
@@ -5285,13 +5735,25 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         description: skillDescription(command.description),
         text: skillFileText(command.text),
         hash: command.hash,
+        ...(command.made !== undefined && {
+          made: shortText(command.made, MAX_ID_CHARS, "skill folder"),
+        }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "removeBotSkill":
+      if (command.made !== undefined && command.hash === undefined)
+        throw new Error("missing skill revision");
+      if (
+        command.hash !== undefined &&
+        (typeof command.hash !== "string" || !/^[a-f0-9]{64}$/i.test(command.hash))
+      )
+        throw new Error("invalid skill revision");
       return {
         type: command.type,
         botId: botId(command.botId),
         name: ownSkillName(command.name),
+        ...(command.hash !== undefined && { hash: command.hash }),
+        ...(command.made !== undefined && { made: id(command.made, "skill folder") }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "restoreBotSkill":
@@ -5349,6 +5811,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "deleteSharedSkill":
+      return {
+        type: command.type,
+        skillId: id(command.skillId, "skill"),
+        ...(command.versionId !== undefined && { versionId: id(command.versionId, "version") }),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "restoreSharedSkill":
       return {
         type: command.type,
@@ -5528,6 +5996,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.id === undefined ? {} : { id: id(command.id, "message id") }),
         ...(command.kept === true && { kept: true as const }),
         ...(command.again === true && { again: true as const }),
+        ...retryOnOf(command.retryOn),
         ...pastWeekLimitOf(command.pastWeekLimit),
       };
     case "readBotJob":
@@ -5699,6 +6168,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         homeId: shortText(command.homeId, MAX_ID_CHARS, "home"),
         name: command.name,
       };
+    case "otherComputerSave":
     case "useBotHome":
     case "retryBotHome":
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
@@ -5832,7 +6302,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const bots = command.bots as number;
       if (!Number.isSafeInteger(bots) || bots < 1 || bots > MOVE_BOTS_MAX)
         throw new Error("invalid bots");
-      return { type: "moveAllow", machineId: id(command.machineId, "machine id"), bots };
+      return {
+        type: "moveAllow",
+        machineId: id(command.machineId, "machine id"),
+        bots,
+        ...(command.linkId !== undefined && { linkId: id(command.linkId, "link id") }),
+      };
     }
     case "answerJoin":
       if (typeof command.yes !== "boolean") throw new Error("invalid answer");
@@ -5889,6 +6364,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...byOf(command.by),
         ...trustOf(command.trust),
         ...(command.cancel === true ? { cancel: true as const } : {}),
+        ...(command.newKey === true ? { newKey: true as const } : {}),
         ...(command.homeId === undefined
           ? {}
           : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
@@ -5992,7 +6468,21 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setTurnLimit":
       if (typeof command.minutes !== "number" || !Number.isInteger(command.minutes))
         throw new Error("invalid turn limit");
-      return { type: "setTurnLimit", minutes: command.minutes };
+      if (
+        command.seen !== undefined &&
+        (typeof command.seen !== "number" || !Number.isSafeInteger(command.seen))
+      )
+        throw new Error("invalid previous turn limit");
+      return {
+        type: "setTurnLimit",
+        minutes: command.minutes,
+        stamp: phoneStampOf(command.stamp),
+        ...(command.seen !== undefined && { seen: command.seen }),
+      };
+    case "answerCopied":
+      only(command, ["type", "here", "stamp"]);
+      if (typeof command.here !== "boolean") throw new Error("invalid answer");
+      return { type: command.type, here: command.here, stamp: phoneStampOf(command.stamp) };
     case "lookT3Code":
       only(command, ["type", "stamp"]);
       return { type: command.type, stamp: phoneStampOf(command.stamp) };
@@ -6075,11 +6565,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "dismissNotRun":
       return {
         type: command.type,
+        ...(command.withoutApp !== undefined && { withoutApp: id(command.withoutApp, "app id") }),
         key: sessionKey(command.key),
         runId: id(command.runId, "run id"),
         ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
         ...pastWeekLimitOf(command.pastWeekLimit),
         ...asRunOf(command.asRun),
+        ...retryOnOf(command.retryOn),
       };
     case "retryMessage":
     case "deleteMessage":
@@ -6099,8 +6591,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.type === "takeBackMessage" &&
           command.settling !== undefined && { settling: gatewayStampOf(command.settling) }),
         ...(command.type === "sendAgain" && {
+          ...(command.withoutApp !== undefined && { withoutApp: id(command.withoutApp, "app id") }),
           ...pastWeekLimitOf(command.pastWeekLimit),
           ...asRunOf(command.asRun),
+          ...retryOnOf(command.retryOn),
         }),
       };
     case "sendQueuedWith":
@@ -6200,6 +6694,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: command.botId,
         text: messageText(command.text),
         label: label ?? null,
+        ...(command.aside === true && { aside: true as const }),
         ...(command.kept === true && { kept: true as const }),
         ...linkKeysOf(command.linkKeys),
         ...pastWeekLimitOf(command.pastWeekLimit),
@@ -6225,6 +6720,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "resolveApproval": {
       const decision = command.decision;
+      const read = command.readScope === undefined ? undefined : allowedAction(command.readScope);
+      if (
+        read &&
+        (decision !== "allow-always" ||
+          read.on !== undefined ||
+          (read.kind !== "read_file" && read.kind !== "read_folder"))
+      )
+        throw new Error("invalid read scope");
       if (
         decision !== "allow-run" &&
         decision !== "allow-once" &&
@@ -6256,6 +6759,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       }
       return {
         type: "resolveApproval",
+        ...(read && { readScope: read }),
         key: sessionKey(command.key),
         approvalId: id(command.approvalId, "approval id"),
         ...(command.installClawtrate === true && { installClawtrate: true as const }),
@@ -6361,9 +6865,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
     case "listHandedFiles": {
+      const { after } = command;
+      if (after != null && (typeof after !== "number" || !Number.isSafeInteger(after) || after < 1))
+        throw new Error("invalid place");
       const named = command.named as Record<string, unknown> | null | undefined;
       return {
         type: "listHandedFiles",
+        ...(after !== undefined && { after }),
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
         ...(named != null && {
@@ -6545,6 +7053,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "releaseFile":
       return { type: "releaseFile", id: id(command.id, "transfer id") };
+    case "branchTask":
+      return {
+        type: "branchTask",
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message id"),
+      };
     case "newTask": {
       const label = command.label;
       if (
@@ -6557,6 +7071,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     }
     case "newMainTask":
       return { type: command.type, botId: botId(command.botId) };
+    case "missingTasks": {
+      const { keys } = command;
+      if (!Array.isArray(keys) || !keys.length || keys.length > 100)
+        throw new Error("invalid tasks");
+      return { type: command.type, keys: keys.map(sessionKey), stamp: phoneStampOf(command.stamp) };
+    }
     case "listArchived": {
       const list = {
         type: command.type,
@@ -6622,11 +7142,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: command.type, task, stamp, patch, connectedAt };
     }
     case "renameTask":
+      if (
+        command.seen !== undefined &&
+        (typeof command.seen !== "string" || command.seen.length > MAX_TASK_LABEL_CHARS)
+      )
+        throw new Error("invalid previous label");
       if (typeof command.label !== "string" || command.label.length > MAX_TASK_LABEL_CHARS)
         throw new Error("invalid label");
       return {
         type: "renameTask",
         key: sessionKey(command.key),
+        ...(command.seen !== undefined && { seen: command.seen }),
         label: command.label,
         stamp: gatewayStampOf(command.stamp),
       };
@@ -6635,6 +7161,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "regenerateTaskName",
         key: sessionKey(command.key),
         sessionId: id(command.sessionId, "session"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "dismissSuggestions":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "pinTask":
@@ -6672,11 +7205,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "waitingToSettle":
-    case "deleteTask":
+    case "readTaskDelete":
       return {
         type: command.type,
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
+      };
+    case "deleteTask":
+      return {
+        type: "deleteTask",
+        ...reviewedAppsIn(command),
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+        ...seenOf(command.seen),
       };
     case "archiveTasks":
       return {
@@ -6714,16 +7255,22 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         full: command.full,
         ...(command.view === undefined ? {} : { view: shortText(command.view, 64, "view") }),
+        ...(command.runId === undefined ? {} : { runId: id(command.runId, "run id") }),
         stamp: phoneStampOf(command.stamp),
       };
-    case "controlMac":
+    case "controlMac": {
       if (typeof command.take !== "boolean") throw new Error("invalid control");
+      const chat = command.chat === undefined ? undefined : record(command.chat, "local Mac chat");
+      if (chat && (command.remote !== undefined || !command.take))
+        throw new Error("invalid control");
       return {
         type: "controlMac",
         take: command.take,
         stamp: phoneStampOf(command.stamp),
         ...(command.remote === undefined ? {} : { remote: macTarget(command.remote) }),
+        ...(chat && { chat: { key: sessionKey(chat.key), runId: id(chat.runId, "run id") } }),
       };
+    }
     case "inputMac":
       return {
         type: "inputMac",
@@ -6840,14 +7387,28 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         teamId: id(command.teamId, "team"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "removeWidget":
+      return {
+        type: command.type,
+        widgetId: id(command.widgetId, "widget"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "saveApp":
     case "openedApp":
     case "removeApp":
-    case "restoreApp":
     case "readApp":
       return {
         type: command.type,
         appId: id(command.appId, "app"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "restoreApp":
+      return {
+        type: command.type,
+        appId: id(command.appId, "app"),
+        ...(command.removedAt !== undefined && {
+          removedAt: count(command.removedAt, Number.MAX_SAFE_INTEGER, "removal time"),
+        }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "purgeApp":
@@ -6888,6 +7449,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         appId: id(command.appId, "app"),
         writeId: id(command.writeId, "write"),
+        ...appPairing(command.pairingId),
         ops,
         stamp: gatewayStampOf(command.stamp),
       };
@@ -6897,7 +7459,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         appId: id(command.appId, "app"),
         writeId: id(command.writeId, "write"),
-        values: givenValues(command.values),
+        ...appPairing(command.pairingId),
+        was: givenValues(command.was),
+        set: givenValues(command.set),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoAppChange":
@@ -7122,6 +7686,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     case "searchMessages":
+      if (
+        command.settledAfter !== undefined &&
+        (command.settled !== true || command.botId !== null || command.after !== undefined)
+      )
+        throw new Error("invalid search");
       return {
         type: "searchMessages",
         query: searchQuery(command.query),
@@ -7129,6 +7698,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.readsOn === true && { readsOn: true }),
         ...(command.settled === true && { settled: true }),
         ...(command.after === undefined ? {} : { after: searchedTo(command.after) }),
+        ...(command.settledAfter === undefined
+          ? {}
+          : { settledAfter: searchedTo(command.settledAfter) }),
         ...(command.stamp === undefined ? {} : { stamp: phoneStampOf(command.stamp) }),
       };
     case "searchRoutines":
@@ -7150,9 +7722,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "endFileSearches":
       return { type: "endFileSearches" };
     case "readBotCopy":
-      return { type: "readBotCopy", botId: botId(command.botId) };
     case "readBotExport":
-      return { type: "readBotExport", botId: botId(command.botId) };
+      return { type: command.type, botId: botId(command.botId), ...copyOriginOf(command.source) };
     case "checkBotImport":
       return {
         type: "checkBotImport",
@@ -7182,7 +7753,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const copy = command.copy.map((each) => oneOf(each, COPY_ITEMS, "copy"));
       return {
         type: "duplicateBot",
+        ...(command.worksOn === undefined ? {} : { worksOn: id(command.worksOn, "machine") }),
         botId: botId(command.botId),
+        ...copyOriginOf(command.source),
         stamp: readStampOf(command.stamp),
         name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
         copy: [...new Set(copy)],
@@ -7209,6 +7782,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "giveBotFiles":
       return {
         type: "giveBotFiles",
+        commandId: id(command.commandId, "create command"),
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
         attachmentId: id(command.attachmentId, "attachment id"),
@@ -7223,6 +7797,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         deleteFiles: flag(command.deleteFiles),
         reviewed: deleteReview(command.reviewed),
         typed: shortText(command.typed, MAX_SHOWN_NAME_CHARS, "typed text"),
+        ...seenOf(command.seen),
       };
     case "finishBotDelete":
     case "restoreBot":

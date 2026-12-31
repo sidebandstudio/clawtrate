@@ -1,5 +1,6 @@
 // "Compare with…" in the reader of a handed-over text file (#1370, F-638): the person chooses
-// another file handed over in this task. Tables match by a chosen column, text line by line
+// another file handed over in this task, or for a file of the workspace one beside it there
+// (`workspace-compare.tsx`). Tables match by a chosen column, text line by line
 // (`compare.ts`). Nothing is chosen for them and nothing calls one file the other's successor: the
 // gateway gives each hand-over an id of its own, so two files with the same name may be two
 // different files. Nothing is kept once the comparison closes, and a read answered after the
@@ -52,19 +53,46 @@ export const COMPARE_WORDS = {
   failed: (name: string) => `${visibleText(name)} couldn't be read.`,
   file: (name: string, sent: string | null) =>
     `${visibleText(name)}${sent === null ? "" : `, sent ${sent}`}`,
+  /** A file of the workspace, by the version read: when it was changed. */
+  work: (name: string, changed: string | null) =>
+    `${visibleText(name)}, in the workspace${changed === null ? "" : `, changed ${changed}`}`,
+  finding: "Looking for files to compare with…",
+  none: "There's no other file like this one in its folder or sent in this chat.",
+  notFound: "The files to compare with couldn't be found.",
+  more: "This folder has more files than are listed here.",
   open: "Open file",
   chosen: "Chosen file",
   legend: "Lines only in the first file are marked −, lines only in the second +.",
 } as const;
 
 /** One of the two files compared. */
-type Side = { name: string; sentAt: number | null; text: string; source: "open" | "chosen" };
+type Side = {
+  name: string;
+  sentAt: number | null;
+  /** When this version was changed, for a file of the workspace. */
+  changedAt?: number | null | undefined;
+  text: string;
+  source: "open" | "chosen";
+};
+/** A file to compare with: one sent in the chat, or `work`, one of the workspace. */
+export type CompareChoice = Handed & {
+  work?: { path: string; changedAt: number | null } | undefined;
+};
+/** For a file opened from the workspace: when it was changed, and how another there is read. */
+export type WorkVersions = {
+  changedAt: number | null;
+  read(
+    choice: CompareChoice,
+  ): Promise<{ phase: ArtifactPhase; changedAt: number | null } | { words: string }>;
+};
 type Tables = { status: "tables"; first: Table; second: Table };
 
 /** If even the seconds match, say which file was open and which was chosen for comparison. */
 export function comparisonHeadings(first: Side, second: Side) {
   const label = (side: Side, format = stampTime) =>
-    COMPARE_WORDS.file(side.name, side.sentAt === null ? null : format(side.sentAt));
+    side.changedAt === undefined
+      ? COMPARE_WORDS.file(side.name, side.sentAt === null ? null : format(side.sentAt))
+      : COMPARE_WORDS.work(side.name, side.changedAt === null ? null : format(side.changedAt));
   let minus = label(first);
   let plus = label(second);
   if (minus.normalize() === plus.normalize()) {
@@ -78,9 +106,13 @@ export function comparisonHeadings(first: Side, second: Side) {
   return [`− ${minus}`, `+ ${plus}`] as const;
 }
 
-const choiceFacts = ({ file, sentAt }: Handed, format = stampTime) =>
+/** `mixed`: beside files of the workspace, so each says which it is. */
+const choiceFacts = ({ file, sentAt, work }: CompareChoice, mixed: boolean, format = stampTime) =>
   [
-    sentAt === null ? null : format(sentAt),
+    work ? "In the workspace" : mixed && sentAt === null ? "Sent in this chat" : null,
+    work
+      ? work.changedAt !== null && `changed ${format(work.changedAt)}`
+      : sentAt !== null && `${mixed ? "Sent " : ""}${format(sentAt)}`,
     file.sizeBytes === null ? null : formatSize(file.sizeBytes),
   ]
     .filter(Boolean)
@@ -90,9 +122,16 @@ const choiceFacts = ({ file, sentAt }: Handed, format = stampTime) =>
  * The words of each choice (#6555). Choices that would read the same show the second they were
  * sent; those the seconds don't tell apart also show their place among them, in the task's order.
  */
-function choiceWords(others: readonly Handed[], labelOf: (choice: Handed) => string) {
+function choiceWords(
+  others: readonly CompareChoice[],
+  mixed: boolean,
+  labelOf: (choice: CompareChoice) => string,
+) {
   const words = new Map(
-    others.map((each) => [each, { name: visibleText(labelOf(each)), facts: choiceFacts(each) }]),
+    others.map((each) => [
+      each,
+      { name: visibleText(labelOf(each)), facts: choiceFacts(each, mixed) },
+    ]),
   );
   const alike = () =>
     [
@@ -101,7 +140,7 @@ function choiceWords(others: readonly Handed[], labelOf: (choice: Handed) => str
         return `${name}\n${facts}`.normalize();
       }).values(),
     ].filter((group) => group.length > 1);
-  for (const each of alike().flat()) words.get(each)!.facts = choiceFacts(each, exactDate);
+  for (const each of alike().flat()) words.get(each)!.facts = choiceFacts(each, mixed, exactDate);
   for (const group of alike())
     group.forEach((each, i) => (words.get(each)!.name += ` · ${i + 1} of ${group.length}`));
   return words;
@@ -109,8 +148,8 @@ function choiceWords(others: readonly Handed[], labelOf: (choice: Handed) => str
 
 type Stage =
   | { kind: "choose" }
-  | { kind: "reading"; with: Handed }
-  | { kind: "cannot"; with: Handed; words: string }
+  | { kind: "reading"; with: CompareChoice }
+  | { kind: "cannot"; with: CompareChoice; words: string }
   | { kind: "shown"; first: Side; second: Side; result: Comparison | Tables };
 
 export function ReaderCompare({
@@ -118,6 +157,8 @@ export function ReaderCompare({
   request,
   content,
   others,
+  work,
+  note = null,
   rootRef,
   onClose,
 }: {
@@ -125,7 +166,11 @@ export function ReaderCompare({
   request: ArtifactRequest;
   content: Extract<ArtifactPhase, { status: "content" }>;
   /** The other files of the same kind handed over in this task. */
-  others: readonly Handed[];
+  others: readonly CompareChoice[];
+  /** Set for a file opened from the workspace. */
+  work?: WorkVersions;
+  /** What to know about the choices, under them. */
+  note?: string | null;
   /** The comparison's own root, which Find searches while it shows. */
   rootRef: RefObject<HTMLDivElement | null>;
   onClose: () => void;
@@ -140,19 +185,25 @@ export function ReaderCompare({
   );
   const name = request.file.name;
 
-  const choose = (choice: Handed, label: string) => {
+  const choose = (choice: CompareChoice, label: string) => {
     generation.current += 1;
     const mine = generation.current;
     const table = content.table && comparisonTable(name, content);
     if (typeof table === "string") return setStage({ kind: "cannot", with: choice, words: table });
     setStage({ kind: "reading", with: choice });
-    void readArtifact(
-      bridge,
-      steppedRequest(request, choice),
-      () => mine === generation.current,
-    ).then((phase) => {
+    const reading =
+      choice.work && work
+        ? work.read(choice)
+        : readArtifact(
+            bridge,
+            steppedRequest(request, choice),
+            () => mine === generation.current,
+          ).then((phase) => phase && { phase, changedAt: undefined });
+    void reading.then((read) => {
       // Answered after the person moved on: dropped.
-      if (mine !== generation.current || !phase) return;
+      if (mine !== generation.current || !read) return;
+      if ("words" in read) return setStage({ kind: "cannot", with: choice, words: read.words });
+      const { phase, changedAt } = read;
       const other = choice.file.name;
       if (phase.status !== "content")
         return setStage({ kind: "cannot", with: choice, words: COMPARE_WORDS.failed(other) });
@@ -162,18 +213,21 @@ export function ReaderCompare({
             ? `${name} · open file`
             : name,
         sentAt: request.sentAt,
+        changedAt: work?.changedAt,
         text: content.preview?.text ?? "",
         source: "open",
       };
       const chosen: Side = {
         name: label,
         sentAt: choice.sentAt,
+        changedAt,
         text: phase.preview?.text ?? "",
         source: "chosen",
       };
-      // The file sent first is on the − side; Swap changes it.
-      const openFirst =
-        chosen.sentAt !== null && open.sentAt !== null && chosen.sentAt > open.sentAt;
+      // The file sent, or changed, first is on the − side; Swap changes it.
+      const chosenAt = chosen.changedAt ?? chosen.sentAt;
+      const openAt = open.changedAt ?? open.sentAt;
+      const openFirst = chosenAt !== null && openAt !== null && chosenAt > openAt;
       const [first, second] = openFirst ? [open, chosen] : [chosen, open];
       if (table) {
         const peer = comparisonTable(other, phase);
@@ -260,7 +314,7 @@ export function ReaderCompare({
 
   if (stage.kind === "choose") {
     const choices = compareChoices(name, others);
-    const labels = new Map<Handed, string>();
+    const labels = new Map<CompareChoice, string>();
     if (content.table) {
       const groups = Map.groupBy(others, ({ file }) => visibleText(file.name).normalize());
       for (const group of groups.values()) {
@@ -270,11 +324,11 @@ export function ReaderCompare({
           );
       }
     }
-    const labelOf = (choice: Handed) => labels.get(choice) ?? choice.file.name;
-    const words = choiceWords(others, labelOf);
-    const renderChoice = (choice: Handed) => (
+    const labelOf = (choice: CompareChoice) => labels.get(choice) ?? choice.file.name;
+    const words = choiceWords(others, work !== undefined, labelOf);
+    const renderChoice = (choice: CompareChoice) => (
       <Choice
-        key={choice.file.artifactId}
+        key={choice.work ? `work:${choice.work.path}` : choice.file.artifactId}
         {...words.get(choice)!}
         onChoose={() => choose(choice, labelOf(choice))}
       />
@@ -298,6 +352,7 @@ export function ReaderCompare({
           )}
           {choices.rest.map(renderChoice)}
         </ul>
+        {note && <p className="files-note">{note}</p>}
         {bar}
       </div>
     );

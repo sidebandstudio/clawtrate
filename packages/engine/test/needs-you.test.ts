@@ -56,6 +56,40 @@ const read = (record: EngineRecord, kind: string, payload: Record<string, unknow
   record.readers()[kind]?.(payload);
 
 describe("asking", () => {
+  it("#5794: the waiting list preserves each tool name through the last character", () => {
+    const record = testRecord();
+    for (const action of [
+      { kind: "tool", server: "s".repeat(190), tool: "t".repeat(75) },
+      { kind: "tool", tool: "mcp__" + "s".repeat(241) + "__add_note" },
+    ]) {
+      const task = newTask(record);
+      request(record, started(record, task), "a", "approval", "Go?", action);
+      expect(listed(record, task)?.asking?.action).toEqual(action);
+    }
+    const task = newTask(record);
+    request(record, started(record, task), "a", "approval", "Go?", {
+      kind: "tool",
+      server: "s".repeat(600),
+      tool: "WebFetch",
+    });
+    expect(listed(record, task)?.asking?.action).toEqual({ kind: "tool" });
+  });
+
+  it("#5833: the list says which file a read is of and where, a long folder by its start and end", () => {
+    const record = testRecord();
+    const asks = (folder: string) => {
+      const taskId = newTask(record);
+      const place = { name: "june.pdf", folder, asGiven: true };
+      const action = { kind: "tool", tool: "Read", exact: true, place };
+      request(record, started(record, taskId), "a", "approval", "Read: /x/june.pdf", action);
+      return listed(record, taskId)?.asking?.action?.place;
+    };
+    expect(asks("~/Documents")).toEqual({ name: "june.pdf", folder: "~/Documents" });
+    const long = asks(`~/${"deep/".repeat(100)}Taxes`)!.folder;
+    expect(long).toHaveLength(ASKING_CALL_MAX_CHARS);
+    expect(long).toMatch(/^~\/deep.*\u2026.*\/Taxes$/u);
+  });
+
   it("#6585: names what a command deletes from all of it, also past where the list cuts it", () => {
     const record = testRecord();
     const asks = (command: string) => {

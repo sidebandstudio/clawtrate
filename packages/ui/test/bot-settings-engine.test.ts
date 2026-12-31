@@ -111,8 +111,11 @@ function draw(
     host = false,
     workMachines = [],
     engineAgents,
+    access = {},
   }: {
     engineAgents?: EngineAgent[];
+    /** What else the engine says of who is connected. */
+    access?: Partial<ConnectionState>;
     workMachines?: WorkMachine[];
     bot?: Bot;
     admin?: boolean;
@@ -120,7 +123,7 @@ function draw(
     host?: boolean;
   } = {},
 ): string {
-  const connection = { ...connectionOf(engine), canManage: admin };
+  const connection = { ...connectionOf(engine), canManage: admin, ...access };
   const accounts = { ...initialAccountsState, status: accountsStatus, ...more };
   const state: ClawtrateState = {
     ...initialState,
@@ -429,15 +432,15 @@ describe("Model and permissions", () => {
     const off = draw(true, "ready", bound(), { bot: { ...BOT, permissions: "full" } });
     expect(off).toContain("Ask before changes");
     expect(off).toContain(
-      "Ada can change or delete files and run commands without checking with you.",
+      "Ada can change or delete files and run commands without checking with you. A change here applies from the next run.",
     );
-    expect(off).not.toContain("Ada asks you before");
+    expect(off).not.toContain("Ada asks before");
     expect(switchOf(off)).toContain('aria-checked="false"');
     expect(switchOf(off)).not.toContain("disabled");
     const on = draw(true, "ready", bound(), { bot: { ...BOT, permissions: "ask" } });
     expect(switchOf(on)).toContain('aria-checked="true"');
     expect(on).toContain(
-      "Ada asks you before it changes anything or runs a command that changes something, unless that was already allowed.",
+      "Ada asks before it changes anything or runs a command that changes something, unless that was already allowed. A change here applies from the next run.",
     );
   });
 
@@ -449,11 +452,35 @@ describe("Model and permissions", () => {
       return /data-testid="bot-ask-first-line"[^>]*>([^<]*)/.exec(html)?.[1];
     };
     // OpenCode asks before every command, also one that changes nothing.
-    expect(said("opencode")).toBe("Ada asks you before it changes anything or runs a command.");
+    expect(said("opencode")).toBe(
+      "Ada asks before it changes anything or runs a command. A change here applies from the next run.",
+    );
     for (const agent of ["codex", "claude"])
       expect(said(agent)).toBe(
-        "Ada asks you before it changes anything or runs a command that changes something, unless that was already allowed.",
+        "Ada asks before it changes anything or runs a command that changes something, unless that was already allowed. A change here applies from the next run.",
       );
+  });
+
+  it("#7034: while a bot asks, the switch says that it changes entries in its apps unasked, only where that is so", () => {
+    const line =
+      "It can change entries in its apps without asking. In a saved app, you can undo that under What changed.";
+    const says = (bot: Partial<Bot> = {}, access: Partial<ConnectionState> = {}) =>
+      draw(true, "ready", bound(), {
+        bot: { ...BOT, permissions: "ask", ...bot },
+        access: { apps: true, ...access },
+      }).includes(line);
+    expect(says()).toBe(true);
+    // A Member can undo it too: they change entries in every app.
+    expect(says({}, { canManage: false, cantRunComputer: true })).toBe(true);
+    // No apps there, somebody who couldn't undo it, or a bot that doesn't ask.
+    expect(says({}, { apps: false })).toBe(false);
+    expect(says({}, { canManage: false, canOperate: false })).toBe(false);
+    expect(says({}, { canManage: false, onlyReads: true })).toBe(false);
+    expect(says({ permissions: "full" })).toBe(false);
+    // Its rules have it ask about them after all, or keep them from it.
+    expect(says({ askFirst: ["mcp__clawtrate__change_app_records"] })).toBe(false);
+    expect(says({ rules: { deny: ["mcp__clawtrate"], status: { deny: {} } } })).toBe(false);
+    expect(says({ askFirst: ["mcp__clawtrate__message_bot"] })).toBe(true);
   });
 
   it("#5467: says what to update while the bot's program here is too old to ask", () => {
@@ -541,7 +568,12 @@ describe("Model and permissions", () => {
     };
     const engineAgents = [row as EngineAgent];
     const html = draw(true, "ready", { ...more, accounts: old }, { bot: BOT, engineAgents });
-    for (const each of ["now it doesn", "Try again", "Other ways", "Run this command in Terminal"])
+    for (const each of [
+      "now it doesn",
+      "Try again",
+      "Other ways",
+      "After the update, press Check again.",
+    ])
       expect(html).toContain(each);
   });
 

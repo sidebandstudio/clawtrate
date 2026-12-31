@@ -1,6 +1,7 @@
 // Create attempts and first requests held by this window. The shared Create command and words
 // in first-request.ts also run on devices without browser storage or window locks.
 import {
+  MADE_THEN_REMOVED,
   newSendId,
   randomId,
   withModelsOf,
@@ -17,7 +18,7 @@ import {
 import { recall, remember } from "./memory.ts";
 import { modelsOf, newBotState } from "./words.ts";
 import { keepRequest, requestIdOf, requestKept } from "./request-kept.ts";
-import { endForm, freeForm, saveForm, takeForm, type FormDraft } from "./bot-forms.ts";
+import { endForm, freeForm, isBlank, saveForm, takeForm, type FormDraft } from "./bot-forms.ts";
 import type { SetupAsk } from "./setup-ask.ts";
 import {
   createRefusedWords,
@@ -26,6 +27,7 @@ import {
   requestGiven,
   createOutcome,
   type CreateChoices,
+  COST_CHANGED,
   costChanged,
   type CreateAttempt,
   DRAFT,
@@ -50,7 +52,7 @@ function takeUp(typed: unknown): void {
   if (other === typed) return;
   const at = putBy.indexOf(typed);
   if (at >= 0) putBy.splice(at, 1);
-  if (other !== null && !isSuggested(other)) putBy.push(other);
+  if (other !== null && !onlyTheCards(other)) putBy.push(other);
   remember(DRAFT, typed);
 }
 
@@ -58,15 +60,47 @@ function takeUp(typed: unknown): void {
 export const isSuggested = (kept: unknown): boolean =>
   (kept as { draft?: { suggested?: unknown } } | null)?.draft?.suggested !== undefined;
 
-/** New bot is opened from a bot's suggestion, filled in; a draft of the person's own is put by. */
-export function openSuggested({ name, job, proposal, on }: SuggestedBot): void {
-  takeUp({ draft: { name, job, suggested: { proposal, on } }, step: "look" });
+/** Whether the person changed what the card suggested, or added something of their own to it. */
+export function suggestionChanged(kept: unknown): boolean {
+  const draft = (kept as { draft?: FormDraft & { suggested?: SuggestedBot } } | null)?.draft;
+  if (draft?.suggested === undefined) return false;
+  const { suggested, picture = null, name, job, account = null, preset, picked } = draft;
+  return (
+    picture !== null ||
+    // `picked` is the person's own model or effort. A subscription is their own too, unless New bot
+    // chose it (`preset`).
+    picked !== undefined ||
+    (account !== null && preset !== true) ||
+    name !== suggested.name ||
+    job !== suggested.job ||
+    !isBlank({ ...draft, name: "", job: "" })
+  );
+}
+const onlyTheCards = (kept: unknown) => isSuggested(kept) && !suggestionChanged(kept);
+
+/** Whether a suggestion the person changed is held here, open or put by: nothing on the disk has it. */
+export const suggestionsHeld = (): boolean => [recall(DRAFT), ...putBy].some(suggestionChanged);
+
+/**
+ * New bot is opened from a bot's suggestion, filled in, or as it was left with changes of the
+ * person's; a draft of the person's own, or a changed one of another card, is put by.
+ */
+export function openSuggested(suggested: SuggestedBot): void {
+  const { name, job, proposal, on } = suggested;
+  const left = [recall(DRAFT), ...putBy].find((kept) => {
+    const its = (kept as { draft?: { suggested?: SuggestedBot } } | null)?.draft?.suggested;
+    return its?.on === on && its.proposal.proposalId === proposal.proposalId;
+  });
+  if (left !== undefined && suggestionChanged(left)) return takeUp(left);
+  takeUp({ draft: { name, job, suggested }, step: "look" });
 }
 
 /** New bot's draft as it opens on the engine `on`, the computer `homeId`. */
 export function openedDraft<T>(on: string | null = null, homeId?: string): T | null {
   if (recall(DRAFT) === null) {
-    const typed = putBy.pop() ?? null;
+    // A changed suggestion waits for its own card.
+    const at = putBy.findLastIndex((each) => !isSuggested(each));
+    const typed = at < 0 ? null : putBy.splice(at, 1)[0];
     const before = typed === null ? takeForm(on) : null;
     // Its computer's from here on, wherever New bot opens next.
     remember(DRAFT, before === null ? typed : { draft: { ...before, homeId }, step: "look" });
@@ -201,33 +235,96 @@ export function choicesUsable(
 const MAKING_LOOK_MS = 1_000;
 const MAKING_LOOKS = 20;
 
-/**
- * What became of a Create whose answer was lost and that can't go again as it was pressed
- * (`costChanged`): the engine is only asked, by the Create's id, and makes nothing. `made`: the bot
- * it made. `not-made`: it never made one. `later`: not known yet. `never`: this engine can't say.
- */
-export async function createBecame(
-  bridge: Pick<ClawtrateBridge, "getState" | "invoke">,
-  attempt: CreateAttempt,
-): Promise<{ made: CreatedBot } | "not-made" | "later" | "never"> {
-  const { gatewayId, target } = bridge.getState().connection;
-  if (gatewayId !== attempt.on) return "later";
+/** Wait for an in-progress Create before deciding whether to offer it again. */
+export async function readMade(
+  bridge: Pick<ClawtrateBridge, "invoke">,
+  stamp: GatewayStamp,
+  commandId: string,
+): Promise<BotMade> {
   const read = (): Promise<BotMade> =>
     bridge
-      .invoke({ type: "readBotMade", commandId: attempt.id, stamp: { gatewayId, target } })
+      .invoke({ type: "readBotMade", commandId, stamp })
       .catch(() => ({ kind: "unread" }) as const);
   let became = await read();
   for (let tries = 0; became.kind === "making" && tries < MAKING_LOOKS; tries += 1) {
     await new Promise<void>((resolve) => setTimeout(resolve, MAKING_LOOK_MS));
     became = await read();
   }
+  return became;
+}
+
+/**
+ * What became of a Create whose answer was lost and that can't go again as it was pressed: the
+ * engine is only asked, by the Create's id, and makes nothing. `made`: the bot it made. `later`: not
+ * known yet. `not-made`: none so far, or this engine can't say.
+ */
+async function createBecame(
+  bridge: Pick<ClawtrateBridge, "getState" | "invoke">,
+  attempt: CreateAttempt,
+): Promise<{ made: CreatedBot } | "not-made" | "later"> {
+  const { gatewayId, target } = bridge.getState().connection;
+  if (gatewayId !== attempt.on) return "later";
+  const became = await readMade(bridge, { gatewayId, target }, attempt.id);
   if (became.kind === "made") {
     const { botId } = became;
     const createdAt = bridge.getState().bots.find((bot) => bot.id === botId)?.createdAt;
     return { made: { botId, missing: [], ...(createdAt === undefined ? {} : { createdAt }) } };
   }
-  if (became.kind === "older") return "never";
   return became.kind === "making" || became.kind === "unread" ? "later" : "not-made";
+}
+
+/**
+ * Asks the engine which bot the Create `id` made, with a name no bot can have: an engine that never
+ * had it makes none, now or when it still comes, for the id then has its answer.
+ */
+export const closeCreate = (id: string, provider: string, stamp: GatewayStamp) => ({
+  ...{ type: "createBot" as const, name: " ", avatar: null, account: null },
+  ...{ provider, model: "default", effort: null, permissions: "ask" as const },
+  ...{ stamp, commandId: id },
+});
+
+/**
+ * Ends a Create whose answer was lost and that can't go again as it was pressed (#7012): the bot it
+ * made, or why it made none, now or later. Null when the engine hasn't said, or when `why`, asked
+ * right before, gives no reason: what a look found can come after its answer. Then it stands.
+ */
+export async function endLost(
+  bridge: Pick<ClawtrateBridge, "getState" | "invoke">,
+  attempt: CreateAttempt,
+  first: boolean,
+  why: () => string | null,
+): Promise<{ made: CreatedBot } | { refused: string } | null> {
+  // Keep the request unsent even if the price returns while the engine looks up the bot.
+  if (!attempt.ending && why() === COST_CHANGED)
+    attempt = keep({ ...attempt, ending: COST_CHANGED }, first);
+  const became = await createBecame(bridge, attempt);
+  if (typeof became === "object") return became;
+  const { gatewayId, target } = bridge.getState().connection;
+  if (became === "later" || gatewayId !== attempt.on || !attemptStands(attempt, first)) return null;
+  const { ending: _, ...before } = attempt;
+  const ending = attempt.ending ?? why();
+  if (ending === null) return null;
+  keep({ ...attempt, ending }, first);
+  const { id, choices } = attempt;
+  const stamp = { gatewayId, target };
+  try {
+    return { made: await bridge.invoke(closeCreate(id, choices.provider, stamp)) };
+  } catch (error) {
+    const outcome = createOutcome(error);
+    const said = error instanceof Error ? error.message : String(error);
+    if (outcome === "refused") {
+      // Only a refusal the engine kept closes the id: one it couldn't write down doesn't.
+      const kept = await bridge
+        .invoke({ type: "readBotMade", commandId: id, stamp })
+        .catch(() => ({ kind: "unread" }) as const);
+      if (!["refused", "removed", "older"].includes(kept.kind)) return null;
+      return { refused: said.includes(MADE_THEN_REMOVED) ? said : ending };
+    }
+    // It never left: the Create may still go as it was pressed.
+    if (outcome === "not-sent" && !attempt.ending && attemptStands(attempt, first))
+      keep(before, first);
+    return null;
+  }
 }
 
 /**
@@ -235,7 +332,8 @@ export async function createBecame(
  * nothing has to be (`madeAlready`).
  */
 export const canFinish = (attempt: CreateAttempt, accounts: AccountsState, computer: string) =>
-  attempt.made !== undefined || choicesUsable(attempt.choices, accounts, computer);
+  attempt.made !== undefined ||
+  (!attempt.ending && choicesUsable(attempt.choices, accounts, computer));
 
 /**
  * The bot a Create made, where its choices can't be sent any more: the answer it had stands for
@@ -246,7 +344,8 @@ export const madeAlready = (
   accounts: AccountsState,
   computer: string,
 ): CreatedBot | null =>
-  attempt?.made !== undefined && !choicesUsable(attempt.choices, accounts, computer)
+  attempt?.made !== undefined &&
+  (attempt.ending === COST_CHANGED || !choicesUsable(attempt.choices, accounts, computer))
     ? attempt.made
     : null;
 
@@ -375,7 +474,7 @@ export function answeredAway(
   if (createHeld(kept)) return void attemptHeld(kept, first, made);
   if ("made" in answer) {
     const { botId, createdAt } = answer.made;
-    const request = changed ? "" : kept.request;
+    const request = changed || kept.ending === COST_CHANGED ? "" : kept.request;
     const stamp = { gatewayId: kept.on, target: now.target };
     const forBot = {
       bot: { on: kept.on, botId, made: createdAt },
@@ -410,7 +509,11 @@ function failAway(attempt: CreateAttempt, first: boolean, why: string): boolean 
   if (!createFailed.give({ why, on, first, typed })) return false;
   attemptDone(attempt, first);
   // A card keeps its own words.
-  if (typed === undefined || isSuggested(typed)) return true;
+  if (typed === undefined || onlyTheCards(typed)) return true;
+  if (isSuggested(typed)) {
+    putBy.push(typed);
+    return true;
+  }
   const draft = ((typed as { draft?: unknown }).draft ?? typed) as Partial<FormDraft>;
   if (draft.id !== undefined) saveForm(on, { ...draft, id: draft.id });
   if (first) remember(firstDraft(on), typed);

@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ScriptStep } from "@clawtrate/agents";
-import type { MenuRow, TranscriptItem } from "@clawtrate/core";
+import { menuRowsOf, type MenuRow, type TranscriptItem } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -126,7 +126,7 @@ describe('whose each "/" row is, on the engine', () => {
     write("skills/deploy/SKILL.md", "# deploy\n");
     const { key } = await task();
 
-    const rows = await me.apply({ type: "readComposerMenu", key, trigger: "/" });
+    const rows = menuRowsOf(await me.apply({ type: "readComposerMenu", key, trigger: "/" }));
     expect(rows.map((row) => [row.name, row.source])).toEqual([
       ["deploy", "bot"],
       ["plan", "agent"],
@@ -184,7 +184,9 @@ describe("the bot's own folder, on the engine", () => {
 
     // Nor does "@" offer them.
     const { key } = await task();
-    const files = await me.apply({ type: "readComposerMenu", key, trigger: "@", query: "" });
+    const files = menuRowsOf(
+      await me.apply({ type: "readComposerMenu", key, trigger: "@", query: "" }),
+    );
     const names = files.filter((row) => row.kind === "file").map((row) => row.name);
     expect(names).toContain("SKILL.md");
     expect(names).not.toContain("bot.json");

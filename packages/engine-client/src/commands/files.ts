@@ -13,22 +13,28 @@ import {
   MAX_PICTURE_BYTES,
   ownPictureRead,
   type PicturePiece,
+  randomId,
   toBase64,
   type OutgoingAttachment,
   type OutgoingAttachmentInfo,
   type RefusedFiles,
+  type RoutineFile,
   type SentPictureRead,
   unansweredSend,
+  unsureSend,
 } from "@clawtrate/core";
 import {
+  ENGINE_CLOSING,
+  FAULT_UNKNOWN,
   MAX_MESSAGE_FILES,
   MAX_PUT_PIECE_BYTES,
   MAX_SENT_FILE_BYTES,
   TOO_MUCH_WAITING,
 } from "@clawtrate/engine/wire";
 import type { EngineClient, Outgoing } from "../client.ts";
-import { OutcomeUnknownError } from "../errors.ts";
-import { EngineRefusal } from "../requests.ts";
+import { monotonic } from "../clock.ts";
+import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
+import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
 import { botOf, checkedLinks } from "./links.ts";
@@ -45,9 +51,19 @@ export const FILE_SENT = "A file of this message was already sent with another o
 /** A file whose upload ended before it was all there: the engine no longer has it. */
 export const fileStopped = (name: string) => `${name} stopped part way. Send the message again.`;
 
-/** One piece: at most the engine's piece, in whole groups of base64. */
-const PIECE_BYTES = MAX_PUT_PIECE_BYTES - (MAX_PUT_PIECE_BYTES % 3);
-const PIECE_CHARS = (PIECE_BYTES / 3) * 4;
+/**
+ * One piece is as much as goes in about this long, as the last one went: whatever else this app
+ * sends, its ping too, waits behind the piece on its way, and the engine is let go as silent after
+ * `SILENT_MS`.
+ */
+const PIECE_MS = 2_000;
+/** The first piece of a message, before anything is known of the connection: 6 seconds at 60 kbit/s. */
+const FIRST_PIECE_BYTES = 32 * 1024;
+const LEAST_PIECE_BYTES = 16 * 1024;
+/** How large the next piece is, kept from one file of a message to the next. */
+type Pace = { bytes: number };
+const paced = (bytes: number, ms: number) =>
+  Math.min(MAX_PUT_PIECE_BYTES, Math.max(LEAST_PIECE_BYTES, (bytes * PIECE_MS) / Math.max(1, ms)));
 
 /**
  * The options of the store an engine host holds a person's files in until a message takes them:
@@ -63,71 +79,218 @@ export const ENGINE_ATTACHMENTS = {
  * Why one file didn't go up, in words that name it: the engine's own, except its size limit and an
  * upload that ended part way, by the engine or by a dropped connection.
  */
-function refusalOf(error: unknown, name: string): unknown {
-  if (error instanceof OutcomeUnknownError) return new Error(fileStopped(name));
+function refusalOf(error: unknown, name: string, routine: boolean): unknown {
+  if (
+    error instanceof OutcomeUnknownError ||
+    (error instanceof EngineRefusal && error.reason === "That upload is not open.")
+  ) {
+    return new Error(
+      routine ? `Couldn't finish adding ${name}. Choose the file again.` : fileStopped(name),
+    );
+  }
   if (!(error instanceof EngineRefusal)) return error;
   if (error.reason === `A file is at most ${MAX_SENT_FILE_BYTES / MB} MB.`) {
     return new Error(fileTooLarge(name));
   }
-  if (error.reason === "That upload is not open.") return new Error(fileStopped(name));
   return error;
 }
 
 const sizeOf = (base64: string) =>
   (base64.length / 4) * 3 - (base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0);
 
+/** Something on the engine `engineId` that takes room there until `free` is answered. */
+interface ToFree {
+  readonly engineId: string;
+  readonly free: () => Promise<unknown>;
+  /** Its try under way. */
+  trying?: Promise<void> | undefined;
+}
+/** What a client still has to free, on any engine it was connected to. */
+interface Freeing {
+  readonly left: Set<ToFree>;
+  /** Ends its one listener, which is there while anything is left. */
+  unwatch?: (() => void) | undefined;
+  stopped: boolean;
+}
+const freeings = new WeakMap<EngineClient, Freeing>();
+
+function freeingOf(client: EngineClient): Freeing {
+  const held = freeings.get(client);
+  if (held !== undefined) return held;
+  const freeing: Freeing = { left: new Set(), stopped: false };
+  freeings.set(client, freeing);
+  void client.stopped.then(() => {
+    freeing.stopped = true;
+    unwatch(freeing);
+  });
+  return freeing;
+}
+
+function unwatch(freeing: Freeing) {
+  freeing.unwatch?.();
+  freeing.unwatch = undefined;
+}
+
+/** Tries all that is left again at each new connection, with one listener for all of it. */
+function watch(client: EngineClient, freeing: Freeing) {
+  if (freeing.unwatch !== undefined || freeing.stopped) return;
+  let sends = client.sendsNow();
+  const look = () => {
+    const before = sends;
+    sends = client.sendsNow();
+    if (sends && !before)
+      for (const each of freeing.left) tryFree(client, freeing, each).catch(() => {});
+  };
+  try {
+    freeing.unwatch = client.store.subscribe(look);
+  } catch {
+    // The store takes no more listeners: the next file still tries it again (`allFreed`).
+  }
+}
+
+/** Whether the engine failed at a request, and can't tell whether it was done. */
+const isUnknown = (error: unknown) =>
+  error instanceof EngineRefusal && error.reason.endsWith(FAULT_UNKNOWN);
+
 /**
- * Files put and not sent, removed; one already gone or sent stays as it is. Never waited on: after
- * a drop they go once the connection is back, and the engine removes any left after an hour.
+ * Whether the engine failed at a request, or was closing, rather than refused it: what was to go may
+ * still be there. Asked again, any other refusal would be the same.
  */
-const drop = (client: EngineClient, fileIds: readonly string[]) => {
-  for (const fileId of fileIds) client.call("file.drop", { fileId }).catch(() => {});
+const isFault = (error: unknown) =>
+  isUnknown(error) || (error instanceof EngineRefusal && error.reason === ENGINE_CLOSING);
+
+/**
+ * Whether the engine may have taken the message that ended with `error`. Its files may be that
+ * message's then, or a draft's on another device since: nothing here removes them.
+ */
+const mayHaveArrived = (error: unknown) =>
+  unsureSend(error) || error instanceof OutcomeUnknownError || isUnknown(error);
+
+/**
+ * Frees it now, never on another engine, where it stays left. It fails when no answer comes. One
+ * the engine failed at stays left too, but fails nothing: a fault that lasts would stop every file.
+ */
+function tryFree(client: EngineClient, freeing: Freeing, each: ToFree): Promise<void> {
+  const go = async () => {
+    if (!client.sendsNow()) throw new Error(NOT_CONNECTED);
+    if (client.state.connection.gatewayId !== each.engineId) return;
+    try {
+      await each.free();
+    } catch (error) {
+      if (isFault(error)) return;
+      if (!(error instanceof EngineRefusal || error instanceof NotAvailable))
+        throw new Error(NOT_CONNECTED, { cause: error });
+    }
+    freeing.left.delete(each);
+    if (freeing.left.size === 0) unwatch(freeing);
+  };
+  return (each.trying ??= go().finally(() => (each.trying = undefined)));
+}
+
+/**
+ * Runs `free` on the engine `engineId`: now, and again at each new connection to it and before
+ * each file that goes up there, until it is answered. With no engine there is nothing to free.
+ */
+function freeOn(client: EngineClient, engineId: string | null, free: () => Promise<unknown>) {
+  if (engineId === null) return;
+  const freeing = freeingOf(client);
+  const each: ToFree = { engineId, free };
+  freeing.left.add(each);
+  watch(client, freeing);
+  tryFree(client, freeing, each).catch(() => {});
+}
+
+/**
+ * Resolves once each thing left to free here was tried, so that no file is refused for the room its
+ * own first try takes (#8761). It fails as soon as an answer can't come any more: the connection
+ * ended, or the client was stopped.
+ */
+async function allFreed(client: EngineClient): Promise<void> {
+  const freeing = freeings.get(client);
+  if (freeing === undefined) return;
+  await Promise.all([...freeing.left].map((each) => tryFree(client, freeing, each)));
+}
+
+/**
+ * Files put on the engine `engineId` and not sent, removed there; one already gone or sent stays as
+ * it is. After a drop they go once the connection is back, and the engine removes any left after an
+ * hour.
+ */
+const drop = (client: EngineClient, engineId: string | null, fileIds: readonly string[]) => {
+  for (const fileId of fileIds)
+    freeOn(client, engineId, () => client.call("file.drop", { fileId }));
 };
 
 /**
- * An upload whose end was answered on a connection that dropped first: the engine may hold its
- * file. Once connected again, and only to the engine the upload went to, the same end names it,
- * and it is dropped; one the engine refuses (sent, dropped, expired, or an engine that started
- * again) leaves nothing to drop.
+ * An upload whose connection dropped before its last answer: the engine may still be taking it in,
+ * or hold its file. The same end, said as `lost`, removes the one and names the other, which is
+ * dropped. An engine from before `lost` keeps what hasn't all come until it sees the drop itself.
  */
-function dropLost(client: EngineClient, uploadId: string, engineId: string | null) {
-  const check = () => {
-    const { status, gatewayId } = client.state.connection;
-    if (status !== "connected") return;
-    stop();
-    if (gatewayId !== engineId) return;
-    client.call("file.put.end", { uploadId }).then(
-      (ended) => drop(client, [(ended as { fileId: string }).fileId]),
-      () => {},
-    );
-  };
-  const stop = client.store.subscribe(check);
-  check();
-}
+const dropLost = (client: EngineClient, uploadId: string, engineId: string | null) =>
+  freeOn(client, engineId, async () => {
+    const ended = await client.call("file.put.end", { uploadId, lost: true });
+    await client.call("file.drop", { fileId: (ended as { fileId: string }).fileId });
+  });
 
-/** One file put in the task, in order from its first byte: the engine's id for it. */
-async function put(client: EngineClient, taskId: string, file: OutgoingAttachment) {
+/** One file put in the task, in order from its first byte: the engine's id for it. `routine`: for a routine's save. */
+async function put(
+  client: EngineClient,
+  taskId: string,
+  file: OutgoingAttachment,
+  routine = false,
+  pace: Pace = { bytes: FIRST_PIECE_BYTES },
+) {
   const { fileName: name, mimeType: type, content } = file;
   const engineId = client.state.connection.gatewayId;
+  let uploadId = randomId();
   try {
     const begun = await client.call("file.put.begin", {
       taskId,
+      uploadId,
       name,
       size: sizeOf(content),
       type,
+      ...(routine && { routine }),
     });
-    const { uploadId } = begun as { uploadId: string };
-    for (let at = 0; at < content.length; at += PIECE_CHARS) {
-      const bytes = content.slice(at, at + PIECE_CHARS);
+    // An engine from before `uploadId` gives its own.
+    ({ uploadId } = begun as { uploadId: string });
+    for (let at = 0; at < content.length;) {
+      // Whole groups of base64.
+      const chars = Math.floor(pace.bytes / 3) * 4;
+      const bytes = content.slice(at, at + chars);
+      const asked = monotonic();
       await client.call("file.put.piece", { uploadId, offset: (at / 4) * 3, bytes });
+      // A short last piece says little of the pace: most of its time is the way there and back.
+      if (bytes.length === chars) pace.bytes = paced(pace.bytes, monotonic() - asked);
+      at += bytes.length;
     }
-    const ended = client.call("file.put.end", { uploadId }) as Promise<{ fileId: string }>;
-    ended.catch((error: unknown) => {
-      if (error instanceof OutcomeUnknownError) dropLost(client, uploadId, engineId);
-    });
-    return (await ended).fileId;
+    const ended = await client.call("file.put.end", { uploadId });
+    return (ended as { fileId: string }).fileId;
   } catch (error) {
-    throw refusalOf(error, name);
+    if (error instanceof OutcomeUnknownError) dropLost(client, uploadId, engineId);
+    throw refusalOf(error, name, routine);
+  }
+}
+
+/**
+ * A file this host holds, put in the task for a routine to be saved with: the engine's id for it. The
+ * host lets its copy go; one no save names is removed by the engine after an hour.
+ */
+export async function putForRoutine(
+  { client, policy }: Viewer,
+  taskId: string,
+  attachmentId: string,
+): Promise<RoutineFile> {
+  const store = policy.attachments;
+  if (store === undefined) throw new Error(NO_FILES);
+  if (store.missing([attachmentId]).length > 0) throw new Error(FILE_NOT_KEPT);
+  const file = store.get([attachmentId])[0]!;
+  try {
+    await allFreed(client);
+    const id = await put(client, taskId, file, true);
+    return { id, name: file.fileName, type: file.mimeType, size: sizeOf(file.content) };
+  } finally {
+    store.release([attachmentId]);
   }
 }
 
@@ -143,6 +306,7 @@ async function keepRefused(
   ids: readonly string[],
   putAs: ReadonlyMap<string, string>,
   infoOf: ReadonlyMap<string, OutgoingAttachmentInfo>,
+  engineId: string | null,
 ): Promise<RefusedFiles> {
   const held = ids.filter((id) => !putAs.has(id));
   const gone = await Promise.all(
@@ -163,13 +327,13 @@ async function keepRefused(
   try {
     if (fileIds.length > 0) await client.call("file.keep", { taskId, fileIds });
   } catch {
-    drop(client, put);
+    drop(client, engineId, put);
     return { kept: [], missing };
   }
   policy.attachments?.release([...putAs.keys()]);
   const kept = [...putAs].map(([id, fileId]) => {
     const info = infoOf.get(id)!;
-    taken.set(fileId, { info });
+    taken.set(fileId, { info, engineId });
     return { id, file: { id: fileId, ...info } };
   });
   return { kept, missing };
@@ -201,7 +365,9 @@ export async function sendWithFiles(
   if (store === undefined) throw new Error(NO_FILES);
   if (ids.length > MAX_MESSAGE_FILES) throw new Error(TOO_MANY_FILES);
   // Kept with a draft from before this viewer, as after a restart.
-  for (const { id, ...info } of engineFiles ?? []) if (!taken.has(id)) taken.set(id, { info });
+  const { gatewayId } = client.state.connection;
+  for (const { id, ...info } of engineFiles ?? [])
+    if (!taken.has(id)) taken.set(id, { info, engineId: gatewayId });
   // A file taken back is on the engine already, under the id the composer names it by.
   const own = ids.filter((id) => !taken.has(id));
   const lost = store.missing(own);
@@ -252,9 +418,28 @@ export async function sendWithFiles(
     const fileIds: string[] = [];
     /** What this send put, by the host's id: the composer may let a file go meanwhile. */
     const putAs = new Map<string, string>();
+    const pace: Pace = { bytes: FIRST_PIECE_BYTES };
+    /** The engine its files go up to: a message never goes on to another. */
+    let engineId: string | null = null;
+    /** `file` put, from its start again each time the app's own pause cut it off (#8487). */
+    const putThrough = async (file: OutgoingAttachment): Promise<string> => {
+      for (;;) {
+        try {
+          await allFreed(client);
+          // Taken back while it waited: nothing more of it goes up.
+          if (client.going(taskId, outgoing.id) === undefined) throw new Error(NOT_CONNECTED);
+          engineId = client.state.connection.gatewayId;
+          return await put(client, taskId, file, false, pace);
+        } catch (error) {
+          const again = client.goesAgain(outgoing.id);
+          if (again === null) throw error;
+          await again;
+        }
+      }
+    };
     try {
       for (const [index, file] of files.entries()) {
-        const fileId = await put(client, taskId, file);
+        const fileId = await putThrough(file);
         fileIds.push(fileId);
         putAs.set(own[index]!, fileId);
         held.set(own[index]!, fileId);
@@ -272,16 +457,20 @@ export async function sendWithFiles(
         ...(queue && !outgoing.now && { queue: true as const }),
         ...(past && { pastWeekLimit: true as const }),
       };
+      // The message may have them from here on: a file let go here meanwhile is no longer removed.
+      for (const id of own) held.delete(id);
       const { made } = await client.command("message.send", payload, outgoing);
       return made[0]!;
     } catch (error) {
+      // The engine removes them after an hour if nothing has taken them.
+      if (mayHaveArrived(error)) throw error;
       // Refused with every file there: they stay with the draft, for as long as its words do.
       if (engineFiles && error instanceof EngineRefusal && putAs.size === own.length) {
         const infoOf = new Map(ids.map((id, at) => [id, attachments[at]!]));
-        const files = await keepRefused(viewer, taskId, ids, putAs, infoOf);
+        const files = await keepRefused(viewer, taskId, ids, putAs, infoOf, engineId);
         throw Object.assign(error, { files });
       }
-      drop(client, fileIds);
+      drop(client, engineId, fileIds);
       throw error;
     } finally {
       for (const id of own) held.delete(id);
@@ -376,11 +565,17 @@ export const FILE_COMMANDS = {
     // One the host doesn't hold is the engine's, kept with a draft from before this viewer.
     const engines = new Set(policy.attachments?.missing(command.attachmentIds));
     policy.attachments?.release(command.attachmentIds);
-    const fileIds = command.attachmentIds.flatMap(
-      (id) => held.get(id) ?? (taken.delete(id) || engines.has(id) ? [id] : []),
-    );
-    for (const id of command.attachmentIds) held.delete(id);
-    drop(client, fileIds);
+    const { gatewayId } = client.state.connection;
+    for (const id of command.attachmentIds) {
+      const put = held.get(id);
+      const kept = taken.get(id);
+      if (put !== undefined) drop(client, gatewayId, [put]);
+      // One taken back or refused stays with the engine it was on then.
+      else if (kept !== undefined) drop(client, kept.engineId ?? gatewayId, [id]);
+      else if (engines.has(id)) drop(client, gatewayId, [id]);
+      held.delete(id);
+      taken.delete(id);
+    }
   },
   async keepAttachments({ attachmentIds }, { policy }) {
     return policy.attachments?.renew(attachmentIds) ?? attachmentIds;

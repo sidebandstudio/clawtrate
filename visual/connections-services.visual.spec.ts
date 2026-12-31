@@ -836,7 +836,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
               },
             }));
           }, linking);
-        await expect(page.getByTestId("service-linking")).toContainText("Nothing was linked.");
+        await expect(page.getByTestId("service-linking")).toContainText(
+          "Clawtrate can't tell how this ended.",
+        );
         await expect(page.getByTestId("link-link-discord")).toContainText("Goes to Pip.");
       });
 

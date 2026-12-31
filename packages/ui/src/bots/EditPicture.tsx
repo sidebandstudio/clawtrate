@@ -37,9 +37,9 @@ const REPEATS: ReadonlySet<string> = new Set([
 
 /**
  * The foot's words for a save that failed: a refusal in the host's own `PICTURE_REFUSED` as it is.
- * In the desktop app the host's error arrives after Electron's own words ("Error invoking remote
- * method 'clawtrate:command': PictureSaveRefused: …"), so the refusal is what ends the message
- * after the host's own error name; any other text that happens to end in a sentence is not one.
+ * The desktop's bridge takes Electron's words and the error's name off first (`plainRefusal`), so the
+ * refusal is the whole message. One that ends a longer message counts only after the host's own
+ * error name; any other text that happens to end in a sentence is not one.
  */
 export function pictureProblem(error: unknown): string {
   const said = error instanceof Error ? error.message : "";

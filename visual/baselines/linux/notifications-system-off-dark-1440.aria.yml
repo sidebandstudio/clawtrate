@@ -149,7 +149,7 @@
       - button "Knowledge"
     - region "Permissions":
       - heading "Permissions" [level=3]
-      - text: Ask before changes Otto can change or delete files and run commands without checking with you.
+      - text: Ask before changes Otto can change or delete files and run commands without checking with you. A change here applies from the next run. To end a run, open its chat and press Stop.
       - switch "Ask before changes"
       - button "Rules None"
     - region "Model":
@@ -159,8 +159,10 @@
     - region "Notifications":
       - text: Notifications
       - button "About Notifications" [expanded]
+      - text: macOS has notifications off for Clawtrate.
+      - button "Turn on"
       - switch "Notifications" [checked]
-      - note: Your system has notifications off for Clawtrate. Turn them on in System Settings › Notifications › Clawtrate. Kept on this device.
+      - note: macOS has notifications off for Clawtrate. Kept on this device.
     - region "Routines":
       - button "Routines"
     - heading "More" [level=3]

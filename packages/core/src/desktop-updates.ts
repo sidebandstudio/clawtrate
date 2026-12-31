@@ -1,3 +1,5 @@
+import type { EngineUpdateFailure } from "./types.ts";
+
 /** Desktop release updates belong to this device, independently of the gateway. */
 export type UpdateTrack = "stable" | "nightly";
 
@@ -118,11 +120,14 @@ export interface UpdateAttemptOutcome {
   running: string | null;
   /**
    * When the update did not take, and the build that handed it off records its quit: whether
-   * that app finished quitting (`quitMs` after it asked to) or was stopped first. macOS installs
-   * a staged update only once the app has quit.
+   * that app finished quitting (`quitMs` after it asked to) or was stopped first, or that its
+   * record is there and couldn't be read. macOS installs a staged update only once the app has
+   * quit.
    */
-  quit?: "finished" | "not-finished";
+  quit?: "finished" | "not-finished" | "not-read";
   quitMs?: number;
+  /** Since this start the person began another download, or a restart into an update began. */
+  triedAgain?: true;
 }
 
 export type DesktopUpdateState =
@@ -169,6 +174,11 @@ export type DesktopUpdateState =
       retry?: "check";
     };
 
+/** A download, or a hand-over to the installer, that failed. */
+export type FailedUpdateTry =
+  | Extract<DesktopUpdateState, { kind: "handoff-failed" }>
+  | (Extract<DesktopUpdateState, { kind: "failed" }> & { stage: "download" });
+
 export interface DesktopUpdateSnapshot {
   /** Monotonically increasing within this host process. */
   revision: number;
@@ -192,6 +202,17 @@ export interface DesktopUpdateSnapshot {
   state: DesktopUpdateState;
   install: UpdateInstallCapability;
   lastAttempt: UpdateAttemptOutcome | null;
+  /**
+   * Windows only: the last try of this run that failed, and the version it was for. Kept while the
+   * app's own checks offer an update again, until the person tries again or a download succeeds
+   * where one had failed. `noRoom`: the version a restart since then stopped for, as it didn't fit.
+   */
+  lastFailure?: {
+    version: string;
+    track: UpdateTrack;
+    state: FailedUpdateTry;
+    noRoom?: string | undefined;
+  };
   /**
    * The running build's own facts, for support: its UTC release date and the
    * commit it was built from, each null when the build doesn't carry it. Absent
@@ -221,6 +242,8 @@ export interface DesktopUpdateSnapshot {
    * goes by: the switches above, that nothing asks for a password, and that it wasn't tried before.
    */
   installsByItself?: true;
+  /** macOS asks for an administrator's password to install here: no update installs by itself then. */
+  asksPassword?: true;
   whatsNew?: {
     /** Builds newer than the running one, up to the one offered, newest first. */
     readonly coming: ReadonlyArray<{ readonly version: string; readonly items: readonly string[] }>;
@@ -240,6 +263,10 @@ export interface DesktopUpdateReply {
  * Check and Download contact the release source. Confirmed Restart may serve a local handoff.
  */
 export interface DesktopUpdates {
+  /** Read only. Null while the host has no list, including builds with chat updates off. */
+  computers?(): Promise<UpdateComputer[] | null>;
+  /** Only a signal. Read the new list through the same page check as the first. */
+  onComputersChanged?(listener: () => void): () => void;
   get(): Promise<DesktopUpdateSnapshot>;
   subscribe(listener: (snapshot: DesktopUpdateSnapshot) => void): () => void;
   check(expectedTrack: UpdateTrack, expectedRevision: number): Promise<DesktopUpdateReply>;
@@ -261,4 +288,40 @@ export interface DesktopUpdates {
    * that one: it gets the same answer, and the person is asked nothing again.
    */
   restart(offerId: string, seenRevision: number): Promise<DesktopUpdateReply>;
+}
+
+/** One installation the desktop host knows about. Only a null reason means ready here. */
+export interface UpdateComputer {
+  kind: "app" | "bundle" | "engine";
+  /** On this computer, including a separately installed background engine. */
+  thisMac: boolean;
+  name: string;
+  homeId: string | null;
+  engineId: string | null;
+  engineStartId: string | null;
+  /** The app for a bundle. The engine's own welcome is kept separately even if they differ. */
+  running: string | null;
+  engineVersion: string | null;
+  lastSeen: { version: string; at: number } | null;
+  offered: string | null;
+  checkedAt: number | null;
+  work: { bot: string; title: string }[];
+  reason:
+    | null
+    | UpdateInstallRefusal
+    | EngineUpdateFailure
+    | "offline"
+    | "connecting"
+    | "ended"
+    | "replaced"
+    | "key-changed"
+    | "key-missing"
+    | "passphrase"
+    | "unchecked"
+    | "checking"
+    | "current"
+    | "not-verified"
+    | "next-start"
+    | "in-progress"
+    | "unknown-version";
 }

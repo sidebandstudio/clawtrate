@@ -5,6 +5,8 @@
 // command then names them by id. The gateway's ceilings are checked as they
 // arrive (per image, per file) and again for the whole frame when sending.
 
+import { nameRefusal } from "./file-names.ts";
+
 /** A file sent with a message, as `chat.send` takes it: base64 content. */
 export type OutgoingAttachment = {
   type: string;
@@ -72,20 +74,15 @@ export function attachmentLimit(mimeType: string): number {
 
 const MIME_PATTERN = /^[\w.+-]{1,64}\/[\w.+-]{1,128}$/;
 
+/** Beside a file whose name can't be sent: a character it holds, or its length. */
+export const NAME_NOT_SENT = "Its name can't be sent. Rename the file, then add it again.";
+
 /** A file name and type a renderer may supply. Rejected, not rewritten, when malformed. */
 export function validateAttachmentMeta(
   fileName: unknown,
   mimeType: unknown,
 ): { fileName: string; mimeType: string } {
-  if (
-    typeof fileName !== "string" ||
-    fileName.length === 0 ||
-    fileName.length > 255 ||
-    /[/\\]/.test(fileName) ||
-    [...fileName].some((char) => char.charCodeAt(0) < 0x20)
-  ) {
-    throw new Error("invalid file name");
-  }
+  if (typeof fileName !== "string" || nameRefusal(fileName)) throw new Error(NAME_NOT_SENT);
   if (typeof mimeType !== "string" || !MIME_PATTERN.test(mimeType))
     throw new Error("invalid file type");
   return { fileName, mimeType };

@@ -37,8 +37,7 @@ export function NewApp({
   const start = async () => {
     if (!available || sending || asked.trim() === "") return field.current?.focus();
     setSent(asked);
-    const empty = { chosen, asked: "" };
-    onRequest(empty);
+    onRequest({ chosen, asked: "" });
     setRefused(null);
     try {
       const { key } = await bridge.invoke({
@@ -55,8 +54,10 @@ export function NewApp({
         setRefused(`${title} ${reason}`);
         return;
       }
-      // A notification may have closed the sheet, or a new request taken its place.
-      onRequest((current) => (current === empty ? request : current));
+      // A notification may have closed the sheet, or new words taken their place.
+      onRequest((current) =>
+        current && current.asked.trim() === "" ? { ...current, asked } : current,
+      );
       setRefused(failure instanceof Error ? failure.message : String(failure));
     }
   };

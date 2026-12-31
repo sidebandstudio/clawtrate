@@ -1,6 +1,7 @@
 // The one value a message box's draft is kept in (#6864): its words with what they are for. Each
 // window is the modules as one loads them, over the one storage.
 import { beforeEach, expect, it, vi } from "vitest";
+import { entryValue } from "../src/kept-drafts.ts";
 import { adoptLegacyDraft, retireStale } from "../src/legacy-drafts.ts";
 
 const HOME = "engine:e1|t1";
@@ -39,6 +40,7 @@ async function openWindow() {
     ...drafts,
     ...(await import("../src/secret-draft.ts")),
     ...(await import("../src/draft-answers.ts")),
+    storeAgain: (await import("../src/Composer.tsx")).storeAgain,
   };
 }
 /** What a window opened now has of the draft. */
@@ -132,8 +134,16 @@ it("#6864: an answer beside words an older build kept is a message with all of b
       const next = await openWindow();
       next.boxBegun(HOME, words);
       const seen = await wherever(() => next.writeWords(HOME, now, answer("q2")));
+      // When two different drafts go, the words go first and the recipient hold goes last.
+      const clearsHold = now === "" && entry !== alone;
+      if (clearsHold) {
+        const recipient = `clawtrate.draft-hand-to.${HOME}`;
+        expect(ends.at(-2)?.get(recipient)).toBe("null");
+        expect(ends.at(-1)?.has(recipient)).toBe(false);
+        expect(seen.at(-2)).toEqual(["", null]);
+      }
       expect(seen.at(-1)).toEqual(now === "" ? ["", null] : [now, "q2"]);
-      for (const each of seen.slice(0, -1)) expect(each).toEqual([words, null]);
+      for (const each of seen.slice(0, clearsHold ? -2 : -1)) expect(each).toEqual([words, null]);
     }
   }
 });
@@ -201,7 +211,8 @@ it("#6864: what a window's words are for changes only with those very words kept
   expect(await opened()).toEqual(["The north one please", null]);
   there.writeWords(HOME, "Water the beds", answer("q2"));
   here.setDraftAnswers(HOME, "q1");
-  expect(await opened()).toEqual(["Water the beds", "q2"]);
+  // Beside words of another window that it wasn't drawn with (#5866), they are a message.
+  expect(await opened()).toEqual(["The north one please\nWater the beds", null]);
   // Drawn with words another window has changed since: nothing says what they are for.
   const late = await openWindow();
   late.boxBegun(HOME, "The north one please");
@@ -234,4 +245,59 @@ it("#6864: a draft from before engines were named never joins one that is kept n
   expect(await opened()).toEqual(["The north one", "q1"]);
   retireStale(localStorage, { from: old, words: "The north one", linked: [] }, HOME);
   expect(kept.has(`clawtrate.draft.${old}`)).toBe(false);
+});
+
+it.each([
+  ["an answer", "q1", "a message", null],
+  ["a message", null, "an answer", "q1"],
+  ["an answer", "q1", "the answer to another question", "q2"],
+])(
+  "#6927: %s kept once more never changes the same words another window wrote since as %s",
+  async (_, mine, _other, theirs) => {
+    const words = "The north one";
+    // Kept, kept as a message for want of room, and refused.
+    for (const how of ["kept", "no room for its question", "no room"]) {
+      kept.clear();
+      const [here, there] = [await openWindow(), await openWindow()];
+      if (how === "no room for its question") room = entryValue(words, null).length;
+      if (how === "no room") room = 0;
+      here.writeWords(HOME, words, { answers: null, meant: mine });
+      room = Infinity;
+      there.writeWords(HOME, words, { answers: null, meant: theirs });
+      here.storeAgain(HOME, { gatewayId: "e1", taskKey: "t1" });
+      expect([how, await opened()]).toEqual([how, [words, theirs]]);
+      expect(here.unkeptDrafts().has(HOME)).toBe(false);
+      // What the first one is told of its own words changes nothing there either.
+      here.setDraftAnswers(HOME, "q3");
+      expect([how, await opened()]).toEqual([how, [words, theirs]]);
+      // Typed on, they are its own again.
+      here.writeWords(HOME, `${words} please`, { answers: null, meant: mine });
+      expect([how, await opened()]).toEqual([how, [`${words} please`, mine]]);
+    }
+  },
+);
+
+it("#6927: a draft refused before is kept once there is room, with what it is for", async () => {
+  for (const meant of ["q1", null]) {
+    kept.clear();
+    const [first, page] = [await openWindow(), await openWindow()];
+    first.writeWords(HOME, "Water the beds", { answers: null, meant: null });
+    room = 0;
+    page.writeWords(HOME, "The north one", { answers: null, meant });
+    expect(await opened()).toEqual(["Water the beds", null]);
+    room = Infinity;
+    page.storeAgain(HOME, { gatewayId: "e1", taskKey: "t1" });
+    expect(await opened()).toEqual(["The north one", meant]);
+  }
+});
+
+it("#8470: what was typed after a message that goes keeps its indent and its last space", async () => {
+  const page = await openWindow();
+  const left = (words: string) => {
+    page.writeWords(HOME, words, message);
+    return page.withoutSent(HOME, "  First");
+  };
+  expect(left("  First\n\n    if ready:\n        run()")).toBe("    if ready:\n        run()");
+  expect(left("  First second ")).toBe("second ");
+  expect(left("  First \n ")).toBe("");
 });

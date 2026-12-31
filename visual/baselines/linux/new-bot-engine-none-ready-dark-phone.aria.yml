@@ -83,10 +83,13 @@
     - list:
       - listitem:
         - radio "Codex, Not signed in" [disabled]: Codex Not signed in
+        - button "Sign in to Codex": Sign in
       - listitem:
         - radio "Claude Code, Not on this Mac" [disabled]: Claude Code Not on this Mac
+        - button "Set up Claude Code": Set up
       - listitem:
         - radio "Codex · Work, Not signed in" [disabled]: Codex · Work Not signed in
+        - button "Sign in to Codex · Work": Sign in
   - text: First request
   - button "Fill in an example"
   - textbox "First request":

@@ -10,8 +10,9 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { createElement } from "react";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { BriefShellContext } from "../src/brief/BriefReply.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { MissedRunLine } from "../src/EngineLine.tsx";
 import { RunNow } from "../src/routines/RunNow.tsx";
@@ -42,6 +43,7 @@ const listed = {
   text: "Count blue pots only.",
   textCut: false,
   target: "isolated",
+  schedule: { kind: "every", everyMs: 3_600_000, expr: null, tz: null, at: null, name: null },
   enabled: true,
   change: "c1",
   lastStatus: "skipped",
@@ -53,6 +55,7 @@ const connection = {
   ...initialState.connection,
   ...{ status: "connected" as const, engine: true as const, computer: "this Mac" },
   ...{ canOperate: true, canManage: true, gatewayId: "engine-a", target: 1, connectedAt: 10 },
+  routineFiles: true,
 };
 type Detail = { [K in keyof Routine]?: Routine[K] | undefined } & { runGuard?: unknown };
 type Sent = BridgeCommand & Record<string, unknown>;
@@ -75,7 +78,12 @@ const click = (node: Instance, detail = 1) => {
   if (!node.props.disabled) (node.props.onClick as (event: unknown) => void)(event);
 };
 
-async function drawn(more: Partial<ClawtrateState> = {}, failedCard = false) {
+async function drawn(
+  more: Partial<ClawtrateState> = {},
+  failedCard = false,
+  /** The card's element, where a test has a keyboard. */
+  cardNode?: object,
+) {
   let state = {
     ...initialState,
     connection,
@@ -107,6 +115,7 @@ async function drawn(more: Partial<ClawtrateState> = {}, failedCard = false) {
       }),
   } as unknown as ClawtrateBridge;
   const opened: string[] = [];
+  const pages: { id: string; botId: string }[] = [];
   const focused: unknown[] = [];
   const announce = () => {};
   const element = () =>
@@ -126,16 +135,19 @@ async function drawn(more: Partial<ClawtrateState> = {}, failedCard = false) {
               children: ({ button, review, under }) =>
                 createElement("div", null, button, review, under),
             })
-          : createElement(MissedRunLine, { line, announce }),
+          : createElement(BriefShellContext.Provider, {
+              value: { openRoutine: (routine) => void pages.push(routine), closeTask() {} },
+              children: createElement(MissedRunLine, { line, announce }),
+            }),
       }),
     });
   let tree!: Renderer;
   await act(async () => {
     tree = create(element(), {
-      createNodeMock: ({ props }: { props: Record<string, unknown> }) => ({
-        focus: () => focused.push(props["data-testid"]),
-        querySelector: () => null,
-      }),
+      createNodeMock: ({ props }: { props: Record<string, unknown> }) =>
+        cardNode && props["data-testid"] === "run-review"
+          ? cardNode
+          : { focus: () => focused.push(props["data-testid"]), querySelector: () => null },
     });
   });
   const part = (id: string) =>
@@ -146,8 +158,9 @@ async function drawn(more: Partial<ClawtrateState> = {}, failedCard = false) {
   const button = (label: string) =>
     tree.root.findAll((node) => node.type === "button" && textOf(node) === label)[0];
   return {
-    ...{ reads, runs, others, opened, focused, said, button },
+    ...{ reads, runs, others, opened, pages, focused, said, button },
     buttons: () => tree.root.findAll((node) => node.type === "button"),
+    card: () => part("run-review"),
     status: () => part("run-review")?.props["data-status"],
     notice: () => part("missed-run-note"),
     all: () =>
@@ -234,6 +247,26 @@ it.each([
   },
 );
 
+it("#6571: the review names the files its run is given, and offers no run while one is missing", async () => {
+  const file = (name: string) => ({ id: name, name, type: "text/plain", size: 5 });
+  const files = [file("Delivery.xlsx"), file("Shelves.csv")];
+  const view = await drawn();
+  await view.detail({ files });
+  expect(view.said("run-review-files")).toBe("Files: Delivery.xlsx, Shelves.csv");
+  // Another file in its place is another review, though the list tells of no other change.
+  await view.list({ files: [file("Delivery.xlsx")] });
+  expect(view.reads).toHaveLength(2);
+  await view.detail({ files: [{ ...files[0]!, lost: true }], runGuard: B });
+  expect(view.status()).toBe("blocked");
+  expect(view.all()).toContain(
+    "Delivery.xlsx is missing. This routine won't run until you choose it again.",
+  );
+  expect(view.button("Run now")).toBeUndefined();
+  const none = await drawn();
+  await none.detail();
+  expect(none.said("run-review-files")).toBeNull();
+});
+
 it("#6501: a refused stale press explains the change once beside Review and clears on review", async () => {
   const view = await drawn();
   await view.detail();
@@ -315,22 +348,18 @@ it.each([
   [
     "a routine given without a guard",
     { runGuard: undefined },
-    "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
+    "Check the routine and its chat in Routines.",
   ],
   [
     "a guard in capitals",
     { runGuard: "A".repeat(64) },
-    "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
+    "Check the routine and its chat in Routines.",
   ],
-  [
-    "a short guard",
-    { runGuard: "a".repeat(63) },
-    "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
-  ],
+  ["a short guard", { runGuard: "a".repeat(63) }, "Check the routine and its chat in Routines."],
   [
     "a guard with a line after it",
     { runGuard: `${A}\n` },
-    "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
+    "Check the routine and its chat in Routines.",
   ],
   ["a cut instruction", { textCut: true }, "too long to show in full"],
   ["no routine read", null, "couldn't be read. Look for it in Routines, or check again."],
@@ -350,6 +379,76 @@ it.each([
     expect(view.runs).toHaveLength(0);
   },
 );
+
+it.each([
+  ["Studio", "Studio"],
+  [undefined, "your computer"],
+])(
+  "#7061: an engine from before reviews (%s) says to update that computer and where it still runs",
+  async (computer, named) => {
+    const older = { ...connection, computer, routineFiles: false };
+    const view = await drawn({ connection: older } as Partial<ClawtrateState>);
+    await view.detail({ runGuard: undefined });
+    expect(view.all()).toContain(
+      `Update Clawtrate on ${named} to run it from here. You can still run it in Routines.`,
+    );
+    expect(view.all()).not.toContain("Check the routine and its chat");
+    expect(view.button("Run now")).toBeUndefined();
+    expect(view.runs).toHaveLength(0);
+  },
+);
+
+it("#7116: an engine from before reviews offers no Check again, and once it is updated the review comes by itself", async () => {
+  const view = await drawn({ connection: { ...connection, routineFiles: false } } as never);
+  await view.detail({ runGuard: undefined });
+  expect(view.all()).toContain("Update Clawtrate on");
+  expect(view.button("Check again")).toBeUndefined();
+  await view.connect({ routineFiles: true, connectedAt: 20 }, 5);
+  expect(view.reads).toHaveLength(2);
+  await view.detail();
+  expect(view.button("Run now")).toBeDefined();
+  // Where the routine's chat is in the way, a look after it was put right helps: that one stays.
+  const chat = await drawn();
+  await chat.detail({ runGuard: undefined });
+  expect(chat.button("Check again")).toBeDefined();
+});
+
+it.each([
+  { pausedReason: "team" },
+  { pausedReason: "team-lost", runGuard: undefined },
+  { unconfirmedTeam: true },
+] as const)(
+  "#7115: a missed run held for its team explains the pause and opens that routine (%#)",
+  async (hold) => {
+    const view = await drawn();
+    await view.detail({ ...hold, enabled: false, target: "other", sharedSessionKey: "chat-1" });
+    expect(view.all()).toContain("Paused.");
+    expect(view.all()).toContain(
+      "pausedReason" in hold && hold.pausedReason === "team"
+        ? "The team or its chat changed."
+        : "Its original team chat is gone or couldn't be confirmed.",
+    );
+    expect(view.buttons().map(textOf)).toEqual(["Open in Routines"]);
+    await view.press("Open in Routines");
+    expect(view.pages).toEqual([{ id: "stock", botId: "sol" }]);
+    expect(view.runs).toEqual([]);
+  },
+);
+
+it("#7115: a team hold replaces a missed run's open review until a fresh check clears it", async () => {
+  const view = await drawn();
+  const chat = { target: "other", sharedSessionKey: "chat-1" } as const;
+  await view.detail(chat);
+  expect(view.button("Run now")).toBeDefined();
+  await view.list({ ...chat, enabled: false, pausedReason: "team" });
+  expect(view.buttons().map(textOf)).toEqual(["Open in Routines"]);
+  await view.list({ ...chat, enabled: false });
+  expect(view.button("Run once now")).toBeUndefined();
+  await view.detail({ ...chat, enabled: false });
+  expect(view.button("Run once now")).toBeDefined();
+  expect(view.button("Open in Routines")).toBeUndefined();
+  expect(view.runs).toEqual([]);
+});
 
 it("#6501: a review that can't be read says why, offers no run and can be read again", async () => {
   const view = await drawn();
@@ -571,4 +670,111 @@ it("#6501: a failed run's Run now reads nothing first and sends what it did", as
   await view.press();
   const { runGuard: _, ...plain } = runs;
   expect(view.runs.map(({ command }) => command)).toEqual([plain]);
+});
+
+/**
+ * The page's one keyboard, over the drawn card: "card", a button's `data-place`, or "draft", which
+ * is elsewhere. A button that goes leaves it on the page's body with no word of that, as a browser does.
+ */
+async function withKeyboard() {
+  const body = document.body;
+  type At = { dataset: { place?: string }; focus(): void };
+  let at: object = body;
+  const drawnAt = (place: string) =>
+    view.buttons().some(({ props }) => props["data-place"] === place);
+  const now = () => {
+    const place = (at as Partial<At>).dataset?.place;
+    return place !== undefined && !drawnAt(place) ? body : at;
+  };
+  const moveTo = (next: object): void => {
+    const from = now();
+    if (from === next) return;
+    type Hears = (event: object) => void;
+    const heard = view.card()?.props as { onFocus?: Hears; onBlur?: Hears };
+    const inside = (one: object) => one !== body && one !== draft;
+    at = body;
+    if (inside(from)) heard.onBlur?.({ target: from });
+    at = next;
+    if (inside(next)) heard.onFocus?.({ target: next });
+  };
+  const button = (place: string): At => {
+    const made: At = { dataset: { place }, focus: () => moveTo(made) };
+    return made;
+  };
+  const draft = {};
+  const card: At & { querySelector(selector: string): At | null } = {
+    dataset: {},
+    focus: () => moveTo(card),
+    querySelector(selector) {
+      const place = /data-place="(\w+)"/u.exec(selector)![1]!;
+      return drawnAt(place) ? button(place) : null;
+    },
+  };
+  Object.defineProperty(document, "activeElement", { configurable: true, get: now });
+  onTestFinished(() => {
+    Object.defineProperty(document, "activeElement", {
+      ...{ configurable: true, writable: true, value: null },
+    });
+  });
+  const view = await drawn({}, false, card);
+  return {
+    ...view,
+    keyboard: () => {
+      const one = now();
+      if (one === body) return "nowhere";
+      return one === draft ? "draft" : ((one as At).dataset.place ?? "card");
+    },
+    goes: (to: "draft" | "review" | "again") =>
+      act(async () => moveTo(to === "draft" ? draft : button(to))),
+  };
+}
+const C = "c".repeat(64);
+
+it("#6501: the keyboard is on Review again once the routine was read again, and never on Run now", async () => {
+  const view = await withKeyboard();
+  await view.detail();
+  await view.list({ text: "Count green pots only.", change: "c2" });
+  await view.detail({ text: "Count green pots only.", runGuard: B });
+  await view.goes("review");
+  // It changes once more. Until that is read, nothing of either instruction stands there.
+  await view.list({ text: "Count red pots only.", change: "c3" });
+  expect([view.status(), view.keyboard(), view.buttons().length]).toEqual(["checking", "card", 0]);
+  expect(view.all()).not.toMatch(/green|blue/u);
+  await view.detail({ text: "Count red pots only.", runGuard: C });
+  expect([view.status(), view.keyboard()]).toEqual(["held", "review"]);
+  expect(view.said("run-review-text")).toBeNull();
+  await view.press("Review");
+  expect(view.said("run-review-text")).toBe("Count red pots only.");
+  expect(view.keyboard()).toBe("card");
+  expect(view.runs).toEqual([]);
+});
+
+it("#6501: Check again has the keyboard again when it is still needed, and else the card has it", async () => {
+  const view = await withKeyboard();
+  await act(async () => view.reads.at(-1)!.fail(new Error("No answer.")));
+  await view.goes("again");
+  await view.press("Check again");
+  expect([view.status(), view.keyboard()]).toEqual(["checking", "card"]);
+  await act(async () => view.reads.at(-1)!.fail(new Error("No answer.")));
+  expect(view.keyboard()).toBe("again");
+  await view.press("Check again");
+  await view.detail();
+  expect(view.button("Check again")).toBeUndefined();
+  expect(view.keyboard()).toBe("card");
+});
+
+it("#6501: whoever went back to the draft while the routine was read again stays there", async () => {
+  const view = await withKeyboard();
+  await view.detail();
+  await view.list({ text: "Count green pots only.", change: "c2" });
+  await view.detail({ text: "Count green pots only.", runGuard: B });
+  await view.goes("review");
+  await view.list({ text: "Count red pots only.", change: "c3" });
+  await view.goes("draft");
+  await view.detail({ text: "Count red pots only.", runGuard: C });
+  expect([view.status(), view.keyboard()]).toEqual(["held", "draft"]);
+  // Nor does one more reading call it back.
+  await view.list({ text: "Count pink pots only.", change: "c4" });
+  await view.detail({ text: "Count pink pots only.", runGuard: "d".repeat(64) });
+  expect(view.keyboard()).toBe("draft");
 });

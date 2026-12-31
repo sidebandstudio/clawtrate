@@ -103,12 +103,12 @@ for (const theme of ["dark", "light"] as const) {
       await expect(page.getByText(old, { exact: true })).toBeVisible();
       await expect(page.getByText("was missed at")).toHaveCount(1);
       await expect(page.getByTestId("engine-line")).toHaveText([
-        "“Weekly report” didn't run Dec 11: this computer was asleep or Clawtrate was closed at 7:30 AM.",
-        "“Last week” didn't run Saturday: this computer was asleep or Clawtrate was closed at 7:30 AM.",
-        "“Garden” didn't run Wednesday: this computer was asleep or Clawtrate was closed at 7:30 AM.",
+        "“Weekly report” didn't run Dec 11: this computer was asleep or Clawtrate was closed at 7:30 AM New York time.",
+        "“Last week” didn't run Saturday: this computer was asleep or Clawtrate was closed at 7:30 AM New York time.",
+        "“Garden” didn't run Wednesday: this computer was asleep or Clawtrate was closed at 7:30 AM New York time.",
         "“A_B” didn't run Dec 17: this computer was asleep or Clawtrate was closed at 7:30 AM.",
-        "“Morning brief” didn't run yesterday: this computer was asleep or Clawtrate was closed at 7:30 AM.",
-        "“Backups” didn't run today: this computer was asleep or Clawtrate was closed at 7:30 AM.",
+        "“Morning brief” didn't run yesterday: this computer was asleep or Clawtrate was closed at 7:30 AM New York time.",
+        "“Backups” didn't run today: this computer was asleep or Clawtrate was closed at 7:30 AM New York time.",
       ]);
       await expect(page.getByTestId("transcript")).toHaveScreenshot(
         `routine-missed-${theme}-1440.png`,
@@ -125,7 +125,7 @@ for (const theme of ["dark", "light"] as const) {
         await open(page, theme, "Garden studio", [earlier, missed(18, longName)]);
         const line = page.getByTestId("engine-line");
         await expect(line).toHaveText(
-          `“${longName}” didn't run yesterday: Garden studio was away at 7:30 AM.`,
+          `“${longName}” didn't run yesterday: Garden studio was away at 7:30 AM New York time.`,
         );
         await expect(line).toBeInViewport();
         expect(
@@ -193,7 +193,7 @@ for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((eac
       const lines = page.getByTestId("engine-line");
       const run = await backupReview(page, name);
       const notice = (day: string) =>
-        `“${name}” didn't run ${day}: this Mac was asleep or Clawtrate was closed at 7:30 AM.`;
+        `“${name}” didn't run ${day}: this Mac was asleep or Clawtrate was closed at 7:30 AM New York time.`;
       const notices = [notice("Wednesday"), notice("today")];
       await expect(lines.or(run)).toHaveText([...notices, "Run now"]);
       const buttons = page.getByRole("button", { name: `Run now: ${name}`, exact: true });

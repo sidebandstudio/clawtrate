@@ -249,6 +249,53 @@ async function freeModelsOffered(page: Page, owner: boolean) {
   );
 }
 
+/** Codex ready on this Mac, Claude Code not there, and OpenCode as `openCode` says. */
+async function openCodeIs(page: Page, openCode: "not-found" | "ready") {
+  await page.evaluate(
+    (openCode) =>
+      (
+        window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, scopes: ["read", "operate", "manage", "owner"] },
+        accounts: {
+          ...state.accounts,
+          accounts: [
+            ...state.accounts.accounts.filter((each) => each.provider !== "opencode"),
+            {
+              ...state.accounts.accounts[0]!,
+              id: "opencode:opencode",
+              provider: "opencode",
+              title: "OpenCode",
+              detail: "Through OpenCode.",
+              status: openCode === "ready" ? ("ok" as const) : ("not-found" as const),
+            },
+          ],
+          models: [
+            ...state.accounts.models.filter((each) => each.provider !== "opencode"),
+            { ...state.accounts.models[0]!, provider: "opencode", name: "OpenCode picks" },
+          ],
+        },
+        engineAgents: (["claude", "codex", "opencode"] as const).map((agent) => ({
+          agent,
+          state: { claude: "not-found" as const, codex: "ready" as const, opencode: openCode }[
+            agent
+          ],
+          canInstall: true,
+          canSignIn: agent !== "opencode",
+          installCommand: null,
+          installing: false,
+          installUnfinished: false,
+          signingIn: false,
+          lastSignIn: null,
+        })),
+      })),
+    openCode,
+  );
+}
+
 /**
  * OpenCode there and signed in, but too old for any bot (`runs`) or for one that asks (`asks`), or
  * of a version no bot runs on yet.
@@ -696,12 +743,68 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await choices.getByRole("button", { name: "Set up OpenCode" }).click();
       const firstRun = page.getByTestId("first-run");
       await expect(newBot(page)).toHaveCount(0);
-      await expect(firstRun.getByRole("button", { name: "Enable free models" })).toBeVisible();
+      await expect(firstRun.getByRole("button", { name: "Enable these models" })).toBeVisible();
       await expect(firstRun).toContainText(
-        "To use one for this bot, choose OpenCode when you return to Runs on.",
+        "These models will be available to all bots on this Mac.",
       );
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(newBot(page).getByRole("heading", { name: "Runs on", level: 2 })).toBeVisible();
+    });
+
+    test("#7491: Set up opens Claude Code directly and Escape keeps the whole New bot draft", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await openCodeIs(page, "ready");
+      const request = newBot(page).getByRole("textbox", { name: "First request" });
+      await request.fill("Plan a walk.");
+      await choices.getByRole("button", { name: "Set up Claude Code" }).click();
+      const setup = page.getByTestId("first-run");
+      await expect(setup.getByRole("heading", { name: "Set up Claude Code" })).toBeVisible();
+      await expect(setup.locator("[data-agent]")).toHaveCount(1);
+      await expect(setup.getByRole("button", { name: "Install Claude Code" })).toBeVisible();
+      await expect(setup.getByRole("button", { name: /Set up/ })).toHaveCount(0);
+      await expect(setup).toContainText("Needs a paid Claude plan");
+      await page.keyboard.press("Escape");
+      await expect(request).toHaveValue("Plan a walk.");
+      await expect(choices.getByRole("radio", { name: CODEX })).toBeChecked();
+      await newBot(page).getByRole("button", { name: "Back to the picture" }).click();
+      await expect(newBot(page).getByRole("textbox", { name: "Name" })).toHaveValue("Viral");
+      await expect(newBot(page).getByRole("textbox", { name: "What is it for?" })).toHaveValue(
+        "Keeps my notes in order.",
+      );
+      expect((await commands(page)).filter((c) => c.type === "installAgent")).toEqual([]);
+    });
+
+    test("#6980: Set up beside an agent that isn't on this Mac opens its row, in view, and Done comes back to what was typed", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await openCodeIs(page, "not-found");
+      const request = newBot(page).getByRole("textbox", { name: "First request" });
+      await request.fill("Plan a walk.");
+      const openCode = choices.locator('[data-value="opencode:opencode"]');
+      await expect(openCode).toBeDisabled();
+      await expect(openCode).toContainText("Not on this Mac");
+      const setUp = choices.getByRole("button", { name: "Set up OpenCode" });
+      await setUp.click();
+      await expect(newBot(page)).toHaveCount(0);
+      const firstRun = page.getByTestId("first-run");
+      const row = firstRun.locator('[data-agent="opencode"]');
+      await expect(row.getByRole("button", { name: "Install OpenCode" })).toBeVisible();
+      await picture(firstRun, `new-bot-engine-set-up-missing-dark-${size.name}.png`);
+      await firstRun.getByRole("button", { name: "Done" }).click();
+      await expect(choices.getByRole("radio", { name: CODEX })).toBeChecked();
+      // In a low window the rows above it don't keep it out of sight.
+      await page.setViewportSize({ width: size.width, height: 420 });
+      await setUp.click();
+      await expect(row.getByRole("button", { name: "Install OpenCode" })).toBeInViewport();
+      await openCodeIs(page, "ready");
+      await firstRun.getByRole("button", { name: "Done" }).click();
+      await expect(request).toHaveValue("Plan a walk.");
+      await expect(setUp).toHaveCount(0);
+      await expect(openCode).toBeChecked();
+      await expect(newBot(page).getByTestId("create")).toBeEnabled();
     });
 
     test("a person who isn't an Owner reads on Runs on that OpenCode is an Owner's to set up, with nothing to press", async ({
@@ -1308,7 +1411,11 @@ test("#3734: a lost Create, after a reconnect to the same engine, goes again wit
       if (command.type !== "createBot") return invoke(command);
       fixture.creates.push(command);
       if (fixture.creates.length === 1)
-        return Promise.reject(new Error("The engine didn't confirm it."));
+        return Promise.reject(
+          new Error(
+            "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+          ),
+        );
       return new Promise(() => {});
     }) as ClawtrateBridge["invoke"];
     bridge.setState((state) => ({
@@ -1405,7 +1512,11 @@ test("#3931: a lost Create waits while the window is on another machine: New bot
       fixture.creates.push(command);
       // The first Create's answer is lost; the next waits.
       if (fixture.creates.length === 1)
-        return Promise.reject(new Error("The engine didn't confirm it."));
+        return Promise.reject(
+          new Error(
+            "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+          ),
+        );
       return new Promise(() => {});
     }) as ClawtrateBridge["invoke"];
   });

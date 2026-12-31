@@ -43,6 +43,19 @@ export function prepareHome(home: string): EngineHome {
 }
 
 /**
+ * Whether there is a record at `recordPath`, given the permissions that open it if so. Throws when
+ * that can't be told now, which is never "none", and for a link.
+ */
+export function readyRecord(recordPath: string): boolean {
+  const found = statOf(recordPath);
+  if (found?.isSymbolicLink()) throw new Error(`${recordPath} is a link.`);
+  if (found === undefined) return false;
+  chmodSync(recordPath, 0o600);
+  if (statOf(`${recordPath}-wal`)?.isFile()) chmodSync(`${recordPath}-wal`, 0o600);
+  return true;
+}
+
+/**
  * Opens the home's record and holds it, which is the one lock on the home: while it is open, a
  * second engine is refused here; once this process closes it or ends, the next one gets in.
  */
@@ -51,13 +64,12 @@ export function openHomeRecord(
   recordPath: string,
   beforeMigrating?: (db: DatabaseSync, found: number) => void,
 ): DatabaseSync {
-  const found = statOf(recordPath);
-  if (found?.isSymbolicLink()) throw new Error(`${recordPath} is a link.`);
   // Never opened here once it exists: closing any descriptor of it would let go of the locks
   // this process holds on it. Its write-ahead file is made with the record's own permissions.
-  if (found === undefined) closeSync(openSync(recordPath, "wx", 0o600));
-  chmodSync(recordPath, 0o600);
-  if (statOf(`${recordPath}-wal`)?.isFile()) chmodSync(`${recordPath}-wal`, 0o600);
+  if (!readyRecord(recordPath)) {
+    closeSync(openSync(recordPath, "wx", 0o600));
+    chmodSync(recordPath, 0o600);
+  }
   try {
     return openDatabase(recordPath, {
       exclusive: true,

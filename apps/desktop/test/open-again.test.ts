@@ -18,8 +18,10 @@ import { createDesktopBridge } from "../src/renderer/bridge-desktop.ts";
 const KEY = "chat";
 const OPEN = { type: "openSession", key: KEY } as const;
 const CLOSE = { type: "closeSession", key: KEY } as const;
-const NOT_YET =
+/** The refusal as Electron hands it to the window, and as the window's bridge passes it on. */
+const OVER_IPC =
   "Error invoking remote method 'clawtrate:command': NotAvailable: This isn't available yet.";
+const NOT_YET = { name: "NotAvailable", message: "This isn't available yet." };
 
 /** The view kept of another computer, with the chat's kept words, while its engine is dialled. */
 const kept: ClawtrateState = {
@@ -55,7 +57,7 @@ async function appWindow() {
     },
     send: async (command: BridgeCommand) => {
       asked.push(command);
-      if (originOf(told) !== originOf(now)) throw new Error(NOT_YET);
+      if (originOf(told) !== originOf(now)) throw new Error(OVER_IPC);
       if (refusal !== null) throw new Error(refusal);
     },
   };
@@ -84,11 +86,12 @@ async function appWindow() {
   };
 }
 
-/** How a command ends: null once it is taken, else why not. */
+/** How a command ends: null once it is taken, else why not, and the class other code knows it by. */
 const end = (sent: Promise<unknown>) =>
   sent.then(
     () => null,
-    (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    (error: unknown) =>
+      error instanceof Error ? { name: error.name, message: error.message } : String(error),
   );
 
 beforeEach(() => void vi.useFakeTimers());
@@ -130,7 +133,10 @@ it("#6121: a connection that comes up again meanwhile is asked once too", async 
 it("#6121: an open refused for another reason isn't asked for again, and says why", async () => {
   const { bridge, asked, refuses, welcomed, tell } = await appWindow();
   refuses("A view can hold 8 tasks open at once.");
-  expect(await end(bridge.send(OPEN))).toBe("A view can hold 8 tasks open at once.");
+  expect(await end(bridge.send(OPEN))).toEqual({
+    name: "Error",
+    message: "A view can hold 8 tasks open at once.",
+  });
   welcomed();
   await tell();
   await vi.runAllTimersAsync();
@@ -145,7 +151,7 @@ it("#6121: a chat left before the window hears of the connection is closed, neve
   await vi.advanceTimersByTimeAsync(10);
   await tell();
   expect(await closed).toBeNull();
-  expect(await opened).toBe(NOT_YET);
+  expect(await opened).toEqual(NOT_YET);
   expect(asked).toEqual([OPEN, CLOSE, CLOSE]);
 });
 
@@ -156,7 +162,7 @@ it("#6121: an open never follows to another computer or another engine", async (
   elsewhere.changed({ botHomeId: "cottage" });
   await vi.advanceTimersByTimeAsync(10);
   await elsewhere.tell();
-  expect(await first).toBe(NOT_YET);
+  expect(await first).toEqual(NOT_YET);
   expect(elsewhere.asked).toEqual([OPEN]);
 
   const replaced = await appWindow();
@@ -166,15 +172,15 @@ it("#6121: an open never follows to another computer or another engine", async (
   const second = end(replaced.bridge.send(OPEN));
   await vi.advanceTimersByTimeAsync(10);
   await replaced.tell();
-  expect(await second).toBe(NOT_YET);
+  expect(await second).toEqual(NOT_YET);
   expect(replaced.asked).toEqual([OPEN]);
 });
 
 it("#6121: an open refused with no new connection to come says so after a while", async () => {
   const { bridge, asked, refuses } = await appWindow();
-  refuses(NOT_YET);
+  refuses(OVER_IPC);
   const opened = end(bridge.send(OPEN));
   await vi.runAllTimersAsync();
-  expect(await opened).toBe(NOT_YET);
+  expect(await opened).toEqual(NOT_YET);
   expect(asked).toEqual([OPEN]);
 });

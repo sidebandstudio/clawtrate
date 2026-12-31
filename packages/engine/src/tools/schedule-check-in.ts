@@ -1,8 +1,18 @@
 import { z } from "zod";
 import type { CheckIn } from "../checkins/state.ts";
-import { BOT_MIN_EVERY_MS, nextRun, parseSchedule } from "../checkins/schedule.ts";
+import {
+  BOT_MIN_EVERY_MS,
+  MISSED_GRACE_MS,
+  clockParts,
+  nextRun,
+  parseSchedule,
+  timeOnDays,
+  type Schedule,
+} from "../checkins/schedule.ts";
 import type { Payload, StateView } from "../types.ts";
+import { MAX_MESSAGE_FILES } from "../wire/frames.ts";
 import { MAX_BOT_CHECKINS, ownCheckInName } from "./record.ts";
+import { scheduledTime } from "./routines.ts";
 import {
   askedIn,
   defineTool,
@@ -49,6 +59,7 @@ interface Given {
   readonly time_zone?: string | undefined;
   readonly name?: string | undefined;
   readonly new_task_each_time?: boolean | undefined;
+  readonly files?: readonly string[] | undefined;
 }
 
 /** The destination shown on the approval and sent to the record. */
@@ -86,18 +97,23 @@ function checkInOf(
       schedule,
       target: routineTarget(input.new_task_each_time),
       ...(input.name === undefined ? {} : { name: input.name }),
+      ...(input.files === undefined ? {} : { files: input.files }),
     },
   };
 }
 
 const TOOL = "check-in";
 
-/** What makes two asks for a check-in the same: its message, schedule, place to run and name. */
-function sameAsk({ text, schedule, target, name }: Payload): unknown {
+/**
+ * What makes two asks for a check-in the same: its message, schedule, place to run, name, and the
+ * files it is given by id, in their order. None said and an empty list are the same ask.
+ */
+function sameAsk({ text, schedule, target, name, files }: Payload): unknown {
   const body = String(text).trim();
   // As the record keeps it, with no time an `every` counts from: that is the time it was made.
   const kept = parseSchedule({ anchor: 0, ...(schedule as Payload) });
-  return [body, kept, target, ownCheckInName(name, body).trim()];
+  const given = Array.isArray(files) && files.length > 0 ? [files] : [];
+  return [body, kept, target, ownCheckInName(name, body).trim(), ...given];
 }
 
 /**
@@ -113,11 +129,37 @@ function toldAgain(checkIn: CheckIn | undefined, id: string): ToolResult {
   if (checkIn === undefined) return said("It has been removed since: don't schedule it again.");
   if (checkIn.pausedReason !== null) return said("It has been turned off since: leave it off.");
   if (checkIn.changeId !== id) return said("It has been changed since: leave it as it is.");
-  return { text: scheduled(id, nextRun(checkIn.schedule, checkIn.createdAt)), existed: true };
+  const { schedule, createdAt } = checkIn;
+  return { text: scheduled(id, nextRun(schedule, createdAt), schedule), existed: true };
 }
 
-const scheduled = (id: string, first: number | null): string =>
-  `Scheduled the check-in ${id}. Its first run is at ${new Date(Number(first)).toISOString()}.`;
+/** Enough to show that a cron expression meant as once a month also runs on other days. */
+const RUNS_TOLD = 6;
+
+/**
+ * The next runs from `first` of a cron schedule that isn't one time on days of the week, each with
+ * its weekday: read back, one that says something else than was meant is seen. Empty for any other.
+ */
+function runsAhead(schedule: Schedule, first: number): string {
+  if (schedule.kind !== "cron" || timeOnDays(schedule.expression) !== undefined) return "";
+  const { timeZone } = schedule;
+  const weekday = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "long" });
+  const runs: string[] = [];
+  for (let at: number | null = first; at !== null && runs.length < RUNS_TOLD;) {
+    const { year, month, day, hour, minute } = clockParts(at, timeZone);
+    runs.push(`${weekday.format(at)} ${year}-${month}-${day} ${hour}:${minute}`);
+    at = nextRun(schedule, at);
+  }
+  return (
+    ` It runs ${runs.join(", ")} and so on. If that isn't what was asked for, remove it and ` +
+    "schedule it again."
+  );
+}
+
+/** The first run as the routine tools give it. */
+const scheduled = (id: string, first: number | null, schedule: Schedule): string =>
+  `Scheduled the check-in ${id}. Its first run is at ${scheduledTime(Number(first), schedule)}.` +
+  runsAhead(schedule, Number(first));
 
 /** The check-ins the turn `earlier` made with this tool for exactly `ask`, oldest first. */
 const madeFor =
@@ -132,12 +174,17 @@ export const scheduleCheckIn = defineTool({
     "Schedules a check-in for yourself: a message you are sent at set times, each run starting a " +
     "turn. Give exactly one of at (once), every_minutes (every so often, the first run that long " +
     "from now) or cron (with time_zone). Its runs come to this task unless new_task_each_time is " +
-    "true. This task shows a line saying what was scheduled. Returns the check-in's id and its " +
+    "true. Each run is given its own copy of every file of this chat that text names in full, such as " +
+    "report.xlsx, unless its runs come to a bot team's chat. This task shows a line saying what was " +
+    "scheduled. Returns the check-in's id and its " +
     `first run. You can hold at most ${MAX_BOT_CHECKINS} check-ins you scheduled, and none runs ` +
     `more often than every ${BOT_MIN_EVERY_MS / 60_000} minutes; one you schedule in a ` +
     "routine's run, or in work that run led to, first runs at least " +
     `${BOT_MIN_EVERY_MS / 60_000} minutes after that run. ` +
-    "The person sees your check-ins " +
+    "Runs need Clawtrate running and its computer awake. After sleep, a one-time or repeating " +
+    "reminder can run late. A cron run more than " +
+    `${MISSED_GRACE_MS / 60_000} minutes late is skipped. When the person asks ` +
+    "for something at a set time, say so once. The person sees your check-ins " +
     "as routines, on the Routines page; list_routines lists them, and the routine tools change " +
     "or remove one.",
   input: {
@@ -150,11 +197,19 @@ export const scheduleCheckIn = defineTool({
       .number()
       .int()
       .optional()
-      .describe("Every so often: the minutes between runs."),
+      .describe(
+        "Every so often: the minutes between runs. For a time of day give cron, which keeps to it " +
+          "when the clocks change.",
+      ),
     cron: z
       .string()
       .optional()
-      .describe("On a cron expression of five fields, such as 0 8 * * 1-5 for weekdays at 08:00."),
+      .describe(
+        "On a cron expression of five fields, such as 0 8 * * 1-5 for weekdays at 08:00, " +
+          "0 8 * * 1#1,1#3 for the first and third Monday of a month or 0 8 * * 5#L for its last " +
+          "Friday. With both a day of the month and a weekday, it runs on either. None runs every " +
+          "other week.",
+      ),
     time_zone: z
       .string()
       .optional()
@@ -165,6 +220,11 @@ export const scheduleCheckIn = defineTool({
       .optional()
       .describe("A short name of one line; made from the text when left out."),
     new_task_each_time: z.boolean().optional().describe("Whether each run starts a new task."),
+    files: z
+      .array(z.string())
+      .max(MAX_MESSAGE_FILES)
+      .optional()
+      .describe("Only after this tool said that two files have one name: the id the person chose."),
   },
   refusal(input, context) {
     const asked = checkInOf(input, context);
@@ -190,7 +250,7 @@ export const scheduleCheckIn = defineTool({
     const made = result.events.find((event) => event.kind === "checkin.created");
     const checkIn = made?.payload.checkIn as CheckIn;
     return {
-      text: scheduled(checkIn.id, checkIn.nextRunAt),
+      text: scheduled(checkIn.id, checkIn.nextRunAt, checkIn.schedule),
       ...(typeof checkIn.name === "string" ? { title: checkIn.name } : {}),
     };
   },

@@ -9,13 +9,15 @@ import {
   type ClawtrateState,
   type Routine,
   type RoutineRun,
+  type Task,
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import type * as RoutineReads from "../src/routines/read.ts";
-import { Editor } from "../src/routines/Editor.tsx";
+import { scheduleOf } from "../src/routines/draft.ts";
+import { Editor, type EditorTarget } from "../src/routines/Editor.tsx";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { act, create, setUpRailWorld, type Renderer } from "./rail-harness.ts";
 
@@ -26,6 +28,7 @@ const reads = vi.hoisted(() => ({
   calendar: undefined as unknown,
   /** History's page, and a routine's own runs. */
   runs: undefined as unknown,
+  bot: undefined as unknown,
   sent: [] as BridgeCommand[],
   keyed: false,
 }));
@@ -152,15 +155,28 @@ const bridgeOf = (state: ClawtrateState) =>
     send: () => new Promise(() => {}),
     invoke: (command: BridgeCommand) => {
       reads.sent.push(command);
-      return reads.keyed && command.type === "readCalendarRuns"
-        ? Promise.resolve(reads.calendar)
-        : new Promise(() => {});
+      if (
+        reads.keyed &&
+        (command.type === "readCalendarRuns" || command.type === "readRoutineHistory")
+      )
+        return reads.calendar instanceof Error
+          ? Promise.reject(reads.calendar)
+          : Promise.resolve(reads.calendar);
+      if (reads.keyed && command.type === "readBotRoutines") return Promise.resolve(reads.bot);
+      return new Promise(() => {});
     },
   }) as unknown as ClawtrateBridge;
+const calendarReads = () => reads.sent.filter((each) => each.type === "readCalendarRuns");
 const WEEK: RoutinesNav = { ...ROUTINES_HOME, mode: "week" };
-const page = (state: ClawtrateState, nav: RoutinesNav, onNav: (nav: RoutinesNav) => void) =>
+const page = (
+  state: ClawtrateState,
+  nav: RoutinesNav,
+  onNav: (nav: RoutinesNav) => void,
+  bridge = bridgeOf(state),
+  shown = true,
+) =>
   createElement(BridgeProvider, {
-    bridge: bridgeOf(state),
+    bridge,
     children: createElement(RoutinesView, {
       state,
       owner: state.connection.gatewayId,
@@ -170,7 +186,7 @@ const page = (state: ClawtrateState, nav: RoutinesNav, onNav: (nav: RoutinesNav)
       onOpenTask: () => {},
       narrow: false,
       phone: false,
-      reading: { shown: true, kept: new Set<string>(), read: () => {} },
+      reading: { shown, kept: new Set<string>(), read: () => {} },
     }),
   });
 /** The week's calendar as drawn, its words with plain spaces. */
@@ -186,6 +202,7 @@ beforeEach(() => {
   reads.sent = [];
   reads.runs = undefined;
   reads.keyed = false;
+  reads.bot = undefined;
   return () => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
@@ -246,7 +263,107 @@ describe("#6703: a computer off for three mornings", () => {
   });
 });
 
+describe("#7168: New routine on this day", () => {
+  const today = async (now: Date) => {
+    vi.setSystemTime(now);
+    let tree!: Renderer;
+    await act(() => void (tree = create(page(stateOf([figs]), WEEK, () => {}))));
+    const name =
+      "New routine on " + new Intl.DateTimeFormat("en-US", { dateStyle: "full" }).format(now);
+    const add = () => tree.root.findAllByProps({ "aria-label": name })[0];
+    const draft = () =>
+      tree.root.findAll((node) => node.type === Editor)[0]?.props.target as
+        | EditorTarget
+        | undefined;
+    return { tree, add, draft };
+  };
+
+  it.each([
+    ["UTC", "2026-12-17", "23:15", "23:59"],
+    ["Asia/Kathmandu", "2026-12-17", "13:40", "14:00"],
+    ["America/New_York", "2026-03-08", "00:30", "09:00"],
+    ["America/New_York", "2026-11-01", "00:30", "09:00"],
+  ])("#7168: in %s on %s at %s the form suggests %s that day", async (zone, date, at, time) => {
+    vi.stubEnv("TZ", zone);
+    const { tree, add, draft } = await today(new Date(`${date}T${at}:00`));
+    await act(() => (add()!.props.onClick as () => void)());
+    expect(draft()).toMatchObject({ mode: "new", from: { when: "once", date, time } });
+    await act(() => tree.unmount());
+  });
+
+  it("#7168: the last minute of a repeated final hour is still in the future", async () => {
+    vi.stubEnv("TZ", "America/Santiago");
+    const late = new Date("2026-04-04T23:15:00-04:00");
+    const { tree, add, draft } = await today(late);
+    await act(() => (add()!.props.onClick as () => void)());
+    const target = draft();
+    if (target?.mode !== "new" || !target.from) throw new Error("No new routine");
+    expect(target.from).toMatchObject({ date: "2026-04-04", time: "23:59" });
+    expect(Date.parse(scheduleOf(target.from).at!)).toBe(Date.parse("2026-04-04T23:59:00-04:00"));
+    await act(() => tree.unmount());
+  });
+
+  it("#7168: today loses its plus at the last minute and a late press opens nothing", async () => {
+    const { tree, add, draft } = await today(new Date(2026, 11, 17, 23, 58, 59));
+    const press = add()!.props.onClick as () => void;
+    await act(() => void vi.advanceTimersByTime(1_000));
+    expect(!!add()).toBe(false);
+    await act(() => press());
+    expect(draft()).toBeUndefined();
+    const [tomorrow] = tree.root.findAllByProps({
+      "aria-label": "New routine on Friday, December 18, 2026",
+    });
+    await act(() => (tomorrow!.props.onClick as () => void)());
+    expect(draft()).toMatchObject({ from: { date: "2026-12-18", time: "09:00" } });
+    await act(() => tree.unmount());
+  });
+});
+
 describe("#6385: Calendar's past runs", () => {
+  it("#6513: after Undo a fast viewer sees the engine's next run but no past projections", () => {
+    const restored = { ...figs, nextRunAt: at(16, 11, 57), skipAction: "skip" as const };
+    const read = { runs: [], partial: false, ids: [figs.id] };
+    const html = week(read, [restored]);
+    expect(html).toContain("Water the figs, Otto, Wed Dec 16 11:57 AM");
+    expect(html).not.toContain("Water the figs, Otto, Wed Dec 16 11:57 PM");
+    expect(html).not.toContain("Water the figs, Otto, Thu Dec 17 11:57 AM");
+    expect(html).toContain("Water the figs, Otto, Thu Dec 17 11:57 PM");
+    const hourly = { ...restored, schedule: { ...figs.schedule, everyMs: HOUR } };
+    expect(week(read, [hourly])).toContain("Wednesday, December 16, 2026, 1 routine");
+    const skipped = week(read, [{ ...hourly, skipAt: hourly.nextRunAt }]);
+    expect(skipped).toContain("Wednesday, December 16, 2026, 1 routine");
+    expect(skipped).toContain('aria-label="Water the figs, Otto, Wed Dec 16 11:57 AM, Skipped"');
+  });
+
+  it("#6513: a skipped run stays on its day as Skipped, and only a day with nothing says so", () => {
+    const weekly = { ...figs, schedule: { ...figs.schedule, everyMs: 7 * 24 * HOUR } };
+    const read = { runs: [], partial: false, ids: [figs.id] };
+    const skip = { ...weekly, skipAt: at(17, 18), nextRunAt: at(24, 18) };
+    for (const skipAction of ["undo", "skip"] as const) {
+      const html = week(read, [{ ...skip, skipAction }]);
+      expect(html).toContain(`aria-label="${COMING_NAME}, Skipped"`);
+      expect(html).toContain("<strong>Water the figs</strong><small>Skipped</small>");
+      expect(html).toContain("Thursday, December 17, 2026, 1 routine");
+      expect(html.match(/data-testid="occurrence"/gu)).toHaveLength(1);
+      expect(html.match(/Nothing scheduled\./gu)).toHaveLength(6);
+    }
+  });
+
+  it("#6513: a manager who presses a skipped run gets the routine's page, where Undo is", async () => {
+    reads.calendar = { runs: [], partial: false, ids: [figs.id] };
+    const skip = { ...figs, skipAt: at(17, 18), nextRunAt: at(18, 6), skipAction: "undo" as const };
+    const onNav = vi.fn();
+    let tree!: Renderer;
+    await act(() => void (tree = create(page(stateOf([skip]), WEEK, onNav))));
+    const skipped = tree.root.findAll(
+      ({ type, props }) => type === "button" && String(props["aria-label"]).endsWith(", Skipped"),
+    );
+    expect(skipped).toHaveLength(1);
+    await act(() => (skipped[0]!.props.onClick as () => void)());
+    expect(onNav).toHaveBeenCalledWith({ ...WEEK, routine: figs.id, run: null });
+    await act(() => tree.unmount());
+  });
+
   it("#6705: Calendar names the manual attempt and keeps its scheduled neighbor at the same time", () => {
     const runs = [
       run({ turn: "done" }),
@@ -340,6 +457,72 @@ describe("#6385: Calendar's past runs", () => {
     expect(loading).not.toMatch(/Nothing scheduled|Some runs/u);
   });
 
+  it.each(["week", "history"] as const)(
+    "#7498: a chat update leaves the loaded runs alone in %s",
+    async (mode) => {
+      reads.keyed = true;
+      const nav = { ...WEEK, mode };
+      const onNav = vi.fn();
+      let visits = 0;
+      const runs = Array.from({ length: 20 }, (_, i) => ({
+        ...LATE,
+        botId: otto.id,
+        name: figs.name,
+        runId: String(i),
+        get runAt() {
+          visits++;
+          return at(16, 9, i);
+        },
+        dueAt: at(16, 9, i),
+      }));
+      reads.calendar = { runs, partial: false, ids: [figs.id], nextOffset: null };
+      let state = stateOf([figs]);
+      const listeners = new Set<(state: ClawtrateState) => void>();
+      const bridge = {
+        ...bridgeOf(state),
+        getState: () => state,
+        subscribe: (notify: (state: ClawtrateState) => void) => {
+          listeners.add(notify);
+          return () => {
+            listeners.delete(notify);
+          };
+        },
+      } as ClawtrateBridge;
+      let tree!: Renderer;
+      const update = () =>
+        act(async () => {
+          for (const notify of listeners) notify(state);
+          tree.update(page(state, nav, onNav, bridge));
+        });
+      await act(async () => {
+        tree = create(page(state, nav, onNav, bridge));
+      });
+      expect(visits).toBeGreaterThanOrEqual(runs.length);
+      visits = 0;
+      state = { ...state, transcripts: { ...state.transcripts } };
+      await update();
+      expect(visits).toBe(0);
+
+      state = { ...state, bots: [{ ...otto, name: "Pip" }] };
+      await update();
+      expect(visits).toBeGreaterThanOrEqual(runs.length);
+      const latest = vi.fn();
+      visits = 0;
+      await act(async () => tree.update(page(state, nav, latest, bridge)));
+      expect(visits).toBe(0);
+      const [row] = tree.root.findAll(
+        (node) =>
+          node.type === "button" &&
+          node.props["data-testid"] === (mode === "week" ? "occurrence" : "history-row") &&
+          String(node.props["aria-label"]).includes("Pip") &&
+          String(node.props["aria-label"]).includes("9:00"),
+      );
+      await act(async () => (row!.props.onClick as () => void)());
+      expect(latest).toHaveBeenCalledWith({ ...nav, routine: figs.id, run: runs[0] });
+      expect(onNav).not.toHaveBeenCalled();
+    },
+  );
+
   it("#6385: a run that ends, or waits for an answer, while Calendar is open says so", async () => {
     reads.keyed = true;
     const ran = { runId: "now", runAt: at(17, 11), dueAt: at(17, 11) };
@@ -381,13 +564,12 @@ describe("#6385: Calendar's past runs", () => {
   });
 
   it("#6385: one bot's calendar asks for that bot's runs", () => {
-    const calendar = () => reads.sent.filter((each) => each.type === "readCalendarRuns");
     const range = { from: at(14, 0), to: at(21, 0) };
     week(undefined, [figs], { ...WEEK, bot: "otto" });
-    expect(calendar()).toEqual([{ type: "readCalendarRuns", ...range, botId: "otto" }]);
+    expect(calendarReads()).toEqual([{ type: "readCalendarRuns", ...range, botId: "otto" }]);
     reads.sent = [];
     week(undefined);
-    expect(calendar()).toEqual([{ type: "readCalendarRuns", ...range }]);
+    expect(calendarReads()).toEqual([{ type: "readCalendarRuns", ...range }]);
   });
 
   it("#6385: a past run opens that run, a skip too, for a manager and a reader; never the editor", async () => {
@@ -416,4 +598,236 @@ describe("#6385: Calendar's past runs", () => {
       await act(() => tree.unmount());
     }
   });
+});
+
+const recorded = (...runs: RoutineRun[]) => ({ runs, partial: false, ids: [figs.id] });
+
+function garden(routine: Routine, status: Task["status"]) {
+  const state = stateOf([routine]);
+  state.discovery = { ...state.discovery, status: "ready" };
+  state.tasksByBot = { otto: [{ key: "garden", botId: "otto", status } as Task] };
+  return state;
+}
+
+function openCalendar() {
+  reads.keyed = true;
+  let tree!: Renderer;
+  return {
+    async show(state: ClawtrateState, nav = WEEK, shown = true) {
+      const view = page(state, nav, () => {}, undefined, shown);
+      await act(async () => void (tree ? tree.update(view) : (tree = create(view))));
+    },
+    error: () => tree.root.findAllByProps({ "data-testid": "calendar-error" }).length > 0,
+    rows: () =>
+      tree.root
+        .findAllByProps({ "data-testid": "occurrence" })
+        .map((node) => String(node.props["aria-label"]).replaceAll("\u202f", " ")),
+    async next() {
+      const button = tree.root.findAllByProps({ "aria-label": "Next 7 days" })[0]!;
+      await act(async () => (button.props.onClick as () => void)());
+    },
+  };
+}
+
+it.each([null, "otto"])(
+  "#6386: Calendar follows a run behind a skip once per task change, then stops (bot %s)",
+  async (bot) => {
+    const calendar = openCalendar();
+    const earlier = run({ sessionKey: "garden", turn: "running", runAt: at(16, 8) });
+    const show = async (status: Task["status"], result: RoutineRun) => {
+      const state = garden({ ...figs, lastStatus: "skipped", lastRunAt: SKIPPED.runAt }, status);
+      reads.calendar = recorded(SKIPPED, result);
+      await calendar.show(state, { ...WEEK, bot });
+    };
+    const name = "Water the figs, Otto, Wed Dec 16 8:00 AM";
+    await show("queued", { ...earlier, waitsOn: "work" });
+    await show("running", earlier);
+    expect(calendar.rows()).toContain(`${name}, Running`);
+    await act(() => void vi.advanceTimersByTime(90_000));
+    await show("running", earlier);
+    expect(calendarReads()).toHaveLength(2);
+    const waiting = { ...earlier, waiting: true as const };
+    await show("waiting", waiting);
+    await show("waiting", waiting);
+    expect(calendar.rows()).toContain(`${name}, Waiting for you`);
+    expect(calendarReads()).toHaveLength(3);
+    const done = { ...earlier, turn: "done" as const };
+    await show("done", done);
+    expect(calendar.rows()).toContain(`${name}, Done`);
+    await show("running", done);
+    expect(calendarReads()).toHaveLength(4);
+  },
+);
+
+it("#6386: a start reads once and keeps the rows only on the same days", async () => {
+  const calendar = openCalendar();
+  reads.calendar = recorded(SKIPPED);
+  const starting = stateOf([{ ...figs, runningAt: NOW }]);
+  await calendar.show(stateOf([figs]));
+  const next = Promise.withResolvers<unknown>();
+  reads.calendar = next.promise;
+  await calendar.show(starting);
+  expect(calendarReads()).toHaveLength(2);
+  expect(calendar.rows()).toContain(SKIPPED_NAME);
+  reads.calendar = recorded();
+  await calendar.next();
+  expect(calendar.rows()).not.toContain(SKIPPED_NAME);
+  await act(async () => next.resolve(recorded(SKIPPED)));
+  expect(calendar.rows()).not.toContain(SKIPPED_NAME);
+  expect(calendarReads()).toHaveLength(3);
+});
+
+it("#6386: Calendar drops the previous computer's rows even with the same bot, routine and address", async () => {
+  const calendar = openCalendar();
+  const state = stateOf([figs]);
+  reads.calendar = recorded(SKIPPED);
+  await calendar.show(state);
+  reads.calendar = new Promise(() => {});
+  const one = { ...WEEK, bot: "otto" };
+  await calendar.show(state, one);
+  expect(calendar.rows()).not.toContain(SKIPPED_NAME);
+  reads.calendar = recorded(SKIPPED);
+  await calendar.show(state);
+  expect(calendar.rows()).toContain(SKIPPED_NAME);
+  reads.calendar = new Promise(() => {});
+  await calendar.show({ ...state, connection: { ...state.connection, gatewayId: "other" } });
+  expect(calendar.rows()).not.toContain(SKIPPED_NAME);
+  expect(calendarReads()).toHaveLength(4);
+});
+
+it.each(["hidden", "disconnected"])(
+  "#6386: Calendar stops reading while %s and catches up on return",
+  async (away) => {
+    const calendar = openCalendar();
+    reads.calendar = recorded();
+    await calendar.show(stateOf([figs]));
+    const running = stateOf([{ ...figs, lastTurn: "running" }]);
+    if (away === "hidden") await calendar.show(running, WEEK, false);
+    else
+      await calendar.show({
+        ...running,
+        connection: { ...running.connection, status: "reconnecting" },
+      });
+    expect(calendarReads()).toHaveLength(1);
+    reads.calendar = recorded(LATE);
+    await calendar.show(running);
+    expect(calendarReads()).toHaveLength(2);
+    expect(calendar.rows().some((row) => row.endsWith(", Done"))).toBe(true);
+  },
+);
+
+it("#6386: refreshing one bot beyond the list limit keeps its Calendar and reads only changed runs", async () => {
+  const calendar = openCalendar();
+  const one = { ...WEEK, bot: "otto" };
+  const show = (revision: number) => {
+    const state = stateOf([]);
+    return calendar.show({ ...state, routines: { ...state.routines, omitted: 1, revision } }, one);
+  };
+  reads.bot = { routines: [figs], omitted: 0 };
+  reads.calendar = recorded(SKIPPED);
+  await show(1);
+  expect(calendar.rows()).toContain(SKIPPED_NAME);
+  const later = Promise.withResolvers<unknown>();
+  reads.bot = later.promise;
+  await show(2);
+  expect(calendar.rows()).toContain(SKIPPED_NAME);
+  await act(async () => later.resolve({ routines: [figs], omitted: 0 }));
+  expect(calendarReads()).toHaveLength(1);
+  reads.bot = { routines: [{ ...figs, lastTurn: "running" }], omitted: 0 };
+  reads.calendar = recorded(SKIPPED, run({ turn: "running" }));
+  await show(3);
+  expect(calendarReads().map((read) => read.botId)).toEqual(["otto", "otto"]);
+  expect(calendar.rows().some((row) => row.endsWith(", Running"))).toBe(true);
+});
+
+it.each(["latest", "before a skip"])(
+  "#6386: the task and the routine reporting the same wait cause one read without clearing the row (%s)",
+  async (when) => {
+    const calendar = openCalendar();
+    const running = run({ sessionKey: "garden", turn: "running" });
+    const routine: Routine = {
+      ...figs,
+      lastTurn: "running",
+      lastRunAt: when === "latest" ? running.runAt : SKIPPED.runAt,
+      lastStatus: when === "latest" ? "ok" : "skipped",
+    };
+    reads.calendar = recorded(running);
+    await calendar.show(garden(routine, "running"));
+    const later = Promise.withResolvers<unknown>();
+    reads.calendar = later.promise;
+    await calendar.show(garden(routine, "waiting"));
+    await calendar.show(garden({ ...routine, waitingSessionKey: "garden" }, "waiting"));
+    expect(calendarReads()).toHaveLength(2);
+    expect(calendar.rows().some((row) => row.endsWith(", Running"))).toBe(true);
+    await act(async () => later.resolve(recorded({ ...running, waiting: true })));
+    expect(calendar.rows().some((row) => row.endsWith(", Waiting for you"))).toBe(true);
+    expect(calendarReads()).toHaveLength(2);
+  },
+);
+
+describe("one bot beyond the routine list's limit", () => {
+  const running = run({ sessionKey: "garden", turn: "running" });
+  const done = { ...running, turn: "done" as const };
+  const routine: Routine = {
+    ...figs,
+    lastRunAt: running.runAt,
+    lastTurn: "running",
+    runsToCome: 1,
+  };
+  const one = { ...WEEK, bot: "otto" };
+  const name = "Water the figs, Otto, Wed Dec 16 9:00 AM";
+  const state = (status: Task["status"], revision = 1) => {
+    const state = garden(routine, status);
+    state.routines = { ...state.routines, routines: [], omitted: 1, revision };
+    return state;
+  };
+  beforeEach(() => {
+    reads.bot = { routines: [routine], omitted: 0 };
+    reads.calendar = recorded(running);
+  });
+
+  it("#6386: a first read that still says Running after the task ended catches up once", async () => {
+    const calendar = openCalendar();
+    const first = Promise.withResolvers<unknown>();
+    reads.calendar = first.promise;
+    await calendar.show(state("running"), one);
+    await calendar.show(state("done"), one);
+    reads.calendar = recorded(done);
+    await act(async () => first.resolve(recorded(running)));
+    expect(calendar.rows()).toContain(`${name}, Done`);
+    expect(calendarReads()).toHaveLength(2);
+  });
+
+  it("#6386: a failed refresh keeps the row and follows the task to its end", async () => {
+    const calendar = openCalendar();
+    await calendar.show(state("running"), one);
+    reads.calendar = new Error("The engine didn't answer.");
+    await calendar.show(state("waiting"), one);
+    expect(calendar.error()).toBe(true);
+    expect(calendar.rows()).toContain(`${name}, Running`);
+    await act(() => void vi.advanceTimersByTime(60_000));
+    expect(calendarReads()).toHaveLength(2);
+    reads.calendar = recorded(done);
+    await calendar.show(state("done"), one);
+    expect(calendar.rows()).toContain(`${name}, Done`);
+    expect(calendar.error()).toBe(false);
+    expect(calendarReads()).toHaveLength(3);
+  });
+
+  it.each(["before", "after"])(
+    "#6386: a bot's list catching up %s the Calendar answer reads the end only once",
+    async (when) => {
+      const calendar = openCalendar();
+      await calendar.show(state("running"), one);
+      const result = Promise.withResolvers<unknown>();
+      reads.calendar = result.promise;
+      await calendar.show(state("done"), one);
+      if (when === "after") await act(async () => result.resolve(recorded(done)));
+      reads.bot = { routines: [{ ...figs, lastRunAt: done.runAt, lastTurn: "done" }], omitted: 0 };
+      await calendar.show(state("done", 2), one);
+      if (when === "before") await act(async () => result.resolve(recorded(done)));
+      expect(calendar.rows()).toContain(`${name}, Done`);
+      expect(calendarReads()).toHaveLength(2);
+    },
+  );
 });

@@ -39,7 +39,7 @@ export function makeHermesHome(): MadeHermesHome {
       "skills:",
       "  disabled: [tidy]",
       "  external_dirs:",
-      `    - /opt/${DECOY}-skills`,
+      "    - /opt/team-skills",
     ].join("\n") + "\n",
   );
   write(join(dir, "skills/brew/SKILL.md"), skill("brew", "Makes coffee"));

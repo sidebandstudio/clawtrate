@@ -141,6 +141,7 @@
   - tabpanel "Library":
     - button "Back to data"
     - heading "disk-by-folder.csv" [level=3]
+    - button "Compare disk-by-folder.csv with another file"
     - button "Save disk-by-folder.csv"
     - button "Copy the text of disk-by-folder.csv"
     - paragraph: data · 234 B · Today 5:35 PM

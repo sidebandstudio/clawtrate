@@ -156,6 +156,28 @@ describe("a record taken back to an earlier schema (#3871)", () => {
         ["turn.began", true],
         ["turn.began", true],
       ]);
+      // Nor is whether a run is fast (#6723), on the same two starts: neither was asked to be.
+      const speeds = db
+        .prepare(
+          `SELECT json_extract(payload_json, '$.fast') AS fast FROM events
+           WHERE kind = 'turn.began' ORDER BY sequence`,
+        )
+        .all();
+      expect(speeds.map(({ fast }) => fast)).toEqual([0, 0]);
+      // Release 74 kept nothing about suggestions (#8110). Ada was the first bot.
+      // The person sent one message to Ada. Ada asked Bo herself.
+      const first = db
+        .prepare(
+          `UPDATE events SET payload_json = json_remove(payload_json, '$.firstBot')
+           WHERE kind = 'bot.reserved' AND json_type(payload_json, '$.firstBot') = 'true'
+           RETURNING sequence`,
+        )
+        .all();
+      expect(first).toEqual([{ sequence: 1 }]);
+      const offers = db
+        .prepare("DELETE FROM meta WHERE key = 'first-suggestions' RETURNING value")
+        .all();
+      expect(offers.map(({ value }) => JSON.parse(String(value)))).toEqual([{ bot: 1, sent: 1 }]);
       // The release at 74 kept no chains, nor what a call asked on its item's event, nor what a
       // turn runs on, nor its own key's pin, nor that a start looked at the chats from OpenClaw, at the lines under them or at
       // those a Google account was read in: this check says so itself, so nothing this engine wrote
@@ -168,6 +190,8 @@ describe("a record taken back to an earlier schema (#3871)", () => {
           WHERE kind = 'item.changed';
         UPDATE events SET payload_json = json_remove(payload_json, '$.runsOn')
           WHERE json_extract(payload_json, '$.runsOn') IS NOT NULL;
+        UPDATE events SET payload_json = json_remove(payload_json, '$.fast')
+          WHERE kind = 'turn.began';
         DELETE FROM meta
           WHERE key IN ('key_pin', 'openclaw_writers', 'import_lines_go_on', 'begun_anew',
             'google-read-chats-marked');
