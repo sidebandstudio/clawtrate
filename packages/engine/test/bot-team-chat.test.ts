@@ -1214,6 +1214,11 @@ async function engine(scripts: Record<string, ScriptStep[][]>, route = "lead", l
   /** What each bot's program was given: its session's text, then each turn's. */
   const opened: Record<string, string[]> = {};
   const given: Record<string, { text: string; context: string; history: string }[]> = {};
+  /** The bots whose program goes on to its end after a Stop. */
+  const deaf = new Set<string>();
+  const pauses = {
+    sleep: (ms: number) => new Promise<void>((done) => void clock.after(ms, done)),
+  };
   const adapter: AgentAdapter = {
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
@@ -1221,7 +1226,7 @@ async function engine(scripts: Record<string, ScriptStep[][]>, route = "lead", l
       const bot = basename(input.cwd);
       (opened[bot] ??= []).push(input.instructions);
       const turns: ScriptStep[][] = [];
-      const session = await new ScriptedAgent({ turns }).openSession(input);
+      const session = await new ScriptedAgent({ turns, clock: pauses }).openSession(input);
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn: (turn) => {
@@ -1234,7 +1239,7 @@ async function engine(scripts: Record<string, ScriptStep[][]>, route = "lead", l
           return session.startTurn(turn);
         },
         steerTurn: (steer) => session.steerTurn(steer),
-        interruptTurn: () => session.interruptTurn(),
+        interruptTurn: async () => (deaf.has(bot) ? undefined : session.interruptTurn()),
         respond: (request) => session.respond(request),
         close: () => session.close(),
       };
@@ -1299,7 +1304,7 @@ async function engine(scripts: Record<string, ScriptStep[][]>, route = "lead", l
     await happened("turn.ended", (each) => each.turnId === sent.startsTurn);
     return given.pip!.at(-1)!;
   };
-  return { clock, opened, given, bots, command, happened, follow, until, teamId, chat, run };
+  return { clock, opened, given, deaf, bots, command, happened, follow, until, teamId, chat, run };
 }
 
 const ASK_JUNE: ScriptStep = {
@@ -1498,6 +1503,34 @@ describe("a bot team through the engine", () => {
     const back = e.given.pip![2]!;
     expect(back.text).toBe(replyTurnText);
     expect(back.context).toContain("Two flats.");
+  });
+
+  it("#8913: a bot whose program goes on after its Stop gives its answer to the next run of the bot that asked, and starts none", async () => {
+    const e = await engine({
+      pip: [[ASK_JUNE]],
+      june: [
+        [
+          { type: "pause", ms: 1000 },
+          { type: "say", pieces: ["Two flats."] },
+        ],
+      ],
+    });
+    e.deaf.add("june");
+    const chat = await e.command("task.create", { botId: e.bots.Pip! });
+    e.follow(chat);
+    await e.run(chat, "Go");
+    const taskId = await juneTask(e);
+    const shown = await e.until((frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+    await vi.waitFor(() => expect(e.given.june).toHaveLength(1));
+    await e.command("turn.stop", { turnId: String((shown.turns as Frame[])[0]?.id) });
+    e.clock.advance(1000);
+    const answer = await e.happened("message.sent", (each) => each.text === "Two flats.");
+    expect(answer.startsTurn).toBeUndefined();
+    expect(e.given.pip).toHaveLength(1);
+    const next = await e.run(chat, "And?");
+    expect(next.text).toBe("And?");
+    expect(next.context).toContain("Two flats.");
+    expect(e.given.pip).toHaveLength(2);
   });
 
   it("#4322: Stop ends the run of a helper that waits for an approval, and closes its card", async () => {
