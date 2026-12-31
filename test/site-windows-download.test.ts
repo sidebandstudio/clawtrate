@@ -40,6 +40,18 @@ describe("the Windows download page", () => {
     );
   });
 
+  it("#4005: says Smart App Control can block the installer, right after Run anyway", () => {
+    expect(words(TEMPLATE)).toContain(
+      "then Run anyway . Smart App Control on Windows 11 can block the installer completely. Clawtrate isn't signed yet, so please use another computer until it is.",
+    );
+  });
+
+  it("#4005: says how much free space to have only when there is an installer", () => {
+    const space = "Have 1 GB free before you install it.";
+    expect(words(fillWindowsPage(TEMPLATE, BETA))).toContain(`The installer is 113 MB. ${space}`);
+    expect(words(fillWindowsPage(TEMPLATE, null))).not.toContain(space);
+  });
+
   it("#4005: names the installer only inside the parts kept when there is one", () => {
     const outside = TEMPLATE.replace(
       /<!-- windows-installer -->[\s\S]*?<!-- \/windows-installer -->/g,
