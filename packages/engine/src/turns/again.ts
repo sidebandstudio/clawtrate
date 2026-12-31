@@ -17,10 +17,26 @@ import {
 import { answerBody } from "./commands.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { wasInstruction } from "./repeats-answer.ts";
+import type { From } from "./speaker.ts";
 
 const STILL_GIVING =
   "Clawtrate is still finding out whether the bot got your last message. Try again in a moment.";
 const TOO_MUCH_TO_CARRY = `A bot on another computer takes at most ${MAX_MESSAGE_FILES} files and ${MAX_CARRY_BYTES / 1024 / 1024} MB at once, and this run has more. Send them in parts.`;
+
+/**
+ * Whether a message is `sender`'s, null for nobody known: by who sent it, as an app is told of it
+ * (`whoseMessages`), so that both count the same ones. With a team, one whose sender isn't known is
+ * nobody's to send along.
+ */
+const sentBy =
+  (state: StateView, sender: string | null | undefined) =>
+  ({ id }: Message): boolean =>
+    !state.team() ||
+    (typeof sender === "string" && state.writersOf([id]).get(id)?.sender === sender);
+
+/** The person whose app sent a command, null for a device that is nobody's. */
+const personOf = (state: StateView, from: From): string | null =>
+  from.owner ? state.ownerPerson() : (from.person ?? null);
 
 /**
  * What whoever sends `command` said into the failed or stopped run the message `first` started: that
@@ -35,17 +51,16 @@ export function saidIntoRun(
   const status = turns.at(-1)?.status;
   // A routine's or another bot's message isn't sent again as a person's.
   if ((status !== "failed" && status !== "stopped") || first.commandId === null) return [first];
-  const person = state.speakerOf(first.id).person;
-  const team = state.team();
-  if (team && from && (from.owner ? state.ownerPerson() : (from.person ?? null)) !== person)
-    return [first];
-  const all = saidInto(
+  // The engine's own, at a plan's reset, is for whoever sent the first one.
+  const sender = from ? personOf(state, from) : state.writersOf([first.id]).get(first.id)?.sender;
+  const theirs = sentBy(state, sender);
+  if (!theirs(first)) return [first];
+  return saidInto(
     first,
     new Set(turns.map(({ id }) => id)),
     state.messages(first.taskId),
     (id) => state.sentAgain(id) !== undefined,
-  );
-  return team ? all.filter(({ id }) => state.speakerOf(id).person === person) : all;
+  ).filter(theirs);
 }
 
 /**
@@ -64,10 +79,11 @@ export function saidIntoOthers(
   const turns = state.turnsOfMessage(began.id);
   const status = turns.at(-1)?.status;
   if (status !== "failed" && status !== "stopped") return undefined;
-  const sender = from?.owner ? state.ownerPerson() : (from?.person ?? null);
-  const theirs = ({ id }: Message) => !state.team() || state.speakerOf(id).person === sender;
+  const theirs = sentBy(state, from && personOf(state, from));
   const ids = new Set(turns.map(({ id }) => id));
-  const messages = state.messages(message.taskId).filter(theirs);
+  const messages = state
+    .messages(message.taskId)
+    .filter((each) => each.turnId !== null && ids.has(each.turnId) && theirs(each));
   const first = firstSaidInto(ids, messages);
   if (first === undefined || !theirs(message)) return undefined;
   const went = (id: string) => state.sentAgain(id) !== undefined;

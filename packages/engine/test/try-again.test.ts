@@ -19,6 +19,8 @@ const RESET = 50_000;
 const HOUR = 60 * 60_000;
 const ME: From = { allowed: "owner", owner: true };
 const NOOR: From = { allowed: "manage", owner: false, person: "noor" };
+/** A phone never marked as the owner's, nor as anyone's of a team. */
+const PHONE: From = { allowed: "manage", owner: false, device: "phone" };
 const MOVED =
   "This bot has moved to another plan or computer since. Send your message and files again as a new message.";
 
@@ -54,8 +56,8 @@ function engine(before?: { path: string; taskId: string }) {
     String(ok("task.create", { botId: "ada", ...(title && { title }) }).events[0]!.taskId);
   let taskId = before?.taskId ?? task();
   const messages = () => record.snapshot(taskId).messages;
-  const send = (text: string, more: Payload = {}) =>
-    ok("message.send", { taskId, text, ...more }).receipt.made[0]!;
+  const send = (text: string, more: Payload = {}, how: Parameters<typeof commit>[2] = {}) =>
+    ok("message.send", { taskId, text, ...more }, how).receipt.made[0]!;
   /** The message's turn begins, on a program that takes messages as it works. */
   const begin = (messageId: string) => {
     const turnId = record.view((state) => state.turnsOfMessage(messageId)).at(-1)!.id;
@@ -66,8 +68,8 @@ function engine(before?: { path: string; taskId: string }) {
   const gave = () =>
     void db.exec("UPDATE effects SET status = 'succeeded' WHERE status IN ('pending', 'running')");
   /** Sent into the running turn, and given to its program. */
-  const into = (text: string, more: Payload = {}) => {
-    const messageId = send(text, more);
+  const into = (text: string, more: Payload = {}, how: Parameters<typeof commit>[2] = {}) => {
+    const messageId = send(text, more, how);
     ok("message.hand", { messageId });
     gave();
     return messageId;
@@ -339,6 +341,35 @@ describe("Try again sends everything the person said into a run that failed", ()
     theirs.e.again(theirs.first, {}, NOOR);
     expect(theirs.e.said()).not.toContain("Mine\n\nMine too");
   });
+
+  it("#6288: what the owner's unmarked phone said before the team goes along, and nothing nobody is known to have said", () => {
+    const start = () => {
+      const e = engine();
+      const first = e.send("One", {}, { from: PHONE });
+      const turnId = e.begin(first);
+      e.into("Two", {}, { from: PHONE });
+      e.into("Three");
+      addPerson(e.db, "noor", "owner", 1500);
+      e.into("Whose?", {}, { from: PHONE, at: 2000 });
+      e.fails(turnId);
+      return { e, first };
+    };
+    const mine = start();
+    expect(mine.e.again(mine.first).error).toBeNull();
+    expect(mine.e.said().at(-1)).toBe("One\n\nTwo\n\nThree");
+    const theirs = start();
+    theirs.e.again(theirs.first, {}, NOOR);
+    expect(theirs.e.said().at(-1)).toBe("One");
+    // Two that nobody is known to have said may be two people's.
+    const e = engine();
+    addPerson(e.db, "noor", "owner", 1500);
+    const first = e.send("Whose?", {}, { from: PHONE, at: 2000 });
+    const turnId = e.begin(first);
+    e.into("And whose?", {}, { from: PHONE, at: 2001 });
+    e.fails(turnId);
+    e.again(first, {}, PHONE);
+    expect(e.said().at(-1)).toBe("Whose?");
+  });
 });
 
 describe("the whole run goes once", () => {
@@ -533,6 +564,31 @@ describe("what the person said into a run that a routine or another bot began", 
     const other = start();
     other.e.again(other.mine, {}, NOOR);
     expect(other.e.said()).not.toContain("Mine\n\nMine too");
+  });
+
+  it("#6288: what the owner's unmarked phone said into it before the team goes along, and nothing nobody is known to have said", () => {
+    const start = () => {
+      const e = engine();
+      const turnId = e.begun("routine");
+      const first = e.into("One", {}, { from: PHONE });
+      e.into("Two", {}, { from: PHONE });
+      e.into("Three");
+      addPerson(e.db, "noor", "owner", 1500);
+      const whose = e.into("Whose?", {}, { from: PHONE, at: 2000 });
+      e.into("And whose?", {}, { from: PHONE, at: 2001 });
+      e.fails(turnId);
+      return { e, first, whose };
+    };
+    const mine = start();
+    expect(mine.e.again(mine.first).error).toBeNull();
+    expect(mine.e.said().at(-1)).toBe("One\n\nTwo\n\nThree");
+    const theirs = start();
+    theirs.e.again(theirs.first, {}, NOOR);
+    expect(theirs.e.said().at(-1)).toBe("One");
+    // Two that nobody is known to have said may be two people's.
+    const nobodys = start();
+    nobodys.e.again(nobodys.whose, {}, PHONE);
+    expect(nobodys.e.said().at(-1)).toBe("Whose?");
   });
 });
 
