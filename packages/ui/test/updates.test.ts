@@ -745,6 +745,12 @@ it("#8696: the reason and the installer to run by hand stay beside a later offer
     "is running, not 1.0.5. Clawtrate 1.1.0 wasn't installed. Couldn't save",
   );
 
+  // A check that failed is no failed update: it offers no installer, and hides no earlier reason.
+  const offline = { kind: "failed", stage: "check", reason: "unreachable" } as const;
+  expect(shown(offline, {}).html).not.toContain(row);
+  expect(shown(offline).html).toContain(said);
+  expect(shown(offline).html).toContain(row);
+
   // The failure itself says it once, and a check with nothing newer leaves nothing to install.
   expect(shown(handOver.lastFailure.state).html).not.toContain("wasn't installed");
   const quiet = [
