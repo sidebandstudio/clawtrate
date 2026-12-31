@@ -6,7 +6,8 @@
 // limit is a line under them (`presentation/attachments.ts`). Many of them scroll, a fifth of the
 // window at most, so Remove and Send stay in reach. A chosen file is never dropped without a
 // word: files past the message's limit, the camera off for the app, a device with no camera, or a
-// picker that didn't open, says so in one line. A pick that Forget overtook keeps nothing.
+// pick that failed, says so in one line. A pick that Forget overtook keeps nothing. Send waits
+// for a pick under way, or its files would miss the message and go with the next one.
 // While the field is focused, images pasted into it, Paste or Command+V, are added the same way
 // to the draft shown (`Pickers.pasted`), with a line for any that couldn't be read. Beside words
 // typed for a secret, none is added, and the line says why (#5923).
@@ -46,9 +47,9 @@ import {
   ATTACH_WORDS as W,
   attachedView,
   chipsMaxHeight,
-  couldNotOpen,
   fileCountLimit,
   notAdded,
+  nothingAdded,
   notKeptNote,
   pastedLine,
   removeName,
@@ -85,6 +86,10 @@ export function useAttach(
   const chips = useSyncExternalStore(attached.subscribe, () => attached.get(draft));
   // The line a pick left, for the draft it was made for.
   const [said, setSaid] = useState<{ draft: string; line: string } | null>(null);
+  // The draft of each pick under way: a picker closes before iOS has handed over its photos, which
+  // takes a while for many of them or for one still in iCloud.
+  const [picking, setPicking] = useState<readonly string[]>([]);
+  const adding = picking.includes(draft) ? W.adding : null;
   const view = attachedView(chips, { ...message, taskKey: message.taskKey ?? "" }, limits);
   const gone = chips.filter((chip) => chip.gone === true);
   // The file limit as it is now, for a pick that comes back to this draft.
@@ -118,6 +123,7 @@ export function useAttach(
       files: () => pickers.files(),
     };
     setSaid(null);
+    setPicking((now) => [...now, to]);
     try {
       const picked = await pick[item.what]();
       if (picked.status === "camera-off") setSaid({ draft: to, line: W.cameraOff });
@@ -126,7 +132,9 @@ export function useAttach(
       const cut = picked.status === "picked" ? attached.add(to, picked.files, now) : 0;
       if (cut > 0) setSaid({ draft: to, line: notAdded(cut, now.most) });
     } catch {
-      setSaid({ draft: to, line: couldNotOpen(item.title) });
+      setSaid({ draft: to, line: nothingAdded(item.title) });
+    } finally {
+      setPicking((now) => now.filter((_, at) => at !== now.indexOf(to)));
     }
   };
 
@@ -136,13 +144,14 @@ export function useAttach(
   return {
     view: {
       ...view,
+      sendReason: view.sendReason ?? adding,
       rows: view.rows.map((row) => ({ ...row, name: redact(row.name) })),
     } satisfies AttachedView,
     chips,
     /** The files that go with the message: not those gone (`notKept`). */
     count: chips.filter((chip) => !chip.gone).length,
     notKept: gone.length === 0 ? null : notKeptNote(gone.map((chip) => redact(chip.name))),
-    line: said?.draft === draft ? said.line : null,
+    line: said?.draft === draft ? said.line : adding,
     /** "+"'s menu; `chosen` hears a choice before its picker opens. */
     menu: (chosen: () => void): MenuActions => ({
       menu: {
