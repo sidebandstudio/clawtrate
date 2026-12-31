@@ -401,7 +401,7 @@ it("#8192: Sent in chat keeps live files while older pages load, retries the sam
   expect(renderer.list.mock.calls).toEqual([[null], [2], [2]]);
   expect(rows(renderer)).toEqual([4, 3, 2, 1].map((n) => `file: report-${n}.pdf`));
   expect(textOf(renderer.root)).not.toContain("Show more");
-  await press(renderer, "report-1.pdf, 1 KB");
+  await press(renderer, "report-1.pdf, 3 B");
   expect(renderer.open).toHaveBeenCalledWith(
     "report-1.pdf",
     Uint8Array.of(1, 2, 3),
@@ -470,7 +470,7 @@ it("#8192: the split view opens an older file beside the chat and reports when i
     gone: true,
     message: "This file is gone.",
   });
-  await press(renderer, "report-1.pdf, 1 KB");
+  await press(renderer, "report-1.pdf, 3 B");
   expect(textOf(renderer.root)).toContain("This file is gone.");
   expect(textOf(renderer.root)).not.toContain("Try again");
   expect(renderer.open).not.toHaveBeenCalled();

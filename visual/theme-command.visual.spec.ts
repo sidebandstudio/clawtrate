@@ -72,7 +72,7 @@ for (const [size, theme] of [
         "/theme midnight blue with soft gold accents",
       );
       await expect(exchange.getByRole("group", { name: "Studio" })).toContainText(
-        "Created and saved Midnight Gold. Find it in Settings → Appearance.",
+        "Created and saved Midnight Gold.",
       );
       await expect(field).toHaveValue("");
       await expect(page.getByTestId("transcript-turn")).toHaveCount(rows + 2);

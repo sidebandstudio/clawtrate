@@ -207,7 +207,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           "lan-away",
           "Check that it's awake with Clawtrate open, and on the same Wi-Fi as this Mac.",
         ],
-        ["lan-held-back", "Clawtrate may be switched off for your local network."],
+        ["lan-held-back", "macOS may be blocking Clawtrate on your local network."],
       ] as const;
       for (const [other, reason] of problems) {
         await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=${other}`);
@@ -222,7 +222,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await sheet.getByRole("button", { name: "Connect", exact: true }).click();
         await expect(sheet.getByRole("alert")).toContainText(reason);
         await expect(sheet.getByTestId("other-asks")).toHaveCount(0);
-        await expect(sheet.getByRole("button", { name: "Open System Settings" })).toHaveCount(
+        await expect(sheet.getByRole("button", { name: "Open Local Network" })).toHaveCount(
           other === "lan-held-back" ? 1 : 0,
         );
         await picture(page, `other-computer-${other}-dark-${size.name}.png`);
@@ -711,22 +711,22 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(screen.getByRole("button")).toHaveText(["Try again"]);
       await open(page, lost(true), false);
       await expect(screen.getByRole("status")).toContainText(
-        "Clawtrate may be switched off for your local network.",
+        "macOS may be blocking Clawtrate on your local network.",
       );
-      await expect(screen.getByRole("button")).toHaveText(["Try again", "Open System Settings"]);
+      await expect(screen.getByRole("button")).toHaveText(["Try again", "Open Local Network"]);
       await picture(page, `other-computer-lan-cant-reach-dark-${size.name}.png`);
       // The same on its page.
       const settings = await computer(page);
       await settings.locator('[data-machine="code"] .mh-open').click();
       const card = settings.getByTestId("other-waiting");
-      await expect(card.getByRole("button", { name: "Open System Settings" })).toBeVisible();
+      await expect(card.getByRole("button", { name: "Open Local Network" })).toBeVisible();
       await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
       await picture(page, `other-computer-lan-page-dark-${size.name}.png`);
       // And over a chat that is kept.
       await open(page, lost(true));
       const strip = page.getByTestId("status-strip");
-      await expect(strip).toContainText("Clawtrate may be switched off for your local network.");
-      await expect(strip.getByRole("button")).toHaveText(["Open System Settings", "Try again"]);
+      await expect(strip).toContainText("macOS may be blocking Clawtrate on your local network.");
+      await expect(strip.getByRole("button")).toHaveText(["Open Local Network", "Try again"]);
       await picture(page, `other-computer-lan-strip-dark-${size.name}.png`);
     });
 

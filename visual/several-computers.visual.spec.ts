@@ -1674,7 +1674,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(sheet).toHaveCount(0);
         expect(await calls(page)).toEqual([{ type: "machineRemove", homeId: "home-mac-mini" }]);
         await expect(settings.getByTestId("machine-removed")).toHaveText(
-          "Removed Clawtrate from mac-mini. Your bots and their files stay there.",
+          "Clawtrate was removed from mac-mini, but your bots and their files stay there.",
         );
         const list = settings.getByTestId("machines");
         await expect(list.locator('[data-machine="here"]')).toContainText("Your bots");

@@ -833,6 +833,14 @@ for (const there of [false, true])
       if (there) {
         await expect(dialog.getByText("Another bot is already called Wrenna.")).toBeVisible();
         expect(engine.turns).toEqual([]);
+        // #8491: said before a Create is sent.
+        expect(creates.sent.map((each) => each.account)).toEqual([home, home]);
+        await dialog.getByRole("textbox", { name: "Name" }).fill("Wrenna two");
+        await dialog.getByRole("button", { name: "Next" }).click();
+        await expect(request(page)).toHaveValue(ASKED);
+        await dialog.getByRole("button", { name: "Create and ask" }).click();
+        await expect(dialog).toHaveCount(0);
+        await inItsChat(page, "Wrenna two");
       } else {
         await expect(dialog).toHaveCount(0);
         await inItsChat(page, "Wrenna");
@@ -1983,6 +1991,7 @@ for (const drafted of [false, true])
         await expect(dialog.getByRole("heading", { name: "New bot" })).toBeVisible();
         await expect(name).toHaveValue("");
         await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue("");
+        await name.fill("Wrenna");
         await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
         await dialog.getByRole("button", { name: "Next" }).click();
         await expect(request(page)).toHaveValue("");

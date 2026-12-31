@@ -423,13 +423,29 @@ describe("T3 Code's row in Settings › Connections", () => {
     expect(shown.missingOn()).toBe("Studio");
   });
 
+  it("#8542: returning after getting T3 Code shows the switch without turning it on", async () => {
+    const app = new EventTarget();
+    vi.stubGlobal("window", app);
+    const result = { found: false };
+    const shown = await row(result);
+    expect(shown.missingOn()).toBe("Studio");
+    result.found = true;
+    await act(async () => {
+      app.dispatchEvent(new Event("focus"));
+      app.dispatchEvent(new Event("focus"));
+      await settle();
+    });
+    expect(shown.looks()).toBe(2);
+    expect(shown.missingOn()).toBeNull();
+    expect(shown.on()).toBe(false);
+    expect(shown.sent()).toEqual([]);
+  });
+
   it("#48: not found and off it has no row, and is named for Add an app", async () => {
     const shown = await row({ found: false });
     expect(shown.text()).toBe("");
     expect(shown.missingOn()).toBe("Studio");
-    expect(T3_WORDS.install("Studio")).toBe(
-      "Install T3 Code on Studio and turn on its t3 command in its Settings, under About.",
-    );
+    expect(T3_WORDS.install("Studio")).toBe("Clawtrate couldn’t find T3 Code on Studio.");
   });
 
   it("#48: on a device that may not turn it, it says how it stands and the engine's reason, with no switch", async () => {
