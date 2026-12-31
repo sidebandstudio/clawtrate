@@ -7,7 +7,7 @@ import { MAX_MARKDOWN_NESTING } from "@clawtrate/core";
 import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { gfm } from "@clawtrate/engine/gfm";
 import { nestingOf } from "./work/artifact.ts";
 
 export type Named = "code" | "table" | "list" | "link";

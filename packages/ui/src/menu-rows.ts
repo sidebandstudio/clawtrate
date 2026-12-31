@@ -101,6 +101,14 @@ export function tasksRefusal(
 export const TASK_COMMAND_REFUSED =
   "This command doesn't take tasks. Remove the command or the tasks to send it.";
 
+/**
+ * What an "@" may follow: a space, or a character of a script that writes its words without one
+ * (Thai, Chinese and Japanese, with their punctuation).
+ */
+const BEFORE_AT = String.raw`(^|[\s\u0e00-\u0e7f\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff65])`;
+const AT_WORD = new RegExp(String.raw`${BEFORE_AT}@([^\s/@]*)$`);
+const AT_PHRASE = new RegExp(String.raw`${BEFORE_AT}@([^\r\n/@]*[^\S\r\n][^\r\n/@]*)$`);
+
 /** A menu the words before the caret open: its trigger, what follows it, and where it starts. */
 export type MenuAt = { trigger: "/" | "@"; query: string; start: number };
 
@@ -116,17 +124,16 @@ export function menuAt(
   chosen: boolean,
   continues?: (phrase: string, start: number) => boolean,
 ): MenuAt | null {
-  const found = /(^|\s)([/@])([^\s/@]*)$/.exec(before);
-  if (!found) {
-    const phrase = /(^|\s)@([^\r\n/@]*[^\S\r\n][^\r\n/@]*)$/.exec(before);
-    if (!phrase || continues === undefined) return null;
-    const start = before.length - phrase[2]!.length - 1;
-    return continues(phrase[2]!, start) ? { trigger: "@", query: phrase[2]!, start } : null;
-  }
-  const trigger = found[2] as "/" | "@";
-  const start = before.length - found[3]!.length - 1;
-  if (trigger === "/" && (before.slice(0, start).trim() !== "" || chosen)) return null;
-  return { trigger, query: found[3]!, start };
+  const command = /^\s*\/([^\s/@]*)$/.exec(before)?.[1];
+  if (command !== undefined)
+    return chosen
+      ? null
+      : { trigger: "/", query: command, start: before.length - command.length - 1 };
+  const word = AT_WORD.exec(before)?.[2];
+  const query = word ?? AT_PHRASE.exec(before)?.[2];
+  if (query === undefined) return null;
+  const start = before.length - query.length - 1;
+  return word !== undefined || continues?.(query, start) ? { trigger: "@", query, start } : null;
 }
 
 /** Words as they are searched: case aside, and an accent one with its letter, as a Mac may not save it. */

@@ -390,6 +390,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/bots/skill-file.ts",
   // The chat reads tags in replies as the engine does for Search and quotes.
   "packages/engine/src/reply-tags.ts",
+  // The chat reads bold and italics as the engine does for Search and quotes.
+  "packages/engine/src/gfm.ts",
   // A question's card and its words elsewhere read its Markdown with the engine's own code.
   "packages/engine/src/question-words.ts",
   // The chat and engine recognize the same HTML and SVG replies.

@@ -148,6 +148,9 @@ type Weight = "regular" | "medium" | "strong";
 export const lineHeight = (size: number) =>
   Math.round(size * (size >= TOUCH.bodyText ? 1.4 : 1.45));
 
+/** For text read from right to left: by themselves its lines follow the app's language, English. */
+export const RIGHT_TO_LEFT = { direction: "rtl", writingDirection: "rtl" } as const;
+
 export function Txt({
   size = S["text-base"],
   weight = "regular",

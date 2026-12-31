@@ -2,6 +2,7 @@
 // wall time across the gap, while the gateway skips it. Both run a repeated time once.
 
 import {
+  CLOCK_HOURS,
   validTimeZone,
   type Bot,
   type MissedRun,
@@ -104,7 +105,12 @@ export function zonedTime(
 }
 
 export const clock = (ms: number, tz: string) =>
-  new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(ms);
+  new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hour: "numeric",
+    minute: "2-digit",
+    ...CLOCK_HOURS,
+  }).format(ms);
 
 /** Calendar days in the schedule's zone, including days the clocks change. */
 function daysBetween(at: Parts, today: Parts): number {
@@ -220,10 +226,10 @@ export function scheduleWords(schedule: RoutineSchedule): { text: string; writte
       const tz = routineZone(schedule)!;
       const ms = Date.parse(schedule.at!);
       if (Number.isNaN(ms)) return { text: `Once, at ${schedule.at}`, written: true };
-      return { text: capital(onceWords(ms, tz)), written: false };
+      return { text: capital(onceWords(ms, tz, CLOCK_HOURS)), written: false };
     }
     case "cron": {
-      const words = cronWords(schedule.expr!);
+      const words = cronWords(schedule.expr!, CLOCK_HOURS);
       if (words !== null) return { text: capital(words), written: false };
       return { text: schedule.expr!, written: true };
     }

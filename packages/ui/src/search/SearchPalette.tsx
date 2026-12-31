@@ -260,13 +260,13 @@ const SAVED_NOTE: Partial<Record<SavedMark["state"], NonNullable<Row["note"]>>> 
 /** A name with the characters the device found drawn in medium weight. */
 function Marked({ text, query }: { text: string; query: string }) {
   const at = findIn(text, query);
-  if (!at) return <>{text}</>;
+  if (!at) return <bdi>{text}</bdi>;
   return (
-    <>
+    <bdi>
       {text.slice(0, at[0])}
       <b>{text.slice(at[0], at[1])}</b>
       {text.slice(at[1])}
-    </>
+    </bdi>
   );
 }
 

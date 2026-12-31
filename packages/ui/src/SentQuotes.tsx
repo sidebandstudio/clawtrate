@@ -193,7 +193,11 @@ export function QuotedText({ text, words }: { text: string; words: (rest: string
                   .filter(Boolean)
                   .join(" · ")}
               </p>
-              <p className="sent-quote-text" data-code={fromCode(quote.where) || undefined}>
+              <p
+                className="sent-quote-text"
+                dir="auto"
+                data-code={fromCode(quote.where) || undefined}
+              >
                 {passageText(quote.where, quote.text)}
               </p>
             </blockquote>

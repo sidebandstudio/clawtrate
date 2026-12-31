@@ -91,7 +91,7 @@ describe("a passage from a PDF", () => {
     );
     expect(html).toContain(`<p class="sent-quote-from">${GUIDE} · pages 3–4</p>`);
     // A page's text is prose, not code: the interface font.
-    expect(html).toContain('<p class="sent-quote-text">Leave light to spare.');
+    expect(html).toContain('<p class="sent-quote-text" dir="auto">Leave light to spare.');
   });
 
   it("offers the action while some of the selected text is in sight, not the box around it", () => {

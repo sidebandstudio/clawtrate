@@ -2,7 +2,7 @@
 import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { gfm } from "@clawtrate/engine/gfm";
 
 /** A link to a file in the chat, or to a bot's setting: its address opens only in Clawtrate. */
 const OWN_LINK = /^(?:clawtrate:\/\/file\/|clawtrate-setting:)/;

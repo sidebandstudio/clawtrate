@@ -4,6 +4,7 @@
 
 import { SignInButton } from "../setup/SignInButton.tsx";
 import {
+  CLOCK_HOURS,
   withOlderRuns,
   type Bot,
   type RoutineHistory,
@@ -25,6 +26,7 @@ const clock = (ms: number) =>
     timeZone: viewerZone(),
     hour: "numeric",
     minute: "2-digit",
+    ...CLOCK_HOURS,
   }).format(ms);
 
 /** Where a run is named: that a person's Run now started it, or tried to. */

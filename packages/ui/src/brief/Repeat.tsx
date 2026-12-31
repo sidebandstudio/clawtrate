@@ -2,6 +2,7 @@
 // already here. The engine's record says when it runs, whether it is paused and why it missed
 // a brief. Only the create's own answer or receipt can settle a Turn on whose reply was lost.
 import {
+  CLOCK_HOURS,
   gatewayStamp,
   randomId,
   sameStamp,
@@ -154,7 +155,12 @@ export function pastDayWords(ms: number, now: number, tz: string): string {
 const LINED_FAILURES: ReadonlySet<RoutineFailure> = new Set(["not-started"]);
 
 export const clockIn = (ms: number, tz: string) =>
-  new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(ms);
+  new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hour: "numeric",
+    minute: "2-digit",
+    ...CLOCK_HOURS,
+  }).format(ms);
 
 /** "7:30 AM", and "7:30 AM London time" where the brief's zone isn't the viewer's. */
 export const dueClock = (ms: number, tz: string) =>

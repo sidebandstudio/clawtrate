@@ -140,7 +140,7 @@ export const zoneOf = (routine: Pick<Routine, "schedule">) =>
 
 /** "today at 8:00 AM", "Dec 15 at 8:00 AM", in `tz`. */
 export const whenAt = (ms: number, now: number, tz: string) =>
-  when(ms, now, tz).replace(/ (\d{1,2}:\d{2}\s[AP]M)$/u, " at $1");
+  when(ms, now, tz).replace(/ (\d{1,2}:\d{2}(?:\s[AP]M)?)$/u, " at $1");
 
 /** `whenAt` in the routine's zone, named where it isn't the viewer's. */
 export function ownWhen(ms: number, now: number, routine: Routine): string {

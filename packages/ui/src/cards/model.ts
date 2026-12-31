@@ -27,6 +27,7 @@ import type {
 import {
   ALWAYS_ANY_SITE,
   approvalHeadline,
+  CLOCK_HOURS,
   connectedTool,
   callFromStep,
   cleanLine,
@@ -74,7 +75,11 @@ export function agentOfKey(key: string | null): string | null {
 }
 
 function clock(at: number): string {
-  return new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return new Date(at).toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    ...CLOCK_HOURS,
+  });
 }
 
 function str(value: unknown): string | null {
@@ -1265,7 +1270,11 @@ export function botFor(bots: Bot[], id: string | null, name: string): Bot {
 export function clockOf(at: number | null): string {
   return at === null
     ? ""
-    : new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    : new Date(at).toLocaleTimeString("en-US", {
+        hour: "numeric",
+        minute: "2-digit",
+        ...CLOCK_HOURS,
+      });
 }
 
 function rawArgs(raw: StepRaw | null): unknown {

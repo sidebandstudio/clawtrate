@@ -28,6 +28,7 @@
     "./version": "./src/version.ts",
     "./mark-words": "./src/devices/mark-words.ts",
     "./paired-words": "./src/devices/paired-words.ts",
+    "./gfm": "./src/gfm.ts",
     "./question-words": "./src/question-words.ts",
     "./reply-tags": "./src/reply-tags.ts",
     "./memory-items": "./src/memory/items.ts",

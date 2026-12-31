@@ -5,6 +5,7 @@ import { asksAboutCommands, asksNotYetLine } from "@clawtrate/engine/ask-words";
 import { PLAN_SERVICES } from "@clawtrate/engine/subscription-name";
 import {
   accountWord,
+  CLOCK_HOURS,
   DEFAULT_MODEL,
   labelKey,
   normalizeLabel,
@@ -609,7 +610,11 @@ export function bindingWord(binding: BotBinding, age: EvidenceAge): string {
 
 /** A time as the evidence line gives it: "5:41 PM". */
 export function clock(at: number): string {
-  return new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return new Date(at).toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    ...CLOCK_HOURS,
+  });
 }
 
 /** The provider and model a bot set to "Let the gateway choose" or on the default model uses. */

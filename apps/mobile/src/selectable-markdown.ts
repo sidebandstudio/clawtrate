@@ -5,6 +5,7 @@
 import { MAX_QUOTE_CHARS } from "@clawtrate/core";
 import {
   besideShown,
+  blockReadsRightToLeft,
   carriesCredential,
   inlineText,
   LINK_JOINER,
@@ -32,6 +33,8 @@ export type SelectableRun = {
   headIndent: number;
   firstLineHeadIndent: number;
   blockquote: boolean;
+  /** In a block read from right to left (`blockReadsRightToLeft`). */
+  rightToLeft?: true;
 };
 
 export type SelectableLink = { kind: "url"; url: string } | { kind: "file"; url: string };
@@ -235,6 +238,7 @@ export function buildSelectableDoc(
   let spokenParts: string[] = [];
   let hasSpokenAdditions = false;
   let lastParagraphIndex = -1;
+  let direction: Pick<SelectableRun, "rightToLeft"> = {};
 
   const flushSelectable = () => {
     if (currentRuns.length === 0) {
@@ -286,6 +290,7 @@ export function buildSelectableDoc(
       headIndent: para.headIndent,
       firstLineHeadIndent: para.firstLineHeadIndent,
       blockquote: para.blockquote,
+      ...direction,
     });
     currentOffsets.push(...offsets);
     currentPlain += text;
@@ -307,6 +312,7 @@ export function buildSelectableDoc(
         headIndent: prev.headIndent,
         firstLineHeadIndent: prev.firstLineHeadIndent,
         blockquote: prev.blockquote,
+        ...(prev.rightToLeft && { rightToLeft: true }),
       });
       currentOffsets.push(-1);
       currentPlain += "\n";
@@ -474,6 +480,7 @@ export function buildSelectableDoc(
   for (const block of blocks) {
     if (isInlineSelectableBlock(block, options.hasThreadLinks)) {
       currentBlocks.push(block);
+      direction = blockReadsRightToLeft(block) ? { rightToLeft: true } : {};
       emitBlock(block, 0, false, null, S["space-2"]);
     } else if (block.t === "code") {
       flushSelectable();

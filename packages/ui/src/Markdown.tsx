@@ -11,10 +11,13 @@ import {
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import {
   parseThreadLink,
+  readsRightToLeft,
+  THREAD_LINK_PREFIX,
   MAX_COPY_BUILD_MS,
   MAX_COPY_HTML_CHARS,
   MAX_MARKDOWN_NESTING,
 } from "@clawtrate/core";
+import { UNSPACED_MARKS } from "@clawtrate/engine/gfm";
 import { questionTree } from "@clawtrate/engine/question-words";
 import type { Root } from "mdast";
 import remarkGfm from "remark-gfm";
@@ -58,6 +61,7 @@ type Node = {
     dataFootnoteRef?: unknown;
     dataFootnoteBackref?: unknown;
     dataReplyTag?: unknown;
+    dir?: string;
   };
   data?: { meta?: string };
   children?: Node[];
@@ -185,6 +189,22 @@ export class DiagramBoundary extends Component<
   }
 }
 
+/**
+ * Each block of the text is read the way its own words are. Code has no say, since an Arabic
+ * sentence may begin with a command, nor has a chat's chip, which shows its own title. A block of code keeps its own direction.
+ */
+export function readEitherWay() {
+  const words = (node: Node): string =>
+    node.tagName === "code" || String(node.properties?.href).startsWith(THREAD_LINK_PREFIX)
+      ? ""
+      : (node.value ?? (node.children ?? []).map(words).join(" "));
+  return (tree: Node) => {
+    for (const node of tree.children ?? [])
+      if (node.type === "element" && node.tagName !== "pre" && readsRightToLeft(words(node)))
+        node.properties = { ...node.properties, dir: "rtl" };
+  };
+}
+
 const textOf = (node: Node): string =>
   node.type === "text" ? (node.value ?? "") : (node.children ?? []).map(textOf).join("");
 
@@ -249,8 +269,8 @@ const componentsFor = (reply: boolean): Components => ({
   },
   // A table may be wider than the bubble's text: it takes the room beside the
   // message, and scrolls inside itself when even that is not enough.
-  table: ({ children }) => (
-    <div className="table-wrap" ref={nameTableScroller}>
+  table: ({ children, dir }) => (
+    <div className="table-wrap" dir={dir} ref={nameTableScroller}>
       <table>{children}</table>
     </div>
   ),
@@ -478,14 +498,21 @@ function parsedAlready(this: { parser?: unknown }, tree: Root) {
   this.parser = () => tree;
 }
 
-const PLAIN_REMARK_PLUGINS = [remarkGfm];
+/** `remark-gfm` with the engine's own marks beside it (`gfm.ts`). */
+function unspacedMarks(this: { data(): object }) {
+  const data = this.data() as { micromarkExtensions?: unknown[] };
+  (data.micromarkExtensions ??= []).push(UNSPACED_MARKS);
+}
+
+const PLAIN_REMARK_PLUGINS = [remarkGfm, unspacedMarks];
 const TYPED_REMARK_PLUGINS: Options["remarkPlugins"] = [
   remarkGfm,
+  unspacedMarks,
   typedMarkup,
   [drawLines, { typed: true }],
 ];
-const REPLY_REMARK_PLUGINS = [remarkGfm, replyMarkup, drawLines];
-const REHYPE_PLUGINS = [numberDiagrams, breakOnce, keepCodeWhole];
+const REPLY_REMARK_PLUGINS = [remarkGfm, unspacedMarks, replyMarkup, drawLines];
+const REHYPE_PLUGINS = [numberDiagrams, breakOnce, readEitherWay, keepCodeWhole];
 
 // Keep recent replies for a return to the same chat. Never keep the rendered
 // components: links, file cards and previews belong to the task drawing them.
@@ -593,7 +620,7 @@ export const QuestionText = memo(function QuestionText({
 }) {
   const tree = plain || nestingOf(text) > MAX_MARKDOWN_NESTING ? null : questionTree(text);
   return (
-    <span className="md question-text">
+    <span className="md question-text" dir={readsRightToLeft(text) ? "rtl" : undefined}>
       {tree === null ? (
         <span className="question-line">{text}</span>
       ) : (

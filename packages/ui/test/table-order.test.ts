@@ -159,7 +159,6 @@ describe("#8915: sorting amounts as a sheet shows them", () => {
       ["2026-11-30", "2026-12-01"],
       ["1.2.3", "1.10.0"],
       ["1-5", "6-10"],
-      ["1,5", "2,25"],
       ["(5", "6"],
       ["-", ""],
     ])
@@ -170,6 +169,45 @@ describe("#8915: sorting amounts as a sheet shows them", () => {
         ),
         cells.join(),
       ).toBe(false);
+  });
+});
+
+describe("#9013: numbers with a decimal comma", () => {
+  const column = (cells: string[]) => cells.map((cell) => [cell]);
+  const sorted = (cells: string[]) =>
+    sortRows(column(cells), { column: 0, direction: "descending" }).flat();
+
+  it("#9013: a column written with decimal commas sorts by amount", () => {
+    expect(sorted(["9,5", "12,25", "", "-3,1"])).toEqual(["12,25", "9,5", "-3,1", ""]);
+    expect(sorted(["950,00 €", "1.234,50 €", "12.000,00 €"])).toEqual([
+      "12.000,00 €",
+      "1.234,50 €",
+      "950,00 €",
+    ]);
+    // A point between thousands is one all down the column, also where a cell has no comma.
+    expect(sorted(["1.500", "2,5", "900"])).toEqual(["1.500", "900", "2,5"]);
+    expect(sorted(["950,00", "1 234,50", "12\u202f000,00"])).toEqual([
+      "12\u202f000,00",
+      "1 234,50",
+      "950,00",
+    ]);
+  });
+
+  it("#9013: a filter keeps the column's own reading, and dates and mixed forms stay text", () => {
+    const all = column(["1.500", "900", "2,5"]);
+    const shown = all.slice(0, 2);
+    expect(sortRows(shown, { column: 0, direction: "descending" }, all).flat()).toEqual([
+      "1.500",
+      "900",
+    ]);
+    expect(sorted(["1,234", "950"])).toEqual(["1,234", "950"]);
+    for (const cells of [
+      ["31.12.2026", "1.1.2027"],
+      ["1.2.3", "1,5"],
+      ["1,5", "2.25"],
+      ["1,5 €", "2,5 $"],
+    ])
+      expect(isNumberColumn(column(cells), 0), cells.join()).toBe(false);
   });
 });
 

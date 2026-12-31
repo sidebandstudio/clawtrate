@@ -6,7 +6,13 @@
 // still listed. A day from today on can start a routine that runs once on it.
 
 import { SignInButton } from "../setup/SignInButton.tsx";
-import type { Bot, CalendarRuns, Routine, RoutineRun } from "@clawtrate/core";
+import {
+  CLOCK_HOURS,
+  type Bot,
+  type CalendarRuns,
+  type Routine,
+  type RoutineRun,
+} from "@clawtrate/core";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateSelector } from "../bridge.tsx";
@@ -103,7 +109,9 @@ const dayLabel = (ms: number) =>
     .format(ms)
     .replace(",", "");
 const timeName = (ms: number) =>
-  new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(ms);
+  new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", ...CLOCK_HOURS }).format(
+    ms,
+  );
 
 /** A top-of-the-hour cron schedule may start up to 5 minutes late, which the gateway does on purpose. */
 const mayStagger = (routine: Routine) =>

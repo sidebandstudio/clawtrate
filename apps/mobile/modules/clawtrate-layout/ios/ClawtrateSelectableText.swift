@@ -15,6 +15,7 @@ struct ClawtrateTextRun: Record {
   @Field var headIndent: Double = 0
   @Field var firstLineHeadIndent: Double = 0
   @Field var blockquote: Bool = false
+  @Field var rightToLeft: Bool = false
 }
 
 struct ClawtrateA11yAction: Record {
@@ -164,6 +165,10 @@ final class ClawtrateSelectableTextView: ExpoView, UITextViewDelegate {
       paragraph.paragraphSpacing = CGFloat(run.paragraphSpacing)
       paragraph.headIndent = CGFloat(run.headIndent)
       paragraph.firstLineHeadIndent = CGFloat(run.firstLineHeadIndent)
+      if run.rightToLeft {
+        paragraph.baseWritingDirection = .rightToLeft
+        paragraph.alignment = .right
+      }
       if noWrap {
         paragraph.lineBreakMode = .byClipping
       } else {
@@ -359,7 +364,10 @@ private final class ReplyTextView: UITextView {
       let top = min(topRect.minY, bottomRect.minY)
       let bottom = max(topRect.maxY, bottomRect.maxY)
       if top.isFinite, bottom.isFinite, bottom > top {
-        UIRectFill(CGRect(x: 0, y: top + 2, width: 2, height: max(0, bottom - top - 4)))
+        let paragraph = textStorage.attribute(
+          .paragraphStyle, at: nsRange.location, effectiveRange: nil) as? NSParagraphStyle
+        let x = paragraph?.baseWritingDirection == .rightToLeft ? bounds.width - 2 : 0
+        UIRectFill(CGRect(x: x, y: top + 2, width: 2, height: max(0, bottom - top - 4)))
       }
     }
   }
