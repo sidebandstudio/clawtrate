@@ -28,6 +28,7 @@
         - term: Asked by
         - definition: Otto
     - paragraph: Otto couldn't continue after the engine restarted.
+    - paragraph: Send a message to pick up where it left off.
     - paragraph:
       - button "Review work"
     - status

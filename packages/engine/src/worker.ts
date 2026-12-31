@@ -11,11 +11,14 @@ import {
 } from "./effects.ts";
 import { transaction } from "./schema.ts";
 import type { Command, CommitResult, Effect, Payload } from "./types.ts";
+import { ENGINE_CLOSING } from "./wire/frames.ts";
 
 /** What a handler reports; it is committed as a command. */
 export interface EffectReport {
   kind: string;
   payload: Payload;
+  /** The handler only read the record, so it runs again if the report can't be written. */
+  readsOnly?: true;
 }
 
 /**
@@ -81,7 +84,7 @@ export class EffectDeferredError extends Error {}
 /** A handler couldn't finish because the engine is closing. It runs at the next start. */
 export class EngineClosingError extends EffectDeferredError {
   constructor() {
-    super("The engine is closing.");
+    super(ENGINE_CLOSING);
     this.name = "EngineClosingError";
   }
 }
@@ -205,7 +208,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
       );
       return writeMarks();
     }
-    // The work is done: from here a failure marks the effect failed and never runs it again.
+    // The work is done: from here a failure never runs it again, unless it only read the record.
     try {
       if (report === undefined)
         transaction(db, () => settle(db, effect.effectId, "succeeded", now()));
@@ -223,11 +226,11 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     } catch (error) {
       // Kept until written, so the handler's finished work is never run again in this process.
       const why = `The report failed: ${reason(error)}`;
-      marks.set(effect.effectId, () =>
-        report === undefined
-          ? settle(db, effect.effectId, "succeeded", now())
-          : settle(db, effect.effectId, "failed", now(), why),
-      );
+      marks.set(effect.effectId, () => {
+        if (report === undefined) settle(db, effect.effectId, "succeeded", now());
+        else if (report.readsOnly) retryOrFail(db, effect, now(), why);
+        else settle(db, effect.effectId, "failed", now(), why);
+      });
       writeMarks();
     }
   };

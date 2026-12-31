@@ -23,7 +23,10 @@ import {
   listedTask,
   spokenLine,
 } from "./model.ts";
+import { HANDED_WORDS } from "./handed-words.ts";
 import { Glyph } from "./parts.tsx";
+
+export { HANDED_WORDS };
 
 /** What the card says has become of the message. */
 type HandedKey =
@@ -48,22 +51,6 @@ const WORDS: Record<HandedKey, [string, "accent" | "warn" | "danger" | null]> = 
   "no-reply": ["Finished", null],
   settled: ["Sent", null],
 };
-
-export const HANDED_WORDS = {
-  /** A bot's own message to another reads "Messaged": the person's is told apart. */
-  messaged: (who: string) => `${who} messaged`,
-  you: "You",
-  sent: "sent",
-  replied: "replied",
-  failed: (bot: string) => `${bot}'s run for this message failed.`,
-  stopped: (bot: string) => `${bot}'s run for this message was stopped before it replied.`,
-  noReply: (bot: string) => `${bot}'s run finished without a reply.`,
-  open: (bot: string) => `Open in ${bot}`,
-  /** Said once that bot's task shows the answer. */
-  shown: "Showing the answer",
-  /** Shown when that task has it no more, or further back than the app keeps. */
-  notThere: "That answer can't be shown here. This task is open at its latest message.",
-} as const;
 
 /** What a task's status is while something works in it, or is about to. */
 const WORKS: ReadonlySet<Task["status"]> = new Set(["queued", "running", "waiting"]);

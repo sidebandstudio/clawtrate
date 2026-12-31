@@ -181,7 +181,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(rows.nth(0)).toHaveAttribute("data-state", "working");
       await expect(rows.nth(1)).toHaveAttribute("data-state", "queued");
       await expect(page.getByLabel("Otto, thinking.")).toBeVisible();
-      await expect(page.getByText(REPLY)).toHaveCount(1);
+      await expect(page.getByText(REPLY, { exact: true })).toHaveCount(1);
       expect(sorted(await places(page, [ASKED, REPLY, ROUTINE, "Thinking", FROM_PIP]))).toBe(true);
       await page.mouse.move(0, 0);
       await settle(page);

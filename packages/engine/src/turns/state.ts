@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { sendAgainPrefix } from "@clawtrate/core";
 import { readMeta, writeMeta } from "../schema.ts";
 import { PENDING_EFFECT, RUNNING_EFFECT } from "../effects.ts";
+import { firstAnswer } from "../tasks/first-suggestions.ts";
 import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
@@ -15,6 +16,7 @@ import { speakerColumns } from "./speaker.ts";
 import type {
   AgentRequest,
   AskedFile,
+  ChatNote,
   FailureKind,
   Handoff,
   HandoffOutcome,
@@ -39,7 +41,7 @@ import { keepRunUse } from "./use.ts";
 import { PROGRAM_ENDED_WAIT_MS } from "./recovery.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { STILL_ASKS } from "./still-asks.ts";
-import { forgetAgain } from "./again-kept.ts";
+import { forgetAgain, passAgain } from "./again-kept.ts";
 import { runsOnOf } from "./runs-on.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
@@ -70,6 +72,17 @@ const HANDED = `(EXISTS (SELECT 1 FROM messages
   OR EXISTS (SELECT 1 FROM items WHERE items.turn_id = turns.id)
   OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id))`;
 
+/**
+ * Whether the message `messages` had a run, and each one it had was stopped before a program was
+ * given it. It stays in the chat, and no bot has it. Sent again it has a run that wasn't. A stopped
+ * run is looked for first, by the index: only a message with one goes through its chat's turns.
+ */
+export const STOPPED_UNGIVEN = `(EXISTS (SELECT 1 FROM turns WHERE turns.task_id = messages.task_id
+    AND turns.status = 'stopped' AND turns.message_id = messages.id)
+  AND NOT EXISTS (SELECT 1 FROM turns
+    WHERE turns.task_id = messages.task_id AND turns.message_id = messages.id
+      AND (turns.status <> 'stopped' OR ${HANDED})))`;
+
 /** What a Stop of the turn did to each run its `message_bot` calls started, in the order made. */
 const HANDOFFS = `(SELECT json_group_array(json_object('taskId', task_id, 'botId', bot_id,
     'stop', stop)) FROM (SELECT task_id, bot_id, stop FROM handoffs
@@ -82,6 +95,10 @@ const HANDOFFS = `(SELECT json_group_array(json_object('taskId', task_id, 'botId
 export const latestAttempt = (h: string) => `(SELECT latest.id FROM turns AS first
     JOIN turns AS latest ON latest.task_id = first.task_id AND latest.message_id = first.message_id
     WHERE first.id = ${h}.turn_id ORDER BY latest.rowid DESC LIMIT 1)`;
+
+/** A reply to a person's handoff `h` must have come back to the chat that asked. */
+export const HANDED_REPLY = `EXISTS (SELECT 1 FROM messages
+  WHERE messages.task_id = h.source_task_id AND messages.from_task = h.task_id)`;
 
 /** The failed turn's retry, as one JSON object; null with none. */
 const RETRY = `(SELECT json_object('at', at, 'subscriptionId', subscription_id, 'state', state,
@@ -489,12 +506,14 @@ type TurnView = Pick<
   | "givingAtStop"
   | "privateAtStop"
   | "attempt"
+  | "finishedOn"
   | "firstAttempt"
   | "recoveriesSince"
   | "turnStart"
   | "turnOutput"
   | "didAnything"
   | "waitingMessages"
+  | "stoppedUngiven"
   | "waitingBehind"
   | "waitingTurns"
 >;
@@ -583,7 +602,9 @@ export function turnView(db: DatabaseSync): TurnView {
         `SELECT 1 FROM turns WHERE task_id = ? AND works_on IS NOT NULL AND NOT EXISTS (
            SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) LIMIT 1`,
       ).get(taskId) !== undefined,
-    lastTurn: (taskId) => turn(`${TURNS} WHERE task_id = ? ORDER BY rowid DESC LIMIT 1`, taskId),
+    // Found first: ordered, every turn of a long chat is built to keep one.
+    lastTurn: (taskId) =>
+      turn(`${TURNS} WHERE rowid = (SELECT MAX(rowid) FROM turns WHERE task_id = ?)`, taskId),
     turnBefore: (turnId) =>
       turn(
         `${TURNS} WHERE task_id = (SELECT task_id FROM turns WHERE id = ?)
@@ -713,7 +734,8 @@ export function turnView(db: DatabaseSync): TurnView {
       const failed = db
         .prepare(
           `SELECT turns.id, turns.ended_at, turns.subscription_id FROM tasks
-             JOIN turns ON turns.task_id = tasks.id AND turns.status = 'failed'
+             JOIN turns ON turns.task_id = tasks.id AND (turns.status = 'failed'
+               OR (turns.status = 'stopped' AND turns.stop_reason = 'limit'))
            WHERE tasks.bot_id = ? ORDER BY turns.ended_at DESC, turns.rowid DESC LIMIT 1`,
         )
         .get(botId);
@@ -854,6 +876,17 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId);
       return row === undefined ? undefined : toAttempt(row);
     },
+    finishedOn: (taskId, model) =>
+      db
+        .prepare(
+          `SELECT DISTINCT ran.subscription_id FROM turns
+             JOIN turn_attempts AS ran ON ran.turn_id = turns.id
+           WHERE turns.task_id = ? AND turns.status = 'finished' AND ran.model = ?
+             AND ran.generation = (SELECT MAX(generation) FROM turn_attempts WHERE turn_id = turns.id)
+             AND ran.subscription_id IS NOT NULL`,
+        )
+        .all(taskId, model)
+        .map((row) => String(row.subscription_id)),
     firstAttempt(turnId) {
       const row = db
         .prepare(
@@ -918,6 +951,16 @@ export function turnView(db: DatabaseSync): TurnView {
                  AND json_extract(payload_json, '$.taskId') = ?`,
           )
           .all(taskId, taskId)
+          .map((row) => String(row.id)),
+      ),
+    stoppedUngiven: (taskId) =>
+      new Set(
+        db
+          .prepare(
+            `SELECT id FROM messages WHERE from_task IS NULL AND ${STOPPED_UNGIVEN}
+               AND id IN (SELECT message_id FROM turns WHERE task_id = ? AND status = 'stopped')`,
+          )
+          .all(taskId)
           .map((row) => String(row.id)),
       ),
     waitingBehind({ id, taskId, worksOn }) {
@@ -1051,6 +1094,7 @@ function keepRecovery(db: DatabaseSync, turnId: string, given: unknown): void {
  */
 function beginAttempt(db: DatabaseSync, event: StoredEvent): void {
   const turnId = value(event, "turnId");
+  if (event.payload.folderHeld === true) writeMeta(db, FOLDER_HELD_TURN + turnId, 1);
   const on = [
     typeof event.payload.subscriptionId === "string" ? event.payload.subscriptionId : null,
     typeof event.payload.model === "string" ? event.payload.model : null,
@@ -1189,6 +1233,13 @@ export const dropSentFor = (db: DatabaseSync, turnId: string): void => {
   asksNoMore(db, turnId);
   db.prepare("DELETE FROM meta WHERE key IN (?, ?)").run(SENT_TURN + turnId, BEGAN_TURN + turnId);
 };
+/**
+ * Kept of a turn an attempt of which began while its bot's settings file couldn't be opened
+ * (`bots/folder-held.ts`): no attempt or call of it, however late, gets the bot's accounts.
+ */
+const FOLDER_HELD_TURN = "folder-held-turn:";
+export const beganHeld = (db: DatabaseSync, turnId: string): boolean =>
+  readMeta(db, FOLDER_HELD_TURN + turnId) !== undefined;
 /** When the message of a turn a limit stopped went again, where that was late (`TurnRetry.triedAt`). */
 const TRIED_TURN = "tried-turn:";
 export const keepTriedAt = (db: DatabaseSync, turnId: string, at: number): void =>
@@ -1228,17 +1279,16 @@ export const beganOn = (db: DatabaseSync, turnId: string): SentFor | undefined =
 
 /** What the task's bot runs on now, the task's own choices over the bot's; `botId`: of a new task. */
 export const sendsFor = (db: DatabaseSync, taskId: string, botId?: string): SentFor | undefined => {
-  const row = db
-    .prepare(
-      `SELECT bots.agent, bots.subscription, bots.works_on, bots.permissions,
+  const row = stmt(
+    db,
+    `SELECT bots.agent, bots.subscription, bots.works_on, bots.permissions,
          CASE WHEN subscriptions.home IS NOT NULL THEN subscriptions.name END AS name,
          COALESCE(tasks.model, bots.model) AS model, COALESCE(tasks.effort, bots.effort) AS effort,
          COALESCE(tasks.fast, bots.fast) AS fast
        FROM bots LEFT JOIN tasks ON tasks.id = ?1
          LEFT JOIN subscriptions ON subscriptions.id = bots.subscription
        WHERE bots.id = COALESCE(?2, (SELECT bot_id FROM tasks WHERE id = ?1))`,
-    )
-    .get(taskId, botId ?? null);
+  ).get(taskId, botId ?? null);
   if (row === undefined) return undefined;
   return {
     agent: String(row.agent),
@@ -1271,7 +1321,7 @@ export const dropHeldIn = (db: DatabaseSync, taskId: string): void => {
   const drop = db.prepare(
     "DELETE FROM meta WHERE key IN (SELECT ? || id FROM turns WHERE task_id = ?)",
   );
-  for (const kept of [HELD_TURN, SENT_TURN, ASKS_TURN, BEGAN_TURN, TRIED_TURN])
+  for (const kept of [HELD_TURN, SENT_TURN, ASKS_TURN, BEGAN_TURN, TRIED_TURN, FOLDER_HELD_TURN])
     drop.run(kept, taskId);
 };
 
@@ -1518,6 +1568,7 @@ const projectors: Record<string, Projector> = {
     // One whose agent never had its message stays held for when that is sent again (`heldRun`).
     const had = db.prepare(`SELECT 1 FROM turns WHERE id = ? AND ${HANDED}`).get(turnId);
     if (event.payload.status === "finished" || had) dropHeld(db, turnId);
+    if (event.payload.status === "stopped" && !had) leaveOutOfNotes(db, turnId);
     dropSentFor(db, turnId);
     const { replyId, answeredRequest } = event.payload;
     if (typeof replyId === "string" && typeof answeredRequest === "string") {
@@ -1546,6 +1597,7 @@ const projectors: Record<string, Projector> = {
       `UPDATE messages SET status = 'whole'
        WHERE task_id = ? AND turn_id = ? AND role = 'bot' AND status = 'streaming'`,
     ).run(event.taskId, turnId);
+    firstAnswer(db, event);
   },
   "turn.cancelled"(db, event) {
     const messageId = value(event, "messageId");
@@ -1568,6 +1620,7 @@ const projectors: Record<string, Projector> = {
          (SELECT json_extract(answers_json, '$.turnId'), json_extract(answers_json, '$.requestId')
           FROM messages WHERE id = ?)`,
     ).run(messageId);
+    passAgain(db, messageId);
     forgetAgain(db, "SELECT ? AS id", messageId);
     db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
     // Its files go with it.
@@ -1648,6 +1701,22 @@ const projectors: Record<string, Projector> = {
        WHERE turn_id = ? AND generation = (SELECT MAX(generation) FROM turn_attempts WHERE turn_id = ?)`,
     ).run(event.occurredAt, turnId, turnId);
   },
+  /**
+   * The task no longer has `model` of its own, which its bot's program doesn't offer: what waits in
+   * it for its bot as it is now, and for that model, is sent for the bot's model and effort instead.
+   */
+  "turn.model.left"(db, event) {
+    const taskId = event.taskId!;
+    const now = sendsFor(db, taskId);
+    if (!now) return;
+    const waiting = db.prepare("SELECT id FROM turns WHERE task_id = ? AND status = 'queued'");
+    for (const { id } of waiting.all(taskId)) {
+      const sent = sentFor(db, String(id));
+      if (!sent || sent.model !== event.payload.model || sent.agent !== now.agent) continue;
+      if (sent.subscription !== now.subscription || sent.worksOn !== now.worksOn) continue;
+      keepSentFor(db, String(id), { ...sent, model: now.model, effort: now.effort });
+    }
+  },
   /** A waiting turn that can't run on what it was sent for: it waits for the person's answer. */
   "turn.held"(db, event) {
     const { turnId, meantFor } = event.payload;
@@ -1707,8 +1776,8 @@ const projectors: Record<string, Projector> = {
   "bot.message"(db, event) {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal,
-         calls_before, call_id, brief_json)
-       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?, ?, ?, ?)
+         calls_before, call_id, brief_json, reply_json)
+       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET text = excluded.text, status = excluded.status
          WHERE messages.status <> 'whole'`,
     ).run(
@@ -1722,6 +1791,7 @@ const projectors: Record<string, Projector> = {
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
       callOf(event.payload.call),
       event.payload.brief === undefined ? null : JSON.stringify(event.payload.brief),
+      event.payload.thread === undefined ? null : JSON.stringify(event.payload.thread),
     );
     attemptTo(db, value(event, "turnId"), "accepted", event.occurredAt);
   },
@@ -1939,6 +2009,51 @@ const projectors: Record<string, Projector> = {
     );
   },
 };
+
+/**
+ * Takes the message of a turn stopped before its program had it out of each line that gives its chat
+ * to another bot and hasn't been given yet (`chat-note.ts`): its words, and who the line is from.
+ * With nobody else's words in it, the line is from who asked that bot. Sent again, the message
+ * stays out, as the line no longer counts who wrote it.
+ */
+function leaveOutOfNotes(db: DatabaseSync, turnId: string): void {
+  const message = db
+    .prepare(
+      `SELECT id, task_id FROM messages WHERE id = (SELECT message_id FROM turns WHERE id = ?)
+         AND from_task IS NULL AND ${STOPPED_UNGIVEN}`,
+    )
+    .get(turnId);
+  if (message === undefined) return;
+  const lines = db
+    .prepare(
+      `SELECT id, task_id, line_json FROM messages
+       WHERE task_id IN (SELECT task_id FROM handoffs WHERE source_task_id = ?1) AND from_task = ?1
+         AND handed_at IS NULL AND ${isChatNote("messages")}`,
+    )
+    .all(String(message.task_id));
+  for (const { id, task_id: taskId, line_json: line } of lines) {
+    const { ifStopped, ...note } = JSON.parse(String(line)) as ChatNote;
+    if (ifStopped === undefined) continue;
+    if (ifStopped.id !== message.id) continue;
+    const read = note.read.filter((each) => each.id !== message.id);
+    db.prepare("UPDATE messages SET line_json = ? WHERE id = ?").run(
+      JSON.stringify({ ...note, read, said: ifStopped.said }),
+      String(id),
+    );
+    if (ifStopped.alone)
+      db.prepare(
+        `UPDATE messages SET (person_id, allowed, unproven) = (
+           SELECT person_id, allowed, unproven FROM messages AS request
+           WHERE request.task_id = ? AND request.role = 'person' ORDER BY request.ordinal LIMIT 1)
+         WHERE id = ?`,
+      ).run(String(taskId), String(id));
+    else
+      db.prepare("UPDATE messages SET person_id = ?, allowed = ?, unproven = ? WHERE id = ?").run(
+        ...speakerColumns(db, ifStopped.speaker),
+        String(id),
+      );
+  }
+}
 
 /**
  * In SQL, whether the message is the line that says its task's bot is given what was said in a bot

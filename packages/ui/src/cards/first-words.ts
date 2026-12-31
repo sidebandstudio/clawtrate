@@ -79,7 +79,7 @@ export function firstWords(text: string): string {
   return line;
 }
 
-function wordsOf(read: string): string {
+export function wordsOf(read: string): string {
   // Its first paragraph nearly always has them, and is far less to read.
   const first = /^\s*\S[^]*?(?=\n[ \t]*\n|$)/.exec(read)?.[0] ?? "";
   try {

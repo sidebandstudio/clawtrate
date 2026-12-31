@@ -27,15 +27,10 @@
 - region "mini":
   - button "Back to Computers": Computers
   - heading "mini" [level=3]
-  - text: Over SSH Your SSH key for mini needs its passphrase.
-  - button "About Your SSH key for mini needs its passphrase."
-  - text: Run the command below in PowerShell as an administrator. Then run
-  - code: ssh-add
-  - text: in a normal PowerShell window, type the passphrase and press Try again. Passphrase needed
-  - code: Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent
-  - button "Copy command"
-  - status
-  - button "Try again"
+  - text: Over SSH Your SSH key for mini is locked. It needs its passphrase. Connect with a code instead, or unlock the key and press Check again. Passphrase needed
+  - group: Other ways
+  - button "Connect with a code"
+  - button "Check again"
   - button "Remove Clawtrate from mini…"
   - status
 - status

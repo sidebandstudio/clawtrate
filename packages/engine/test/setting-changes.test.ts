@@ -1387,7 +1387,7 @@ describe("#3873: a bot changes its own access", () => {
       }
     });
 
-    it("#5129: asked to take one off, or for another bot's list, it says where the person does that", async () => {
+    it("#5129: only the person can remove a rule or change another bot's list", async () => {
       const s = setting();
       const askFirst = [own("message_bot")];
       for (const botId of ["ada", "kit"]) s.ok("bot.update", { botId, askFirst });
@@ -1395,14 +1395,13 @@ describe("#3873: a bot changes its own access", () => {
       const asks = (more: Record<string, unknown>, name = "message_bot") =>
         s.call(askBeforeEachUse, { name, ...more });
       const off = {
-        refused: `You can only add to this list. The person can take one off in Bot settings, then Rules.${NOTHING}`,
+        refused: `You can only add to this list. Only the person can take one off.${NOTHING}`,
       };
       expect(await asks({ on: false })).toEqual(off);
       expect(await asks({ on: false, bot: "Ada" }, "send_file")).toEqual(off);
       for (const on of [true, false, undefined])
         expect(await asks({ on, bot: "Kit" }, "send_file")).toEqual({
-          refused:
-            "You can only add to your own list. For Kit, the person opens Kit's Bot settings, then Rules.",
+          refused: "You can only add to your own list. Only the person can change Kit's list.",
         });
       expect(await asks({ bot: "Nobody" })).toEqual({
         refused: `No bot of the person's has that name.${NOTHING}`,
@@ -1954,7 +1953,7 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
     });
   }
 
-  it("#3617: a Manager's words rename or remove no subscription, install no agent, update no engine, set no time limit and change no bot's access, and each refusal names where Settings has it", async () => {
+  it("#3617: a Manager's words rename or remove no subscription, install no agent, update no engine, set no time limit and change no bot's access, and each refusal says who can ask", async () => {
     const rename = (work: string) => ({ subscription: work, name: "Client" });
     for (const [tool, input, place] of [
       ["rename_subscription", rename, "Settings › Providers"],
@@ -1978,6 +1977,20 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
       expect(shown.requests, tool).toEqual([]);
       expect(changes(shown), tool).toEqual([]);
       expect(JSON.stringify(shown), tool).toContain(settingNotTheOwner(place));
+      expect(settingNotTheOwner(place)).not.toContain(place);
+      const link =
+        tool === "install_agent"
+          ? "place/agent"
+          : place === "Settings › Providers"
+            ? "place/subscriptions"
+            : place === "Settings › Updates"
+              ? "place/updates"
+              : tool === "set_messages_from"
+                ? "messages"
+                : tool === "ask_before_each_use"
+                  ? "rules"
+                  : null;
+      if (link) expect(JSON.stringify(shown), tool).toContain("clawtrate-setting:" + link + "/");
     }
   });
 

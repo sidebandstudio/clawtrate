@@ -30,7 +30,7 @@ const FAILURES: Record<number, ChatSendFailure> = {
 
 const buttonOf = (button: Button, origin: string) =>
   button.press === "open"
-    ? opensClawtrate(origin)
+    ? opensClawtrate(origin, button.linkBot)
     : {
         type: 1,
         components: [

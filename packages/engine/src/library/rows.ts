@@ -265,6 +265,13 @@ export interface LibraryRows {
   placed(skillId: string, botId: string, versionId: string): void;
   /** A changed copy is about to move to the bot's archive under this name. */
   archiving(skillId: string, botId: string, archivedAs: string): void;
+  /** The new bot `botId` was made with the folder of the one these are of: it shares the same. */
+  duplicated(
+    botId: string,
+    copies: readonly (BotCopy & { own: OwnMove | undefined })[],
+    from: From | undefined,
+    at: number,
+  ): void;
   /** The bot's folder holds no copy; where a changed one went stays. */
   gone(skillId: string, botId: string): void;
   /** A person took the copy out of the bot's folder: off for the bot, `archivedAs` what puts it back. */
@@ -837,6 +844,23 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
         setCopy(skillId, botId, versionId);
         const own = ownsOf(botId)[skillId];
         if (own?.move === "out") setOwn(skillId, botId, { ...own, move: "away" });
+      });
+    },
+    duplicated(botId, copies, from, at) {
+      transaction(db, () => {
+        for (const copy of copies) {
+          const { skillId, on, has, placing, own } = copy;
+          if (has !== null || placing !== null)
+            db.prepare(
+              `INSERT INTO library_copies (skill_id, bot_id, version_id, placing_id)
+               VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+            ).run(skillId, botId, has?.id ?? null, placing?.id ?? null);
+          // Made again after a stop, it is on already.
+          if (on && !isOn(skillId, botId)) addSwitch(skillId, botId, true, whoOf(db, from), at);
+          // It has the source's own skill too, which a person agreed gives way at the next run.
+          if (own !== undefined && givesWay(own, copy))
+            giveWay(skillId, botId, own.name, own.wasOn);
+        }
       });
     },
     archiving(skillId, botId, archivedAs) {

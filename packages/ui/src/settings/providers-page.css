@@ -184,17 +184,17 @@
     height: 22px;
   }
 
-  .providers-card .providers-row:has(> .settings-card-state) {
+  .providers-card .providers-row[data-signed-in] {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     row-gap: 3px;
   }
 
-  .providers-row:has(> .settings-card-state) > * {
+  .providers-row[data-signed-in] > * {
     grid-row: 1 / span 2;
   }
 
-  .providers-row:has(> .settings-card-state) > .b-choice-text {
+  .providers-row[data-signed-in] > .b-choice-text {
     grid-area: 1 / 2;
   }
 

@@ -16,7 +16,7 @@ const HOLDS_BLOCKS = new Set<Nodes["type"]>([
 const NOT_SHOWN = /^(?:<br\s*\/?>|<!--[^]*?-->)\s*$/i;
 
 /** A run of characters as long as a device's token, 43 characters, or longer. */
-const LONG_RUN = /[\w-]{43,}/g;
+export const LONG_RUN = /[\w-]{43,}/g;
 const bare = (text: string) => text.replaceAll("_", "");
 
 const times = (text: string, run: string) => text.split(run).length - 1;

@@ -20,6 +20,8 @@ export type HandedFileEntry = {
   sizeBytes: number | null;
   /** The place of its message in the task's history: larger is newer. */
   seq: number;
+  /** On a citation lookup, a document sent by the person reading. */
+  own?: true;
   /** When it was handed over, when the engine says so. */
   at?: number;
   /** The document it is one format of, when the engine recorded it so (`ChatFile.document`). */
@@ -27,7 +29,12 @@ export type HandedFileEntry = {
 };
 
 /** The task's handed-over files, newest first, at most `MAX_HANDED_FILES`; `total` counts all. */
-export type HandedFileList = { files: HandedFileEntry[]; total: number };
+export type HandedFileList = {
+  files: HandedFileEntry[];
+  total: number;
+  /** When read a page at a time, the place to ask after, null on the last page. */
+  next?: number | null;
+};
 
 const KINDS = new Set(["file", "audio", "video"]);
 const ID = /^[\w.:-]{1,256}$/;

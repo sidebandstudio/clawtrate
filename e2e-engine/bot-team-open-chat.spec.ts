@@ -261,7 +261,7 @@ test("#4322: Stop all ends the lead and both helpers, and the card says how it f
   const card = page.getByTestId("team-stopped");
   await expect(card.getByRole("listitem")).toHaveText([
     /^PipStopped after /,
-    /^JuneStopped while it waited for you\. Its request is closed$/,
+    /^JuneStopped while waiting$/,
     /^OttoStopped after /,
   ]);
   await expect(page.locator("[data-decision]")).toHaveCount(0);

@@ -366,9 +366,9 @@ export function macComputer(
         if (status !== "ready") close();
         if (action.action === "check" || status !== "ready") return { status };
         if (action.action === "quiet") {
-          const quiet = !person || (await person.quiet(stop));
+          const busy = await person?.busy(stop);
           stop.throwIfAborted();
-          if (!quiet) return { status: "person" };
+          if (busy) return { status: "person" };
           return { status: !picture || used() ? "stale" : "ready" };
         }
         stop.throwIfAborted();
@@ -535,7 +535,12 @@ export function macComputer(
           sending = true;
           person?.sending(part);
           const followed = last && part.action === "type" ? follow(stop) : undefined;
-          const { details } = await session.call(name, { ...args, target }, stop);
+          const { details } = await session
+            .call(name, { ...args, target }, stop)
+            .catch((error: unknown) => {
+              void followed?.();
+              throw error;
+            });
           const left = await followed?.();
           const meanwhile = await person?.sent(stop);
           // Kept with the look as it is seen, whatever the times say or a later question can't.
@@ -572,7 +577,11 @@ export function macComputer(
         }
         return { status: confirmed ? "confirmed" : "sent" };
       } catch (error) {
-        if (error instanceof NotInFront && !stop.aborted) return { status: "behind" };
+        if (error instanceof NotInFront && !stop.aborted) {
+          // The driver refused this piece before sending it. Earlier pieces still count.
+          sending = false;
+          return partly({ status: "behind" });
+        }
         close();
         if (sending) person?.over();
         if (error instanceof CaptureConfirmationRequired) return { status: "confirmation" };

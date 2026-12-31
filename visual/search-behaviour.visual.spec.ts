@@ -5,12 +5,24 @@
 // the palette is checked against a real engine in e2e-engine/search.spec.ts.
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
+import { savedRecord } from "../packages/ui/src/appearance/theme-file.ts";
+import { THEMES, type Theme } from "../packages/ui/src/appearance/themes.ts";
+import { contextFor, keysIn, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const DRAWER = SIZES.find((size) => size.name === "1100")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 const BASE = `gateway=on&scene=main&${OTTO_DISK}&search=on&routines=on`;
+
+const iris = THEMES.find((theme) => theme.id === "iris")!;
+/** A theme whose selected color is fully transparent. */
+const CLEAR: Theme = {
+  ...iris,
+  id: "custom-c0dec0dec0dec0de",
+  name: "Harbour",
+  saved: true,
+  light: { ...iris.light, tokens: { "--bg-selected": "#ffffff00" } },
+};
 
 const palette = (page: Page) => page.getByTestId("search-palette");
 const field = (page: Page) => palette(page).getByRole("combobox", { name: "Search" });
@@ -191,6 +203,7 @@ for (const size of [WIDE, PHONE])
       await page.keyboard.press("ControlOrMeta+,");
       const find = page.getByRole("button", { name: "Search settings" });
       const list = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+      const named = await keysIn(page);
       for (const term of ["text size", "zoom"]) {
         await find.click();
         await expect(field(page)).toHaveValue("");
@@ -206,7 +219,7 @@ for (const size of [WIDE, PHONE])
           ["⌘0", "Actual size"],
         ] as const) {
           const row = list.locator("dl > div", { hasText: does });
-          await expect(row).toHaveText(`${keys}${does}`);
+          await expect(row).toHaveText(`${named(keys)}${does}`);
           await expect(row).toBeInViewport({ ratio: 1 });
         }
         await page.keyboard.press("Escape");
@@ -906,6 +919,29 @@ test("F-033: Enter that confirms an input method's text doesn't open the active 
 
 test.describe("at phone width", () => {
   test.use(contextFor(PHONE, "light"));
+
+  test("#7410: the selected result stays visible with a transparent fill", async ({ page }) => {
+    await page.addInitScript(
+      ({ record, id }) => {
+        localStorage.setItem("clawtrate.saved-themes", JSON.stringify([record]));
+        localStorage.setItem("clawtrate.themes", JSON.stringify({ dark: id, light: id }));
+      },
+      { record: savedRecord(CLEAR), id: CLEAR.id },
+    );
+    await search(page, "router");
+    const task = options(page, "tasks").first();
+    const message = options(page, "messages").first();
+    await expect(message).toBeVisible();
+    await expect(task).toHaveAttribute("aria-selected", "true");
+    await expect(task).toHaveCSS("background-color", "rgba(255, 255, 255, 0)");
+    await expect(task).toHaveCSS("outline-style", "solid");
+    await page.keyboard.press("ArrowDown");
+    await expect(field(page)).toBeFocused();
+    await expect(task).toHaveCSS("outline-style", "none");
+    await expect(message).toHaveAttribute("aria-selected", "true");
+    await expect(message).toHaveCSS("outline-style", "solid");
+    await expect(message).toHaveCSS("outline-width", "2px");
+  });
 
   test("F-033: Tab reaches Cancel, and Enter on it closes search without opening a result", async ({
     page,

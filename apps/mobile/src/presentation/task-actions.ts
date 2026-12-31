@@ -137,7 +137,16 @@ export function taskMenu(
   return {
     title: task.title,
     rows: actions.map((action) => ({
-      id: `task:${action}`,
+      id:
+        action === "mark"
+          ? unread
+            ? "task:mark-read"
+            : "task:mark-unread"
+          : action === "pin" && task.pinned
+            ? "task:unpin"
+            : action === "archive" && isActive(task)
+              ? "task:stop-archive"
+              : `task:${action}`,
       title: heldTaskWords(action, task, unread),
       symbol: taskSymbol(action, task, unread),
       ...(action === "archive" && { subtitle: settleNote(task) }),

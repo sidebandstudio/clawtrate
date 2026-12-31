@@ -10,7 +10,7 @@ import { z } from "zod";
 import {
   SETTINGS,
   settingCardId,
-  settingNotTheOwner,
+  ownerChangeRefusal,
   type SettingEntry,
   type SettingWords,
 } from "../setting-changes.ts";
@@ -24,7 +24,15 @@ import { commandScope } from "../wire/scopes.ts";
 import { AGENT_NAMES } from "../wire/subscription-name.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "./asking.ts";
 import { SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
-import { defineTool, goesOn, refuse, runningTurn, ToolRefusal, type ToolContext } from "./tool.ts";
+import {
+  defineTool,
+  goesOn,
+  refuse,
+  receiptRefusal,
+  runningTurn,
+  ToolRefusal,
+  type ToolContext,
+} from "./tool.ts";
 
 const ALLOW = "allow_once";
 /** Allow and Don't allow, never Always allow: a yes is for this one change. */
@@ -108,11 +116,12 @@ export function heldToOwner(context: ToolContext, setting: string): void {
   heldToRun(context);
   const { record, turnId } = context;
   if (turnId === undefined || !record.view((state) => ownersTurn(state, turnId)))
-    refuse(settingNotTheOwner(SETTINGS[setting]!.place));
+    refuse(ownerChangeRefusal(setting));
 }
 
 /**
- * Puts the card up and returns once the person allowed it; else refuses, with nothing done. `who`:
+ * Puts the card up and returns once the person allowed it, with the record's sequence as the card
+ * came: what they had seen. Else it refuses, with nothing done. `who`:
  * whose Allow it takes, when that isn't only with a team the owner's alone.
  */
 export async function ask(
@@ -120,7 +129,7 @@ export async function ask(
   key: string,
   words: Pick<SettingWords, "card" | "whole">,
   who?: { ownerOnly: true } | { byOwner: true },
-): Promise<void> {
+): Promise<number> {
   const { record } = context;
   const turnId = runningTurn(context);
   const request = {
@@ -136,11 +145,12 @@ export async function ask(
     // As every tool's card: tied to its call's item when the call is known by one.
     ...(context.itemId !== undefined && { itemId: context.itemId }),
   };
-  const answer = await context.awaitAnswer(
-    turnId,
-    request.requestId,
-    () => context.commit("turn.request", request).events.length > 0,
-  );
+  let seen = 0;
+  const answer = await context.awaitAnswer(turnId, request.requestId, () => {
+    const [shown] = context.commit("turn.request", request).events;
+    seen = shown?.sequence ?? seen;
+    return shown !== undefined;
+  });
   if (answer === undefined) {
     if (record.view((state) => state.request(turnId, request.requestId))?.status === "open")
       context.commit("turn.request", { ...request, status: "dismissed", unanswered: true });
@@ -148,6 +158,7 @@ export async function ask(
   }
   if (!("optionId" in answer) || answer.optionId !== ALLOW) return refuse(DECLINED);
   heldToRun(context);
+  return seen;
 }
 
 /**
@@ -182,7 +193,7 @@ export async function changeSetting(
     if (!same) refuse(CHANGED);
   }
   const result = context.commit("setting.change.bot", payload);
-  if (result.receipt.status === "refused") return refuse(result.receipt.error ?? NOT_SAVED);
+  if (result.receipt.status === "refused") throw receiptRefusal(result.receipt, NOT_SAVED);
   // Read back from the record.
   const read = now(context, setting, of, to);
   if (!isDeepStrictEqual(read.from, to))

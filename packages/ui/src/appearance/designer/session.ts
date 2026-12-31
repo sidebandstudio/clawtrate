@@ -133,6 +133,8 @@ export type DesignerState = Draft & {
   asking: boolean;
   /** Why the last question gave no theme, in plain words; "" when it did. */
   failure: string;
+  signIn?: string | undefined;
+  signInOn?: string | null | undefined;
   /**
    * What the store said of something the card did that worked, such as an Undo that lasts for this
    * session: shown quietly, never as an error. "" when there is none.
@@ -279,7 +281,7 @@ export type AskOutcome =
 const TYPED = "theme-question";
 
 export function createDesignerSession(
-  bridge: Pick<ClawtrateBridge, "invoke">,
+  bridge: Pick<ClawtrateBridge, "invoke"> & Partial<Pick<ClawtrateBridge, "getState">>,
   clock: DesignerClock = SYSTEM_CLOCK,
   /** What an earlier start left in the box. */
   question = "",
@@ -368,7 +370,7 @@ export function createDesignerSession(
     if (text === "") return { empty: true };
     if (out !== null) return { busy: true };
     if (images.length && !choice.recipient) {
-      change({ failure: NO_IMAGES });
+      change({ failure: NO_IMAGES, signIn: undefined });
       return { failure: NO_IMAGES };
     }
     dismiss();
@@ -391,7 +393,7 @@ export function createDesignerSession(
           replace.wallpaper !== picture?.id ||
           picture.generated))
     ) {
-      change({ failure: SELECTION_CHANGED });
+      change({ failure: SELECTION_CHANGED, signIn: undefined });
       return { failure: SELECTION_CHANGED };
     }
     if (
@@ -402,7 +404,7 @@ export function createDesignerSession(
     ) {
       const failure =
         "Studio couldn’t verify the ChatGPT connection for images. Your theme is unchanged.";
-      change({ failure });
+      change({ failure, signIn: undefined });
       return { failure };
     }
     let finish!: (why: "late" | "stopped") => void;
@@ -430,6 +432,7 @@ export function createDesignerSession(
     unsaved = undefined;
     change({
       asking: true,
+      signIn: undefined,
       ...(options.fromChat ? { fromChat: true } : {}),
       ...(typed && state.fresh ? { replaced: null } : {}),
       ...(images.length && !retry ? { sendingTo: choice.recipient! } : {}),
@@ -447,7 +450,8 @@ export function createDesignerSession(
       },
     );
     let prepared: DesignedTheme | undefined;
-    let artFailure: string | undefined;
+    const askedOn = bridge.getState?.().connection.gatewayId;
+    let artFailure: { refused: string; signIn?: string } | undefined;
     let end: AgentAskEnd | "late" | "stopped" | undefined;
     try {
       end = retry
@@ -484,7 +488,7 @@ export function createDesignerSession(
                     if (out === asked) change({ artwork: at });
                   },
                 );
-                if ("refused" in result) artFailure = result.refused;
+                if ("refused" in result) artFailure = result;
                 else prepared = result.theme;
                 return first;
               }),
@@ -498,7 +502,11 @@ export function createDesignerSession(
     const failed = (failure: string, name = current?.name ?? "New theme"): AskOutcome => {
       out = null;
       if (away()) notice = { text: `Studio couldn't finish “${name}”. Your theme is unchanged.` };
-      change({ asking: false, failure });
+      const signIn =
+        end && typeof end === "object" && "refused" in end && end.kind === "signed-out"
+          ? choice.subscription
+          : artFailure?.signIn;
+      change({ asking: false, failure, signIn, signInOn: askedOn });
       return { failure };
     };
     if (end === "late") return failed(long ? lateFinish(long.totalMs) : TOO_LONG);
@@ -518,7 +526,7 @@ export function createDesignerSession(
         return failed("The model couldn’t create the theme. Try again or pick a different model.");
       return failed(failureOf(end, long, choice.effort));
     }
-    if (artFailure) return failed(artFailure);
+    if (artFailure) return failed(artFailure.refused);
     let theme: DesignedTheme | undefined;
     if (request && !retry) {
       const reply = checkExtendedTheme(end.answer, request);

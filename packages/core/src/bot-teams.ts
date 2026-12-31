@@ -105,6 +105,8 @@ export interface TeamAsked {
   botId: string;
   asked: TeamAskedBy;
   state: "queued" | "working" | "waiting" | "answered" | "no-reply" | "failed" | "stopped" | "gone";
+  /** A question this person can still answer after the run ended. Absent on older engines. */
+  openQuestion?: boolean;
   /** What its run did so far, its thinking left out. */
   actions: number;
   /**

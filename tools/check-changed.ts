@@ -116,6 +116,7 @@ const FILE_TESTS = new Map([
   ["e2e-packaged/background-update/stand-in-codex.mjs", ["test/background-update.test.ts"]],
   ["playwright.packaged.config.ts", ["test/packaged-overlay-diagnostics.test.ts"]],
   ["visual/fixture.ts", ["test/visual-pictures.test.ts"]],
+  ["test/iphone-engine.json", ["test/iphone-engine.test.ts"]],
   ["test/settings-parity.json", ["test/settings-parity.test.ts"]],
   ["packages/core/src/bridge.ts", ["test/settings-parity.test.ts"]],
   [
@@ -149,6 +150,7 @@ export const RULE_TESTS = [
   "test/ci-plan.test.ts",
   "test/ci-windows-gate.test.ts",
   "test/fast-mode-writes.test.ts",
+  "test/iphone-engine.test.ts",
   "test/no-machine-openclaw.test.ts",
   "test/parity.test.ts",
   "test/reader-tools.test.ts",
