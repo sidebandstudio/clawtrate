@@ -731,6 +731,32 @@ export interface AnsweredRequest {
 /** How much of the message it answers a reply keeps. */
 export const REPLY_PREVIEW_CHARS = 512;
 
+/**
+ * What a person said into the run of their message `first`, that one first and the rest in order:
+ * what Try again sends, by the engine's own rule, so that an app can say how many go. `turnIds`: the
+ * run and those it retries. A message that got a run of its own is in none of them, and one that
+ * `went` again by itself has gone already.
+ */
+export function saidInto(
+  first: Message,
+  turnIds: ReadonlySet<string>,
+  messages: readonly Message[],
+  went: (messageId: string) => boolean,
+): Message[] {
+  const more = messages.filter(
+    (each) =>
+      each.id !== first.id &&
+      each.role === "person" &&
+      // A client sent it: no routine's, no other bot's and none of the engine's own words.
+      each.commandId !== null &&
+      each.turnId !== null &&
+      turnIds.has(each.turnId) &&
+      each.from?.you === first.from?.you &&
+      !went(each.id),
+  );
+  return [first, ...more];
+}
+
 /** A message's `commandId` is at most this long, as a command's id is; a client drops a longer one. */
 export const MAX_MESSAGE_COMMAND_ID_CHARS = 256;
 
@@ -5437,6 +5463,11 @@ export type ServerFrame =
       routineRestore?: true;
       /** A message a used-up plan stopped can go again at the reset (`message.at-reset`). */
       sendsAtReset?: true;
+      /**
+       * A message sent again (`message.send`'s `again`, `message.at-reset`) takes along all the
+       * person said into its run (`saidInto`). An engine without this sends the first one alone.
+       */
+      sendsRunAgain?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
       /** A person can schedule a message in a bot team's own chat (`checkin.team.create`). */
