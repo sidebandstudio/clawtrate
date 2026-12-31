@@ -43,7 +43,8 @@
       - button "Use mac-mini"
     - listitem:
       - paragraph: gamebox
-      - paragraph: Clawtrate can't run bots on Windows yet.
+      - paragraph: Runs Windows, so it connects with a setup code from Clawtrate there, not over SSH.
+      - button "Connect with a code"
     - listitem:
       - button "Another computer A server or another computer, over SSH or with a setup code"
   - button "Skip for now"
