@@ -71,7 +71,7 @@ import {
 import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import { requireKeptEdit } from "./edit-waiting.ts";
 import { Avatar } from "./Avatar.tsx";
-import { chipsPart, readDraftChips, writeDraftChips } from "./draft-chips.ts";
+import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
 import { useAnswerMask } from "./answer-mask.tsx";
 import { DraftReturn } from "./draft-return.ts";
 import { useDraftsFull } from "./draft-copy.ts";
@@ -80,7 +80,6 @@ import { NextRun } from "./NextRun.tsx";
 import {
   givenBack,
   HAND_TO_WORDS,
-  handToIn,
   handToOf,
   keptHandTo,
   readDraftHandTo,
@@ -117,16 +116,15 @@ import { sameShown, screenStamp, shownStamp, type ShownStamp } from "./stamp.ts"
 import { collectPieces } from "./reduced-picture.ts";
 import { collectBytes } from "./work/content.ts";
 import {
-  allChoices,
   changeChoices,
+  choose,
   draftAnew,
   draftArrived,
   draftChoices,
   drawnNoMore,
-  entryParts,
-  holdsKept,
+  hereOnly,
   isSecretDraft,
-  keepAll,
+  isTaken,
   keepHere,
   keptAfterAll,
   keptDraft,
@@ -134,6 +132,7 @@ import {
   letGoTyped,
   showsWords,
   markArrived,
+  markTaken,
   finishMove,
   moveKept,
   needsRecipient,
@@ -158,22 +157,24 @@ import {
   holdFilesOf,
   isHere,
   isOnlyHere,
-  joinFiles,
+  isSavedFile,
   keepFiles,
   keepRefused,
   keepsFilesAway,
   keptFilesOf,
   letGoFiles,
+  lendFiles,
   letGoIds,
   limitPreviews,
   mayHaveLeft,
-  moveStuck,
+  moveFiles,
   onFilesChanged,
   onStuckFiles,
   refusedFilesOf,
   restoredReading,
   savingFile,
   type Attached,
+  settleFiles,
   storeFilesAgain,
   stuckFilesOf,
   sureOfFiles,
@@ -368,9 +369,9 @@ const linkRefusalOf = (error: unknown) => ({
 function readDraftTasks(key: string): string[] {
   return draftTasks.get(key) ?? readDraftList(`clawtrate.draft-tasks.${key}`);
 }
-export function writeDraftTasks(key: string, keys: string[]): void {
+export function writeDraftTasks(key: string, keys: string[], lasts = true): void {
   draftTasks.set(key, keys);
-  writeDraftList(`clawtrate.draft-tasks.${key}`, keys);
+  if (lasts) writeDraftList(`clawtrate.draft-tasks.${key}`, keys);
 }
 /** The tasks added to the draft of `key`, here or in another window. */
 export const allDraftTasks = (key: string): string[] => [
@@ -507,26 +508,29 @@ function joined(shown: string, other: string): string {
   }
 }
 
-/** Whether the storage has anything of the draft `key`, or doesn't say any more. */
-function mayKeep(key: string): boolean {
-  try {
-    return holdsKept(key);
-  } catch {
-    // One that never could be read has nothing of it.
-    return !canReadFiles(key);
+/** By the key of a draft that the storage didn't take whole, what empties the one that went in with it. */
+const owed = new Map<string, () => void>();
+onUnkept(() => {
+  for (const [key, empty] of [...owed]) {
+    if (unkeptDrafts().has(key)) continue;
+    owed.delete(key);
+    // Kept there now, or sent. One only let go of here leaves both as they are kept.
+    if (typedHere(key)) empty();
   }
-}
+});
+const fileIds = (files: readonly Attached[]) => files.map(({ info, key }) => info?.id ?? key);
 
 /**
  * A bot's main conversation, drawn as a stand-in at the bot's own key until the engine lists it under
  * its own id (#3784): what the stand-in's draft holds follows it there, its words, the bot they go
  * to, a chosen command, linked tasks, file names, files and passages. A draft kept there already
  * stays first, and the stand-in's goes under it (`joined`). Nothing is sent. True when the box drawn
- * for the stand-in shows what the conversation's holds now.
+ * for the stand-in shows what the conversation's holds now: only files aren't read again there.
  *
- * The app may end after any step (#8676). All of it is kept there before any of it goes here, and
- * moved a second time it is there once, so a start that finds some at both goes on with the move.
- * Where the storage doesn't take it all, or can't be read, both stay as they were until the next try.
+ * All of it is kept there before the stand-in's is emptied (#8676). Files are known by their ids, and
+ * words by a mark of the very ones that were taken (`markTaken`), so a start that finds both goes on
+ * with the move. What the storage refuses is joined in this window, and stays kept as it was until it
+ * is taken or sent.
  */
 export function followDraft(
   scope: string | null,
@@ -536,36 +540,20 @@ export function followDraft(
 ): boolean {
   if (from === to) return false;
   const [was, now] = [`${scope ?? ""}|${from}`, `${scope ?? ""}|${to}`];
+  // Another window may have taken what is held here to the conversation already, and then left
+  // nothing kept at the stand-in.
+  const arrived = draftArrived(was) && keptDraft(was) === "";
+  if (arrived) finishMove(was, now);
   const draftAt = (key: string, task: string) => ({
     text: readDraft(key),
-    ...allChoices(key),
-    handTo: handToIn(allChoices(key).to),
+    app: readDraftApp(key),
+    handTo: readDraftHandTo(key),
     chips: readDraftChips(key),
-    tasks: readDraftTasks(key),
+    tasks: allDraftTasks(key),
     names: readDraftList(`clawtrate.draft-files.${key}`),
     files: keptFilesOf(scope, task),
   });
   // Passages are kept by their task, wherever the words are, and say nothing of where those go.
-  type Parts = Pick<ReturnType<typeof draftAt>, "chips" | "tasks" | "names" | "files">;
-  const idOf = ({ info, key }: Attached) => info?.id ?? key;
-  /** What isn't words, of a draft there and the one that goes in after it, each once. */
-  const withThose = (first: Parts, then: Parts): Parts => ({
-    chips: [
-      ...first.chips,
-      ...then.chips.filter(({ insert }) => !first.chips.some((each) => each.insert === insert)),
-    ],
-    tasks: [...new Set([...first.tasks, ...then.tasks])],
-    names: [...new Set([...first.names, ...then.names])],
-    files: [
-      ...first.files,
-      ...then.files.filter((file) => !first.files.some((each) => idOf(each) === idOf(file))),
-    ],
-  });
-  /** Whether the stand-in's box shows `all`: else its next change would take the rest off unseen. */
-  const showsAll = (all: Parts, shown: Parts) =>
-    (["chips", "tasks", "names", "files"] as const).every(
-      (part) => all[part].length === shown[part].length,
-    );
   const holds = ({ text, handTo, chips, tasks, files }: ReturnType<typeof draftAt>) =>
     text !== "" || handTo !== null || chips.length > 0 || tasks.length > 0 || files.length > 0;
   // Left at the stand-in when storage had no room: tried again.
@@ -576,6 +564,8 @@ export function followDraft(
   const chosen = readDraftHandTo(was) !== null || readDraftApp(was) !== null;
   if (drawn ? keptDraft(was) !== drawn : !chosen) drawnNoMore(was);
   const [box, there] = [draftAt(was, from), draftAt(now, to)];
+  /** What is kept there goes in too, unless storage didn't take this window's own. */
+  const takesAll = secretAnswerTo(now) !== null || !unkeptDrafts().has(now);
   /** What the words that go in with the stand-in's are for. */
   const theirs: (string | null)[] = [];
   // With what another window keeps there, unless storage didn't take this one's own.
@@ -585,30 +575,29 @@ export function followDraft(
     there.text = joined(there.text, others);
     if (others.trim() !== "") theirs.push(keptAnswers(now));
   }
-  // Another window may have taken what is held here to the conversation already, and then left
-  // nothing kept at the stand-in.
-  const arrived = draftArrived(was) && keptDraft(was) === "";
-  if (arrived || !(holds(box) || earlierWords(was) || quotesKeptAt(gatewayId, from))) {
-    if (arrived) finishMove(was, now);
-    movePrivate(was, now);
+  const shown = fileIds(box.files);
+  /** The open box may stay: its next change is kept for all the files, and those it shows alone. */
+  const showsAll = (files: readonly Attached[]) =>
+    fileIds(files).toSorted().join() === shown.toSorted().join();
+  const isTold = isTaken(was) && box.text === keptDraft(was);
+  if (arrived || isTold) {
     takeEarlier(was);
     if (box.text && box.text === there.text && box.app !== null && there.app === null)
-      writeDraftApp(now, box.app);
+      writeDraftApp(now, (there.app = box.app));
+    // The words are there. Only what is still kept here follows them.
+    const files = box.files.filter((file) => isSavedFile(was, file));
+    const tasks = readDraftList(`clawtrate.draft-tasks.${was}`);
+    Object.assign(box, { text: "", handTo: null, app: null, files, tasks });
+  }
+  if (!isTold && !(holds(box) || earlierWords(was) || quotesKeptAt(gatewayId, from))) {
+    movePrivate(was, now);
     letGoTyped(was);
     arrivedAt.set(was, now);
     setDraftAnswers(was, null);
     moveQuotes(gatewayId, from, to);
     // With nothing at either, the box stays too: a file picker may be open over it (#6789).
-    const empty = !holds(box) && !holds(there) && there.names.length === 0;
-    if (drawn === "") return empty;
-    return drawn === there.text && showsAll(withThose(there, box), box);
-  }
-  // Words of its own that only this window has: the box shows those. What the storage has of the
-  // stand-in's waits there until these are kept. With nothing there, both are one here, as they are.
-  const isHereAlone = secretAnswerTo(now) === null && unkeptDrafts().has(now);
-  if (isHereAlone && mayKeep(was)) {
-    arrivedAt.delete(was);
-    return false;
+    const empty = !holds(there) && there.names.length === 0;
+    return (drawn === "" ? empty : drawn === there.text) && showsAll(there.files);
   }
   const answers = secretAnswerTo(was);
   const mixed = isMixed(was) ? ({ mixed: true } as const) : {};
@@ -617,58 +606,24 @@ export function followDraft(
   if (answers !== null) putAside(was, others);
   const mine = { text: answers === null ? joined(box.text, others) : box.text, handTo: box.handTo };
   // What all of it is for in one draft, read before any of it moves.
-  const own = together(draftAnswers(was), ...(others.trim() === "" ? [] : [keptAnswers(was)]));
-  const copies = [...privateCopies(was, now), ...quoteCopy(gatewayId, from, to)];
-  const moved = [was, now].every(canReadFiles) && moveKept(was, now, holds(there), ...copies);
+  const own = isTold
+    ? draftAnswers(now)
+    : together(draftAnswers(was), ...(others.trim() === "" ? [] : [keptAnswers(was)]));
+  const marks = privateCopies(was, now);
+  const canRead = [was, now].every(canReadFiles);
+  // Storage can't speak for words it didn't take.
+  const moved =
+    arrived || isTold || !canRead || unkeptDrafts().has(now)
+      ? "join"
+      : moveKept(was, now, holds(there), ...marks, ...quoteCopy(gatewayId, from, to));
   if (moved === true && holds(there)) {
-    Object.assign(there, { text: "", handTo: null, to: null, app: null });
-    Object.assign(there, { chips: [], tasks: [], files: [], names: [] });
+    Object.assign(there, { text: "", handTo: null, chips: [], tasks: [], files: [], names: [] });
     theirs.length = 0;
   }
-  const isJoined = holds(there);
-  if (isJoined) theirs.push(draftAnswers(now));
+  if (holds(there)) theirs.push(draftAnswers(now));
   const meant = together(own, ...theirs);
-  const alone = there.text.trim() === "" && (mine.text.trim() !== "" || !there.handTo);
-  const both = givenBack(there, mine);
-  const beside = secretAnswerTo(now) !== null;
-  if (beside) both.refused = there.text;
-  if (answers !== null) both.typed = mine.text;
-  // A message never goes in with a secret there.
-  const under = beside && answers === null ? both.refused : joined(both.refused, both.typed);
-  const text = alone ? mine.text : answers === null ? under : `${both.refused}\n\n${both.typed}`;
-  const handTo = alone ? mine.handTo : both.handTo;
-  // One tag covers the whole draft. Words for different apps are together without one.
-  const oneApp =
-    there.text.trim() && there.app !== box.app ? "" : (box.app ?? (there.app === null ? null : ""));
-  const goesTo = {
-    to: [mine.text && box.to, there.to].includes("null")
-      ? "null"
-      : handTo && JSON.stringify(handTo),
-    app: !isJoined ? box.app : mine.text ? oneApp : there.app,
-  };
-  const all = withThose(there, box);
-  const isShown =
-    text === drawn && showsAll(all, box) && goesTo.to === box.to && goesTo.app === box.app;
-  /** Has the storage keep both drafts there. */
-  const joins = (): boolean => {
-    // Of a secret answer it only ever has the message set aside for that, which names no bot.
-    const isSecret = isSecretDraft(was) || isSecretDraft(now);
-    const words = isSecret ? joined(keptDraft(now), keptDraft(was)) : text;
-    const keeps = isSecret && box.to !== there.to ? { ...goesTo, to: "null" } : goesTo;
-    const list = (part: string, values: string[]) =>
-      [
-        `clawtrate.draft-${part}.${now}`,
-        values.length > 0 ? JSON.stringify(values) : null,
-      ] as const;
-    const undo = keepAll([
-      ...[...copies, chipsPart(now, all.chips), list("tasks", all.tasks), list("files", all.names)],
-      ...entryParts(now, words, meant, keeps),
-    ]);
-    if (undo && joinFiles(was, now, all.files)) return true;
-    undo?.();
-    return false;
-  };
-  if (!(moved === "join" ? isHereAlone || joins() : moved)) {
+  // A part copied there before the app closed is no reason to show less than both.
+  if (!moved && !holds(there)) {
     arrivedAt.delete(was);
     arrivedAt.set(now, was);
     takeOver(was);
@@ -682,37 +637,80 @@ export function followDraft(
   }
   movePrivate(was, now);
   arrivedAt.set(was, now);
-  if (!isHereAlone) takeOver(now);
-  changeChoices(now, goesTo);
-  // What went there of a draft that holds a secret answer is what is set aside from it.
-  if (answers !== null && !isJoined) writeEntry(now, "", false, earlierWords(was), own);
-  moveEarlier(was, now);
+  if (takesAll) takeOver(now);
+  const app = readDraftApp(now);
+  // One tag covers the whole draft. Words for different apps are together without one.
+  const oneApp =
+    there.text.trim() && app !== box.app ? "" : (box.app ?? (app === null ? null : ""));
+  const alone = there.text.trim() === "" && (mine.text.trim() !== "" || !there.handTo);
+  const both = givenBack(there, mine);
+  const beside = secretAnswerTo(now) !== null;
+  if (beside) both.refused = there.text;
+  if (answers !== null) both.typed = mine.text;
+  const handTo = alone ? mine.handTo : both.handTo;
+  const asks = needsRecipient(now) || (mine.text !== "" && needsRecipient(was));
+  const goesTo = {
+    to: asks ? "null" : handTo && JSON.stringify(handTo),
+    app: !holds(there) ? box.app : box.text ? oneApp : app,
+  };
+  let text = alone ? mine.text : joined(both.refused, both.typed);
+  const write = () => {
+    // What went there of a draft that holds a secret answer is what is set aside from it.
+    if (answers !== null && !holds(there)) writeEntry(now, "", false, earlierWords(was), own);
+    moveEarlier(was, now);
+    let at: Written["at"];
+    if (!alone && answers !== null) {
+      if (both.refused !== there.text) writeWords(now, both.refused, { answers: null });
+      text = `${both.refused}\n\n${both.typed}`;
+      at = { from: both.refused.length, to: text.length };
+    } else if (!alone && beside) {
+      // Never in with a secret there.
+      putAside(now, both.typed);
+      text = there.text;
+    }
+    writeWords(now, text, { answers, ...mixed, at, meant });
+  };
+  const ids = fileIds(there.files);
+  const files = [...there.files, ...box.files.filter((file) => !ids.includes(fileIds([file])[0]!))];
+  const canKeep = moveFiles(was, now, files) && canRead && moved !== false;
+  choose(now, goesTo);
+  if (canKeep) write();
+  else hereOnly(write);
+  const isKept =
+    canKeep && unkeptDrafts().get(now) !== Infinity && (!isSecretDraft(now) || keepsOwn(now));
+  const added = box.chips.filter(
+    (chip) => !there.chips.some((each) => each.insert === chip.insert),
+  );
+  writeDraftChips(now, [...there.chips, ...added], false);
+  writeDraftTasks(now, [...new Set([...there.tasks, ...box.tasks])], false);
+  markTaken(was, isKept);
   letGoTyped(was);
-  takeOver(was);
-  // The words first: without what they are for, a move that goes on would have them as others.
-  writeEntry(was, "", false, "", null);
-  changeChoices(was, { to: null, app: null });
-  writeDraftChips(was, []);
-  writeDraftTasks(was, []);
-  writeDraftList(`clawtrate.draft-files.${was}`, []);
-  moveStuck(was, now);
-  keepFiles(scope, from, []);
-  let at: Written["at"];
-  if (!alone && answers !== null) {
-    if (both.refused !== there.text) writeWords(now, both.refused, { answers: null });
-    at = { from: both.refused.length, to: text.length };
-  } else if (!alone && beside) putAside(now, both.typed);
-  writeWords(now, text, { answers, ...mixed, at, meant });
-  setDraftAnswers(was, null);
-  writeDraftChips(now, all.chips);
-  writeDraftTasks(now, all.tasks);
-  writeDraftList(`clawtrate.draft-files.${now}`, all.names);
-  keepFiles(scope, to, all.files);
+  const empty = () => {
+    if (!isTaken(was)) return;
+    markTaken(was, true);
+    takeOver(was);
+    // The words first: what else is left there is known by itself, and follows them.
+    writeEntry(was, "", false, "", null);
+    changeChoices(was, { to: null, app: null });
+    setDraftAnswers(was, null);
+    writeDraftChips(now, readDraftChips(now));
+    writeDraftChips(was, []);
+    writeDraftTasks(now, readDraftTasks(now));
+    writeDraftTasks(was, []);
+    const names = [was, now].flatMap((key) => readDraftList(`clawtrate.draft-files.${key}`));
+    writeDraftList(`clawtrate.draft-files.${now}`, [...new Set(names)]);
+    writeDraftList(`clawtrate.draft-files.${was}`, []);
+    settleFiles(was, now);
+    if (keptDraft(was) === "") markArrived(was);
+  };
+  if (isKept) empty();
+  else {
+    lendFiles(was, now);
+    owed.set(now, empty);
+  }
   moveWhy(was, now);
   moveQuotes(gatewayId, from, to);
-  // Only now: beside the mark, files still left at the stand-in don't follow any more.
-  if (moved === "join") markArrived(was);
-  return isShown;
+  return text === drawn && showsAll(files);
 }
 
 /** What Edit gives back of a waiting message. */

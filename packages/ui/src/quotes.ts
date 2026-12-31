@@ -300,17 +300,13 @@ export const quotesKeptAt = (gatewayId: string | null, taskKey: string): boolean
   return entryAt(key) !== undefined;
 };
 
-/** The passages kept at `from` as they are to be kept at `to`, after any that are kept there. */
 export function quoteCopy(gatewayId: string | null, from: string, to: string) {
   const key = keyOf({ gatewayId, taskKey: from });
   if (!key || sending.has(key)) return [];
   const target = `${gatewayId}\n${to}`;
   stayed.delete(target);
-  const [{ quotes }, there] = [storedAt(key), storedAt(target)];
-  if (quotes.length === 0) return [];
-  const added = quotes.filter(({ id }) => !there.quotes.some((each) => each.id === id));
-  const all = { session: there.session, quotes: [...there.quotes, ...added] };
-  return [[keptAt(target), JSON.stringify(all)] as const];
+  const { quotes } = storedAt(key);
+  return quotes.length ? [[keptAt(target), JSON.stringify({ quotes })] as const] : [];
 }
 
 /**
@@ -329,10 +325,13 @@ export function moveQuotes(gatewayId: string | null, from: string, to: string, s
   const added = entry.quotes.filter(({ id }) => !before.some((each) => each.id === id));
   held.set(toKey, { session: there?.session, quotes: [...before, ...added] });
   if (stay && !unkept.has(fromKey)) return void stayed.set(toKey, fromKey);
+  keep(toKey, before);
+  const isThere = !unkept.has(toKey);
   held.delete(fromKey);
   const [name, kept] = [keptAt(fromKey), unkept.has(fromKey) ? null : storedAt(fromKey)];
-  // Taken away first: a full store has room for them once, not twice.
   keep(fromKey, entry.quotes);
+  if (isThere) return;
+  // Taken away first: a full store has room for them once, not twice.
   keep(toKey, before);
   if (!unkept.has(toKey) || !kept || before.length > 0) return;
   try {

@@ -1,3 +1,4 @@
+import { digestKey, digestOf } from "@clawtrate/core";
 import { dropEntry, extraEntries } from "./apps/entry-copy.ts";
 
 // Drafts are the person's unsent words: kept per gateway and task for this
@@ -84,16 +85,12 @@ export function drawnNoMore(key: string): void {
   mine.delete(key);
   choices.delete(key);
 }
-/** Who the draft of `key` goes to and its app, for all its words: another window's kept there too. */
-export function allChoices(key: string, here = choices.get(key)): Choices {
-  const kept = keptDraft(key);
-  if (here && (!kept || kept === mine.get(key))) return here;
-  return here ? togetherWith(here, keptChoices(key)) : keptChoices(key);
-}
 /** All the browser keeps for `key` goes into what this window writes there next. */
 export function takeOver(key: string, here = choices.get(key)): void {
-  if (here) choices.set(key, allChoices(key, here));
-  mine.set(key, keptDraft(key));
+  const kept = keptDraft(key);
+  if (here)
+    choices.set(key, kept && kept !== mine.get(key) ? togetherWith(here, keptChoices(key)) : here);
+  mine.set(key, kept);
 }
 /** What stands above and below this window's words in `kept`. With no box drawn, all is as it read it. */
 function around(key: string, kept: string): [above: string, below: string] {
@@ -249,8 +246,11 @@ export function writeEntry(
     const all = theirs || !words ? others : both(both(above, words), below);
     const own = theirs ? "" : words;
     const here = choices.get(key);
+    // Those kept here for another bot wait for the person's choice until these are in their place.
+    const waits = here && words && !others && kept.words && here.to !== keptChoices(key).to;
+    if (waits) saveChoices(key, { ...here, to: "null" }, "");
     try {
-      if (here && words) saveChoices(key, here, others);
+      if (here && words && !waits) saveChoices(key, here, others);
     } catch {
       // Even if the hold or the app won't fit, keep the words.
     }
@@ -263,7 +263,18 @@ export function writeEntry(
     }
     if (!words && here?.to === "null") here.to = null;
     mine.set(key, own);
+    if (waits) changeChoices(key, {});
   });
+}
+let isHereOnly = false;
+/** Runs `change`: what it writes is this window's alone, as where the storage has no room for it. */
+export function hereOnly(change: () => void): void {
+  isHereOnly = true;
+  try {
+    change();
+  } finally {
+    isHereOnly = false;
+  }
 }
 function write(
   key: string,
@@ -276,6 +287,7 @@ function write(
   const memoryOnly = secret || (unkept.get(key) ?? Infinity) < Infinity;
   let since = memoryOnly && text ? Date.now() : 0;
   try {
+    if (isHereOnly) throw new Error("Not to be stored");
     keep(memoryOnly ? earlier : both(earlier, text));
   } catch {
     // Storage may be full or unavailable; the draft still lives for this page.
@@ -376,6 +388,8 @@ function saveChoices(key: string, here: Choices, others: string) {
     else storage().setItem(partAt("-app", key), app);
   }
 }
+/** For the words written next: they are stored with those. */
+export const choose = (key: string, next: Choices): void => void choices.set(key, next);
 export function changeChoices(key: string, change: Partial<Choices>): void {
   const here = { ...draftChoices(key), ...change };
   choices.set(key, here);
@@ -415,16 +429,44 @@ export function draftArrived(key: string): boolean {
   }
 }
 export function markArrived(key: string): void {
-  if (draftArrived(key)) return;
+  taken.delete(key);
   try {
-    storage().setItem(arrivedMark(key), "1");
+    if (storage().getItem(arrivedMark(key)) !== "1") storage().setItem(arrivedMark(key), "1");
   } catch {
+    draftAnew(key);
     arrivedHere.add(key);
+  }
+}
+/**
+ * By the stand-in's key, the very words the browser kept there as its conversation took them in. The
+ * mark says so (`stored`) until they are gone there, and is plain then: the same words written there
+ * later are new ones.
+ */
+const taken = new Map<string, string>();
+const markOf = (key: string): string => {
+  const words = [ENTRY, WORDS_ALONE].map((name) => storage().getItem(name + key));
+  return `taken ${digestKey(digestOf(JSON.stringify(words)))}`;
+};
+export function markTaken(key: string, stored: boolean): void {
+  try {
+    taken.set(key, markOf(key));
+    if (stored) storage().setItem(arrivedMark(key), markOf(key));
+  } catch {
+    // Without the mark, a start after a close right here has them twice.
+  }
+}
+export function isTaken(key: string): boolean {
+  try {
+    const mark = markOf(key);
+    return taken.get(key) === mark || storage().getItem(arrivedMark(key)) === mark;
+  } catch {
+    return false;
   }
 }
 /** The person writes in the box of `key` again: a new draft, not decided yet. */
 export function draftAnew(key: string): void {
   arrivedHere.delete(key);
+  taken.delete(key);
   try {
     storage().removeItem(arrivedMark(key));
   } catch {
@@ -517,59 +559,6 @@ export function moveKept(
   }
   finishMove(from, to);
   return true;
-}
-
-/**
- * Has the browser keep all of `values`, in their order, each under its name, null for none. Gives what
- * puts back what was there. Null where it doesn't take them all, with each put back.
- */
-export function keepAll(
-  values: readonly (readonly [string, string | null])[],
-): (() => void) | null {
-  const were: [string, string | null][] = [];
-  const set = (name: string, value: string | null) =>
-    value === null ? storage().removeItem(name) : storage().setItem(name, value);
-  const back = () => {
-    try {
-      for (const [name, value] of were.splice(0).reverse()) set(name, value);
-    } catch {
-      // The rest stays beside the draft it was copied from, and goes in with it once.
-    }
-  };
-  try {
-    // None at all, as in the iPhone app: then nothing of it can be lost there.
-    if (!storage()) return back;
-    for (const [name, value] of values) {
-      const was = storage().getItem(name);
-      if (was === value) continue;
-      were.push([name, was]);
-      set(name, value);
-      if (storage().getItem(name) !== value) throw new Error("Draft copy was not saved");
-    }
-    return back;
-  } catch {
-    back();
-    return null;
-  }
-}
-/**
- * The draft of `key` as it is to be kept, for `keepAll`. The app may end after any of them: words
- * kept there for another bot wait for the person's choice until the new ones have taken their place.
- */
-export function entryParts(
-  key: string,
-  words: string,
-  answers: string | null,
-  { to, app }: Choices,
-): (readonly [string, string | null])[] {
-  const holds = keptDraft(key) !== "" && keptChoices(key).to !== to;
-  return [
-    [partAt("-hand-to", key), holds ? "null" : to],
-    [partAt("-app", key), app],
-    [ENTRY + key, words ? entryValue(words, answers) : null],
-    [WORDS_ALONE + key, null],
-    [partAt("-hand-to", key), to],
-  ];
 }
 
 /** Told which drafts were dropped, and what the browser kept of them, by its name there. */

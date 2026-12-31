@@ -65,7 +65,8 @@ describe("#3784: a new bot's stand-in draft follows its main conversation", () =
     const { scope, gatewayId } = engine();
     writeDraft(`${scope}|${STAND_IN}`, "Water the beds");
     writeDraft(`${scope}|${LISTED}`, "Pick the beans");
-    const [first, second] = [FILE, { ...FILE, key: "host-2" }];
+    const other = attachedAs({ ...FILE.info!, id: "host-2" });
+    const [first, second] = [FILE, other];
     keepFiles(scope, STAND_IN, [first]);
     keepFiles(scope, LISTED, [second]);
     addQuote({ gatewayId, taskKey: STAND_IN }, PASSAGE);

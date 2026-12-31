@@ -118,7 +118,15 @@ export {
   toBase64,
   utf8Bytes,
 } from "./bytes.ts";
-export { cutText, jsonTextLength, MAX_CUT_PATHS, worstCase, type Bound } from "./bounds.ts";
+export {
+  cutText,
+  digestKey,
+  digestOf,
+  jsonTextLength,
+  MAX_CUT_PATHS,
+  worstCase,
+  type Bound,
+} from "./bounds.ts";
 export * from "./state-bounds.ts";
 export * from "./worst-case.ts";
 export * from "./owners.ts";
