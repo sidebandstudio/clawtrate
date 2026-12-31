@@ -71,13 +71,13 @@ Replace the example below with a real directive before you save this file. Never
 /** One item: its range in the file, the list mark it keeps on a change, and its plain text. */
 export type MemoryItem = { start: number; end: number; lead: string; text: string };
 
-type Block = { start: number; end: number; kind: "text" | "heading" | "comment" | "fence" };
+export type Block = { start: number; end: number; kind: "text" | "heading" | "comment" | "fence" };
 
-const LIST = /^(?:[-*+]|\d+[.)])[ \t]+/;
+export const LIST = /^(?:[-*+]|\d+[.)])[ \t]+/;
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
-function blocks(content: string): Block[] {
+export function blocks(content: string): Block[] {
   const found: Block[] = [];
   // The block being read, and the fence that closes it when it is a fenced block.
   let open: (Block & { fence: string }) | null = null;
@@ -150,28 +150,6 @@ function plain(text: string, kind: Block["kind"]): string {
     .trim();
 }
 
-/**
- * A note that continues past the limit stays out, including its first line. With only
- * free text, keep the last complete line, or the byte prefix for a single long line.
- */
-export function memoryPrefix(content: string, end: number, cut: boolean): string {
-  // If the read ends in indentation, that line may still continue the note. Parse as
-  // though another word follows, but take the prefix only from the actual file.
-  const parts = blocks(cut ? content + "x" : content);
-  const crossing = parts.find((block) => block.start < end && end < block.end);
-  if (!crossing || crossing.kind === "heading" || crossing.kind === "comment")
-    return content.slice(0, end);
-  const notes = parts.some(
-    (block) =>
-      block.start < end &&
-      (block.kind === "fence" ||
-        (block.kind === "text" && LIST.test(content.slice(block.start, block.end)))),
-  );
-  if (notes) return content.slice(0, crossing.start);
-  const line = content.lastIndexOf("\n", end);
-  return content.slice(0, line > 0 ? line : end);
-}
-
 /** The file's items, in order: what the template ships, headings and comments are left out. */
 export function memoryItems(content: string): MemoryItem[] {
   return blocks(content).flatMap((block) => {
@@ -184,6 +162,10 @@ export function memoryItems(content: string): MemoryItem[] {
     return [{ start: block.start, end: block.end, lead, text }];
   });
 }
+
+/** Each item as the file holds it, to tell whether two texts have the same ones. */
+export const memorySources = (content: string): string[] =>
+  memoryItems(content).map(({ start, end }) => content.slice(start, end).trim());
 
 /**
  * An item as the file holds it, without its list mark: what an edit starts from, so a link's
