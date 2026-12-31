@@ -1,9 +1,8 @@
 // The Clawtrate tool that tells a bot what Get help shows a person of a bot (#1649): why it may not
 // answer, from the engine's own facts (`help.check`), looked at afresh, each in a fixed sentence
-// with what can be done about it. Nothing a program wrote is in it, nor a path, an address, a
-// sign-in command or anything of a chat: the only words that aren't Clawtrate's own are names, and
-// it says what those are. It changes nothing. What a run is held to once it has looked is
-// `run-checks.ts`.
+// with what can be done about it. No program output, path, sign-in command or chat goes in it.
+// The engine supplies the link to the control. Names are quoted. The check changes nothing.
+// `run-checks.ts` limits what a bot can do after a check.
 import { z } from "zod";
 import { nameInLine } from "../bots/make.ts";
 import type { BotRow } from "../bots/record.ts";
@@ -24,6 +23,7 @@ import {
 } from "../wire/frames.ts";
 import { botInstalls } from "./install-agent.ts";
 import { botNamed } from "./message-bot.ts";
+import type { SettingTarget } from "../setting-refusal.ts";
 import { agentRow, opensSignIn, SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
 import { defineTool, NO_TURN, refuse, type ToolContext, type ToolPrograms } from "./tool.ts";
 
@@ -56,12 +56,13 @@ export const CHECK_BOT_WORDS = {
 
 /** What a look found: what is wrong, each with what can be done, and what isn't known. */
 interface Found {
+  setting?: SettingTarget;
   wrong: string[];
   unknown: string[];
   fine: string[];
 }
 
-const PERSONS_SIGN_IN = "Only the person can sign it in, in Settings › Providers.";
+const PERSONS_SIGN_IN = "Only the person can sign it in.";
 const MOVE =
   "set_bot_model moves the bot: choose with list_subscriptions one that is signed in and not at " +
   "its limit.";
@@ -100,22 +101,28 @@ function endOf(turn: Turn, program: string): string {
  * Why the bot can't start a run at all, as the engine says it before one (`whyNotRunnable`), each
  * reason in a sentence of its own: no run that failed shows it, as none begins.
  */
-function cantStart(state: StateView, bot: BotRow): string | undefined {
+function cantStart(state: StateView, bot: BotRow): { line: string; choose?: true } | undefined {
   const why = whyNotRunnable(state, { botId: bot.id, model: null });
-  if (why === undefined) return undefined;
+  // A missing folder has its own line below, even when the bot has a subscription.
+  if (why === undefined || bot.failure === "missing") return undefined;
   if (why === NOT_OFFERED_LINE)
-    return (
-      "This version of Clawtrate can't run the bot's program. check_for_update says whether a " +
-      "newer one is out."
-    );
+    return {
+      line:
+        "This version of Clawtrate can't run the bot's program. check_for_update says whether a " +
+        "newer one is out.",
+    };
   if (why === CHOICE_NEEDED_LINE)
-    return "The bot's subscription needs a model chosen. set_bot_model chooses one from list_subscriptions.";
+    return {
+      choose: true,
+      line: "The bot's subscription needs a model chosen. set_bot_model chooses one from list_subscriptions.",
+    };
   if (bot.arriving)
-    return "The bot's move to this computer hasn't finished. Only the person can finish it, or delete the bot.";
-  return (
-    "The bot has no subscription chosen here, so it can't start. Only the person can choose one, " +
-    "under Runs on in the bot's settings."
-  );
+    return {
+      line: "The bot's move to this computer hasn't finished. Only the person can finish it, or delete the bot.",
+    };
+  if (needsSubscription(bot))
+    return { line: "The bot can't start until the person chooses a subscription.", choose: true };
+  return { line: why };
 }
 
 /** The program, on the engine's computer. */
@@ -149,6 +156,12 @@ function program(
   };
   // With no subscription, or one nothing starts on, how the program stands isn't what to repair.
   if (subscription === null || subscription?.homeChanged === true) return;
+  if (state === "not-found" || state === "not-signed-in") {
+    found.setting =
+      state === "not-found" || !subscription || subscription.id === agent
+        ? { place: "agent", id: agent }
+        : { place: "subscription", id: subscription.id };
+  }
   (say[state] ?? (() => found.unknown.push(`Whether ${name} is ready ${on} couldn't be told.`)))();
 }
 
@@ -195,12 +208,12 @@ function rest(
   if (bot.elsewhere !== true && chosen) {
     if (subscription === null)
       found.wrong.push(`The bot's subscription is gone from Clawtrate. ${MOVE}`);
-    else if (subscription.homeChanged)
+    else if (subscription.homeChanged) {
+      found.setting = { place: "confirm-folder", id: subscription.id };
       found.wrong.push(
-        "The folder of the bot's subscription moved or changed, so nothing starts on it. Only the " +
-          "person can confirm it, in Settings › Providers.",
+        "The subscription's folder moved or changed. Only the owner can confirm it.",
       );
-    else if (subscription.out !== null) {
+    } else if (subscription.out !== null) {
       const { until } = subscription.out;
       found.wrong.push(
         `The bot's subscription is at its usage limit${until === null ? "" : ` until ${at(until)}`}. ${MOVE}`,
@@ -306,7 +319,7 @@ export const checkBot = defineTool({
     // As it is after the look, which something may have changed meanwhile.
     const now = record.view((state) => state.bot(row.id)) ?? row;
     const stands = record.view((state) => cantStart(state, now));
-    if (stands !== undefined) found.wrong.push(stands);
+    if (stands !== undefined) found.wrong.push(stands.line);
     // With none chosen, how the one it would start on stands isn't what to repair.
     const chosen = !needsSubscription(now);
     if (answer.bot?.elsewhere === true) elsewhere(answer, found);
@@ -338,7 +351,12 @@ export const checkBot = defineTool({
     const subscription = record.view((state) => state.subscription(now.subscription));
     const section = (title: string, lines: readonly string[]) =>
       lines.length === 0 ? [] : [title, ...lines.map((line) => `- ${line}`)];
-    return [
+    if (
+      stands?.choose ||
+      (chosen && answer.bot?.elsewhere !== true && answer.bot?.subscription === null)
+    )
+      found.setting = { part: "runs-on", botId: now.id };
+    const text = [
       CHECK_BOT_WORDS.names,
       `Bot: ${quoted(row.name)}` +
         (subscription === undefined || !chosen || answer.bot?.elsewhere === true
@@ -359,5 +377,6 @@ export const checkBot = defineTool({
         ? "Tell the person what you found."
         : next,
     ].join("\n");
+    return found.setting ? { text, setting: found.setting } : text;
   },
 });

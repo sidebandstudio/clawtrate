@@ -1,7 +1,7 @@
 // A computer that works for another engine checks that engine's key, however it connects, before it
 // sends its work code or its sign-in. The engine here is reached at made-up addresses that lead to
 // this computer's own; what each was dialled at, and every byte said there, is written down.
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -17,10 +17,12 @@ import {
   runWorkCommand,
   setWork,
   startWork,
+  tellDepartures,
 } from "../src/work.ts";
+import { startEngine } from "../src/start.ts";
 import { testRecord } from "./helpers.ts";
 import { proxyTo } from "./key-session.ts";
-import { manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, serve, SECRET, type Frame, type Peer } from "./socket.ts";
 
 /** Where each made-up host leads, or one path of it: a port of this computer's. */
 const leads = vi.hoisted(() => new Map<string, number>());
@@ -130,6 +132,207 @@ function working(work: string) {
   onTestFinished(end);
   return { clock, lines, end };
 }
+
+/** Starts and restarts the same local app with only stand-ins. */
+function desktopOn(workHome: string, lines: string[] = []) {
+  const local = join(tempDir("app-engine-"), "home");
+  return async () => {
+    const app = await startEngine({
+      home: local,
+      ownerSecret: SECRET,
+      agents: new Map(),
+      env: {},
+      workHome,
+      desktopWork: true,
+      log: (line) => {
+        lines.push(line);
+      },
+    });
+    onTestFinished(() => app.close());
+    return app;
+  };
+}
+
+describe("a work invitation accepted on this Mac", () => {
+  it("#8679: a new work code replaces a pending Leave and the old computer hears it after a restart", async () => {
+    const old = await home();
+    const host = "studio.example.net";
+    const next = await home({ host });
+    const workHome = newWork();
+    setWork(workHome, { limit: "read-only" });
+    await joinHome(
+      workHome,
+      { address: ADDRESS + "#key=" + old.first.pin, engineId: old.engineId },
+      await old.code(),
+      NAME,
+      undefined,
+      true,
+    );
+    old.at.shows = newKey();
+    const launch = desktopOn(workHome);
+    const app = await launch();
+    const prior = app.localWork!({ kind: "read" });
+    if (!prior || prior === "unavailable") throw new Error("The first join is missing.");
+    expect(app.localWork!({ kind: "leave", home: prior })).toBeNull();
+    const waiting = readWork(workHome);
+    const invitation = {
+      host,
+      engineId: next.engineId,
+      via: "key" as const,
+      fingerprint: next.first.pin,
+      code: await next.code(),
+    };
+    expect(await app.joinWork!({ ...invitation, fingerprint: newKey().pin })).toBe("failed");
+    expect(readWork(workHome)).toEqual(waiting);
+    const interrupted = app.joinWork!({ ...invitation, code: await next.code() });
+    setWork(workHome, { on: false });
+    expect(await interrupted).toBe("failed");
+    expect(readWork(workHome)).toEqual(waiting);
+    expect(await app.joinWork!(invitation)).toBe("joined");
+    const active = readWork(workHome);
+    expect(active).toMatchObject({
+      on: true,
+      limit: "read-only",
+      home: { engineId: next.engineId, desktop: true },
+    });
+    await next.linked(active.home!.id);
+    expect(await old.machines()).toMatchObject([{ id: waiting.home!.id, connected: false }]);
+    expect(app.localWork!({ kind: "leave", home: prior })).toBe("unavailable");
+    const pending = join(workHome, "departures.json");
+    const keptNotice = readFileSync(pending, "utf8");
+    expect(keptNotice).not.toContain(invitation.code);
+    expect(keptNotice).not.toContain(active.home!.token);
+    await tellDepartures(workHome, new AbortController().signal);
+    expect(readFileSync(pending, "utf8")).toBe(keptNotice);
+    expect(readWork(workHome)).toEqual(active);
+    await app.close();
+    old.at.shows = old.first;
+    const restarted = await launch();
+    await vi.waitFor(() => expect(existsSync(pending)).toBe(false));
+    expect(await old.machines()).toEqual([]);
+    await next.linked(active.home!.id);
+    expect(restarted.localWork!({ kind: "read" })).toMatchObject({
+      id: next.engineId + "/" + active.home!.id,
+    });
+    expect(readWork(workHome)).toEqual(active);
+    expect(next.said(waiting.home!.token)).toBe(false);
+  });
+
+  it("#8679: a departure started outside the app stays with its program and explains the wait", async () => {
+    const at = await home();
+    const workHome = newWork();
+    await joinHome(
+      workHome,
+      { address: ADDRESS + "#key=" + at.first.pin, engineId: at.engineId },
+      await at.code(),
+      NAME,
+    );
+    at.at.shows = newKey();
+    expect(await leaveHome(workHome)).toBe(false);
+    const app = await desktopOn(workHome)();
+    expect(
+      await app.joinWork!({
+        host: HOST,
+        engineId: at.engineId,
+        via: "key",
+        fingerprint: at.at.shows.pin,
+        code: await at.code(),
+      }),
+    ).toBe("leaving");
+    expect(readWork(workHome).home?.leaving).toBe(true);
+  });
+
+  it("#8679: Leave while the home cannot be verified survives a restart and then reaches that home", async () => {
+    const at = await home();
+    const workHome = newWork();
+    await joinHome(
+      workHome,
+      { address: ADDRESS + "#key=" + at.first.pin, engineId: at.engineId },
+      await at.code(),
+      NAME,
+      undefined,
+      true,
+    );
+    const launch = desktopOn(workHome);
+    at.at.shows = newKey();
+    const app = await launch();
+    const current = app.localWork!({ kind: "read" });
+    if (!current || current === "unavailable") throw new Error("The join is missing.");
+    expect(app.localWork!({ kind: "leave", home: current })).toBeNull();
+    await app.close();
+    expect(readWork(workHome)).toMatchObject({ on: false, home: { leaving: true } });
+    expect(await at.machines()).toHaveLength(1);
+    at.at.shows = at.first;
+    const restarted = await launch();
+    expect(restarted.localWork!({ kind: "read" })).toBeNull();
+    await vi.waitFor(() => expect(readWork(workHome)).toEqual({ on: false, limit: null }));
+    expect(await at.machines()).toEqual([]);
+  });
+
+  it("#8679: only a verified work join turns on the local switch, keeps the limit and resumes the link", async () => {
+    const at = await home();
+    const workHome = join(tempDir("app-work-"), "work");
+    setWork(workHome, { limit: "read-only" });
+    const lines: string[] = [];
+    const launch = desktopOn(workHome, lines);
+    const app = await launch();
+    const code = await at.code();
+    const invitation = {
+      host: HOST,
+      engineId: at.engineId,
+      via: "key" as const,
+      fingerprint: at.first.pin,
+      code,
+    };
+    expect(await app.joinWork!({ ...invitation, fingerprint: newKey().pin })).toBe("failed");
+    expect(readWork(workHome)).toEqual({ on: false, limit: "read-only" });
+    expect(await at.machines()).toHaveLength(0);
+    const interrupted = app.joinWork!({ ...invitation, code: await at.code() });
+    setWork(workHome, { on: false });
+    expect(await interrupted).toBe("failed");
+    expect(readWork(workHome)).toEqual({ on: false, limit: "read-only" });
+    expect(await at.machines()).toHaveLength(0);
+    const joining = app.joinWork!(invitation);
+    expect(await app.joinWork!(invitation)).toBe("unavailable");
+    expect(await joining).toBe("joined");
+    const saved = readWork(workHome);
+    expect(saved).toMatchObject({
+      on: true,
+      limit: "read-only",
+      home: { desktop: true, engineId: at.engineId, key: at.first.pin },
+    });
+    await at.linked(saved.home!.id);
+    expect(
+      await app.joinWork!({ ...invitation, engineId: "12345678-1234-4567-8901-123456789abc" }),
+    ).toBe("occupied");
+    expect(readWork(workHome).home?.id).toBe(saved.home!.id);
+    await app.close();
+    const before = dialled.length;
+    const resumed = await launch();
+    await vi.waitFor(() => expect(dialled.length).toBeGreaterThan(before));
+    await at.linked(saved.home!.id);
+    expect(await at.machines()).toHaveLength(1);
+    const current = resumed.localWork!({ kind: "read" });
+    if (!current || current === "unavailable") throw new Error("The resumed join is missing.");
+    expect(current).toEqual({ id: at.engineId + "/" + saved.home!.id, name: expect.any(String) });
+    for (const stale of [
+      { ...current, id: "previous" },
+      { ...current, name: "Previous name" },
+    ]) {
+      expect(resumed.localWork!({ kind: "leave", home: stale })).toBe("unavailable");
+      expect(readWork(workHome)).toMatchObject({ on: true, home: { id: saved.home!.id } });
+    }
+    expect(resumed.localWork!({ kind: "leave", home: current })).toBeNull();
+    expect(resumed.localWork!({ kind: "read" })).toBeNull();
+    await vi.waitFor(() => expect(readWork(workHome)).toEqual({ on: false, limit: "read-only" }));
+    expect(await at.machines()).toEqual([]);
+    await resumed.close();
+    const restarted = await launch();
+    expect(restarted.localWork!({ kind: "read" })).toBeNull();
+    expect(lines.join(" ")).not.toContain(code);
+    expect(at.said(code)).toBe(false);
+  });
+});
 
 describe("#4551: a computer that works for another engine checks that engine's key", () => {
   it("#4551: it checks the key its work code came with before it sends the code, and keeps it", async () => {

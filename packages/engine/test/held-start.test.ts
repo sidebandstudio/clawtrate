@@ -24,6 +24,7 @@ import { Writable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import * as folderHelper from "../src/bots/hold-windows.ts";
 import { askControl, type ControlAnswer } from "../src/control.ts";
 import { HomeInUseError } from "../src/home.ts";
 import {
@@ -230,6 +231,34 @@ describe("a start that migrates", () => {
     await engine.close();
     expect(markAt(record)).toBe(SCHEMA_VERSION);
     expect(schemaAt(record)).toBe(SCHEMA_VERSION);
+  });
+
+  it("#6411: an engine held closed on Windows has ended the folder helper it started, once", async () => {
+    const { home } = oldHome();
+    const taken = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const { port } = taken.address() as { port: number };
+    for (let failure = 1; failure <= MAX_FAILED_STARTS; failure += 1)
+      await expect(
+        startEngine(options(home, { clock: manualClock(), ...heldTo(port) })),
+      ).rejects.toThrow(PortTakenError);
+    await new Promise<void>((resolve) => taken.close(() => resolve()));
+    let ended = 0;
+    const prepare = vi.spyOn(folderHelper, "prepareFolderReads").mockReturnValue(async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      ended += 1;
+    });
+    onTestFinished(() => prepare.mockRestore());
+    const own = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...own, value: "win32" });
+    const held = await startEngine(
+      options(home, { clock: manualClock(), ...heldTo(port) }),
+    ).finally(() => Object.defineProperty(process, "platform", own));
+    expect(held.held).toEqual({ why: "failing" });
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(ended).toBe(1);
+    await held.close();
+    expect(ended).toBe(1);
   });
 
   it("puts the record back when its start fails in a way it catches, and three in a row hold it", async () => {

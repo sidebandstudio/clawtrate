@@ -879,6 +879,26 @@ function openOwn(root: string, id: string, how: "read" | "write", own?: OwnFolde
 }
 
 /**
+ * The folder at the bot's path, checked for a save: "missing" when it is gone or not the bot's, and
+ * "held" when it or its `bot.json` can't be looked at now, which says neither. One whose `bot.json`
+ * is gone or damaged is given too: the save, held to this very folder, decides.
+ */
+export function folderForSave(
+  root: string,
+  bot: Pick<Bot, "id" | "createdAt">,
+): OwnFolder | "held" | "missing" {
+  try {
+    return guard(label(bot.id), () => {
+      const { folders } = botFolder(root, bot.id);
+      ownBotJson(folders, bot);
+      return { seen: folders[0]!.whole!, createdAt: bot.createdAt };
+    });
+  } catch (error) {
+    return isUnavailable(error) ? "held" : "missing";
+  }
+}
+
+/**
  * The bot's folder, by its id, without reading its `bot.json`; with `whole`, the one with those
  * ids, held to them (see `walk`).
  */
@@ -1390,7 +1410,8 @@ const LINK_RETRY_MS = 10 * 60_000;
  * and links only. Answers what was left as it was. On Windows it waits for the program that makes
  * the links, which `signal` stops. It works only in the folder found to be the bot's: the one at
  * its path, by its ids, before and after its `bot.json` is read. `noLinkAt` answers where none goes
- * (`LibraryCopies.waiting`).
+ * (`LibraryCopies.waiting`). With `createdAt`, only a bot made then: another folder can be put at its
+ * path during the wait.
  */
 export async function linkBotSkills(
   root: string,
@@ -1398,6 +1419,7 @@ export async function linkBotSkills(
   calls?: Partial<SkillCalls>,
   signal?: AbortSignal,
   noLinkAt?: () => readonly string[],
+  createdAt?: number,
 ): Promise<LeftSkill[]> {
   // A settings or library edit may already be making these links. A turn waits for
   // its helper before listing the skills, up to the helper's normal time limit.
@@ -1429,7 +1451,7 @@ export async function linkBotSkills(
     }
   }
   try {
-    return await linkNow(root, id, calls, signal, noLinkAt);
+    return await linkNow(root, id, calls, signal, noLinkAt, createdAt);
   } catch (error) {
     return guard(label(id), () => {
       throw error;
@@ -1454,9 +1476,13 @@ function linkNow(
   calls?: Partial<SkillCalls>,
   signal?: AbortSignal,
   noLinkAt?: () => readonly string[],
+  createdAt?: number,
 ) {
   const before = SYSTEM_CALLS.stat(join(root, id));
-  const { folder } = openBot(root, id);
+  const { folder, bot } = openBot(root, id);
+  if (createdAt !== undefined && bot.createdAt !== createdAt) {
+    throw new BotError("not-found", "no such bot");
+  }
   if (before === undefined || !sameIds(SYSTEM_CALLS.stat(folder), before)) {
     throw new BotError("invalid", "a folder changed while it was in use");
   }

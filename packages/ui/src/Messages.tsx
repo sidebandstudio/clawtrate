@@ -115,6 +115,7 @@ import {
   branchReplies,
   type MessageRef,
 } from "./message-words.ts";
+import { wordsToCopy } from "./words-to-copy.ts";
 
 // The words and the message a Copy takes live in `message-words.ts`, which the phone reads too.
 export { itemText, messageOf, REACTIONS, userCut, type MessageRef };
@@ -1111,7 +1112,7 @@ export function MessageActions({
     wholeMessageText(of, reads).then(
       (text) =>
         copy(
-          text,
+          wordsToCopy(text),
           "text",
           htmlOfMarkdown(
             text,

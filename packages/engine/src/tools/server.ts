@@ -1137,6 +1137,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             ...(unheld && { unheld }),
           });
           keepChanges(record, botsRoot, before, { turnId });
+          if (typeof result !== "string" && result.setting)
+            advice = settingLink(record.engineId, context.botId, result.setting);
           ({ text, startedTaskId, png, title, existed, placed, forPerson } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {

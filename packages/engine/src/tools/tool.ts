@@ -630,6 +630,8 @@ export type ToolResult =
   | string
   | {
       readonly text: string;
+      /** A useful next step after a look or a change, kept out of the action's text. */
+      readonly setting?: SettingTarget;
       readonly startedTaskId?: string;
       readonly png?: string;
       /** A Mac action that couldn't finish, even when the bot gets a normal reply. */

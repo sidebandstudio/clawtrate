@@ -1550,6 +1550,7 @@ describe("ci.yml", () => {
 
   it("#3202: only shards that exercise the real private preview start system Chrome", () => {
     const unit = (file: string) => needsChrome("unit", "2/8", "", () => [file]);
+    expect(unit("packages/engine/test/app-check.test.ts")).toBe(true);
     expect(unit("packages/engine/test/tools.test.ts")).toBe(true);
     expect(unit("packages/engine/test/page-preview-recovery.test.ts")).toBe(true);
     // The slow-start check uses a stand-in browser.

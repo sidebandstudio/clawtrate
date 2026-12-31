@@ -16,7 +16,7 @@ import { workRules } from "./chat/work.ts";
 import type { EngineRecord } from "./record.ts";
 import { readTask } from "./tools/read-task.ts";
 import type { BotSetup, TurnClock } from "./turns/runner.ts";
-import type { Message, Task, UntoldUnlink } from "./types.ts";
+import type { Task, UntoldUnlink } from "./types.ts";
 import { reachesComputer, type ContextPart } from "./wire/frames.ts";
 import {
   guardMarks,
@@ -635,7 +635,6 @@ export interface Situation {
    */
   start(
     task: Task,
-    messages: readonly Message[],
     bot: BotSetup,
     machine?: string,
     resumed?: boolean,
@@ -724,13 +723,13 @@ export function createSituation(options: {
       ...(team && { team }),
     };
   };
-  const startedBy = (task: Task, messages: readonly Message[]): StartedBy => {
+  const startedBy = (task: Task): StartedBy => {
     const starter = task.startedBy?.botId;
     if (starter) {
       const name = record.view((state) => state.bot(starter)?.name);
       return { by: "bot", name: name ?? "since removed" };
     }
-    const checkInId = messages.find((message) => message.role === "person")?.checkInId ?? null;
+    const checkInId = record.view((state) => state.beganWith(task.id));
     if (checkInId === null) return { by: "person" };
     const read = record.readers()["checkin.get"]?.({ checkInId });
     const name =
@@ -738,10 +737,9 @@ export function createSituation(options: {
     return { by: "check-in", name };
   };
   /** What a bot is told of what to say while it works on `task`: by who reads along. */
-  const sayingFor = (task: Task, messages: readonly Message[]): { saying?: string } => {
+  const sayingFor = (task: Task): { saying?: string } => {
     // A routine's run, also of one the bot scheduled itself.
-    const first = messages.find((message) => message.role === "person");
-    if (first !== undefined && first.checkInId !== null) return {};
+    if (record.view((state) => state.beganWith(task.id)) !== null) return {};
     // A task a bot started for itself is the person's.
     const asked = (task.startedBy?.botId ?? task.botId) !== task.botId;
     return { saying: asked ? LAST_MESSAGE_TEXT : MOVED_ON_TEXT };
@@ -755,7 +753,7 @@ export function createSituation(options: {
       return state.linkReach(task.botId, task.id, linkedId) === "unlinked";
     });
   return {
-    start(task, messages, bot, machine, resumed = false) {
+    start(task, bot, machine, resumed = false) {
       const elsewhere = machine !== undefined;
       const work = bot.forWork;
       const facts = told(task, machine, work !== undefined);
@@ -768,8 +766,8 @@ export function createSituation(options: {
         ...(!elsewhere && { folder: bot.folder }),
         ...(computer === undefined || elsewhere || work ? {} : { computer }),
         timeZone: zone,
-        startedBy: startedBy(task, messages),
-        ...sayingFor(task, messages),
+        startedBy: startedBy(task),
+        ...sayingFor(task),
         // What it may do from there is told in full by its own rules, how it asks included.
         rules: work === undefined ? (bot.rules ?? "") : workRules(work),
         ...(bot.permissions === undefined || work ? {} : { permissions: bot.permissions }),
@@ -816,11 +814,7 @@ export function createSituation(options: {
         ...(changed !== undefined && { changed }),
         ...(bot && { agent: bot.agent }),
         runsCommands: mayRunCommands(bot?.rules),
-        ...(last === undefined &&
-          sayingFor(
-            task,
-            record.view((state) => state.messages(task.id)),
-          )),
+        ...(last === undefined && sayingFor(task)),
       });
       return { context, told: current, unlinked };
     },
