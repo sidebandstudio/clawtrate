@@ -1257,13 +1257,17 @@ describe("ci.yml", () => {
       const actual: string[] = [];
       for (const [id] of group) {
         const job = workflow.jobs[id]! as Job & {
-          strategy?: { matrix: { include: { target: string }[] } };
+          strategy?: { matrix: { include: { target: string; runner: string }[] } };
         };
         if (job.strategy) {
           const matrix = job.strategy.matrix;
           expect(Object.keys(matrix)).toEqual(["include"]);
-          for (const { target } of matrix.include)
-            actual.push(job.name!.replace("${{ matrix.target }}", target));
+          for (const { target, runner } of matrix.include)
+            actual.push(
+              job
+                .name!.replace("${{ matrix.target }}", target)
+                .replace("${{ matrix.runner }}", runner),
+            );
         } else actual.push(job.name ?? id);
         // Only the PR build can opt out of a target or use fast compression.
         const definition = JSON.stringify(job)
