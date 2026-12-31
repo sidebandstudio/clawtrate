@@ -24,7 +24,7 @@ function dateFormat(options: Intl.DateTimeFormatOptions) {
 }
 
 const weekday = dateFormat({ weekday: "short" });
-const dayOfMonth = dateFormat({ month: "short", day: "numeric" });
+export const dayOfMonth = dateFormat({ month: "short", day: "numeric" });
 const stampDay = dateFormat({ weekday: "short", month: "short", day: "numeric" });
 const clock = dateFormat({ hour: "numeric", minute: "2-digit" });
 export const clockWithSeconds = dateFormat({
@@ -158,6 +158,12 @@ export function joinNames(names: readonly string[]): string {
   if (names.length < 2) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
+
+/** Names with a comma before the last word too: "A", "A or B", "A, B, or C". */
+export const listed = (names: readonly string[], last: "and" | "or"): string =>
+  names.length < 3
+    ? names.join(` ${last} `)
+    : `${names.slice(0, -1).join(", ")}, ${last} ${names.at(-1)}`;
 
 /** On the engine, the machine's name for words that take one; on a gateway, undefined. */
 export const engineMachine = (connection: {

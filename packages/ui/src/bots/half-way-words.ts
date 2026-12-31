@@ -39,6 +39,7 @@ export type HalfWayShown = {
   now: HalfWayNow;
   /** Why this connection may not look or send, with its access gone. */
   needs: string;
+  cannotRetry?: string | null | undefined;
 };
 
 /** The app is on the press's engine now, there without the access to make a bot, on another, or on none. */
@@ -93,6 +94,11 @@ export const madeWords = (name: string) => `${shownBot(name)} was made.`;
 
 export function halfWay(shown: HalfWayShown): { line: string; next: HalfWayNext } {
   const said = known(shown);
+  if (shown.now === "here" && shown.cannotRetry && said.next === "Try again") {
+    const line =
+      shown.at === "older" ? `Couldn't confirm ${shownBot(shown.name)} was made.` : said.line;
+    return { line: `${line} ${shown.cannotRetry}`, next: null };
+  }
   // Made and removed, there is nothing to look for or send.
   return shown.now === "no-access" && shown.at !== "removed"
     ? { ...said, line: `${said.line} ${shown.needs}` }

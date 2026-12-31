@@ -1,11 +1,11 @@
 // Settings › Providers on the engine, its list. Subscriptions: each with its agent's logo, its name,
 // its plan or what it needs (in words, amber), Default where its agent's new bots start, and the
-// faces of the bots on it; its page is behind its chevron. Bots: each with its label and the
-// subscription it runs on, which its row changes in the sheet the bot's own settings open. Last, a
-// way to Usage.
+// faces of the bots on it; its page is behind its chevron. Last there, Claude Code or Codex where
+// its program isn't on the computer, with Set up. Bots: each with its label and the subscription it
+// runs on, which its row changes in the sheet the bot's own settings open. Last, a way to Usage.
 
 import type { AccountsState, Bot, ConnectionState, GatewayAccount } from "@clawtrate/core";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { runsComputer } from "../access.ts";
@@ -126,6 +126,7 @@ export function ProvidersList({
   onOpen,
   beside,
   onUsage,
+  missing,
 }: {
   rows: readonly GatewayAccount[];
   accounts: AccountsState;
@@ -137,6 +138,8 @@ export function ProvidersList({
   beside: (account: GatewayAccount) => ReactNode;
   /** Opens Usage; absent where there is none. */
   onUsage?: (() => void) | undefined;
+  /** The row of each agent that isn't on the computer, with its Set up; false where none may. */
+  missing: readonly ReactElement[] | false;
 }) {
   const computer = connection.computer ?? "this computer";
   const defaults = rows.some((each) => startsHereSaid(each, accounts.accounts));
@@ -162,6 +165,7 @@ export function ProvidersList({
               beside={beside(each)}
             />
           ))}
+          {missing && missing.map((row) => <li key={row.key}>{row}</li>)}
         </ul>
       </SettingsGroup>
       <FreeModelChoice key={connection.target} announce={announce} />
@@ -237,6 +241,7 @@ export function ProviderRow({
       <button
         type="button"
         className="b-choice providers-row"
+        data-signed-in={signedInDot(signIn) || undefined}
         ref={self}
         data-account={account.id}
         data-sign-in={signIn}

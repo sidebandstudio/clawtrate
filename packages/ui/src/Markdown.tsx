@@ -8,7 +8,7 @@ import {
   useEffect,
   type ReactNode,
 } from "react";
-import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import {
   parseThreadLink,
   MAX_COPY_BUILD_MS,
@@ -27,6 +27,8 @@ import {
   plainOfSelection,
 } from "./rich-copy.ts";
 import { MERMAID_WORDS } from "./work/mermaid/words.ts";
+import { parseSettingAddress } from "@clawtrate/engine/wire";
+import { SettingLinkButton } from "./bots/SettingLink.tsx";
 import { ThreadLinkChip } from "./ThreadLink.tsx";
 import { WebLink, WithoutLinkSites } from "./LinkSites.tsx";
 import {
@@ -36,7 +38,7 @@ import {
   ReplyFileLink,
   unhandedFileLink,
 } from "./ReplyFiles.tsx";
-import { replyMarkup, replyPageOf, typedMarkup } from "./reply-markup.ts";
+import { drawLines, LINES, replyMarkup, replyPageOf, typedMarkup } from "./reply-markup.ts";
 import { nestingOf } from "./work/artifact.ts";
 
 // A diagram's reader, loaded only when a document has one (F-639).
@@ -54,6 +56,7 @@ type Node = {
     dataAfter?: unknown;
     dataFootnoteRef?: unknown;
     dataFootnoteBackref?: unknown;
+    dataReplyTag?: unknown;
   };
   data?: { meta?: string };
   children?: Node[];
@@ -75,6 +78,26 @@ export function numberDiagrams() {
     visit(tree);
   };
 }
+
+/** A hard break brings a line end of its own, which would be a second line where lines are drawn. */
+export function breakOnce() {
+  const visit = ({ children }: Node) =>
+    children?.forEach((kid, at, all) => {
+      visit(kid);
+      if (kid.tagName !== "br") return;
+      if (all[at + 1]?.value === "\n") all.splice(at + 1, 1);
+      // "<br>" at a line's end has the line's own end after it too.
+      const next = all[at + 1];
+      if (next?.value) next.value = next.value.replace(/^[ \t]*(?:\r\n|\r|\n)/, "");
+    });
+  return (tree: Node) => {
+    for (const node of tree.children ?? []) {
+      const classes = node.properties?.className;
+      if (Array.isArray(classes) && classes.includes(LINES)) visit(node);
+    }
+  };
+}
+
 /** Opening marks that touch a code span before it, and closing marks after it: a few at most. */
 const OPENING = /["'([{«‹“‘「『（［｛【〔〈《]{1,3}$/u;
 const CLOSING = /^["'.,;:!?)\]}»›”’…。，、；：！？）］｝】〕〉》」』]{1,4}/u;
@@ -186,6 +209,8 @@ const componentsFor = (reply: boolean): Components => ({
     const { dataFootnoteRef, dataFootnoteBackref } = (node as Node | undefined)?.properties ?? {};
     if (dataFootnoteRef !== undefined || dataFootnoteBackref !== undefined)
       return <span data-generated="">{children}</span>;
+    const setting = href ? parseSettingAddress(href) : null;
+    if (setting) return reply ? <SettingLinkButton link={setting} /> : <>{children}</>;
     const link = href ? parseThreadLink(href) : null;
     const label = node ? textOf(node as Node) : "";
     if (link) {
@@ -264,7 +289,10 @@ const componentsFor = (reply: boolean): Components => ({
     const page = reply
       ? replyPageOf(language, text.endsWith("\n") ? text.slice(0, -1) : text, code.data?.meta)
       : undefined;
-    return <ReplyCodeBlock text={text} language={language} preview={previewOf} page={page} />;
+    const tags = code.properties?.dataReplyTag !== undefined;
+    return (
+      <ReplyCodeBlock text={text} language={language} preview={previewOf} page={page} tags={tags} />
+    );
   },
   // Transcripts are untrusted; never load remote images from them.
   img: ({ alt }) => <span data-counted="">{alt ? `[image: ${alt}]` : "[image]"}</span>,
@@ -406,7 +434,9 @@ function useCleanCopy() {
 
 /** Only the custom anchor sees a local path. It never becomes an href or an image source. */
 const keepLinks = (url: string, key: string) =>
-  key === "href" && (parseThreadLink(url) || isFileLink(url)) ? url : defaultUrlTransform(url);
+  key === "href" && (parseThreadLink(url) || parseSettingAddress(url) || isFileLink(url))
+    ? url
+    : defaultUrlTransform(url);
 
 /** A parser that gives back a file's worker result or a previously parsed reply. */
 function parsedAlready(this: { parser?: unknown }, tree: Root) {
@@ -414,9 +444,13 @@ function parsedAlready(this: { parser?: unknown }, tree: Root) {
 }
 
 const PLAIN_REMARK_PLUGINS = [remarkGfm];
-const REPLY_REMARK_PLUGINS = [remarkGfm, replyMarkup];
-const TYPED_REMARK_PLUGINS = [remarkGfm, typedMarkup];
-const REHYPE_PLUGINS = [numberDiagrams, keepCodeWhole];
+const TYPED_REMARK_PLUGINS: Options["remarkPlugins"] = [
+  remarkGfm,
+  typedMarkup,
+  [drawLines, { typed: true }],
+];
+const REPLY_REMARK_PLUGINS = [remarkGfm, replyMarkup, drawLines];
+const REHYPE_PLUGINS = [numberDiagrams, breakOnce, keepCodeWhole];
 
 // Keep recent replies for a return to the same chat. Never keep the rendered
 // components: links, file cards and previews belong to the task drawing them.
@@ -455,7 +489,8 @@ export const ReplyCache = createContext<ReturnType<typeof createReplyCache> | nu
 /**
  * Model output rendered as GitHub-flavored markdown. Raw HTML is not rendered. With `tree`, the
  * text's own Markdown parsed off the page's thread (`markdown-preview.ts`), it is drawn from that
- * tree and the text is not parsed again. `typed`: a person's own message, its tags shown as words.
+ * tree and the text is not parsed again. The lines of a reply, and of a person's own message
+ * (`typed`), are drawn as lines; a file's wrap.
  */
 export const Markdown = memo(function Markdown({
   text,

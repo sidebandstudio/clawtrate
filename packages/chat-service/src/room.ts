@@ -280,6 +280,9 @@ export interface ListenerPort {
 
 /** The page behind "Open Clawtrate" under a line that says a bot waits. */
 export const WAITING_PATH = "/open";
+/** Fixed pages for linking a bot. Neither takes any details of the conversation. */
+export const SLACK_LINK_PATH = "/open/slack";
+export const DISCORD_LINK_PATH = "/open/discord";
 export const MINUTE = 60_000;
 export const DAY = 24 * 60 * MINUTE;
 /**

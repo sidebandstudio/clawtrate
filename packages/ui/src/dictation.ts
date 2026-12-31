@@ -56,7 +56,9 @@ export type DictationLine =
       started: boolean;
       language?: true | undefined;
       /** Another key for the service may be the way on. */
-      key?: true | undefined;
+      key?: SpeechServiceId | undefined;
+      /** A recording kept for a service other than the one in use now. */
+      resumeWith?: SpeechServiceId;
     };
 
 /**
@@ -93,6 +95,8 @@ export type DictationView =
 
 export type Dictation = {
   view(): DictationView;
+  /** A recording can still be waiting during Try again or a later on-device dictation. */
+  hasRecording(includeLive?: boolean): boolean;
   /**
    * Press the microphone: ask the source to listen. Nothing happens while one is open, nor for a
    * service while a recording waits: a second one would take its place.
@@ -253,7 +257,7 @@ export function createDictation(
             message: event.message,
             started: view.phase !== "starting",
             language: event.language,
-            key: event.key,
+            key: event.key ? (view.service ?? undefined) : undefined,
           };
           const { service, phase } = view;
           if (service)
@@ -271,6 +275,8 @@ export function createDictation(
   };
   return {
     view: () => view,
+    hasRecording: (includeLive = false) =>
+      !!kept || (includeLive && view.phase !== "off" && !!view.service),
     start() {
       if (view.phase !== "off" || (kept && serviceNow())) return;
       begin(
@@ -571,10 +577,12 @@ export const DICTATION_WORDS = {
   full: "Dictation stops at 10 minutes. What you said is being transcribed.",
   transcribing: "Transcribing…",
   /** Dictate pressed in another task while a recording waits in its own. */
+  gone: "The task with your recording is gone. You can discard the recording here.",
   elsewhere: "A recording is still waiting in another task. Transcribe it there or discard it.",
   again: "Try again",
   transcribe: "Transcribe",
   changeKey: "Change key",
+  resumeService: (service: SpeechServiceId) => `Use ${SPEECH_SERVICES[service].name}`,
   refused: {
     microphone: "Clawtrate can’t use the microphone.",
     speech: "Clawtrate can’t use speech recognition.",

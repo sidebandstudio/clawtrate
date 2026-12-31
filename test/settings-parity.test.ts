@@ -490,6 +490,8 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
       "otherComputerConnect",
       "otherComputerLocalNetwork",
       "otherComputerPhoneCode",
+      // Only the person who pasted a setup code can retry saving that pairing on this device.
+      "otherComputerSave",
       "otherComputerUse",
       "retryBotHome",
       "useBotHome",

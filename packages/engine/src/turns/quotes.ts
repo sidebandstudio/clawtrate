@@ -1,9 +1,10 @@
-import type { Nodes } from "mdast";
+import type { Nodes, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { APPS_OFF } from "../apps/on.ts";
 import { keptFromBot } from "../connections/google-models.ts";
+import { readReplyTags } from "../reply-tags.ts";
 import type { Message, Payload, StateView, Task } from "../types.ts";
 import {
   MAX_MESSAGE_QUOTES,
@@ -15,12 +16,15 @@ import {
 
 // Offsets count the displayed words, with one break between blocks. A link's
 // destination and Markdown delimiters cannot be quoted as the bot's words. A single
-// line break in a paragraph is a space in `words`, and a line in `lines` (#6474).
-function replyWords(markdown: string): { words: string; lines: string } {
-  const root = fromMarkdown(markdown, {
+// line break in a paragraph is a space in `words`, and a line in `lines` (#6474). `tags`: with the
+// tags a reply shows as text, as an app says it counted (`MessageQuote.tags`). The iPhone, and an app
+// from before #6971, count without them.
+function replyWords(markdown: string, tags: boolean): { words: string; lines: string } {
+  const root: Root = fromMarkdown(markdown, {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
   });
+  if (tags) readReplyTags(root, markdown);
   const stack: Nodes[] = [root];
   let words = "";
   let lines = "";
@@ -89,7 +93,7 @@ export function messageQuotes(
   const replies = new Map<string, ReturnType<typeof replyWords>>();
   for (const entry of value as unknown[]) {
     if (!entry || typeof entry !== "object") return "That quote is incomplete.";
-    const { messageId, at, text, comment, cut } = entry as Payload;
+    const { messageId, at, text, comment, cut, tags } = entry as Payload;
     const source = typeof messageId === "string" ? state.message(messageId) : undefined;
     if (source?.role !== "bot" || source.taskId !== task.id)
       return "Quote a bot's reply in this task.";
@@ -104,10 +108,11 @@ export function messageQuotes(
       return "That quote is incomplete.";
     if (comment.length > MAX_QUOTE_CHARS) return QUOTE_COMMENT_TOO_LONG;
     const passage = text.slice(0, MAX_QUOTE_CHARS).replace(/[\ud800-\udbff]$/, "");
-    let shown = replies.get(source.id);
+    const counted = `${tags === true}:${source.id}`;
+    let shown = replies.get(counted);
     if (shown === undefined) {
-      shown = replyWords(source.text);
-      replies.set(source.id, shown);
+      shown = replyWords(source.text, tags === true);
+      replies.set(counted, shown);
     }
     const words = passage.trim() ? wordsAt(shown, at, passage) : null;
     if (words === null) return "That passage doesn't match the reply.";
@@ -118,15 +123,20 @@ export function messageQuotes(
       comment,
       from,
       cut: cut === true || passage.length < text.length,
+      ...(tags === true && { tags: true as const }),
     });
   }
   return quotes;
 }
 
-export function withQuotes(text: string, quotes: Message["quotes"]): string {
+export function withQuotes(
+  text: string,
+  quotes: Message["quotes"],
+  omitPassage?: (messageId: string) => boolean,
+): string {
   if (!quotes) return text;
-  const parts = quotes.flatMap(({ from, text, comment }) => [
-    "> Quoting " + from + ":\n> " + text.replaceAll("\n", "\n> "),
+  const parts = quotes.flatMap(({ from, text, comment, messageId }) => [
+    omitPassage?.(messageId) ? "" : "> Quoting " + from + ":\n> " + text.replaceAll("\n", "\n> "),
     comment,
   ]);
   return [...parts, text].filter(Boolean).join("\n\n");

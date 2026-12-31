@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { gatewayStamp } from "@clawtrate/core";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
 import { rosterScope } from "../src/roster.ts";
 import { ALL_BOTS_FROM } from "../src/RailParts.tsx";
+import { Menu, type MenuEntry } from "../src/Menu.tsx";
+import { OWN_ORDER } from "../src/row-drag.ts";
 import {
   act,
   botRow,
@@ -174,6 +177,107 @@ describe("the rail's structure", () => {
     await type("ott");
     await type("");
     expect(botRow(tree, pip)).toBeDefined();
+    await act(async () => tree.unmount());
+  });
+
+  it("#7424: a bot moved while another sort shows says the list is in your order now, and Undo brings the sort and the earlier order back", async () => {
+    storage.clear();
+    vi.stubGlobal("CSS", { escape: (text: string) => text });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const me = await peer((await engine([])).address);
+    const [ada, ben, cleo] = [await bot(me, "Ada"), await bot(me, "Ben"), await bot(me, "Cleo")];
+    const key = `clawtrate.roster:${rosterScope(me.client.state.connection)}`;
+    const own = { pinned: [], hidden: [], sections: [], sort: "name", manual: [cleo, ada, ben] };
+    storage.set(key, JSON.stringify(own));
+    const tree = await drawRail(me);
+    const order = () =>
+      tree.root.findAllByProps({ "data-testid": "bot" }).map((row) => row.props["data-bot"]);
+    const kept = () => JSON.parse(storage.get(key)!) as typeof own;
+    const notice = () => tree.root.findAllByProps({ "data-testid": "rail-notice" })[0];
+    const move = async (id: string, label: string) => {
+      const [row] = tree.root.findAllByProps({ "data-testid": "bot", "data-bot": id });
+      await act(async () =>
+        (row!.props.onContextMenu as (event: object) => void)({
+          ...{ preventDefault() {}, currentTarget: {}, clientX: 0, clientY: 0 },
+        }),
+      );
+      const menu = tree.root.findAll(({ type }) => type === Menu)[0]!;
+      const entry = (menu.props.entries as MenuEntry[]).find(
+        (each) => each.kind === "item" && each.label === label,
+      ) as Extract<MenuEntry, { kind: "item" }>;
+      await act(async () => entry.onSelect());
+    };
+    expect(order()).toEqual([ada, ben, cleo]);
+    await move(ada, "Move down");
+    expect(order()).toEqual([ben, ada, cleo]);
+    expect(kept()).toMatchObject({ sort: "manual", manual: [ben, ada, cleo] });
+    expect(textOf(notice()!)).toContain(OWN_ORDER);
+
+    await press(notice()!.findAllByProps({ children: "Undo" })[0]!);
+    expect(notice()).toBeUndefined();
+    expect(order()).toEqual([ada, ben, cleo]);
+    expect(kept()).toMatchObject({ sort: "name", manual: [cleo, ada, ben] });
+    await act(async () => tree.unmount());
+  });
+
+  it("#7426: Show more and folded Hidden bots say that a reply waits behind them", async () => {
+    storage.clear();
+    const labels = ["One", "Two", "Three", "Four", "Five"];
+    const { address } = await engine(
+      [...labels, "Hidden"].map(() => [{ type: "say", pieces: ["Done."] }]),
+    );
+    const me = await peer(address);
+    const otto = await bot(me, "Otto");
+    const pip = await bot(me, "Pip");
+    const chat = async (botId: string, label: string) => {
+      const { key } = await me.apply({ type: "createTask", botId, text: label, label });
+      const of = () => me.client.state.tasksByBot[botId]?.find((task) => task.key === key);
+      await until(me.client, () => of()?.status === "done");
+      await me.apply({ type: "closeSession", key });
+      return { key, unread: () => of()?.unread === true };
+    };
+    const chats: Awaited<ReturnType<typeof chat>>[] = [];
+    for (const label of labels) chats.push(await chat(otto, label));
+    const away = await chat(pip, "Hidden");
+    const stamp = gatewayStamp(me.client.state.connection);
+    const mark = async ({ key, unread: is }: (typeof chats)[number], unread: boolean) => {
+      await me.apply({ type: "markTask", key, unread, opened: false, stamp });
+      await until(me.client, () => is() === unread);
+    };
+    // Main and three pinned chats fill what is shown.
+    for (const each of chats) await mark(each, false);
+    await mark(away, false);
+    for (const { key } of chats.slice(0, 3))
+      await me.apply({ type: "pinTask", key, pinned: true, stamp });
+    await until(
+      me.client,
+      (state) => state.tasksByBot[otto]!.filter((task) => task.pinned).length === 3,
+    );
+    const tree = await drawRail(me, {
+      sidebar: { status: "ok", prefs: { pins: [], hidden: [pip], order: [], sections: [] } },
+    });
+    await pressBot(tree, otto);
+    const more = () => byClass(tree.root, "task task-more show-all")[0]!;
+    const folded = () => byClass(tree.root, "hidden-toggle")[0]!;
+    const marked = (row: Instance) => byClass(row, "unread-dot").length;
+    expect(textOf(more())).toBe("Show 2 more");
+    expect([more().props["aria-label"], marked(more())]).toEqual([undefined, 0]);
+    expect([folded().props["aria-label"], marked(folded())]).toEqual([undefined, 0]);
+
+    await act(async () => {
+      await mark(chats[4]!, true);
+      await mark(away, true);
+    });
+    expect([more().props["aria-label"], marked(more())]).toEqual(["Show 2 more, unread", 1]);
+    expect([folded().props["aria-label"], marked(folded())]).toEqual(["Hidden bots, 1, unread", 1]);
+
+    // Open, each row has its own mark.
+    await press(more());
+    await press(folded());
+    expect([textOf(more()), more().props["aria-label"], marked(more())]).toEqual([
+      ...["Show less", undefined, 0],
+    ]);
+    expect([folded().props["aria-label"], marked(folded())]).toEqual([undefined, 0]);
     await act(async () => tree.unmount());
   });
 

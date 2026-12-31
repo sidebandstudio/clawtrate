@@ -4,20 +4,23 @@
 import {
   AttachmentStore,
   initialState,
+  MAX_ATTACHMENTS_PER_MESSAGE,
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
+  type SentAttachment,
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { ENGINE_ATTACHMENTS } from "../../engine-client/src/index.ts";
 import { forgetBot, forgetComputer } from "../src/bots/forget-typed.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { setReadingAsk } from "../src/work/reading-ask.ts";
 import { Composer, type AttachFiles } from "../src/Composer.tsx";
-import { forgetWords } from "../src/kept-drafts.ts";
+import { forgetWords, writeDraft } from "../src/kept-drafts.ts";
 import { followHeldFiles } from "../src/kept-files.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
-import { botRestored, taskDeleted } from "../src/unsent-here.ts";
+import { botRestored, followUnsent, taskDeleted } from "../src/unsent-here.ts";
 import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -74,6 +77,7 @@ function hostOf(write?: Promise<void>) {
   const host = {
     store,
     sent,
+    picture: async (): Promise<unknown> => ({ status: "gone" }),
     /** How often a file was handed over. */
     handed: 0,
     /** The computer in front, and each file by the one it was handed over on, as the desktop keeps it. */
@@ -97,6 +101,7 @@ function hostOf(write?: Promise<void>) {
       return command.keys.map((key) => ({ link: { gateway: "", key }, title: "Beds" }));
     }
     sent.push(command);
+    if (command.type === "readSentPicture") return host.picture();
     if (command.type === "keepAttachments") return store.renew(command.attachmentIds);
     if (command.type === "storeAttachments") {
       if (!write) return null;
@@ -123,7 +128,11 @@ function hostOf(write?: Promise<void>) {
 /** The other chat a message may link. */
 const TASKS = [{ key: "t9", title: "Beds" }];
 /** The real composer of the chat `t1` of `engine`, on `host`. */
-async function box(engine: string, host: ReturnType<typeof hostOf>) {
+async function box(
+  engine: string,
+  host: ReturnType<typeof hostOf>,
+  last?: { text: string; attachments: SentAttachment[] },
+) {
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
   const connection = { ...initialState.connection, gatewayId: engine, ...may };
   const states = new Map<string, ClawtrateState>();
@@ -140,8 +149,25 @@ async function box(engine: string, host: ReturnType<typeof hostOf>) {
     ...{ invoke: host.invoke, send: host.invoke, attach: host.attach },
   } as unknown as ClawtrateBridge;
   const attachFiles: { current: AttachFiles | null } = { current: null };
-  const items = [{ id: "m1", messageId: "m1", role: "user", timestamp: 1, blocks: [] }];
-  const transcript = { items, runs: [], outbox: [], questions: [], pendingCards: [] };
+  const blocks = last?.text ? [{ kind: "text", text: last.text }] : [];
+  const items = [
+    {
+      id: "m1",
+      messageId: "m1",
+      role: "user",
+      timestamp: 1,
+      blocks,
+      attachments: last?.attachments,
+    },
+  ];
+  const transcript = {
+    items,
+    interSession: [],
+    runs: [],
+    outbox: [],
+    questions: [],
+    pendingCards: [],
+  };
   let tree!: ReturnType<typeof create>;
   const said: string[] = [];
   await act(
@@ -170,9 +196,43 @@ async function box(engine: string, host: ReturnType<typeof hostOf>) {
     };
   const chips = () =>
     tree.root.findAll(({ type, props }) => type === "li" && props.className === "chip").map(textOf);
+  /** The buttons that offer to choose a file again, by what a screen reader calls them. */
+  const again = () =>
+    tree.root.findAll(
+      ({ type, props }) =>
+        type === "button" && String(props["aria-label"]).startsWith("Choose again for "),
+    );
+  /** The picker behind the first of them, and what it does with what was picked. */
+  const picker = () => {
+    const [chip] = tree.root.findAll(
+      ({ type, props }) => type === "li" && props["data-unread"] === "",
+    );
+    return chip!.findAllByProps({ type: "file" })[0]!.props as unknown as {
+      multiple?: boolean;
+      onChange(event: { target: { files: File[]; value: string } }): void;
+    };
+  };
   return {
     bridge,
     chips,
+    again: () => again().map(({ props }) => props["aria-label"]),
+    picker,
+    /** Picks for the first file that offers it; none picked is the picker cancelled. */
+    async choose(files: File[], from = picker()) {
+      await act(async () => from.onChange({ target: { files, value: "" } }));
+      await settled();
+    },
+    /** What a screen reader hears at once. */
+    alerts: () => tree.root.findAll(({ props }) => props.role === "alert").map(textOf),
+    typed: () => (field() as unknown as { value: string }).value,
+    /** Why Send waits. */
+    why: () =>
+      tree.root.findAllByProps({ "data-testid": "send" })[0]!.props["aria-description"] as unknown,
+    /** Adds these files in one go. */
+    async dropAll(files: File[]) {
+      await act(() => attachFiles.current!(files as unknown as FileList));
+      await settled();
+    },
     /** What was announced. */
     said,
     /** Adds a file as a drop on the chat does, without waiting for the host to take it. */
@@ -186,10 +246,10 @@ async function box(engine: string, host: ReturnType<typeof hostOf>) {
       await until(() => host.holds().length > before, `${name} held`);
       await settled();
     },
-    async press() {
+    async press(key = "Enter") {
       const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange: none };
       const at = { preventDefault: none, stopPropagation: none, currentTarget };
-      await act(async () => field().onKeyDown({ ...at, key: "Enter", nativeEvent: {} }));
+      await act(async () => field().onKeyDown({ ...at, key, nativeEvent: {} }));
       await settled();
     },
     async takeOff(name: string) {
@@ -201,7 +261,163 @@ async function box(engine: string, host: ReturnType<typeof hostOf>) {
   };
 }
 
+it.each([3, null])(
+  "#8066: adding a missing PDF again keeps its page choice (%s) and sends no other open file",
+  async (page) => {
+    const [engine, host] = [engineId(), hostOf()];
+    const key = `engine:${engine}|t1`;
+    writeDraft(key, "Explain this.");
+    const file = { id: "lost", fileName: "plan.pdf", mimeType: "application/pdf", sizeBytes: 2 };
+    kept.set(
+      `clawtrate.draft-unread-files.${key}`,
+      JSON.stringify([{ ...file, reading: { key: "plan", page } }]),
+    );
+    const attach = vi.fn(async () => ({ ...file, fileName: "other.pdf", id: "other" }));
+    setReadingAsk({
+      gatewayId: engine,
+      taskKey: "t1",
+      page: 8,
+      chip: true,
+      slot: null,
+      file: { key: "other", name: "other.pdf", type: file.mimeType, bytes: 2 },
+      attach,
+      onSent: none,
+    });
+    const at = await box(engine, host);
+    try {
+      await at.add(file.fileName, "ok", file.mimeType);
+      await at.press();
+      expect(host.messages()).toMatchObject([
+        { text: page ? "Page 3\n\nExplain this." : "Explain this.", attachmentIds: host.holds() },
+      ]);
+      expect(attach).not.toHaveBeenCalled();
+    } finally {
+      await at.close();
+      setReadingAsk(null);
+    }
+  },
+);
+
+it("#7449: Up names every sent file and Return waits until each is added again or removed", async () => {
+  const host = hostOf();
+  const pdf = { fileName: "beds.pdf", mimeType: "application/pdf", sizeBytes: 8 };
+  const at = await box(engineId(), host, { text: "Read these", attachments: [pdf, pdf] });
+  await at.press("ArrowUp");
+  expect(at.typed()).toBe("Read these");
+  expect(at.chips()).toHaveLength(2);
+  for (const chip of at.chips()) {
+    expect(chip).toContain("beds.pdf");
+    expect(chip).toContain("Already sent. Add it again to send it twice.");
+  }
+  await at.press();
+  await at.add("beds.pdf", "new copy", "application/pdf");
+  await at.press();
+  expect(host.messages()).toEqual([]);
+  await at.takeOff("beds.pdf, 2 of 2");
+  await at.press();
+  expect(host.messages()).toMatchObject([{ text: "Read these", attachmentIds: host.holds() }]);
+  await at.close();
+});
+
+it("#7449: Up restores a picture-only message with its original bytes and sends nothing", async () => {
+  const host = hostOf();
+  const photo = { fileName: "bed.png", mimeType: "image/png", sizeBytes: 3 };
+  host.picture = async () => ({
+    status: "content",
+    mimeType: photo.mimeType,
+    bytes: 3,
+    transfer: { data: "YWJj", chunks: 1, id: null },
+  });
+  host.answer = async () => ({ messageId: "m1" });
+  const at = await box(engineId(), host, { text: "", attachments: [photo] });
+  await at.add(photo.fileName, "abc", photo.mimeType);
+  await at.press();
+  host.store.release(host.holds());
+  await at.press("ArrowUp");
+  await until(() => host.holds().length === 1, "the picture held again");
+  expect(host.store.get(host.holds())[0]!.content).toBe("YWJj");
+  expect(host.messages()).toHaveLength(1);
+  expect(host.sent).toContainEqual(
+    expect.objectContaining({
+      type: "readSentPicture",
+      key: "t1",
+      messageKey: "m1",
+      index: 0,
+    }),
+  );
+  await at.close();
+});
+
+it("#7449: a late picture read cannot replace a file chosen again", async () => {
+  const host = hostOf();
+  const read = Promise.withResolvers<unknown>();
+  host.picture = () => read.promise;
+  const photo = { fileName: "bed.png", mimeType: "image/png", sizeBytes: 3 };
+  host.answer = async () => ({ messageId: "m1" });
+  const at = await box(engineId(), host, { text: "Look", attachments: [photo] });
+  await at.add(photo.fileName, "abc", photo.mimeType);
+  await at.press();
+  host.store.release(host.holds());
+  await at.press("ArrowUp");
+  expect(host.sent.some(({ type }) => type === "readSentPicture")).toBe(true);
+  await at.add("bed.png", "new", photo.mimeType);
+  await act(async () =>
+    read.resolve({
+      status: "content",
+      mimeType: photo.mimeType,
+      bytes: 3,
+      transfer: { data: "YWJj", chunks: 1, id: null },
+    }),
+  );
+  await settled();
+  expect(host.handed).toBe(2);
+  expect(at.chips()).toHaveLength(1);
+  await at.close();
+});
+
+it("#7449: Up names a picture of unknown origin without reading or keeping it", async () => {
+  const host = hostOf();
+  const photo = { fileName: "older.png", mimeType: "image/png", sizeBytes: 3 };
+  const at = await box(engineId(), host, { text: "Look", attachments: [photo] });
+  await at.press("ArrowUp");
+  expect(at.chips()[0]).toContain(photo.fileName);
+  await at.press();
+  expect(host.messages()).toEqual([]);
+  expect(host.sent.some(({ type }) => type === "readSentPicture")).toBe(false);
+  expect(JSON.stringify([...kept])).not.toContain(photo.fileName);
+  await at.close();
+});
+
 const LOST = "Wasn't kept. Add it again.";
+const UNREAD = "Couldn't be read. It may have moved.";
+/** A text file, and one whose bytes come or fail as the test says. */
+const text = (name: string, words: string) => new File([words], name, { type: "text/plain" });
+function moving(name: string, words: string) {
+  const reads: PromiseWithResolvers<ArrayBuffer>[] = [];
+  const file = text(name, words);
+  file.arrayBuffer = () => {
+    const read = Promise.withResolvers<ArrayBuffer>();
+    reads.push(read);
+    return read.promise;
+  };
+  const gone = new DOMException("A requested file or directory could not be found.");
+  return {
+    file,
+    reads,
+    /** The file moved before this read was through. */
+    move: (read = 0) => act(async () => reads[read]!.reject(gone)),
+    /** This read got its bytes after all. */
+    arrive: (read = 0) =>
+      act(async () => reads[read]!.resolve(new TextEncoder().encode(words).buffer)),
+  };
+}
+/** What the one message sent carried, in its order. */
+const carried = (host: ReturnType<typeof hostOf>) => {
+  expect(host.messages()).toHaveLength(1);
+  return host.store
+    .get(host.messages()[0]!.attachmentIds)
+    .map((file) => [file.fileName, Buffer.from(file.content, "base64").toString()]);
+};
 
 it.each([
   ["a picture pasted", "image.png", "image/png"],
@@ -279,6 +495,26 @@ it("#6052: a file the host lost says so on its chip, with no press of Send", asy
   await back.close();
 });
 
+it("#7439: adding the first missing map again sends it ahead of the second map of the same name", async () => {
+  const host = hostOf();
+  const at = await box(engineId(), host);
+  onTestFinished(followHeldFiles(at.bridge));
+  await at.add("map.txt", "East gate open.");
+  await at.add("map.txt", "West gate shut.");
+  host.store.release([host.holds()[0]!]);
+  await minutes(1);
+  expect(at.chips()[0]).toContain(LOST);
+  await at.add("map.txt", "East gate open.");
+  await at.press();
+  const [sent] = host.messages();
+  const files = host.store.get(sent!.attachmentIds);
+  expect(files.map((file) => Buffer.from(file.content, "base64").toString())).toEqual([
+    "East gate open.",
+    "West gate shut.",
+  ]);
+  await at.close();
+});
+
 it("#6052: with no answer from the host, a file's chip stays as it is", async () => {
   const [engine, host] = [engineId(), hostOf()];
   const at = await box(engine, host);
@@ -340,6 +576,59 @@ it.each([
     const [file] = host.store.get(message!.attachmentIds);
     expect(Buffer.from(file!.content, "base64").toString()).toBe(left);
     await back.close();
+  },
+);
+
+it.each([
+  ["unavailable", "accepted"],
+  ["unavailable", "refused"],
+  ["pending", "accepted"],
+  ["pending", "refused"],
+  ["confirmed during upload", "accepted"],
+])(
+  "#8098: Quit counts the upload separately with a local copy %s until the message is %s",
+  async (disk, outcome) => {
+    const write = Promise.withResolvers<void>();
+    const host = hostOf(disk === "unavailable" ? undefined : write.promise);
+    const answer = Promise.withResolvers<unknown>();
+    host.answer = () => answer.promise;
+    const at = await box(engineId(), host);
+    onTestFinished(followHeldFiles(at.bridge));
+    let lost = 0;
+    onTestFinished(
+      followUnsent((_, _keys, _entries, edits) => {
+        lost = edits.files;
+      }),
+    );
+    const before = lost;
+    await at.add("note.txt");
+    expect(lost).toBe(before + 1);
+    expect(host.sent.some((command) => command.type === "storeAttachments")).toBe(true);
+    if (disk !== "unavailable") expect(at.chips()[0]).toContain("Saving");
+    await at.press();
+    expect(host.messages()).toHaveLength(1);
+    expect(at.chips()).toHaveLength(0);
+    expect(lost).toBe(before + 1);
+    const saved = disk === "confirmed during upload";
+    if (saved) {
+      await act(async () => write.resolve());
+      await settled();
+      expect(lost).toBe(before);
+    }
+    await at.add("next.txt");
+    expect(lost).toBe(before + (saved ? 0 : 2));
+    if (outcome === "accepted") await act(async () => answer.resolve({ messageId: "accepted" }));
+    else await act(async () => answer.reject(new Error("Upload interrupted.")));
+    await settled();
+    if (outcome === "refused") {
+      expect(lost).toBe(before + 2);
+      await at.takeOff("note.txt");
+    }
+    expect(lost).toBe(before + (saved ? 0 : 1));
+    await at.takeOff("next.txt");
+    expect(lost).toBe(before);
+    await act(async () => write.resolve());
+    await at.close();
   },
 );
 
@@ -456,5 +745,174 @@ it("#6134: a file found lost while its message is made ready goes with it, and i
   await settled();
   expect(at.chips().filter((chip) => chip.includes("plan.txt"))).toHaveLength(1);
   stop();
+  await at.close();
+});
+
+it("#6648: a file that moved before it was read is chosen again in its place, beside another of its name", async () => {
+  const [engine, host] = [engineId(), hostOf()];
+  writeDraft(`engine:${engine}|t1`, "Plan both gates.");
+  const at = await box(engine, host);
+  const west = moving("map.txt", "West gate, before.");
+  await at.dropAll([text("map.txt", "East gate."), west.file, text("notes.txt", "Beds.")]);
+  await until(() => host.holds().length === 2, "the two that can be read");
+  expect(at.again()).toEqual([]);
+  await west.move();
+  await settled();
+  // It says which file and why in plain words, and Send waits for that one alone.
+  expect(at.alerts()).toEqual([`map.txt, 2 of 2${UNREAD}`]);
+  expect(at.chips().map((chip) => chip.includes(UNREAD))).toEqual([false, true, false]);
+  expect(at.again()).toEqual(["Choose again for map.txt, 2 of 2"]);
+  expect(at.why()).toBe("Choose map.txt (2 of 2) again, or remove it to send without it.");
+  await at.press();
+  expect(host.messages()).toEqual([]);
+  // The picker takes one file. Cancelled, it leaves everything as it was.
+  expect(at.picker().multiple).toBeFalsy();
+  const before = at.chips();
+  await at.choose([]);
+  expect(at.chips()).toEqual(before);
+  expect(at.typed()).toBe("Plan both gates.");
+  await at.press();
+  expect(host.messages()).toEqual([]);
+  await at.choose([text("map.txt", "West gate, now.")]);
+  await until(() => host.holds().length === 3, "the file chosen again");
+  await settled();
+  expect(at.alerts()).toEqual([]);
+  expect(at.again()).toEqual([]);
+  expect(at.typed()).toBe("Plan both gates.");
+  await at.press();
+  expect(host.messages()[0]!.text).toBe("Plan both gates.");
+  expect(carried(host)).toEqual([
+    ["map.txt", "East gate."],
+    ["map.txt", "West gate, now."],
+    ["notes.txt", "Beds."],
+  ]);
+  await at.close();
+});
+
+it.each([
+  ["succeeds after replacement", true, true, false],
+  ["finishes in the same step as the replacement", true, true, true],
+  ["fails after replacement", true, false, false],
+  ["succeeds while the picker is available", false, true, false],
+] as const)(
+  "#6648: only the chosen copy is sent when a late read %s",
+  async (_, chosen, succeeds, together) => {
+    const [engine, host] = [engineId(), hostOf()];
+    writeDraft(`engine:${engine}|t1`, "Check both plans.");
+    const plan = moving("plan.txt", "West");
+    const first = await box(engine, host);
+    await first.dropAll([text("plan.txt", "East"), plan.file]);
+    await until(() => host.holds().length === 1, "the first copy");
+    // Another chat and back: the file is read once more, and that read fails first.
+    await first.close();
+    const at = await box(engine, host);
+    await until(() => plan.reads.length === 2, "the second read");
+    await plan.move(1);
+    await settled();
+    expect(at.again()).toEqual(["Choose again for plan.txt, 2 of 2"]);
+    const choose = async () => {
+      const before = at.chips();
+      await at.choose([]);
+      expect(at.chips()).toEqual(before);
+      expect(at.typed()).toBe("Check both plans.");
+      await at.choose([text("plan.txt", "Next")]);
+      await until(() => at.again().length === 0, "the new choice");
+      await settled();
+    };
+    const handoff = Promise.withResolvers<void>();
+    if (together) host.wait = handoff.promise;
+    if (chosen) await choose();
+    if (succeeds) {
+      await plan.arrive(0);
+      await until(() => host.handed === (chosen ? 3 : 2), "the late one handed over");
+    } else await plan.move(0);
+    // Both host replies arrive before React draws the replacement with its saved id.
+    if (together) await act(async () => handoff.resolve());
+    await settled();
+    if (!chosen) {
+      expect(at.again()).toEqual(["Choose again for plan.txt, 2 of 2"]);
+      await choose();
+    }
+    // The host keeps no copy of the late one.
+    expect(host.holds()).toHaveLength(2);
+    await at.press();
+    expect(carried(host)).toEqual([
+      ["plan.txt", "East"],
+      ["plan.txt", "Next"],
+    ]);
+    expect(host.messages()[0]!.text).toBe("Check both plans.");
+    await at.close();
+  },
+);
+
+it("#6648: a file that can't be read still offers Choose again after a look at another chat, also in a full message", async () => {
+  const [engine, host] = [engineId(), hostOf()];
+  const plan = moving("plan.txt", "Beds.");
+  const first = await box(engine, host);
+  await first.dropAll([
+    plan.file,
+    ...Array.from({ length: MAX_ATTACHMENTS_PER_MESSAGE - 1 }, (_, at) => text(`${at}.txt`, "Bed")),
+  ]);
+  await first.close();
+  // It moves with its chat away.
+  await plan.move();
+  await settled();
+  const at = await box(engine, host);
+  expect(at.again()).toEqual(["Choose again for plan.txt"]);
+  await at.choose([text("moved.txt", "Beds, moved.")]);
+  await until(() => host.holds().length === MAX_ATTACHMENTS_PER_MESSAGE, "all of them held");
+  await settled();
+  expect(at.alerts()).toEqual([]);
+  await at.press();
+  expect(carried(host)[0]).toEqual(["moved.txt", "Beds, moved."]);
+  await at.close();
+});
+
+it("#6648 #7110: of two files read as another computer comes to the front, only the one that moved is to be chosen again, and the other goes to its own computer", async () => {
+  const [engine, host] = [engineId(), hostOf()];
+  const [beds, plan] = [moving("beds.txt", "Beds."), moving("plan.txt", "Plan.")];
+  const first = await box(engine, host);
+  await first.dropAll([beds.file, plan.file]);
+  host.front = "studio";
+  await first.close();
+  await beds.move();
+  await plan.arrive();
+  await settled();
+  expect(host.keptOn).toEqual([]);
+
+  host.front = "mac";
+  const at = await box(engine, host);
+  expect(at.again()).toEqual(["Choose again for beds.txt"]);
+  await plan.arrive(1);
+  await until(() => host.holds().length > 0, "the other file held");
+  await settled();
+  expect(host.keptOn).toEqual([["plan.txt", "mac"]]);
+  expect(at.chips().map((chip) => chip.includes(UNREAD))).toEqual([true, false]);
+  await at.close();
+});
+
+it("#6648: a moved file taken off while its picker is open stays off", async () => {
+  const host = hostOf();
+  const at = await box(engineId(), host);
+  const plan = moving("plan.txt", "Beds.");
+  await at.dropAll([plan.file]);
+  await plan.move();
+  await settled();
+  const open = at.picker();
+  await at.takeOff("plan.txt");
+  await at.choose([text("plan.txt", "Beds, moved.")], open);
+  expect(at.chips()).toEqual([]);
+  expect(host.holds()).toEqual([]);
+  await at.close();
+});
+
+it("#6648: a file the host refused keeps the host's reason and offers no other choice", async () => {
+  const host = hostOf();
+  host.wait = Promise.reject(new Error("No room for this file."));
+  host.wait.catch(none);
+  const at = await box(engineId(), host);
+  await at.drop("plan.txt");
+  await until(() => at.chips()[0]!.includes("No room for this file."), "the host's reason");
+  expect(at.again()).toEqual([]);
   await at.close();
 });

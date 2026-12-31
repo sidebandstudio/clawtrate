@@ -25,8 +25,12 @@
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - paragraph: recording.mp4 4.5 MB
-    - paragraph: report.pdf 86 KB
-    - paragraph: notes.txt 2 KB
+    - button "report.pdf, PDF, 86 KB. Open in the Work pane.": report.pdf 86 KB
+    - button "Save report.pdf": Save
+    - status
+    - button "notes.txt, Text, 2.3 KB. Open in the Work pane.": notes.txt 2 KB
+    - button "Save notes.txt": Save
+    - status
     - paragraph: scan.png 3 KB
     - group "You":
       - paragraph: here are my notes, with the recording and the report

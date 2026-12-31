@@ -122,7 +122,7 @@
         - text: I will remove it in a week unless you say otherwise. The size check (
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
-    - paragraph: "Otto can't use Clawtrate's tools: Claude Code has another tool server named “clawtrate”. Rename or remove that server in Claude Code's settings."
+    - paragraph: Otto can't use Clawtrate's tools. Rename the other tool server called “clawtrate” in Claude Code.
     - status
   - button "Attach files"
   - textbox "Message Otto"

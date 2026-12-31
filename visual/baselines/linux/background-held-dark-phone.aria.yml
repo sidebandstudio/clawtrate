@@ -10,7 +10,7 @@
   - status
   - status:
     - heading "Your bots on this Mac couldn't finish updating" [level=2]
-    - paragraph: The new version didn't start. Your data is as it was before the update. You can go back to version 1.4.0.
+    - paragraph: The new version didn't start. Your data was put back. You can go back to version 1.4.0.
   - button "Go back to 1.4.0"
   - button "Open without them"
   - button "Routines"

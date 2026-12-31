@@ -120,8 +120,8 @@ export const T3_WORDS = {
   /** After the engine's reason, on a device that can be marked as the owner's. `here`: this one. */
   markFirst: (why: string, here: string) => `${why} If that's you, mark ${here} as yours first.`,
   turned: (on: boolean) => `T3 Code turned ${on ? "on" : "off"} for your bots`,
-  install: (computer: string) =>
-    `Install T3 Code on ${computer} and turn on its t3 command in its Settings, under About.`,
+  get: "Get T3 Code",
+  install: (computer: string) => `Clawtrate couldn’t find T3 Code on ${computer}.`,
 } as const;
 
 /**
@@ -287,16 +287,26 @@ export const holds = (account: GoogleAccount, botId: string): boolean =>
 /**
  * What a change that failed says: the refusal's own words, or that no answer came. The desktop app
  * passes only an error's words, after Electron's own, so the words decide too. A fault of the
- * program's own says nothing a person can use, and the engine calls one of its own only `failed`:
- * both are told as no answer.
+ * program's own says nothing a person can use: it is told as no answer, as one is where the engine
+ * can't tell whether it was done.
  */
 export function changeFailed(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   const name = refusalClass(text) ?? (error instanceof Error ? error.name : "");
   const words = refusalWords(text);
-  const lost =
-    words === "failed" || /^(?:OutcomeUnknown|Type|Range|Reference|Syntax)Error$/.test(name);
-  return lost || /didn't confirm|Lost the preview host/.test(text) ? ACCESS_WORDS.unknown : words;
+  const fault = words === "failed" || /^(?:Type|Range|Reference|Syntax)Error$/.test(name);
+  return fault || answerLost(error) ? ACCESS_WORDS.unknown : words;
+}
+
+/** Whether the change was made isn't known: its answer never came, or the engine can't tell. */
+export function answerLost(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error);
+  const name = refusalClass(text) ?? (error instanceof Error ? error.name : "");
+  return (
+    name === "OutcomeUnknownError" ||
+    refusalWords(text).startsWith("It isn't known whether this was done.") ||
+    /didn't confirm|Lost the preview host/.test(text)
+  );
 }
 
 /** What an attempt was, as its row names it. */

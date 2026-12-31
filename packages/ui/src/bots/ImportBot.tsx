@@ -11,6 +11,7 @@
 import {
   avatarFor,
   cleanJob,
+  jobProblem,
   COMES_WITH_HEADING,
   comesWithLine,
   copyName,
@@ -20,11 +21,14 @@ import {
   importUnseenLine,
   MAX_BOT_FILE_BYTES,
   madeWithout,
+  removedDuringImport,
   mayBeWithout,
   readBotFile,
   sameStamp,
   shownExactly,
+  type Bot,
   type BotCopyOutcome,
+  type GivenToBot,
   type BotFile,
   type AccountsState,
   type ConnectionState,
@@ -38,7 +42,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Creature } from "../Avatar.tsx";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { CloseIcon, ChevronIcon } from "../icons.tsx";
 import { copyOffer, elsewhereLine, keptForLine, refusedLine } from "./copy-words.ts";
 import { copyResultView, CopyResultFoot } from "./CopyResult.tsx";
@@ -55,6 +59,7 @@ import {
   labelCut,
   DROP_LINE,
   fileRows,
+  importAgentLine,
   HIDE,
   IMPORT_FROM,
   IMPORT_INTRO,
@@ -83,7 +88,7 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AskFirstChoice } from "./AskFirstChoice.tsx";
 import { addNotYetLine, asksNotYetFact, notYetOn } from "./asks-not-yet.ts";
 import { JobField, Note, Wait } from "./parts.tsx";
-import { JOB_PROMPT, jobGiven } from "./setup-ask.ts";
+import { JOB_PROMPT } from "./setup-ask.ts";
 import { engineMachine } from "../format.ts";
 
 /** `file`, and `bytes` as the host reads it, with its picture drawn again; `lost`: without it, and why. */
@@ -96,7 +101,7 @@ type Added = Press & {
   permissions?: "full";
 };
 /** A review with changes that wasn't sent, as something else closed it (`kept-sheets.ts`). */
-type Left = { chosen: Chosen; name: string; job: string; free: boolean };
+type Left = { chosen: Chosen; name: string; job: string; free: string | null };
 type Phase =
   | { at: "choose"; refused: string | null }
   | { at: "reading"; fileName: string }
@@ -110,7 +115,17 @@ type Phase =
   /** It isn't known whether the bot was made, or nothing was sent (`HalfWay.tsx`). */
   | { at: "half-way"; chosen: Chosen; added: Added; why: HalfWayAt }
   /** Made, without some of the file's files for the bot: `line` names them. */
-  | { at: "not-added"; botId: string; line: string }
+  | {
+      at: "not-added";
+      line: string;
+      target?: {
+        botId: string;
+        gatewayId: string;
+        sequence: number;
+        commandId: string;
+        directions: string;
+      };
+    }
   | { at: "result"; chosen: Chosen; plan: CopyPlan; working?: "check" | "retry"; error?: string };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -166,14 +181,14 @@ export function ImportBot({
   // What the new bot is for: the file's, or empty for a file without one; the person can change it.
   const [job, setJob] = useState(left?.job ?? "");
   // Full access, chosen by the person where the file's agent can't ask before changes yet.
-  const [free, setFree] = useState(left?.free ?? false);
+  const [freeOn, setFreeOn] = useState<string | null>(left?.free ?? null);
   const reviewing = phase.at === "review" ? phase.chosen : null;
   const changed =
     reviewing !== null &&
-    (name !== reviewing.file.name || job !== (reviewing.file.job ?? "") || free);
+    (name !== reviewing.file.name || job !== (reviewing.file.job ?? "") || freeOn !== null);
   const over = useKeptSheet(
     keptAs,
-    changed ? ({ chosen: reviewing, name, job, free } satisfies Left) : null,
+    changed ? ({ chosen: reviewing, name, job, free: freeOn } satisfies Left) : null,
   );
   /** Made, or cancelled. */
   const end = (open: string | null, said?: string) => {
@@ -263,7 +278,7 @@ export function ImportBot({
     const chosen = { fileName: picked.name, bytes, file, lost };
     setName(file.name);
     setJob(file.job ?? "");
-    setFree(false);
+    setFreeOn(null);
     setShown(new Set());
     setSaid("Showing what the file would create");
     checked.current = null;
@@ -299,8 +314,40 @@ export function ImportBot({
     setPhase({ at: "review", chosen, check: checked.current, note });
     setSaid(note.text);
   };
-  const without = (botId: string, line: string) => {
-    setPhase({ at: "not-added", botId, line });
+  const without = (
+    added: Added,
+    botId: string,
+    named: string,
+    { notAdded, unsure, removed }: GivenToBot,
+  ) => {
+    const line = removed
+      ? removedDuringImport(named, notAdded, unsure)
+      : unsure
+        ? mayBeWithout(named, notAdded)
+        : madeWithout(named, notAdded, false);
+    const { gatewayId } = added.stamp;
+    const state = bridge.getState();
+    const sequence = state.bots.find((bot) => bot.id === botId)?.botSequence;
+    if (
+      removed ||
+      unsure ||
+      !gatewayId ||
+      state.connection.gatewayId !== gatewayId ||
+      sequence === undefined
+    )
+      setPhase({ at: "not-added", line });
+    else
+      setPhase({
+        at: "not-added",
+        line,
+        target: {
+          botId,
+          gatewayId,
+          sequence,
+          commandId: added.id,
+          directions: madeWithout(named, notAdded),
+        },
+      });
     setSaid(line);
   };
   const halfWay = (added: Added, why: HalfWayAt) => {
@@ -319,9 +366,9 @@ export function ImportBot({
       refusedWith(chosen, { lead: line.lead.replace("the copy", "the bot"), text: line.rest });
       setSaid("The gateway didn't make the bot");
     } else if (engine) {
-      const { plan, notAdded, unsure } = outcome;
+      const { plan, notAdded } = outcome;
       if (notAdded === undefined) return end(plan.botId);
-      without(plan.botId, (unsure ? mayBeWithout : madeWithout)(plan.name, notAdded));
+      without(added, plan.botId, plan.name, { ...outcome, notAdded });
     } else {
       setPhase({ at: "result", chosen, plan: outcome.plan });
       setSaid(
@@ -379,7 +426,7 @@ export function ImportBot({
   const add = (chosen: Chosen, check: ImportModelCheck, permissions?: "full") => {
     const named = copyName(name);
     const soul = engine ? soulOf(chosen.file) : null;
-    if (named === null || (soul === null && !jobGiven(job))) return;
+    if (named === null || (soul === null && jobProblem(job) !== null)) return;
     void send({
       ...pressedOn(connection),
       id: randomId(),
@@ -405,7 +452,7 @@ export function ImportBot({
         const { gatewayId, target } = onNow(added, latest.current).stamp;
         const stamp = { gatewayId, target };
         return bridge
-          .invoke({ type: "giveBotFiles", botId, stamp, attachmentId })
+          .invoke({ type: "giveBotFiles", botId, commandId: added.id, stamp, attachmentId })
           .catch((error: unknown) => {
             letGo(attachmentId);
             throw error;
@@ -414,7 +461,7 @@ export function ImportBot({
       .catch(() => ({ notAdded: files.map((file) => file.name), unsure: true as const }));
     if (!live.current) return;
     if (gave.notAdded.length === 0) return end(botId, madeWords(named));
-    without(botId, (gave.unsure ? mayBeWithout : madeWithout)(named, gave.notAdded));
+    without(added, botId, named, gave);
   };
 
   const again = (chosen: Chosen, plan: CopyPlan, how: "check" | "retry") => {
@@ -428,6 +475,16 @@ export function ImportBot({
       );
   };
 
+  const bots = useClawtrateSelector((state) => state.bots);
+  const [checking, setChecking] = useState(false);
+  const target = phase.at === "not-added" ? phase.target : undefined;
+  const listed = (on: ConnectionState, rows: Bot[]) =>
+    target !== undefined &&
+    on.status === "connected" &&
+    on.gatewayId === target.gatewayId &&
+    on.importFileTarget === true &&
+    rows.some((bot) => bot.id === target.botId && bot.botSequence === target.sequence);
+  const directions = listed(connection, bots) ? target?.directions : undefined;
   const busy = phase.at === "adding" || (phase.at === "result" && phase.working !== undefined);
   const close = (open: string | null = null) => {
     if (!busy) end(open);
@@ -530,23 +587,50 @@ export function ImportBot({
     );
     foot = <div className="b-actions b-delete-actions">{closeButton("Cancel")}</div>;
   } else if (phase.at === "not-added") {
-    const { botId } = phase;
+    const open = async () => {
+      if (!target || checking) return;
+      setChecking(true);
+      const state = bridge.getState();
+      const answer = listed(state.connection, state.bots)
+        ? await bridge
+            .invoke({
+              type: "readBotMade",
+              commandId: target.commandId,
+              stamp: gatewayStamp(state.connection),
+            })
+            .catch(() => null)
+        : null;
+      if (!live.current) return;
+      setChecking(false);
+      const now = bridge.getState();
+      if (
+        answer?.kind === "made" &&
+        answer.botId === target.botId &&
+        listed(now.connection, now.bots)
+      )
+        close(target.botId);
+      else setPhase({ at: "not-added", line: phase.line });
+    };
     body = (
       <Note tone="warn" testId="import-not-added">
-        <p>{phase.line}</p>
+        <p>{directions ?? phase.line}</p>
       </Note>
     );
     foot = (
       <div className="b-actions b-delete-actions">
         {closeButton()}
-        <button
-          type="button"
-          className="button"
-          data-variant="primary"
-          onClick={() => close(botId)}
-        >
-          Open
-        </button>
+        {directions !== undefined && (
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            data-testid="import-open"
+            disabled={checking}
+            onClick={() => void open()}
+          >
+            Open
+          </button>
+        )}
       </div>
     );
   } else if (phase.at === "result") {
@@ -585,14 +669,16 @@ export function ImportBot({
     const avatar = file.picture === null ? null : avatarFor({ id: "", avatarUrl: file.picture });
     // The agent it would run on, where its bots can't ask before changes yet: the person chooses.
     const notYet = engine ? notYetOn({ accounts: { accounts } }, check?.runsOn?.agent, null) : null;
+    const free = notYet !== null && freeOn === notYet;
     const canAdd =
       !adding &&
       !elsewhere &&
       (notYet === null || free) &&
       offer === "ready" &&
       named !== null &&
-      (soul !== null || jobGiven(job)) &&
+      (soul !== null || jobProblem(job) === null) &&
       check !== null &&
+      (!engine || check.runsOn !== undefined) &&
       sameStamp(gatewayStamp(connection), stamp);
     title = reviewTitle(file.name);
     body = (
@@ -629,13 +715,14 @@ export function ImportBot({
             <FileText text={soul} bot={bot} />
           </div>
         )}
+        {engine && check && <p className="b-hint">{importAgentLine(check, file.model)}</p>}
         {notYet !== null && (
           <AskFirstChoice
             value={free ? "full" : undefined}
             notYet
             why={free ? asksNotYetFact(notYet) : addNotYetLine(notYet, named ?? undefined)}
             disabled={adding}
-            onChoose={(value) => setFree(value === "full")}
+            onChoose={(value) => setFreeOn(value === "full" ? notYet : null)}
           />
         )}
         {phase.at === "review" && phase.note && (
@@ -806,7 +893,7 @@ export function ImportBot({
           </>
         )}
         <p className="visually-hidden" role="status" aria-live="polite">
-          {said}
+          {directions ?? said}
         </p>
       </div>
     </Dialog>

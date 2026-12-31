@@ -8,7 +8,7 @@ import { fromSnapshot } from "../src/fold/record.ts";
 import { transcriptOf } from "../src/fold/transcript.ts";
 
 describe("a routine line's kinds of schedule, on the engine", () => {
-  it("#4168: keeps the kinds this build names and leaves out any other, keeping the line", () => {
+  it("#4168 #7496: routine lines keep their change ids and only known kinds of schedule", () => {
     const record = testRecord(undefined, { newId: randomUUID });
     const taskId = taskIdOf(createTask(record));
     sendMessage(record, taskId, "send-1");
@@ -49,6 +49,7 @@ describe("a routine line's kinds of schedule, on the engine", () => {
       item.engineLine?.kind === "routine-changed" ? [item.engineLine] : [],
     );
     expect(lines.map((each) => each.messageId)).toEqual(["line-1", "line-2", "line-3"]);
+    expect(lines.map((each) => each.changeId)).toEqual(["change-1", "change-2", "change-3"]);
     expect(lines[0]?.kinds).toEqual({ from: "once", to: "days" });
     expect(lines[1]).not.toHaveProperty("kinds");
     expect(lines[2]).not.toHaveProperty("kinds");
