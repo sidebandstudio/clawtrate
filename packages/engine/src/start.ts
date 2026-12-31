@@ -1451,7 +1451,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         }),
         skills: {
           link: (botId, signal, incomplete) =>
-            linkBotSkills(botsRoot, botId, { incomplete }, signal, () => shared.waiting(botId)),
+            linkBotSkills(
+              botsRoot,
+              botId,
+              { incomplete },
+              signal,
+              () => shared.waiting(botId),
+              record.view((state) => state.bot(botId)?.createdAt),
+            ),
           ended: (botId, signal) => skillLinksEnded(botsRoot, botId, signal),
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,

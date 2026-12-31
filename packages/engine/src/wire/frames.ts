@@ -5949,6 +5949,11 @@ function bad(message: string): never {
 }
 
 export {
+  PLACE_LABELS,
+  placeAddress,
+  parsePlaceAddress,
+  type PlaceLink,
+  type PlaceTarget,
   parseSettingAddress,
   settingAddress,
   SETTING_LABELS,

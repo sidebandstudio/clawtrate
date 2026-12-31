@@ -632,6 +632,7 @@ export function startNotifications(options: {
   const toldAt = new Map<string, number>();
   let system: SystemNotifications = "unknown";
   let showing: string | null = null;
+  let showingTask: string | null = null;
   let calling: string | null = null;
   let pending: { target: NoticeTarget; homeId: string | undefined; earlier: boolean } | null = null;
   let unread = true;
@@ -1285,6 +1286,7 @@ export function startNotifications(options: {
     return {
       enabled: !deviceOff(),
       onScreenBot: current ? showing : null,
+      onScreenTask: current ? showingTask : null,
       calling: current ? calling : null,
       focused: options.focused(),
       ...settingsNow(id),
@@ -1567,7 +1569,13 @@ export function startNotifications(options: {
       if (!here || !state || state.connection.pairingId !== notice.pairing) continue;
       if (!noticeStillOpens(notice, state) || !notifies(notice)) continue;
       const view = viewOf(id);
-      if (view.focused && view.onScreenBot === notice.botId) continue;
+      // As `noticesBetween`: another chat of the bot on screen still asks or fails, never finishes.
+      if (
+        view.focused &&
+        view.onScreenBot === notice.botId &&
+        (view.onScreenTask === notice.taskKey || notice.event === "finished")
+      )
+        continue;
       const task = state.tasksByBot[notice.botId]?.find((each) => each.key === notice.taskKey);
       if (!task) continue;
       if (notice.card !== null) {
@@ -2028,6 +2036,10 @@ export function startNotifications(options: {
       if (waitingChoice) waitingChoice.away = !on;
       if (on && system !== "on") checkSetting();
     },
+    /** The task that conversation is, from the window; anything else is none. */
+    showingTask(raw: unknown): void {
+      showingTask = raw === null ? null : parseNotifyId(raw, MAX_NOTIFY_TASK_ID_CHARS);
+    },
     /** The task the window has a call on, from the window; anything else is none. */
     calling(raw: unknown): void {
       calling = raw === null ? null : parseNotifyId(raw, MAX_NOTIFY_TASK_ID_CHARS);
@@ -2128,8 +2140,10 @@ export function serveNotifications<Caller>(
   ipc.handle("clawtrate:notifications:off-for", (caller, what, offFor, homeId) =>
     fromAppPage(caller) ? notifications.setOffFor(what, offFor, homeId) : null,
   );
-  ipc.on("clawtrate:notifications:showing", (caller, botId) => {
-    if (fromAppPage(caller)) notifications.showing(botId);
+  ipc.on("clawtrate:notifications:showing", (caller, botId, taskKey) => {
+    if (!fromAppPage(caller)) return;
+    notifications.showing(botId);
+    notifications.showingTask(taskKey);
   });
   ipc.on("clawtrate:notifications:calling", (caller, taskKey) => {
     if (fromAppPage(caller)) notifications.calling(taskKey);

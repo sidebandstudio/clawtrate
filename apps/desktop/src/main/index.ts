@@ -2761,7 +2761,9 @@ const askQuit = quitAsker({
     edits: pageEdits(),
   }),
   show: showQuit,
-  caughtUp: () => {
+  caughtUp: async () => {
+    // Let Electron finish the held before-quit even if the engine is already down (#5123).
+    await new Promise<void>((done) => setImmediate(done));
     const background = inBackground();
     return caughtUp([
       ...(engine ? [engine.local] : []),
