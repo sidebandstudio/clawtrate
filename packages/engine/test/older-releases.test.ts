@@ -88,6 +88,7 @@ describe("the released apps checked against this engine", () => {
     expect(step).toContain(
       `ran.numTotalTests !== ${expected} || ran.numPassedTests !== ${expected}`,
     );
+    expect(step).toContain(`Expected ${expected} connected cases to pass.`);
   });
 
   it("are kept out of `pnpm test`, and run by their own command", () => {
