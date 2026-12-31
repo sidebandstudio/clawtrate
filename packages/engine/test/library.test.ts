@@ -358,15 +358,18 @@ describe("shared skills", () => {
     expect(swept).toBe(2);
     let cleaned = 0;
     const rows = record.libraryRows();
-    const busy = Object.assign(Object.create(record) as typeof record, {
-      libraryRows: () => ({
-        ...rows,
-        clean() {
-          cleaned++;
-          throw new Error("busy");
-        },
-      }),
-    });
+    const busy = Object.create(record, {
+      isOpen: { get: () => record.isOpen },
+      libraryRows: {
+        value: () => ({
+          ...rows,
+          clean() {
+            cleaned++;
+            throw new Error("busy");
+          },
+        }),
+      },
+    }) as typeof record;
     const store = createFileStore(home, { under: "library" });
     const library = createLibrary({ record: busy, botsRoot, store, now: () => 0 });
     onTestFinished(() => library.close());
@@ -708,7 +711,8 @@ describe("shared skills", () => {
       "This skill isn't up to date for this bot.",
     );
     expect(inShort(libraryCopyBlocked("skills/tide"))).toBe("This skill couldn't be removed.");
-    for (const why of [LIBRARY_COPY_DISK_FULL, LIBRARY_COPY_TAKEN]) expect(inShort(why)).toBe(why);
+    expect(inShort(LIBRARY_COPY_DISK_FULL)).toBe(LIBRARY_COPY_DISK_FULL);
+    expect(inShort(LIBRARY_COPY_TAKEN)).toBe("This bot has its own skill with this name.");
   });
 
   it("#2112: a device that may only read is told it isn't allowed a skill's files, and still reads the list and a skill's text", async () => {

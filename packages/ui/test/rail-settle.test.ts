@@ -14,12 +14,15 @@ import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { keptFilesOf } from "../src/kept-files.ts";
 import { quotesAt } from "../src/quotes.ts";
 import { takeBackBeforeSettling } from "../src/settle-waiting.ts";
+import { TEAM_CHAT_WORDS } from "../src/team-chat/words.ts";
 import { undoOnOffer } from "../src/undo-shortcut.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { OutcomeUnknownError } from "../../engine-client/src/errors.ts";
 import { bot, engine, peer, until, type Peer } from "../../engine-client/test/engine.ts";
 import {
   SETTLED_WORDS,
   SETTLE_BUSY,
+  couldnt,
   settleNote,
   settleWords,
   stopAndSettleQuestion,
@@ -43,7 +46,24 @@ import {
   type Renderer,
 } from "./rail-harness.ts";
 
+// A question is drawn over the whole app: here in its place.
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  createPortal: (children: unknown) => children,
+}));
 setUpRailWorld();
+
+it("#8366: a Stop whose answer was lost never says it failed", () => {
+  const lost = new OutcomeUnknownError();
+  expect(couldnt("settle Orders", lost)).toBe(lost.message);
+  expect(couldnt("settle Orders", new Error("It's busy."))).toBe(
+    "Couldn't settle Orders. It's busy.",
+  );
+  expect(TEAM_CHAT_WORDS.notStopped("Garden", lost)).toBe("Garden may still be working.");
+  expect(TEAM_CHAT_WORDS.notStopped("Garden", new Error("It's busy."))).toBe(
+    "Couldn't stop everyone in Garden.",
+  );
+});
 
 describe("F-769: the desktop's settle words", () => {
   it("say Settle and Reopen for the engine's archive and restore", () => {
@@ -317,6 +337,106 @@ describe("F-769: Settle in the rail's task block", () => {
     await act(async () => tree.unmount());
   });
 
+  it("#7422: a renamed chat's row takes the keyboard back only while nobody moved it elsewhere", async () => {
+    storage.clear();
+    const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+    const me = await peer(address);
+    const botId = await bot(me, "Otto");
+    const { key } = await me.apply({ type: "createTask", botId, text: "Beds", label: "Beds" });
+    await until(me.client, (state) =>
+      state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
+    );
+    let release!: () => void;
+    let refused = false;
+    const focus = vi.fn();
+    vi.stubGlobal("CSS", { escape: (text: string) => text });
+    const page = document as unknown as { activeElement: unknown };
+    const at = (element: unknown) => (page.activeElement = element);
+    onTestFinished(() => {
+      at(null);
+      vi.unstubAllGlobals();
+    });
+    const field = { focus: vi.fn(), select: () => {} };
+    const createNodeMock = ({ type, props }: Instance) =>
+      props["data-testid"] === "bot-list"
+        ? { querySelector: () => ({ focus }) }
+        : type === "input"
+          ? field
+          : null;
+    const tree = await drawRail(
+      {
+        ...me,
+        apply: async (command) => {
+          if (command.type !== "renameTask") return me.apply(command);
+          await new Promise<void>((resolve) => (release = resolve));
+          if (refused) throw new Error("Another task of this bot is already called that.");
+          return me.apply(command);
+        },
+      },
+      {},
+      { createNodeMock },
+    );
+    await pressBot(tree, botId);
+    const box = { closest: () => null };
+    const input = () =>
+      tree.root
+        .findAllByProps({ "data-testid": "task-rename" })[0]
+        ?.findAll(({ type }) => type === "input")[0];
+    const rename = async (label: string) => {
+      const [row] = rowOf(tree, key);
+      await act(async () => (row!.props.onDoubleClick as () => void)());
+      at(field);
+      await act(async () =>
+        (input()!.props.onChange as (event: object) => void)({ target: { value: label } }),
+      );
+      focus.mockClear();
+      field.focus.mockClear();
+    };
+    /** A press in the message box: the field loses the keyboard first. */
+    const leave = async () => {
+      at(null);
+      await act(async () => (input()!.props.onBlur as () => void)());
+      at(box);
+    };
+    const answer = () => act(async () => release());
+
+    await rename("Borders");
+    await leave();
+    await answer();
+    await waitUntil(() => input() === undefined, "the new name");
+    expect(focus).not.toHaveBeenCalled();
+
+    // Left as it was, it gives way at once.
+    await rename("Borders");
+    await leave();
+    expect(input()).toBeUndefined();
+    expect(focus).not.toHaveBeenCalled();
+
+    // By Enter, with the keyboard still there, the row has it back.
+    await rename("Hedges");
+    await act(async () =>
+      (input()!.props.onKeyDown as (event: object) => void)({
+        ...{ key: "Enter", nativeEvent: {}, stopPropagation() {}, preventDefault() {} },
+      }),
+    );
+    await answer();
+    await waitUntil(() => focus.mock.calls.length > 0, "the row to have the keyboard");
+    expect(focus).toHaveBeenCalledTimes(1);
+
+    // A refusal is said in the field, and takes no keyboard from the message box.
+    refused = true;
+    await rename("Taken");
+    await leave();
+    await answer();
+    await waitUntil(
+      () => tree.root.findAllByProps({ className: "task-rename-error" }).length > 0,
+      "the refusal",
+    );
+    expect(field.focus).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+    await act(async () => tree.unmount());
+  });
+
   it("#6744: a settled task reopened from Search takes its notice and its Undo with it, and no other task's", async () => {
     storage.clear();
     const { address } = await engine([
@@ -451,6 +571,59 @@ describe("F-769: Settle in the rail's task block", () => {
       });
     },
   );
+
+  it("#8366: Stop and settle whose answer is lost closes its question, so a second press can't stop later work", async () => {
+    storage.clear();
+    const ask = { type: "ask", id: "q", kind: "question", prompt: "Which log?" } as const;
+    const { address } = await engine([[ask]]);
+    const me = await peer(address);
+    const ottoId = await bot(me, "Otto");
+    const { key } = await me.apply({
+      type: "createTask",
+      botId: ottoId,
+      text: "Check the logs",
+      label: "Check the logs",
+    });
+    await until(me.client, (state) =>
+      state.tasksByBot[ottoId]?.some((t) => t.key === key && t.status === "waiting"),
+    );
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const focus = vi.fn();
+    const createNodeMock = ({ props }: Instance) =>
+      props["data-testid"] === "bot-list" ? { querySelector: () => ({ focus }) } : null;
+    const tree = await drawRail(me, {}, { createNodeMock });
+    await pressBot(tree, ottoId);
+    const at = {
+      currentTarget: { ...ROW, closest: () => null },
+      clientX: 1,
+      clientY: 1,
+      preventDefault() {},
+      stopPropagation() {},
+    };
+    const button = (label: string) =>
+      tree.root.findAll((node) => node.type === "button" && textOf(node).startsWith(label))[0]!;
+    const question = () => tree.root.findAllByProps({ "data-testid": "rail-dialog" });
+    await act(async () =>
+      (rowOf(tree, key)[0]!.props.onContextMenu as (event: unknown) => void)(at),
+    );
+    await press(button("Stop and settle…"), at);
+    await waitUntil(() => question().length > 0, "the question");
+    const apply = me.apply.bind(me);
+    me.apply = (async (command: Parameters<typeof me.apply>[0]) => {
+      const answer = await apply(command);
+      if (command.type === "archiveTask") throw new OutcomeUnknownError();
+      return answer;
+    }) as typeof me.apply;
+    focus.mockClear();
+    await press(button("Stop and settle"), at);
+    await waitUntil(() => notice(tree) !== undefined, "the notice");
+    expect(question()).toHaveLength(0);
+    expect(textOf(notice(tree)!)).toContain("didn't confirm this");
+    expect(textOf(notice(tree)!)).not.toContain("Couldn't settle");
+    expect(focus).toHaveBeenCalled();
+    await act(async () => tree.unmount());
+  });
   it("F-770: a task that starts working as the circle's settle goes out is refused by its kind: the ordinary notice, nothing stopped", async () => {
     storage.clear();
     let release = () => {};

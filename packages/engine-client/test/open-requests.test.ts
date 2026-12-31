@@ -41,6 +41,26 @@ const open = (count: number, turnId = "turn-1") =>
   Array.from({ length: count }, (_, at) => ({ requestId: `q${at}`, turnId }));
 
 describe("open requests", () => {
+  it("#7244: the exact question keeps its lifetime without guessing from the task or an older engine", () => {
+    const asking = {
+      requestId: "q1",
+      turnId: "turn-1",
+      kind: "question" as const,
+      prompt: "Key?",
+      createdAt: 1,
+      live: true as const,
+    };
+    const task = taskOf(row({ asking: { ...asking, endsWithRun: true } }), undefined);
+    const state = enforceState({ ...initialState, tasksByBot: { ada: [task] } });
+    expect(state.tasksByBot.ada![0]!.asking).toMatchObject({
+      requestId: "turn-1:q1",
+      endsWithRun: true,
+    });
+    expect(taskOf(row({ asking, liveHiddenQuestion: true }), undefined).asking).not.toHaveProperty(
+      "endsWithRun",
+    );
+  });
+
   it("#7403: a second request only counts as an approval when the engine says so", () => {
     const requests = { openRequests: open(2) };
     const task = taskOf(row({ ...requests, liveApproval: true }), undefined);
@@ -100,6 +120,14 @@ describe("open requests", () => {
       live: true,
     });
     expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("live");
+  });
+
+  it("#5794: a tool in Needs you keeps its own server through the state bounds", () => {
+    const action = { kind: "tool" as const, server: "s".repeat(190), tool: "t".repeat(75) };
+    const asked = { requestId: "a0", turnId: "turn-1", kind: "approval" as const, prompt: "Go?" };
+    const task = taskOf(row({ asking: { ...asked, createdAt: 1, action } }), undefined);
+    const state = enforceState({ ...initialState, tasksByBot: { ada: [task] } });
+    expect(state.tasksByBot.ada?.[0]?.asking?.action).toEqual(action);
   });
 
   it("#4144: a bot asking to turn its Ask before changes off keeps the engine's mark", () => {

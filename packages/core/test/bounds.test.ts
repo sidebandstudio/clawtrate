@@ -366,7 +366,10 @@ it("#5686: the line of a suggested bot keeps its 80-character name and the longe
       job: each.repeat(MAX_BOT_JOB_CHARS),
       receipt: null,
     };
-    const answered = { ...engineLine, receipt: { botId: "maple", name: each.repeat(80) } };
+    const answered = {
+      ...engineLine,
+      receipt: { botId: "maple", name: each.repeat(80), createdAt: 123 },
+    };
     const kept = enforce(TRANSCRIPT, { items: [{ engineLine }, { engineLine: answered }] });
     expect(kept.items.map((item) => item.engineLine)).toEqual([engineLine, answered]);
   }
@@ -429,6 +432,12 @@ it("#6661: when a chat with that yes was made is kept", () => {
   const chat = { mayUseMac: true, createdAt: 1_766_900_000_000 };
   const state = { tasksByBot: { ada: [chat] } } as unknown as ClawtrateState;
   expect(enforceState(state).tasksByBot.ada?.[0]).toEqual(chat);
+});
+
+it("#6469: which computer a chat's run is on is kept whole, the engine's own as null", () => {
+  const chats = [{ runningOn: "0b7c1d52-6f3e-4a8e-9a41-2f6d3c9e7b10" }, { runningOn: null }, {}];
+  const state = { tasksByBot: { ada: chats } } as unknown as ClawtrateState;
+  expect(enforceState(state).tasksByBot.ada).toEqual(chats);
 });
 
 it("#4657: a chat's own yes to the Mac is kept", () => {

@@ -553,7 +553,12 @@ export interface AgentWork {
   /** Looks at that one subscription, as no app asked for; settles once that look is over. */
   lookAt(id: string): Promise<void>;
   /**
-   * Whether the last finished look at the agent's own program found only its own free models;
+   * Looks again at one whose program last named no paid plan, after a run on it
+   * failed: whether that still holds. No other is looked at.
+   */
+  lookAtUnpaid(id: string): Promise<void>;
+  /**
+   * Whether the last finished look at the agent's own program found only its own models without a sign-in,
    * undefined while none has finished since the engine started. Read while a write decides, as
    * `foundSignedIn` is.
    */
@@ -633,8 +638,10 @@ interface Target {
 interface Looked {
   state: Exclude<AgentState, "looking">;
   plan?: string;
+  /** With `ready`: its program named no paid plan (`AgentLook.noPlanNamed`). */
+  noPlanNamed?: true;
   signedOutBecause?: "unreachable";
-  /** With `unknown`: not signed in, and all it can run are its own free models. */
+  /** With `unknown`: not signed in, and all it can run are its own models. Their prices are separate. */
   onlyFree?: true;
   /** The program's version, cleaned, when the look learned it. */
   version?: string;
@@ -753,7 +760,11 @@ const stateOf = (look: Exclude<AgentLook, { couldNotLook: true }>): Looked =>
   !look.found
     ? { state: "not-found" }
     : look.signedIn === true
-      ? { state: "ready", ...(look.plan === undefined ? {} : { plan: look.plan }) }
+      ? {
+          state: "ready",
+          ...(look.plan === undefined ? {} : { plan: look.plan }),
+          ...(look.noPlanNamed && { noPlanNamed: true }),
+        }
       : look.signedIn === false
         ? {
             state: "not-signed-in",
@@ -1224,8 +1235,17 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** The models a look last kept for a subscription, and when it read them. */
   const storedModels = (subscription: string, agent: BotAgent) => {
     const state = record.view((view) => view.subscriptionState(subscription));
-    return shownList(state?.models, state?.modelsAt, agent);
+    return shownList(state?.models, state?.modelsAt, agent, state?.modelsSeen);
   };
+
+  // A sign-in can finish without a paid plan. Check the record when showing the
+  // result, since a run or a report of limits can settle it after the look.
+  const shownState = (
+    id: string,
+    state: Looked["state"],
+    noPlanNamed?: true,
+  ): SubscriptionSignIn["state"] =>
+    noPlanNamed && !record.view((view) => view.everWorked(id)) ? "needs-plan" : state;
 
   const list = (away = false): ShellAgent[] => {
     const freeModels = record.view((view) => view.settings().freeModels) ? "chosen" : "offered";
@@ -1249,7 +1269,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           : undefined;
       return {
         agent,
-        state: looking ? "looking" : seen.state,
+        state: looking ? "looking" : shownState(agent, seen.state, seen.noPlanNamed),
         ...(looking || seen.plan === undefined ? {} : { plan: seen.plan }),
         ...(looking || seen.signedOutBecause === undefined
           ? {}
@@ -1315,12 +1335,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const key = subscription.isDefault ? subscription.agent : subscription.id;
     const seen = subscription.isDefault ? defaults.get(subscription.agent) : namedSeen(key);
     // A default look that did not finish keeps the last finished one's state; with none, unchecked.
-    const state = seen?.state ?? "unchecked";
+    const state = seen ? shownState(subscription.id, seen.state, seen.noPlanNamed) : "unchecked";
     const lastSignIn = lastOf(key);
     const going = activeOf(key);
     return {
       state,
       ...(seen?.plan === undefined ? {} : { plan: seen.plan }),
+      ...(state === "needs-plan" && !seen?.checkFailed && { namesNoPaidPlan: true }),
       ...(seen?.signedOutBecause === undefined ? {} : { signedOutBecause: seen.signedOutBecause }),
       signingIn: going?.child !== undefined,
       signingInId: going?.child === undefined ? null : going.id,
@@ -1339,6 +1360,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     JSON.stringify([
       list().map(({ lookedAt: _, ...rest }) => rest),
       kinds.map((agent) => knownToAskEveryTime(agents, agent) ?? null),
+      // When it was said last counts there: an app goes by it only where it is newer than a failed run.
+      [...defaults, ...named].flatMap(([id, seen]) =>
+        seen.noPlanNamed ? [[id, seen.lookedAt]] : [],
+      ),
       [...named.keys(), ...signIns.keys(), ...lastSignIns.keys()]
         .filter((id) => !(kinds as readonly string[]).includes(id))
         .sort()
@@ -1416,6 +1441,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         return { state: "unchecked", checkFailed, finished: false };
       return {
         state: kept.state,
+        ...(kept.noPlanNamed && { noPlanNamed: true }),
         ...(kept.plan === undefined ? {} : { plan: kept.plan }),
         ...(kept.signedOutBecause === undefined ? {} : { signedOutBecause: kept.signedOutBecause }),
         ...(kept.onlyFree === undefined ? {} : { onlyFree: kept.onlyFree }),
@@ -2588,11 +2614,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   const subscriptionLook = (
     target: Target,
-    { version: _v, needs: _n, copy: _c, untried: _u, onlyFree: _f, ...looked }: Looked,
+    { version: _v, needs: _n, copy: _c, untried: _u, onlyFree: _f, noPlanNamed, ...looked }: Looked,
   ): SubscriptionLook => ({
     subscription: target.id,
     agent: target.agent,
     ...looked,
+    state: shownState(target.id, looked.state, noPlanNamed),
     ...storedModels(target.id, target.agent),
     signingIn: activeOf(target.id)?.child !== undefined,
     lastSignIn: lastOf(target.id),
@@ -2615,6 +2642,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (seen === undefined) return undefined;
     return {
       state: seen.state,
+      ...(seen.noPlanNamed && { noPlanNamed: true }),
       ...(seen.plan === undefined ? {} : { plan: seen.plan }),
       ...(seen.signedOutBecause === undefined ? {} : { signedOutBecause: seen.signedOutBecause }),
     };
@@ -2674,6 +2702,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return Promise.race([mine.ended, answering.then(() => mine.ended)]);
   };
 
+  const lookAt = async (id: string): Promise<void> => {
+    const target = targetOf(id);
+    if (!closed && typeof target !== "string" && !updates.has(target.agent)) await look(target);
+  };
+
   return {
     list,
     signInOf,
@@ -2705,11 +2738,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const own =
         found?.home === null ||
         (found?.homeChanged === false && named.get(id)?.identity === found.homeIdentity);
-      return state === "ready" && own;
+      return (state === "ready" || state === "needs-plan") && own;
     },
-    async lookAt(id) {
-      const target = targetOf(id);
-      if (!closed && typeof target !== "string" && !updates.has(target.agent)) await look(target);
+    lookAt,
+    async lookAtUnpaid(id) {
+      const seen = named.get(id) ?? defaults.get(id as BotAgent);
+      if (seen?.noPlanNamed) await lookAt(id);
     },
     foundOnlyFree: (agent) => {
       const seen = defaults.get(agent as BotAgent);

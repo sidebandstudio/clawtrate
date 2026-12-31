@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
+import { ScriptedAgent, type AgentLook, type ScriptStep } from "@clawtrate/agents";
 import { AttachmentStore, validateAttachmentMeta } from "@clawtrate/core";
 import { createElement } from "react";
 import { expect, it } from "vitest";
@@ -26,7 +26,7 @@ const QUESTION = "Which bed is dry?";
 const NOTE = "Bed 3 is dry.\n";
 const CHANGED = "This bot's setup changed since that run, so it wasn't tried again.";
 const UPDATE = "Update the engine to try this again.";
-type Why = "not_signed_in" | "not_found" | "auth_required";
+type Why = "not_signed_in" | "not_found" | "auth_required" | "other";
 type Place = "there" | "here";
 
 class HostStore extends AttachmentStore {
@@ -58,11 +58,19 @@ const scripted = (turns: ScriptStep[][]) =>
   });
 
 /** An app with the chat `key` open, and the card of one of its runs. */
-async function appOf(address: string, botId: string, credential?: string, older = false) {
+async function appOf(
+  address: string,
+  botId: string,
+  credential?: string,
+  older = false,
+  targets = true,
+) {
   const me = await peer(address, {
+    showsNeedsPlan: true,
     ...(credential !== undefined && { credential }),
     reshape(frame) {
       if (older && frame.t === "welcome") delete frame.sendsAsRun;
+      if (!targets && frame.t === "welcome") delete frame.retryTargets;
     },
   });
   await connected(me.client);
@@ -133,7 +141,7 @@ async function appOf(address: string, botId: string, credential?: string, older 
 async function failed(
   why: Why,
   place: Place,
-  { older = false, member = false, then = [ANSWER] as ScriptStep[][] } = {},
+  { older = false, targets = true, member = false, then = [ANSWER] as ScriptStep[][] } = {},
 ) {
   const sam = member ? await withMember() : undefined;
   const fails: ScriptStep[][] = [
@@ -162,7 +170,7 @@ async function failed(
   const mill = await otherComputer(e, owner, place === "there" ? fails : [ANSWER]);
   const barn = await otherComputer(e, owner, [ANSWER], "Barn");
   if (place === "there") await mill.move(botId);
-  const app = await appOf(e.address, botId, sam?.credential, older);
+  const app = await appOf(e.address, botId, sam?.credential, older, targets);
   const { me, session } = app;
   const { key } = await session.apply({ type: "newTask", botId, label: "Beds" });
   await session.apply({ type: "openSession", key });
@@ -235,6 +243,184 @@ const THERE: Move[] = [...HERE, "the engine's computer, on its default"];
 
 const NOTHING = { mill: [], here: [], barn: [] };
 const NOTES = [["beds.txt", NOTE]];
+
+it("#7962: after Claude recovers, both windows and a reopened chat still offer the message and file on Codex", async () => {
+  let paid = false;
+  const claude = Object.assign(
+    scripted([[{ type: "end", outcome: "failed", failure: { kind: "not_signed_in" } }]]),
+    {
+      async look(): Promise<AgentLook> {
+        return paid
+          ? { found: true, signedIn: true, plan: "pro" }
+          : { found: true, signedIn: true, noPlanNamed: true };
+      },
+    },
+  );
+  const codex = scripted([ANSWER]);
+  const agents = new Map([
+    ["codex", codex],
+    ["claude", claude],
+  ]);
+  const e = await engine([], { agents });
+  const owner = await peer(e.address);
+  await connected(owner.client);
+  const made = await owner.client.command("bot.create", {
+    name: "Ada",
+    job: "",
+    picture: null,
+    agent: "claude",
+    subscription: "claude",
+    permissions: "full",
+  });
+  const botId = made.made[0]!;
+  const first = await appOf(e.address, botId);
+  const { key } = await first.session.apply({ type: "newTask", botId, label: "Beds" });
+  await first.session.apply({ type: "openSession", key });
+  const bytes = Buffer.from(NOTE);
+  const meta = { fileName: "beds.txt", mimeType: "text/plain" };
+  const file = first.store.add(meta, bytes.byteLength, () => bytes.toString("base64")).id;
+  await first.session.apply({
+    type: "sendMessage",
+    key,
+    text: QUESTION,
+    mode: "auto",
+    attachmentIds: [file],
+  } as never);
+  await first.open(key);
+  await until(first.me.client, (state) => state.transcripts[key]?.runs[0]?.state === "failed");
+  e.clock.advance(60_000);
+  await first.me.client.call("agents.look", { fresh: true });
+  await until(first.me.client, (state) =>
+    state.engineAgents?.some(
+      (row) => row.agent === "claude" && row.lookedAt! > first.turns()[0]!.endedAt!,
+    ),
+  );
+  await first.card(0);
+  expect(first.text()).toContain("Use Codex instead");
+  const second = await appOf(e.address, botId);
+  await second.open(key);
+  await second.card(0);
+  await act(async () => {
+    await first.me.client.command("bot.update", { botId, agent: "codex", subscription: "codex" });
+    for (const app of [first, second])
+      await until(app.me.client, ({ accounts }) =>
+        accounts.bindings.some((row) => row.botId === botId && row.account === "codex:codex"),
+      );
+  });
+  expect(first.text()).toContain("Ada now runs on Codex.");
+  paid = true;
+  e.clock.advance(60_000);
+  await act(async () => {
+    await second.me.client.call("agents.look", { fresh: true });
+    for (const app of [first, second])
+      await until(app.me.client, ({ accounts }) =>
+        accounts.accounts.some((row) => row.provider === "claude" && row.plan === "pro"),
+      );
+  });
+  const reopened = await appOf(e.address, botId);
+  await reopened.open(key);
+  await reopened.card(0);
+  for (const app of [first, second, reopened]) {
+    expect(app.text()).toContain("Ada now runs on Codex.");
+    expect(app.text()).not.toContain("paid Claude plan");
+    expect(app.offered()).toBe(true);
+  }
+  expect(codex.started).toHaveLength(0);
+  await reopened.press();
+  expect(reopened.sends()[0]!.payload).toMatchObject({
+    retryOn: { subscription: "codex", worksOn: null },
+  });
+  expect(codex.started).toHaveLength(1);
+  const sent = codex.started[0]!;
+  expect(sent.text).toContain(QUESTION);
+  expect(sent.files.map(({ name, path }) => [name, readFileSync(path, "utf8")])).toEqual(NOTES);
+});
+
+it.each(["here", "there"] as const)(
+  "#7860: an older engine retries a failed message and file only as the run ran %s",
+  async (place) => {
+    const { app, given } = await failed("other", place, { targets: false });
+    const run = app.turns()[0]!.id;
+    expect(app.offered()).toBe(true);
+    expect(app.text()).not.toContain(UPDATE);
+    await app.press();
+    expect(app.sends()).toHaveLength(2);
+    expect(app.sends()[1]!.payload).toMatchObject({ asRun: run });
+    expect(app.sends()[1]!.payload).not.toHaveProperty("retryOn");
+    expect(given()).toEqual({ ...NOTHING, [place === "there" ? "mill" : "here"]: [NOTES] });
+  },
+);
+
+it.each([
+  ["here", "another plan on the engine's computer"],
+  ["here", "another computer"],
+  ["there", "the engine's computer, on its default"],
+] as const)(
+  "#7860: an older engine needs an update to retry a failure %s after a move to %s",
+  async (place, to) => {
+    const { app, move, given } = await failed("other", place, { targets: false });
+    await move(to);
+    expect(app.offered()).toBe(false);
+    expect(app.text()).toContain(UPDATE);
+    expect(app.sends()).toHaveLength(1);
+    expect(given()).toEqual(NOTHING);
+  },
+);
+
+it("#7860: a move the app hasn't heard of stops an older engine's retry", async () => {
+  const { app, move, given } = await failed("other", "here", { targets: false });
+  await move("another computer", true);
+  expect(app.offered()).toBe(true);
+  await app.press();
+  expect(app.text()).toContain(CHANGED);
+  expect(given()).toEqual(NOTHING);
+});
+
+it("#7860: a failed run asks for an update when the engine supports neither retry check", async () => {
+  const { app } = await failed("other", "here", { older: true, targets: false });
+  expect(app.offered()).toBe(false);
+  expect(app.text()).toContain(UPDATE);
+  expect(app.sends()).toHaveLength(1);
+});
+
+it.each([
+  ["the same", false],
+  ["another", true],
+] as const)(
+  "#7395: a Member's Try again runs only where its run ran, with %s setup now",
+  async (_, moved) => {
+    const { app, botId, owner, given } = await failed("other", "there", { member: true });
+    const client = app.me.client;
+    expect(client.state.workMachines).toBeUndefined();
+    expect(client.state.connection.retryTargets).toBe(false);
+    expect(client.state.bots.find((bot) => bot.id === botId)?.worksOn).toBeUndefined();
+    const command = client.command.bind(client);
+    let sent = false;
+    client.command = async (kind, payload, outgoing) => {
+      if (kind === "message.send" && !sent) {
+        sent = true;
+        if (moved)
+          await owner.client.command("bot.relocate", {
+            botId,
+            worksOn: null,
+            subscription: "codex",
+          });
+      }
+      return command(kind, payload, outgoing);
+    };
+    const before = app.turns()[0]!.id;
+    await app.press();
+    expect(sent).toBe(true);
+    expect(given()).toEqual(moved ? NOTHING : { ...NOTHING, mill: [NOTES] });
+    for (const { payload } of app.sends().slice(1)) {
+      expect(payload).toMatchObject({ asRun: before });
+      expect(payload).not.toHaveProperty("retryOn");
+    }
+    expect(app.text()).not.toContain("Old mill");
+    if (moved) expect(app.counts()).toEqual([1, 1]);
+  },
+);
+
 /** Of the run's own words: "a run" on that place that failed for `why`. */
 const RUNS: [Why, Place, string, Move[]][] = [
   ["not_signed_in", "there", "a run signed out on another computer", THERE],

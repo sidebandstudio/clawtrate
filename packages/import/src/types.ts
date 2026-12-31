@@ -3,6 +3,8 @@ export type Skipped = {
   what: string;
   where: string;
   why: string;
+  /** The reader stopped here and counted the remaining messages for the next import. */
+  interrupted?: true;
   /** Set on what the summary counts: under which reason, how many, and for which bot. */
   left?: LeftReason | GoneReason;
   count?: number;
@@ -18,6 +20,8 @@ export type LeftReason =
    * way in a way reading again would not mend: such a chat comes with what was read.
    */
   | "unreadableChats"
+  /** Entries within a readable chat that could not be decoded. */
+  | "unreadableEvents"
   /** Chat stores, a bot's database or chat list, that could not be opened. */
   | "unreadableStores"
   /**
@@ -145,6 +149,8 @@ export type OpenClawToolCall = { id: string; name: string; arguments: unknown };
 
 export type OpenClawMessage = {
   source: SourceId;
+  /** The event within this session, even if the transcript moves from a file to the database. */
+  eventId?: string;
   role: "user" | "assistant" | "toolResult";
   /** Milliseconds since the epoch. */
   at: number;
@@ -206,12 +212,18 @@ export type OpenClawBot = {
    * `default`). None when they name none.
    */
   model?: string;
+  /** Kinds of limits only, for the preview. */
+  limits?: string[];
   files: OpenClawFile[];
   skills: OpenClawSkill[];
   chats: OpenClawChat[];
 };
 
+/** One warning for the whole home, independent of which bots the person chooses. */
+export type RoutineWarning = "unchecked" | { withoutBot: number };
+
 export type OpenClawHome = {
+  routineWarning?: RoutineWarning;
   dir: string;
   id: string;
   /** The OpenClaw version that last wrote `openclaw.json`. */

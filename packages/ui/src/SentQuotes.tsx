@@ -34,6 +34,12 @@ export const QUOTE_WORDS = {
 const passageText = (where: string | null, text: string) =>
   where && /^(?:sheet |rows? \d|\d+ rows?\b)/.test(where) ? shownText(text) : text;
 
+/** Keep a sheet's line break distinct from a space, even on a single-line chip. */
+const shownPlace = (where: string | null) =>
+  where?.startsWith("sheet ")
+    ? where.replace(/\r\n?|[\n\u2028\u2029]/g, "↵").replaceAll("\t", "⇥")
+    : where;
+
 /** The passages waiting to be sent, each with its item, where in it, its first words and Remove. */
 export function QuoteChips({
   quotes,
@@ -69,12 +75,16 @@ export function QuoteChips({
               data-repeated={repeated(quote.title) || undefined}
             >
               <b>{quote.title}</b>
-              {quote.where && <span title={quote.where}>{quote.where}</span>}
+              {quote.where && <span title={quote.where}>{shownPlace(quote.where)}</span>}
               <q>{passageText(quote.where, firstWords(quote.text))}</q>
               <button
                 type="button"
                 className="chip-remove"
-                aria-label={QUOTE_WORDS.remove(quote.title, quote.where, firstWords(quote.text))}
+                aria-label={QUOTE_WORDS.remove(
+                  quote.title,
+                  shownPlace(quote.where),
+                  firstWords(quote.text),
+                )}
                 onClick={() => onRemove(quote.id)}
               >
                 <CloseIcon />
@@ -171,7 +181,7 @@ const fromCode = (where: string | null) => where !== null && /^lines? /.test(whe
 export function QuotedText({ text, words }: { text: string; words: (rest: string) => ReactNode }) {
   const { command, quotes, words: said } = splitQuotes(text);
   // The command a quoting message began with is drawn with the words, where it is without quotes.
-  const rest = quotes.length > 0 ? [command, said.trim()].filter(Boolean).join(" ") : said;
+  const rest = quotes.length > 0 ? [command, said].filter(Boolean).join(" ") : said;
   return (
     <>
       {quotes.length > 0 && (
@@ -179,7 +189,7 @@ export function QuotedText({ text, words }: { text: string; words: (rest: string
           {quotes.map((quote, index) => (
             <blockquote className="sent-quote" data-testid="sent-quote" key={index}>
               <p className="sent-quote-from">
-                {[quote.title, quote.where, quote.cut ? QUOTE_CUT_WORDS : null]
+                {[quote.title, shownPlace(quote.where), quote.cut ? QUOTE_CUT_WORDS : null]
                   .filter(Boolean)
                   .join(" · ")}
               </p>

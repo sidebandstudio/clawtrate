@@ -40,10 +40,13 @@ function connection(engine: boolean, status: "connected" | "disconnected") {
   };
 }
 
-/** Search groups in palette order. Themes only appear inside the chooser. */
+/** Search groups in palette order. Themes and saved answers are lists of their own. */
 const groupsOn = (engine: boolean): GroupId[] =>
   (Object.keys(GROUP_WORD) as GroupId[]).filter(
-    (id) => id !== "themes" && (id !== "routines" || asksRoutines(connection(engine, "connected"))),
+    (id) =>
+      id !== "themes" &&
+      id !== "saved" &&
+      (id !== "routines" || asksRoutines(connection(engine, "connected"))),
   );
 
 const empty: MessageSearch = {

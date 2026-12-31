@@ -10,7 +10,7 @@
     - button "Close"
     - status:
       - strong: 1 bot is on office
-      - text: It runs on this Mac whenever this Mac is connected to office, and its routines are on.
+      - text: It runs on this Mac whenever this Mac is connected to office.
     - list:
       - listitem:
         - paragraph: Otto

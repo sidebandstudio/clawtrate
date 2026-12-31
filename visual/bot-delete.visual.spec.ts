@@ -184,7 +184,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         );
         // Kept on disk, and gone for the app once Undo is: the lists agree with the red line.
         await expect(dialog.getByTestId("delete-stays")).toContainText(
-          "Its tasks and routines stay on this computer's disk",
+          "Its tasks, with the files sent in them, and its routines",
         );
         // One or the other, never both.
         await expect(dialog).not.toContainText("can't be undone");
@@ -201,7 +201,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         const box = dialog.getByRole("checkbox", { name: "Also remove this bot's folder" });
         await box.check();
         await expect(stops).toHaveText(STOPS);
-        await expect(dialog.getByTestId("delete-goes")).toContainText("Its tasks");
+        await expect(dialog.getByTestId("delete-goes")).toContainText(
+          "Its tasks, with the files sent in them",
+        );
         // With its folder the bot goes for good: no Undo, and the dialog says so.
         await expect(dialog.getByText("Deleting Pip can't be undone.")).toBeVisible();
         await expect(dialog).not.toContainText("You can undo this");
@@ -220,11 +222,38 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
       });
     });
 
+const SAVED_APPS = "Your 2 saved apps stay in Apps (Workouts, Shopping list).";
+
+for (const size of [
+  { name: "1024", width: 1024, height: 768 },
+  ...SIZES.filter((each) => each.phone),
+])
+  test.describe(`saved apps before scrolling ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#8093: Delete bot shows which saved apps stay without scrolling past routines", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `${PIP}&access=admin&delapps=1&delroutines=team&delwaiting=team`,
+        "dark",
+      );
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByRole("alertdialog", { name: "Delete Pip?" });
+      await expect(dialog.getByTestId("delete-teams")).toContainText("Marlow is waiting");
+      await expect(dialog.getByTestId("delete-routines")).toContainText("Stock check");
+      await expect(dialog.getByText(SAVED_APPS)).toBeInViewport({ ratio: 1 });
+      await expect(dialog).toHaveAccessibleDescription(/Your 2 saved apps stay in Apps/);
+    });
+  });
+
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
   test.describe(`a bot with apps ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("#7014: deleting a bot names its saved apps among what goes, with its folder kept or not", async ({
+    test("#7785: deleting a bot names its saved apps among what stays, with its folder kept or not", async ({
       page,
     }) => {
       await openFixture(page, `${PIP}&access=admin&delapps=1`, "dark");
@@ -232,20 +261,20 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
       await page.getByRole("button", { name: "Delete bot…" }).click();
       const dialog = page.getByTestId("delete-bot");
       const goes = dialog.getByTestId("delete-goes").getByRole("listitem");
-      const apps = "Its 2 apps go too, with everything kept in them: Workouts, Shopping list.";
+      const kept = dialog.getByText(SAVED_APPS);
+      await expect(kept).toBeInViewport({ ratio: 1 });
       await expect(goes).toHaveText([
         "Pip, with its settings and its place in your sidebar",
-        apps,
         /Undo doesn't bring these back$/,
       ]);
       await settle(page);
       await expect(page).toHaveScreenshot(`delete-bot-engine-apps-dark-${size.name}.png`);
       await dialog.getByRole("checkbox", { name: "Also remove this bot's folder" }).check();
+      await expect(kept).toBeVisible();
       await expect(goes).toHaveText([
         "Pip, with its settings and its place in your sidebar",
-        "Its tasks",
+        "Its tasks, with the files sent in them",
         "Its routines",
-        apps,
         "Its folder, with its job, instructions, memory, skills and files",
       ]);
     });
@@ -466,6 +495,17 @@ test.describe("dark", () => {
   /** Whether the first run was on screen at any moment since. */
   const firstRunSeen = (page: Page) =>
     page.evaluate(() => (window as unknown as { firstRunSeen: boolean }).firstRunSeen);
+
+  test("#8424: deleting the only bot closes the Work drawer and puts focus on Undo", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 800 });
+    const dialog = await onlyBot(page);
+    await dialog.getByRole("button", { name: "Delete Pip" }).press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Work" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Undo" })).toBeFocused();
+  });
 
   test("#4726: deleting the only bot leaves its Undo in reach: the first run never opens over it", async ({
     page,

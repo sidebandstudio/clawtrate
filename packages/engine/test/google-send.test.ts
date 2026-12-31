@@ -35,7 +35,12 @@ import { ANSWER_REFUSED } from "../src/devices/roles.ts";
 import { olderMailPrompt, viewEvent, viewHeld } from "../src/older-view.ts";
 import { COPIES_GONE, RULED_OUT, sendGmail } from "../src/tools/google-send.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
-import type { AgentRequest, BotAccess, MailSend } from "../src/wire/frames.ts";
+import {
+  MAX_TASK_FILE_BYTES,
+  type AgentRequest,
+  type BotAccess,
+  type MailSend,
+} from "../src/wire/frames.ts";
 import { googleServer, subjectRead } from "./google-server.ts";
 import { MAIL_UNSEEN } from "../src/devices/people.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
@@ -2742,6 +2747,28 @@ async function opening(s: Setup, botId = "ada", args: Frame = note) {
   return { taskId, call, reply, request, state };
 }
 
+it("#8140: losing permission to send while Gmail stays connected closes the waiting email", async () => {
+  const s = await setup();
+  await choices(s).set("send", "ask");
+  await choices(s).set("read", "allow");
+  const card = await opening(s);
+
+  const { keychain } = s.google;
+  await keychain.set(s.desk, { ...(await keychain.get(s.desk))!, expires: 1 });
+  s.fake.granted = ["gmail.readonly"];
+  await refreshed(s);
+  expect(s.record.shell().connections).toMatchObject([
+    { id: s.desk, state: "connected", grants: [{ capability: "read", mode: "allow" }] },
+  ]);
+  const state = card.state();
+  const late = await s.send(card.request);
+  expect(state).toBe("refused");
+  expect(late).toMatchObject({ ok: false, reason: CARD_CLOSED });
+  expect(await card.reply).toEqual(SENDING_OFF);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "blocked", count: 0 }]);
+  expect(s.fake.sent).toEqual([]);
+});
+
 for (const [what, turnOff] of TURNED_OFF) {
   it(`#4244: ${what} closes that bot's waiting email on that account at once and for good, and no other`, async () => {
     const s = await setup();
@@ -3615,6 +3642,35 @@ async function withFiles() {
 const CHANGED = (name: string) =>
   `${name} changed or was removed since the person saw this email, so it was not sent. Ask again if it should still go.`;
 
+it("#5965: a key waits for the computer owner before the account holder can approve the email", async () => {
+  const s = await withFiles();
+  const { taskId, call } = await s.working();
+  s.write("harbour.key", Buffer.from("inert sample"));
+  const opened = until(
+    s.record,
+    (event) =>
+      event.kind === "request.changed" &&
+      event.taskId === taskId &&
+      event.payload.status === "open",
+  );
+  const reply = call({ ...note, files: ["harbour.key"] });
+  const review = await opened;
+  expect(review.payload).toMatchObject({
+    ownerOnly: true,
+    files: [{ name: "harbour.key" }],
+    address: note.to.join(", "),
+  });
+  const asked = s.asked(taskId);
+  expect(
+    await s.answer(s.me, "request.answer", review, { answer: { optionId: "allow_once" } }),
+  ).toMatchObject({ ok: true });
+  const email = await asked;
+  expect(s.fake.sent).toEqual([]);
+  expect(await s.send(email)).toMatchObject({ ok: true });
+  expect(await reply).toMatchObject({ error: false });
+  expect(s.fake.sent).toHaveLength(1);
+});
+
 it("#4176: an email's files are on its card from the engine's copies, and Send uploads that exact email with the same bytes, once", async () => {
   const s = await withFiles();
   const { taskId, call } = await s.working();
@@ -3800,18 +3856,12 @@ it("#4176: with no room to keep an email's files there is no card, and the bot i
   });
   chmodSync(store, 0o700);
   // A task whose files fill it: the record's own reason, never another.
-  for (let n = 0; n < 8; n++)
-    expect(
-      s.commit("file.put", {
-        taskId,
-        name: `big-${n}.bin`,
-        type: "application/octet-stream",
-        size: 32 * 1024 * 1024,
-        hash: `${n}`.repeat(64),
-      }).receipt.status,
-    ).toBe("accepted");
+  const big = { taskId, name: "big.bin", type: "application/octet-stream", hash: "0".repeat(64) };
+  expect(s.commit("file.send", { ...big, size: MAX_TASK_FILE_BYTES }).receipt.status).toBe(
+    "accepted",
+  );
   expect(await call({ ...note, files: ["notes.txt"] })).toEqual({
-    text: "This task has no room for more files.",
+    text: "This chat can't take more files. Send it in a new task.",
     error: true,
   });
   expect(s.record.snapshot(taskId).requests).toEqual([]);
@@ -3822,15 +3872,11 @@ it("#4176: a newer email in a nearly full task takes the place of the one waitin
   const s = await withFiles();
   const { taskId, call } = await s.working();
   const MB = 1024 * 1024;
-  // 253 MB of the task's 256 MB: room for one email's 2 MB, not two.
-  for (const [n, size] of [...Array<number>(7).fill(32 * MB), 29 * MB].entries())
-    s.commit("file.put", {
-      taskId,
-      name: `big-${n}.bin`,
-      type: "application/octet-stream",
-      size,
-      hash: `${n}`.repeat(64),
-    });
+  // All but 3 MB of the task's room is used: room for one email's 2 MB, not two.
+  const big = { taskId, name: "big.bin", type: "application/octet-stream", hash: "0".repeat(64) };
+  expect(s.commit("file.send", { ...big, size: MAX_TASK_FILE_BYTES - 3 * MB }).receipt.status).toBe(
+    "accepted",
+  );
   s.write("first.bin", Buffer.alloc(2 * MB, 1));
   s.write("second.bin", Buffer.alloc(2 * MB, 2));
   const first = s.asked(taskId);

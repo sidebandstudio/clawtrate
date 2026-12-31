@@ -19,6 +19,40 @@ const sentCopies = (page: Page) =>
     ).clawtrateFixture.sent.filter((command) => command.type === "duplicateBot"),
   );
 
+const replacePip = (page: Page, createdAt: number) =>
+  page.evaluate((createdAt) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: state.bots.map((bot) =>
+        bot.id === "pip" ? { ...bot, createdAt, botSequence: createdAt } : bot,
+      ),
+    }));
+  }, createdAt);
+
+const move = (page: Page, id: string) =>
+  page.evaluate((id) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      botsElsewhere: true,
+      workMachines: [
+        {
+          id,
+          name: id === "air" ? "Air" : "Studio",
+          connected: true,
+          lastSeenAt: 0,
+          canDuplicate: true,
+        },
+      ],
+      bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, worksOn: id } : bot)),
+    }));
+  }, id);
+
 async function openCopy(page: Page, query: string) {
   await openFixture(page, `${PIP}&access=admin&${query}`, "dark");
   await onEngine(page);
@@ -32,6 +66,44 @@ async function openCopy(page: Page, query: string) {
 for (const size of SHOWN) {
   test.describe(size.name, () => {
     test.use(contextFor(size, "dark"));
+
+    test("#6247: the copy names and keeps its computer, and moving the source cancels the offer", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PIP}&access=admin`, "dark");
+      await onEngine(page);
+      await move(page, "air");
+      const duplicate = page.getByRole("button", { name: "Duplicate…" });
+      await expect(duplicate).toBeDisabled();
+      await replacePip(page, 1);
+      await expect(duplicate).toBeEnabled();
+      await duplicate.click();
+      const dialog = page.getByTestId("duplicate-bot");
+      await expect(dialog.getByText("The copy will also work on Air.")).toBeVisible();
+      await settle(page);
+      await expect(dialog).toHaveScreenshot(`copy-on-air-dark-${size.name}.png`);
+      await replacePip(page, 2);
+      await expect(dialog.getByTestId("copy-send")).toBeDisabled();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await duplicate.click();
+      await expect(dialog.getByTestId("copy-send")).toBeEnabled();
+      await move(page, "studio");
+      await expect(dialog.getByTestId("copy-send")).toBeDisabled();
+      await dialog.getByTestId("copy-name").press("Enter");
+      expect(await sentCopies(page)).toHaveLength(0);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await duplicate.click();
+      await expect(dialog.getByText("The copy will also work on Studio.")).toBeVisible();
+      await dialog.getByTestId("copy-send").click();
+      await expect(dialog).toHaveCount(0);
+      expect(await sentCopies(page)).toEqual([
+        expect.objectContaining({
+          botId: "pip",
+          worksOn: "studio",
+          source: expect.objectContaining({ createdAt: 2, botSequence: 2 }),
+        }),
+      ]);
+    });
 
     test("F-048: Duplicate asks only for the copy's name", async ({ page }) => {
       const dialog = await openCopy(page, "");
@@ -126,6 +198,63 @@ for (const size of SHOWN) {
 
 test.describe("behaviour", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
+
+  test("#6247: a remote retry waits for the bot list and keeps the original request", async ({
+    page,
+  }) => {
+    await openFixture(page, `${PIP}&access=admin&copyresult=unconfirmed&became=none`, "dark");
+    await onEngine(page);
+    await move(page, "air");
+    await replacePip(page, 1);
+    await page.getByRole("button", { name: "Duplicate…" }).click();
+    await page.getByTestId("copy-send").click();
+    const note = page.getByTestId("half-way");
+    await expect(note).toContainText("No answer");
+    const reconnect = (listed: boolean) =>
+      page.evaluate((listed) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => {
+          const connection = { ...state.connection, connectedAt: 1 };
+          if (!listed) return { ...state, connection };
+          const { gatewayId, target, connectedAt } = connection;
+          const discovery = { ...state.discovery, botsRead: { gatewayId, target, connectedAt } };
+          return { ...state, connection, discovery };
+        });
+      }, listed);
+    await reconnect(false);
+    const retry = page.getByRole("button", { name: "Try again" });
+    await expect(note).toContainText("Waiting for the latest bot list");
+    await expect(retry).toHaveCount(0);
+    await reconnect(true);
+    await retry.click();
+    await expect(note).toContainText("No answer");
+    const sent = await sentCopies(page);
+    expect(sent).toMatchObject([
+      { worksOn: "air", source: { createdAt: 1, botSequence: 1 }, commandId: expect.any(String) },
+      { ...sent[0], stamp: expect.objectContaining({ connectedAt: 1 }) },
+    ]);
+  });
+
+  test("#6247: Try again keeps the source and stops when its id is reused", async ({ page }) => {
+    await openFixture(page, `${PIP}&access=admin&copyresult=offline`, "dark");
+    await onEngine(page);
+    await replacePip(page, 1);
+    await page.getByRole("button", { name: "Duplicate…" }).click();
+    await page.getByTestId("copy-send").click();
+    const retry = page.getByRole("button", { name: "Try again" });
+    await retry.click();
+    await expect(retry).toBeEnabled();
+    await replacePip(page, 2);
+    await expect(retry).toHaveCount(0);
+    const sent = await sentCopies(page);
+    expect(sent).toMatchObject([
+      { source: { createdAt: 1, botSequence: 1 } },
+      { source: { createdAt: 1, botSequence: 1 } },
+    ]);
+    expect(sent[1]).toEqual(sent[0]);
+  });
 
   test("F-048: Duplicate makes the copy once, whole, and the copy opens", async ({ page }) => {
     const dialog = await openCopy(page, "");

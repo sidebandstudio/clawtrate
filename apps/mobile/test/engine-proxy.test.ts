@@ -133,3 +133,53 @@ it("#3707: pairing keeps the address on the code across a reconnect and saves no
   expect(proxy.heads).toEqual([]);
   expect(proxy.sent).toEqual([]);
 });
+
+it("#1479: a held send keeps the connection live and an earlier page stays held across reconnects", async () => {
+  const engine = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  closing.push(() => new Promise((resolve) => engine.close(resolve)));
+  await once(engine, "listening");
+  const { port } = engine.address() as AddressInfo;
+  const ping = JSON.stringify({ t: "ping" });
+  const pong = JSON.stringify({ t: "pong" });
+  const heard: string[] = [];
+  engine.on("connection", (socket) =>
+    socket.on("message", (data) => {
+      heard.push(String(data));
+      socket.send(String(data) === ping ? pong : "answer");
+    }),
+  );
+  const proxy = new EngineProxy(`ws://127.0.0.1:${port}/ws`, "record");
+  closing.push(() => proxy.cut());
+  const url = await proxy.start();
+  const app = new WebSocket(url);
+  closing.push(() => app.terminate());
+  await once(app, "open");
+  const shown: string[] = [];
+  app.on("message", (data) => shown.push(String(data)));
+  const send = JSON.stringify({ kind: "message.send" });
+  proxy.holdFrom("message.send");
+  app.send(send);
+  app.send(ping);
+  await expect.poll(() => shown).toEqual([pong]);
+  expect(heard).toEqual([ping]);
+  proxy.release();
+  await expect.poll(() => shown).toEqual([pong, "answer"]);
+  expect(heard).toEqual([ping, send]);
+
+  const page = Promise.withResolvers<void>();
+  proxy.holdHistory = page.promise;
+  const history = JSON.stringify({ kind: "task.history" });
+  app.send(history);
+  await expect.poll(() => heard.at(-1)).toBe(history);
+  app.terminate();
+  const back = new WebSocket(url);
+  closing.push(() => back.terminate());
+  shown.length = 0;
+  back.on("message", (data) => shown.push(String(data)));
+  await once(back, "open");
+  back.send(history);
+  back.send(ping);
+  await expect.poll(() => shown).toEqual([pong]);
+  page.resolve();
+  await expect.poll(() => shown).toEqual([pong, "answer"]);
+});
