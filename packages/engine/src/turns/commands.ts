@@ -100,6 +100,7 @@ import {
   REPLY_PREVIEW_CHARS,
   ALLOW_RUN,
   FREE_MODELS_CHOICE,
+  isModelLimitChoice,
   RULES_CHOICE,
   type RequestAction,
   isReaction,
@@ -2811,7 +2812,8 @@ const RUNNER: Record<string, Decider> = {
         typeof failureChoice === "string" &&
         failureChoice !== "") ||
       (failureKind === "other" && failureChoice === RULES_CHOICE) ||
-      (failureKind === "usage-limit" && failureChoice === FREE_MODELS_CHOICE)
+      (failureKind === "usage-limit" &&
+        (failureChoice === FREE_MODELS_CHOICE || isModelLimitChoice(failureChoice)))
         ? { failureChoice }
         : {};
     const failure =

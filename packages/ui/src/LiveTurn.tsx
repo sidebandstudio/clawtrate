@@ -1533,7 +1533,7 @@ function RunEndingCard({
   }
   // On the engine, a turn its subscription's usage limit stopped, as the record says: which one is
   // used up and until when, then a move to another of the agent's, then Try again.
-  const used = binding ? usedUpOf(run, accounts.accounts, now) : null;
+  const used = binding ? usedUpOf(run, accounts.accounts, now, { modelLimits: true }) : null;
   if (connection && binding && used) {
     // Only the person's unanswered message goes with a choice in this sheet. After any
     // action or partial reply, leave the decision to Try again on the moved card.

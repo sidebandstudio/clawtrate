@@ -15,6 +15,7 @@ import {
   recoveryOf,
   runReport,
   FREE_MODELS_CHOICE,
+  isModelLimitChoice,
   RULES_CHOICE,
   type AgentRequest,
   type T3Call,
@@ -466,6 +467,9 @@ export function runOf(
               turn.failureKind === "model-refused") &&
             turn.worksOn !== undefined
               ? { worksOn: turn.worksOn }
+              : {}),
+            ...(turn.failureKind === "usage-limit" && isModelLimitChoice(turn.failureChoice)
+              ? { choice: turn.failureChoice }
               : {}),
             // The choice an authentication was asked for, or the model refused, on those alone.
             ...((turn.failureKind === "auth-required" || turn.failureKind === "model-refused") &&

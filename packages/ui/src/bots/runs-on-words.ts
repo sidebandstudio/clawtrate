@@ -130,6 +130,7 @@ export const RUNS_ON_WORDS = {
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
   /** "Claude Code is used up for now.": the agent gave no time it resets. */
   usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
+  modelLimit: (model: string) => `The weekly limit for ${model} was reached.`,
   /** The same for an agent's own free models: "OpenCode's free models are used up until 7:00 PM." */
   freeUsedUp: (agent: string, until: string) =>
     `${agent}'s free models are used up until ${until}.`,
@@ -474,16 +475,34 @@ export function usedUpOf(
       resetsAt?: number;
       free?: true;
       subscription?: string;
+      choice?: string;
       worksOn?: string;
     } | null;
   },
   accounts: readonly GatewayAccount[],
   now: number,
-): { account: GatewayAccount; until: number | null; free?: true } | null {
+  options?: { modelLimits: true },
+): {
+  account: GatewayAccount;
+  until: number | null;
+  free?: true;
+  model?: "Opus" | "Sonnet";
+} | null {
   if (run.error?.kind !== "usage-limit") return null;
   const account = ranOn(run, accounts);
   const free = run.error.free === true;
   if (account === undefined) return null;
+  const { choice, resetsAt } = run.error;
+  const model =
+    choice === "seven_day_opus" ? "Opus" : choice === "seven_day_sonnet" ? "Sonnet" : undefined;
+  if (
+    options?.modelLimits &&
+    account.provider === "claude" &&
+    model &&
+    resetsAt !== undefined &&
+    resetsAt > now
+  )
+    return { account, until: resetsAt, model };
   if (account.out === undefined && !(free && run.error.resetsAt !== undefined)) return null;
   // Its mark's own reset passed, though the record held here hasn't been read since: not used up.
   if (account.out && account.out.until !== null && account.out.until <= now) return null;

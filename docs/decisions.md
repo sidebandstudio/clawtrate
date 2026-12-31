@@ -386,6 +386,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Per task: 37,000,000, today's figure plus headroom: 36,204,500 on 2026-12-24
   - State: 415,000,000, today's figure plus headroom: 411,136,479 on 2026-12-29
     It was 410,000,000. The widgets the bots made add at most 4,194,304 characters (`MAX_WIDGETS_CHARS`), as their designs and values are drawn from the state; the engine refuses one that would pass it. The 500,000,000-character limit still protects each viewer's snapshot.
+    On the Mac, the state holds each routine’s file IDs and the number of missing files. The app reads the names when someone opens the routine, edits it or reviews a missed run. The iPhone keeps the files in its own state, which it sends to no window.
   - One viewer's snapshot: 500,000,000, a real limit: under the longest string the host's JavaScript can hold, 536,870,888 characters (`buffer.constants.MAX_STRING_LENGTH`): a snapshot is written to its socket as one string, and this leaves room for the message around it
   - Host: 1,680,000,000, today's figure plus headroom: 1,600,121,219 on 2026-12-20
 

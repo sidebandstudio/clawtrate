@@ -327,6 +327,12 @@ export type EngineClientOptions = {
    * long list comes a part at a time. Without it the list comes whole.
    */
   showsPartList?: boolean;
+  /**
+   * The app reads a routine's files as its page or editor opens (`readRoutine`), so its state holds
+   * only their ids (`Routine.fileIds`). An app says so for itself: without it the state holds the
+   * files (`Routine.files`).
+   */
+  readsRoutineFiles?: boolean;
   /** Whether the app has the people of a shared engine: `PEOPLE`, and only a test says otherwise. */
   people?: boolean;
   /**
@@ -384,6 +390,8 @@ export type EngineClientOptions = {
 
 export interface EngineClient extends HostClient {
   readonly store: Store<ClawtrateState>;
+  /** `EngineClientOptions.readsRoutineFiles`. */
+  readonly readsRoutineFiles: boolean;
   /**
    * Whether the state published now is news as it happens, which may notify, rather than what a
    * read on connecting, on connecting again or to catch up brought.
@@ -699,6 +707,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsServiceWaits = false,
     showsWorkspaces = false,
     showsPartList = false,
+    readsRoutineFiles = false,
     people = PEOPLE,
     showsMarkCode = false,
     holdsQueued = false,
@@ -2144,6 +2153,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
 
   const client: EngineClient = {
     store,
+    readsRoutineFiles,
     get state() {
       return store.get();
     },

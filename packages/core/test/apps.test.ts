@@ -22,6 +22,7 @@ describe("apps", () => {
       { ...add, values: { exercise: "Squat", reps: 8, kg: 82.5, warmup: false, note: null } },
       { op: "update", id: "r2", set: { reps: 6 }, was: { reps: 5 } },
       { op: "remove", id: "r3", revision: 4 },
+      { op: "remove", id: "r4", revision: 3, collection: "sets" },
     ];
     const write = { type: "writeApp", appId: "app-1", writeId: "w1", ops, stamp };
     expect(parseBridgeCommand(write)).toEqual(write);
@@ -34,6 +35,7 @@ describe("apps", () => {
       [{ ...add, id: "" }],
       [{ ...add, id: "a\nb" }],
       [{ ...add, collection: "Sets" }],
+      [{ op: "remove", id: "r4", revision: 3, collection: "Sets" }],
       [{ ...add, values: null }],
       [{ ...add, values: { reps: Number.NaN } }],
       [{ ...add, values: { reps: { nested: 1 } } }],

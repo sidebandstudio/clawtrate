@@ -111,7 +111,6 @@ import {
   type BriefRead,
   MAX_ROUTINE_RUN_TEXT_CHARS,
   type Routine,
-  type RoutineFile,
   type RoutineSchedule,
   type RoutinesState,
 } from "./routines.ts";
@@ -2262,6 +2261,7 @@ const task = flagged<Task>()({
   routineRun: object<TaskRoutineRun>()({ id: ID, endedAt: NUMBER, failed: FLAG, brief: FLAG }),
   personAtMac: FLAG,
   loadsTools: FLAG,
+  checkingApp: FLAG,
   limitIn: NUMBER,
   usesMac: FLAG,
   sawMac: FLAG,
@@ -2627,7 +2627,8 @@ const routineSchedule = object<RoutineSchedule>()({
   at: NAME,
   name: NAME,
 });
-const routine = object<Routine>()({
+// As the host's state holds one: with its files' ids, never `files`.
+const routine = object<Omit<Routine, "files">>()({
   change: ID,
   id: ID,
   botId: ID,
@@ -2670,19 +2671,9 @@ const routine = object<Routine>()({
   purpose: ENUM,
   reads: list(BRIEF_READS.length, object<BriefRead>()({ kind: ENUM })),
   deliver: object<BriefDelivery>()({ chat: FLAG, phone: FLAG }),
-  files: list(
-    MAX_ROUTINE_FILES,
-    object<RoutineFile>()({
-      // Both file ids are engine UUIDs. The source id lets a lost save reply be matched.
-      id: id(38),
-      from: id(38),
-      // At most 255 UTF-8 bytes, all double quotes in the longest JSON encoding.
-      name: text(255 * 2 + 2),
-      type: text("application/vnd.clawtrate.page".length + 2),
-      size: scalar(8), // At most 32 MiB per file.
-      lost: scalar(4), // Only true, or absent.
-    }),
-  ),
+  // Engine UUIDs. The files' names are read with the routine (`RoutineWhole`).
+  fileIds: list(MAX_ROUTINE_FILES, id(38)),
+  lostFiles: scalar(4),
   cantReword: FLAG,
   whose: object<NonNullable<Routine["whose"]>>()({ name: NAME, owner: FLAG }),
   runningAt: NUMBER,

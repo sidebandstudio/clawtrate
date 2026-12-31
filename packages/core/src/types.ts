@@ -1017,6 +1017,8 @@ export type Task = {
    * true only meanwhile.
    */
   loadsTools?: true;
+  /** Only while the engine checks an app for the task's running turn. */
+  checkingApp?: true;
   /**
    * On the engine, how many whole minutes are left before the time limit stops its run, as the
    * engine counts them: present only in the last few, and not while the run waits for the person.

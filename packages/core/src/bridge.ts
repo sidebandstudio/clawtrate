@@ -4801,6 +4801,7 @@ function routineFields(value: Record<string, unknown>): RoutineFields {
     target: oneOf(value.target, ["isolated", "main", "other"] as const, "target"),
     delivery: oneOf(value.delivery, ["none", "announce", "webhook", "other"] as const, "delivery"),
     ...(value.files === undefined ? {} : { files: routineFiles(value.files) }),
+    ...(value.fileIds === undefined ? {} : { fileIds: routineFileIds(value.fileIds) }),
   };
 }
 

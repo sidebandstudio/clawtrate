@@ -1120,6 +1120,7 @@ export async function pairByCode(options: {
       showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
+      readsRoutineFiles: true,
       here,
       waits: true,
       pair: { code, name: deviceName },
@@ -1727,6 +1728,7 @@ export async function withOtherComputer(
       showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
+      readsRoutineFiles: true,
       liveness: true,
     });
     const remote: Remote = {
