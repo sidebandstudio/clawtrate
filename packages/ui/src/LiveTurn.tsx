@@ -950,6 +950,8 @@ function RunEndingCard({
               at={atLimit}
               title={NOT_SENT_AGAIN}
               replaces
+              // Over once there is nothing to send, as when another device sent it.
+              {...(!messageId && { stands: false })}
               announce={announce}
               fallbackFocus={retryRef}
               disabled={retrying || behind}
