@@ -80,6 +80,8 @@ export const PREVIEW_PAGE = 50;
 export const CHAT_BATCH_MESSAGES = 200;
 /** ...or this many bytes of text. */
 export const CHAT_BATCH_BYTES = 1024 * 1024;
+/** One run's steps are kept on one page, up to this many times either. */
+const LONGEST_PAGE = 5;
 /** A skill folder larger than this, all its files together, is left behind. */
 export { SKILL_MAX_BYTES };
 /** A tool call's result is cut to this many characters. */
@@ -229,6 +231,8 @@ const modelOf = (bot: OpenClawBot): string | undefined => {
   return model === "" ? undefined : model;
 };
 
+/** A chat as it is named to the person: by its title, else by the key it is kept under. */
+const chatName = (chat: OpenClawChat): string => chat.title?.trim() || chat.key;
 const chatSource = (bot: string, chat: OpenClawChat): string => `${bot}:${chat.key}`;
 const messageSource = (message: OpenClawMessage): string =>
   `${message.source.session ?? ""}:${message.source.seq ?? ""}`;
@@ -672,6 +676,27 @@ function holdFolder(record: EngineRecord, botsRoot: string, botId: string): Held
   return held;
 }
 
+/** SQLite's codes for a row it won't take: too large, against the record's rules, of another kind. */
+const ROW_REFUSED: ReadonlySet<number> = new Set([18, 19, 20]);
+
+/**
+ * Whether what ended a chat is of that chat alone, so the others can go on. A stop, the bot's
+ * folder, the engine closing, and a disk or a record that takes no write or is damaged are not.
+ */
+function isOfTheChat(error: unknown): boolean {
+  if (
+    error instanceof Stopped ||
+    error instanceof FolderInDoubt ||
+    error instanceof EngineClosingError
+  )
+    return false;
+  const { code, errcode, syscall } = (error ?? {}) as Record<string, unknown>;
+  // The low byte is SQLite's code; the rest of it says more.
+  if (typeof errcode === "number") return ROW_REFUSED.has(errcode & 0xff);
+  // The computer's own error, or a record that is closed.
+  return syscall === undefined && code !== "ERR_INVALID_STATE";
+}
+
 /** Whether a bot can be given more: it is ready, or only its folder is missing, which is said apart. */
 const isStillHere = (row: BotRow | undefined): boolean =>
   row !== undefined && (row.status === "ready" || row.failure === "missing");
@@ -1054,8 +1079,7 @@ export function importEffectHandlers(options: {
         folder: Held,
       ) => {
         const { came } = result;
-        // A chat is named by its title, else by the key it is kept under.
-        const named = chat.title?.trim() || chat.key;
+        const named = chatName(chat);
         folder.confirm();
         const task = commit("import.task", `task:${hash(source)}`, {
           botId,
@@ -1131,6 +1155,8 @@ export function importEffectHandlers(options: {
           report();
           checkStop();
         };
+        const isFull = (times: number) =>
+          page.length >= times * CHAT_BATCH_MESSAGES || bytes >= times * CHAT_BATCH_BYTES;
         // A chat whose read fails part way is cut short: what was read is kept, and no closing line
         // is written. The next import finds the same task by the chat's source, reads the chat
         // again from its start, and `newEntries` leaves out each message the task already has.
@@ -1146,6 +1172,7 @@ export function importEffectHandlers(options: {
             break;
           }
           if (next.done) {
+            if (isFull(1)) flush();
             // A rewritten file can end the read early with the exact count already recorded.
             whole = !chat.skipped.some((entry) => entry.interrupted);
             break;
@@ -1155,6 +1182,9 @@ export function importEffectHandlers(options: {
           );
           if (entries.length === 0) continue;
           const entry = entries[0];
+          // A full page is cut before a message. Steps alone at a page's start aren't known again by
+          // the import after the next, so a chat that ended there would get them twice.
+          if (isFull(1) && (entry?.type === "message" || isFull(LONGEST_PAGE))) flush();
           if (older.size && entry?.type === "message") {
             const { role, text, at } = entry;
             const session = next.value.source.session ?? "";
@@ -1174,7 +1204,6 @@ export function importEffectHandlers(options: {
             (total, entry) => total + ("text" in entry ? entry.text.length : 0),
             0,
           );
-          if (page.length >= CHAT_BATCH_MESSAGES || bytes >= CHAT_BATCH_BYTES) flush();
         }
         // A chat read to its end closes with a line.
         flush(whole ? { importId, product } : undefined);
@@ -1266,7 +1295,20 @@ export function importEffectHandlers(options: {
           const there = await settled(botId);
           if (!isStillHere(there)) return gone(`bot${upper(there?.status ?? "removed")}`);
           const main = isMain(chat);
-          await copyChat(chat, chatSource(source, chat), botId, result, product, main, folder);
+          const { came } = result;
+          const { chats: before, messages, workItems } = came;
+          try {
+            await copyChat(chat, chatSource(source, chat), botId, result, product, main, folder);
+          } catch (error) {
+            if (!isOfTheChat(error)) throw error;
+            // It is named, and the others go on. The next import adds what its task lacks.
+            leave(result, "chatsFailed", chatName(chat));
+            // One that nothing came of isn't counted as brought over.
+            if (came.messages === messages && came.workItems === workItems) {
+              delete came.chats;
+              add(came, "chats", before ?? 0);
+            }
+          }
           progress.chats.done += 1;
           report();
           // Everything else of the engine gets a turn between two chats, a Stop among it. Never

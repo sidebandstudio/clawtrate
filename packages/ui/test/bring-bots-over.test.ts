@@ -433,6 +433,18 @@ describe("bring-over rough spots (#2931)", () => {
     );
   });
 
+  it("#6391: a chat that failed is named, and said to stay as it is where it came from", () => {
+    const failed = run("hermes", [
+      result(OTTO.source, "otto", [{ code: "chatsFailed", where: "Garden plans" }]),
+    ]);
+    expect(text(sheet({ run: failed, left: true }))).toContain(
+      "\nCouldn't be read\nThey stay as they are in Hermes.\n1\n",
+    );
+    expect(text(sheet({ run: failed, every: true }))).toContain(
+      "\nCouldn't be read\nGarden plans\n",
+    );
+  });
+
   it("names the source the person chose in messages not read this time", () => {
     const line = (product: "openclaw" | "hermes") =>
       leftGroups({ messagesNotReadYet: 2 }, product).groups[0]!.line;

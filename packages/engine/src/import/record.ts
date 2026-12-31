@@ -570,10 +570,12 @@ export function importView(db: DatabaseSync): ImportView {
       const rows = db.prepare("SELECT * FROM imports WHERE product = ? ORDER BY rowid DESC");
       for (const row of rows.iterate(product)) {
         const { status, progress, bots } = toImport(row);
-        bots.forEach(({ botId }, at) => {
+        bots.forEach(({ botId, left }, at) => {
           // Neither an unstarted bot nor a previous holder of its source counts.
           if (botId === null || !waiting.delete(botId)) return;
-          if (status !== "done" && at >= progress.bots.done) unfinished.add(botId);
+          const isCut = status !== "done" && at >= progress.bots.done;
+          // A chat that failed is tried again, so the bot is offered again though nothing is new.
+          if (isCut || left.chatsFailed) unfinished.add(botId);
         });
         if (!waiting.size) break;
       }
