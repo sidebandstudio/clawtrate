@@ -12,6 +12,10 @@ export interface EngineSocket {
   readonly readyState: number;
   send(data: string): void;
   close(code?: number): void;
+  /** How many bytes came in so far, whole messages or not, where the socket can say. */
+  received?(): number;
+  /** It ends by itself when it isn't open in time, which only whoever dialled it knows. */
+  readonly timed?: boolean;
   onopen: Handler;
   onmessage: Handler;
   onclose: Handler;

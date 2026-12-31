@@ -96,6 +96,7 @@ import {
   goesUnsaid,
   ON_ITS_WAY_WORDS,
   replyCutOff,
+  GO_ON,
   restartNoteOf,
   steersMayRun,
   handoffLines,
@@ -808,6 +809,13 @@ function RunEndingCard({
   // With a team, a message is sent again only by the one who sent it, in a chat of theirs, to a bot
   // that takes theirs.
   const elses = othersChat || isElses(transcript, run.anchorItemId) || !takesChats(bot);
+  // Whoever has the chat's message box, as the conversation decides it (`interactive`).
+  const writes =
+    connection !== undefined &&
+    canOperate(connection) &&
+    connection.onlyReads !== true &&
+    !othersChat &&
+    takesChats(bot);
   // Only the person's own message goes again: never another bot's, nor its bot's own brief.
   const asked = transcript.items[rowAt(transcript.items, run.anchorItemId)];
   // A service question belongs to its original thread. Resending here would start a separate run.
@@ -893,6 +901,7 @@ function RunEndingCard({
               {line}
             </p>
           ))}
+          {restart?.goesOn && writes && <p data-testid="restart-line">{GO_ON}</p>}
           {/* Review work only where it has somewhere to go. */}
           {restart?.review && reviewable && (
             <p>
