@@ -1321,6 +1321,7 @@ async function startOnEngine(): Promise<boolean> {
           serviceName: "Clawtrate Engine",
         }),
       channel: () => new MessageChannelMain(),
+      step: (step) => slow?.step(step),
       // A restart that finds its port taken asks as the first start does; the other button quits.
       portTaken: (port) => {
         const again = tryAgainOnTakenPort(dialog, port);
@@ -1786,6 +1787,7 @@ async function startInterface(): Promise<void> {
     () => quitting || endingSession,
     chats,
     isInFront,
+    performance.now(),
   );
   const starting = startOnEngine();
   // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):
@@ -2677,6 +2679,7 @@ async function startInterface(): Promise<void> {
   // waiting link: any other caller gets nothing and leaves the link for it.
   ipcMain.handle("clawtrate:link:take", (event) => (fromAppPage(event) ? links.take() : null));
 
+  await slow.seen();
   if (!atLogin) slow.through(firstWindow);
   if (quitting || firstWindow?.isDestroyed()) return;
   started = true;

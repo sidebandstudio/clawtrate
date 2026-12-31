@@ -144,7 +144,7 @@ const answers = (host: string, port: number): Promise<boolean> =>
  * Whether nothing answers on `port` at loopback: a program listening on every address does not
  * stop a bind to loopback alone, and a tunnel pointed at `localhost` could reach it.
  */
-const portFree = async (port: number): Promise<boolean> =>
+export const portFree = async (port: number): Promise<boolean> =>
   !(await Promise.all([answers("127.0.0.1", port), answers("::1", port)])).includes(true);
 
 /** `starter`, with a line on `stdout` each time an add or remove of an entry has been done. */

@@ -69,6 +69,7 @@ import {
   type Attempt,
   type Opened,
   type StartOpen,
+  type StartStep,
 } from "../src/record-switch.ts";
 import {
   EARLIER_ANSWERS_MIGRATION,
@@ -76,7 +77,7 @@ import {
   RecordTooNewError,
   SCHEMA_VERSION,
 } from "../src/schema.ts";
-import { closedLine, runStatus } from "../src/serve.ts";
+import { closedLine, portFree, runStatus } from "../src/serve.ts";
 import {
   EngineHeldError,
   PortTakenError,
@@ -201,7 +202,7 @@ function backAt(home: string, options: StartOpen): "restored" {
 }
 
 describe("a start that migrates", () => {
-  it("stays closed with only its status answered, and opens five seconds on with the mark", async () => {
+  it("stays closed with only its status answered, and opens a second on with the mark", async () => {
     const { home, record } = oldHome();
     const clock = manualClock();
     const port = await freePort();
@@ -411,6 +412,197 @@ describe("a start that migrates", () => {
     await engine.close();
     expect(markAt(join(home, "record.sqlite"))).toBe(SCHEMA_VERSION);
     expect(readdirSync(home)).not.toContain(ATTEMPT_FILE);
+  });
+});
+
+describe("the changed record, checked before it opens to apps", () => {
+  /** What a start on `home` says it does, and what became of it, on a clock moved past its wait. */
+  async function started(home: string) {
+    const steps: (StartStep | null)[] = [];
+    const clock = manualClock();
+    const starting = startEngine(options(home, { clock, step: (step) => steps.push(step) }));
+    let over = false;
+    const ended = starting.then(
+      async (engine) => {
+        await engine.close();
+        return undefined;
+      },
+      (error: Error) => error.message,
+    );
+    void ended.then(() => (over = true));
+    while (!over) {
+      clock.advance(CLOSED_MS);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return { failure: await ended, steps };
+  }
+  /** `sql` on the record as the version before left it, and its rows then. */
+  function changed(record: string, sql: string) {
+    const db = new DatabaseSync(record);
+    db.exec(sql);
+    db.close();
+    return rowsAt(record);
+  }
+  /**
+   * The rows of a record put back, but for how many events were given out: that count alone goes on
+   * from the changed record, whose start check gives each bot here a main task.
+   */
+  const rowsBack = (record: string) => ({ ...rowsAt(record), sqlite_sequence: [] });
+  const bot = (id: string) => `
+    INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+      VALUES ('${id}', '${id}', 'null', 'codex', 'full', 0, 'ready');`;
+  /** A chat of `botId`'s with nothing in it. */
+  const chat = (botId: string, id: string) => `
+    INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence)
+      VALUES ('${id}', '${botId}', 'Plan', 'idle', 1, 1, 0);`;
+  /** What was said in it at `at`; `bad`: with a step no version can read. */
+  const said = (id: string, at: number, bad: boolean) => `
+    INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, turn_id)
+      VALUES ('${id}-said', '${id}', 'person', 'a word of theirs', 'finished', ${at}, 1, '${id}-turn');
+    INSERT INTO turns (id, task_id, message_id, status, created_at, started_at, ended_at)
+      VALUES ('${id}-turn', '${id}', '${id}-said', 'finished', ${at}, ${at}, ${at + 1});
+    INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal)
+      VALUES ('${id}-turn', 'item', '${id}', 'command', 'completed', 'ls',
+        '${bad ? "a word of theirs" : "null"}', 1);`;
+  /** Two bots with a chat each. `bad` names those whose chat holds what no version can read. */
+  const chats = (...bad: string[]) =>
+    ["ada", "bo"]
+      .map((id) => bot(id) + chat(id, `${id}-chat`) + said(`${id}-chat`, 1, bad.includes(id)))
+      .join("\n");
+
+  it("#7265: a start says the copy, the change and the check as it does each, and one that does none says none", async () => {
+    const { home, record } = oldHome();
+    changed(record, chats());
+    expect(await started(home)).toEqual({
+      failure: undefined,
+      steps: ["copying", "updating", "checking", null],
+    });
+    expect(markAt(record)).toBe(SCHEMA_VERSION);
+    // Nothing of the check's own stays.
+    expect(rowsAt(record).meta!.join()).not.toContain("start_check");
+    expect(await started(home)).toEqual({ failure: undefined, steps: [] });
+  });
+
+  it("#7265: a start that goes on from a killed one's change only checks it", async () => {
+    const { home } = oldHome();
+    await killedAt(home, "settling");
+    expect((await started(home)).steps).toEqual(["checking", null]);
+  });
+
+  it("#7265: a table that can't be read as this version reads it puts the record back", async () => {
+    const { home, record } = oldHome();
+    // One neither opening the record nor the list of chats looks at.
+    const before = changed(record, "ALTER TABLE skill_changes RENAME TO skill_changes_lost;");
+    const { failure, steps } = await started(home);
+    expect(failure).toBe("The changed record can't be read: skill_changes.");
+    expect(steps).toEqual(["copying", "updating", "checking", null]);
+    expect(rowsAt(record)).toEqual(before);
+    expect(readAttempt(home)).toMatchObject({ failures: 1, reason: failure });
+  });
+
+  it("#7265: a write the record doesn't keep puts it back", async () => {
+    const { home, record } = oldHome();
+    const before = changed(
+      record,
+      `CREATE TRIGGER lost AFTER INSERT ON meta WHEN NEW.key = 'start_check'
+       BEGIN DELETE FROM meta WHERE key = NEW.key; END;`,
+    );
+    expect((await started(home)).failure).toBe(
+      "The changed record doesn't keep what is written to it.",
+    );
+    expect(rowsAt(record)).toEqual(before);
+  });
+
+  it("#7265: with no chat that opens the record goes back, with none of its words said; one that opens is enough", async () => {
+    const none = oldHome();
+    const before = changed(none.record, chats("ada", "bo"));
+    expect((await started(none.home)).failure).toBe(
+      "The changed record can't be read: no chat opens.",
+    );
+    expect(rowsBack(none.record)).toEqual(before);
+    expect(JSON.stringify(readAttempt(none.home))).not.toContain("a word of theirs");
+
+    const one = oldHome();
+    changed(one.record, chats("ada"));
+    expect((await started(one.home)).failure).toBeUndefined();
+    expect(markAt(one.record)).toBe(SCHEMA_VERSION);
+  });
+
+  it("#7265: a bot's newest chat that was broken before stops no update while an older one of its opens", async () => {
+    const { home, record } = oldHome();
+    changed(
+      record,
+      bot("ada") +
+        chat("ada", "old") +
+        said("old", 1, false) +
+        chat("ada", "new") +
+        said("new", 9, true),
+    );
+    expect((await started(home)).failure).toBeUndefined();
+    expect(markAt(record)).toBe(SCHEMA_VERSION);
+  });
+
+  it("#7265: an empty chat never stands in for the one with messages that doesn't open, and is enough where all are empty", async () => {
+    const { home, record } = oldHome();
+    const before = changed(
+      record,
+      bot("ada") + chat("ada", "said") + said("said", 1, true) + bot("bo") + chat("bo", "empty"),
+    );
+    expect((await started(home)).failure).toBe("The changed record can't be read: no chat opens.");
+    expect(rowsBack(record)).toEqual(before);
+
+    const empty = oldHome();
+    changed(empty.record, bot("bo") + chat("bo", "empty"));
+    expect((await started(empty.home)).failure).toBeUndefined();
+  });
+
+  it("#7265: with all that was said in archived chats, one of them has to open, whatever empty chat is listed", async () => {
+    const archived = (...bad: string[]) =>
+      `${chats(...bad)} UPDATE tasks SET archived_at = 5; ${chat("ada", "empty")}`;
+    const none = oldHome();
+    const before = changed(none.record, archived("ada", "bo"));
+    expect((await started(none.home)).failure).toBe(
+      "The changed record can't be read: no chat opens.",
+    );
+    expect(rowsBack(none.record)).toEqual(before);
+    expect(markAt(none.record)).toBe(BEFORE);
+
+    const one = oldHome();
+    changed(one.record, archived("ada"));
+    expect((await started(one.home)).failure).toBeUndefined();
+    expect(markAt(one.record)).toBe(SCHEMA_VERSION);
+  });
+
+  it("#7265: an archived chat that opens never stands in for the listed ones that don't", async () => {
+    const { home, record } = oldHome();
+    changed(
+      record,
+      `${chats("ada", "bo")} ${chat("ada", "old")} ${said("old", 9, false)}
+       UPDATE tasks SET archived_at = 5 WHERE id = 'old';`,
+    );
+    expect((await started(home)).failure).toBe("The changed record can't be read: no chat opens.");
+  });
+});
+
+describe("a port the service keeps", () => {
+  it("#7265: taken at the other loopback address, it fails the start before the mark, and the record goes back", async () => {
+    const { home, record, before } = oldHome();
+    const other = createServer();
+    await new Promise<void>((resolve) => other.listen(0, "::1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => other.close(() => resolve())));
+    const { port } = other.address() as { port: number };
+    const committed = vi.fn();
+    const fixedPort = { fallback: port, free: portFree };
+    await expect(
+      startEngine(options(home, { clock: manualClock(), fixedPort, committed })),
+    ).rejects.toThrow(PortTakenError);
+    expect(committed).not.toHaveBeenCalled();
+    expect(markAt(record)).toBe(BEFORE);
+    expect(rowsAt(record)).toEqual(before);
+    expect(readAttempt(home)).toMatchObject({
+      failures: 1,
+      reason: expect.stringContaining(`${port}`),
+    });
   });
 });
 

@@ -2,9 +2,10 @@
 //
 // A version that finds migrations pending copies the record first, under the home's lock
 // (`record-copy.ts`), migrates it, and stays closed: no app is let in and nothing with an effect
-// outside the record starts. Once its start checks are done and its port is bound, and it has
-// stayed up `CLOSED_MS` more on that one start, it commits: it writes the mark (`OPENED_KEY`) in
-// the record, durably, and only then opens. Until the mark is there the migration is uncommitted,
+// outside the record starts. Once its start checks are done, its port is bound, the changed record
+// can be read and written (`record-check.ts`) and it has stayed up `CLOSED_MS` more on that one
+// start, it commits: it writes the mark (`OPENED_KEY`) in the record, durably, and only then opens.
+// Until the mark is there the migration is uncommitted,
 // and the copy it made may be put back; once it is, never.
 //
 // Who puts a copy back:
@@ -98,8 +99,8 @@ export function markOpened(db: DatabaseSync, schema: number): void {
   transaction(db, () => writeMeta(db, OPENED_KEY, schema));
 }
 
-/** How long a version that migrated stays closed, its checks done and its port bound, on one start. */
-export const CLOSED_MS = 5_000;
+/** How long a version that migrated stays closed after its checks, its port bound, on one start. */
+export const CLOSED_MS = 1_000;
 /** A version whose start failed this many times in a row stops migrating and holds the record closed. */
 export const MAX_FAILED_STARTS = 3;
 
@@ -610,6 +611,12 @@ export function cleanUp(home: string, now: number): void {
   }
 }
 
+/**
+ * What a start is doing to a record it changes, for the app's small window: it copies it, changes it,
+ * then checks that it can be used. Each is said as it begins, and only by a start that does it.
+ */
+export type StartStep = "copying" | "updating" | "checking";
+
 export interface StartOpen {
   /** This engine's version. */
   version: string;
@@ -618,6 +625,8 @@ export interface StartOpen {
   reads?: number;
   /** Where the packaged program's version folders are, for pointing `current` at a newer one. */
   root?: string;
+  /** Told as the start begins to copy the record, and to change it. */
+  step?: (step: StartStep) => void;
   /** Told a fixed line when the record could not be written anew, which ends no start. */
   log?: (line: string) => void;
 }
@@ -838,6 +847,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       let copy = own ? mine!.copy : undefined;
       let copyLink = copy === undefined ? undefined : mine!.copyLink;
       if (copy === undefined) {
+        options.step?.("copying");
         try {
           const made = copyOf(record);
           copy = made.name;
@@ -878,6 +888,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
           EARLIER_ANSWERS_FOUND,
           readMeta(record, REMOVED_THROUGH) === undefined ? 0 : 1,
         );
+      options.step?.("updating");
     });
   } catch (error) {
     if (error instanceof HeldStart) return held(error.why, error.message, error.room);

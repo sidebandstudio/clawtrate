@@ -42,7 +42,7 @@ import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { appsAskedOff } from "../packages/engine/src/apps/on.ts";
 import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { RECORD as ENGINE_RECORD } from "../packages/engine/src/record-copy.ts";
-import { ATTEMPT_FILE, CLOSED_MS } from "../packages/engine/src/record-switch.ts";
+import { ATTEMPT_FILE } from "../packages/engine/src/record-switch.ts";
 import { migrateTo, SCHEMA_VERSION } from "../packages/engine/src/schema.ts";
 import { BUSY_MS, longestWait } from "./busy-frame.ts";
 import { checkCall, checkNoCall } from "./call.ts";
@@ -1373,8 +1373,6 @@ test("#311: denying the first edit on Windows leaves the file unchanged and tell
 
 test("#5901: a long start keeps to the app's one window, then has a chat with every reply in it", async () => {
   test.setTimeout(150_000);
-  // An engine that changes its record keeps closed for a while, longer than a start may take unsaid.
-  expect(CLOSED_MS).toBeGreaterThan(SLOW_START_MS);
   const dir = realpathSync.native(
     mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "long-start-")),
   );

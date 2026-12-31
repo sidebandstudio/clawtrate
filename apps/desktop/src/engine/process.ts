@@ -3,7 +3,7 @@
 // starts it again when it ends unasked, and stops it when the app quits.
 import { serveComputer, type ComputerReply } from "./computer.ts";
 import type { LocalWorkRequest, LocalWorkResult, WorkJoinResult } from "@clawtrate/core";
-import type { ComputerHost } from "@clawtrate/engine";
+import type { ComputerHost, StartStep } from "@clawtrate/engine";
 import { FILE_NOT_REMOVED_LINE } from "@clawtrate/engine/file-not-removed";
 import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engine-client";
 import { randomBytes } from "node:crypto";
@@ -16,6 +16,7 @@ import type {
   EnginePortTaken,
   EngineReady,
   EngineStart,
+  EngineStep,
   EngineStop,
   JoinWork,
   LocalWork,
@@ -66,6 +67,8 @@ export interface EngineProcessOptions<Port> {
    * once, which tries again; false leaves it down for the app to leave. Without it, it stays down.
    */
   held?(held: Omit<EngineHeld, "type" | "code">): boolean | Promise<boolean>;
+  /** What the first start says it is doing to the record, as it begins each step; null for none. */
+  step?(step: StartStep | null): void;
   clock?: EngineClock;
 }
 
@@ -204,6 +207,16 @@ const isFileNotRemoved = (data: unknown): data is EngineFileNotRemoved =>
   Object.keys(data).length === 1 &&
   (data as Partial<EngineFileNotRemoved>).type === "file-not-removed";
 
+/** The step a start says it is at (`EngineStep`); undefined for any other message. */
+const stepIn = (data: unknown): StartStep | null | undefined => {
+  const said = data as Partial<EngineStep> | null;
+  if (said?.type !== "start-step") return undefined;
+  const { step } = said;
+  return step === null || step === "copying" || step === "updating" || step === "checking"
+    ? step
+    : undefined;
+};
+
 /** Lines of `sayFileNotRemoved` still being written; while any is, `dropped` is on standard error. */
 let saying = 0;
 const dropped = (): void => {
@@ -336,6 +349,8 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         if (typeof paused.id === "number") pausing.get(paused.id)?.();
         return;
       }
+      const step = stepIn(data);
+      if (step !== undefined) return void (!listened && options.step?.(step));
       if (isHeld(data) && child?.process === forked) {
         heldWhy = data;
         if (!listened) first.reject(new EngineHeldError(data.why, heldFields(data)));

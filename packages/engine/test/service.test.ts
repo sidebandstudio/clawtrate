@@ -24,10 +24,10 @@ import type { ControlAnswer } from "../src/control.ts";
 import { NoAnswerError, NoEngineError } from "../src/control.ts";
 import { UnreadableAnswerError } from "../src/control-client.ts";
 import { macUnitEnv } from "../src/mac-unit.ts";
-import { CLOSED_MS } from "../src/record-switch.ts";
 import { Refusal, refusalOf } from "../src/refusal.ts";
 import { PortTakenError } from "../src/start.ts";
 import {
+  CHANGE_WATCH_MS,
   BLOCKED_MS,
   rotateServiceLog,
   runBounded,
@@ -1334,13 +1334,13 @@ describe("a service whose engine stays closed to apps", () => {
 
     it(`#5664: ${platform}: install waits past the time a changed record stays closed`, async () => {
       const { again } = await installed(platform);
-      // Each answer moves the clock on: the engine opens only after `CLOSED_MS` and its own start.
+      // Each answer moves the clock on: the engine opens only after `CHANGE_WATCH_MS`.
       const real = Date.now.bind(Date);
       let on = 0;
       const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + on);
       onTestFinished(() => clock.mockRestore());
       const { said, stopped } = await again(HELD, () =>
-        (on += 2_000) > CLOSED_MS + 1_000 ? OPEN : SETTLING,
+        (on += 2_000) > CHANGE_WATCH_MS + 1_000 ? OPEN : SETTLING,
       );
       expect(stopped).toBe(1);
       expect(said).toContain("It is open to apps now.");

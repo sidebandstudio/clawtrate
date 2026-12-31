@@ -38,6 +38,7 @@ import {
   type EngineFileNotRemoved,
   type EnginePortTaken,
   type EngineReady,
+  type EngineStep,
   type MainPort,
   type ParentPort,
 } from "../src/engine/utility.ts";
@@ -45,7 +46,9 @@ import {
 const agents = () => new Map([["codex", new ScriptedAgent({ turns: [] })]]);
 const secret = () => randomBytes(32).toString("base64url");
 
-type Sent = EngineReady | EnginePortTaken | EngineFileNotRemoved;
+type Sent = EngineReady | EnginePortTaken | EngineFileNotRemoved | EngineStep;
+/** Where the engine listens, or why it didn't start: nothing it says on the way. */
+const isAnswer = ({ type }: Sent) => type === "ready" || type === "failed";
 
 /** The main process's end of the channel, as the engine sees it. */
 class FakeMainPort extends EventEmitter implements MainPort {
@@ -63,12 +66,11 @@ class FakeMainPort extends EventEmitter implements MainPort {
   }
   /** The first answer it was sent: where the engine listens, or why it didn't start. */
   answer(): Promise<EngineReady | EnginePortTaken> {
-    const answer = (message: Sent) => message.type !== "file-not-removed";
-    const sent = this.sent.find(answer) as EngineReady | EnginePortTaken | undefined;
+    const sent = this.sent.find(isAnswer) as EngineReady | EnginePortTaken | undefined;
     if (sent !== undefined) return Promise.resolve(sent);
     return new Promise((resolve) => {
       const check = (message: Sent) => {
-        if (!answer(message)) return;
+        if (!isAnswer(message)) return;
         this.off("sent", check);
         resolve(message as EngineReady | EnginePortTaken);
       };
@@ -565,7 +567,7 @@ function fromBefore(where: string): void {
 async function movedUntilAnswered(main: FakeMainPort, clock: ReturnType<typeof handClock>) {
   let moved = 0;
   for (;;) {
-    if (main.sent.some((message) => message.type !== "file-not-removed")) return moved;
+    if (main.sent.some(isAnswer)) return moved;
     if (moved > 120_000) throw new Error("Never answered.");
     clock.advance(1000);
     moved += 1000;
@@ -574,7 +576,7 @@ async function movedUntilAnswered(main: FakeMainPort, clock: ReturnType<typeof h
 }
 
 describe("the app's own engine after an app update that changes its record", () => {
-  it("says it listens only once it has stayed closed five seconds on its clock, then lets the app in", async () => {
+  it("says it listens only once it has stayed closed a second on its clock, then lets the app in", async () => {
     const where = home();
     const first = serve({ home: where, secret: secret() });
     await first.main.ready();
@@ -585,6 +587,10 @@ describe("the app's own engine after an app update that changes its record", () 
     const key = secret();
     const { main, closed } = serve({ home: where, secret: key }, () => ({ clock }));
     expect(await movedUntilAnswered(main, clock)).toBeGreaterThanOrEqual(CLOSED_MS);
+    // What it did on the way, each step as it began, and that it was over before it listened.
+    expect(main.sent.slice(0, -1)).toEqual(
+      ["copying", "updating", "checking", null].map((step) => ({ type: "start-step", step })),
+    );
     const { port } = await main.ready();
     const client = await clientOn(port, key);
     expect(client.state.connection.status).toBe("connected");

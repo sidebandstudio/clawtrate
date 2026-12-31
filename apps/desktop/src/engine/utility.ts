@@ -26,6 +26,7 @@ import {
   type Engine,
   type LanSetUp,
   type StartEngineOptions,
+  type StartStep,
 } from "@clawtrate/engine";
 import { computerOnPort, type ComputerRequest } from "./computer.ts";
 import { loginStart, type LoginStart, startsOnce } from "./login-path.ts";
@@ -100,6 +101,12 @@ export interface EngineFileNotRemoved {
   type: "file-not-removed";
 }
 
+/** Sent as a start that changes the record begins each step of it, before the engine listens. */
+export interface EngineStep {
+  type: "start-step";
+  step: StartStep | null;
+}
+
 /** Sent back once no run starts any more, after a `PauseRuns` that is on, with that one's id. */
 export interface RunsPaused {
   type: "runs-paused";
@@ -116,6 +123,7 @@ export interface MainPort {
       | EnginePortTaken
       | EngineHeld
       | EngineFileNotRemoved
+      | EngineStep
       | ComputerRequest
       | WorkJoined
       | LocalWorkReply
@@ -303,12 +311,24 @@ export const fileNotRemovedTo =
     }
   };
 
+/** The start's steps, as the main process gets them. A port that throws drops one: the start goes on. */
+const stepTo =
+  (main: MainPort) =>
+  (step: StartStep | null): void => {
+    try {
+      main.postMessage({ type: "start-step", step });
+    } catch {
+      // Nothing reads it any more.
+    }
+  };
+
 function listen(
   start: EngineStart,
   agents: ReadonlyMap<string, AgentAdapter>,
   env: Readonly<Record<string, string>>,
   machine: FromThisComputer,
   log: (line: string) => void,
+  step: (step: StartStep | null) => void,
 ): Promise<Engine> {
   const options = {
     home: start.home,
@@ -316,6 +336,7 @@ function listen(
     agents,
     env,
     log,
+    step,
     ...machine,
     desktopWork:
       process.platform === "darwin" && start.reachesHome && machine.workHome !== undefined,
@@ -374,6 +395,7 @@ export function serveEngine(
             }),
           },
           fileNotRemovedTo(main),
+          stepTo(main),
         );
       };
       const engine = begin();

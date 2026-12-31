@@ -78,7 +78,9 @@ import {
   type HeldWhy,
   type HomeLock,
   type Opened,
+  type StartStep,
 } from "./record-switch.ts";
+import { checkChanged } from "./record-check.ts";
 import { EARLIER_ANSWERS_MIGRATION, ENGINE_ID, readMeta, SCHEMA_VERSION } from "./schema.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
@@ -221,6 +223,8 @@ export interface StartEngineOptions {
   stop?: AbortSignal;
   /** How long a start stays closed after a migration (`CLOSED_MS`); for tests. */
   closedMs?: number;
+  /** Told what a start that changes the record is doing, as it begins; null once it is done. */
+  step?: (step: StartStep | null) => void;
   /** Told once the mark is on disk, before the engine opens; for tests. */
   committed?: () => void;
   host?: string;
@@ -818,6 +822,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       version,
       now: clock.now(),
       ...(options.programRoot === undefined ? {} : { root: options.programRoot }),
+      ...(options.step && { step: options.step }),
       ...(log && { log }),
     });
     homeLock = opened.lock;
@@ -845,6 +850,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const { attempt } = opened;
       let closedControl: ControlSocket | undefined;
       let probe: NetServer | undefined;
+      options.step?.("checking");
       try {
         // Its start checks first, which change only the record.
         checkFolders(record);
@@ -860,6 +866,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             ? undefined
             : (options.port ?? options.fixedPort.fallback));
         const host = options.host ?? "127.0.0.1";
+        // As the start looks below, once the mark is written: a program on the other loopback address
+        // stops no bind here. Before the port is bound, or it would find that.
+        if (fixed !== undefined && options.fixedPort && !(await options.fixedPort.free(fixed)))
+          throw new PortTakenError(fixed);
         if (fixed !== undefined) probe = await bindRefusing(host, fixed, true);
         else if (options.port !== undefined) {
           probe = await bindRefusing(host, options.port, false).catch(() => {
@@ -875,11 +885,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             { clock, platform: options.control.platform },
           );
         }
-        // Then a few seconds on this one start, before anything opens.
+        // The record as an app will use it, then a second more on this one start, before anything opens.
+        checkChanged(opened.db, record, clock.now());
         await closedFor(clock, options.closedMs ?? CLOSED_MS, options.stop);
         markOpened(opened.db, SCHEMA_VERSION);
+        options.step?.(null);
         options.committed?.();
       } catch (error) {
+        options.step?.(null);
         folderChecks.abort();
         await closedControl?.close();
         await closeServer(probe);

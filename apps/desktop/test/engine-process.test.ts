@@ -713,6 +713,29 @@ describe("the engine's process, from the main process", () => {
     expect(engine.running()).toMatchObject({ port: 4100 });
   });
 
+  it("#7265: the first start's steps are told as they come, and nothing else is taken for one", async () => {
+    const { port1, port2 } = fakeChannel();
+    const steps: unknown[] = [];
+    const engine = startEngineProcess({
+      ...{ home: "/data/engine", agents: "scripted" as const },
+      fork: () => new FakeChild(),
+      channel: () => ({ port1, port2 }),
+      listening: () => {},
+      down: () => {},
+      step: (step) => steps.push(step),
+    });
+    for (const step of ["copying", "updating", "resting", 1, "checking", null])
+      port2.postMessage({ type: "start-step", step });
+    port2.postMessage({ type: "step", step: "copying" });
+    await settle();
+    expect(steps).toEqual(["copying", "updating", "checking", null]);
+    port2.postMessage({ type: "ready", port: 4100, engineId: "engine-1" });
+    await engine.ready;
+    port2.postMessage({ type: "start-step", step: "copying" });
+    await settle();
+    expect(steps).toHaveLength(4);
+  });
+
   it("#3860: the stored file's line is the engine's own, in an entry with nothing else in it", async () => {
     const line =
       "A file no task needs any more could not be removed; the engine tries again later.";

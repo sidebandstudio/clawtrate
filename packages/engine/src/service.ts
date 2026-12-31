@@ -41,7 +41,6 @@ import {
   unitText,
 } from "./mac-unit.ts";
 import { CURRENT_LINK } from "./program-folder.ts";
-import { CLOSED_MS } from "./record-switch.ts";
 import { Refusal, type RefusalReason } from "./refusal.ts";
 import { closedLine, defaultServeHome } from "./serve.ts";
 import { shellWord } from "./shell-word.ts";
@@ -1124,6 +1123,8 @@ const runningAlready = (home: string): Error =>
  * its port is seen inside this wait, and an engine that answers ends the wait at once.
  */
 export const PORT_WATCH_MS = 5_000;
+/** More for an engine that changes its record: for its copy, the change, and its check of it. */
+export const CHANGE_WATCH_MS = 5_000;
 export const PORT_WATCH_STEP_MS = 500;
 /** How much of the end of the service's log is read for its taken port. */
 const LOG_TAIL_BYTES = 8 * 1024;
@@ -1166,7 +1167,7 @@ function loggedFailure(home: string, from: number): string | undefined {
 /**
  * Watches the service just started, for at most `watchMs`: the port its engine said was taken
  * when a run of it ended with `PORT_TAKEN_EXIT`, and the engine's own answer. One `retried` is
- * waited for past its time closed (`CLOSED_MS`), to say whether it opened. `failed`: no engine
+ * waited for past its time closed (`CHANGE_WATCH_MS`), to say whether it opened. `failed`: no engine
  * answers, and a run of it `ended`, with that code, or the system says it is not running.
  */
 async function watchStart(
@@ -1180,7 +1181,7 @@ async function watchStart(
   failed?: boolean;
   ended?: number | undefined;
 }> {
-  const until = Date.now() + (options.watchMs ?? PORT_WATCH_MS + (retried ? CLOSED_MS : 0));
+  const until = Date.now() + (options.watchMs ?? PORT_WATCH_MS + (retried ? CHANGE_WATCH_MS : 0));
   for (;;) {
     // Each look is held to the watch's time left (a second at least), so a stalled system program
     // can't hold the install long past it.
