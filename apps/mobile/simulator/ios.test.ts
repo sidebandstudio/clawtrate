@@ -11361,7 +11361,11 @@ describe("the iOS app", () => {
               still,
             ]);
             await shoot("model-kept-3-waiting-ax5-middle");
-            await steps("model-kept-waiting-ax5-end", [part({ text: waits }, "DOWN"), still]);
+            // From within the list: a scroll by text starts mid-screen, on the connection line here.
+            const down: Step = {
+              swipe: { from: { id: "task-model-page" }, direction: "UP", duration: 1000 },
+            };
+            await steps("model-kept-waiting-ax5-end", [down, still, down, still, see(waits)]);
             await shoot("model-kept-3-waiting-ax5-end");
           }
           await link.restore();
@@ -11419,7 +11423,9 @@ describe("the iOS app", () => {
         // Each part on its own, so one that fails takes no picture from the others.
         const failed: unknown[] = [];
         const large = "accessibility-extra-extra-extra-large";
-        for (const each of [() => model("large"), fast, () => model(large)])
+        // The first two have their pictures (run 53035985550): only the largest text is left.
+        const parts = [() => model("large"), fast, () => model(large)];
+        for (const each of parts.slice(2))
           try {
             await each();
           } catch (error) {
