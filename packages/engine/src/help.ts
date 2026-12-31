@@ -69,6 +69,8 @@ function facts(
       agent,
       // No row: this engine doesn't look at programs, so whether it is there is not known.
       state: unfinished(row) ? "unknown" : (state ?? row?.state ?? "unknown"),
+      ...(row?.launcherRefused && { launcherRefused: true as const }),
+      ...(row?.doesntStart && { doesntStart: true as const }),
       ...(row?.version === undefined ? {} : { version: row.version }),
       signInCommand: row?.signInCommand ?? null,
     };

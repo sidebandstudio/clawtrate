@@ -160,6 +160,11 @@ export interface Copy {
   readonly losesChats?: true;
   /** What a person runs to update it; not there where nothing known leads to a version for a bot. */
   readonly line?: string;
+  /**
+   * What a person runs to install this very copy again, over itself, when it doesn't start; not
+   * there where how it came isn't known. Never the program's own command.
+   */
+  readonly again?: string;
   /** From Homebrew's own formula, which has gone on to a version no bot runs on. */
   readonly homebrewAhead?: true;
   /** With none of those three: only the person can update it, to this version. */
@@ -200,7 +205,8 @@ export async function copyOf(
     if (cask !== null)
       return { version, mark: JSON.stringify(seen), ...(await fromCask(cask[0], cask[1]!, spec)) };
     const others = script ? undefined : lineOfOthers(program, file, spec);
-    if (others !== undefined) return { version, mark: JSON.stringify(seen), line: others };
+    if (others !== undefined)
+      return { version, mark: JSON.stringify(seen), line: others, again: others };
     const wayOf = async () => {
       if (!script) return npmOf(file, spec, host);
       const { installed, own } = spec;
@@ -226,10 +232,11 @@ export async function copyOf(
         : "npm" in way
           ? ["npm install -g", ...namedForNpm(way)].join(" ")
           : [spec.program, ...way.args].join(" ");
+    const again = way === "script" || "npm" in way ? line : spec.line;
     const within = majorOf(version) === majorOf(spec.version);
     const loses = spec.chatsFrom !== undefined && isFrom(version, spec.chatsFrom) === false;
     const byEngine = within && { by: way, ...(loses && { losesChats: true as const }) };
-    return { version, mark, ...byEngine, line };
+    return { version, mark, ...byEngine, line, again };
   } catch {
     return { version, mark: "", ...unknown };
   }
@@ -272,19 +279,27 @@ export async function copyOnWindows(
       agent === "opencode"
         ? OPENCODE_LINES.windows
         : ["npm.cmd install -g", ...namedForNpm(named)].join(" ");
-    return { ...copy, line };
+    return { ...copy, line, again: line };
   }
   const folder = await at(win32.dirname(program));
   const isIn = async (...names: string[]) =>
     folder !== undefined && folder === (await at(win32.join(...names)));
   if (agent === "claude") {
-    if (await isIn(profile, ".local", "bin")) return { ...copy, line: CLAUDE_UPDATE_ON_WINDOWS };
+    if (await isIn(profile, ".local", "bin"))
+      return { ...copy, line: CLAUDE_UPDATE_ON_WINDOWS, again: installLine("claude", "win32")! };
     const winget = await at(win32.join(local, "Microsoft", "WinGet", "Packages", WINGET_CLAUDE));
     if (winget !== undefined && file.startsWith(`${winget}\\`))
-      return { ...copy, line: "winget upgrade Anthropic.ClaudeCode" };
+      return {
+        ...copy,
+        line: "winget upgrade Anthropic.ClaudeCode",
+        // The newest one isn't upgraded, and without `--force` a changed file isn't replaced.
+        again: "winget install Anthropic.ClaudeCode --force",
+      };
   }
-  if (agent === "codex" && (await isIn(local, "Programs", "OpenAI", "Codex", "bin")))
-    return { ...copy, line: installLine("codex", "win32")! };
+  if (agent === "codex" && (await isIn(local, "Programs", "OpenAI", "Codex", "bin"))) {
+    const line = installLine("codex", "win32")!;
+    return { ...copy, line, again: line };
+  }
   return copy;
 }
 
@@ -328,10 +343,10 @@ async function fromCask(
   at: string,
   name: string,
   spec: UpdateSpec,
-): Promise<Pick<Copy, "line" | "updateTo" | "updateFrom">> {
+): Promise<Pick<Copy, "line" | "again" | "updateTo" | "updateFrom">> {
   const own = (await tapOf(join(at, ".metadata"))) === "homebrew/cask";
   if (!own || spec.casks?.includes(name) !== true) return onlyTo(spec);
-  return { line: `brew upgrade --cask ${name}` };
+  return { line: `brew upgrade --cask ${name}`, again: `brew reinstall --cask ${name}` };
 }
 
 /** The tap that the receipt in `folder` names. */

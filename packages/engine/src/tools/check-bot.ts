@@ -153,7 +153,7 @@ function cantStart(state: StateView, bot: BotRow): { line: string; choose?: true
 
 /** The program, on the engine's computer. */
 function program(
-  { agent, state }: HelpAnswer["agents"][number],
+  { agent, state, doesntStart }: HelpAnswer["agents"][number],
   context: ToolContext,
   programs: ToolPrograms,
   answer: HelpAnswer,
@@ -186,6 +186,13 @@ function program(
   };
   // With no subscription, or one nothing starts on, how the program stands isn't what to repair.
   if (subscription === null || subscription?.homeChanged === true) return;
+  if (doesntStart) {
+    found.setting = { place: "agent", id: agent };
+    found.wrong.push(
+      `${name} is installed ${on}, but it doesn't start. Only the person can install it again.`,
+    );
+    return;
+  }
   if (state === "not-found" || state === "not-signed-in") {
     found.setting =
       state === "not-found" || !subscription || subscription.id === agent

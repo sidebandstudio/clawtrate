@@ -128,6 +128,16 @@ it("#5467: a program that isn't there is a bot's to install only where install_a
   }
 });
 
+it("#8989: a program that is there and doesn't start is told as that, for the person to install again", async () => {
+  const e = bench();
+  Object.assign(e.program, { state: "unchecked", doesntStart: true });
+  const said = await e.look(e.runs("ada"));
+  expect(said).toContain(
+    "Codex is installed on the bot's computer, but it doesn't start. Only the person can install it again.",
+  );
+  expect(said).not.toContain("install_agent");
+});
+
 it("#5684: a launcher Clawtrate can't start is told as that, never as not installed", async () => {
   const e = bench();
   Object.assign(e.program, { state: "not-found", canInstall: false, launcherRefused: true });

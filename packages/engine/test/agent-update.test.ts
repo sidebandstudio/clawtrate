@@ -38,6 +38,7 @@ import {
   createAgentWork,
   INSTALL_LIMIT_MS,
   NPM_ASK_MS,
+  START_AGAIN_MS,
   type SetUpChild,
   type SetUpEnd,
 } from "../src/agents/setup.ts";
@@ -1169,6 +1170,53 @@ describe("the update of an old Claude Code or Codex", () => {
     expect(await here.update()).toEqual(failed("not-supported"));
     expect([here.launches, here.fetched]).toEqual([[], []]);
   });
+
+  it.each<[string, string, (here: Here) => void]>([
+    ["its installer", installLine("claude", "darwin")!, (here) => byMaker(here.home, "claude")],
+    [
+      "Homebrew",
+      "brew reinstall --cask claude-code",
+      (here) => {
+        const at = "Caskroom/claude-code";
+        byBrew(here, `${at}/2.1.330/claude`, "claude", "homebrew/cask", `${at}/.metadata`);
+        usePath(here, "brew/bin");
+      },
+    ],
+    [
+      "npm",
+      "npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2",
+      (here) => {
+        node(join(here.home, "node"));
+        byNpm(join(here.home, "node"), "@anthropic-ai/claude-code", "claude");
+        usePath(here, "node/bin");
+      },
+    ],
+    [
+      "nowhere known",
+      installLine("claude", "darwin")!,
+      (here) => program(join(here.home, ".local/bin/claude")),
+    ],
+  ])(
+    "#8989: a Claude Code from %s that doesn't start is installed again as it came, and never by the engine",
+    async (_, line, put) => {
+      const here = oldOf("claude");
+      put(here);
+      here.looks.now = { found: true, couldNotLook: true, brokenCopy: "file" };
+      /** `made` looks in all, the last of them the second try of its look. */
+      const looking = async <T>(looked: Promise<T>, made: number) => {
+        await until(() => expect(here.looks.made).toBe(made - 1));
+        await until(() => {
+          here.clock.advance(START_AGAIN_MS);
+          expect(here.looks.made).toBe(made);
+        });
+        return looked;
+      };
+      await looking(here.work.lookAll(), 2);
+      expect(here.row()).toMatchObject({ doesntStart: true, installCommand: line });
+      expect(await looking(here.install(), 4)).toEqual(failed("cannot-start"));
+      expect([here.launches, here.fetched]).toEqual([[], []]);
+    },
+  );
 
   it.each<[string, "claude" | "codex", (here: Here) => void]>([
     ["a launcher of the person's own", "claude", (h) => program(join(h.home, ".local/bin/claude"))],

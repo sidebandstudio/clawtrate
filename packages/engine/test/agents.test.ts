@@ -66,7 +66,9 @@ import {
   SIGN_IN_END_WAIT_MS,
   type SetUpChild,
   type SetUpEnd,
+  START_AGAIN_MS,
 } from "../src/agents/setup.ts";
+import { installLine } from "../src/agents/installers.ts";
 import type { WindowsPrograms } from "../src/agents/windows-sign-in.ts";
 import { runEngine } from "../src/bin.ts";
 import {
@@ -3387,6 +3389,157 @@ describe("a look cut short", () => {
     });
   });
 
+  const BROKEN: AgentLook = { found: true, couldNotLook: true, brokenCopy: "file-1" };
+  const READY: AgentLook = { found: true, signedIn: true, plan: "max", models: [MODEL] };
+  /** Agent work whose looks answer `answers` in turn, the last one again once they run out. */
+  const answering = () => {
+    const stand = stubbed();
+    const looks = { answers: [] as (() => Promise<AgentLook>)[], made: 0 };
+    stand.look.next = () => {
+      looks.made += 1;
+      return (looks.answers.length > 1 ? looks.answers.shift()! : looks.answers[0]!)();
+    };
+    /** Looks once more: past the wait for the second try, or, cut short, to the look's end. */
+    const lookOnce = async (cutShort = false) => {
+      const looked = stand.work.lookAll();
+      await settle();
+      if (!cutShort) {
+        stand.clock.advance(START_AGAIN_MS - 1);
+        await settle();
+        const before = looks.made;
+        stand.clock.advance(1);
+        await settle();
+        const tried = looks.made - before;
+        await looked;
+        return tried;
+      }
+      stand.clock.advance(START_AGAIN_MS);
+      await settle();
+      stand.clock.advance(LOOK_DEADLINE_MS);
+      await looked;
+      return 0;
+    };
+    return { ...stand, looks, lookOnce };
+  };
+
+  it("#8989: a program that didn't start is tried once more, two seconds later, and only then doesn't start", async () => {
+    for (const first of [undefined, READY, { found: true, signedIn: false } as AgentLook]) {
+      const { looks, lookOnce, entry } = answering();
+      if (first !== undefined) {
+        looks.answers = [async () => first];
+        // One that starts is tried once.
+        expect(await lookOnce()).toBe(0);
+      }
+      looks.answers = [async () => BROKEN];
+      expect(await lookOnce()).toBe(1);
+      expect(entry("claude")).toMatchObject({
+        ...{ state: "unchecked", doesntStart: true, checkFailed: "could-not-look" },
+        // Nothing of it is offered: the engine would put another copy beside it.
+        ...{ canInstall: false, canSignIn: false },
+      });
+      expect(JSON.stringify(entry("claude"))).not.toContain("file-1");
+    }
+  });
+
+  it("#8989: one that starts the second time is what that look says, with nothing of the first", async () => {
+    for (const next of [READY, { found: true, signedIn: false } as AgentLook]) {
+      const { looks, lookOnce, entry } = answering();
+      looks.answers = [async () => BROKEN, async () => next];
+      expect(await lookOnce()).toBe(1);
+      expect(entry("claude").state).toBe(next === READY ? "ready" : "not-signed-in");
+      for (const none of ["doesntStart", "checkFailed"])
+        expect(entry("claude")).not.toHaveProperty(none);
+    }
+  });
+
+  it("#8989: a look that takes too long, or whose second try does, couldn't check", async () => {
+    for (const answers of [
+      [never],
+      [async () => BROKEN, never],
+      [async () => BROKEN, failing],
+      [async () => BROKEN, async () => COULD_NOT_LOOK],
+    ]) {
+      const { looks, lookOnce, entry } = answering();
+      looks.answers = [...answers];
+      await lookOnce(answers.at(-1) === never);
+      expect(entry("claude").state).toBe("unchecked");
+      expect(entry("claude")).not.toHaveProperty("doesntStart");
+    }
+  });
+
+  it("#8989: with no time left for a second try, a look couldn't check", async () => {
+    const { work, looks, clock, entry } = answering();
+    const { promise, resolve } = Promise.withResolvers<AgentLook>();
+    looks.answers = [() => promise];
+    const looked = work.lookAll();
+    await settle();
+    clock.advance(LOOK_DEADLINE_MS - START_AGAIN_MS + 1);
+    resolve(BROKEN);
+    await settle();
+    clock.advance(START_AGAIN_MS - 1);
+    await looked;
+    expect(looks.made).toBe(1);
+    expect(entry("claude")).toMatchObject({ state: "unchecked", checkFailed: "timed-out" });
+    expect(entry("claude")).not.toHaveProperty("doesntStart");
+  });
+
+  it("#8989: it doesn't start until a look says otherwise: not while one runs, nor after one cut short", async () => {
+    const { work, looks, lookOnce, clock, entry, call } = answering();
+    looks.answers = [async () => BROKEN];
+    await lookOnce();
+    looks.answers = [never];
+    await lookOnce(true);
+    expect(entry("claude")).toMatchObject({ doesntStart: true, checkFailed: "timed-out" });
+    // It started, and its sign-in couldn't be read: it may be used again.
+    looks.answers = [async () => COULD_NOT_LOOK];
+    await work.lookAll();
+    expect(entry("claude").state).toBe("unchecked");
+    expect(entry("claude")).not.toHaveProperty("doesntStart");
+    looks.answers = [async () => BROKEN];
+    await lookOnce();
+    looks.answers = [async () => READY];
+    clock.advance(LOOK_AGAIN_MS);
+    await call("agents.look", { subscription: "claude", fresh: true });
+    expect(entry("claude").state).toBe("ready");
+    expect(entry("claude")).not.toHaveProperty("doesntStart");
+  });
+
+  it("#8989: one that doesn't start is the same copy only while its file is the same", async () => {
+    const { looks, lookOnce, entry } = answering();
+    looks.answers = [async () => BROKEN];
+    await lookOnce();
+    expect(entry("claude")).not.toHaveProperty("sameCopy");
+    await lookOnce();
+    expect(entry("claude")).toMatchObject({ doesntStart: true, sameCopy: true });
+    // Installed again over itself, and it still doesn't start.
+    looks.answers = [async () => ({ ...BROKEN, brokenCopy: "file-2" })];
+    await lookOnce();
+    expect(entry("claude")).toMatchObject({ doesntStart: true });
+    expect(entry("claude")).not.toHaveProperty("sameCopy");
+    // A file that couldn't be read is no file to compare.
+    looks.answers = [async () => ({ ...BROKEN, brokenCopy: "" })];
+    await lookOnce();
+    await lookOnce();
+    expect(entry("claude")).not.toHaveProperty("sameCopy");
+  });
+
+  it("#8989: a named subscription's own look leaves what its agent's row says, and what it had", async () => {
+    const { looks, lookOnce, addSubscription, clock, call, entry } = answering();
+    const named = addSubscription("claude");
+    looks.answers = [async () => READY];
+    await lookOnce();
+    await call("agents.look", { subscription: named.id });
+    looks.answers = [async () => BROKEN];
+    clock.advance(LOOK_AGAIN_MS);
+    const looked = call("agents.look", { subscription: named.id, fresh: true });
+    await settle();
+    clock.advance(START_AGAIN_MS);
+    expect(await looked).toMatchObject({
+      value: { state: "ready", checkFailed: "could-not-look" },
+    });
+    expect(entry("claude")).toMatchObject({ state: "ready" });
+  });
+
   it("keeps not signed in, or not found, through a look that does not finish", async () => {
     const { work, clock, entry, look } = stubbed();
     for (const found of [
@@ -4078,6 +4231,38 @@ describe("a sign-in on Windows", () => {
     await checkAgain();
     expect(entry("claude")).toMatchObject({ programNeeds: "runs" });
     expect(entry("claude")).not.toHaveProperty("sameCopy");
+  });
+
+  it("#8989: one that doesn't start, or that Windows doesn't start, has the line that installs that copy again", async () => {
+    const npm = `${PROFILE}AppData\\Roaming\\npm\\node_modules`;
+    const byNpm = `${npm}\\@anthropic-ai\\claude-code\\bin\\claude.exe`;
+    const again =
+      "npm.cmd install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2";
+    const env = { USERPROFILE: PROFILE, APPDATA: `${PROFILE}AppData\\Roaming` };
+    for (const [look, state] of [
+      [{ found: true, couldNotLook: true, brokenCopy: "file" }, "unchecked"],
+      [{ found: false, launcherRefused: true, brokenCopy: "file" }, "not-found"],
+    ] as [AgentLook, string][])
+      for (const [path, line] of [
+        [byNpm, again],
+        ["E:\\Tools\\claude.exe", installLine("claude", "win32")],
+      ] as const) {
+        const adapter = { kind: "claude", look: async () => look } as unknown as AgentAdapter;
+        const real = Object.fromEntries([path, npm].map((each) => [each, each]));
+        const windows = windowsComputer({ claude: path }, real);
+        const agents = new Map([["claude", adapter]]);
+        const { work, clock, entry } = setUpWork({ platform: "win32", windows, agents, env });
+        for (const sameCopy of [false, true]) {
+          const looked = work.lookAll();
+          await settle();
+          clock.advance(START_AGAIN_MS);
+          await looked;
+          expect(entry("claude")).toMatchObject({ state, installCommand: line });
+          expect(entry("claude").sameCopy === true).toBe(sameCopy);
+        }
+        expect(entry("claude").doesntStart === true).toBe(state === "unchecked");
+        expect(JSON.stringify(entry("claude"))).not.toMatch(/Zoë|Tools/u);
+      }
   });
 
   it("#8657: the command to copy goes by `cmd` for a program npm installed, and is the plain one for any other", async () => {
