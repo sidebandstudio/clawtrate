@@ -254,12 +254,12 @@ describe("what was set on a page whose frame was removed", () => {
       connection: { status: "connected", gatewayId: "home", target: 1 },
       apps: [app],
     };
-    let follow: () => void;
+    const subscribers = new Set<(next: typeof state) => void>();
     const bridge = {
       getState: () => state,
       subscribe(listener: (next: typeof state) => void) {
-        follow = () => listener(state);
-        return () => {};
+        subscribers.add(listener);
+        return () => subscribers.delete(listener);
       },
       async invoke(command: BridgeCommand) {
         if (command.type === "readAppSource") return { source: "<p>Budget</p>", collections: [] };
@@ -286,7 +286,7 @@ describe("what was set on a page whose frame was removed", () => {
     await say({ edited: true });
     await act(async () => {
       app.changed++;
-      follow();
+      for (const listener of subscribers) listener(state);
     });
     const buttons = () => all((node) => node.type === "button");
     expect(buttons().map(text)).toEqual(["Refresh"]);
