@@ -18,7 +18,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { answerWaitingFiles, WindowFiles } from "../../../apps/desktop/src/host/waiting-files.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { AttachFiles, Composer } from "../src/Composer.tsx";
-import { act, create, setUpRailWorld, textOf, waitUntil } from "./rail-harness.ts";
+import { act, create, drawnText, setUpRailWorld, textOf, waitUntil } from "./rail-harness.ts";
 
 /** Whether another program holds the waiting files, so that none can be removed. */
 const disk = vi.hoisted(() => ({ held: false }));
@@ -217,7 +217,7 @@ async function start(dir: string | null, task = "t1") {
       return { off: props.disabled as unknown, why: props["aria-description"] as unknown };
     },
     /** Every word the box shows. */
-    words: () => textOf(tree.root),
+    words: () => drawnText(tree.root),
     /** What the box says of files that weren't kept. */
     lost: () =>
       tree.root
@@ -565,6 +565,7 @@ it("#8608: a removed file that is back without its copy isn't asked for again, a
     off: true,
     why: "plan.txt wasn't kept. Remove it to send without it.",
   });
+  expect(later.words()).toContain(MAYBE);
   expect(later.words()).not.toMatch(/again/i);
   await later.press();
   expect(later.sent).toEqual([]);
@@ -588,6 +589,7 @@ it("#8608: a removed file that is back as the only one left isn't asked for agai
   await later.takeOff("beds.txt");
   expect(later.chips()).toHaveLength(1);
   expect(later.chips()[0]).toContain(MAYBE);
+  expect(later.words()).toContain(MAYBE);
   expect(later.words()).not.toMatch(/again/i);
   await later.press();
   expect(later.sent).toEqual([]);
