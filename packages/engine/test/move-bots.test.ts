@@ -3960,6 +3960,23 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(remove("two")).toBeUndefined();
   });
 
+  it("#6377: a bot's last chat can be deleted as soon as its first routine has come, and the move goes on to its end", async () => {
+    const { link, remove } = homeWithLinks();
+    const { brings, says, part } = link();
+    const routine = (from: string) => {
+      const schedule = { kind: "cron", expression: "0 9 * * *", timeZone: "UTC" };
+      const words = { name: from, text: "Say hi.", target: "new-task" };
+      return part({ part: "routine", routine: { from, schedule, ...words } });
+    };
+    await brings("one");
+    await says("one");
+    expect(remove("one")).toBe(CHAT_ARRIVING);
+    expect(await routine("morning")).toBe("taken");
+    expect(remove("one")).toBeUndefined();
+    expect(await routine("evening")).toBe("taken");
+    expect(await part({ part: "arrived", on: ["morning"] })).toBe("taken");
+  });
+
   it("#6377: a refused part ends the move, so its chats can be deleted while the link stays open", async () => {
     const { link, remove } = homeWithLinks();
     const { brings, part } = link();
