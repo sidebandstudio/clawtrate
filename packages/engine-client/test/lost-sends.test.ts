@@ -1147,13 +1147,18 @@ describe("a file that goes again in a chat that is almost full", () => {
   });
 
   it("#8761: taken back while it waits for its first try to go, it comes back at once and nothing more goes up", async () => {
-    const { me, key, disk, ended, session, kept } = await lostAt("end", "chat");
-    me.client.pause();
-    me.client.retry();
-    await until(me.client, () => rows(me, key)[0]?.carried === "again");
+    const { me, key, disk, ended, session, pressed, connection, kept } = await lostAt(
+      "end",
+      "chat",
+    );
+    connection.end();
+    await ended;
+    await back(me);
+    const again = pressed();
+    await until(me.client, () => rows(me, key).length === 1);
     await expect.poll(() => calls(me)).toEqual(["file.put.end lost"]);
     await session.apply({ type: "cancelQueued", key, messageId: rows(me, key)[0]!.id });
-    expect(takenBackSend(await ended)).toBe(true);
+    expect(takenBackSend(await again)).toBe(true);
     disk!.go();
     await expect.poll(() => calls(me)).toEqual(["file.put.end lost", "file.drop"]);
     // Answered after the drop, so an upload that followed it would be out by now.
