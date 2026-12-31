@@ -1,0 +1,48 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: No bots
+  - status
+  - button "Routines"
+  - button "This PC, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on an agent on your computer.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Step 2 of 2 · Needs a paid Claude plan
+      - list:
+        - listitem:
+          - paragraph: Installed
+        - listitem:
+          - paragraph: Claude Code is signing you in
+          - paragraph: Finish there. This turns to Ready when you're signed in.
+          - paragraph: No paid Claude plan? Codex works with any ChatGPT plan, even the free one.
+          - status: Waiting for Claude Code
+          - button "Cancel"
+          - status: No page opened? Run this in PowerShell instead.
+          - code: "& \"$env:USERPROFILE\\.local\\bin\\claude.exe\" auth login"
+          - button "Copy"
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Works with any ChatGPT plan, even the free one. Not signed in.
+      - button "Sign in"
+  - button "Skip for now"
+  - button "Set up your first bot" [disabled]
+- status

@@ -286,7 +286,7 @@ function mount(
 }
 /** All the words in it. */
 const spoken = (node: Instance | string): string =>
-  typeof node === "string" ? node : node.children.map(spoken).join("");
+  typeof node === "string" ? node : node.children.map((child) => spoken(child as Instance | string)).join("");
 const pages: { leave(): Promise<void> }[] = [];
 afterEach(async () => {
   for (const page of pages.splice(0)) await page.leave().catch(() => {});
