@@ -22,7 +22,8 @@ import {
   createBotResolver,
   NAME_PLACEHOLDER,
 } from "../src/bots/work.ts";
-import { ENGINE_PROTOCOL, SESSION_IDLE_MS, startEngine } from "../src/index.ts";
+import { workRules } from "../src/chat/work.ts";
+import { ENGINE_PROTOCOL, SESSION_IDLE_MS, startEngine, TOOLS_RULES } from "../src/index.ts";
 import {
   COPY_TEXT,
   FIGURES_TEXT,
@@ -34,9 +35,11 @@ import {
   TOOL_SERVER_TEXT,
   TRASH_TEXT,
 } from "../src/situation.ts";
+import { TOOLS_RULES_ELSEWHERE } from "../src/tools/index.ts";
 import { changedText, givenText } from "../src/turns/made-on.ts";
 import type { BotSetup } from "../src/turns/runner.ts";
-import type { TurnContext } from "../src/wire/frames.ts";
+import { AGENTS, type TurnContext } from "../src/wire/frames.ts";
+import { joinHome, readWork, setWork } from "../src/work.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
@@ -333,6 +336,51 @@ describe("previewing a task's next turn", () => {
 
     await turn(peer, main, "Hello");
     expect(agent.opened[0]?.instructions).toBe(textOf(context));
+  });
+
+  it("#9044: a bot on every agent is told to keep to the person's language, here, on another computer and at work from Slack or Discord", async () => {
+    const words =
+      "Answer in the language the person writes in, and keep to it for the whole reply, unless they or your own instructions ask for another.";
+    const home = join(tempDir("turn-context-"), "home");
+    const { engine, peer } = await engineOn(home);
+    // One here and one on another computer for each agent, which ends its start text with `tools`.
+    const bots: { agent: string; tools: string; botId: string; taskId: string }[] = [];
+    for (const agent of AGENTS)
+      for (const tools of [TOOLS_RULES, TOOLS_RULES_ELSEWHERE])
+        bots.push({ agent, tools, ...(await botAndTask(peer, `Ada ${bots.length}`)) });
+    // That computer joined and isn't connected now.
+    const work = join(tempDir("turn-context-work-"), "work");
+    setWork(work, { on: true });
+    peer.send({ t: "call", id: "code", kind: "machine.code.create", payload: {} });
+    const made = await until(peer, (frame) => frame.t === "answer" && frame.id === "code");
+    const { code } = made.value as { code: string };
+    const address = `ws://127.0.0.1:${engine.port}`;
+    await joinHome(work, { address, engineId: engine.engineId }, code, "Studio");
+    await engine.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    const move = db.prepare(
+      "UPDATE bots SET agent = ?1, subscription = ?1, works_on = ?2 WHERE id = ?3",
+    );
+    const there = readWork(work).home!.id;
+    for (const { agent, tools, botId } of bots)
+      move.run(agent, tools === TOOLS_RULES ? null : there, botId);
+    db.close();
+
+    const again = await startEngine({
+      ...{ home, ownerSecret: SECRET, env: {}, clock: manualClock() },
+      agents: new Map<string, AgentAdapter>(
+        AGENTS.map((kind) => [kind, new ScriptedAgent({ turns: [] })]),
+      ),
+    });
+    onTestFinished(() => again.close());
+    const me = await owner(again.port);
+    for (const { agent, tools, botId, taskId } of bots) {
+      const text = textOf((await read(me, { botId, taskId })) as TurnContext);
+      expect(text.split(words), agent).toHaveLength(2);
+      expect(text.endsWith(tools), agent).toBe(true);
+    }
+    for (const service of ["slack", "discord"] as const)
+      expect(workRules(service).split(words), service).toHaveLength(2);
   });
 
   it("#7954: a long file of plain prose still fills the allowance without splitting a character", async () => {
