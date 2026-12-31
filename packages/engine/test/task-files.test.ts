@@ -41,6 +41,7 @@ import {
   FILE_NOT_ALLOWED,
   FOLDER_FILE_MAX_BYTES,
   FOLDER_PAGE,
+  openRecord,
   READ_SCOPES,
   SEARCH_QUERY_REFUSED,
   searchBotFolder,
@@ -58,7 +59,10 @@ import {
   LINKED_PATH_CHARS,
 } from "../src/turns/changes.ts";
 import { DETAIL_PATH_LINE } from "../src/turns/runner.ts";
+import { taskFileReaders } from "../src/bots/work.ts";
+import { SCHEMA_VERSION } from "../src/schema.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
+import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 // A caller given only some scopes, for the tests that need one.
@@ -471,18 +475,18 @@ describe("a task's files", () => {
     });
     expect((await readAll(e.peer, taskId, "kept.md", 20)).bytes).toBe(NOTES);
 
-    // Settled, it is as any other: listed whatever takes its place.
+    // Settled, it is as any other: listed whatever takes its place. Nothing there settles nothing.
     replace("kept.md");
+    replace("gone.md");
     expect((await readAll(e.peer, taskId, "kept.md", 20)).bytes).toBe(theirs);
-    expect(await files(e.peer, taskId)).toMatchObject([
-      { path: "gone.md" },
-      { path: "kept.md", present: true, size: theirs.length },
-    ]);
+    expect(await page()).toMatchObject({
+      files: [{ path: "kept.md", present: true, size: theirs.length }],
+      unchecked: others.length + 1,
+    });
     // A later report whose check has an answer makes the file there the run's.
     await turn(e.peer, taskId, 2);
     expect(await files(e.peer, taskId)).toMatchObject([
       { path: "replaced.md", present: true, size: theirs.length },
-      { path: "gone.md" },
       { path: "kept.md" },
     ]);
   });
@@ -515,6 +519,47 @@ describe("a task's files", () => {
       ["read.md", null],
       ["other.md", `${dev}:${ino}`],
     ]);
+  });
+
+  it("#8703: a change kept before the record noted a check without an answer is listed as it was", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    writeFileSync(join(folder, "plan.md"), NOTES);
+    e.plan(() => [[changed("first", [{ path: "plan.md", kind: "made" }])]]);
+    const check = vi.spyOn(helper, "verifyPaths").mockImplementation(() => () => undefined);
+    onTestFinished(() => check.mockRestore());
+    await turn(e.peer, taskId, 1);
+    await e.started.close();
+    const path = join(e.home, "record.sqlite");
+    const db = new DatabaseSync(path);
+    db.exec(
+      `${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
+    );
+    db.close();
+    writeFileSync(join(folder, "new.tmp"), "saved again");
+    renameSync(join(folder, "new.tmp"), join(folder, "plan.md"));
+    check.mockImplementation(() => () => true);
+    const record = openRecord(path);
+    onTestFinished(() => record.close());
+    const readers = taskFileReaders({ record, botsRoot: join(e.home, "bots") });
+    const { signal } = new AbortController();
+    const listed = await readers["task.files"]!({ taskId }, signal);
+    expect(listed).toMatchObject({ value: { files: [{ path: "plan.md", present: true }] } });
+    expect(listed).not.toHaveProperty("value.unchecked");
+    expect(await readers["task.files.file"]!({ taskId, path: "plan.md" }, signal)).toMatchObject({
+      value: { size: "saved again".length },
+    });
+  });
+
+  it("#8703: keeps which file an unchecked change saw only as its numbers, and for none outside", () => {
+    const kept = (change: Frame) => checkedChanges([{ path: "plan.md", kind: "made", ...change }]);
+    const plain = { path: "plan.md", kind: "made" };
+    for (const unchecked of ["1:2", "none"])
+      expect(kept({ unchecked })).toEqual([{ ...plain, unchecked }]);
+    for (const unchecked of [true, "/away/plan.md", "1:2:3", ""])
+      expect(kept({ unchecked })).toEqual([plain]);
+    expect(kept({ unchecked: "1:2", outside: true })).toEqual([{ ...plain, outside: true }]);
   });
 
   it("#2111: a page of unchecked files keeps its cursor and the rest of the task stays available", async () => {
