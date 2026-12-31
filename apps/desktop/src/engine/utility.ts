@@ -27,7 +27,7 @@ import {
   type StartEngineOptions,
 } from "@clawtrate/engine";
 import { computerOnPort, type ComputerRequest } from "./computer.ts";
-import { withLoginPath } from "./login-path.ts";
+import { loginStart, type LoginStart, startsOnce } from "./login-path.ts";
 import { offerUnreleased } from "@clawtrate/engine/wire";
 import { agentsFor, type EngineAgents } from "./mode.ts";
 import { scriptedAgents } from "./scripted-agents.ts";
@@ -334,7 +334,10 @@ export function serveEngine(
   parent: ParentPort,
   /** The agents for the start's choice; the real ones are made only when it names them. */
   agents: (choice: EngineAgents) => ReadonlyMap<string, AgentAdapter>,
-  env: () => Readonly<Record<string, string>>,
+  /** The environment of the engine's programs, for the engine's home. */
+  env: (
+    home: string,
+  ) => Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>,
   /** What the start gets of this computer, for whether it reaches the person's home. */
   machine: (
     reachesHome: boolean,
@@ -342,6 +345,8 @@ export function serveEngine(
     /** The engine's own home. */
     home: string,
   ) => FromThisComputer = () => ({}),
+  /** Called once the engine is up. */
+  started: () => void = () => {},
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     parent.once("message", ({ data, ports }) => {
@@ -352,18 +357,24 @@ export function serveEngine(
       let stopped = false;
       /** A taken port, said to the main process: its stop ends this process with the error. */
       let failed: { error: unknown } | null = null;
-      const programs = env();
-      // Its start's sweep tells its log before it listens, so the port takes that too.
-      const engine = listen(
-        start,
-        agents(start.agents),
-        programs,
-        {
-          ...machine(start.reachesHome, programs, start.home),
-          ...(start.useComputer && { computerHost: computerOnPort(main, start.computerActivity) }),
-        },
-        fileNotRemovedTo(main),
-      );
+      const begin = async () => {
+        const programs = await env(start.home);
+        // Its start's sweep tells its log before it listens, so the port takes that too.
+        return listen(
+          start,
+          agents(start.agents),
+          programs,
+          {
+            ...machine(start.reachesHome, programs, start.home),
+            ...(start.useComputer && {
+              computerHost: computerOnPort(main, start.computerActivity),
+            }),
+          },
+          fileNotRemovedTo(main),
+        );
+      };
+      const engine = begin();
+      engine.then(started, () => {});
       // A stop during start-up waits for the start, then closes what it started.
       const stop = () => {
         if (failed !== null) return reject(failed.error);
@@ -441,6 +452,12 @@ export function serveEngine(
   });
 }
 
+/** Makes `env` what `now` is, in place: everything the engine started holds this one object. */
+export function correct(env: Record<string, string>, now: Readonly<Record<string, string>>): void {
+  for (const name of Object.keys(env)) if (!Object.hasOwn(now, name)) delete env[name];
+  Object.assign(env, now);
+}
+
 /** A development run's switch (electron.vite.config.ts); a build fixes it off, a test has none. */
 declare const __CLAWTRATE_OFFER_UNRELEASED__: boolean | undefined;
 
@@ -450,15 +467,32 @@ if (parentPort !== undefined) {
   // Before the agents are made: they are the offered ones.
   if (typeof __CLAWTRATE_OFFER_UNRELEASED__ === "boolean" && __CLAWTRATE_OFFER_UNRELEASED__)
     offerUnreleased(true);
+  // One object for the engine's life: a correction of it reaches every program started after.
+  let programs: Record<string, string> = {};
+  let login: LoginStart;
+  let corrected: Promise<void>;
   serveEngine(
     parentPort,
-    (choice) => agentsFor(choice, realAgents, scriptedAgents),
-    () => ownEnvironment(withLoginPath(process.env, process.platform)),
+    (choice) =>
+      new Map(
+        [...agentsFor(choice, realAgents, scriptedAgents)].map(
+          ([kind, adapter]) => [kind, startsOnce(corrected, adapter)] as const,
+        ),
+      ),
+    async (home) => {
+      login = await loginStart(home, process.env, process.platform);
+      programs = ownEnvironment(login.env);
+      corrected = login.now.then((now) => {
+        if (now !== null) correct(programs, ownEnvironment(now));
+      });
+      return programs;
+    },
     (reachesHome, programs, home) => ({
       ...fromThisComputer(reachesHome, process.env, programs),
       ...(reachesHome &&
         macGoogle(join(process.resourcesPath, "..", "Helpers", "connections.node"), home)),
     }),
+    () => void login.keep(),
   ).then(
     () => process.exit(0),
     (error: unknown) => {

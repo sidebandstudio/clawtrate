@@ -3011,7 +3011,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         // Given its input there, it may have run on: how it ended is never taken as known.
         if (!turn.sending) waitsAgain(turn);
         else {
-          const line = cutOffLine(options.machineName?.(held.machine));
+          const line = cutOffLine(botName(held.botId), options.machineName?.(held.machine));
           finish(turn, "failed", { kind: "machine_away" }, line);
         }
       } else if (turn.carrying !== undefined && !carriedAgain.has(turn.id)) {

@@ -184,3 +184,25 @@ describe("#4044: what a restart to update does to the bots", () => {
     ).toContain(KEEP);
   });
 });
+
+describe("#8838: what a restart on Windows says about opening Clawtrate meanwhile", () => {
+  const WAIT = "Don't open Clawtrate yourself while the update installs. It opens by itself.";
+  const others = ["darwin", "linux", undefined];
+
+  it.each(["running", "done"] as const)(
+    "#8838: is the Restarting screen's last line on Windows alone, with a run %s",
+    (status) => {
+      const lines = (platform: string | undefined) => {
+        const state = here([task("ada", 1, status)]);
+        const drawn = renderToStaticMarkup(createElement(Restarting, { state, platform }));
+        return [...drawn.matchAll(/<p>(.*?)<\/p>/g)].map(([, line]) =>
+          line!.replaceAll("&#x27;", "'"),
+        );
+      };
+      const before = lines("darwin");
+      expect(before).toHaveLength(status === "running" ? 1 : 0);
+      for (const platform of others) expect(lines(platform)).toEqual(before);
+      expect(lines("win32")).toEqual([...before, WAIT]);
+    },
+  );
+});
