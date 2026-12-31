@@ -2019,6 +2019,12 @@ describe("an install", () => {
     }
   });
 
+  it("#8657: a Windows engine's row gives a sign-in command that runs in PowerShell, however the program came", () => {
+    const entry = (platform: "win32" | "linux") => setUpWork({ platform }).entry("codex");
+    expect(entry("win32").signInCommand).toBe("cmd /c codex login");
+    expect(entry("linux").signInCommand).toBe("codex login");
+  });
+
   it("refuses at the start anything but the command built from the table", () => {
     const root = "/engine/installs";
     const lock = "/people/someone/Library/Application Support/Clawtrate/claude-code-install.lock";
@@ -4020,6 +4026,21 @@ describe("a sign-in on Windows", () => {
       expect(entry("codex").state).toBe(next.found ? "not-signed-in" : "not-found");
       expect(entry("codex")).not.toHaveProperty("launcherRefused");
     }
+  });
+
+  it("#8657: the command to copy goes by `cmd` for a program npm installed, and is the plain one for any other", async () => {
+    const npm = `${PROFILE}AppData\\Roaming\\npm\\node_modules\\`;
+    const byNpm = await windowsWork(
+      windowsComputer({
+        claude: `${npm}@anthropic-ai\\claude-code\\bin\\claude.exe`,
+        codex: `${npm}@openai\\codex\\bin\\codex.exe`,
+      }),
+    );
+    expect(byNpm.entry("claude").signInCommand).toBe("cmd /c claude auth login");
+    expect(byNpm.entry("codex").signInCommand).toBe("cmd /c codex login");
+    const other = await windowsWork(windowsComputer({ claude: CLAUDE_EXE, codex: CODEX_EXE }));
+    expect(other.entry("claude").signInCommand).toBe("claude auth login");
+    expect(other.entry("codex").signInCommand).toBe("codex login");
   });
 
   it("#2108: starts the .exe a session would start, directly, for each agent and a named subscription", async () => {

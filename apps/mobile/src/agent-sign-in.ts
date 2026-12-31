@@ -90,6 +90,13 @@ const signInRecord = (state: SignInState, account: string) => {
       };
 };
 
+/** The agents that aren't on the computer, as one text. */
+const missing = ({ engineAgents }: Pick<SignInState, "engineAgents">) =>
+  (engineAgents ?? [])
+    .filter((each) => each.state === "not-found")
+    .map((each) => each.agent)
+    .join();
+
 /** `onFinished`: the engine recorded a sign-in as finished, and the screen looks again. */
 export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
   const { client, send, redactExcerpt } = useRuntime();
@@ -103,22 +110,33 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
   const left = useRef(false);
   const sheet = useRef({});
   const { connection } = state;
+  /** What wasn't there as Check again was answered: `missedNow` until one of them is found. */
+  const [missed, setMissed] = useState<string | null>(null);
   const [opened, setOpened] = useState(() => gatewayStamp(connection));
   if (opened.gatewayId !== connection.gatewayId || opened.target !== connection.target) {
     setOpened(gatewayStamp(connection));
     setDoing(null);
+    setMissed(null);
   }
   const current = () => {
     const now = client.store.get().connection;
     return sameStamp(connection, now) && now.status === "connected" && mayUpdateAgent(now);
   };
   const checking = useRef(false);
-  const check = () => {
+  /** `pressed`: the person pressed Check again, and hears when it found nothing. */
+  const check = (pressed = false) => {
     if (left.current || checking.current || !current()) return;
     if (onFinished) return onFinished();
     checking.current = true;
+    const before = missing(client.store.get());
+    setMissed(null);
     void send({ type: "refreshAccounts", fresh: true })
-      .catch(() => {})
+      .then(
+        () => {
+          if (pressed && !left.current) setMissed(before);
+        },
+        () => {},
+      )
       .finally(() => {
         checking.current = false;
       });
@@ -323,5 +341,6 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
     return true;
   };
   const busy = doing !== null && doing.step !== "said";
-  return { doing, busy, install, start, cancel, sendCode, leave, current, check };
+  const missedNow = missed !== null && missed === missing(state);
+  return { doing, busy, install, start, cancel, sendCode, leave, current, check, missedNow };
 }
