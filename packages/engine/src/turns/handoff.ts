@@ -83,6 +83,11 @@ export interface HandoffEntry {
   readonly at: number;
   /** The names of the files it carried. */
   readonly files: readonly string[];
+  /**
+   * Where the bot can read the file at this place among those; undefined for one it can't. Asked only
+   * for an entry that is given, as the first look at a file copies it.
+   */
+  readonly pathAt?: (index: number) => string | undefined;
   /** Said in an earlier run of the message about to be given. */
   readonly attempt?: true;
   /** Brought over from another app: left out before anything said here, and never the opening. */
@@ -190,7 +195,12 @@ function rendered(entry: HandoffEntry, zone: string, inQuotes = false): string {
   // or end one they began, so its marks are guarded on both sides of that.
   const text = cutUnits(wordsGiven(entry, inQuotes), HANDOFF_MESSAGE_CHARS);
   // Each name in quotation marks, as whoever sent a file chose its name.
-  const names = `Files: ${entry.files.map((name) => JSON.stringify(named(name))).join(", ")}`;
+  const names = `Files: ${entry.files
+    .map((name, index) => {
+      const path = entry.pathAt?.(index);
+      return `${JSON.stringify(named(name))}${path === undefined ? "" : ` at ${JSON.stringify(path)}`}`;
+    })
+    .join(", ")}`;
   const files = entry.files.length === 0 ? [] : [inQuotes ? quotedLines(names) : names];
   const over = entry.unanswered ? `brought over, ${NEVER_ANSWERED}, ` : "brought over, ";
   const when = entry.attempt ? "in an earlier attempt, " : entry.brought ? over : "";
@@ -270,12 +280,14 @@ export function fitHandoff(parts: HandoffParts): { text: string; kept: number } 
   };
   const openingText = opening ? rendered(opening, timeZone) : "";
   const pinned = opening && take(openingText);
-  const texts = new Map(rest.map((entry) => [entry, rendered(entry, timeZone, inQuotes)]));
+  const texts = new Map<HandoffEntry, string>();
   const kept = new Set<HandoffEntry>();
   /** Keeps the newest of these that fit; whether all did. */
   const keepNewest = (among: readonly HandoffEntry[]): boolean => {
     for (const entry of among.toReversed()) {
-      if (!take(texts.get(entry)!)) return false;
+      const text = rendered(entry, timeZone, inQuotes);
+      if (!take(text)) return false;
+      texts.set(entry, text);
       kept.add(entry);
     }
     return true;
@@ -334,6 +346,8 @@ interface ChangeRow {
  * in an earlier attempt at it, marked as that. Not in it is a message whose own run still waits,
  * which gives it then, nor any of `without`.
  * `elsewhere`: the conversation is on another machine, given each message as `wordsElsewhere` says.
+ * A file the person sent has its path with its name (`pathOf`): only the conversation before was told
+ * it, and the copy is outside the bot's folder.
  */
 export function taskHandoff(
   record: EngineRecord,
@@ -344,6 +358,8 @@ export function taskHandoff(
     readTask: boolean;
     elsewhere?: boolean;
     without?: ReadonlySet<string>;
+    /** Where the bot can read a file the person sent in the task; undefined where it can't. */
+    pathOf?: (fileId: string) => string | undefined;
   },
 ): string | undefined {
   const { taskId } = input;
@@ -385,6 +401,12 @@ export function taskHandoff(
     files: [...message.files, ...(message.file === null ? [] : [message.file])].map(
       (file) => file.name,
     ),
+    // Another bot's are in this bot's own folder, and one handed to another bot never came here.
+    ...(message.role === "person" &&
+      message.fromBot === null &&
+      message.handedTo === undefined && {
+        pathAt: (index: number) => input.pathOf?.(message.files[index]!.id),
+      }),
     ...(message.turnId !== null && attempts.has(message.turnId) && { attempt: true }),
     ...(over.has(message) && { brought: true }),
     ...(never.has(message.id) && { unanswered: true }),

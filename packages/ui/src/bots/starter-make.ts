@@ -19,6 +19,10 @@ export function withStarter(
   );
 }
 
+/** Under the first bot's name, while a ticked starter bot has the same one: only one could be made. */
+export const starterNamed = (name: string) =>
+  `The starter bot you ticked is called ${name} too. Choose another name, or untick it.`;
+
 /** The account and model the first bot was made and checked with, and where. */
 export type StarterUse = {
   account: string;

@@ -7,7 +7,7 @@ import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { savedRecord } from "../packages/ui/src/appearance/theme-file.ts";
 import { THEMES, type Theme } from "../packages/ui/src/appearance/themes.ts";
-import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
+import { contextFor, keysIn, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const DRAWER = SIZES.find((size) => size.name === "1100")!;
@@ -203,6 +203,7 @@ for (const size of [WIDE, PHONE])
       await page.keyboard.press("ControlOrMeta+,");
       const find = page.getByRole("button", { name: "Search settings" });
       const list = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+      const named = await keysIn(page);
       for (const term of ["text size", "zoom"]) {
         await find.click();
         await expect(field(page)).toHaveValue("");
@@ -218,7 +219,7 @@ for (const size of [WIDE, PHONE])
           ["⌘0", "Actual size"],
         ] as const) {
           const row = list.locator("dl > div", { hasText: does });
-          await expect(row).toHaveText(`${keys}${does}`);
+          await expect(row).toHaveText(`${named(keys)}${does}`);
           await expect(row).toBeInViewport({ ratio: 1 });
         }
         await page.keyboard.press("Escape");

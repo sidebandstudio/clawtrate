@@ -1,5 +1,6 @@
 - dialog "Studio Mac":
   - button "Back"
+  - text: Studio Mac
   - group "Control":
     - button "Watching" [pressed]
     - button "Take control"

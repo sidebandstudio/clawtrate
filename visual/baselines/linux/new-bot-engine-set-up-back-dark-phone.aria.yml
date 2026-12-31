@@ -90,6 +90,7 @@
         - button "Set up Claude Code": Set up
       - listitem:
         - radio "Codex · Work, Not signed in" [disabled]: Codex · Work Not signed in
+        - button "Sign in to Codex · Work": Sign in
   - heading "Model" [level=4]
   - paragraph: Codex picks
   - heading "Ask before changes" [level=4]

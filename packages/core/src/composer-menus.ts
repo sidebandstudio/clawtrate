@@ -62,6 +62,15 @@ export type MenuRow = {
   botId?: string;
 };
 
+/**
+ * A menu's rows; `partial` where more of the bot's files may match than they hold, since not all of
+ * its folder was read.
+ */
+export type MenuAnswer = MenuRow[] | { rows: MenuRow[]; partial: true };
+
+export const menuRowsOf = (answer: MenuAnswer): MenuRow[] =>
+  Array.isArray(answer) ? answer : answer.rows;
+
 /** The most rows one menu answer carries, and the longest description, so it fits one frame. */
 export const MAX_MENU_ROWS = 200;
 const MAX_NAME_CHARS = 120;

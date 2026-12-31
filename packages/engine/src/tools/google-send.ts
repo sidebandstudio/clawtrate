@@ -39,6 +39,7 @@ import {
 } from "../wire/frames.ts";
 import { wordsMayUse } from "../turns/speaker.ts";
 import { shownName } from "../bots/index.ts";
+import { folderHeldNow } from "../bots/look-at-folder.ts";
 import { keysReviewed } from "./key-review.ts";
 import { EMAIL, type OutgoingFile, outgoingName, outgoingParts, readOutgoing } from "./outgoing.ts";
 import {
@@ -56,6 +57,10 @@ import {
 /** What the bot is told when its rules refuse an email once its card was answered. */
 export const RULED_OUT = "Not sent. A rule set while this waited doesn't allow it.";
 
+/** What the bot is told while its settings file can't be opened (`bots/folder-held.ts`). */
+export const ACCOUNTS_HELD =
+  "Clawtrate couldn't open your settings file, so this run has no connected accounts. What the owner allowed is kept, and a later run can use it once the file opens.";
+
 /** What the bot is told in place of the account's address, when the words may not use it. */
 const THE_ACCOUNT = "the account";
 
@@ -70,6 +75,8 @@ function refusal(
   switch (why) {
     case "stale":
       return `Your permission to send Gmail from ${address} was given before your agent changed or you were set up again, so it no longer applies. Only the owner can set it again.`;
+    case "held":
+      return ACCOUNTS_HELD;
     case "unconfirmed":
       return `The identity of ${address} is not confirmed, so it can't be used. The owner can only disconnect it.`;
     case "disconnected":
@@ -103,6 +110,12 @@ export const modelRefuses = ({ record, botId, taskId, turnId }: ToolContext): st
 /** The same, said of a call that was refused for it. */
 export const modelRefused = (context: ToolContext): string =>
   modelRefuses(context) ?? botCantUseGoogle();
+
+/** Whether the task's running turn, or the call's own when that is another, began without accounts. */
+export const ranWithout = ({ record, taskId, turnId }: ToolContext): boolean =>
+  record.view((state) =>
+    [state.runningTurn(taskId)?.id, turnId].some((id) => id !== undefined && state.beganHeld(id)),
+  );
 
 /** Whether the bot has access to the account for this, whatever became of that access since. */
 export const hasAccess = (
@@ -163,6 +176,10 @@ export function elsewhere(
   none: string,
 ): string {
   const { held, theirs, usable } = within(context, capability);
+  const closed =
+    ranWithout(context) ||
+    context.record.view((state) => state.folderHeld(context.botId)) !== undefined;
+  if (closed && theirs.length > 0) return ACCOUNTS_HELD;
   if (usable.length > 0)
     return readRefused(context) ?? where(usable.map(({ address }) => address).join(", "));
   return theirs.length < held.length ? notTheirs(what) : none;
@@ -504,6 +521,9 @@ export function sendGmail(use: GoogleUse) {
         // `since`: the grant this call began under. One with none hears nothing of the account.
         const began = since !== undefined;
         if (!began && (context.noAccess || !hasAccess(context, connectionId, "send"))) return "off";
+        if (ranWithout(context)) return "held";
+        // What the record says of the bot's folder can be from before the card.
+        folderHeldNow(record, context.botsRoot, botId);
         // A confirmed disconnect under way stops the account here, as its record does.
         if (use.stopping(connectionId)) return "disconnected";
         const why = record.view((state) => state.grantUse(connectionId, botId, "send", began));
@@ -617,6 +637,7 @@ export function sendGmail(use: GoogleUse) {
           turnId,
           connectionId,
           digest: mail.digest,
+          held: () => folderHeldNow(record, context.botsRoot, botId),
           stop: () =>
             closed.abort(
               signInEnded()
@@ -774,6 +795,7 @@ export function sendGmail(use: GoogleUse) {
           mark("refused");
           if (last === "off") return refuse(turnedOff());
           if (last === "model") return refuse(modelRefused(context));
+          if (last === "held") return refuse(ACCOUNTS_HELD);
           return refuse(last === "disconnected" ? gone() : refusal("changed", named()));
         }
         if (renamed()) {

@@ -24,6 +24,7 @@ import {
 import { join } from "node:path";
 import type { TurnFile } from "@clawtrate/agents";
 import { receiveBotFiles } from "../bots/index.ts";
+import { notOwnFolder } from "../bots/own-folder.ts";
 import type { EngineRecord } from "../record.ts";
 import type { FileToCarry } from "../carry.ts";
 import type { FileStore } from "../tools/files.ts";
@@ -218,6 +219,7 @@ export function createTaskFiles(
             },
           ];
         });
+        if (notOwnFolder(record, botsRoot, botId) !== undefined) throw new Error(FILES_NOT_READY);
         const paths = receiveBotFiles(botsRoot, botId, files, given, (file, name) => {
           mkdirSync(own(file.id), { recursive: true, mode: 0o700 });
           writeFileSync(join(own(file.id), PLACED), name);

@@ -268,7 +268,7 @@ const STATES = [
       }),
     scopes: DEVICE,
     title: "Waiting for approval",
-    line: `Only Clawtrate on Studio, where ${FROM} was connected, can send this email.`,
+    line: `Clawtrate on Studio, where ${FROM} was connected, can send this email.`,
   },
   {
     name: "approved",
@@ -569,7 +569,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       const card = await show(page, record("open", "waiting"), DEVICE, "dark", "this computer");
       await expect(card.locator(".mail-line")).toHaveText(
-        `Only Clawtrate on this bot's computer, where ${FROM} was connected, can send this email.`,
+        `Clawtrate on this bot's computer, where ${FROM} was connected, can send this email.`,
       );
       await expect(card.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
       await card.getByRole("button", { name: "Don’t send" }).click();

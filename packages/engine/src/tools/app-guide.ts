@@ -82,7 +82,7 @@ Also give jsx as a string
 ${jsx}
 
 Layout and controls
-- The host shows the title. No CSS needed. split stacks at 360 px and puts form and section side by side at 700. For logging start with today and last values. For mostly looking (subscriptions, chores) put section first with the figure and list, then form. Most urgent or newest first.
+- The host shows the title. No CSS needed. split stacks at 360 px and puts form and section side by side at 700. For logging start with today and last values. For mostly looking (subscriptions, chores) put section first with the figure and list, then form. Most urgent or newest first. Apps are used for months, so show about 50 rows and a Show more button.
 - import { useState, useRef, useEffect } from "react" is allowed. Use controlled inputs inside labels. No FormData, reset(), links, dialogs or external resources. Use type="date" for a day. Convert number inputs to Number.
 - Other buttons need type="button". Use className="plain" for text only. Name repeated actions with aria-label. For Edit above the form use const form = useRef(null), <form ref={form}> and form.current.scrollIntoView(). Put Delete in the edit form.
 - Stepper takes typed values between steps. It gives a number or "" when cleared. Defaults are step 1, min 0. Call today() each render for local YYYY-MM-DD, today(-1) for yesterday. Apps repaint on a new day. dayText(day) gives a short local date.

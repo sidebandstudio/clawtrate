@@ -34,9 +34,8 @@
       - list:
         - listitem:
           - paragraph: Downloading Codex (187 MB)…
-          - paragraph:
-            - text: This can take a few minutes. It keeps going if you leave this page.
-            - button "Show command"
+          - paragraph: This can take a few minutes. It keeps going if you leave this page.
+          - group: Other ways
         - listitem:
           - paragraph: Sign in
           - paragraph: With your ChatGPT account, in your browser.

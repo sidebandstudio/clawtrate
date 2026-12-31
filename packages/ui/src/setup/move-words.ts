@@ -27,7 +27,7 @@ export const MOVE_WORDS = {
     `Each bot keeps its folder on ${here}, and runs there whenever ${here} is connected to ${to}. Paused routines stay paused.`,
   /** Only where one of the bots that go has a routine with files. */
   filesStay: (to: string) => `Files a routine uses don't go along, so choose them again on ${to}.`,
-  allowThere: (to: string) => `Then allow it on ${to}, in its Settings › Computers.`,
+  allowThere: (to: string) => `The move needs approval on ${to}.`,
   noBots: (here: string) => `${atStart(here)} has no bots to move.`,
   move: (n: number) => `Move ${bots(n)}`,
   moved: "Moved",
@@ -36,11 +36,9 @@ export const MOVE_WORDS = {
   didntMove: "Didn't move",
   removedThere: (name: string, to: string) => `${name} was removed on ${to}.`,
   /** It was closed to some of the bots it left, and those aren't there. */
-  closedToAll: (name: string, to: string) =>
-    `${name} takes messages from no other bot on ${to}. You can change that in its settings.`,
+  closedToAll: (name: string, to: string) => `${name} takes messages from no other bot on ${to}.`,
   canClose: "You can close this. The move goes on.",
-  waitingAllow: (to: string) =>
-    `Allow it on ${to}, in its Settings › Computers. The move goes on once it does.`,
+  waitingAllow: (to: string) => `The move continues once someone approves it on ${to}.`,
   landed: (n: number, to: string) => `${n === 1 ? "1 bot is" : `${n} bots are`} on ${to}`,
   stillWork: (n: number, here: string, to: string) =>
     n === 1

@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { BotError } from "../bots/files.ts";
 import { readBotFile, writeBotFile } from "../bots/index.ts";
+import { checkFolder } from "../bots/own-folder.ts";
 import {
   cleanJob,
   isJobDocument,
@@ -40,9 +41,12 @@ function ready(context: ToolContext): void {
   if (bot?.status !== "ready" || !isOffered(bot.agent)) refuse(NOT_READY);
 }
 
+/** The file as it is read for a change of it, in the bot's own folder alone. */
 function readFile(context: ToolContext, name: string) {
+  const { refused, own } = checkFolder(context.record, context.botsRoot, context.botId);
+  if (refused !== undefined) refuse(refused);
   try {
-    return readBotFile(context.botsRoot, context.botId, name);
+    return { ...readBotFile(context.botsRoot, context.botId, name), own };
   } catch {
     return refuse(NOT_READ);
   }
@@ -66,19 +70,30 @@ function readBack(context: ToolContext, name: string) {
 function writeSetting(
   context: ToolContext,
   setting: Exclude<OwnSetting, "asking">,
-  read: { text: string; hash: string | null },
+  read: ReturnType<typeof readFile>,
   text: string,
   holds: (now: { text: string; hash: string | null }) => string,
   job?: string,
 ): void {
+  const { botId, taskId } = context;
+  // In the folder that was checked as it was read, or not at all.
+  const write = (written: string, was: string | null) =>
+    writeBotFile(
+      context.botsRoot,
+      botId,
+      SETTING_FILES[setting],
+      written,
+      was,
+      undefined,
+      read.own,
+    );
   let hash: string;
   try {
-    hash = writeBotFile(context.botsRoot, context.botId, SETTING_FILES[setting], text, read.hash);
+    hash = write(text, read.hash);
   } catch (error) {
     if (error instanceof BotError && error.code === "changed") refuse(CHANGED_WHILE);
     return refuse(NOT_SAVED);
   }
-  const { botId, taskId } = context;
   const before = read.hash === null ? null : read.text;
   const payload = {
     botId,
@@ -94,7 +109,7 @@ function writeSetting(
     // Not kept: put back below.
   }
   try {
-    writeBotFile(context.botsRoot, context.botId, SETTING_FILES[setting], read.text, hash);
+    write(read.text, hash);
   } catch (error) {
     if (error instanceof BotError && error.code === "changed") refuse(CHANGED_WHILE);
     const now = readBack(context, SETTING_FILES[setting]);

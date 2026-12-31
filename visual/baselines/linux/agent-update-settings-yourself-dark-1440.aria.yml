@@ -151,7 +151,8 @@
       - heading "Permissions" [level=3]
       - text: Ask before changes Update OpenCode on this Mac to use Ask before changes.
       - switch "Ask before changes" [checked]
-      - paragraph: Clawtrate can't update this copy of OpenCode. Update it to version 1.19.6 the way you installed it, then press Check again.
+      - paragraph: Clawtrate can't update this copy of OpenCode to version 1.19.6.
+      - button "Get OpenCode"
       - button "Check again"
     - region "Model":
       - heading "Model" [level=3]
