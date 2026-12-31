@@ -13,7 +13,7 @@
       - list "Bot list":
         - listitem:
           - button "Otto's chats" [expanded]
-          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "Otto, working, 14 tasks, unread, home server operations, notifications off until 7 PM": Otto home server operations
           - button "New task with Otto"
           - list "Otto's tasks":
             - listitem:

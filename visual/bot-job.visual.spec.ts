@@ -411,3 +411,21 @@ for (const size of [WIDE, PHONE]) {
     });
   });
 }
+
+test.describe("a job too long, in a short window", () => {
+  test.use(contextFor({ name: "short", width: 900, height: 560 }, "dark"));
+
+  test("#8490: Create brings the reason into view, clear of the field's focus ring", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=first-bot&access=admin", "dark");
+    await page.getByRole("button", { name: "Get started" }).click();
+    const dialog = page.getByTestId("new-bot");
+    const job = dialog.getByRole("textbox", { name: "What is it for?" });
+    await dialog.getByRole("radio", { name: /^OpenAI · Work/ }).click();
+    await job.fill("Sorts my mail into folders by who it is from. ".repeat(14));
+    await dialog.getByTestId("create").click();
+    await expect(job).toBeFocused();
+    await expect(dialog.getByText("Keep the job to 400 characters.")).toBeInViewport({ ratio: 1 });
+  });
+});

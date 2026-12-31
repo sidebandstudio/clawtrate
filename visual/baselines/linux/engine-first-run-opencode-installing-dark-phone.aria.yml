@@ -6,7 +6,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Use your own plan or use OpenCode without an account.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -25,11 +25,10 @@
       - list:
         - listitem:
           - paragraph: Installing OpenCode…
-          - paragraph:
-            - text: With OpenCode's own installer. It keeps going if you leave this page.
-            - button "Show command"
+          - paragraph: With OpenCode's own installer. It keeps going if you leave this page.
+          - group: Other ways
         - listitem:
-          - paragraph: Use free models
+          - paragraph: Use OpenCode's models
   - paragraph: You're set.
   - button "Set up your first bot"
 - status

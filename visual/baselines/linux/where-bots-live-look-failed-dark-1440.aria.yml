@@ -31,6 +31,7 @@
       - heading "Couldn't tell what homelab runs. About Couldn't tell what homelab runs." [level=2]:
         - text: Couldn't tell what homelab runs.
         - button "About Couldn't tell what homelab runs."
-      - paragraph: Press Try again.
+      - button "Connect with a code"
       - button "Try again"
+      - paragraph: Clawtrate has to be running on that computer already.
 - status

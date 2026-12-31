@@ -2,6 +2,7 @@
 // own, signed in by the person outside the app. The engine only starts the program with that home;
 // it never signs anything in and never reads inside one. Each agent kind also has its default
 // subscription, the program on its own default home, which is not a row and is always listed.
+import { settingRefusal } from "../setting-refusal.ts";
 import { realpathSync, statSync, type BigIntStats } from "node:fs";
 import { homedir } from "node:os";
 import { cancelRetriesForFolder, cancelRetriesForMove } from "../turns/retry.ts";
@@ -80,7 +81,7 @@ export const subscriptionName = ({ agent, name, isDefault }: Subscription): stri
  */
 export function homeChangedLine(name: string, turn = false): string {
   const what = turn ? ", so this didn't run" : "";
-  return `${name}'s folder has moved or changed${what}. Confirm it in Settings.`;
+  return `${name}'s folder has moved or changed${what}.`;
 }
 
 /**
@@ -400,7 +401,12 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
       out,
       ...(isDefault
         ? shownList(null, null)
-        : shownList(state?.models_json as string | null, state?.models_at as number | null, agent)),
+        : shownList(
+            state?.models_json as string | null,
+            state?.models_at as number | null,
+            agent,
+            state?.models_seen_json as string | null,
+          )),
       ...(noModelMayUseGoogle(agent, runsBy(id, agent)) && { noGoogle: true as const }),
     };
   });
@@ -411,6 +417,11 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
 class Refusal extends Error {}
+class OwnerAdds extends Refusal {
+  detail() {
+    return settingRefusal(this.message, { place: "add-subscription" });
+  }
+}
 
 function nameOf(value: unknown): string {
   const name = typeof value === "string" ? value.trim() : "";
@@ -455,6 +466,7 @@ function decide(run: () => Decision): Decision {
   try {
     return run();
   } catch (error) {
+    if (error instanceof OwnerAdds) return error.detail();
     if (error instanceof Refusal) return { refused: error.message };
     throw error;
   }
@@ -791,9 +803,7 @@ export const ADD_REFUSALS = {
   turnOver:
     "The turn that asked for this is over or was stopped, so no subscription was added. Add one " +
     "only if the person asks again.",
-  notTheOwner:
-    "Only the owner can have a subscription added here: by asking for it in a message of their own, " +
-    "with nobody else's words in the run, or in Settings › Subscriptions.",
+  notTheOwner: "Only the owner can ask to add a subscription in a run with nobody else's words.",
   oneATurn: "You have already added a subscription in this turn; one turn adds at most one.",
 } as const;
 
@@ -801,8 +811,7 @@ export const ADD_REFUSALS = {
 export const ADD_UNDO_REFUSALS = {
   nothing: "There is nothing to undo.",
   inUse: (name: string) =>
-    `${name} is signed in or a bot has run on it since, ` +
-    "so this can't be undone. Remove it in Settings instead.",
+    `${name} is signed in or a bot has run on it since, so this can't be undone.`,
 } as const;
 
 /**
@@ -847,7 +856,7 @@ function checkBotAdd(state: StateView, { botId, taskId, turnId }: Payload) {
     throw new Refusal(ADD_REFUSALS.turnOver);
   if (!state.sentByClient(turn.messageId)) throw new Refusal(ADD_REFUSALS.notAsked);
   // It is the original owner's alone to ask for.
-  if (!ownersTurn(state, turn.id)) throw new Refusal(ADD_REFUSALS.notTheOwner);
+  if (!ownersTurn(state, turn.id)) throw new OwnerAdds(ADD_REFUSALS.notTheOwner);
   // A line in this task since its turn began is this turn's: one task runs one turn at once.
   if (state.addedSince(task.id, turn.startedAt ?? turn.createdAt))
     throw new Refusal(ADD_REFUSALS.oneATurn);
@@ -858,12 +867,13 @@ function checkBotAdd(state: StateView, { botId, taskId, turnId }: Payload) {
  * Why `subscription.add.bot` of `payload` would be refused now; undefined when it would not be.
  * Its own decider can't be asked (`EngineRecord.refusal`): that makes the new one's folder.
  */
-export function botAddRefusal(state: StateView, payload: Payload): string | undefined {
+export function botAddRefusal(state: StateView, payload: Payload) {
   try {
     checkBotAdd(state, payload);
     checkAdded(state, payload);
     return undefined;
   } catch (error) {
+    if (error instanceof OwnerAdds) return error.detail();
     if (error instanceof Refusal) return error.message;
     throw error;
   }
@@ -949,19 +959,21 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
      * The person says the folder at its home is still theirs: the stored path, resolved and checked
      * as an added one is, and its identity now replaces the one kept, unless it is beyond doubt the
      * same folder (`sameFolder`), whatever was written in it: then the one kept stays. The only
-     * command that changes a kept identity.
+     * command that changes a kept identity. A folder the engine made is looked for in the engine's
+     * home as it is now, which can have another path since: that one is stored then.
      */
     "subscription.home.confirm": (state, command) =>
       decide(() => {
         const found = ownSubscription(state, command);
-        const home = found.home!;
-        const { folder, identity: read, found: now } = resolvedFolder(home, birthTimesOwn);
-        if (folder !== home) throw new Refusal("That path leads to another folder now.");
         // Its own folder is in the engine's home, at the one path the engine gives it.
         const own = found.homeMade && engineHome !== undefined;
-        if (own && folder !== madeHomePath(engineHome, found.id)) {
-          throw new Refusal("That path leads to another folder now.");
-        }
+        const home = own ? madeHomePath(engineHome, found.id) : found.home!;
+        const {
+          folder,
+          identity: read,
+          found: now,
+        } = resolvedFolder(home ?? found.home!, birthTimesOwn);
+        if (folder !== home) throw new Refusal("That path leads to another folder now.");
         if (!own && engineHome !== undefined && isInside(folder, realOrGiven(engineHome))) {
           throw new Refusal("The home cannot be in the app's own folder.");
         }
@@ -971,7 +983,11 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         }
         const kept = found.homeIdentity;
         const identity = kept !== null && sameFolder(kept, now) ? kept : read;
-        const payload = { subscriptionId: found.id, identity };
+        const payload = {
+          subscriptionId: found.id,
+          identity,
+          ...(home !== found.home && { home }),
+        };
         // Another folder in its place: a retry asked for in the one before is not run in this one.
         const retries =
           identity === found.homeIdentity ? [] : cancelRetriesForFolder(state, found.id);
@@ -1322,10 +1338,10 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
     const id = idOf(event.payload);
     const identity = String(event.payload.identity);
     const before = db.prepare("SELECT home_identity FROM subscriptions WHERE id = ?").get(id);
-    db.prepare("UPDATE subscriptions SET home_identity = ?, home_changed = 0 WHERE id = ?").run(
-      identity,
-      id,
-    );
+    db.prepare(
+      `UPDATE subscriptions SET home_identity = ?, home_changed = 0, home = COALESCE(?, home)
+       WHERE id = ?`,
+    ).run(identity, event.payload.home == null ? null : String(event.payload.home), id);
     // The new folder can be another account. Its first reset need not be later than the
     // previous account's. Confirming the same folder again keeps both models and readings.
     if (before !== undefined && before.home_identity !== identity) {

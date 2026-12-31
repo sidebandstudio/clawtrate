@@ -5,6 +5,7 @@
 // changed in the editor, and paused, run, copied and deleted from its row and its page (sections
 // 9 and 10); without it nothing that writes is offered.
 
+import { SignInButton } from "../setup/SignInButton.tsx";
 import { BRING_WORDS } from "../import/words.ts";
 import { GetHelpButton } from "../help-context.tsx";
 import type { RoutinesMode, RoutinesNav } from "./nav.ts";
@@ -37,11 +38,10 @@ import {
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
-import { Menu, type MenuEntry } from "../Menu.tsx";
+import { allAbout, Menu, type MenuEntry } from "../Menu.tsx";
 import { Select, useAnnouncer } from "../bots/parts.tsx";
 import {
   DeleteRoutine,
-  deletesAtOnce,
   routineEntries,
   RunAtLimit,
   RunNoteLine,
@@ -52,6 +52,7 @@ import {
 import { Editor, type EditorTarget } from "./Editor.tsx";
 import { useNowUntil } from "../bots/UsedUp.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
+import { focusUnmoved } from "../chat-focus.ts";
 import { Avatar } from "../Avatar.tsx";
 import { awayWait } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -71,6 +72,7 @@ import { Pictures } from "../Pictures.tsx";
 import { WorkLinksContext, type WorkLinks } from "../work/links.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
+import { CopiedRow, copiedRoutines } from "../CopiedCard.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { WaitingChat } from "./WaitingChat.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft, onceAt } from "./draft.ts";
@@ -79,7 +81,7 @@ import { overWords } from "./over-words.ts";
 import { RECOVERY } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
 import { useRunReview } from "./RunReview.tsx";
-import { canManage, failedRunOffer, skipCommand, skipLabel } from "./runnable.ts";
+import { canManage, deletesAtOnce, failedRunOffer, skipCommand, skipLabel } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
@@ -125,6 +127,7 @@ import {
   waitingSince,
   zoneOf,
 } from "./words.ts";
+import { homeInside, namesHomes } from "../computer-title.ts";
 import { atStart, machineName } from "../format.ts";
 import { haptic } from "../haptics.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
@@ -642,6 +645,7 @@ function Page({
                     </span>
                     <ChevronIcon className="icon r-chevron" />
                   </button>
+                  {run.signIn && <SignInButton subscription={run.signIn} />}
                   {run.waiting && run.sessionKey && (
                     <WaitingChat
                       botId={run.waitingSessionKey ? null : routine.botId}
@@ -786,6 +790,7 @@ function RunView({
             <strong>{run.status === "error" ? "Failed" : "Skipped"}</strong>
           </p>
           {run.error !== null && <p data-testid="run-summary">{run.error}</p>}
+          {run.signIn && <SignInButton subscription={run.signIn} />}
           {outcome.mark === "failed" ? (
             <RunNow
               routineId={routine.id}
@@ -810,7 +815,12 @@ function RunView({
                   )}
                   <GetHelpButton
                     quiet={false}
-                    subject={{ botId: routine.botId, routine: routine.id }}
+                    subject={{
+                      botId: routine.botId,
+                      routine: routine.id,
+                      ...(key !== null &&
+                        run.turnId !== undefined && { run: { key, runId: run.turnId } }),
+                    }}
                   />
                   {under}
                 </div>
@@ -958,6 +968,9 @@ export function RoutinesView({
   const { routines: store, bots } = state;
   // The machine the routines run on.
   const on = machineName(state.connection);
+  // The sidebar lists bots of every computer; these routines are of the one connected.
+  const homes = namesHomes(state.botHomes) ? state.botHomes! : [];
+  const shownHome = homes.length > 1 && homes.find((each) => each.current);
   const gateway = state.connection.gatewayUrl ?? "";
   const [announcer, announce] = useAnnouncer();
   // Kept fewer routines than the gateway has: one bot's are read from the gateway when chosen.
@@ -1051,9 +1064,12 @@ export function RoutinesView({
   if (isCalendar(mode) && mode !== span) setSpan(mode);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const place = `${nav.routine ?? ""}:${nav.run === null ? "" : "run"}`;
+  const waiting = useRef<{ place: string; unmoved: () => boolean } | null>(null);
+  const loading = nav.routine !== null && !shown;
   useEffect(() => {
-    headingRef.current?.focus();
-  }, [place]);
+    if (waiting.current?.place !== place || waiting.current.unmoved()) headingRef.current?.focus();
+    waiting.current = loading ? { place, unmoved: focusUnmoved() } : null;
+  }, [place, loading]);
   const back = shown
     ? () => onNav(nav.run ? { ...nav, run: null } : { ...nav, routine: null, run: null })
     : onClose;
@@ -1100,6 +1116,7 @@ export function RoutinesView({
   // Every way into a write passes here: below admin nothing opens.
   const admin = canManage(state.connection);
   const here = state.connection.computer ?? "this computer";
+  const noneRun = copiedRoutines(state);
   // A pause, a resume or a delete is said in the view's notice, with Undo, as Settle is.
   const notices = useActionRunner(announce);
   const runsRef = useRef<HTMLHeadingElement>(null);
@@ -1528,6 +1545,14 @@ export function RoutinesView({
         ) : (
           <h1 ref={headingRef} tabIndex={-1}>
             Routines
+            {shownHome && (
+              <>
+                {" "}
+                <span className="r-where">
+                  on <bdi>{homeInside(shownHome)}</bdi>
+                </span>
+              </>
+            )}
           </h1>
         )}
         <span className="spacer" />
@@ -1584,6 +1609,7 @@ export function RoutinesView({
             />
           </div>
         )}
+        {noneRun !== null && <CopiedRow connection={state.connection} line={noneRun} />}
         {deleted && (
           <Note tone="warn" testId="routine-deleted">
             <p role="status">
@@ -1919,11 +1945,13 @@ export function RoutinesView({
               </>
             )}
             {/* An engine inside this app runs routines only while the app is open. */}
-            {state.connection.scopes.includes("owner") && store.status === "loaded" && (
-              <p className="r-foot-note" data-testid="routines-local">
-                Routines on {here} run only while Clawtrate is open and {here} is awake.
-              </p>
-            )}
+            {state.connection.scopes.includes("owner") &&
+              store.status === "loaded" &&
+              noneRun === null && (
+                <p className="r-foot-note" data-testid="routines-local">
+                  Routines on {here} run only while Clawtrate is open and {here} is awake.
+                </p>
+              )}
           </>
         )}
       </div>
@@ -2054,8 +2082,10 @@ function PageActions({
           type="button"
           className="button"
           data-size="sm"
-          disabled={starting}
-          onClick={() => void actions.runNow(routine)}
+          aria-disabled={starting || undefined}
+          onClick={() => {
+            if (!starting) void actions.runNow(routine);
+          }}
         >
           {starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now"}
         </button>
@@ -2067,8 +2097,10 @@ function PageActions({
               type="button"
               className="button"
               data-size="sm"
-              disabled={pending}
-              onClick={() => void actions.setEnabled(routine, !routine.enabled)}
+              aria-disabled={pending || undefined}
+              onClick={() => {
+                if (!pending) void actions.setEnabled(routine, !routine.enabled);
+              }}
             >
               {routine.enabled ? "Pause" : "Resume"}
             </button>
@@ -2097,12 +2129,16 @@ function PageActions({
             top: more.getBoundingClientRect().bottom + 6,
           }}
           trigger={more}
-          entries={routineEntries(
-            routine,
-            actions,
-            { edit: onEdit, remove: onDelete, removesNow },
-            () => setMore(null),
-            narrow ? [...(held || over ? [] : ["pause" as const]), "edit", "delete"] : ["delete"],
+          inPlace="close"
+          entries={allAbout(
+            routine.id,
+            routineEntries(
+              routine,
+              actions,
+              { edit: onEdit, remove: onDelete, removesNow },
+              () => setMore(null),
+              narrow ? [...(held || over ? [] : ["pause" as const]), "edit", "delete"] : ["delete"],
+            ),
           )}
           onClose={(refocus) => {
             if (refocus) more.focus();

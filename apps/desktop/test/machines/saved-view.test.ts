@@ -15,8 +15,9 @@ import type { SecretBox } from "@clawtrate/core/node";
 import {
   chmodSync,
   existsSync,
-  readdirSync,
+  mkdirSync,
   readFileSync,
+  readdirSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -834,5 +835,58 @@ describe("a kept view as proof of whose an older build's draft was", () => {
     const view = (await savedViews(dir, testBox()).load(PAIRING))!;
     expect(view.draftsPerEngine).toBeUndefined();
     expect(withSaved(opening, view)!.connection.saved!.covers).toEqual(["a", "b"]);
+  });
+
+  it("#6447: chats saved in another format go at the first use, also of a computer that isn't opened", async () => {
+    const dir = tempDir("views-");
+    const other: Pairing = { kind: "computer", device: "device-2" };
+    for (const pairing of [PAIRING, other]) {
+      mkdirSync(folder(dir, pairing), { recursive: true });
+      writeFileSync(join(folder(dir, pairing), "sidebar"), "in another format");
+    }
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    expect(await views.load(PAIRING)).toBeNull();
+    expect([files(dir), files(dir, other)]).toEqual([[], []]);
+    views.keep(PAIRING, live({ a: chat("a", turns(2)) }), "a");
+    await views.flush();
+    // The next start keeps what this one wrote.
+    expect((await savedViews(dir, testBox()).load(PAIRING))?.chat?.items).toHaveLength(4);
+  });
+
+  it("#6447: once a computer's engine says its chats changed, the saved ones go but for the one open, and an update alone takes none", async () => {
+    const dir = tempDir("views-");
+    const at = (version: string, wordsRemoved: number | null, open: Record<string, Transcript>) => {
+      const state = live(open, ["a", "b"]);
+      return {
+        ...state,
+        connection: {
+          ...state.connection,
+          serverVersion: version,
+          ...(wordsRemoved !== null && { wordsRemoved }),
+        },
+      };
+    };
+    const both = { a: chat("a", turns(2)), b: chat("b", turns(2)) };
+    /** A start of the app that keeps `state`, and how many files there are after it. */
+    const kept = async (state: ClawtrateState) => {
+      const views = savedViews(dir, testBox(), { writeMs: 5 });
+      views.keep(PAIRING, state, "a");
+      await views.flush();
+      return files(dir).length;
+    };
+    expect(await kept(at("1.0.0", null, both))).toBe(3);
+    // An update that changed none.
+    expect(await kept(at("1.1.0", null, { a: both.a }))).toBe(3);
+    const cleaned = chat("a", [text("u0", "user", "Answered"), turns(1)[1]!]);
+    expect(await kept(at("1.2.0", 41, { a: cleaned }))).toBe(2);
+    const view = await savedViews(dir, testBox()).load(PAIRING);
+    expect(view?.chat?.items.map((item) => item.blocks)).toEqual(
+      cleaned.items.map((item) => item.blocks),
+    );
+    // Said again by each welcome after that: nothing more goes.
+    expect(await kept(at("1.2.0", 41, both))).toBe(3);
+    expect(await kept(at("1.3.0", 41, { a: cleaned }))).toBe(3);
+    // Said with another number: they go once more.
+    expect(await kept(at("1.3.0", 97, { a: cleaned }))).toBe(2);
   });
 });

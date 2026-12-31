@@ -483,9 +483,10 @@ function EndedRow({ item, ask }: { item: TeamItem; ask: TeamAsk }) {
       : direct
         ? W.finished(bot.name)
         : told || (stand?.state === "no-reply" ? W.noAnswer(bot.name) : W.notAnswered(bot.name));
+  // A helper can finish with a file but no words to bring back to the chat.
   const meta = (
     <Meta bot={bot} at={item.timestamp}>
-      {direct && <OpenTheirs ask={ask} bot={bot} />}
+      {stand?.state === "no-reply" && <OpenTheirs ask={ask} bot={bot} />}
     </Meta>
   );
   return (

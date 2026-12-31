@@ -47,6 +47,7 @@ vi.mock("../../../packages/ui/src/search/match.ts", { spy: true });
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
+  activity: new Set<(status: string) => void>(),
   focused: [] as unknown[],
   reduceMotion: false,
   /** Fades started, each with its delay and what ends it. */
@@ -67,7 +68,13 @@ vi.mock("react-native", async () => {
     ),
     useWindowDimensions: () => native.window,
     findNodeHandle: (node: unknown) => (node ? 7 : null),
-    AppState: motion.AppState,
+    AppState: {
+      ...motion.AppState,
+      addEventListener: (_: string, fn: (status: string) => void) => {
+        native.activity.add(fn);
+        return { remove: () => native.activity.delete(fn) };
+      },
+    },
     Easing: motion.Easing,
     Animated: { ...motion.Animated, View: "Animated.View" },
     AccessibilityInfo: {
@@ -154,6 +161,7 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
 afterEach(() => vi.unstubAllGlobals());
+afterEach(() => void vi.useRealTimers());
 const shown: ReactTestRenderer[] = [];
 const clients: PlainClient[] = [];
 afterEach(async () => {
@@ -240,7 +248,7 @@ async function phone(
     if (command.type === "searchMessages")
       return (
         answer ?? {
-          hits,
+          hits: [...hits],
           titles: {},
           truncated: false,
           indexing: false,
@@ -383,6 +391,98 @@ const hit = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+it("#8458: Search continues through equal-time messages across three bots and counts them only at the end", async () => {
+  const { client } = await phone();
+  const hits = ["otto", "pip", "fern"].flatMap((botId, i) =>
+    Array.from({ length: i ? 70 : 60 }, (_, n) =>
+      hit({ botId, messageId: String(999 - i * 100 - n) }),
+    ),
+  );
+  const session = client.session;
+  let fail = true;
+  vi.spyOn(client, "session").mockImplementation(async (command) => {
+    if (command.type !== "searchMessages") return session(command);
+    const { after, readsOn } = command;
+    const start = after
+      ? hits.findIndex((row) => row.messageId === after.id && row.timestamp === after.at) + 1
+      : 0;
+    if (start && fail) {
+      fail = false;
+      throw new Error("Read interrupted");
+    }
+    const page = hits.slice(start, start + 25);
+    const truncated = start + page.length < hits.length;
+    const last = page.at(-1)!;
+    return {
+      hits: page,
+      titles: {},
+      indexing: false,
+      archivedExcluded: 0,
+      truncated,
+      ...(truncated && readsOn && { searchedTo: { at: last.timestamp, id: last.messageId } }),
+    };
+  });
+  const { renderer } = await searchOn(client);
+  await act(async () =>
+    renderer.root.findByType("Picker" as never).props.onSelectionChange("messages"),
+  );
+  await type(renderer, "transcode");
+  await settle(() => all(renderer, "search-option-messages:older").length === 1);
+  const group = () => textOf(one(renderer, "search-group-messages"));
+  expect(group()).toContain("Search older messages");
+  expect(group()).not.toContain("Show all");
+  expect(group()).toContain("25+");
+  await settle(() => native.announced.some((line) => line.startsWith("At least 25 results")));
+  hits.unshift(hit({ messageId: "later" }));
+  await press(option(renderer, "messages:older"));
+  expect(group()).toContain("Show all 200 messages");
+  await press(option(renderer, "messages:all"));
+  expect(startsWith(renderer, "search-option-message:").map((row) => row.props.testID)).toEqual(
+    hits.slice(1).map(({ messageId }) => `search-option-message:${DISK}:${messageId}`),
+  );
+  await act(async () =>
+    client.transcript(PLAN, (chat) => ({
+      ...chat,
+      items: [...chat.items, said("user", "later", "transcode", { messageId: "later" })],
+    })),
+  );
+  await settle(() => startsWith(renderer, "search-option-message:").length === 201);
+});
+
+it.each(["covered", "background"])(
+  "#8458: Search catches up after being %s without pushing away the fifth row",
+  async (away) => {
+    const hits = Array.from({ length: 5 }, (_, i) => hit({ messageId: String(i) }));
+    const { client } = await phone(hits);
+    const { renderer, cover, commands } = await searchOn(client);
+    const hide = (hidden: boolean) =>
+      away === "covered"
+        ? cover(hidden)
+        : act(async () => {
+            for (const change of native.activity) change(hidden ? "background" : "active");
+          });
+    const rows = () => startsWith(renderer, "search-option-message:");
+    await act(async () =>
+      renderer.root.findByType("Picker" as never).props.onSelectionChange("messages"),
+    );
+    await type(renderer, "transcode");
+    await settle(() => rows().length === 5);
+    await hide(true);
+    hits.unshift(hit({ messageId: "new" }));
+    await act(async () =>
+      client.transcript(PLAN, (chat) => ({
+        ...chat,
+        items: [...chat.items, said("user", "new", "transcode")],
+      })),
+    );
+    await act(() => sleep(PAUSE_MS + 50));
+    expect(commands.filter((c) => c.type === "searchMessages")).toHaveLength(1);
+    await hide(false);
+    await settle(() => rows().length === 6);
+    expect(rows().at(-1)!.props.testID).toBe(`search-option-message:${DISK}:4`);
+  },
+);
+
 it("#8288: one title scan per key, scrubbing 1,500 chats only when needed", async () => {
   const { client } = await phone();
   const tasks = Array.from({ length: 1500 }, (_, i) =>
@@ -390,6 +490,8 @@ it("#8288: one title scan per key, scrubbing 1,500 chats only when needed", asyn
   );
   client.store.update((state) => ({ ...state, tasksByBot: { otto: tasks } }));
   const { renderer, runtime, secrets } = await searchOn(client);
+  // The typing pause draws Search again, so a slow machine would count its scan with the key's.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const scrub = vi.spyOn(runtime, "redactExcerpt");
   const scan = vi.mocked(findIn);
   const key = async (text: string, scrubs: number) => {
@@ -687,6 +789,57 @@ describe("opening a message result", () => {
     // Back on Search, the row is as it was: nothing says it is opening.
     expect(all(renderer, "search-row-note")).toEqual([]);
   });
+
+  it.each([false, true])(
+    "#5913: Search loads a hit above a short first page unless covered (covered: %s)",
+    async (covered) => {
+      const { client } = await phone([hit()]);
+      client.store.update((now) => ({
+        ...now,
+        connection: { ...now.connection, engine: true },
+        transcripts: {
+          ...now.transcripts,
+          [DISK]: transcript(
+            DISK,
+            [said("user", "u2:2", "Next", { timestamp: AT + 60_000, messageId: "u2" })],
+            { hasMore: true },
+          ),
+        },
+      }));
+      const page = Promise.withResolvers<void>();
+      let reads = 0;
+      const send = client.session;
+      client.session = async (command) => {
+        if (command.type === "loadEarlier") {
+          reads++;
+          await page.promise;
+          client.transcript(DISK, (now) => ({
+            ...now,
+            items: [
+              ...(reads === 1
+                ? [said("user", "u3:1", "Before", { timestamp: AT + 60_000, messageId: "u3" })]
+                : DISK_HISTORY),
+              ...now.items,
+            ],
+            hasMore: reads === 1,
+          }));
+        }
+        return send(command);
+      };
+      const { renderer, opened, cover } = await searchOn(client);
+      await type(renderer, "cache");
+      await act(() => sleep(PAUSE_MS + 50));
+      await settle(() => all(renderer, `search-option-message:${DISK}:b1`).length === 1);
+      await press(option(renderer, `message:${DISK}:b1`));
+      if (covered) await cover(true);
+      await act(async () => page.resolve());
+      if (covered) await cover(false);
+      expect(reads).toBe(covered ? 1 : 2);
+      expect(opened).toMatchObject(
+        covered ? [] : [{ kind: "message", key: DISK, messageId: "b1" }],
+      );
+    },
+  );
 
   it("a second result of a task whose history is still loading keeps the task held for that load, and opens", async () => {
     const asked = hit({
@@ -1024,8 +1177,7 @@ describe("#3483: Search under the system navigation bar", () => {
     });
     expect(options()).toMatchObject({
       placeholder: "Search",
-      placement: "integrated",
-      allowToolbarIntegration: false,
+      placement: "stacked",
       hideWhenScrolling: false,
       autoCapitalize: "none",
     });
@@ -1188,6 +1340,21 @@ describe("#3483: Search under the system navigation bar", () => {
     await act(async () => options().onCancelButtonPress!({} as never));
     await settle(() => cancelled.length > 0);
     expect(cancelled).toEqual([1]);
+  });
+
+  it("#8493: the bar's Close reaches Search on every iOS, and the bar is laid out again when the text size changes, so its field stays clear of the scopes", async () => {
+    const { cover, options, setOptions } = await barred();
+    // iOS tells the app of Close only for a field in a row of its own.
+    expect(options().placement).toBe("stacked");
+    const before = setOptions.mock.calls.length;
+    native.window.fontScale = 3.12;
+    await cover(false);
+    // Not at once: iOS hasn't resized the field yet.
+    expect(setOptions.mock.calls).toHaveLength(before);
+    await act(() => sleep(600));
+    expect(
+      setOptions.mock.calls.slice(before).map(([{ headerTransparent }]) => headerTransparent),
+    ).toEqual([true, false]);
   });
 
   it("#3220: the bar's Close hides the scopes at once and goes a frame later with what it found, so they never show through its field as the bar grows back", async () => {

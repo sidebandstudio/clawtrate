@@ -163,6 +163,33 @@ const look = (log: (line: string) => void) =>
     log,
   );
 
+it.each([
+  ["Target.setDiscoverTargets", "startup", 30_000],
+  ["Runtime.callFunctionOn", "page", 14_000],
+] as const)(
+  "#6955: the log and test report name the command at the time limit without starting another browser (%s)",
+  async (method, phase, ms) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const waiting = Promise.withResolvers<void>();
+      stand.plays = [at(method, () => waiting.resolve())];
+      const lines: string[] = [];
+      const result = look((line) => lines.push(line)).catch((error: unknown) => error);
+      await Promise.race([waiting.promise, result]);
+      await vi.advanceTimersByTimeAsync(ms);
+      const why = `${method}: ${phase} time limit`;
+      expect(await result).toMatchObject({
+        message: "Could not capture the page in a temporary browser. Nothing was published.",
+        cause: { message: why },
+      });
+      expect(stand.all).toHaveLength(1);
+      expect(told(lines)).toEqual([stopped(why)]);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 it("#6955: the engine's log says how each of two browsers ended, and nothing of the page", async () => {
   stand.plays = [exits, refuses("Inspected target navigated or closed")];
   const lines: string[] = [];

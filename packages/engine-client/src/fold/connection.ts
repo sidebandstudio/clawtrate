@@ -80,7 +80,7 @@ export function welcomed(
 ): ConnectionState {
   const operate = frame.scopes.includes("operate");
   // Said again by each welcome: one that says nothing of it leaves none from before.
-  const { google: _before, askFirst: _asked, ...held } = connection;
+  const { google: _before, askFirst: _asked, wordsRemoved: _removed, ...held } = connection;
   const google = googleOf(frame);
   return {
     ...held,
@@ -108,8 +108,10 @@ export function welcomed(
     botTeamOpen: frame.botTeams?.open === true,
     routineRestore: frame.routineRestore === true,
     sendsAtReset: frame.sendsAtReset === true,
+    sendsRunAgain: frame.sendsRunAgain === true,
     routineGuards: frame.routineGuards === true,
     routineFiles: frame.routineFiles === true,
+    teamRoutines: frame.teamRoutines === true,
     routineSkip: frame.routineSkip === true,
     checksBots: frame.checksBots === true,
     macComputer: frame.macComputer === true && frame.scopes.includes("manage"),
@@ -125,6 +127,7 @@ export function welcomed(
     ...(google && { google }),
     unknownAccounts: frame.unknownAccounts === true,
     pageRevisions: frame.pageRevisions === true,
+    ...(frame.wordsRemoved !== undefined && { wordsRemoved: frame.wordsRemoved }),
     botEdits: frame.botEdits === true,
     importFileTarget: frame.importFileTarget === true,
     ...(frame.askFirst && {
@@ -139,6 +142,7 @@ export function welcomed(
     sendsAsRun: frame.sendsAsRun === true,
     copySource: frame.copySource === true,
     retryTargets: frame.retryTargets === true,
+    skillSamples: frame.skillSamples === true,
     waitsAsSent: frame.waitsAsSent === true,
     branchTask: operate && frame.branchTask === true,
     handTo: operate && frame.handTo !== undefined,

@@ -21,7 +21,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Use your Claude or ChatGPT plan, or choose a free model under More agents.
+  - paragraph: Use your Claude or ChatGPT plan, or choose OpenCode under More agents.
   - heading "What your bots run on" [level=3]
   - button "Set up Claude Code and Codex"
   - list:
@@ -37,7 +37,7 @@
       - button "More agents" [expanded]
     - listitem:
       - paragraph: OpenCode
-      - paragraph: Free models, no account needed, or your own provider. Not on this Mac.
+      - paragraph: Use OpenCode without an account or with your own provider. Not on this Mac.
       - button "Set up OpenCode": Set up
     - listitem:
       - paragraph: Kiro

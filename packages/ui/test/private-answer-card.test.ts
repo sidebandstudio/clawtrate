@@ -197,6 +197,22 @@ it("#7038: an empty answer reopened after a failed delivery has nothing to revea
   await at.close();
 });
 
+it("#8028: the question card sends a private answer with its spaces intact", async () => {
+  const here = await app();
+  const at = await here.card(chat([asks()]));
+  await at.type("   ");
+  await at.enter();
+  expect(here.sent).toEqual([]);
+  const words = `  ${WORDS} `;
+  await at.type(words);
+  await at.enter();
+  expect(here.sent).toMatchObject([{ type: "answerQuestion", answers: { answer: [words] } }]);
+  await here.fails("OutcomeUnknownError", "The engine didn't confirm it.");
+  expect(at.fields()).toEqual([words]);
+  expect(kept()).toBe("[]");
+  await at.close();
+});
+
 it("#7038: the card hides a multiline secret again on send, including when the answer comes back", async () => {
   const here = await app();
   const at = await here.card(chat([asks()]));
@@ -563,4 +579,22 @@ it("#7519: one private question keeps the entire card in its own window", async 
   expect(b.fields()[0]).toBe("");
   await b.close();
   await a.close();
+});
+
+it("#8375: a question opened again shows the answer typed in another window since", async () => {
+  const transcript = chat([asks(false)]);
+  const [first, second] = [await app(), await app()];
+  const a = await first.card(transcript);
+  expect(a.fields()).toEqual([""]);
+  await a.close();
+  const b = await second.card(transcript);
+  await b.type("Thursday morning");
+  await b.close();
+  const again = await first.card(transcript);
+  expect(again.fields()).toEqual(["Thursday morning"]);
+  await again.type("Friday");
+  await again.close();
+  const last = await second.card(transcript);
+  expect(last.fields()).toEqual(["Friday"]);
+  await last.close();
 });

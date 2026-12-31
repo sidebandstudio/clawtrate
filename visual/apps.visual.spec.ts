@@ -4,6 +4,7 @@
 import { type Page, test } from "@playwright/test";
 import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/bridge.ts";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
+import { timesSaid, watchLiveRegions } from "./live-regions.ts";
 import { BUDGET } from "../tools/budget-page.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
@@ -82,6 +83,17 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
 
 test.describe("Apps, what isn't in", () => {
   test.use(contextFor(SIZES[0]!));
+
+  test("#8427: Save to Apps says it saved once and keeps the keyboard on Open in Apps", async ({
+    page,
+  }) => {
+    await openFixture(page, `${CHAT}&apps=chat`);
+    const card = page.getByTestId("app-card");
+    await watchLiveRegions(page);
+    await card.getByRole("button", { name: "Save to Apps" }).press("Enter");
+    await expect(card.getByRole("button", { name: "Open in Apps" })).toBeFocused();
+    await expect.poll(() => timesSaid(page, "Saved to Apps")).toBe(1);
+  });
 
   test("#6634: a set logged offline goes in once on reconnect without a press", async ({
     page,

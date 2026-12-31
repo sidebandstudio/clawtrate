@@ -15,6 +15,7 @@ import {
   OutcomeUnknownError,
   RETRY_MAX_MS,
   PING_AFTER_MS,
+  RESUME_MS,
   RETRY_FIRST_MS,
   SILENT_MS,
   type EngineSocket,
@@ -276,6 +277,97 @@ describe("an engine that stops answering on an open connection", () => {
     await pass(me, 3 * SILENT_MS);
     expect(me.client.state.connection.status).toBe("connected");
     expect(sentBy(me, isPing).flat()).toEqual([]);
+  });
+});
+
+describe("a socket that says how many bytes came in", () => {
+  it("#6092: stays while a part of a big answer keeps coming, and is let go once nothing does", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    freeze(me);
+    let silent = 0;
+    me.client.onSilent(() => silent++);
+    for (let gone = 0; gone < 4 * SILENT_MS; gone += 5_000) {
+      me.arrived.bytes += 1_000;
+      await pass(me, 5_000);
+    }
+    expect(me.client.state.connection.status).toBe("connected");
+    expect(silent).toBe(0);
+    await pass(me, SILENT_MS + PING_AFTER_MS);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+    expect(silent).toBe(1);
+  });
+
+  it("#6092: is let go as soon as ever when the connection dies right after a piece of a long chat", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Long. ".repeat(100_000)] }]]);
+    const { key } = await taskOf(await peer(address));
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    freeze(me);
+    await me.apply({ type: "openSession", key });
+    await heldFrame(me, (frame) => frame.t === "part" && frame.last === true);
+    await pass(me, 25_000);
+    me.arrived.bytes += 1_000;
+    me.hold.frames.find(({ frame }) => frame.t === "part")!.deliver();
+    await pass(me, SILENT_MS - 5_000);
+    expect(me.client.state.connection.status).toBe("connected");
+    await pass(me, 5_000);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+  });
+
+  it("#6092: is let go as soon as ever when the connection dies right after an answer to a ping", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    freeze(me);
+    await pass(me, PING_AFTER_MS);
+    const pong = await heldFrame(me, (frame) => frame.t === "pong");
+    await pass(me, 15_000);
+    me.arrived.bytes += 1_000;
+    pong.deliver();
+    await pass(me, SILENT_MS - 5_000);
+    expect(me.client.state.connection.status).toBe("connected");
+    await pass(me, 5_000);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+  });
+
+  it("#6092: after this process slept, any byte in the next 10 s answers, and one from before it doesn't", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    await settle();
+    freeze(me);
+    me.arrived.bytes += 1_000;
+    me.clock.advance(10 * 60_000);
+    expect(sentBy(me, isPing)[0]).toHaveLength(1);
+    me.arrived.bytes += 1;
+    me.clock.advance(RESUME_MS);
+    expect(me.client.state.connection.status).toBe("connected");
+    me.arrived.bytes += 1_000;
+    me.clock.advance(10 * 60_000);
+    me.clock.advance(RESUME_MS);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+  });
+
+  it("#6092: when the host says this computer woke, any byte in the next 10 s answers, one from before doesn't, and the clock needn't show the sleep", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    await settle();
+    freeze(me);
+    me.arrived.bytes += 1_000;
+    me.client.afterWake();
+    expect(sentBy(me, isPing)[0]).toHaveLength(1);
+    me.arrived.bytes += 1;
+    me.clock.advance(RESUME_MS);
+    expect(me.client.state.connection.status).toBe("connected");
+    me.arrived.bytes += 1_000;
+    me.client.afterWake();
+    me.clock.advance(RESUME_MS - 1);
+    expect(me.client.state.connection.status).toBe("connected");
+    me.clock.advance(1);
+    expect(me.client.state.connection.status).toBe("reconnecting");
   });
 });
 

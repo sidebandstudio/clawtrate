@@ -282,8 +282,9 @@ export function fileRows(
 export function importAgentLine(check: ImportModelCheck, model: string | null): string {
   if (!check.runsOn) {
     const provider = model?.split("/")[0];
-    const name = provider && ENGINE_AGENT_NAMES[provider];
-    return `Set up ${name || "an agent"} in Subscriptions before adding this bot.`;
+    const name =
+      provider && Object.hasOwn(ENGINE_AGENT_NAMES, provider) && ENGINE_AGENT_NAMES[provider];
+    return name ? `${name} isn't ready for this bot.` : "This bot needs an agent.";
   }
   const agent = agentWord(check.runsOn.agent);
   return check.runsOn.model === null

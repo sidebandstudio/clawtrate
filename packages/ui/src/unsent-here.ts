@@ -62,6 +62,29 @@ export function holdFiles(key: string, count: number, lost: readonly string[] = 
   tellAll();
 }
 
+/** Move the existing marks before the box clears. A disk reply while Send was
+ * waiting for links may already have removed a mark. */
+export function takeFileMarks(
+  key: string,
+  upload: string,
+  taken: readonly { key: string; info: { id: string } | null }[],
+): string[] {
+  const marks = onlyHere.get(key);
+  if (!marks) return [];
+  const moving = new Map<string, string>();
+  for (const file of taken) {
+    const mark = marks.get(file.key);
+    if (!mark || !file.info) continue;
+    moving.set(file.info.id, mark);
+    marks.delete(file.key);
+  }
+  if (moving.size) {
+    onlyHere.set(upload, moving);
+    files.set(upload, moving.size);
+  }
+  return [...moving.keys()];
+}
+
 /**
  * A shown form's words that no field on screen has; false once they are gone. Nothing keeps them,
  * unless the disk has them as they are now (`stored`).
@@ -187,10 +210,14 @@ export function tasksGone(engineId: string, keys: readonly string[]): void {
   if (keys.length > 0) tellAll();
 }
 
+/** Whether the chat of a draft was deleted, here or elsewhere. */
+export const isDeleted = (key: string): boolean =>
+  [...deleted.keys(), ...gone].some((task) => under(key, task));
+
 /** Whether the person can still open the chat of a draft: only then does it hold anything back. */
 export const reachable = (key: string): boolean => {
   const engineId = /^(?:kept\/)?engine:([^|]*)\|/.exec(key)?.[1];
-  if ([...deleted.keys(), ...gone].some((task) => under(key, task))) return false;
+  if (isDeleted(key)) return false;
   return engineId === undefined || listed === null || listed.has(engineId);
 };
 

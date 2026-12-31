@@ -57,12 +57,15 @@ function sleepingClock() {
       return () => void timers.delete(timer);
     },
     advance(ms: number) {
-      time += ms;
-      awake += ms;
-      for (const timer of [...timers]) {
-        if (timer.at > awake) continue;
-        timers.delete(timer);
-        timer.fn();
+      const end = awake + ms;
+      for (;;) {
+        const next = [...timers].sort((a, b) => a.at - b.at).find((timer) => timer.at <= end);
+        const to = Math.max(awake, next?.at ?? end);
+        time += to - awake;
+        awake = to;
+        if (next === undefined) return;
+        timers.delete(next);
+        next.fn();
       }
     },
     sleep(ms: number) {
@@ -378,15 +381,34 @@ describe("the turn limit", () => {
     );
   });
 
-  it("stops a turn that slept past its limit soon after it wakes, and leaves no check behind", async () => {
+  it("#8393: a clock set back and corrected costs a run none of its time", async () => {
+    const e = engine([WORKS]);
+    e.clock.advance(2 * 60 * MINUTE);
+    e.command("settings.set", { turnLimitMinutes: 10 });
+    e.command("message.send", { taskId: e.taskId, text: "Hello" });
+    await atWork(e);
+    e.clock.advance(MINUTE);
+    e.clock.setBack(10 * MINUTE);
+    e.clock.advance(MINUTE);
+    e.clock.setBack(-10 * MINUTE);
+    e.clock.advance(8 * MINUTE - TURN_LIMIT_CHECK_MS);
+    expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running", stopRequested: false });
+    e.clock.advance(TURN_LIMIT_CHECK_MS);
+    await vi.waitFor(() =>
+      expect(turns(e.record, e.taskId)[0]).toMatchObject({ stopReason: "limit" }),
+    );
+  });
+
+  it("#8849: leaves the time the computer slept out of a turn's limit, and no check behind", async () => {
     const e = engine([WORKS]);
     e.command("message.send", { taskId: e.taskId, text: "Hello" });
     await atWork(e);
     e.clock.advance(10 * MINUTE);
     // Two hours asleep: no timer counts them.
     e.clock.sleep(120 * MINUTE);
-    expect(turns(e.record, e.taskId)[0]?.status).toBe("running");
-    e.clock.advance(TURN_LIMIT_CHECK_MS);
+    e.clock.advance(39 * MINUTE);
+    expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running", stopRequested: false });
+    e.clock.advance(MINUTE);
     await vi.waitFor(() =>
       expect(turns(e.record, e.taskId)[0]).toMatchObject({
         status: "stopped",
@@ -660,8 +682,9 @@ describe("the turn limit", () => {
     e.command("settings.set", { turnLimitMinutes: 3 });
     e.command("message.send", { taskId: e.taskId, text: "Hello" });
     await atWork(e);
-    // Asleep past its limit, so no check has run since; then it asks.
-    e.clock.sleep(3 * MINUTE);
+    // Its limit is reached before the check that is due; then it asks.
+    e.clock.advance(3 * MINUTE - TURN_LIMIT_CHECK_MS);
+    e.clock.sleep(TURN_LIMIT_CHECK_MS);
     e.paused.shift()!();
     await vi.waitFor(() =>
       expect(e.record.snapshot(e.taskId).requests).toMatchObject([{ status: "open" }]),

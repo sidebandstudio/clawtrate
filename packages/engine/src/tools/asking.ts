@@ -11,6 +11,7 @@ import {
   type RequestOption,
   runsWithNoCard,
 } from "@clawtrate/agents";
+import { folderHeldNow } from "../bots/look-at-folder.ts";
 import { ENGINE_CARD } from "../chat/tables.ts";
 import { usableTimeZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
@@ -54,7 +55,7 @@ export { DECLINED, NOT_ANSWERED, STOPPED };
  */
 export const ACCESS_ENDED =
   "Access to save Gmail drafts on this account ended before this was answered.\n" +
-  "This call saved nothing. The owner can allow it again in Settings › Connections.";
+  "This call saved nothing. Only the owner can restore access.";
 export const CHANGED =
   "What this would do changed while the person was deciding, so their yes doesn't cover it. " +
   `${NOTHING_DONE} Ask again if it should still happen.`;
@@ -141,9 +142,10 @@ function cardWords(
 
 /**
  * What the card's words stand for, where the record can change it and leave the words the same: the
- * bot a name is, as a name can pass to another bot, and how the bot that `make_bot` makes will ask,
- * as it takes that from its maker; or the draft a call would save and the account it is on, which can
- * be renamed. A routine or a task needs none: a call names it by its id.
+ * bot a name is, as a name can pass to another bot, and the computer a message to it goes to; how the
+ * bot that `make_bot` makes will ask, as it takes that from its maker; or the draft a call would save
+ * and the account it is on, which can be renamed. A routine or a task needs none: a call names it by
+ * its id.
  */
 function standsFor(
   state: StateView,
@@ -155,7 +157,8 @@ function standsFor(
   const asked = draftAsked(state, tool, input);
   if (asked !== undefined) return JSON.stringify(asked);
   if (tool !== "message_bot" && tool !== "set_bot_model") return undefined;
-  return typeof input.bot === "string" ? botNamed(state.bots(), input.bot)?.id : undefined;
+  const bot = typeof input.bot === "string" ? botNamed(state.bots(), input.bot) : undefined;
+  return tool === "message_bot" && bot?.worksOn != null ? `${bot.id} ${bot.worksOn}` : bot?.id;
 }
 
 /**
@@ -281,7 +284,10 @@ export async function askPerson(
           if ((payload.action as RequestAction | undefined)?.accessEnded === true) closed.abort();
         });
   if (stop !== undefined)
-    record.pendingDrafts.set(requestId, { turnId, botId, connectionId: account! });
+    record.pendingDrafts.set(requestId, {
+      ...{ turnId, botId, connectionId: account! },
+      held: () => folderHeldNow(record, context.botsRoot, botId),
+    });
   const answer = await context
     .awaitAnswer(
       turnId,

@@ -9,7 +9,6 @@ import {
   sameStamp,
   sameSchedule,
   type BridgeCommand,
-  type ConnectionState,
   type Routine,
   type RoutineRunNow,
   type RoutineSchedule,
@@ -40,14 +39,6 @@ import { atStart, machineName } from "../format.ts";
 import { haptic } from "../haptics.ts";
 import type { RailNotice } from "../RailActions.tsx";
 import { ofBot, ROUTINE_SAID, UNDO } from "./words.ts";
-
-/**
- * Whether Delete goes at once, said with Undo: only on an engine that said, as it welcomed this
- * connection, that it keeps a deleted routine to put back. Anywhere else Delete asks first.
- */
-export function deletesAtOnce(connection: Pick<ConnectionState, "routineRestore">): boolean {
-  return connection.routineRestore === true;
-}
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 

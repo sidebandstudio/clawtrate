@@ -314,8 +314,10 @@ export const TASK_COMMANDS = {
     });
     return going;
   },
-  async stopRun(command, { client, mine }) {
-    await client.stopTurn(mine(command.key), command.runId);
+  async stopRun({ key, runId }, { client, mine }) {
+    // Home follows running chats without opening them so replies stay unread.
+    const runs = client.state.transcripts[key]?.runs;
+    await client.stopTurn(runs?.some((run) => run.id === runId) ? key : mine(key), runId);
   },
   // One still waiting here behind the ones before it (`Shown.queue`) never reaches the engine.
   async cancelQueued(command, { client, mine }) {
@@ -408,6 +410,7 @@ export const TASK_COMMANDS = {
       ...(message.files.length > 0 && sendId !== undefined && { sendId }),
     };
     const { editId } = command;
+    const { gatewayId: engineId } = client.state.connection;
     // Under an id it always goes as from an app that keeps quotes: one that doesn't is told before,
     // and before it keeps a copy without them (`look`), which `findSent` would take it out by.
     if ((command.look || editId !== undefined) && message.quotes?.length && !command.replyQuotes)
@@ -426,7 +429,8 @@ export const TASK_COMMANDS = {
         throw new GivenBack(error.message, "send-unsure");
       });
     }
-    for (const { id, ...info } of back.attachments) taken.set(id, { info, from: message.id });
+    for (const { id, ...info } of back.attachments)
+      taken.set(id, { info, engineId, from: message.id });
     return back;
   },
   // The chip's state comes from the engine's record, never from the press.

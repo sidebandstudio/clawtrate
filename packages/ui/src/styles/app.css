@@ -1887,6 +1887,9 @@ button.thread-link:hover {
   font-size: var(--text-sm);
   color: var(--text);
 }
+.load-note[data-tone="quiet"] {
+  background: var(--bg-bubble);
+}
 
 .list-note {
   margin: 6px 0 0;
@@ -2127,7 +2130,16 @@ button.thread-link:hover {
 }
 
 .msg[data-role="user"] .md code {
-  background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
+  background: color-mix(in srgb, var(--bubble-user-text) 12%, transparent);
+}
+
+/* A block of code there is the pane's own colour, as in a reply, and so are its words. */
+:is(.msg, .thread-msg)[data-role="user"] .md .reply-code {
+  color: var(--text);
+}
+
+:is(.msg, .thread-msg)[data-role="user"] .md .reply-code code {
+  background: none;
 }
 
 .msg[data-role="user"] .md li::marker {
@@ -3284,6 +3296,10 @@ button.thread-link:hover {
 
 .hidden-count {
   font-variant-numeric: tabular-nums;
+}
+
+.rail:not([data-width="pictures"]) .hidden-toggle .unread-dot {
+  margin-left: auto;
 }
 
 .hidden-list {
@@ -4531,6 +4547,11 @@ button.settings-card-open:hover {
   min-width: 0;
   font-size: var(--text-xs);
   color: var(--text-muted);
+}
+
+/* The app's words, never part of a selection of the code around them. */
+.reply-code > .unfold {
+  user-select: none;
 }
 
 .reply-code-copy {

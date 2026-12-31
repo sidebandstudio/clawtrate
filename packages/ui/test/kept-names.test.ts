@@ -57,7 +57,6 @@ const COPIED = [
   "Composer.tsx keptAnswers(was",
   "draft-answers.ts keptAnswers(key",
   "draft-why.ts storage().setItem(keptAt(key)",
-  "hand-to.ts storage().setItem(keptAt(key)",
   "kept-drafts.ts storage().setItem(name",
   "kept-drafts.ts storage().setItem(ENTRY + key",
   "kept-drafts.ts storage().setItem(WORDS_ALONE + key",
@@ -85,6 +84,11 @@ const COPIED = [
 const LEFT_OUT = {
   "What was typed, for no engine: a theme's description. The copy has only what is one engine's.": [
     "appearance/designer/session.ts keepWords(TYPED",
+  ],
+  "What moves the copy, and all else kept, to a copied Mac's own engine, and that it did.": [
+    "copied-words.ts kept.setItem(MOVED",
+    "copied-words.ts kept.setItem(name",
+    "copied-words.ts kept.setItem(now",
   ],
   "A draft an old version kept under an address: nobody can say whose it is. And what became of it.":
     [
@@ -120,10 +124,12 @@ const LEFT_OUT = {
     "work/FilesTab.tsx writePreference(`workspaceSort.${botId}`",
     "work/library-pins.ts writePreference(from",
     "work/library-pins.ts writePreference(key",
+    "work/live-computer.ts writePreference(key",
     "work/reader-find.ts writePreference(wrapKey(lines)",
   ],
   "What was open, seen or asked: the place in the app, and no words.": [
     "App.tsx writePreference(key",
+    "CopiedCard.tsx storage().setItem(CLOSED",
     'Shell.tsx writePreference("panel"',
     'Shell.tsx writePreference("workTab"',
     'apps/nav.ts writePreference("app"',
@@ -178,11 +184,20 @@ const NAMES = {
     "clawtrate.app-writes.ws://sample.invalid.gym:w1",
     "clawtrate.app-writes.e1.:w1",
     "clawtrate.app-writes.e1.gym:",
+    "clawtrate.copied-phones-closed",
+    "clawtrate.copied-words",
     "clawtrate.draft-copy-id",
     "clawtrate.draft-decided.ws://sample.invalid/ws|t1",
     "clawtrate.draft.ws://sample.invalid/ws|t1",
     "clawtrate.draft.kept/theme-question",
     "clawtrate.drafts-per-engine-since",
+    // A copied Mac moves these preferences, but the backup of unsent words excludes them.
+    "clawtrate.app",
+    "clawtrate.firstHome",
+    "clawtrate.hiddenMac",
+    'clawtrate.hiddenMac.["e1","t1"]',
+    "clawtrate.libraryPins:gateway:e1:wren",
+    "clawtrate.list.home1",
     "clawtrate.sidebarPictures",
     "clawtrate.voice",
   ],

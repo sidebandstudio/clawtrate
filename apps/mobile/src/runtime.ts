@@ -6,6 +6,7 @@ import {
   createStore,
   sha256Hex,
   utf8Bytes,
+  type BotDeleteOutcome,
   type BridgeCommand,
   type BridgeResultFor,
   type BridgeSession,
@@ -17,16 +18,18 @@ import {
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import { Settings } from "react-native";
 import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
+import { leavesHere } from "../../../packages/ui/src/gone-chat.ts";
 import { createArrangements, type Arrangements } from "./arrangements.ts";
 import { createAttached, type Attached } from "./attached.ts";
-import { historyStamps } from "./bot-files.ts";
+import { historyStamps, type HandedFileRead } from "./bot-files.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
 import { createOpenApps, type OpenApps } from "./open-apps.ts";
-import { engineClient, noEngine, type PhoneClient } from "./engine.ts";
+import { engineClient, noEngine, watchMachine, type PhoneClient } from "./engine.ts";
 import { engineCodes, forgetEngine, type EngineJoin, type SetupCodes } from "./engine-join.ts";
 import {
   DEVICE_SESSION_ENDED,
   ENGINE_ATTACHMENTS,
+  handedForSave,
   pairedDevicesHost,
   type PairedDevicesHost,
   type EngineClient,
@@ -48,7 +51,7 @@ import type { NoticeAnswer } from "./host/push.ts";
 import type { DocumentPreviews } from "./host/preview.ts";
 import type { ShareFile } from "./host/share.ts";
 import { READS_STORE, removeLegacyConversationSettings } from "./reads-store.ts";
-import { keepMachine, keptMachine } from "./kept-machine.ts";
+import { keepMachine, keptMachine, keptWithApp } from "./kept-machine.ts";
 import { createReadsForget, type ReadsForget, type ReadsStore } from "./reads.ts";
 import { createSampleBots, SAMPLE_READ_ONLY } from "./sample-bots.ts";
 import { SAMPLE_ROW_PROOF_ARG } from "./sample-bot-data.ts";
@@ -83,10 +86,12 @@ export type Runtime = {
   engineSession?: {
     computer: string;
     named: boolean;
+    /** Its engine runs only while Clawtrate is open on the computer, as it last said. */
+    withApp?: boolean;
     host: string;
     name: string;
     engineId?: string;
-    forget(replacement?: EngineSession, saved?: () => void): Promise<void>;
+    forget(replacement?: EngineSession, saved?: (session: EngineSession) => void): Promise<void>;
   };
   machines?: Store<readonly Runtime[]>;
   send: <C extends BridgeCommand>(
@@ -103,6 +108,10 @@ export type Runtime = {
   readOn: (items: readonly TranscriptItem[]) => ShownStamp;
   /** Offer a file in the system's share sheet (`host/share.ts`). */
   shareFile: ShareFile;
+  /** On an engine, a bot's file read a piece at a time, for Save alone: one of any size it sends. */
+  handedFile?: HandedFileRead;
+  /** iOS has adding to Photos off for the app. Asks nothing. */
+  photosOff: () => boolean;
   previews: DocumentPreviews;
   inlinePictures: ReturnType<typeof createInlinePictures>;
   /** The device switches' saves, kept while the app runs (`switch-saves.ts`). */
@@ -164,6 +173,8 @@ export const OTHER_WAY_MS = 5_000;
 let runtime: Runtime | null = null;
 let generation = 0;
 const machines = createStore<readonly Runtime[]>([]);
+/** The computer whose ended session just left the list, until the app has said so. */
+export const lostMachine = createStore<Runtime | null>(null);
 let arrangements: Arrangements;
 const phoneReads = createReadsForget(READS_STORE);
 const shownListeners = new Set<() => void>();
@@ -309,7 +320,7 @@ function createRuntime(
           folder: keptFolder(joined),
           device: ios.deviceModel()?.startsWith("iPad") ? "iPad" : "iPhone",
         }
-      : undefined,
+      : { drafts },
   );
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
@@ -361,7 +372,10 @@ function createRuntime(
         .forget(joined)
         .then(() => {
           keepMachine(READS_STORE, scope!, null);
-          if (machines.get().length > 1) removeMachine(ios, shown);
+          if (machines.get().length > 1) {
+            removeMachine(ios, shown);
+            lostMachine.set(shown);
+          }
         })
         .catch(() => {
           // The list's own subscription below skips an ended machine.
@@ -376,18 +390,23 @@ function createRuntime(
   // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`), and
   // a Wi-Fi session's way there with each welcome (`keepWay`).
   let keptName = joined && keptMachine(READS_STORE, scope!);
+  let withApp = joined !== null && keptWithApp(READS_STORE, scope!);
   let welcomes = client.state.connection.hello;
   if (engine && joined)
     client.store.subscribe(() => {
       const { status, gatewayName, hello } = client.state.connection;
       if (ended || status !== "connected") return;
+      const was = withApp;
       if (hello !== welcomes) {
         welcomes = hello;
         keepWay(engine.lan);
+        withApp = engine.withApp;
       }
-      if (!gatewayName || gatewayName === keptName) return;
-      keptName = gatewayName;
-      keepMachine(READS_STORE, scope!, gatewayName);
+      // A welcome may leave the computer out: what it says is then kept with the last name.
+      const name = gatewayName ?? keptName;
+      if (!name || (name === keptName && withApp === was)) return;
+      keptName = name;
+      keepMachine(READS_STORE, scope!, name, withApp);
     });
   // A fresh code for the same engine replaces just its old session.
   const join: EngineJoin = {
@@ -395,7 +414,7 @@ function createRuntime(
     deviceModel: ios.deviceModel,
     loopback: ios.simulator,
     learn: (code) => secrets.learn(ENGINE_CODE, code),
-    joined: async (at, device, name, engineId, pin, saved) => {
+    joined: async (at, device, name, engineId, pin, saved, said) => {
       const next = {
         host: at,
         id: device.id,
@@ -410,9 +429,16 @@ function createRuntime(
           (each) =>
             (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) === engineId,
         );
-      if (previous) return previous.engineSession!.forget(next, saved);
+      // The app's own engine can close before the session's first welcome: its name is kept now.
+      const keep = (session: EngineSession) => {
+        saved();
+        const under = sessionScope(session);
+        const computer = said.computer ?? keptMachine(READS_STORE, under);
+        if (computer) keepMachine(READS_STORE, under, computer, said.withApp);
+      };
+      if (previous) return previous.engineSession!.forget(next, keep);
       await ios.engineSessions.save(next);
-      saved();
+      keep(next);
       addMachine(ios, next, ended ? shown : undefined);
     },
   };
@@ -453,7 +479,22 @@ function createRuntime(
     if (command.type === "readUsage" && current)
       return (await client.readUsage(command, command.stamp, current)) as BridgeResultFor<C>;
     const engineId = engine?.state.connection.gatewayId;
-    const result = await holds.apply(command);
+    const leaves =
+      command.type === "archiveTask" || command.type === "deleteTask"
+        ? command.key
+        : command.type === "deleteBot"
+          ? command.botId
+          : null;
+    const stays = leaves !== null && engineId ? leavesHere(engineId, [leaves]) : null;
+    const result = await holds.apply(command).catch((error: unknown) => {
+      stays?.();
+      throw error;
+    });
+    if (command.type === "deleteBot") {
+      const outcome = result as BotDeleteOutcome;
+      const listed = outcome.kind === "unconfirmed" && outcome.listed === true;
+      if (listed || ["not-sent", "unread", "changed"].includes(outcome.kind)) stays?.();
+    }
     if (command.type === "createTask" && engineId && !ended)
       drafts.started(engineId, command.botId);
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
@@ -481,6 +522,8 @@ function createRuntime(
   let leaving: (() => void) | null = null;
   const away = (background: boolean) => {
     if (!background) {
+      // iOS stops the timers with the app: a close that is due comes first, so what it cuts off
+      // goes again as any.
       leaving?.();
       // The Keychain refuses writes while the phone is locked; what it refused then goes again.
       void drafts.reload().catch(() => {});
@@ -509,8 +552,13 @@ function createRuntime(
     // A message sent just before leaving is answered first. iOS suspends the app shortly after
     // it goes to the background; what still waits then goes again once when it comes back.
     const timer = setTimeout(close, AWAY_MS);
-    leaving = stop;
-    void engine!.idle().then(close);
+    const since = Date.now();
+    leaving = () => (Date.now() - since < AWAY_MS ? stop() : close());
+    // The files of one just sent are read before anything of it goes.
+    void attached
+      .handedOver()
+      .then(() => engine!.idle())
+      .then(close);
   };
   const shown: Runtime = {
     generation: ++generation,
@@ -523,6 +571,7 @@ function createRuntime(
     ...(engine && {
       engine: true as const,
       work: engine,
+      handedFile: (stamp, taskId, fileId) => handedForSave(engine, stamp, taskId, fileId),
       away,
       answer: (notice: NoticeAnswer) => {
         if (suspended) {
@@ -548,6 +597,9 @@ function createRuntime(
           get named() {
             return keptName !== null;
           },
+          get withApp() {
+            return withApp;
+          },
           get host() {
             return wifi?.kept.host ?? joined.host;
           },
@@ -563,7 +615,7 @@ function createRuntime(
                 if (next.kept)
                   await Promise.all([drafts.saveBeforePairing(), openApps.saveBeforePairing()]);
                 await ios.engineSessions.save(next, joined);
-                saved?.();
+                saved?.(next);
               });
               // A late answer on the old connection must not overwrite the new session's work.
               await Promise.all([drafts.handOver(), openApps.handOver()]);
@@ -579,6 +631,7 @@ function createRuntime(
             keepMachine(READS_STORE, scope!, null);
             forgetKept(engineId);
             documentThumbnails.clear();
+            if (machines.get().length === 1) await ios.forgetOpened();
             removeMachine(ios, shown);
           },
         },
@@ -589,6 +642,7 @@ function createRuntime(
     redactExcerpt: secrets.excerpt,
     readOn: reads.of,
     shareFile,
+    photosOff: ios.photosOff,
     previews,
     saves: createSwitchSaves(send, secrets.redact),
     drafts,
@@ -747,7 +801,7 @@ export function throttleSnapshots(
 export function useClawtrateState(): ClawtrateState {
   const { client } = useRuntime();
   const subscribe = useCallback(
-    (changed: () => void) => throttleSnapshots(client.store.subscribe, changed),
+    (changed: () => void) => throttleSnapshots(watchMachine(client.store), changed),
     [client],
   );
   return useSyncExternalStore(subscribe, client.store.get);

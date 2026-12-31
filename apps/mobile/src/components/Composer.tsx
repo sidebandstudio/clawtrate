@@ -50,9 +50,12 @@
 import {
   atMenuRows,
   isStopNow,
+  menuRowsOf,
   parseThreadLinkMarkdown,
+  rowsReadOn,
   sameStamp,
   takenBackSend,
+  trimTyped,
   THREAD_LINK_WORDS,
   TICK_MS,
   unansweredSend,
@@ -66,7 +69,6 @@ import {
   type TeamChat,
   type BotTeam,
   type QuestionCard,
-  type Run,
   type Transcript,
 } from "@clawtrate/core";
 import { CameBack, runningTurn, Withdrawn } from "@clawtrate/engine-client";
@@ -106,9 +108,10 @@ import {
   tasksRefusal,
 } from "../../../../packages/ui/src/menu-rows.ts";
 import { LINK_OFFER, onlyLink, usePastedLinks } from "../../../../packages/ui/src/pasted-links.ts";
-import { tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
+import { goneLinksNote, tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
 import {
   backTitle,
+  chatStop,
   COMPOSER_WORDS as W,
   composerView,
   draftExcerpt,
@@ -128,6 +131,8 @@ import { menuMaxHeight, scrubbedRow, shownRows } from "../presentation/composer-
 import { NOTICE_WORDS, stopNotices, type Notice } from "../presentation/endings.ts";
 import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
+import { tasksToCome } from "../presentation/access.ts";
+import { TASK_WORDS } from "../presentation/summary.ts";
 import {
   MODE_WORD_MAX,
   SEND_MENU_WORDS as M,
@@ -146,7 +151,7 @@ import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/
 import type { ColorToken } from "../theme/tokens.ts";
 import { Forgotten, type Chip } from "../attached.ts";
 import { CLOSED_SECRET, questionKey } from "../question-drafts.ts";
-import { bodyOf, named, type Drafts } from "../drafts.ts";
+import { bodyOf, named, type DraftNotice, type Drafts } from "../drafts.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
@@ -160,6 +165,7 @@ import {
 } from "../../../../packages/ui/src/team-chat/at-team.ts";
 import { TEAM_CHAT_WORDS } from "../../../../packages/ui/src/team-chat/words.ts";
 import { takesChats } from "../../../../packages/ui/src/whose.ts";
+import { FixedParts, noPart } from "./ComposerLine.tsx";
 import { ComposerMenu, SkillLine, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
 import { AppTag } from "./AppTile.tsx";
 import { DraftTaskChip } from "./ThreadLink.tsx";
@@ -303,13 +309,7 @@ const reasonBack = (drafts: Drafts, key: string, plain: string | null, unsure = 
   !drafts.setAside(key) ? plain : unsure ? `${W.mayHaveArrived} ${W.afterAnswer}` : W.afterAnswer;
 
 /** What the composer says above its field of a send or a Stop that didn't go as asked. */
-export type ComposerNotice = {
-  title: string;
-  reason: string | null;
-  answer?: { id: string; words: string };
-  /** Of the person's own doing (`takenBackSend`): a plain note, not an error. */
-  quiet?: true;
-};
+export type ComposerNotice = DraftNotice & { answer?: { id: string; words: string } };
 
 export type AppEdit = { id: string; remove: () => void };
 
@@ -336,6 +336,8 @@ export function Composer({
   asideAt = 0,
   outside,
   replyPreview,
+  over,
+  onFixed = noPart,
   fieldLines,
   fieldShortfall,
   notice: kept = null,
@@ -413,6 +415,10 @@ export function Composer({
   outside?: Outside;
   /** The reply bar in the attachments area above the field. */
   replyPreview?: ReactNode;
+  /** The chat's own lines over everything else here (`ComposerLine`), told once Send waits. */
+  over?: (asked: boolean) => ReactNode;
+  /** Told how tall each part here is that can't scroll: the box, and what stands of `over`. */
+  onFixed?: ((part: string, height: number) => void) | undefined;
   /** How many draft lines can fit before the field itself should scroll. */
   fieldLines?: number | undefined;
   /** How much room the chat above needs back from the field, or below zero has to spare. */
@@ -428,6 +434,7 @@ export function Composer({
   const links = useContext(ThreadLinksContext);
   const { c, scheme } = useTheme();
   const { fontScale, height } = useWindowDimensions();
+  const stack = stacked(fontScale);
   // Leave room for a drag above the answer bar even at the largest text size.
   const fieldPadding = fieldLines === 1 ? S["space-1"] : 10;
   const oneLine = fieldMaxHeight(fontScale, height, 1) + 2 * fieldPadding;
@@ -475,8 +482,11 @@ export function Composer({
     () => answer && questions.get(entryKey).sending,
   );
   const [focused, setFocused] = useState(false);
-  const [notice, setNotice] = useState(kept);
-  useEffect(() => onNotice?.(notice), [onNotice, notice]);
+  const [own, setNotice] = useState(kept);
+  // A message that came back says why with its draft, also after the chat was left (`Drafts.notice`).
+  const cameBack = useSyncExternalStore(drafts.subscribe, () => drafts.notice(draftKey));
+  const notice: ComposerNotice | null = own ?? cameBack;
+  useEffect(() => onNotice?.(own), [onNotice, own]);
   // Edit's too: the field takes the focus with nothing in it, so VoiceOver hears why.
   const asideSaid = useRef(asideAt);
   useEffect(() => {
@@ -551,7 +561,10 @@ export function Composer({
   const to = namedBot && team?.bots.find((each) => each.id === namedBot.botId && takesChats(each));
   const members = team?.info.members.map((member) => member.botId) ?? [];
   const picksBot = team?.chat.route === "open" && connection.handTo && (!visibleChip || !!namedBot);
-  const mayStop = !!view.stoppable || !!(team?.chat.atWork && connected && !wait);
+  const action =
+    taskKey && (view.stoppable || (team?.chat.atWork && connected && !wait))
+      ? chatStop(taskKey, name, view.stoppable?.id ?? null, team?.info.name)
+      : null;
   const teamLine =
     team && !answer && !chooseBot
       ? namedBot
@@ -675,7 +688,14 @@ export function Composer({
       ? menuAt(text.slice(0, caret), visibleChip !== null)
       : null;
   const at = typed && (typed.trigger === "@" || taskKey !== null) ? typed : null;
-  const menu = useMenuRead(taskKey, draftKey, at?.trigger ?? null, skill.hello, skill.writes);
+  const menu = useMenuRead(
+    taskKey,
+    draftKey,
+    at?.trigger ?? null,
+    skill.hello,
+    skill.writes,
+    at?.query ?? "",
+  );
   const slashRows = at?.trigger === "/" ? menu.rows : null;
   const rows =
     bot && menu.rows && at?.trigger === "@" && links && links.gatewayId === connection.gatewayId
@@ -722,7 +742,10 @@ export function Composer({
   const linkOffer = offer && redact(offer);
   const linkAway = elsewhere && redact(elsewhere);
   // At the largest text sizes a link fills the field and would push its own offer off the screen.
-  const mostLines = (linkOffer || linkAway) && accessibilitySize(fontScale) ? 1 : fieldLines;
+  // Settled or gone from the list: the chat's own line says so over the box (`SettledChat`).
+  const away = wait === "settled" || wait === "unlisted";
+  const mostLines =
+    (linkOffer || linkAway || away) && accessibilitySize(fontScale) ? 1 : fieldLines;
   useEffect(() => {
     if (linkOffer) say(linkOffer);
   }, [linkOffer]);
@@ -856,7 +879,10 @@ export function Composer({
       : []),
   ];
   const dismiss = (shown: readonly Notice[]) => {
-    if (shown.some((each) => each.stop === undefined)) setNotice(null);
+    if (shown.some((each) => each.stop === undefined)) {
+      setNotice(null);
+      if (!own) drafts.setNotice(draftKey, null);
+    }
     const stops = shown.filter((each) => each.stop !== undefined);
     if (stops.length > 0)
       setDismissedStops(
@@ -865,23 +891,22 @@ export function Composer({
   };
 
   // The run's own lifecycle says "Stopping" once core has it stopping (`useRunAnnouncement`).
-  const stop = (run: Run | null) => {
-    if (!taskKey) return;
+  const stop = () => {
+    if (!action) return;
     if (team) {
       const state = client.store.get();
       if (sendWait(opened, state) || !canOperate(state.connection)) return;
       say(redact(TEAM_CHAT_WORDS.stoppingSaid(team.info.name)));
-      void send({ type: "stopBotTeam", key: taskKey }).catch((error) =>
+      void send(action.command).catch((error) =>
         setNotice({
-          title: redact(TEAM_CHAT_WORDS.notStopped(team.info.name)),
+          title: redact(TEAM_CHAT_WORDS.notStopped(team.info.name, error)),
           reason: refusalWords(error, redact),
         }),
       );
       return;
     }
-    if (!run) return;
-    letGo(run.id);
-    void send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
+    if (view.stoppable) letGo(view.stoppable.id);
+    void send(action.command).catch(() => {});
   };
   // A Stop asked again, once per press, where the chat was opened and with write held.
   const asking = useRef(false);
@@ -962,7 +987,7 @@ export function Composer({
         key: taskKey,
         stamp: opened,
         questionId: card.id,
-        answers: { [card.questions[0]!.id]: [words.trim()] },
+        answers: { [card.questions[0]!.id]: [trimTyped(words)] },
       });
       questions.update(entryKey, (now) => ({ ...now, sent: true }));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -980,8 +1005,14 @@ export function Composer({
     }
   };
   const shownReply = asMessage ? (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-3"] }}>
-      <Txt testID="as-message" size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>
+    <View
+      style={{
+        flexDirection: stack ? "column" : "row",
+        alignItems: stack ? "flex-start" : "center",
+        gap: S["space-3"],
+      }}
+    >
+      <Txt testID="as-message" size={S["text-sm"]} color="text-muted" style={!stack && { flex: 1 }}>
         This goes as a message, not as the answer.
       </Txt>
       <Button
@@ -990,7 +1021,8 @@ export function Composer({
         label="Send as the answer"
         disabled={asMessage.submitting}
         onPress={() => {
-          drafts.set(draftKey, drafts.get(draftKey), undefined, undefined, asMessage.id);
+          if (drafts.get(draftKey) !== text || drafts.questionId(draftKey)) return;
+          drafts.set(draftKey, text, undefined, undefined, asMessage.id);
           void sendAnswer(asMessage);
         }}
       />
@@ -998,8 +1030,14 @@ export function Composer({
   ) : (
     reply
   );
+  // A last edit may arrive before React draws it. Only send what the field was checked for.
+  const unchanged = () =>
+    drafts.get(draftKey) === text &&
+    drafts.chip(draftKey) === chip &&
+    drafts.taskKeys(draftKey) === taskKeys &&
+    attached.get(draftKey) === attach.chips;
   const submit = (as: SendAs = pressedAs) => {
-    if (!hasContent || sending.current || sendReason !== null) return;
+    if (!hasContent || sending.current || sendReason !== null || !unchanged()) return;
     setClosed(true);
     if (firstMessage) return firstMessage.send(text);
     if (answer) return void sendAnswer(answer);
@@ -1026,12 +1064,12 @@ export function Composer({
     if (taskKey && !namedBot && !behindNow && !sendsAs(as, client.store.get().transcripts[taskKey]))
       return setNotice({ title: W.notSent, reason: W.changed });
     if (stopNow) {
-      if (!mayStop) {
+      if (!action) {
         setNotice({ title: W.stopNow, reason: W.stopNowWhy });
         return;
       }
       setText("");
-      stop(view.stoppable);
+      stop();
       return;
     }
     void deliver(text, chip, replyTo, quote, as);
@@ -1048,9 +1086,12 @@ export function Composer({
         // can't be read names no command, as on the desktop: the engine decides what one is.
         const known = links?.tasks.find((task) => task.botId === bot?.id) ?? links?.tasks[0];
         const rows = taskKey
-          ? await send({ type: "readComposerMenu", key: taskKey, trigger: "/" }).catch(() => null)
+          ? await send({ type: "readComposerMenu", key: taskKey, trigger: "/" }).then(
+              menuRowsOf,
+              () => null,
+            )
           : known
-            ? await client.readComposerMenu(known.key, "/").catch(() => null)
+            ? await client.readComposerMenu(known.key, "/").then(menuRowsOf, () => null)
             : null;
         refusal = tasksRefusal([], taskKeys.length, text, rows);
       }
@@ -1063,24 +1104,30 @@ export function Composer({
         setNotice({ title, reason: waitWords(waits, connection) });
         return false;
       }
-      return (
-        drafts.get(draftKey) === text &&
-        drafts.chip(draftKey) === chip &&
-        drafts.taskKeys(draftKey) === taskKeys &&
-        attached.get(draftKey) === attach.chips
-      );
+      return true;
     } catch (error) {
       setNotice({ title, reason: refusalWords(error, redact) });
       return false;
     }
   };
   const linkedBody = (token: MenuRow | null, words: string, hasFiles: boolean) => {
-    const plain = token?.kind === "bot" ? words.trim() : bodyOf(token, words);
+    const plain = bodyOf(token, words);
     if (taskKeys.length === 0) return { body: plain, keys: [] };
     // Offline, no list can make the links: the words wait with their tasks, never go without them.
     if (client.store.get().connection.status !== "connected") throw new Error(TASK_LINKS_OFFLINE);
     const stillHere = drafts.taskKeys(draftKey);
-    const linked = linkTasks(taskKeys.filter((key) => stillHere.includes(key)));
+    const wanted = taskKeys.filter((key) => stillHere.includes(key));
+    const linked = linkTasks(wanted);
+    // Left behind, a chip would go with a later message once its chat is back.
+    const gone = wanted.length - linked.length;
+    if (gone > 0)
+      throw new Error(
+        rowsReadOn(client.store.get()) === null
+          ? tasksToCome(client.store.get())
+            ? TASK_WORDS.stillLoading
+            : TASK_LINKS_OFFLINE
+          : goneLinksNote(Array(gone).fill(undefined))!,
+      );
     const body = withThreadLinks(plain, linked);
     if (!body.trim() && !hasFiles) throw new Error(THREAD_LINK_WORDS.gone);
     return { body, keys: linked.map(({ link }) => link.key) };
@@ -1100,7 +1147,10 @@ export function Composer({
     if (!bot) return;
     sending.current = true;
     const where = draftKey;
-    if ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(W.notSent))) {
+    if (
+      ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(W.notSent))) ||
+      !unchanged()
+    ) {
       sending.current = false;
       return;
     }
@@ -1225,6 +1275,9 @@ export function Composer({
         onSent?.(replyTo, messageId, replyTo ? chosen : null);
       } else if (makeThenSend) {
         say(first);
+        // A bot switch while the files are read must leave these links with this send.
+        const { body, keys } = linkedBody(token, words, true);
+        held.linked(keys, body);
         await attached.send(where, async (attachmentIds) => {
           // createTask takes neither files nor an app.
           const key =
@@ -1235,8 +1288,6 @@ export function Composer({
           // Refused, the task made for it stays, and Send again goes into it: a delete sent by
           // itself could go again after a reconnect, once someone wrote in it elsewhere.
           try {
-            const { body, keys } = linkedBody(token, words, true);
-            held.linked(keys, body);
             return await send({
               type: "sendMessage",
               key,
@@ -1306,18 +1357,18 @@ export function Composer({
         // The words come back first in the field, with their chip, in the same store change; their
         // passages and reply with them.
         settleQuotes(false);
-        held.back();
+        const back = held.back();
         if (replyTo && chosen) latest.current.onReply?.(replyTo, chosen);
         // Behind one that came back, they follow its words, and its notice says why.
         if (!(error instanceof CameBack)) {
           const quiet = takenBackSend(error);
           if (mounted.current && !quiet)
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-          setNotice({
+          drafts.setNotice(back, {
             title: backTitle(error, taskKey ? W.notSent : W.notStarted),
             reason: reasonBack(
               drafts,
-              where,
+              back,
               refusalWords(error, redact) || null,
               unsureSend(error),
             ),
@@ -1377,7 +1428,8 @@ export function Composer({
       !hasContent ||
       sending.current ||
       skill.pendingChip ||
-      attach.count > 0
+      attach.count > 0 ||
+      attach.view.sendReason !== null
     )
       return;
     if (wait !== null)
@@ -1385,7 +1437,10 @@ export function Composer({
     sending.current = true;
     setClosed(true);
     setNotice(null);
-    if ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(M.notStarted))) {
+    if (
+      ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(M.notStarted))) ||
+      !unchanged()
+    ) {
       sending.current = false;
       return;
     }
@@ -1424,7 +1479,7 @@ export function Composer({
           (each) =>
             each.status === "failed" &&
             each.botId === bot.id &&
-            each.text === body.trim() &&
+            each.text === body &&
             each.label === null,
         );
       if (refused) void send({ type: "dismissCreation", creationId: refused.id }).catch(() => {});
@@ -1438,13 +1493,13 @@ export function Composer({
       }
       // Not asked of the gateway: back first in the field. Refused, they already are.
       else if (!held.tracked()) {
-        held.back();
+        const back = held.back();
         const quiet = takenBackSend(error);
         if (mounted.current && !quiet)
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-        setNotice({
+        drafts.setNotice(back, {
           title: backTitle(error, M.notStarted),
-          reason: reasonBack(drafts, where, refusalWords(error, redact) || null, unsureSend(error)),
+          reason: reasonBack(drafts, back, refusalWords(error, redact) || null, unsureSend(error)),
           ...(quiet && { quiet }),
         });
       } else {
@@ -1454,7 +1509,7 @@ export function Composer({
         const pending = client.store
           .get()
           .creations.find(
-            (each) => each.botId === bot.id && each.text === body.trim() && each.label === null,
+            (each) => each.botId === bot.id && each.text === body && each.label === null,
           );
         if (pending) {
           setNotice({ title: M.notSure, reason: M.checking });
@@ -1617,13 +1672,14 @@ export function Composer({
         (message.text === skillCommand || message.text.startsWith(skillCommand + " ")),
     );
   const showMode = view.modeWord !== null && hasContent && items.length > 0;
+  const saysWait = asked !== null && wait !== null && !away;
   // What stands above the bar keeps the screen's own ground: only the bar floats over the chat.
   const above =
     !!teamLine ||
     !!linkOffer ||
     !!linkAway ||
     !!edit ||
-    (asked !== null && wait !== null) ||
+    saysWait ||
     returned ||
     lost ||
     notices.length > 0 ||
@@ -1642,33 +1698,34 @@ export function Composer({
       {W.stopping}
     </Txt>
   );
-  const stopButton = mayStop && (
+  const stopButton = action && (
     <Round
       // A press held while the next run starts must not stop that one.
       key={view.stoppable?.id}
       testID="stop"
-      label={redact(team ? TEAM_CHAT_WORDS.stop(team.info.name) : `Stop ${name}`)}
+      label={redact(action.name)}
       fill="bg-bubble"
-      onPress={() => stop(view.stoppable)}
+      onPress={stop}
     >
       <View style={{ width: 10, height: 10, borderRadius: 2.5, backgroundColor: c.text }} />
     </Round>
   );
 
   return (
-    <View style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-2"] }}>
-      <View
-        style={
-          above && {
-            gap: S["space-2"],
-            marginHorizontal: -S["space-4"],
-            paddingHorizontal: S["space-4"],
-            paddingBottom: S["space-2"],
-            backgroundColor: c.bg,
-          }
-        }
+    <View style={{ flexShrink: 1, paddingBottom: S["space-2"] }}>
+      {over && <FixedParts value={onFixed}>{over(asked !== null)}</FixedParts>}
+      <ScrollView
+        testID="composer-above"
+        alwaysBounceVertical={false}
+        keyboardShouldPersistTaps="always"
+        // What the bar leaves no room for scrolls, so the field and Send stay in reach.
+        style={{ flexGrow: 0, flexShrink: 1, ...(above && { backgroundColor: c.bg }) }}
+        contentContainerStyle={{
+          paddingHorizontal: S["space-4"],
+          ...(above && { gap: S["space-2"], paddingBottom: S["space-2"] }),
+        }}
       >
-        {asked && wait && (
+        {saysWait && (
           <View testID="composer-waits" style={{ gap: S["space-2"] }}>
             <Txt size={S["text-sm"]} color="text-muted">
               {waitWords(wait, connection)}
@@ -1849,6 +1906,7 @@ export function Composer({
             query={at.query}
             rows={menuRows?.filter(skill.available) ?? null}
             error={menu.error}
+            search={menu.search}
             onChoose={choose}
             onRetry={menu.retry}
             taken={attachmentsShown ? attachmentsHeight : 0}
@@ -1858,6 +1916,7 @@ export function Composer({
           view={attach.view}
           line={attach.line}
           onRemove={attach.remove}
+          onCameraAgain={attach.cameraAgain}
           onHeight={setAttachmentsHeight}
           reply={
             quotes.length > 0 ? (
@@ -1865,8 +1924,14 @@ export function Composer({
                 {shownReply}
                 <ComposerQuotes
                   quotes={quotes}
-                  onRemove={(id) => removeQuote(quotePlace, id)}
-                  onEdit={(id, comment) => editQuote(quotePlace, id, comment)}
+                  onRemove={(id) => {
+                    removeQuote(quotePlace, id);
+                    drafts.setNotice(draftKey, null);
+                  }}
+                  onEdit={(id, comment) => {
+                    editQuote(quotePlace, id, comment);
+                    drafts.setNotice(draftKey, null);
+                  }}
                 />
               </>
             ) : (
@@ -1914,10 +1979,14 @@ export function Composer({
             {commandRefusal}
           </Txt>
         )}
-      </View>
+      </ScrollView>
       <View
         testID="composer"
+        onLayout={({ nativeEvent }) =>
+          onFixed("composer", nativeEvent.layout.height + S["space-2"])
+        }
         style={{
+          marginHorizontal: S["space-4"],
           minHeight: 48,
           borderRadius: 24,
           borderWidth: 1,
@@ -1983,7 +2052,7 @@ export function Composer({
             // At the largest text sizes, centred on the field's last line rather than under it.
             <View
               style={
-                stacked(fontScale) && {
+                stack && {
                   // A one-line field is often shorter than the estimate: then its own height.
                   height: fieldHeight > 0 ? Math.min(oneLine, fieldHeight) : oneLine,
                   justifyContent: "center",

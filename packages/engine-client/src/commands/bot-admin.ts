@@ -323,6 +323,7 @@ export const BOT_ADMIN_COMMANDS = {
       return refused(RESTORE_REFUSED.elsewhere);
     // Back already, from another window or device.
     if (client.bot(botId)?.status === "ready") return { kind: "restored" };
+    const called = client.bot(botId)?.name;
     let bot: ShellBot | undefined;
     // A drop ends every wait below, and is said at once instead of after a reconnect.
     const over = new AbortController();
@@ -350,7 +351,8 @@ export const BOT_ADMIN_COMMANDS = {
     } finally {
       unwatch();
     }
-    if (bot?.status === "ready") return { kind: "restored" };
+    if (bot?.status === "ready")
+      return { kind: "restored", ...(bot.name !== called && { name: bot.name }) };
     const { message, again } = whyNotBack(bot);
     return refused(message, again);
   },
@@ -365,12 +367,16 @@ export const BOT_ADMIN_COMMANDS = {
       heldTo(client, command.stamp);
       const picture = pictureOf(command.avatar);
       if (picture === null) throw new Error("That isn't a picture.");
-      // Saved only while the engine has the picture Edit picture opened on.
-      if (command.read !== undefined && (await pictureNow(client, botId)) !== command.read) {
+      // Take the revision before the read: a newer shell can arrive while its answer is on the way.
+      const was = command.read === undefined ? undefined : client.bot(botId)?.pictureRev;
+      if (
+        command.read !== undefined &&
+        (command.read !== command.expected || (await pictureNow(client, botId)) !== command.read)
+      ) {
         throw new Error(PICTURE_REFUSED["picture-changed"]);
       }
       const sent = pictureDigest(command.avatar);
-      await client.command("bot.picture", { botId, picture });
+      await client.command("bot.picture", { botId, picture, was });
       // Read back after each change the shell shows, until the file is the one sent or failed.
       for (;;) {
         if ((await pictureNow(client, botId)) === sent) return { confirmed: true };

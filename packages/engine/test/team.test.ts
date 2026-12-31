@@ -6,13 +6,13 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Socket } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { hashText } from "../src/bots/files.ts";
-import { createBot } from "../src/bots/index.ts";
+import { createBot, taskNotesFile } from "../src/bots/index.ts";
 import { macControlRequest } from "../src/bots/mac-level.ts";
 import { stopAskingRequest } from "../src/bots/stop-asking.ts";
 import { botCallers, botReaders, createBotResolver } from "../src/bots/work.ts";
@@ -39,6 +39,7 @@ import { MANAGING, OWNERS_CHANGES, TOOLS } from "../src/tools/server.ts";
 import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import { createUploads } from "../src/tools/uploads.ts";
+import { waitsForWords } from "../src/turns/commands.ts";
 import {
   askedBy,
   asksForWords,
@@ -953,7 +954,7 @@ describe("#3617: what each role may ask for", () => {
         expect(
           await request(sam, "command", kind, { messageId, taskId: e.chat(e.ada, MEMBERS) }),
         ).toMatchObject(REFUSED);
-      // Stopping a run that waits takes its message back.
+      // After a Stop of a run that waits, its message never runs.
       expect(
         await request(sam, "command", "turn.stop", { turnId: turnOf(messageId) }),
       ).toMatchObject(REFUSED);
@@ -1650,6 +1651,28 @@ describe("#3617: what each role may ask for", () => {
         e.db.exec("UPDATE people SET name = 'kit' WHERE name = 'sam'");
         e.db.exec("UPDATE people SET name = 'sam' WHERE name = 'robin'");
       }
+  });
+
+  it("#6218: a Stop of a run that waits again keeps its message and says who stopped it, and a Member's is refused on someone else's", async () => {
+    const e = engine();
+    const { sam, kit, me } = await apps(e);
+    const { taskId, turnId } = e.working(e.ada, OWNERS);
+    e.commit("turn.requeue", { turnId });
+    const before = await snapshotOf(me, taskId);
+    expect(before.turns).toMatchObject([{ id: turnId, status: "queued" }]);
+    expect(await request(sam, "command", "turn.stop", { turnId })).toMatchObject(
+      only("change this message"),
+    );
+    expect(await snapshotOf(me, taskId)).toMatchObject({
+      turns: [{ id: turnId, status: "queued" }],
+      messages: before.messages.map(({ id }) => ({ id })),
+    });
+    for (const _ of [1, 2])
+      expect(await request(kit, "command", "turn.stop", { turnId })).toMatchObject({ ok: true });
+    const { turns, messages } = await snapshotOf(me, taskId);
+    expect(turns).toMatchObject([{ id: turnId, status: "stopped" }]);
+    expect(messages.map(({ id }) => id).slice(0, -1)).toEqual(before.messages.map(({ id }) => id));
+    expect(messages.at(-1)).toMatchObject({ role: "system", text: "kit stopped this." });
   });
 
   it("#3617: a Stop of a run its time limit was stopping already says who stopped it, once, in a bot team's chat too", async () => {
@@ -2567,6 +2590,8 @@ describe("#3617: what each role may ask for", () => {
       "bot.restore",
       "bot.purge",
       "checkin.create",
+      "checkin.team.create",
+      "checkin.team",
       "checkin.update",
       "checkin.enable",
       "checkin.disable",
@@ -3889,6 +3914,119 @@ describe("#3617: a turn that holds a Member's words", () => {
   });
 });
 
+describe("#6968: whose message waits, said before it is sent", () => {
+  /** A device for each of `people`, all following the list of chats. */
+  async function lists(
+    e: ReturnType<typeof engine>,
+    people: (string | null)[],
+    scopes: Scope[] = DEVICES,
+  ) {
+    const tokens = people.map((person) => deviceOf(e, person, scopes));
+    const { port } = await serve(e.record);
+    const peers = [await owner(port)];
+    for (const credential of tokens) peers.push((await welcomed(port, { credential })).peer);
+    const last = new Map<Peer, Frame>();
+    for (const peer of peers) peer.send({ t: "follow", stream: "shell" });
+    /** The chat as each connection was last sent it, by what it was sent on its own. */
+    const rows = async (taskId: string) => {
+      const found: Frame[] = [];
+      for (const peer of peers) {
+        peer.send({ t: "ping" });
+        await until(peer, (frame) => {
+          if (frame.t === "shell") last.set(peer, frame);
+          return frame.t === "pong";
+        });
+        const { tasks } = last.get(peer)!;
+        found.push((tasks as Frame[]).find(({ id }) => id === taskId)!);
+      }
+      return found;
+    };
+    const waits = async (taskId: string) =>
+      (await rows(taskId)).map(({ sendsApart }) => sendsApart === true);
+    /** Whether a message sent there now waits. */
+    const sent = async (peer: Peer, taskId: string) => {
+      const { made } = await request(peer, "command", "message.send", { taskId, text: "And?" });
+      const id = (made as string[])[0]!;
+      return e.record.view((state) => state.turnOfMessage(id)?.status === "queued");
+    };
+    return { peers, rows, waits, sent };
+  }
+
+  it("#6968: each person is told as the run's words change, on every device of theirs, and only in a chat they can write in", async () => {
+    const e = engine();
+    addPerson(e.db);
+    const sams = e.working(e.ada, MEMBERS);
+    const { peers, waits, sent } = await lists(e, ["sam", "sam", null]);
+    expect(await waits(sams.taskId)).toEqual([false, false, false, false]);
+    expect(await sent(peers[1]!, sams.taskId)).toBe(false);
+    // The owner's answer is in the run now: it is nobody's to add to.
+    e.joins(sams, OWNERS);
+    expect(await waits(sams.taskId)).toEqual([false, true, true, false]);
+    expect(await sent(peers[2]!, sams.taskId)).toBe(true);
+    e.end(sams.turnId);
+    expect(await waits(sams.taskId)).toEqual([false, false, false, false]);
+    // The one that waited is all Sam's.
+    e.begin(e.record.view((state) => state.activeTurns(sams.taskId))[0]!.id);
+    expect(await waits(sams.taskId)).toEqual([false, false, false, false]);
+  });
+
+  it("#6968: a Member isn't told that the owner's run holds someone else's words, nor why their own message waits", async () => {
+    const e = engine();
+    addPerson(e.db);
+    const mine = e.working(e.ada, OWNERS);
+    const sams = e.working(e.ada, MEMBERS);
+    const { rows, waits } = await lists(e, ["sam"]);
+    const before = (await rows(sams.taskId))[1]!;
+    const seen = (await rows(mine.taskId))[1]!;
+    e.joins(mine, MEMBERS);
+    e.joins(sams, OWNERS);
+    expect(await waits(mine.taskId)).toEqual([true, false]);
+    expect(Object.keys((await rows(mine.taskId))[1]!).sort()).toEqual(Object.keys(seen).sort());
+    const now = (await rows(sams.taskId))[1]!;
+    const { sendsApart, ...rest } = now;
+    expect(sendsApart).toBe(true);
+    expect(Object.keys(rest).sort()).toEqual(Object.keys(before).sort());
+  });
+
+  it("#6968: a message waits beside a run of words nobody is recorded for, and beside one begun with more rights than it is sent with", async () => {
+    const e = engine();
+    addPerson(e.db);
+    addPerson(e.db, "kit", "manager");
+    // The owner is known by what they send first.
+    e.working(e.ada, OWNERS);
+    const carried = e.send(e.chat(e.ada, OWNERS));
+    const kits = e.working(e.ada, MANAGERS);
+    // A device of Kit's that may only send messages.
+    const { peers, waits, sent } = await lists(e, ["kit"], ["read", "operate"]);
+    expect(await waits(carried.taskId)).toEqual([true, false]);
+    expect(await sent(peers[0]!, carried.taskId)).toBe(true);
+    expect(await waits(kits.taskId)).toEqual([false, true]);
+    expect(await sent(peers[1]!, kits.taskId)).toBe(true);
+    // Once Kit is a Member, so are the words of that run.
+    e.db.exec("UPDATE people SET role = 'member' WHERE id = 'kit'");
+    e.chat(e.ada, OWNERS);
+    expect(await waits(kits.taskId)).toEqual([false, false]);
+    expect(await sent(peers[1]!, kits.taskId)).toBe(false);
+  });
+
+  it("#6968: only chats with a run under way are looked at, and none with one person and no call", () => {
+    const e = engine();
+    for (let n = 0; n < 20; n++) e.chat(e.ada, OWNERS);
+    const mine = e.working(e.ada, OWNERS);
+    const looked = () =>
+      e.record.view((state) => {
+        const at: string[] = [];
+        const runningTurn = (id: string) => (at.push(id), state.runningTurn(id));
+        const sender = { from: OWNERS, isTheirs: () => true };
+        expect(waitsForWords({ ...state, runningTurn }, sender)).toEqual([]);
+        return at;
+      });
+    expect(looked()).toEqual([]);
+    addPerson(e.db);
+    expect(looked()).toEqual([mine.taskId]);
+  });
+});
+
 describe("#3617: who answered a request", () => {
   it("#3617: a request keeps who answered it, typed, allowed or denied, and nobody for an unmarked device or the engine's own close", () => {
     const e = engine();
@@ -4730,16 +4868,25 @@ describe("#3617: the owner's profile on a shared engine", () => {
       const note = { scope: "task", text };
       const said = (await e.call({ taskId, turnId }, rememberTool, note, elsewhere)).text;
       const setup = await resolver.preview(e.ada, taskId);
-      expect(said.includes("too long")).toBe(!setup!.instructions.includes(text));
+      const notes = setup!.parts!.find((part) => part.scope === "task")!;
+      expect(notes.text).toContain(text);
+      expect(said.includes("too long")).toBe(notes.cut);
       const { value } = botReaders(options)["bot.memory"]!({ botId: e.ada }, signal) as {
         value: { items: MemoryEntry[] };
       };
-      const listed = value.items.find((item) => item.taskId === taskId && item.text === text);
-      expect(listed?.leftOut === true).toBe(said.includes("too long"));
+      const listed = value.items.filter((item) => item.taskId === taskId);
+      expect(listed.some((item) => item.leftOut)).toBe(said.includes("too long"));
       return said;
     };
-    // The bot's own memory leaves room for a few notes, or for most of the profile.
-    writeFileSync(join(botsRoot, e.ada, "MEMORY.md"), `- ${"Dry soil ".repeat(160)}\n`.repeat(10));
+    const chatNotes = (taskId: string) => {
+      const file = join(botsRoot, e.ada, taskNotesFile(taskId));
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, `- ${"Book a train ".repeat(90)}\n`.repeat(4));
+    };
+    // The bot's own memory leaves room for all a chat's notes, or for the profile.
+    writeFileSync(join(botsRoot, e.ada, "MEMORY.md"), `- ${"Dry soil ".repeat(160)}\n`.repeat(6));
+    chatNotes(mine.taskId);
+    chatNotes(theirs.taskId);
     about(0);
     expect(await told(mine.taskId, mine.turnId, "Book on Friday.")).not.toContain("too long");
     const short = await told(theirs.taskId, theirs.turnId, "Water at six.");
@@ -4756,6 +4903,7 @@ describe("#3617: the owner's profile on a shared engine", () => {
     expect(await told(mine.taskId, joined.turnId, "Book on Tuesday.")).not.toContain("too long");
     // Nor is any turn of a bot on another computer.
     const own = e.working(e.ada, OWNERS);
+    chatNotes(own.taskId);
     expect(await told(own.taskId, own.turnId, "Pack a map.")).toContain("too long");
     e.db.prepare("UPDATE bots SET works_on = 'garden' WHERE id = ?").run(e.ada);
     expect(await told(own.taskId, own.turnId, "Pack a hat.", true)).not.toContain("too long");
@@ -4769,9 +4917,12 @@ describe("#3617: the owner's profile on a shared engine", () => {
       join(e.botsRoot, e.ada, "MEMORY.md"),
       `- ${"Dry soil ".repeat(200)}\n`.repeat(10),
     );
+    const notes = join(e.botsRoot, e.ada, taskNotesFile(theirs.taskId));
+    mkdirSync(dirname(notes), { recursive: true });
+    writeFileSync(notes, `- ${"Dry soil ".repeat(200)}\n`.repeat(3));
     const note = { scope: "task", text: "Water at six." };
     expect((await e.call(theirs, rememberTool, note)).text).toBe(
-      "Remembered in this task's notes: Water at six. But your memory is too long. At the start of a turn you get only its first part, so you won't see this note next time. Tell the person that it's too long.",
+      "Remembered in this task's notes: Water at six. But your memory is too long. At the start of a turn you get only part of it, this note but not every other one. Tell the person that it's too long.",
     );
   });
 

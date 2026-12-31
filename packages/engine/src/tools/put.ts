@@ -1,10 +1,10 @@
 // A person's files, put with the `file.put` calls before a message carries them. These kinds are
 // not in the scope table: the engine commits them for the calls that take the bytes in.
+import { nameRefusal } from "@clawtrate/core";
 import type { DatabaseSync } from "node:sqlite";
 import { speakerColumns, type From } from "../turns/speaker.ts";
 import type { Decider, NewEvent, Projector, StateView, StoredEvent, TaskFile } from "../types.ts";
 import {
-  MAX_FILE_NAME_BYTES,
   MAX_MESSAGE_FILES,
   MAX_SENT_FILE_BYTES,
   MAX_TASK_FILE_BYTES,
@@ -41,19 +41,7 @@ export interface StoredFile extends TaskFile {
 
 const HASH = /^[0-9a-f]{64}$/;
 
-/**
- * Why a file's name is refused, or undefined for one kept as it is. It is a name only: it never
- * holds a separator, a control or format character, a line or paragraph separator, or a name a
- * folder has of its own.
- */
-export function nameRefusal(name: unknown): string | undefined {
-  if (typeof name !== "string" || name.trim() === "") return "A file needs a name.";
-  if (Buffer.byteLength(name) > MAX_FILE_NAME_BYTES) return "That file's name is too long.";
-  if (/[/\\:\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name) || name === "." || name === "..") {
-    return "That file's name has a character a name can't have.";
-  }
-  return undefined;
-}
+export { nameRefusal };
 
 export const toStored = (row: Record<string, unknown>): StoredFile => ({
   id: String(row.id),
@@ -149,20 +137,21 @@ export type NamedFile = TaskFile & { from?: string };
  * The files a message sent to the task names, from their ids, or why they are refused. With
  * `sending` (`message.send`'s), an id may also name a held file (`StateView.heldFile`), which counts
  * against the task's room and the files waiting as a file of its size put now does; with `keeping`
- * (`file.keep`'s) none may. Every waiting file a message takes is named here, so here alone, with a
- * team, it takes none of someone else's.
+ * (`file.keep`'s) none may. With `again` they are all those of a run sent again, however many. Every
+ * waiting file a message takes is named here, so here alone, with a team, it takes none of someone
+ * else's.
  */
 export function messageFiles(
   state: StateView,
   taskId: string,
   ids: unknown,
-  sending?: { from: From | undefined; keeping?: true },
+  sending?: { from: From | undefined; keeping?: true; again?: true },
 ): { files: NamedFile[] } | { refused: string } {
   if (ids === undefined) return { files: [] };
   if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
     return { refused: "A message's files are named by their ids." };
   }
-  if (ids.length > MAX_MESSAGE_FILES) {
+  if (ids.length > MAX_MESSAGE_FILES && !sending?.again) {
     return { refused: `A message carries at most ${MAX_MESSAGE_FILES} files.` };
   }
   if (new Set(ids).size !== ids.length) return { refused: "A file is named twice." };

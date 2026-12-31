@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   ClaudeAdapter,
   type ClaudeAdapterOptions,
@@ -102,7 +103,12 @@ async function firstRuns() {
   const version = Promise.withResolvers<{ code: number; stdout: string; stderr: string }>();
   const startProgram: StartProgram = () => ({ ended: version.promise, stop() {} });
   const clock = manualClock();
-  const record = testRecord(recordPath(), { newId: randomUUID });
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
+  // The record's bot is on Claude Code as well, so its runs are on the bot's own plan.
+  const db = new DatabaseSync(path);
+  db.exec("UPDATE bots SET agent = 'claude'");
+  db.close();
   const runner = createTurnRunner({
     record,
     agents: new Map([
@@ -155,6 +161,13 @@ async function firstRuns() {
   const statuses = () => turns().map((turn) => turn.failureKind ?? turn.status);
   const stop = (turnId: string) =>
     record.commit({ id: randomUUID(), kind: "turn.stop", payload: { turnId }, at: clock.now() });
+  /** Try again on the message `messageId`, as an app sends it. */
+  const again = (messageId: string) => {
+    const { text } = sent().find((each) => each.id === messageId)!;
+    const payload = { taskId, text, again: messageId };
+    return record.commit({ id: randomUUID(), kind: "message.send", payload, at: clock.now() })
+      .receipt;
+  };
   /** Send now on the waiting message `text`. */
   const sendNow = (text: string) => {
     const messageId = sent().find((each) => each.text === text)!.id;
@@ -167,6 +180,7 @@ async function firstRuns() {
       programs,
       clock,
       send,
+      again,
       sendNow,
       times,
       statuses,
@@ -243,6 +257,24 @@ it("#6228: a message Claude Code took before it ended stays in that run and isn'
   await settled();
   expect(e.statuses()).toEqual(["process-ended"]);
   expect(e.times("Extra")).toBe(1);
+});
+
+it("#6185: a message Claude Code took and never answered goes along with Try again, once", async () => {
+  const e = await endsWithExtra(["queued", "started"]);
+  const first = e.sent()[0]!.id;
+  const { error, made } = e.again(first);
+  expect(error).toBeNull();
+  // Pressed once more, it is the message the first press made.
+  expect(e.again(first)).toMatchObject({ error: null, made: [made[0]] });
+  const words = e.sent().flatMap(({ role, text }) => (role === "person" ? [text] : []));
+  expect(words).toEqual(["First", "Extra", "First\n\nExtra"]);
+  e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+  await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+  await vi.waitFor(() => expect(e.programs[1]!.got).toHaveLength(1));
+  e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+  await settled();
+  expect(e.times("Extra")).toBe(2);
+  expect(e.programs).toHaveLength(2);
 });
 
 it("#6093: a message given to a Claude Code that never says what it takes isn't given again when it ends", async () => {
@@ -396,6 +428,68 @@ it("#6186: when Claude Code never says anything and ends, the message its run be
   expect(e.statuses()).toEqual(["process-ended", "process-ended", "running"]);
   expect(e.turns()[1]).toMatchObject({ failureMessage: line });
 });
+
+it("#6186: when Claude Code says after a while that it took the first message and then ends, only one sent in after it goes again", async () => {
+  const e = await threeWait(["Second"]);
+  e.at.next = () => {};
+  await e.opens(2);
+  await e.passes(START_ANSWER_MS);
+  await e.given({ Second: 1 });
+  const [program] = e.programs.slice(1);
+  const [uuid] = program!.uuids;
+  program!.says({ type: "command_lifecycle", state: "started", command_uuid: uuid });
+  e.send("Extra");
+  await e.given({ Extra: 1 });
+  program!.ends();
+  await vi.waitFor(() =>
+    expect(e.statuses()).toEqual(["process-ended", "process-ended", "queued"]),
+  );
+  // It had the first one: nothing to check.
+  expect(e.turns()[1]).toMatchObject({ handed: true, failureMessage: null });
+  await settled();
+  e.at.next = (next) => next.starts();
+  await e.opens(3);
+  await e.given({ Second: 1, Extra: 2 });
+});
+
+it.each<[string, number, (e: Awaited<ReturnType<typeof firstRuns>>) => void]>([
+  ["at once", 0, (e) => e.version.resolve({ code: 1, stdout: "", stderr: "" })],
+  ["nine seconds later", 9000, (e) => e.version.resolve({ code: 1, stdout: "", stderr: "" })],
+  // Its version is asked from just before those 30 seconds are over, for ten more.
+  ["never", 9998, (e) => e.clock.advance(1)],
+])(
+  "#6186: a message whose Claude Code ended just before its time to start was over waits and goes again, once, its version known %s",
+  async (_, ms, over) => {
+    const e = await firstRuns();
+    e.programs[0]!.says({ type: "system", subtype: "init", tools: [], mcp_servers: [] });
+    e.send("Second", true);
+    e.programs[0]!.ends();
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued"]));
+    await settled();
+    e.at.next = () => {};
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+    await settled();
+    e.clock.advance(START_ANSWER_MS - 1);
+    await settled();
+    e.programs[1]!.ends();
+    await settled();
+    e.clock.advance(1);
+    await settled();
+    e.clock.advance(ms);
+    await settled();
+    expect(e.turns()[1]).toMatchObject({ status: "running", handed: false });
+    over(e);
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued"]));
+    expect(e.turns()[1]).toMatchObject({ handed: false });
+    expect(e.times("Second")).toBe(0);
+    await settled();
+    e.at.next = (program) => program.starts();
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.times("Second")).toBe(1));
+    expect(e.programs).toHaveLength(3);
+  },
+);
 
 it("#6186: Stop while Claude Code starts ends the run at once, and its message is kept and never given", async () => {
   const e = await threeWait();

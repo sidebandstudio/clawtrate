@@ -943,8 +943,9 @@ describe("the main process's own part of a quit", () => {
 
   it("#4124: every quit asks in one place, and shutting the Mac down asks nothing, even while a quit is held", () => {
     // The shortcut, the Dock, the app's menu and the menu bar's Quit all end in `before-quit`.
-    // Restart to Update and the move to Applications (#5730) ask there too, before they quit.
-    expect(main.match(/confirmQuit\(/g)).toHaveLength(4);
+    // Restart to Update and the move to Applications (#5730) ask there too, before they quit, and
+    // on Windows the window as it closes.
+    expect(main.match(/confirmQuit\(/g)).toHaveLength(5);
     expect(part('app.on("before-quit", (event)', "\n});")).toContain(
       "const choice = confirmQuit();",
     );
@@ -1138,3 +1139,27 @@ it("#7988: Restart only asks again for work the window did not name", () => {
     "Quit and lose 1 unsent attachment and changes on 1 page?",
   ]);
 });
+
+it.each([
+  ["a quit", false],
+  ["Restart", true],
+])(
+  "#8609: when the question of %s fails it is Cancel, and the next one asks again",
+  async (_, update) => {
+    const show = vi.fn(() => Promise.reject(new Error("no dialog")));
+    const stayed = vi.fn();
+    const quit = vi.fn();
+    const own = engine({ Otto: ["running"] });
+    const ask = quitAsker({
+      now: () => ({ own, background: null }),
+      ...{ show, stayed, quit, caughtUp: async () => {} },
+    });
+    for (const times of [1, 2]) {
+      const answer = ask(update);
+      if (update) expect(await answer).toBe("cancel");
+      else await vi.waitFor(() => expect(stayed).toHaveBeenCalledTimes(times));
+      expect(show).toHaveBeenCalledTimes(times);
+    }
+    expect(quit).not.toHaveBeenCalled();
+  },
+);

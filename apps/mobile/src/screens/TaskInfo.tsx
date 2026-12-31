@@ -12,6 +12,7 @@ import {
   type TaskFileList,
   type Transcript,
   type WorkspacePage,
+  takesAnswer,
 } from "@clawtrate/core";
 import {
   useCallback,
@@ -54,9 +55,10 @@ import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { VirtualScreen } from "../components/VirtualScreen.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { Button, PhoneSettings, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
-import { createViewer } from "../host/share.ts";
+import { createViewer, SHARE_WORDS } from "../host/share.ts";
+import { sendableDecisions } from "../../../../packages/ui/src/cards/model.ts";
 import { canLoadHere } from "../presentation/bot-files.ts";
 import { isNotAvailable, NOT_YET } from "../not-available.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
@@ -263,19 +265,25 @@ function Trouble({
   retry,
   online,
   preview = false,
+  onPhotosOn,
 }: {
   text: string;
   /** Null where the refusal says asking again won't help. */
   retry: (() => void) | null;
   online: boolean;
   preview?: boolean;
+  onPhotosOn?: () => void;
 }) {
+  const { photosOff } = useRuntime();
   useEffect(() => {
     if (!preview) announce(text);
   }, [preview, text]);
   return (
     <View testID="task-files-error" style={{ gap: S["space-2"], alignItems: "flex-start" }}>
       <Txt>{text}</Txt>
+      {text === SHARE_WORDS.photosOff && (
+        <PhoneSettings onReturn={() => photosOff() || onPhotosOn?.()} />
+      )}
       {retry && <Button label="Try again" onPress={retry} disabled={!online} style={target} />}
     </View>
   );
@@ -378,12 +386,20 @@ function Folder({
   pages: Map<string, { connectedAt: number; page: WorkspacePage }>;
   preview: boolean;
 }) {
-  const { send, redact } = useRuntime();
+  const { send, redact, engine } = useRuntime();
   const [sort, setSort] = useState<Sort>("name");
-  const load = useCallback(
-    () => send({ type: "listWorkspace", botId: bot.id, path, offset: 0 }),
-    [send, bot.id, path],
-  );
+  // How many entries were on screen, also before a file here was opened: read again, the folder is
+  // read as far.
+  const loaded = useRef(pages.get(path)?.page.entries.length ?? 0);
+  const load = useCallback(async () => {
+    const read = (offset: number) => send({ type: "listWorkspace", botId: bot.id, path, offset });
+    let page = await read(0);
+    while (page.nextOffset < page.totalEntries && page.entries.length < loaded.current) {
+      const next = await read(page.nextOffset);
+      page = { ...next, entries: [...page.entries, ...next.entries] };
+    }
+    return page;
+  }, [send, bot.id, path]);
   const folder = useFileRead<WorkspacePage>(
     preview ? { ...scope, connectedAt: null } : scope,
     load,
@@ -392,8 +408,9 @@ function Folder({
   const cached = pages.get(path);
   const page = preview && cached?.connectedAt === scope.connectedAt ? cached.page : folder.value;
   useLayoutEffect(() => {
-    if (!preview && folder.value && folder.readOn !== null)
-      pages.set(path, { connectedAt: folder.readOn, page: folder.value });
+    if (preview || !folder.value || folder.readOn === null) return;
+    pages.set(path, { connectedAt: folder.readOn, page: folder.value });
+    loaded.current = folder.value.entries.length;
   }, [folder.readOn, folder.value, pages, path, preview]);
   const online = scope.connectedAt !== null;
   const marks = workspaceMarks(list, changeMarks(transcript));
@@ -447,9 +464,12 @@ function Folder({
         })}
       {page && page.nextOffset < page.totalEntries && (
         <>
-          <Txt color="text-muted">
-            {page.entries.length} of {page.totalEntries} items
-          </Txt>
+          {/* The engine gives no count before a folder's last page. */}
+          {!engine && (
+            <Txt color="text-muted">
+              {page.entries.length} of {page.totalEntries} items
+            </Txt>
+          )}
           <Button
             label="Show more"
             onPress={() =>
@@ -683,7 +703,14 @@ function Reader({
         </View>
       )}
       {previewError?.file === value && <Txt>{previewError.message}</Txt>}
-      {shareError !== null && <Trouble text={shareError} retry={share} online={canShare} />}
+      {shareError !== null && (
+        <Trouble
+          text={shareError}
+          retry={share}
+          online={canShare}
+          onPhotosOn={() => setShareError(null)}
+        />
+      )}
       {(failed !== null || imageFailed || value?.status === "missing") && (
         <Trouble
           text={redact(
@@ -700,9 +727,13 @@ function Reader({
       )}
       {read.loading && <Txt color="text-muted">Opening…</Txt>}
       {!value && !online && <Txt color="text-muted">{notConnected(machine)}</Txt>}
-      {body?.kind === "note" && value?.status !== "failed" && value?.status !== "missing" && (
-        <Txt>{redact(body.text)}</Txt>
-      )}
+      {body?.kind === "note" &&
+        value?.status !== "failed" &&
+        value?.status !== "missing" &&
+        // Preview, above, is how a document is seen.
+        !(document && value?.status === "content" && value.kind === "document") && (
+          <Txt>{redact(body.text)}</Txt>
+        )}
       {body?.kind === "text" && (
         <View testID="task-file-text">
           {body.markdown ? (
@@ -876,6 +907,15 @@ export function TaskInfo({
     : state.connection.macComputer && !state.connection.macAccessOnly && bot.canUseMac !== undefined
       ? "paired"
       : "unavailable";
+  const settingsCard =
+    task?.macNeeds && state.connection.canApprove
+      ? transcript?.approvals.find(
+          (card) =>
+            card.action?.computer === task.macNeeds &&
+            takesAnswer(card) &&
+            sendableDecisions(card, false, state.connection).has("allow-once"),
+        )?.id
+      : undefined;
   const version = transcript ? finishedChanges(transcript) : 0;
   const taskKey = task?.key ?? null;
   const load = useCallback(
@@ -1071,6 +1111,7 @@ export function TaskInfo({
                   taskKey={task.key}
                   mode={screen}
                   needs={task.macNeeds}
+                  settingsCard={settingsCard}
                   stamp={{ ...opened, hello: state.connection.hello }}
                 />
               )}

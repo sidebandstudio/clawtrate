@@ -498,6 +498,7 @@ const WRITES_NOT = [
   ...["settings.set", "setting.undo", "sharing.off", "tunnel.on", "tunnel.off", "tunnel.look"],
   ...["lan.on", "lan.off", "key.renew", "engine.update.check", "engine.update", "computer.set"],
   "computer.task.end",
+  "copied.answer",
   ...["computer.level", "computer.level.undo", "computer.settings", "computer.view"],
   ...["computer.control", "computer.input", "computer.stop"],
 ];

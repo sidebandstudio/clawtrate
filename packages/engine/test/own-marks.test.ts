@@ -2,7 +2,7 @@
 // stand-in written into the record, and no agent runs.
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { UNREAD_FOR, UNREAD_RUNS } from "../src/checkins/unread.ts";
 import { unmarkedChanges } from "../src/devices/writes.ts";
 import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
@@ -158,6 +158,20 @@ async function engine() {
   };
 }
 
+it("#8406: a reply that is only a file leaves the chat unread, and a branch's copy of it doesn't", async () => {
+  const e = await engine();
+  const taskId = e.chat(FROM.me);
+  const turnId = e.running(taskId, FROM.me);
+  const file = { name: "chart.png", type: "image/png", size: 10, hash: "a".repeat(64) };
+  e.done("file.send", { taskId, ...file, caption: "" });
+  e.end(turnId);
+  await vi.waitFor(async () => expect(await e.unreadFor(taskId)).toContain("me"));
+
+  const { messageId } = e.answered(FROM.me, taskId);
+  const branch = e.done("task.branch", { taskId, messageId }, FROM.me).events[0]!.taskId!;
+  expect(await e.unreadFor(branch)).toEqual([]);
+});
+
 it("#6512: saved answers exclude running, stopped and progress messages and bound large previews", async () => {
   const e = await engine();
   const { me } = e.peers;
@@ -249,6 +263,27 @@ it("#6512: saved answers stay available when the task is settled without reopeni
       value: { answers: [{ archivedTitle: "Seed order", messageId, text: "Here." }] },
     });
   expect((await chatsOf(me)).some((task) => task.id === taskId)).toBe(false);
+});
+
+it("#6512: a saved answer names its chat, and says when it is settled and this person can't restore it", async () => {
+  const e = await engine();
+  e.team();
+  const { me, kit, sam } = e.peers;
+  const { taskId, messageId } = e.answered(FROM.me);
+  e.done("task.rename", { taskId, title: "Seed order" }, FROM.me);
+  for (const peer of [me, kit, sam])
+    expect(await peer.call("message.save", { messageId, saved: true })).toMatchObject({ ok: true });
+  const read = async (peer: Peer) => {
+    const { value } = await request(peer, "messages.saved", {}, "read");
+    const { title, archivedTitle, cantChange } = (value as { answers: Frame[] }).answers[0]!;
+    return { title, archivedTitle, cantChange };
+  };
+  for (const peer of [me, kit, sam]) expect(await read(peer)).toEqual({ title: "Seed order" });
+  e.done("task.archive", { taskId }, FROM.me);
+  const settled = { title: "Seed order", archivedTitle: "Seed order" };
+  for (const peer of [me, kit]) expect(await read(peer)).toEqual(settled);
+  expect(await read(sam)).toEqual({ ...settled, cantChange: true });
+  expect(await request(sam, "task.restore", { taskId })).toMatchObject({ ok: false });
 });
 
 it("#6512: saved answers can only be removed by the save the reader saw, including within a clock tick", async () => {

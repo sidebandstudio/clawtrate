@@ -15,11 +15,14 @@ export type Permission = "undetermined" | "granted" | "denied";
 /** What the sender's `/register` takes: this install's APNs token and the environment it is for. */
 export type ApnsRegistration = { apnsToken: string; environment: "development" | "production" };
 
+export type DeliveredAlert = { date: number; payload: unknown; dismiss(): Promise<void> };
+
 export type PushSystem = {
   permission(): Promise<Permission>;
   /** The system's dialog, for alerts, sounds and the badge, and its answer. */
   ask(): Promise<Permission>;
   registration(token?: string): Promise<ApnsRegistration>;
+  delivered?(): Promise<DeliveredAlert[]>;
 };
 
 /**

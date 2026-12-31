@@ -27,6 +27,7 @@ import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
+import { shortcutKeys } from "../shortcut-keys.ts";
 import {
   ARTIFACT_WORDS,
   contentDigest,
@@ -52,12 +53,14 @@ import {
   wholeFileSentence,
 } from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
+import { useFilesBeside } from "./page-files.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
 import { editable, ReadingBar, selectAllKey, selectPageText } from "./ReadingBar.tsx";
 import { changeRequest } from "./change-request.ts";
 import type { StepRef } from "./links.tsx";
 import { useWorkspaceCompare, type SentToCompare } from "./workspace-compare.tsx";
 import { useReadingView, WideButton, type ReadingFile } from "./reading-view.tsx";
+import { REFETCH_AFTER_MS } from "./useFiles.ts";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 import {
   drawnKind,
@@ -146,6 +149,7 @@ export function Reader({
   bot,
   transcript,
   list,
+  mayHaveChanged = 0,
   now,
   initialView,
   focusStep,
@@ -168,6 +172,8 @@ export function Reader({
   bot: string;
   transcript: Transcript | undefined;
   list: TaskFileList | null;
+  /** Moves each time the file may have changed with nothing here naming it: it is read again. */
+  mayHaveChanged?: number;
   now: number;
   initialView: View | null;
   focusStep: StepRef | null;
@@ -343,6 +349,13 @@ export function Reader({
           ? null
           : folderOf(listed.workspacePath)
         : "";
+  const readAgain = () =>
+    load((changed) => {
+      if (changed) {
+        setNote({ text: "Updated just now", tone: "quiet" });
+        announce(`${name} updated`);
+      }
+    });
   // A newer modified time in the list (a command changed it): read it again.
   const listedAt = listed?.updatedAt ?? null;
   // A file nothing here draws still has its bytes, when the reader sent them: read again too.
@@ -350,17 +363,19 @@ export function Reader({
   const loadedFor = shown?.facts.updatedAt ?? held?.facts.updatedAt ?? null;
   useEffect(() => {
     if (shouldRead && listedAt !== null && loadedFor !== null && listedAt > loadedFor && !writing) {
-      queueMicrotask(() =>
-        load((changed) => {
-          if (changed) {
-            setNote({ text: "Updated just now", tone: "quiet" });
-            announce(`${name} updated`);
-          }
-        }),
-      );
+      queueMicrotask(readAgain);
     }
     // Only a newer time in the list asks again.
   }, [listedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  const seenChange = useRef(mayHaveChanged);
+  useEffect(() => {
+    if (!shouldRead || seenChange.current === mayHaveChanged) return;
+    const timer = setTimeout(() => {
+      seenChange.current = mayHaveChanged;
+      readAgain();
+    }, REFETCH_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [mayHaveChanged, shouldRead]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const changes = useMemo(
     () => (transcript && source.kind === "task" ? fileChanges(transcript, path) : []),
@@ -375,6 +390,12 @@ export function Reader({
   const [undrawn, setUndrawn] = useState<typeof kindPhase>(null);
   const failed = undrawn !== null && undrawn === kindPhase;
   const drawn = failed ? null : kindPhase;
+  const page = useFilesBeside(
+    bridge,
+    source,
+    engine && drawn?.body === "html" ? drawn.text : null,
+    loadedAt,
+  );
   const why = useMemo(
     () => (failed ? ARTIFACT_WORDS.pictureNotDrawn : drawn ? null : sourceWhy(name, shown)),
     [failed, drawn, name, shown],
@@ -650,7 +671,7 @@ export function Reader({
               className="icon-button"
               data-variant="quiet"
               aria-label={backLabel}
-              title={`${backLabel} (⌘[)`}
+              title={`${backLabel} (${shortcutKeys("⌘[")})`}
               onClick={onBack}
             >
               <BackIcon />
@@ -830,6 +851,9 @@ export function Reader({
           role="region"
           aria-labelledby={nameId}
         >
+          {current === "source" && shown.encoding && (
+            <p className="reader-why artifact-cut">{ARTIFACT_WORDS.encoding(shown.encoding)}</p>
+          )}
           {current === "changes" && source.kind === "task" ? (
             <ChangesView
               bridge={bridge}
@@ -848,7 +872,7 @@ export function Reader({
           ) : drawn && (current === "preview" || drawn.sourceOnly) ? (
             <WorkspaceKind
               key={shown.hash}
-              phase={drawn}
+              phase={current === "preview" && page !== null ? { ...drawn, text: page } : drawn}
               name={name}
               view={current}
               wrap={tools.wrap}

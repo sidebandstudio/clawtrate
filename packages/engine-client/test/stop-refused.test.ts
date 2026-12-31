@@ -2,6 +2,7 @@
 // words, while that run goes on. The engine is real, and refuses a Stop of a turn it doesn't have.
 import { describe, expect, it, vi } from "vitest";
 import type { ScriptStep } from "@clawtrate/agents";
+import { NOT_OPEN_IN_VIEW } from "@clawtrate/core";
 import { MAX_STOP_ERRORS } from "../src/client.ts";
 import { PING_AFTER_MS } from "../src/clock.ts";
 import { NOT_CONNECTED } from "../src/requests.ts";
@@ -74,6 +75,20 @@ async function atWork(last: ScriptStep = { type: "say", pieces: ["Done."] }) {
 }
 
 describe("a Stop that didn't go through", () => {
+  it("#8250: outside an open chat, Stop takes only a run shown in that chat's transcript", async () => {
+    const { me, one, stop, runOf, ended } = await atWork();
+    await me.apply({ type: "closeSession", key: one.key });
+    await expect(stop(one)).rejects.toThrow(NOT_OPEN_IN_VIEW);
+
+    me.client.follow(one.key, true);
+    await until(me.client, () => runOf(one));
+    await expect(stop({ ...one, runId: "other" })).rejects.toThrow(NOT_OPEN_IN_VIEW);
+    await expect(stop({ ...one, key: "other" })).rejects.toThrow(NOT_OPEN_IN_VIEW);
+    await stop(one);
+    expect((await ended(one)).state).toBe("stopped");
+    me.client.unfollow(one.key, true);
+  });
+
   it("#1313: is told on its run in the engine's words, each time anew, until a Stop takes", async () => {
     const { me, wrong, one, runOf, stop, ended } = await atWork();
     wrong.turn = true;
@@ -291,4 +306,39 @@ describe("a Stop that didn't go through", () => {
     expect(run.state).toBe("completed");
     over(run);
   });
+});
+
+it("#6218: a Stop of a run that only waits leaves its message in the chat, on each device and after a reconnect", async () => {
+  const { address, me, one, stop, ended } = await atWork();
+  const { key } = one;
+  const text = "And the roses";
+  await me.apply({ type: "sendMessage", key, text, mode: "queue", attachmentIds: [] });
+  const waits = await until(me.client, (state) =>
+    state.transcripts[key]?.runs.find((run) => run.state === "queued"),
+  );
+  const other = await peer(address);
+  await connected(other.client);
+  await other.apply({ type: "openSession", key });
+  await until(other.client, (state) => state.transcripts[key]?.runs.length === 2);
+
+  // As two apps that still show it at work.
+  const it = { key, runId: waits.id };
+  await Promise.all([stop(it), other.apply({ type: "stopRun", ...it })]);
+  expect(await ended(it)).toMatchObject({ state: "stopped" });
+  other.client.pause();
+  other.client.retry();
+  await connected(other.client);
+  for (const { client } of [me, other]) {
+    const { items, outbox } = await until(client, (state) => {
+      const chat = state.transcripts[key];
+      return chat?.runs[1]?.state === "stopped" && chat;
+    });
+    expect(outbox).toEqual([]);
+    const said = items.flatMap((item) =>
+      item.role === "user"
+        ? item.blocks.map((block) => (block.kind === "text" ? block.text : block.kind))
+        : [],
+    );
+    expect(said).toEqual(["Water the ferns", text]);
+  }
 });

@@ -9,6 +9,7 @@ import { LEARNED_PROJECTORS } from "./bots/learned.ts";
 import { CHANGE_PROJECTORS, changesView } from "./bots/changes.ts";
 import { MAC_ACCESS_PROJECTORS } from "./bots/mac-access.ts";
 import { DELETED_PROJECTORS, deletedView } from "./bots/deleted.ts";
+import { folderHeld } from "./bots/folder-held.ts";
 import { MAC_LEVEL_PROJECTORS } from "./bots/mac-level.ts";
 import { OWN_SETTING_PROJECTORS } from "./bots/own-settings.ts";
 import { RUN_SETTING_PROJECTORS } from "./bots/run-settings.ts";
@@ -24,7 +25,7 @@ import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { anewFrom } from "./import/anew.ts";
 import { broughtFrom, IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { MOVE_PROJECTORS } from "./move.ts";
-import { broughtMarks, keptWriter, labelShown, ownersOwn } from "./moved-writer.ts";
+import { BROUGHT_OVER, broughtMarks, keptWriter, labelShown, ownersOwn } from "./moved-writer.ts";
 import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
@@ -53,12 +54,19 @@ import {
 import { askingFrom, noBriefSql, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
-import { forgetAgain, keepAgain, keepInstruction, sentAgain } from "./turns/again-kept.ts";
+import {
+  againById,
+  forgetAgain,
+  keepAgain,
+  keepInstruction,
+  sentAgain,
+} from "./turns/again-kept.ts";
 import { repeatsAnswer } from "./turns/repeats-answer.ts";
 import { writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
   heldRun,
+  beganHeld,
   heldTo,
   beganOn,
   sendsFor,
@@ -70,6 +78,7 @@ import {
   latestAttempt,
   queueTurn,
   refreshTask,
+  STOPPED_UNGIVEN,
   toRequest,
   TURN_PROJECTORS,
   turnView,
@@ -455,6 +464,13 @@ const SQL_MAIN_TASK = "SELECT * FROM tasks WHERE bot_id = ? AND main = 1";
 const SQL_ON_THEIR_OWN =
   "SELECT id FROM tasks WHERE bot_id = ? AND (model IS NOT NULL OR effort IS NOT NULL) ORDER BY rowid";
 const SQL_MESSAGES_BY_TASK = "SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal";
+const SQL_SAID_IN = `SELECT * FROM messages
+  WHERE task_id = ? AND turn_id = ? ORDER BY ordinal`;
+const SQL_LAST_FINISHED = `SELECT id, message_id FROM turns
+  WHERE task_id = ? AND status = 'finished' AND id <> ? ORDER BY rowid DESC LIMIT ?`;
+const SQL_LAST_SAID = `SELECT * FROM messages WHERE task_id = ?
+  AND (id IN (SELECT value FROM json_each(?)) OR turn_id IN (SELECT value FROM json_each(?)))
+  ORDER BY ordinal`;
 // Found by the lines' own sources (`import/record.ts`), so no message above them is read.
 const OWN = `task_id = :taskId AND ordinal > COALESCE((SELECT MAX(ordinal) FROM messages
   WHERE task_id = :taskId AND source >= 'import-line:' AND source < 'import-line;'), -1)`;
@@ -506,6 +522,10 @@ const SQL_HELD_FILE = `SELECT files.* FROM files
              JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
 const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
+// A routine can fail before a reply. Other turns in the same chat aren't its runs.
+const SQL_FAILED_ROUTINE_RUN = `SELECT 1 FROM turns JOIN messages ON messages.id = turns.message_id
+  WHERE turns.status = 'failed' AND turns.failure_kind IS NOT 'machine-away'
+    AND messages.check_in_id IS NOT NULL`;
 // The task's first message says what the task is, so it moves only when the next is a person's too.
 const SQL_OVERTAKEN = `SELECT 1 FROM messages AS own
   WHERE own.id = ? AND ${ownWords("own")}
@@ -521,6 +541,18 @@ const SQL_OVERTAKEN = `SELECT 1 FROM messages AS own
         AND next.ordinal > own.ordinal ORDER BY next.ordinal LIMIT 1))`;
 const SQL_BEGAN_WITH = `SELECT check_in_id FROM messages
            WHERE task_id = ? AND role = 'person' ORDER BY ordinal LIMIT 1`;
+// Each part stops at the first message it needs. Only the last goes through what was brought over.
+const ABOVE = "FROM messages WHERE task_id = own.task_id AND ordinal < own.ordinal";
+const SQL_NO_LINE = `SELECT
+    (SELECT json_extract(line_json, '$.kind') = 'branched-from' ${ABOVE}
+      ORDER BY ordinal DESC LIMIT 1)
+    OR (SELECT via IS NOT NULL AND work IS NULL ${ABOVE} AND role = 'person'
+      ORDER BY ordinal DESC LIMIT 1)
+    OR (EXISTS (SELECT 1 ${ABOVE} AND source >= 'import-line:' AND source < 'import-line;')
+      AND NOT EXISTS (SELECT 1 ${ABOVE} AND role = 'person' AND NOT ${BROUGHT_OVER})) AS yes
+  FROM messages AS own WHERE id = ?`;
+const SQL_BOT_SAID_SINCE = `SELECT 1 FROM messages
+  WHERE task_id = ? AND role = 'bot' AND ordinal > ? LIMIT 1`;
 /** `unknownSince` of a message, but for one brought over, which reads as the owner's. */
 const UNKNOWN_WORDS = `(messages.source IS NULL
              AND ${unknownSince("messages.person_id", "messages.created_at")})`;
@@ -538,8 +570,10 @@ const WHOSE = whose();
 const SQL_HEARD_SERVICE = `SELECT 1 FROM meta WHERE key = '${HEARD_SERVICE}'`;
 const SQL_VIA = "SELECT via FROM messages WHERE task_id = ? AND via IS NOT NULL LIMIT 1";
 // Whose real work a message started, and whether it still may be: its link still has it on under the
-// number the message came under, and is still a private place of a person who may have one.
-const SQL_WORK_OF = `SELECT messages.via, messages.person_id, EXISTS (
+// number the message came under, and is still a private place of a person who may have one. None may
+// while the bot's settings file can't be opened (`bots/folder-held.ts`).
+const SQL_WORK_OF = `SELECT messages.via, messages.person_id,
+             (SELECT bot_id FROM tasks WHERE tasks.id = messages.task_id) AS bot_id, EXISTS (
              SELECT 1 FROM chat_events AS e JOIN chat_links AS l ON l.id = e.link_id
                JOIN tasks ON tasks.id = messages.task_id
              WHERE e.message_id = messages.id AND l.work = messages.work AND l.work % 2 = 1
@@ -668,6 +702,7 @@ const SQL_WRITERS = `SELECT id, ${WHOSE} AS person_id, person_id AS sent_by, ${P
            FROM messages WHERE id IN (SELECT value FROM json_each(?))`;
 const SQL_MEMBERS_IN = `SELECT ${WHOSE} AS person_id FROM messages WHERE task_id = ?1
              AND ${allowedNow("messages")} = 'operate' AND NOT ${PRESSED}
+             AND (?2 = 0 OR NOT ${STOPPED_UNGIVEN})
            UNION SELECT person_id FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
              AND ${allowedNow("handoffs")} = 'operate'`;
@@ -683,11 +718,11 @@ const SQL_USES_OWNERS = `SELECT 1 FROM connection_grants AS g
              AND c.connected_by = (SELECT value FROM meta WHERE key = '${LOCAL_PERSON}')
              AND g.since >= MAX(b.bot_sequence, b.grant_since) LIMIT 1`;
 // The copy a task keeps of a person's message handed to another bot shows its links, and reaches
-// nothing: they were that bot's to read.
+// nothing: they were that bot's to read. Nor does a message stopped before its bot was given it.
 const SQL_LINES_GOING_ON = "SELECT id, task_id, text FROM messages WHERE id >= ? AND id < ?";
 const SQL_LINK_REACH = `SELECT link.value AS link FROM tasks
              JOIN messages ON messages.task_id = tasks.id AND ${PERSON_WROTE}
-               AND messages.handed_to_json IS NULL
+               AND messages.handed_to_json IS NULL AND NOT ${STOPPED_UNGIVEN}
              JOIN json_each(messages.links_json) AS link
            WHERE tasks.id = ? AND tasks.bot_id = ? AND tasks.archived_at IS NULL
              AND NOT EXISTS (SELECT 1 FROM bots WHERE bots.id = tasks.bot_id
@@ -725,6 +760,10 @@ export function stateView(
   movingBots: ReadonlySet<string> = new Set(),
 ): StateView {
   const turns = turnView(db);
+  const beganWith = (taskId: string): string | null => {
+    const id = stmt(db, SQL_BEGAN_WITH).get(taskId)?.check_in_id;
+    return id == null ? null : String(id);
+  };
   return {
     modelsThere,
     movingBots,
@@ -758,6 +797,17 @@ export function stateView(
     messages(taskId) {
       const rows = stmt(db, SQL_MESSAGES_BY_TASK).all(taskId);
       return toMessages(db, rows);
+    },
+    saidIn: ({ id, taskId }) => toMessages(db, stmt(db, SQL_SAID_IN).all(taskId, id)),
+    lastSaid(taskId, except, most) {
+      const finished = stmt(db, SQL_LAST_FINISHED).all(taskId, except, most + 1);
+      const last = finished.slice(0, most);
+      const rows = stmt(db, SQL_LAST_SAID).all(
+        taskId,
+        JSON.stringify(last.map((turn) => turn.message_id)),
+        JSON.stringify(last.map((turn) => turn.id)),
+      );
+      return { messages: toMessages(db, rows), earlier: finished.length > last.length };
     },
     branchMessages(taskId, through, reset, limit) {
       const rows = db
@@ -842,9 +892,9 @@ export function stateView(
       const row = stmt(db, SQL_TASK_BY_ID).get(taskId);
       if (row === undefined) return false;
       const { isMain, startedBy } = toTask(row);
-      const routine = stmt(db, SQL_BEGAN_WITH).get(taskId)?.check_in_id != null;
-      return isMain || (startedBy === null && !routine);
+      return isMain || (startedBy === null && beganWith(taskId) === null);
     },
+    beganWith,
     saidWithout: (botId) => readMeta(db, saidWithoutOf(botId)),
     speakerOf(id) {
       return speakerFrom(stmt(db, SQL_SPEAKER).get(id));
@@ -950,8 +1000,9 @@ export function stateView(
     workOf(messageId) {
       const row = stmt(db, SQL_WORK_OF).get(messageId);
       if (row === undefined) return undefined;
-      const { via, person_id: person, holds } = row;
-      return { service: via as ChatService, person: String(person), holds: holds === 1 };
+      const { via, person_id: person, bot_id: botId } = row;
+      const holds = row.holds === 1 && folderHeld(db, String(botId)) === undefined;
+      return { service: via as ChatService, person: String(person), holds };
     },
     outside(taskId) {
       const row = stmt(db, "SELECT outside FROM tasks WHERE id = ?").get(taskId);
@@ -963,11 +1014,16 @@ export function stateView(
     },
     askingFrom: (taskId, takes) => askingFrom(db, taskId, takes),
     unreadOf: (person) => unreadOf(db, person),
+    failedRoutineRun: (turnId) =>
+      stmt(db, `${SQL_FAILED_ROUTINE_RUN} AND turns.id = ?`).get(turnId) !== undefined,
     newsAfter: (taskId, sequence) =>
       stmt(
         db,
         `SELECT 1 FROM events WHERE task_id = ? AND sequence > ?
-           AND kind IN ('bot.message', 'message.sent', 'file.sent', 'request.changed') LIMIT 1`,
+           AND (kind IN ('bot.message', 'message.sent', 'file.sent', 'request.changed')
+             OR (kind = 'turn.ended' AND EXISTS (
+               ${SQL_FAILED_ROUTINE_RUN} AND turns.id = json_extract(events.payload_json, '$.turnId')
+             ))) LIMIT 1`,
       ).get(taskId, sequence) !== undefined,
     atRest: (taskIds, now) => atRest(db, taskIds, now),
     saidAfter: (sequence, where) => saidAfter(db, sequence, where),
@@ -1009,17 +1065,26 @@ export function stateView(
       );
     },
     sentAgain: (messageId) => sentAgain(db, messageId),
+    againById: (taskId, commandId) => againById(db, taskId, commandId),
     repeatsAnswer: (messageIds) => repeatsAnswer(db, messageIds),
     broughtFrom: (taskId) => broughtFrom(db, taskId),
     anewFrom: (taskId) => anewFrom(db, taskId),
-    membersIn: (taskId) =>
+    lineFor(taskId, messageId) {
+      const from = anewFrom(db, taskId);
+      return {
+        noLine: stmt(db, SQL_NO_LINE).get(messageId)?.yes === 1,
+        anew: from !== undefined && stmt(db, SQL_BOT_SAID_SINCE).get(taskId, from) === undefined,
+      };
+    },
+    membersIn: (taskId, butStopped = false) =>
       stmt(db, SQL_MEMBERS_IN)
-        .all(taskId)
+        .all(taskId, butStopped ? 1 : 0)
         .map((row) => speakerFrom(row).person),
     decidedBy: (turnIds) =>
       stmt(db, SQL_DECIDED_BY)
         .all(JSON.stringify(turnIds))
         .map((row) => (row.answered_by == null ? null : String(row.answered_by))),
+    folderHeld: (botId) => folderHeld(db, botId),
     usesOwnersAccounts: (botId) => stmt(db, SQL_USES_OWNERS).get(botId) !== undefined,
     linkReach(botId, taskId, linkedId) {
       const links = stmt(db, SQL_LINK_REACH)
@@ -1073,7 +1138,8 @@ export function stateView(
         const request = turns.request(turnId, id);
         if (request?.status !== "open") return [];
         const use = connectionView(db).grantUse(connectionId, botId, "draft", true);
-        return use === "allow" ? [] : [request];
+        // One whose bot's settings file can't be opened keeps its access: a yes meanwhile saves nothing.
+        return use === "allow" || use === "held" ? [] : [request];
       }),
     unansweredMail: () =>
       db
@@ -1093,6 +1159,7 @@ export function stateView(
         .map((row) => String(row.task_id)),
     ...retryView(db),
     heldTo: (turnId) => heldTo(db, turnId),
+    beganHeld: (turnId) => beganHeld(db, turnId),
     sentFor: (turnId) => sentFor(db, turnId),
     sendsFor: (taskId, botId) => sendsFor(db, taskId, botId),
     steerSentFor: (messageId) => steerSentFor(db, messageId),

@@ -1,7 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
+import { REMOVED_THROUGH } from "./earlier-answers.ts";
 import { pageCalls } from "./calls/record.ts";
 import { readMeta, writeMeta } from "./schema.ts";
 import { stmt } from "./statements.ts";
+import { fittingMessages, SIZED } from "./tasks/page-size.ts";
+import { ANYONES } from "./tasks/shown.ts";
 import { ownWords, stateView, toMessages } from "./state.ts";
 import {
   ITEMS,
@@ -13,12 +16,12 @@ import {
   TURNS,
   turnsOf,
 } from "./turns/state.ts";
-import type { FollowCursor, FollowResult, Message, Snapshot, StoredEvent } from "./types.ts";
+import type { FollowCursor, FollowResult, Message, Snapshot, StoredEvent, Turn } from "./types.ts";
 
 /** A follower this far behind gets a snapshot instead of the events. */
 export const FOLLOW_MAX_EVENTS = 128;
 export const FOLLOW_MAX_BYTES = 1024 * 1024;
-/** A task is followed with at most this many of its messages, and this many when none is asked. */
+/** A task is followed with at most this many of its messages. */
 export const FOLLOW_PAGE = 100;
 /** Events are kept at least this long. */
 export const EVENT_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -123,9 +126,9 @@ export function eventsAfter(
 
 type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlier" | "calls">;
 
-/** What a bot may read, the same for a page and a single message: never a line only the owner is sent. */
+/** What a bot may read, the same for a page and a single message: never a line only some are sent. */
 const GIVEN = `AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)
-  AND COALESCE(json_extract(line_json, '$.kind'), '') <> 'bot-changed'`;
+  AND ${ANYONES}`;
 
 /**
  * The parts of a task that holds a chat brought over (`StateView.broughtFrom`): what was said in it
@@ -241,6 +244,35 @@ export function page(
 }
 
 /**
+ * The ids of the task's turns from those of a page to the one it was read before, whichever way, in
+ * their order: a message sent ahead leaves it other than the messages'. `before` is the message the
+ * page was read before, and its ordinal.
+ */
+export function orderOf(
+  db: DatabaseSync,
+  taskId: string,
+  turns: readonly Turn[],
+  before: { id: string; ordinal: number },
+): string[] {
+  return stmt(
+    db,
+    `WITH ends AS (
+       SELECT rowid AS place FROM turns WHERE id IN (SELECT value FROM json_each(?2))
+       UNION ALL
+       -- The app's messages can begin inside a run, with none after them that starts another.
+       SELECT rowid FROM turns WHERE id = (SELECT turn_id FROM messages WHERE id = ?3)
+       UNION ALL
+       SELECT * FROM (SELECT turns.rowid FROM turns JOIN messages ON messages.id = turns.message_id
+         WHERE turns.task_id = ?1 AND messages.ordinal >= ?4 ORDER BY messages.ordinal LIMIT 1))
+     SELECT id FROM turns WHERE task_id = ?1
+       AND rowid BETWEEN (SELECT MIN(place) FROM ends) AND (SELECT MAX(place) FROM ends)
+     ORDER BY rowid`,
+  )
+    .all(taskId, JSON.stringify(turns.map((turn) => turn.id)), before.id, before.ordinal)
+    .map((row) => String(row.id));
+}
+
+/**
  * The calls a page of `messages` shows: those its messages were said in, those started from its
  * first message (from the task's start on its first page) up to the message it stops before, and
  * with `atWork` the call on.
@@ -265,13 +297,16 @@ function callsAmong(
   return pageCalls(db, taskId, { said, from, to, live: page.atWork });
 }
 
-/** The person's own messages before the place `before` that still wait for their turn. */
+/**
+ * The person's own messages before the place `before` that still wait for their turn. Found by those
+ * turns: `+` keeps SQLite from going through every message of the chat for them.
+ */
 const waitsAbove = (db: DatabaseSync, taskId: string, before: number): Message[] =>
   toMessages(
     db,
     stmt(
       db,
-      `SELECT * FROM messages WHERE task_id = ?1 AND ordinal < ?2 AND ${ownWords("messages")}
+      `SELECT * FROM messages WHERE +task_id = ?1 AND +ordinal < ?2 AND ${ownWords("messages")}
          AND id IN (SELECT message_id FROM turns WHERE task_id = ?1 AND status = 'queued')
        ORDER BY ordinal`,
     ).all(taskId, before),
@@ -283,6 +318,13 @@ const waitsAbove = (db: DatabaseSync, taskId: string, before: number): Message[]
  */
 export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snapshot {
   const view = stateView(db);
+  if (limit !== undefined && limit > 1) {
+    const rows = stmt(
+      db,
+      `SELECT ${SIZED} FROM messages WHERE task_id = ? ORDER BY ordinal DESC LIMIT ?`,
+    ).all(taskId, limit);
+    if (rows.length) limit = fittingMessages(db, taskId, rows);
+  }
   const rest: Page =
     limit === undefined
       ? {
@@ -314,7 +356,13 @@ export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snap
  */
 export function follow(db: DatabaseSync, cursor: FollowCursor): FollowResult {
   const gone = db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(cursor.taskId) === undefined;
-  if (gone || cursor.after < prunedThrough(db) || cursor.after > headSequence(db)) {
+  const removed = Number(readMeta(db, REMOVED_THROUGH) ?? -1);
+  if (
+    gone ||
+    cursor.after < prunedThrough(db) ||
+    cursor.after <= removed ||
+    cursor.after > headSequence(db)
+  ) {
     return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId, cursor.limit) };
   }
   const gap = db
