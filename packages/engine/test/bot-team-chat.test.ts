@@ -131,6 +131,7 @@ const said = ({ text, fromBot, fromTask, unfinished }: Message) => ({
 
 const LIMIT_LINE =
   "June reached its plan's limit before it answered. If it answers later, the answer comes here.";
+const LIMIT_ONLY_LINE = "June reached its plan's limit before it answered.";
 const BROKE_LINE = "June's run ended before it answered.";
 
 describe("a bot team's chat", () => {
@@ -414,7 +415,7 @@ describe("who waits for a bot that is about to be deleted", () => {
     e.ends(lead, "finished");
     e.answers(e.begin("otto", otto.taskId), "Booked");
     const answering = e.begin("pip", chat);
-    const again = e.asks(answering, "june");
+    const again = e.asks(answering, "june", holds);
     expect(waitingFor(e, "june")).toEqual([]);
     e.commit("turn.item", {
       ...{ turnId: answering.turnId, itemId: "call", kind: "tool", status: "running" },
@@ -759,10 +760,12 @@ describe("Stop in a bot team's chat", () => {
     expect(tasks.map(chatOf)).toEqual([undefined, undefined, undefined]);
     expect(e.record().view((state) => state.tasksUnder(chat))).toEqual([]);
 
-    // Otto's run fails: Kai is told nothing, and starts no run.
-    e.ends(below[0]!.otto, "failed", BROKE);
-    expect(e.messages(below[0]!.kai.taskId).filter(({ fromTask }) => fromTask)).toEqual([]);
-    expect(e.atWork()).toEqual(["otto"]);
+    // Otto's plan reaches its limit: Kai is told as outside a team's chat, and goes on there.
+    e.ends(below[0]!.otto, "failed", LIMIT);
+    expect(e.messages(below[0]!.kai.taskId).filter(({ fromTask }) => fromTask)).toMatchObject([
+      { text: LIMIT_ONLY_LINE.replace("June", "Otto") },
+    ]);
+    expect(e.atWork()).toEqual(["kai", "otto"]);
   });
 
   it("#4322: is only for a team's chat, and does nothing when nobody works there", () => {
@@ -913,15 +916,74 @@ describe("a helper's run that didn't finish", () => {
     expect(e.atWork()).toEqual(["pip", "pip"]);
   });
 
-  it("#4322: outside a team's chat nothing is told, and its run isn't tried again", () => {
+  it("#4322: outside a team's chat its run isn't tried again", () => {
     const e = homes();
     const plain = String(e.commit("task.create", { botId: "pip" }).events[0]?.taskId);
     const { june } = asked(e, {}, plain);
     e.ends(june, "failed", LIMIT);
-    expect(heard(e, plain)).toEqual([]);
     expect(e.tried("turn.retry.schedule", { turnId: june.turnId }).receipt.error).toBe(
       "Only your own message is tried again.",
     );
+  });
+
+  it.each([
+    { how: "its plan's limit", why: LIMIT, line: LIMIT_ONLY_LINE },
+    { how: "a failure", why: BROKE, line: BROKE_LINE },
+  ])(
+    "#8785: outside a team's chat the bot that asked hears of $how too, and goes on",
+    ({ why, line }) => {
+      const e = homes();
+      const plain = String(e.commit("task.create", { botId: "pip" }).events[0]?.taskId);
+      const { june } = asked(e, {}, plain);
+      e.ends(june, "failed", why);
+      const told = { text: line, fromBot: "june", fromTask: june.taskId, told: true };
+      expect(heard(e, plain)).toEqual([told]);
+      // Asked again from there, a run that ends the same way starts Pip no more.
+      const again = e.asks(e.begin("pip", plain), "june");
+      e.ends(e.begin("pip", plain, e.turns(plain).at(-1)!.id), "finished");
+      e.ends(e.begin("june", again.taskId), "failed", why);
+      expect(heard(e, plain)).toEqual([told, { ...told, fromTask: again.taskId }]);
+      expect(e.atWork()).toEqual([]);
+    },
+  );
+
+  it("#8785: outside a team's chat a restart that ends the other bot's run is told, and the person's own Stop isn't", () => {
+    const e = homes();
+    const plain = () => String(e.commit("task.create", { botId: "pip" }).events[0]?.taskId);
+    const [cut, stopped] = [plain(), plain()];
+    // Its program was given its input: the restart can't run it again.
+    e.commit("turn.hand", { turnId: asked(e, {}, cut).june.turnId, told: [] });
+    e.commit("turn.stop", { turnId: asked(e, {}, stopped).june.turnId });
+    e.restart();
+    expect(heard(e, cut)).toMatchObject([{ text: BROKE_LINE, told: true }]);
+    expect(heard(e, stopped)).toEqual([]);
+    expect(e.atWork()).toEqual(["pip"]);
+  });
+
+  it("#8787: Stop in the run a first reply started reaches the bot still to answer, so its reply starts nothing", () => {
+    const e = homes();
+    const plain = String(e.commit("task.create", { botId: "pip" }).events[0]?.taskId);
+    const lead = e.says(plain);
+    const [june, otto] = [e.asks(lead, "june"), e.asks(lead, "otto")];
+    e.ends(lead, "finished");
+    e.answers(e.begin("june", june.taskId), "Three flats");
+    const run = e.begin("otto", otto.taskId);
+    e.commit("turn.stop", { turnId: e.begin("pip", plain).turnId });
+    expect(e.atWork()).toEqual([]);
+    e.ends(run, "stopped");
+    expect(heard(e, plain)).toMatchObject([{ text: "Three flats" }]);
+    expect(e.turns(plain)).toHaveLength(2);
+  });
+
+  it("#8786: a reply to a bot that can't run just then waits in its chat for the next run", () => {
+    const e = homes();
+    const plain = String(e.commit("task.create", { botId: "pip" }).events[0]?.taskId);
+    const { june } = asked(e, {}, plain);
+    // Moved to a program that needs a model chosen, and none is yet.
+    e.db.exec("UPDATE bots SET agent = 'opencode', subscription = 'opencode' WHERE id = 'pip'");
+    e.answers(june, "Three flats");
+    expect(heard(e, plain)).toMatchObject([{ text: "Three flats", told: false }]);
+    expect(e.atWork()).toEqual([]);
   });
 });
 

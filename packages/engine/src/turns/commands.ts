@@ -67,6 +67,7 @@ import { asOne, goesWhole, saidIntoRun } from "./again.ts";
 import { wasInstruction } from "./repeats-answer.ts";
 import { t3ClosedItem, t3LeftCalls } from "../t3code/record.ts";
 import { botNamed, MAX_REPLY_CHARS } from "../tools/message-bot.ts";
+import { answersReply } from "../tools/record.ts";
 import { retriedTurns } from "../tools/tool.ts";
 import { mailFiles, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
 import {
@@ -1052,12 +1053,35 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
   };
 }
 
-/** The handoffs a person's Stop of a turn reaches: its `message_bot` calls no Stop reached before. */
-export const stopReaches = (state: StateView, turnId: string): Handoff[] =>
-  state.handoffsOf(turnId).filter(({ tool, stop }) => tool === "message_bot" && stop === null);
+/** The `message_bot` calls of a turn, and of each bot asked on, that no Stop reached before. */
+const askedFor = (state: StateView, turnId: string): Handoff[] =>
+  state
+    .handoffsOf(turnId)
+    .filter(({ tool, stop }) => tool === "message_bot" && stop === null)
+    .flatMap((handoff) =>
+      handoff.turnId === null ? [handoff] : [handoff, ...askedFor(state, handoff.turnId)],
+    );
 
 /**
- * What a person's Stop of a running turn does to the runs its `message_bot` calls started: each
+ * The handoffs a person's Stop of a turn reaches: what it asked other bots for and what those asked
+ * on. Of the runs before it whose reply led to it, what is still to come too, as that reply would
+ * set the stopped bot going again.
+ */
+export function stopReaches(state: StateView, turnId: string): Handoff[] {
+  const reached = askedFor(state, turnId);
+  const going = ({ turnId: first }: Handoff) =>
+    ["queued", "running"].includes(state.turn(first ?? "")?.status ?? "");
+  let turn = state.turn(turnId);
+  while (turn !== undefined && answersReply(state, turn)) {
+    const from = state.message(turn.messageId)?.fromTask ?? "";
+    turn = state.turn(state.handoffOf(from)?.sourceTurnId ?? "");
+    if (turn !== undefined) reached.push(...askedFor(state, turn.id).filter(going));
+  }
+  return reached;
+}
+
+/**
+ * What a person's Stop of a running turn does to the runs it reaches (`stopReaches`): each
  * one's first turn, exactly as bound when its task was made, and nothing else. Queued, it is
  * cancelled before it starts; running, it is asked to stop; ended, it had finished. A first turn
  * the record no longer holds is not known, and nothing is sent to it. Each says so on the turn's
@@ -1071,11 +1095,11 @@ function stopHandoffs(state: StateView, source: Turn): Decided {
     let stop: HandoffStop;
     if (turn === undefined || turn.taskId !== handoff.taskId) stop = "uncertain";
     else if (turn.status === "queued") {
-      events.push(fromStopOf(source, removed(turn)));
+      events.push(fromStopOf(handoff, removed(turn)));
       stop = "cancelled";
     } else if (turn.status === "running") {
       const asked = stopTurn(turn);
-      events.push(...asked.events.map((event) => fromStopOf(source, event)));
+      events.push(...asked.events.map((event) => fromStopOf(handoff, event)));
       effects.push(...asked.effects);
       stop = "pending";
     } else stop = "finished";
@@ -1119,7 +1143,7 @@ function stopBlocked(state: StateView, source: Turn, command: Command): Decided 
   for (const { handoff, turn, approvals } of limitReaches(state, source, command)) {
     const { taskId, turnId } = handoff;
     const asked = stopTurn(turn);
-    events.push(...asked.events.map((event) => fromStopOf(source, event)));
+    events.push(...asked.events.map((event) => fromStopOf(handoff, event)));
     events.push(
       ...approvals.map(
         (request): NewEvent =>
@@ -1140,9 +1164,9 @@ function stopBlocked(state: StateView, source: Turn, command: Command): Decided 
  * An event on a started task made by the Stop of the turn that started it, not by anyone in that
  * task: it says so (`stoppedFrom`), so the task is not taken as read.
  */
-const fromStopOf = (source: Turn, event: NewEvent): NewEvent => ({
+const fromStopOf = ({ sourceTurnId }: Handoff, event: NewEvent): NewEvent => ({
   ...event,
-  payload: { ...event.payload, stoppedFrom: source.id },
+  payload: { ...event.payload, stoppedFrom: sourceTurnId },
 });
 
 /** On the source turn's task: that turn, the task, the bot it went to and what became of it. */
@@ -1409,9 +1433,10 @@ export function askedInTeam(state: StateView, turn: Turn): Handoff | undefined {
 /** The engine's word that the run `turn` ended without finishing. */
 function unfinishedLine(state: StateView, turn: Turn, failureKind: unknown): string {
   const name = state.bot(state.task(turn.taskId)?.botId ?? "")?.name ?? "The bot";
-  return failureKind === "usage-limit"
-    ? `${name} reached its plan's limit before it answered. If it answers later, the answer comes here.`
-    : `${name}'s run ended before it answered.`;
+  if (failureKind !== "usage-limit") return `${name}'s run ended before it answered.`;
+  const line = `${name} reached its plan's limit before it answered.`;
+  // Only there can that run be tried again.
+  return askedInTeam(state, turn) ? `${line} If it answers later, the answer comes here.` : line;
 }
 
 /** What marks a message as that word, and none of the bot's. */
@@ -1472,12 +1497,13 @@ export function lateReply(
  * wait on, sent to the task that started it as a message from the bot it went to, keeping the task
  * it came from, which starts a turn there. Its words are the turn's own messages, cut as a waiting
  * call cuts them. One whose call's wait ended first comes back with no turn (`lateReply`), and so
- * does one that finds a retry waiting in that task. Nothing for a turn with no words, a task that
- * started it that is gone or archived, or one whose bot can't run.
+ * does one that finds a retry waiting in that task, or whose bot can't run. Nothing for a turn with
+ * no words, or a task that started it that is gone or archived.
  *
- * In a bot team's chat (`askedInTeam`), a run that ended without finishing is told the same way:
- * once, not while a call waits, which is told its end itself, and never one the person stopped. The
- * answer of a retry after its plan's limit comes back too. One of a run they stopped starts no turn.
+ * A run that ended without finishing is told the same way: once, not while a call waits, which is
+ * told its end itself, and never one the person stopped. In a bot team's chat (`askedInTeam`) the
+ * answer of a retry after its plan's limit comes back too, and one of a run they stopped starts no
+ * turn.
  */
 function repliedBack(
   state: StateView,
@@ -1488,12 +1514,13 @@ function repliedBack(
   failureKind?: unknown,
 ): Decided {
   const none = { events: [], effects: [] };
-  const asked = askedInTeam(state, turn);
   const stopped = turn.stopRequested && turn.stopReason === null;
   if (status !== "finished") {
-    if (asked === undefined || !(asked.replyBack || asked.replyLate)) return none;
-    return unfinishedBack(state, asked, turn, newId, failureKind);
+    const from = attemptOf(state, turn, "message_bot");
+    if (from === undefined || !(from.replyBack || from.replyLate)) return none;
+    return unfinishedBack(state, from, turn, newId, failureKind);
   }
+  const asked = askedInTeam(state, turn);
   if (asked && (stopped || asked.turnId !== turn.id)) {
     // A call that still waits is given the answer itself.
     if (asked.turnId === turn.id && !asked.replyBack && !asked.replyLate) return none;
@@ -1522,8 +1549,8 @@ function repliedBack(
 }
 
 /**
- * The engine's word, in a bot team's chat, that `turn`, the first run `asked` started, ended
- * without finishing, told where it was asked as a reply its call no longer waits for comes back.
+ * The engine's word that `turn`, the first run `asked` started, ended without finishing, told where
+ * it was asked as a reply its call no longer waits for comes back.
  * Nothing for a retry's run, or one the person stopped.
  */
 export function unfinishedBack(
@@ -1554,8 +1581,8 @@ function isStopping(state: StateView, { sourceTaskId, sourceTurnId }: Handoff): 
 
 /**
  * The reply of `turn`, its handoff's first and finished, sent to the task that started it with a
- * turn of its own there (`repliedBack`). One whose call its program gave up is still shown there
- * when it can't start a turn (`lateReply`). `unfinished` is as `lateReply` takes it.
+ * turn of its own there (`repliedBack`). It is still shown there when it can't start a turn
+ * (`lateReply`). `unfinished` is as `lateReply` takes it.
  */
 export function replyRun(
   state: StateView,
@@ -1576,7 +1603,7 @@ export function replyRun(
   // The routine that asked may not go on in that chat.
   if (teamRunRefusal(state, turn.id) !== undefined) return late();
   if (state.bot(source.botId)?.failure === "missing") return late();
-  if (whyNotRunnable(state, source) !== undefined) return handoff.gaveUp ? late() : none;
+  if (whyNotRunnable(state, source) !== undefined) return late();
   const answer = cutAtWord(
     replyWords(state.messageBotReply(source.id, turn.taskId)),
     MAX_REPLY_CHARS,
@@ -1584,9 +1611,7 @@ export function replyRun(
   const instead = unfinished ?? (answer === "" ? undefined : keptAnswer(state, source, turn));
   const reply = instead ?? answer;
   if (reply === "") return none;
-  if (whyCommandRefused(state, source.botId, reply) !== undefined) {
-    return handoff.gaveUp ? late() : none;
-  }
+  if (whyCommandRefused(state, source.botId, reply) !== undefined) return late();
   return sendToTask(state, source.id, reply, newId, {
     fromBot: handoff.botId,
     fromTask: turn.taskId,
