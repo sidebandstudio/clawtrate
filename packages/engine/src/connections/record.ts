@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { folderHeld } from "../bots/folder-held.ts";
 import { readMeta, writeMeta } from "../schema.ts";
 import type { Decider, NewEvent, Payload, Projector, StateView } from "../types.ts";
 import type {
@@ -119,6 +120,7 @@ export type GrantUse =
   | "ask"
   | "off"
   | "stale"
+  | "held"
   | "unconfirmed"
   | "disconnected"
   | "missing-scope";
@@ -252,6 +254,8 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
     if (!scopes.includes(required[capability])) return "missing-scope";
     if (!grant) return "off";
     if (grant.current !== 1) return "stale";
+    // Kept, and no use, while the bot's folder can't be told to be its own.
+    if (folderHeld(db, botId) !== undefined) return "held";
     return grant.mode === "allow" ? "allow" : "ask";
   },
   grantSince: (connectionId, botId, capability) => {

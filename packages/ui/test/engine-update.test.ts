@@ -307,6 +307,17 @@ describe("F-790: the engine's update card", () => {
       line: "Clawtrate on Devbox wasn't installed from a release, so update it the way it was installed.",
       actions: [],
     });
+    // The Clawtrate app there runs it: the person opens it, whether they checked or updated.
+    for (const asked of [{ asked: true as const }, {}])
+      expect(
+        engineCard(
+          behind,
+          at({ phase: "failed", reason: "not-packaged", detail: "in-app", ...asked }),
+        ),
+      ).toMatchObject({
+        line: "Open Clawtrate on Devbox: it offers its own updates.",
+        actions: [],
+      });
     expect(engineCard(behind, at({ phase: "failed", reason: "root", asked: true }))).toMatchObject({
       line: "Clawtrate runs as an administrator account on Devbox, so it can't update itself.",
       actions: [],

@@ -6,12 +6,12 @@ import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
-  NOT_SAVED_LINE,
   SAVED_AT_ONCE,
   STREAM_WRITE_MS,
   UNSAVED_MAX_BYTES,
   WRITE_AGAIN_MS,
 } from "../src/turns/runner.ts";
+import { NOT_SAVED_LINE } from "../src/turns/commands.ts";
 import { startEngine, type Command } from "../src/index.ts";
 import { testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET } from "./socket.ts";

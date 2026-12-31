@@ -392,6 +392,8 @@ export class ClaudeSession implements AgentSession {
   async started(): Promise<void> {
     if (this.#query !== null && this.#answered) return;
     await Promise.race([this.#up(), this.#deps.clock.sleep(START_ANSWER_MS)]);
+    // It ended just before: the session is closed once it is known why, `VERSION_READ_MS` at most.
+    await this.#early;
   }
 
   /** Resolves once a start of the program has answered the start request, or none is to come. */

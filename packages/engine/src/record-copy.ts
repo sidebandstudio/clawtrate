@@ -35,6 +35,7 @@ import { ASKS_NOT_YET, TWO_CONNECTED } from "./devices/rows.ts";
 import { clearEarlierAnswers, isUnfinished, planned, removalSeam } from "./earlier-answers.ts";
 import { flushToDrive } from "./schema.ts";
 import { birthTimesOwn } from "./subscriptions/home.ts";
+import { fileBlocked } from "./update-words.ts";
 
 /** The record in a home. */
 export const RECORD = "record.sqlite";
@@ -115,14 +116,46 @@ function ofForm(name: string, kind: Kind): boolean {
   return said !== undefined && timeOf(said) !== undefined;
 }
 
-/** The list of files written; undefined when it is missing or can't be read whole. */
-function readWritten(home: string): Written[] | undefined {
-  let said: unknown;
+/**
+ * What `look` finds of a file, or undefined where there is none by that name. Any other failure is
+ * thrown: a file that can't be looked at now is no file that is gone.
+ */
+function unlessGone<T>(look: () => T): T | undefined {
   try {
-    said = JSON.parse(readFileSync(join(home, WRITTEN_FILE), "utf8"));
+    return look();
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    throw error;
+  }
+}
+
+/**
+ * The JSON in the small file at `path`, read once: undefined where there is no such file, or it holds
+ * none. Throws what keeps one that is there from being read, which says nothing of what it holds.
+ */
+export function readSaid(path: string): unknown {
+  let text: string | undefined;
+  try {
+    text = unlessGone(() => readFileSync(path, "utf8"));
+  } catch (error) {
+    // A folder by that name holds nothing the engine wrote.
+    if ((error as NodeJS.ErrnoException).code !== "EISDIR") throw error;
+  }
+  if (text === undefined) return undefined;
+  try {
+    return JSON.parse(text);
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The list of files written; undefined when it is missing or isn't whole. Throws when it can't be
+ * read now, so it is never taken for none, or written over.
+ */
+function readWritten(home: string): Written[] | undefined {
+  const said = readSaid(join(home, WRITTEN_FILE));
   const entries = (said as { written?: unknown } | null)?.written;
   if (!Array.isArray(entries)) return undefined;
   const list: Written[] = [];
@@ -168,7 +201,8 @@ function saveWritten(home: string, list: readonly Written[]): void {
 
 /**
  * Adds `added` to the list, in place of entries of the same names, and takes `dropped` off. A list
- * that can't be read starts again: what it named is then never removed.
+ * that isn't whole starts again: what it named is then never removed. One that can't be read now
+ * stays as it is, and this throws.
  */
 function noteWritten(home: string, added: readonly Written[], dropped: readonly string[] = []) {
   const gone = new Set([...dropped, ...added.map((entry) => entry.name)]);
@@ -179,15 +213,18 @@ function noteWritten(home: string, added: readonly Written[], dropped: readonly 
 /**
  * A file's identity: its device, inode, last change of its bytes and size. A file put in its place
  * later is another, by its inode while the file lives on under another name, and by when its bytes
- * were written where the system gives a freed inode out again. Undefined for none, or not a file.
+ * were written where the system gives a freed inode out again. Undefined for none, or not a file;
+ * throws when that can't be told now.
  */
 function idOf(home: string, name: string): string | undefined {
-  try {
-    const found = lstatSync(join(home, name), { bigint: true });
-    return found.isFile() ? `${found.dev}:${found.ino}:${found.mtimeNs}:${found.size}` : undefined;
-  } catch {
-    return undefined;
-  }
+  const found = fileAt(home, name);
+  return found && `${found.dev}:${found.ino}:${found.mtimeNs}:${found.size}`;
+}
+
+/** The file `name` in `home`, not followed if a link; undefined for none, or not a file. */
+function fileAt(home: string, name: string) {
+  const found = unlessGone(() => lstatSync(join(home, name), { bigint: true }));
+  return found?.isFile() ? found : undefined;
 }
 
 /**
@@ -198,20 +235,16 @@ function idOf(home: string, name: string): string | undefined {
  * (`birthTimesOwn`).
  */
 function tempIdOf(home: string, name: string, alone = true): string | undefined {
-  try {
-    const found = lstatSync(join(home, name), { bigint: true });
-    if (
-      !found.isFile() ||
-      (alone && found.nlink !== 1n) ||
-      found.birthtimeNs === 0n ||
-      (process.platform === "linux" && !birthTimesOwn())
-    ) {
-      return undefined;
-    }
-    return `${found.dev}:${found.ino}:${found.birthtimeNs}`;
-  } catch {
+  const found = fileAt(home, name);
+  if (
+    found === undefined ||
+    (alone && found.nlink !== 1n) ||
+    found.birthtimeNs === 0n ||
+    (process.platform === "linux" && !birthTimesOwn())
+  ) {
     return undefined;
   }
+  return `${found.dev}:${found.ino}:${found.birthtimeNs}`;
 }
 
 /** The list's entry for the temporary file `name`, with its identity where it has one. */
@@ -230,17 +263,13 @@ const stillMade = (home: string, entry: Written): boolean =>
  * 2^53 round as Numbers, and two files can come out as one.
  */
 function oneFile(home: string, a: string, b: string): boolean {
-  try {
-    const [first, second] = [
-      lstatSync(join(home, a), { bigint: true }),
-      lstatSync(join(home, b), { bigint: true }),
-    ];
-    return (
-      first.isFile() && second.isFile() && first.dev === second.dev && first.ino === second.ino
-    );
-  } catch {
-    return false;
-  }
+  const [first, second] = [fileAt(home, a), fileAt(home, b)];
+  return (
+    first !== undefined &&
+    second !== undefined &&
+    first.dev === second.dev &&
+    first.ino === second.ino
+  );
 }
 
 /** What SQLite makes beside a record. */
@@ -251,13 +280,19 @@ const BESIDE = ["-wal", "-shm", "-journal"];
  * in and still the file made, by its listed identity (`stillMade`). Takes the ones removed, already
  * gone, never made, or no longer this engine's, off the list; a file put in the place of one, or
  * written over in it, is left as it is. Temporary files last, so one whose other names go here is
- * taken with them. Nothing with no list.
+ * taken with them. Nothing with no list, or one that can't be read now; a file that can't be looked
+ * at now stays, and stays on it.
  */
 function removeWritten(
   home: string,
   pick: (entry: Written, list: readonly Written[]) => boolean,
 ): void {
-  const list = readWritten(home);
+  let list: Written[] | undefined;
+  try {
+    list = readWritten(home);
+  } catch {
+    // Tried again at the next removal.
+  }
   if (list === undefined) return;
   const off = new Set<Written>();
   for (const temps of [false, true]) {
@@ -267,15 +302,15 @@ function removeWritten(
         off.add(entry);
         continue;
       }
-      // A file in the place of one made is another's: left as it is.
-      if (!stillMade(home, entry)) {
-        // A temporary file still the one made, that has other names too: kept on the list, and
-        // taken once this is its one name again.
-        const shared = entry.kind === "temp" && entry.id !== undefined;
-        if (!shared || tempIdOf(home, entry.name, false) !== entry.id) off.add(entry);
-        continue;
-      }
       try {
+        // A file in the place of one made is another's: left as it is.
+        if (!stillMade(home, entry)) {
+          // A temporary file still the one made, that has other names too: kept on the list, and
+          // taken once this is its one name again.
+          const shared = entry.kind === "temp" && entry.id !== undefined;
+          if (!shared || tempIdOf(home, entry.name, false) !== entry.id) off.add(entry);
+          continue;
+        }
         // A temporary file is a record while it is made: what SQLite wrote beside it is of it.
         if (entry.kind === "temp")
           for (const suffix of BESIDE)
@@ -309,11 +344,19 @@ const whole = (home: string, entry: Written): boolean =>
     ? isCopyOf(home, entry.name, entry.link)
     : stillMade(home, entry);
 
-/** The last file of `kind` on the list in `home` that is there whole, and when it goes. */
+/**
+ * The last file of `kind` on the list in `home` that is there whole, and when it goes, to be named
+ * to a person: none, too, when that can't be told now.
+ */
 function latest(home: string, kind: "copy" | "aside"): { name: string; until: number } | undefined {
-  const found = (readWritten(home) ?? []).filter(
-    (entry) => entry.kind === kind && entry.name.endsWith(".sqlite") && whole(home, entry),
-  );
+  let found: Written[];
+  try {
+    found = (readWritten(home) ?? []).filter(
+      (entry) => entry.kind === kind && entry.name.endsWith(".sqlite") && whole(home, entry),
+    );
+  } catch {
+    return undefined;
+  }
   const last = found.sort((a, b) => a.until - b.until).at(-1);
   return last === undefined ? undefined : { name: last.name, until: last.until };
 }
@@ -339,6 +382,7 @@ const paired = (list: Written[] | undefined, name: string, link: string): boolea
  * Whether the copy `name` is still the very file made: it and its private second name `link`, both
  * on the list, are each still the file listed, untouched since, and one file. No restore writes a
  * copy, so one written over in its place, or put there with a name of its own, is never taken.
+ * Throws when that can't be told now.
  */
 export function isCopyOf(home: string, name: string, link: string): boolean {
   const list = readWritten(home);
@@ -354,23 +398,29 @@ export function isCopyOf(home: string, name: string, link: string): boolean {
 /**
  * Gives the copy `name` its own name again when only that is gone, as when somebody removed it: the
  * file made is still there by its private second name `link`, untouched. Never over another file.
+ * Throws when the name can't be given now: the copy is not gone.
  */
-function nameAgain(home: string, name: string, link: string): void {
+export function nameAgain(home: string, name: string, link: string): void {
   const list = readWritten(home);
-  if (!paired(list, name, link) || !ofForm(name, "copy")) return;
+  if (!paired(list, name, link) || !ofForm(name, "copy") || isThere(home, name)) return;
   if (!listedMade(home, link, "link", list)) return;
   try {
     linkSync(join(home, link), join(home, name));
-  } catch {
-    // A file there already, or a name that can't be given: the copy is as it was found.
+  } catch (error) {
+    // A file there already, or the private name gone meanwhile: the copy is as it was found.
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== "EEXIST" && code !== "ENOENT") throw error;
   }
 }
 
-/** Whether `name` is a copy on the list of files written, and there. */
+/** Whether `name` is a copy on the list of files written, and there. Throws when that can't be told now. */
 export function isOwnCopy(home: string, name: string): boolean {
   const listed = readWritten(home)?.some((entry) => entry.kind === "copy" && entry.name === name);
-  return listed === true && ofForm(name, "copy") && exists(join(home, name));
+  return listed === true && ofForm(name, "copy") && isThere(home, name);
 }
+
+const isThere = (home: string, name: string): boolean =>
+  unlessGone(() => lstatSync(join(home, name))) !== undefined;
 
 /** When the copy or record set aside `name` goes; undefined for any other name. */
 export function keptUntil(name: string): number | undefined {
@@ -421,6 +471,21 @@ export class NoSpaceError extends Error {
 /** `error` as such a start fails with it: a full disk in the person's words, any other as it is. */
 export const noSpaceOr = (error: unknown): unknown =>
   isFull(error) ? new NoSpaceError(error) : error;
+
+/** What blocks a start on a file in `home`, as a person reads it, from the error it met. */
+export function blockedBy(error: unknown, home: string): string {
+  if (isFull(error)) return "The disk is full.";
+  const { code, errcode, syscall, path, dest } = (error ?? {}) as Record<string, unknown>;
+  // Of a file renamed over another, the other is the one held.
+  const file = syscall === "rename" ? dest : path;
+  // SQLite's: busy, locked, or a file this user can't write.
+  const sql = typeof errcode === "number" ? errcode & 255 : 0;
+  return fileBlocked(
+    sql === 5 || sql === 6 ? "EBUSY" : sql === 8 || sql === 14 ? "EACCES" : code,
+    typeof file === "string" ? file : `a file in ${home}`,
+    process.platform,
+  );
+}
 
 const sizeOf = (path: string): number => {
   try {
@@ -610,13 +675,9 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
   // on it, and goes once it is that file's one name.
   let gone = true;
   try {
-    if (ofMade(home, made, tempName) && ofMade(home, made, link)) {
-      try {
-        rmSync(temp, { force: true });
-      } catch {
-        gone = false;
-      }
-    }
+    if (ofMade(home, made, tempName) && ofMade(home, made, link)) rmSync(temp, { force: true });
+  } catch {
+    gone = false;
   } finally {
     closeSync(made.fd);
   }
@@ -666,14 +727,10 @@ function holdMade(made: number, path: string): Made {
   return { dev, ino, fd };
 }
 
-/** Whether `name` in `home`, not followed if a link, is the file `made` holds. */
+/** Whether `name` in `home` is the file `made` holds. Throws when that can't be told now. */
 function ofMade(home: string, made: Made, name: string): boolean {
-  try {
-    const found = lstatSync(join(home, name), { bigint: true });
-    return found.isFile() && found.dev === made.dev && found.ino === made.ino;
-  } catch {
-    return false;
-  }
+  const found = fileAt(home, name);
+  return found?.dev === made.dev && found.ino === made.ino;
 }
 
 /**
@@ -681,7 +738,8 @@ function ofMade(home: string, made: Made, name: string): boolean {
  * and its private one, only while it is still the file made, the one `made` holds, or by its
  * identity listed (`id`), and its temporary name `tempName` only while it is still that file. Each
  * comes off the list once gone; one that can't go stays on it, to go at the next removal. A name
- * not that file, never given or another's, comes off the list and stays. The temporary name last.
+ * not that file, never given or another's, comes off the list and stays; one that can't be looked at
+ * now stays on it. The temporary name last.
  */
 function unmake(
   home: string,
@@ -691,20 +749,17 @@ function unmake(
   names: readonly string[],
 ): void {
   const off: string[] = [];
-  const remove = (each: string) => {
+  const take = (each: string, isMade: () => boolean) => {
     try {
-      rmSync(join(home, each), { force: true });
+      if (isMade()) rmSync(join(home, each), { force: true });
       off.push(each);
     } catch {
       // Left as it is, on the list.
     }
   };
-  for (const each of id === undefined ? [] : names) {
-    if (ofMade(home, made, each) || idOf(home, each) === id) remove(each);
-    else off.push(each);
-  }
-  if (ofMade(home, made, tempName)) remove(tempName);
-  else off.push(tempName);
+  for (const each of id === undefined ? [] : names)
+    take(each, () => ofMade(home, made, each) || idOf(home, each) === id);
+  take(tempName, () => ofMade(home, made, tempName));
   try {
     noteWritten(home, [], off);
   } catch {
@@ -784,7 +839,7 @@ const NOT_FOLDED = "The record's newest changes are not in its one file yet.";
  */
 function foldIn(db: DatabaseSync): void {
   const said = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
-  if (Number(said?.busy) !== 0) throw new Error(NOT_FOLDED);
+  if (Number(said?.busy) !== 0) throw Object.assign(new Error(NOT_FOLDED), { code: "EBUSY" });
 }
 
 /**
