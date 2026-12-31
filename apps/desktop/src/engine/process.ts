@@ -99,6 +99,8 @@ export interface EngineProcess {
 
 /** How long an update waits for the engine to say that it starts no run. */
 export const PAUSE_WAIT_MS = 2_000;
+/** A local read or Leave only needs a reply from this process's own engine. */
+const LOCAL_WORK_WAIT_MS = 10_000;
 /** How long a stop waits for the engine to close itself; past it, the process is ended. */
 export const STOP_WAIT_MS = 5_000;
 /** How long the end of the process is waited for after that. */
@@ -246,6 +248,9 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
   let paused = () => {};
   let requestId = 0;
   const pendingWork = new Map<number, (result: LocalWorkResult) => void>();
+  const clearWork = () => {
+    for (const answer of pendingWork.values()) answer("unavailable");
+  };
   let joining: ((result: WorkJoinResult) => void) | undefined;
   let attempt = 0;
   let cancelRestart: (() => void) | null = null;
@@ -268,8 +273,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     void exited.then(() => {
       if (child?.process === forked) child = null;
       up = null;
-      for (const answer of pendingWork.values()) answer("unavailable");
-      pendingWork.clear();
+      clearWork();
       joining?.("unconfirmed");
       joining = undefined;
       endComputer?.();
@@ -310,7 +314,6 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         typeof reply.id === "number"
       ) {
         pendingWork.get(reply.id)?.(reply.result === undefined ? "unavailable" : reply.result);
-        pendingWork.delete(reply.id);
         return;
       }
       if (reply?.type === "work-joined" && child?.process === forked) {
@@ -365,16 +368,23 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     ready,
     running: () => up,
     async localWork(request) {
-      if (!up || !child || !options.reachesHome || stopping) return "unavailable";
+      // Leave can overlap the Computers page's read. Don't queue polls behind a stalled engine.
+      if (!up || !child || !options.reachesHome || stopping || pendingWork.size >= 2)
+        return "unavailable";
       const { port } = child;
       const id = ++requestId;
       return new Promise<LocalWorkResult>((resolve) => {
-        pendingWork.set(id, resolve);
+        const answer = (result: LocalWorkResult) => {
+          pendingWork.delete(id);
+          cancel();
+          resolve(result);
+        };
+        const cancel = clock.after(LOCAL_WORK_WAIT_MS, () => answer("unavailable"));
+        pendingWork.set(id, answer);
         try {
           port.postMessage({ type: "local-work", id, request });
         } catch {
-          pendingWork.delete(id);
-          resolve("unavailable");
+          answer("unavailable");
         }
       });
     },
@@ -415,6 +425,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       (stopping ??= (async () => {
         cancelRestart?.();
         up = null;
+        clearWork();
         if (!listened) first.reject(new Error("The engine was stopped before it listened."));
         const running = child;
         if (running === null) return;

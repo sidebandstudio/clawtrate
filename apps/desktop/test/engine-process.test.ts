@@ -198,6 +198,36 @@ describe("the engine's process, from the main process", () => {
     children[0]!.emit("exit");
     expect(await pending).toBe("unavailable");
   });
+  it("#8679: a stalled engine holds at most two local requests and releases them on timeout or stop", async () => {
+    const { engine, children, channels, move, pending } = supervised(
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    children[0]!.listening(4444);
+    await engine.ready;
+    const { port1, port2 } = channels[0]!;
+    const read = () => engine.localWork({ kind: "read" });
+    const first = read();
+    const second = read();
+    const excess = read();
+    expect(port1.sent).toHaveLength(2);
+    expect(await excess).toBe("unavailable");
+    await move(10_000);
+    expect(await Promise.all([first, second])).toEqual(["unavailable", "unavailable"]);
+    const next = read();
+    port2.postMessage({ type: "local-work-result", id: 1, result: null });
+    port2.postMessage({ type: "local-work-result", id: 3, result: { id: "one", name: "Studio" } });
+    expect(await next).toEqual({ id: "one", name: "Studio" });
+    expect(pending()).toEqual([]);
+    const last = read();
+    const stopped = engine.stop();
+    expect(await last).toBe("unavailable");
+    expect(pending()).toEqual([STOP_WAIT_MS]);
+    children[0]!.emit("exit");
+    await stopped;
+  });
   it("#6079: a pause of the runs waits for the engine's word, two seconds at most, and none is sent where no engine listens", async () => {
     const { engine, children, channels, move } = supervised();
     await engine.pauseRuns(true);
