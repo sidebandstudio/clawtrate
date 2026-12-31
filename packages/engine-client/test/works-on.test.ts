@@ -197,7 +197,7 @@ describe("where a bot works", () => {
   });
 
   it("why a bot runs for nobody yet, and whom to ask, reaches the state in the engine's words", () => {
-    const cantChatWhy = "Ask a Manager or the owner to choose another agent for Ada.";
+    const cantChatWhy = "A Manager or the owner can choose another agent for Ada.";
     const now = shell();
     now.bots = now.bots.map((bot) => ({ ...bot, cantChat: true as const, cantChatWhy }));
     const [bot] = foldShell(initialState, now, read).bots;

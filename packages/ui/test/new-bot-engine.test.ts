@@ -364,6 +364,16 @@ describe("New bot on the engine", () => {
       expect(create(form({ choice: "legacy" }))).not.toContain("disabled");
     });
 
+    it("#8632: a person without permission sees who can enable free models and can still pick a paid model", () => {
+      const blocked = form({ model: free.id, canSetUp: false }, standard);
+      expect(blocked).toContain("Only the owner can enable free models.</p>");
+      expect(blocked).not.toContain(">Enable free models</button>");
+      expect(create(blocked)).toContain("disabled");
+      expect(create(form({ model: standard.id, canSetUp: false }, standard))).not.toContain(
+        "disabled",
+      );
+    });
+
     it("#6461: naming a free model also waits, and someone who cannot enable it can still choose another", () => {
       const html = form({ model: free.id, canSetUp: false }, standard);
       expect(html).toContain("Only the owner");

@@ -94,10 +94,10 @@ describe("the words of the engine's lines", () => {
     expect(said({ ...moved, limited: true })).toBe(`${why} Choose another agent for Ada.`);
     const others = { ...moved, others: true } as const;
     expect(said(others)).toBe(
-      `${why} Ask a Manager or the owner to choose another agent for Ada, or to give Ada full access.`,
+      `${why} A Manager or the owner can choose another agent for Ada or give Ada full access.`,
     );
     expect(said({ ...others, limited: true })).toBe(
-      `${why} Ask a Manager or the owner to choose another agent for Ada.`,
+      `${why} A Manager or the owner can choose another agent for Ada.`,
     );
   });
 
