@@ -3158,7 +3158,7 @@ it("#6500: Edit takes the message out and has it alone in the box, and Cancel pu
   await at.cancel();
   expect(sends(at.sent)).toMatchObject([{ ...AGAIN, sendId: edits[0].original.id }]);
   // Its passage goes beside the words, as `AGAIN` has it, and not in them too.
-  const [{ text }] = sends(at.sent) as [{ text: string }];
+  const [{ text }] = sends(at.sent) as unknown as [{ text: string }];
   expect([text.startsWith(BACK.text), text.includes(REPLY.text)]).toEqual([true, false]);
   expect([inBox(engine), at.line(), at.value()]).toEqual([DRAFT, null, DRAFT.words]);
   expect([leftOf(), at.said]).toEqual([[], []]);
@@ -3281,7 +3281,7 @@ it.each([
     );
     await at.edit();
     await at.cancel();
-    const [{ sendId }] = sends(at.sent) as [{ sendId: string }];
+    const [{ sendId }] = sends(at.sent) as unknown as [{ sendId: string }];
     expect(sendings()).toMatchObject([{ id: sendId, text: BACK.text }]);
     await at.close();
     const next = restarted(engine);
@@ -3322,7 +3322,7 @@ it("#6500: with Cancel's answer lost, the message is asked for under its id, and
   await at.cancel();
   await at.online(false);
   await at.online(true);
-  const [{ sendId }] = sends(at.sent) as [{ sendId: string }];
+  const [{ sendId }] = sends(at.sent) as unknown as [{ sendId: string }];
   expect(at.sent).toContainEqual({ type: "findSent", key: "t1", sendId });
   expect(sends(at.sent)).toHaveLength(1);
   expect([inBox(engine), at.line(), leftOf()]).toEqual([DRAFT, null, []]);
