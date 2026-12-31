@@ -19,7 +19,8 @@ import {
 } from "./fixture.ts";
 
 // As this computer's engine says them, naming its computer and the one it joined.
-const CHANGED = "That bot changed while it moved, so it stayed on studio. Move it again to finish.";
+const CHANGED =
+  "That bot changed while it moved, so it stayed on studio. Remove its unfinished copy on office, then move it again.";
 const TURNED_OFF = "Running a bot on another computer isn't turned on yet.";
 const STOPPED = "The move stopped on studio. Move the bots again to finish.";
 
@@ -161,7 +162,7 @@ for (const theme of ["dark", "light"] as const) {
         await said(page, { id: "move-1", bots, moved: 0, state: "moving", waitsForAllow: true });
         const rows = sheet.getByTestId("move-bot");
         await expect(sheet.getByRole("status")).toHaveText(
-          "Allow it on office, in its Settings › Computers. The move goes on once it does.",
+          "The move continues once someone approves it on office.",
         );
         await expect(rows.nth(0)).toContainText("Waiting");
         await expect(rows.nth(2)).toContainText("Waiting");
@@ -264,7 +265,7 @@ for (const theme of ["dark", "light"] as const) {
         await said(page, { id: "move-1", bots: closed, moved: 2, state: "moved" });
         const rows = sheet.getByTestId("move-bot");
         await expect(rows.nth(0)).toHaveText(
-          "OttoOtto takes messages from no other bot on office. You can change that in its settings.Moved",
+          "OttoOtto takes messages from no other bot on office.Moved",
         );
         await expect(rows.nth(1)).toHaveText("PipMoved");
         await picture(page, name("closed"));

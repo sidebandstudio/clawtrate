@@ -63,6 +63,7 @@ import { emojiOf, giverOf, type KeptReaction, marksOf } from "../tasks/marks.ts"
 import { stillHere, writesIn } from "../devices/writes.ts";
 import type { Said } from "../earlier-answers.ts";
 import { senderOf } from "./sender.ts";
+import { asOne, goesWhole, saidIntoRun } from "./again.ts";
 import { wasInstruction } from "./repeats-answer.ts";
 import { t3ClosedItem, t3LeftCalls } from "../t3code/record.ts";
 import { botNamed, MAX_REPLY_CHARS } from "../tools/message-bot.ts";
@@ -465,7 +466,7 @@ function firstOfAsked(state: StateView, request: AgentRequest): { firstMessageId
   return turn === undefined ? {} : { firstMessageId: firstMessageOf(state, turn) };
 }
 
-const answerBody = (request: AgentRequest, answer: Answer): string =>
+export const answerBody = (request: AgentRequest, answer: Answer): string =>
   `Answer to "${request.prompt}": ${answerWords(request, answer)}`;
 
 /** The answer as the turn that asked took it (`answerInTurn`), while it has no turn of its own. */
@@ -1770,7 +1771,7 @@ const PERSON: Record<string, Decider> = {
     if (task.archivedAt !== null) return { refused: ARCHIVED };
     // The message it sends again. Once a copy of that is in this task, from whichever device, this one
     // is that copy: also when the first one was removed, as its run never started.
-    const named = text(command, "again");
+    const named = text(command, "again") ?? state.againById(taskId, command.id);
     const copy = named === undefined ? undefined : state.sentAgain(named);
     if (copy !== undefined && state.message(copy)?.taskId === taskId)
       return { events: [], effects: [], made: [copy] };
@@ -1809,14 +1810,22 @@ const PERSON: Record<string, Decider> = {
         refused:
           "This bot has moved to another plan or computer since. Send your message and files again as a new message.",
       };
-    const checked = checkedMessage(state, taskId, command.payload, { task, from: command.from });
+    // All the person said into that run goes along, from the record (`turns/again.ts`).
+    const first = again === undefined ? undefined : state.message(again);
+    const said = first === undefined ? [] : saidIntoRun(state, command, first);
+    const all = goesWhole(said)
+      ? asOne(state, task, command, said, command.payload.app)
+      : undefined;
+    if (all !== undefined && "refused" in all) return all;
+    const checked =
+      all ?? checkedMessage(state, taskId, command.payload, { task, from: command.from });
     if ("refused" in checked) return checked;
     const { body } = checked;
     if (checked.carries.quotes && runsCommand(state, task.botId, body))
       return {
         refused: "This command doesn't take quotes. Remove the command or the quotes to send it.",
       };
-    const replyTo = repliedTo(state, task, command.payload.replyTo);
+    const replyTo = all ? all.replyTo : repliedTo(state, task, command.payload.replyTo);
     if (replyTo === null) return { refused: NOT_IN_TASK };
     // With apps off the words go all the same, about none.
     const app = APPS_OFF === undefined ? command.payload.app : undefined;
@@ -1833,16 +1842,20 @@ const PERSON: Record<string, Decider> = {
       ...(about && { app: about.id }),
       ...(call && { call }),
       ...(again !== undefined && { again }),
-      ...(named !== undefined && { instruction: wasInstruction(state, taskId, named) }),
+      ...(named !== undefined && {
+        instruction: all ? all.instruction : wasInstruction(state, taskId, named),
+      }),
     };
     const running = state.runningTurn(taskId);
     // Asked to wait (`queue`), it waits for a turn of its own even beside a turn that takes it. So
     // does a held retry: the running turn may be on another subscription. So does one sent once
     // the bot was changed: it is for what the bot runs on now, and that turn ends as it started.
+    // So does a whole run sent again.
     const sentFor = state.sendsFor(taskId);
     if (
       running === undefined ||
       command.payload.queue === true ||
+      all !== undefined ||
       held ||
       forAnother(state, running, sentFor) ||
       !running.canSteer ||
@@ -2594,9 +2607,10 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const told = Array.isArray(command.payload.told) ? command.payload.told : [];
-    // Only the replies that came back late to this turn's task and are this turn's to give.
-    const late = new Set(state.lateReplies(turn.id).map((message) => message.id));
     const asked = Array.isArray(command.payload.replies) ? command.payload.replies : [];
+    // Only the replies that came back late to this turn's task and are this turn's to give.
+    const given = asked.length === 0 ? [] : state.lateReplies(turn.id);
+    const late = new Set(given.map((message) => message.id));
     const replies = asked.filter((id) => late.has(String(id))).map(String);
     // The lines its bot now knows of: told of what came over, or given it with the conversation.
     const lines = command.payload.lines === true ? state.untoldLines(turn.taskId) : [];

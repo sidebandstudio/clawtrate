@@ -731,6 +731,32 @@ export interface AnsweredRequest {
 /** How much of the message it answers a reply keeps. */
 export const REPLY_PREVIEW_CHARS = 512;
 
+/**
+ * What a person said into the run of their message `first`, that one first and the rest in order:
+ * what Try again sends, by the engine's own rule, so that an app can say how many go. `turnIds`: the
+ * run and those it retries. A message that got a run of its own is in none of them, and one that
+ * `went` again by itself has gone already.
+ */
+export function saidInto(
+  first: Message,
+  turnIds: ReadonlySet<string>,
+  messages: readonly Message[],
+  went: (messageId: string) => boolean,
+): Message[] {
+  const more = messages.filter(
+    (each) =>
+      each.id !== first.id &&
+      each.role === "person" &&
+      // A client sent it: no routine's, no other bot's and none of the engine's own words.
+      each.commandId !== null &&
+      each.turnId !== null &&
+      turnIds.has(each.turnId) &&
+      each.from?.you === first.from?.you &&
+      !went(each.id),
+  );
+  return [first, ...more];
+}
+
 /** A message's `commandId` is at most this long, as a command's id is; a client drops a longer one. */
 export const MAX_MESSAGE_COMMAND_ID_CHARS = 256;
 
@@ -4149,6 +4175,12 @@ export interface ShellTask extends Task {
    */
   loadsTools?: true;
   /**
+   * In the last minutes before the time limit stops its run: how many whole minutes are left, as the
+   * engine counts them. Absent while the run waits for the person. To an app that asks alone
+   * (`connection.understands` with `limitIn`). Never in the record, so a restart ends it.
+   */
+  limitIn?: number;
+  /**
    * While its bot has the engine's Mac, to a connection that may watch it (`computer.view`) alone.
    * Never in the record, so a restart ends it. An app from before it ignores it.
    */
@@ -4755,6 +4787,9 @@ export interface MachineModels {
   agents: { agent: BotAgent; models: ShellModel[] }[];
 }
 
+/** How long the mark of one task of the shell is. */
+export const MARK_CHARS = 8;
+
 /**
  * How a shell's `tasks`, only those made or changed since the shell before it on the same
  * connection, go into the list the client holds: without `gone` and what `tasks` has anew, the held
@@ -4767,6 +4802,11 @@ export interface ShellChanges {
   at: number[];
   /** The tasks no longer listed. */
   gone: string[];
+  /**
+   * Only in the first shell of a client that said what it `holds`: the places there of the tasks
+   * that are gone or changed since. The engine never knew which tasks they were.
+   */
+  lost?: number[];
   /**
    * The listed tasks in which a run ended or a request opened since the shell before, when there
    * are any: one can stand there as it did, or be new, and the person is told of it all the same.
@@ -4906,6 +4946,8 @@ export interface Shell {
    * shows the limit and who may change it. Absent for everyone else, and from an older engine.
    */
   cantSetTurnLimit?: true;
+  /** The engine will compare the new reply limit with the number the device reviewed. */
+  checksTurnLimit?: true;
   /**
    * With a team, to a connection whose role leaves the engine's computer to an Owner: its programs,
    * subscriptions and updates, where a bot works, and the codes, devices and other computers. Its app
@@ -5329,6 +5371,9 @@ export type ClientFrame =
    * With `changes`, after a welcome that has `shellChanges`, the first shell is
    * whole and each later one has only the tasks that changed (`ShellChanges`). A follow sent again
    * starts with a whole one.
+   * With `holds` too, after a welcome that has `shellMarks`, each shell carries `marks`. `holds` is
+   * the marks of the tasks the client holds from an earlier connection, in their order, empty for
+   * none: the first shell then has only what changed since.
    */
   | {
       t: "follow";
@@ -5338,6 +5383,7 @@ export type ClientFrame =
       appsStay?: true;
       widgets?: true;
       changes?: true;
+      holds?: string;
     }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
@@ -5437,6 +5483,11 @@ export type ServerFrame =
       routineRestore?: true;
       /** A message a used-up plan stopped can go again at the reset (`message.at-reset`). */
       sendsAtReset?: true;
+      /**
+       * A message sent again (`message.send`'s `again`, `message.at-reset`) takes along all the
+       * person said into its run (`saidInto`). An engine without this sends the first one alone.
+       */
+      sendsRunAgain?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
       /** A person can schedule a message in a bot team's own chat (`checkin.team.create`). */
@@ -5540,6 +5591,8 @@ export type ServerFrame =
       pageEdits?: true;
       /** It sends a client that asks (`follow` with `changes`) only the tasks that changed. */
       shellChanges?: true;
+      /** It marks each task for a client that says what it `holds`, and sends it only the others. */
+      shellMarks?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** This connection may read the skills bots share (`library.*`), and change them with `manage`. */
@@ -5675,8 +5728,11 @@ export type ServerFrame =
       botIds?: string[];
       oldest?: string;
     }
-  /** With `changed`, `tasks` holds only the tasks that changed since the shell before it. */
-  | ({ t: "shell"; changed?: ShellChanges } & Shell)
+  /**
+   * With `changed`, `tasks` holds only the tasks that changed since the shell before it. `marks`
+   * has `MARK_CHARS` characters for each of `tasks`, to a client that follows with `holds`.
+   */
+  | ({ t: "shell"; changed?: ShellChanges; marks?: string } & Shell)
   | { t: "task.events"; taskId: string; events: StoredEvent[] }
   | {
       t: "task.snapshot";
@@ -5756,6 +5812,11 @@ export class MalformedFrameError extends Error {
 
 type Members = Record<string, unknown>;
 
+const marks = (value: unknown): string =>
+  typeof value === "string" && value.length % MARK_CHARS === 0 && /^[\w-]*$/.test(value)
+    ? value
+    : bad("Bad holds.");
+
 export function decodeClientFrame(text: string): ClientFrame {
   let parsed: unknown;
   try {
@@ -5804,6 +5865,7 @@ export function decodeClientFrame(text: string): ClientFrame {
           ...(frame.appsStay === true && { appsStay: true as const }),
           ...(frame.widgets === true && { widgets: true as const }),
           ...(frame.changes === true && { changes: true as const }),
+          ...(frame.changes === true && "holds" in frame && { holds: marks(frame.holds) }),
         };
         exactKeys(frame, ["t", "stream", ...Object.keys(asks)]);
         return { t: "follow", stream: "shell", ...asks };
@@ -5887,6 +5949,11 @@ function bad(message: string): never {
 }
 
 export {
+  PLACE_LABELS,
+  placeAddress,
+  parsePlaceAddress,
+  type PlaceLink,
+  type PlaceTarget,
   parseSettingAddress,
   settingAddress,
   SETTING_LABELS,

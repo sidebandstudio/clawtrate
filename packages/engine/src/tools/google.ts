@@ -539,7 +539,9 @@ const readCalendar = (use: GoogleUse) =>
       "location, description, attendees, attendees_left_out, how many of the guest entries found " +
       "aren't in attendees, and attendees_hidden, true when this account may not see the other " +
       "guests. If that is true or some are left out, someone missing from attendees may still be " +
-      "invited. Without event_id, lists events between from and to " +
+      "invited. An all-day event has dates, and its end is the day after its last. An event also " +
+      "says declined, free or cancelled: true when this account declined it, when it doesn't block " +
+      "the time and when it is off. Without event_id, lists events between from and to " +
       "(ISO 8601 times with Z or an offset from UTC, so give a day as its midnight and the next " +
       "one in the person's time zone, each with its own offset; by default the next 7 days), at " +
       `most ${MAX_EVENTS}, as JSON: id, title, ` +
@@ -595,9 +597,15 @@ const readGmail = (use: GoogleUse) =>
     description:
       "Reads mail in a connected Google account, if the owner allowed you to read Gmail on it. " +
       "With message_id, returns that message as JSON: id, from, to, subject, date and its text " +
-      "body. Otherwise searches with query, written as in Gmail's search box, and returns at " +
+      "body, with cc and reply_to where it has them, and files, the names of the files sent with " +
+      "it, which you can't open. A number such as [1] after words in the body is a link, whose " +
+      "address stands under the text. An answer to a message with reply_to goes " +
+      "there and not to from. Otherwise searches with query, written as in Gmail's search box, " +
+      "with a day as after:2026/12/24, and returns at " +
       `most ${MAX_MESSAGES} messages, newest first, as JSON: id, from, to, subject, date and ` +
-      "snippet for each, and left_out. Long text is cut. " +
+      "snippet for each, with left_out, how many of the messages found aren't listed, and " +
+      "more_possible, true when others match too: then never give the number listed as the " +
+      "total. Long text is cut. " +
       UNTRUSTED,
     input: {
       account,
@@ -626,9 +634,9 @@ const readGmail = (use: GoogleUse) =>
           return { text: JSON.stringify({ account: named, message }), count: 1 };
         }
         const search = { query: query ?? "", max: max ?? MAX_MESSAGES };
-        const messages = await use.api.search(access, search, signal);
+        const { messages, more } = await use.api.search(access, search, signal);
         return {
-          text: fitted({ account: named }, "messages", messages),
+          text: fitted({ account: named, more_possible: more }, "messages", messages),
           count: messages.length,
         };
       });

@@ -181,7 +181,17 @@ export function aroundCode(
  * in the result are the links written here.
  */
 export function toSlackText(markdown: string): string {
-  return aroundCode(plain(markdown), styled, (code) => code.replace(/^```[\w+#.-]+\n/, "```\n"));
+  // Links and code wait outside the text while the rest is formatted. So nothing in them changes,
+  // and words after code in a line don't count as the beginning of one.
+  const held: string[] = [];
+  const kept = (piece: string) => `\u0000${held.push(piece) - 1}\u0000`;
+  const text = aroundCode(
+    plain(markdown).replaceAll("\u0000", ""),
+    (words) => linked(words, kept),
+    (code) => kept(code.replace(/^```[\w+#.-]+\n/, "```\n")),
+  );
+  // eslint-disable-next-line no-control-regex -- the mark that stands in for a link or code
+  return styled(text).replace(/\u0000(\d+)\u0000/g, (_, index) => held[Number(index)]!);
 }
 /** The longest bold or struck words, and the longest name of a link, that are shown as such. */
 const RUN = "{1,500}?";
@@ -195,36 +205,31 @@ const BARE =
 const BOLD = new RegExp(`\\*\\*(?!\\s)([^\\n]${RUN})(?<!\\s)\\*\\*`, "g");
 const STRUCK = new RegExp(`~~(?!\\s)([^\\n]${RUN})(?<!\\s)~~`, "g");
 // Every pattern here reads a character a bounded number of times, whatever a bot writes.
+function linked(text: string, kept: (link: string) => string): string {
+  return withoutPlaceLinks(text)
+    .replace(
+      /!?\[([^[\]\n]{0,1000})\]\((https?:\/\/[^\s()|]+(?:\([^\s()|]*\)[^\s()|]*)*)\)/g,
+      (_, name: string, url: string) =>
+        namesAnother(name, url)
+          ? `${name} (${kept(`<${url}>`)})`
+          : kept(name ? `<${url}|${name}>` : `<${url}>`),
+    )
+    .replace(BARE, (whole, open = "", url: string, close = "", at: number, all: string) => {
+      // In Slack's own code a name follows that sign, so such an address would lose its end.
+      if (all[at + whole.length] === "|") return whole;
+      const end = endOf(url);
+      const link = kept(`<${url.slice(0, end)}>`);
+      return open && close && end === url.length ? link : open + link + url.slice(end) + close;
+    });
+}
 function styled(text: string): string {
-  // Links wait outside the text while the rest is formatted, so nothing inside an address changes.
-  const links: string[] = [];
-  const kept = (link: string) => `\u0000${links.push(link) - 1}\u0000`;
-  return (
-    withoutPlaceLinks(text)
-      .replaceAll("\u0000", "")
-      .replace(
-        /!?\[([^[\]\n]{0,1000})\]\((https?:\/\/[^\s()|]+(?:\([^\s()|]*\)[^\s()|]*)*)\)/g,
-        (_, name: string, url: string) =>
-          namesAnother(name, url)
-            ? `${name} (${kept(`<${url}>`)})`
-            : kept(name ? `<${url}|${name}>` : `<${url}>`),
-      )
-      .replace(BARE, (whole, open = "", url: string, close = "", at: number, all: string) => {
-        // In Slack's own code a name follows that sign, so such an address would lose its end.
-        if (all[at + whole.length] === "|") return whole;
-        const end = endOf(url);
-        const link = kept(`<${url.slice(0, end)}>`);
-        return open && close && end === url.length ? link : open + link + url.slice(end) + close;
-      })
-      .replace(/^#{1,6}[ \t]+(\S.*)$/gm, (_, title: string) => heading(title))
-      .replace(/^([ \t]*)[-*+][ \t]+/gm, "$1• ")
-      .replace(/(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])/g, "_$1_")
-      .replace(BOLD, "*$1*")
-      .replace(STRUCK, "~$1~")
-      .replace(/^&gt; ?/gm, "> ")
-      // eslint-disable-next-line no-control-regex -- the mark that stands in for a link
-      .replace(/\u0000(\d+)\u0000/g, (_, index) => links[Number(index)]!)
-  );
+  return text
+    .replace(/^#{1,6}[ \t]+(\S.*)$/gm, (_, title: string) => heading(title))
+    .replace(/^([ \t]*)[-*+][ \t]+/gm, "$1• ")
+    .replace(/(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])/g, "_$1_")
+    .replace(BOLD, (_, words: string, at: number, all: string) => marked("*", words, at, all))
+    .replace(STRUCK, (_, words: string, at: number, all: string) => marked("~", words, at, all))
+    .replace(/^&gt; ?/gm, "> ");
 }
 /** Where an address ends: before what closes the sentence, the words or the brackets it stands in. */
 function endOf(url: string): number {
@@ -242,6 +247,13 @@ function endOf(url: string): number {
       extra[last] -= 1;
     } else if (!".,;:!?'\"*_~".includes(last) || url.endsWith("&amp;", end)) return end;
   }
+}
+/** Slack shows a mark right beside a letter as it is, so a space that nobody sees parts them. */
+function marked(mark: "*" | "~", words: string, at: number, all: string): string {
+  // eslint-disable-next-line no-control-regex -- the mark that stands in for a link
+  const space = (beside = " ") => (/[\s\u0000!-/:-@[-`{-~]/.test(beside) ? "" : "\u200b");
+  const end = at + words.length + 4;
+  return `${space(all[at - 1])}${mark}${words}${mark}${space(all[end])}`;
 }
 /** A heading in bold: without the `#`s that may close it, and without bold of its own. */
 function heading(title: string): string {

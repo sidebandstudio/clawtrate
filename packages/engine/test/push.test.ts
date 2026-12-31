@@ -579,7 +579,7 @@ describe("briefOf", () => {
     const state = {
       turn: () => turn,
       message: () => start,
-      messages: () => [start, { ...reply, turnId: "earlier", text: "An earlier reply." }, reply],
+      saidIn: () => [reply],
       checkIn: () => (routine ? { name: routine } : undefined),
     } as unknown as StateView;
     const event = { kind: "turn.ended", payload: { turnId: "turn", status: "finished" } };

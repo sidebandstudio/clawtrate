@@ -41,8 +41,8 @@ import {
   availableScreen,
   exactDate,
   fullDate,
-  machineName,
   sentence,
+  sessionMac,
 } from "../format.ts";
 import { ALLOWED_LABEL } from "../bots/rule-words.ts";
 import { DOCS_URL } from "../help-prompt.ts";
@@ -115,12 +115,6 @@ export const computerUseGone = (
   state.connection.status === "connected" &&
   (state.bots.length > 0 || botListStamp(state.connection, state.discovery) !== null) &&
   !offersMac(state, host);
-
-/** The Mac as the page names it: this Mac, or the computer whose engine is in use. */
-const macOf = (connection: ClawtrateState["connection"]): string =>
-  connection.otherComputer?.current || !connection.scopes.includes("owner")
-    ? machineName(connection)
-    : "this Mac";
 
 export const computerUseWords = {
   head: (mac: string) => `Let bots use ${mac}`,
@@ -943,7 +937,7 @@ function RunningRow({
 }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
-  const mac = macOf(connection);
+  const mac = sessionMac(connection);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const id = useId();
@@ -1032,7 +1026,7 @@ export function ComputerUsePage({
   const allowedTasks = macTasks(bots, state.tasksByBot);
   const apart = macTasksApart(allowedTasks);
   const mac = availableMac(connection);
-  const shown = macOf(connection);
+  const shown = sessionMac(connection);
   const removals = useTaskRemovals(shown, announce);
   const listed = macBots(bots);
   const own = onOwnMac(state, bridge);

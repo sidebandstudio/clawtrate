@@ -28,7 +28,7 @@
       - listitem:
         - checkbox "Quartermaster of the Family Calendar and Errands"
         - text: Quartermaster of the Family Calendar and Errands
-    - paragraph: Each bot keeps its folder on this Mac, and runs there whenever this Mac is connected to office. Paused routines stay paused. Then allow it on office, in its Settings › Computers.
+    - paragraph: Each bot keeps its folder on this Mac, and runs there whenever this Mac is connected to office. Paused routines stay paused. The move needs approval on office.
     - button "Move 3 bots"
   - heading "Bots" [level=4]
   - list "Bots":
