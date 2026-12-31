@@ -703,10 +703,11 @@ export function routineCommands(
         ...get().routines.routines,
         ...(removals.has(id) ? [] : fixtureRoutineList(now, params)),
       ].find((each) => each.id === id);
-    // `routinehold` and `routinefail` stand in for a slow or failed gateway, for one routine's reads.
+    // `routinehold` and `routinefail` stand in for a slow or failed engine, for one routine's reads.
     const answer = (id: string, value: () => unknown): Promise<unknown> => {
+      // Its words for a read it failed at (`FAULT_LINE`).
       if (params.fail === id)
-        return Promise.reject(new Error("The gateway didn't answer in time."));
+        return Promise.reject(new Error("Clawtrate couldn't do this. Try again."));
       if (params.hold === id) return new Promise((resolve) => held.push(() => resolve(value())));
       return Promise.resolve(value());
     };

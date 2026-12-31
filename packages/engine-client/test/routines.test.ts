@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { ScriptStep } from "@clawtrate/agents";
 import {
   AttachmentStore,
+  ENGINE_AWAY,
   fieldsOf,
   parseBridgeCommand,
   reviewOf,
@@ -19,7 +20,9 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { openRecord } from "../../engine/src/record.ts";
 import { createEngineSession, EngineRefusal, NotAvailable, RETRY_FIRST_MS } from "../src/index.ts";
-import { canRepeat } from "../src/requests.ts";
+import type { EngineClient } from "../src/client.ts";
+import { ROUTINE_COMMANDS } from "../src/commands/routines.ts";
+import { canRepeat, createRequests } from "../src/requests.ts";
 import { runOutcome } from "../../ui/src/routines/schedule.ts";
 import { deleteGuard } from "../../ui/src/routines/words.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
@@ -1381,6 +1384,36 @@ describe("routines on the engine", () => {
     await until(after.client, (state) => state.routines.status === "loaded");
     expect(listed(after)).toMatchObject([{ id, fileIds: [rows[1]!.id] }]);
     expect((await read(after))?.files).toEqual([rows[1]]);
+  });
+
+  it("#6698: a routine that couldn't be read is said so as a read, never as a change to check", async () => {
+    const reading = () => {
+      const requests = createRequests("app");
+      const read = vi.fn((kind: string, payload: Record<string, unknown>) =>
+        requests.add("read", kind, payload, () => true),
+      );
+      const client = { read } as unknown as EngineClient;
+      const command = { type: "readRoutine", id: "stock" } as const;
+      const said = ROUTINE_COMMANDS.readRoutine(command, { client } as never).then(
+        () => null,
+        (error: Error) => error.message,
+      );
+      return { requests, read, said };
+    };
+    // Its connection ends before the routine comes, or before its last run does.
+    const first = reading();
+    first.requests.fail();
+    expect(await first.said).toBe(ENGINE_AWAY);
+    const second = reading();
+    const value = { id: "stock", lastStatus: "sent" };
+    second.requests.settle({ t: "answer", id: "app:1", ok: true, value } as never);
+    await vi.waitFor(() => expect(second.read).toHaveBeenCalledTimes(2));
+    second.requests.fail();
+    expect(await second.said).toBe(ENGINE_AWAY);
+    // The engine's own fault keeps its words.
+    const third = reading();
+    third.requests.settle({ t: "answer", id: "app:1", ok: false, reason: "failed" } as never);
+    expect(await third.said).toBe("Clawtrate couldn't do this. Try again.");
   });
 
   it("#6698: an app that read only the ids of a routine's files never drops or doubts them", async () => {

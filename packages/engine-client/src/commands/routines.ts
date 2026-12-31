@@ -942,7 +942,10 @@ export const ROUTINE_COMMANDS = {
   async readRoutine(command, { client }): Promise<RoutineDetail | null> {
     if (command.review) return reviewRoutine(client, command.id, command.stamp);
     if (command.stamp !== undefined) heldTo(client, command.stamp);
-    return wholeOne(client, command.id);
+    return wholeOne(client, command.id).catch((error: unknown) => {
+      // A read changes nothing: with its answer lost there is nothing to check first.
+      throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
+    });
   },
   async readRoutineRuns(command, { client }) {
     const byStart = cursors.get(client) ?? new Map<string, Cursor>();

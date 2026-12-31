@@ -169,9 +169,15 @@ test.describe("1440", () => {
     const row = view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" });
     await row.locator(".r-row-main").click();
     await expect(files(page)).toContainText(
-      "Couldn't read the files. The engine didn't confirm it.",
+      "Couldn't read the files. Clawtrate couldn't do this. Try again.",
     );
     await expect(files(page).getByRole("button", { name: "Try again" })).toBeVisible();
+    // The routine's page reads the same.
+    await editor(page).getByRole("button", { name: "Runs and details" }).click();
+    await expect(view(page).getByTestId("routine-files")).toContainText(
+      "Couldn't read the files. Clawtrate couldn't do this. Try again.",
+    );
+    await view(page).getByRole("button", { name: "Edit", exact: true }).click();
     await editor(page).getByLabel("Name").fill("Daily digest");
     await save(page).click();
     await expect(editor(page)).toHaveCount(0);
