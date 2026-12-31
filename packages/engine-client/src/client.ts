@@ -307,6 +307,11 @@ export type EngineClientOptions = {
    */
   readsProgress?: boolean;
   /**
+   * The app shows the minutes before a run's time limit (`Task.limitIn`). An app says so for itself:
+   * without it the engine sends none.
+   */
+  showsLimit?: boolean;
+  /**
    * The app shows what waits for its person from Slack and Discord in the chat it is about, and
    * lets them answer it. An app says so for itself: without it nothing says that anything waits.
    */
@@ -335,6 +340,10 @@ export type EngineClientOptions = {
    * that sends no frame at all for `SILENT_MS`, or doesn't welcome a dial made after the first
    * welcome within it, is let go as a drop is, except that no command or call that went is sent
    * again (`silenced`). Off, nothing is watched, as before.
+   *
+   * Where the socket says how much came in (`EngineSocket.received`), any byte counts and not only a
+   * whole frame, so a slow connection in the middle of a big one stays. A dial that ends by itself
+   * (`timed`) is watched only once it is open.
    */
   liveness?: boolean;
   /**
@@ -374,6 +383,11 @@ export interface EngineClient extends HostClient {
    * read on connecting, on connecting again or to catch up brought.
    */
   handlingEvent(): boolean;
+  /**
+   * This computer woke: a connection that is `liveness`-watched and welcomed is asked at once and has
+   * `RESUME_MS` from now to bring anything, however long the sleep and whatever the clock says of it.
+   */
+  afterWake(): void;
   suspend(): void;
   /**
    * Lets go of the socket as a drop does, but dials nothing until `retry`: a command that went
@@ -565,6 +579,11 @@ export interface EngineClient extends HostClient {
    */
   onDevicePaired(listener: (paired: DevicePaired) => void): () => void;
   /**
+   * Called when a socket is let go because nothing came in on it (`liveness`), before the state says
+   * so: whatever it goes through may be dead too. What it returns stops that.
+   */
+  onSilent(listener: () => void): () => void;
+  /**
    * Called with each `bot.purged` the engine sends: a bot deleted for good has gone, with where
    * its folder went, or a copy of a bot that failed has, with why. It comes before the shell that
    * no longer lists the bot, and only to a client that holds `manage`, while it is connected; what
@@ -666,6 +685,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsNeedsPlan = false,
     showsWidgets = false,
     readsProgress = false,
+    showsLimit = false,
     showsServiceWaits = false,
     showsWorkspaces = false,
     people = PEOPLE,
@@ -769,6 +789,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let widgetVersion: { startedAt: number; revision: number } | undefined;
   const shellListeners = new Set<() => void>();
   const pairedListeners = new Set<(paired: DevicePaired) => void>();
+  const silentListeners = new Set<() => void>();
   const purgedListeners = new Set<(purged: BotPurged) => void>();
   const markEndListeners = new Set<(end: MarkEnd) => void>();
   const markedListeners = new Set<(marked: DeviceMarked) => void>();
@@ -824,6 +845,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let heard: (() => void) | null = null;
   /** Tells it a piece of a long frame came: the engine is there, the frame isn't whole yet. */
   let arriving: (() => void) | null = null;
+  /** Tells it this computer woke, which has it ask at once (`afterWake`). */
+  let woke: (() => void) | null = null;
   /**
    * Asks that watch, as a frame arrives, whether the socket is still its own: a look already due
    * is taken first, as if its timer had fired, so a frame never revives a socket that look lets go.
@@ -1166,6 +1189,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And that it reads that a run's model is asked again: no other app is sent it.
         // And whether it shows a code to be marked as the owner's own.
         // And that it joins the pieces of a long frame: any other app is sent it whole.
+        // And whether it shows the minutes before a run's time limit: no other app is sent them.
         // And that it reads `settledPrompt`: any other app gets the chat again in place of the answer.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         // It comes before the first shell, which needs to know `sendsInTurn`.
@@ -1190,6 +1214,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             drafts: showsDrafts,
             ...(showsNeedsPlan && { needsPlan: true }),
             parts: true,
+            limitIn: showsLimit,
             settledPrompts: true,
           },
         });
@@ -1570,7 +1595,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     stopWatching();
     socket = null;
     ready = false;
-    if (how === "silent") from.close();
+    if (how === "silent") {
+      from.close();
+      for (const listener of [...silentListeners]) listener();
+    }
     if (joinWaiting) return endJoin("closed");
     if (address === null) return;
     if (how === "silent" && wasWelcomed) requests.silenced();
@@ -1596,7 +1624,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
    * than the time left. A look that comes strictly more than `STALL_MS` late means this process
    * stalled: the engine is asked once (once welcomed) and has until `RESUME_MS` from then, when that
    * is later than its deadline, once in a silence. A frame that arrives once a look is due has that
-   * look taken first (`stillWatched`), so the order of the two never changes the outcome.
+   * look taken first (`stillWatched`), so the order of the two never changes the outcome. A look that
+   * finds more bytes than the last one takes them as heard just then. A short sleep makes no look that
+   * late, and a clock that stands still in a sleep none at all: there the host says it (`woke`).
    */
   function watch(on: EngineSocket) {
     stopWatching();
@@ -1605,13 +1635,24 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     let deadline = elapsed() + SILENT_MS;
     let nextPing = elapsed() + PING_AFTER_MS;
     let extended = false;
+    /** The bytes that had come in at the last look. */
+    let had = 0;
     let cancel = () => {};
     /** When the look waited for now is due. */
     let due = 0;
     /** The look at `at`: whether the socket is still kept. */
     const look = (at: number): boolean => {
       let probe = false;
-      if (at - due > STALL_MS && !extended && at + RESUME_MS > deadline) {
+      const late = at - due > STALL_MS;
+      const has = on.received?.() ?? 0;
+      const opens = on.timed === true && on.readyState !== OPEN;
+      // What came in over a stall may be from before it, and says nothing of now.
+      if (opens || (has > had && !late)) {
+        deadline = at + SILENT_MS;
+        extended = false;
+      }
+      had = has;
+      if (late && !extended && at + RESUME_MS > deadline) {
         deadline = at + RESUME_MS;
         extended = true;
         probe = true;
@@ -1647,14 +1688,29 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     };
     heard = () => {
       const at = elapsed();
+      had = on.received?.() ?? 0;
       deadline = at + SILENT_MS;
       nextPing = at + PING_AFTER_MS;
       extended = false;
     };
     // A piece keeps the socket and takes no ping back: the engine hears from this app meanwhile too.
     arriving = () => {
+      had = on.received?.() ?? 0;
       deadline = elapsed() + SILENT_MS;
       extended = false;
+    };
+    woke = () => {
+      // A dial has its own time, as one that waits for Tailscale's check does.
+      if (!ready) return;
+      cancel();
+      const at = elapsed();
+      // What came in until now may be from before the sleep, and says nothing of now.
+      had = on.received?.() ?? 0;
+      deadline = at + RESUME_MS;
+      nextPing = at + PING_AFTER_MS;
+      extended = true;
+      send({ t: "ping" });
+      next();
     };
     unwatch = () => cancel();
   }
@@ -1663,6 +1719,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     unwatch = null;
     heard = null;
     arriving = null;
+    woke = null;
     stillWatched = null;
   }
 
@@ -2043,6 +2100,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return store.get();
     },
     handlingEvent: () => live,
+    afterWake: () => woke?.(),
     get engineKey() {
       const key: unknown = ready ? said?.key : undefined;
       return typeof key === "string" && PIN_PATTERN.test(key) ? key : null;
@@ -2667,6 +2725,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     onDevicePaired(listener) {
       pairedListeners.add(listener);
       return () => pairedListeners.delete(listener);
+    },
+    onSilent(listener) {
+      silentListeners.add(listener);
+      return () => silentListeners.delete(listener);
     },
     onBotPurged(listener) {
       purgedListeners.add(listener);

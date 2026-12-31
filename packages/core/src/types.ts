@@ -1008,6 +1008,11 @@ export type Task = {
    */
   loadsTools?: true;
   /**
+   * On the engine, how many whole minutes are left before the time limit stops its run, as the
+   * engine counts them: present only in the last few, and not while the run waits for the person.
+   */
+  limitIn?: number;
+  /**
    * On the engine, its bot has the engine's Mac: present and true only meanwhile, and only on a
    * connection that may watch it.
    */
