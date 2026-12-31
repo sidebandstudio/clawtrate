@@ -46,6 +46,7 @@ import {
   codeOf,
   FILE_HELD,
   FILE_MAY_BE_HELD,
+  type Folder,
   hashText,
   idAt,
   isDeviceName,
@@ -101,6 +102,8 @@ export interface SaveCheck {
   notes(task: Pick<Task, "id" | "createdAt"> | undefined): void;
   candidates(keys: string[], archive?: string): Set<string>;
   reserve(key: string, archive?: string): void;
+  /** The new skill's folder an earlier try made and couldn't remove. */
+  readonly made: { folder?: Folder };
 }
 const saveChecks = new WeakMap<EngineRecord, SaveCheck>();
 
@@ -109,7 +112,8 @@ export function saveBotMatches(place: MemoryPlace, botId: string): boolean {
   return saveChecks.get(place.record)?.bot(place, botId) ?? true;
 }
 
-function appSave(place: MemoryPlace, botId: string): SaveCheck | undefined {
+/** The app's save being answered, if one is; refused once the bot isn't the one it began for. */
+export function appSave(place: MemoryPlace, botId: string): SaveCheck | undefined {
   if (botId && !saveBotMatches(place, botId)) throw new BotError("not-found", "no such bot");
   return saveChecks.get(place.record);
 }

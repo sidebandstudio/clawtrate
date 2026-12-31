@@ -65,6 +65,7 @@ import {
   readPiece,
   readSteadyBytes,
   seeFolder,
+  staysMade,
   walk,
   writeAt,
   writeFile,
@@ -1265,7 +1266,8 @@ export function skillFileFits(
 /**
  * Adds a file under the bot's `skills/` folder, making the folders on the way. Every part is a
  * plain name, the last one an `.env` file's sample too. A file already there is left as it is: returns false then.
- * `runs`: the file may be run, as a skill's script is.
+ * `runs`: the file may be run, as a skill's script is. `made`: when the file can't be written, its
+ * folder goes again if this save made it and nothing is in it. One that stays is noted there.
  */
 export function addSkillFile(
   root: string,
@@ -1274,6 +1276,7 @@ export function addSkillFile(
   bytes: Uint8Array,
   own?: OwnFolder,
   runs = false,
+  made?: { folder?: Folder },
 ): boolean {
   return guard(label(id), () => {
     const { folder } = openOwn(root, id, "write", own);
@@ -1282,7 +1285,14 @@ export function addSkillFile(
     if (entryAt(join(folders.at(-1)?.path ?? folder, parts.at(-1) as string)) !== undefined) {
       return false;
     }
-    writeFile(folders, parts.at(-1) as string, bytes, undefined, runs ? 0o755 : undefined);
+    const last = folders.at(-1);
+    if (made && last?.made) made.folder = last;
+    try {
+      writeFile(folders, parts.at(-1) as string, bytes, undefined, runs ? 0o755 : undefined);
+    } catch (error) {
+      if (made?.folder && !staysMade(made.folder)) delete made.folder;
+      throw error;
+    }
     return true;
   });
 }

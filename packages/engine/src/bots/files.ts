@@ -145,6 +145,8 @@ export interface Folder {
   ino: number;
   /** Its ids whole, when its caller checked them: later checks compare these, not the numbers. */
   whole?: { dev: bigint; ino: bigint };
+  /** The walk that found it made it. */
+  made?: true;
 }
 
 const same = (seen: { dev: bigint; ino: bigint }, entry: BigIntStats | undefined): boolean =>
@@ -277,10 +279,26 @@ function makeFolder(folders: readonly Folder[], name: string): Folder {
     if (folder === undefined || !same(made, idAt(folder.path))) {
       throw new BotError("invalid", "a folder changed while it was made");
     }
-    return folder;
+    return { ...folder, made: true };
   } catch (error) {
     removeIfMade(temp, made, rmdirSync);
     throw error;
+  }
+}
+
+/** Whether `folder`, as it was seen, is what is at its path. */
+export const isFolderAt = ({ path, whole }: Folder): boolean =>
+  whole !== undefined && hasIds(path, whole);
+
+/** Removes a folder a failed save made, unless it holds anything. Whether it is still there. */
+export function staysMade(folder: Folder): boolean {
+  try {
+    if (!isFolderAt(folder)) return false;
+    rmdirSync(folder.path);
+    return false;
+  } catch {
+    // The failure that brought us here is the one to report.
+    return true;
   }
 }
 
@@ -618,7 +636,8 @@ export function writeFile(
           "unavailable",
           "this disk doesn't allow the link needed to add a file safely",
         );
-      if (entry !== undefined) {
+      // A new file can be held too: a program that looks at each new file has it open.
+      if (!fresh) {
         if (code === "EBUSY") throw new BotError("unavailable", asMessage(FILE_HELD));
         if (code === "EACCES" || code === "EPERM") {
           throw new BotError("unavailable", asMessage(FILE_MAY_BE_HELD));

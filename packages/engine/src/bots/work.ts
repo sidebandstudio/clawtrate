@@ -114,6 +114,7 @@ import {
 import {
   addItem,
   addProfileItem,
+  appSave,
   changeItem,
   changeProfileItem,
   type ChangeRef,
@@ -1803,7 +1804,8 @@ export function botCallers(options: {
         description: payloadText(payload, "description"),
         text: payloadText(payload, "text"),
       };
-      addSkill(botsRoot, botId, skill, reported, originOf(payload), noLinkAt(botId));
+      const made = appSave(options, botId)?.made;
+      addSkill(botsRoot, botId, skill, reported, originOf(payload), noLinkAt(botId), made);
       const id = `bot-file-written:${randomUUID()}`;
       options.skillMoved?.(botId, skill.name);
       const written = { botId, skill: skill.name };
