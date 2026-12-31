@@ -46,16 +46,13 @@ const page = (run: MachineRun, here = "this Mac") => {
   );
 };
 
-it("#8835: a Windows computer is said to connect with a setup code, not over SSH, and never as one that can't run bots", () => {
+it("#8835: a Windows computer added over SSH is said to need a setup code instead", () => {
   const run = { ...stopped({ look: { state: "windows" } }), name: "gamebox" };
   const said = stopWords(run, stoppedAt(run)!, "this Mac", false);
   expect(said).toEqual({
-    title:
-      "gamebox runs Windows, so it connects with a setup code from Clawtrate there, not over SSH.",
+    title: "gamebox runs Windows, so it needs a setup code instead of SSH.",
     field: "said",
   });
-  // Its row in the list says the same.
-  expect(`gamebox ${W.windows}`.replace("Runs", "runs")).toBe(said.title);
 });
 
 describe("a run's results on the page", () => {

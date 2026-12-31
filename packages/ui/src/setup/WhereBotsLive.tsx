@@ -84,11 +84,14 @@ function Mark({ children }: { children: ReactNode }) {
 
 function Button({
   primary = false,
+  label,
   onClick,
   disabled,
   children,
 }: {
   primary?: boolean;
+  /** Its name, where its words alone are another button's too. */
+  label?: string;
   onClick: () => void;
   disabled?: boolean;
   children: ReactNode;
@@ -99,6 +102,7 @@ function Button({
       className="button"
       data-size="sm"
       data-variant={primary ? "primary" : undefined}
+      aria-label={label}
       disabled={disabled}
       onClick={onClick}
     >
@@ -207,7 +211,7 @@ export function MachinesList({
         {!hereFirst && hereRow}
         {windows.map((each) => (
           <li key={each.name} className="fr-agent" data-machine={each.name}>
-            {/* Its line is long: at phone width the button goes under it. */}
+            {/* Its button is long: at phone width it goes under the line. */}
             <div className="fr-row" data-long-name="">
               <Mark>
                 <ServerIcon />
@@ -216,7 +220,9 @@ export function MachinesList({
                 <p className="fr-name">{each.name}</p>
                 <p className="fr-line">{W.windows}</p>
               </div>
-              <Button onClick={onSetupCode}>{W.connectByCode}</Button>
+              <Button label={W.connectByCodeTo(each.name)} onClick={onSetupCode}>
+                {W.connectByCode}
+              </Button>
             </div>
           </li>
         ))}
@@ -780,7 +786,7 @@ export function WhereBotsLive({
                 openSetupCode("", undefined, undefined, overSsh);
               else overSsh();
             }}
-            onSetupCode={() => openSetupCode()}
+            onSetupCode={() => openSetupCode("", undefined, undefined, false)}
             onSkip={onClose}
           />
         </Dialog>
@@ -805,7 +811,15 @@ export function WhereBotsLive({
               if (refused.said === null) add(refused.name);
             }}
             // In Settings, a code that connects closes Add a machine too, as a finished setup does.
-            onSetupCode={() => openSetupCode("", adding ? close : undefined)}
+            // While the words for a Windows machine stand here (`said`, no refusal), it offers no SSH.
+            onSetupCode={() =>
+              openSetupCode(
+                "",
+                adding ? close : undefined,
+                undefined,
+                refused.said?.refused === false ? false : undefined,
+              )
+            }
             onClose={() => setView({ at: "list" })}
           />
         </Dialog>

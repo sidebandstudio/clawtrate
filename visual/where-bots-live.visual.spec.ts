@@ -218,6 +218,16 @@ async function added(page: Page, name = "homelab") {
   return page.getByTestId("machine-run");
 }
 
+/** A setup code's sheet as a Windows machine's: where to get a code from the start, and no way back to SSH. */
+async function codeWithoutSsh(page: Page) {
+  const sheet = page.getByTestId("other-computer");
+  await expect(sheet.getByRole("textbox", { name: "Setup code" })).toBeFocused();
+  await expect(sheet).toContainText("use Connect a phone or computer to make and copy a code.");
+  await expect(sheet).toContainText("No Clawtrate there yet? Get it at clawtrate.dev.");
+  await expect(sheet).not.toContainText(/ssh|clawtrate-engine|other ways/i);
+  return sheet;
+}
+
 const REACHED = { state: "reached", user: "sam", hostName: "studio.example.net", port: 22 };
 const LOOKED = {
   state: "ready-to-install",
@@ -482,9 +492,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(shown.getByRole("button", { name: "Use studio" })).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
         await expect(
-          shown.getByText(
-            "Runs Windows, so it connects with a setup code from Clawtrate there, not over SSH.",
-          ),
+          shown.getByText("Needs a setup code from Clawtrate on that computer."),
         ).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use gamebox" })).toHaveCount(0);
         // Several to choose from: none is picked for the person.
@@ -532,25 +540,44 @@ for (const theme of ["dark", "light"] as const) {
       }) => {
         const shown = await open(page, FOUND, theme);
         const row = shown.locator('[data-machine="gamebox"]');
-        const way = row.getByRole("button", { name: "Connect with a code" });
+        const way = row.getByRole("button", { name: "Connect with a code to gamebox" });
         if (size.name === "phone") {
           // Beside the button, its line would be squeezed to a few words a line.
           const words = (await row.locator(".fr-grow").boundingBox())!;
           expect((await way.boundingBox())!.y).toBeGreaterThanOrEqual(words.y + words.height);
         }
         await way.click();
-        const sheet = page.getByRole("dialog", { name: "Connect to another computer" });
-        await expect(sheet.getByRole("textbox", { name: "Setup code" })).toBeFocused();
-        await sheet.getByRole("button", { name: "Where do I get one?" }).click();
-        await expect(sheet.getByTestId("other-where")).toContainText(
-          "In Connect a phone or computer, press Make a code, then Copy code.",
-        );
-        // Nothing was dialled, and nothing sends the person to a download.
+        const sheet = await codeWithoutSsh(page);
+        // Nothing was dialled.
         expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
-        await expect(sheet.getByText("clawtrate.dev")).toHaveCount(0);
+        await picture(page, name("windows-code"));
         await page.keyboard.press("Escape");
         await expect(sheet).toHaveCount(0);
         await expect(way).toBeFocused();
+      });
+
+      test("#8835: a Windows computer added over SSH gets a setup code's sheet without SSH, another name the usual one", async ({
+        page,
+      }) => {
+        await open(page, FOUND, theme);
+        await added(page, "gamebox");
+        await machineRun(
+          page,
+          run("gamebox", "connected", "stopped", { reach: REACHED, look: { state: "windows" } }),
+        );
+        const add = page.getByTestId("add-machine");
+        await expect(add.getByRole("status")).toHaveText(
+          "gamebox runs Windows, so it needs a setup code instead of SSH.",
+        );
+        const way = add.getByRole("button", { name: "Have a setup code?" });
+        await way.click();
+        const sheet = await codeWithoutSsh(page);
+        await page.keyboard.press("Escape");
+        await expect(sheet).toHaveCount(0);
+        await add.getByRole("textbox").fill("homelab");
+        await way.click();
+        await sheet.getByRole("button", { name: "Where do I get one?" }).click();
+        await expect(sheet.getByRole("button", { name: "Connect over SSH" })).toBeVisible();
       });
 
       test("#5255: while it still looks for machines, this Mac isn't picked yet", async ({
@@ -884,7 +911,7 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
     );
     const said = page.getByTestId("add-machine");
     await expect(said.getByRole("status")).toHaveText(
-      "gamebox runs Windows, so it connects with a setup code from Clawtrate there, not over SSH.",
+      "gamebox runs Windows, so it needs a setup code instead of SSH.",
     );
     await expect(said.getByRole("alert")).toHaveCount(0);
     await expect(said.getByRole("textbox")).not.toHaveAttribute("aria-invalid");
@@ -1117,7 +1144,7 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
         await expect(offline).toContainText("Not online right now.");
         await expect(offline.getByRole("button", { name: "Use old-mini" })).toBeVisible();
         await expect(shown.locator('[data-machine="garden-pc"]')).toContainText(
-          "Runs Windows, so it connects with a setup code from Clawtrate there, not over SSH.",
+          "Needs a setup code from Clawtrate on that computer.",
         );
         await expect(shown.getByText("attic.elsewhere.ts.net", { exact: true })).toBeVisible();
         if (size.name === "phone") {
@@ -1236,9 +1263,7 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
       await expect(firstRow(page)).toHaveAttribute("data-machine", "here");
       await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
       const windows = shown.locator('[data-machine="gamebox"]');
-      await expect(windows).toContainText(
-        "Runs Windows, so it connects with a setup code from Clawtrate there, not over SSH.",
-      );
+      await expect(windows).toContainText("Needs a setup code from Clawtrate on that computer.");
       await expect(shown.getByText("Your OpenClaw gateway is here.")).toHaveCount(0);
       await picture(page, "where-bots-live-gateway-windows-dark-1440.png");
     });
