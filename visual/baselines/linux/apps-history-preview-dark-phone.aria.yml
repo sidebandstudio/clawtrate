@@ -1,0 +1,12 @@
+- status
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Edit with bot"
+  - button "More for Workouts"
+  - status: Previewing a copy. Using this design keeps all your entries.
+  - button "Back to yours"
+  - button "Use this design"
+  - iframe
+  - status
+- status

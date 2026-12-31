@@ -63,6 +63,43 @@ test("a message on the engine takes a file: Attach files, and a pasted one goes 
   await expect(page.locator(".composer .attachments")).toHaveCount(0);
 });
 
+test("#7026: cells copied with a picture of them paste as text, and a copied file is added without its name", async ({
+  page,
+}) => {
+  await seedBot(URL, "Spikenard");
+  await page.goto(URL);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Spikenard(,|$)/ })
+    .click();
+  const field = page.getByTestId("composer-input");
+  await field.fill("Totals: ");
+  // A made clipboard has no paste of the browser's own: its text goes in where the box leaves it to.
+  const paste = (text: string, name: string, type: string) =>
+    field.evaluate(
+      (input, { text, name, type }) => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData("text/plain", text);
+        clipboardData.items.add(new File(["held"], name, { type }));
+        const event = new ClipboardEvent("paste", {
+          clipboardData,
+          bubbles: true,
+          cancelable: true,
+        });
+        if (input.dispatchEvent(event)) document.execCommand("insertText", false, text);
+      },
+      { text, name, type },
+    );
+  const attached = page.locator(".composer .attachments .chip");
+  // A spreadsheet's cells: their text, and the picture the browser calls "image.png".
+  await paste("Beds\t12\nPots\t30", "image.png", "image/png");
+  await expect(field).toHaveValue("Totals: Beds\t12\nPots\t30");
+  // A file copied in Finder, its name beside it. Its chip is the only one: the picture never came.
+  await paste("harvest.csv", "harvest.csv", "text/csv");
+  await expect(attached).toHaveText([/harvest\.csv/]);
+  await expect(field).toHaveValue("Totals: Beds\t12\nPots\t30");
+});
+
 test("a message on the engine takes the engine's file limits: a 7 MB picture, and no 11th file", async ({
   page,
 }) => {

@@ -7,8 +7,9 @@
 // Its menu (#1385; work-pane.md, "The card's menu", F-305, F-306): on the picture and in the
 // view, by right-click, Shift+F10 or the Menu key, or the More button that shows on hover or
 // focus (always on touch). Open; Copy image; Save image…; Open in default app, each only where
-// it can act. All of them use the bytes the picture was drawn from, its `data:` address, so
-// nothing is fetched again. What an item couldn't do is said on screen, where its menu was.
+// it can act. They use the bytes the picture was drawn from, its `data:` address, so nothing is
+// fetched again, except that Save image… on a smaller copy reads the original at the press
+// (`original-picture.ts`). What an item couldn't do is said on screen, where its menu was.
 //
 // Zoom and pan (F-117; ZoomView.tsx): the view opens with the picture fitted to the window, and
 // in the Work pane the picture's body zooms in place, fitted to the pane's width at first.
@@ -21,6 +22,7 @@ import {
   pictureFileName,
   toBase64,
   type ClawtrateBridge,
+  type SavedPicture,
 } from "@clawtrate/core";
 import {
   useCallback,
@@ -38,7 +40,8 @@ import { useAnnouncer } from "./bots/parts.tsx";
 import { takesText } from "./history.ts";
 import { CloseIcon, MoreIcon } from "./icons.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
-import { downloadBytes } from "./work/download.ts";
+import { hasOriginal, saveOriginal, type OriginalPicture } from "./original-picture.ts";
+import { downloadBytes, type DownloadOutcome } from "./work/download.ts";
 import { useZoom } from "./ZoomView.tsx";
 import type { View } from "./zoom.ts";
 
@@ -115,7 +118,10 @@ async function pngAt(image: HTMLImageElement, scale: number): Promise<Blob> {
   );
 }
 
-/** The menu's items for a picture drawn from `url` into `image`, each only where it can act. */
+/**
+ * The menu's items for a picture drawn from `url` into `image`, each only where it can act. With
+ * `original`, `url` is a smaller copy of it; `failed`, a save of the original failed before.
+ */
 function pictureEntries(
   bridge: ClawtrateBridge | null,
   url: string,
@@ -123,8 +129,10 @@ function pictureEntries(
   name: string | null,
   announce: (text: string) => void,
   fail: (text: string) => void,
+  saved: (copy: SavedPicture, error?: string) => void,
   done: () => void,
   open: (() => void) | null,
+  original: (OriginalPicture & { failed: boolean; onFailed: () => void }) | undefined,
 ): MenuEntry[] {
   const entries: MenuEntry[] = [];
   if (open) entries.push({ kind: "item", label: "Open", onSelect: open });
@@ -146,17 +154,25 @@ function pictureEntries(
       },
     });
   if (!bridge) return entries;
-  entries.push({
-    kind: "item",
-    label: "Save image…",
-    onSelect: () => {
-      done();
-      void downloadBytes(bridge, fileName, bytes).then((outcome) => {
-        if (outcome?.ok) announce(outcome.announcement);
-        else if (outcome) fail(`${outcome.announcement} ${outcome.detail ?? ""}`.trim());
-      });
-    },
-  });
+  const save = (label: string, run: () => Promise<DownloadOutcome | null>, onFailed?: () => void) =>
+    entries.push({
+      kind: "item",
+      label,
+      onSelect: () => {
+        done();
+        void run().then((outcome) => {
+          if (outcome?.ok) return announce(outcome.announcement);
+          if (!outcome) return;
+          fail(`${outcome.announcement} ${outcome.detail ?? ""}`.trim());
+          if (!outcome.busy) onFailed?.();
+        });
+      },
+    });
+  const held = () => downloadBytes(bridge, fileName, bytes);
+  const there = !original || hasOriginal(bridge, original);
+  if (!original) save("Save image…", held);
+  else if (there) save("Save image…", () => saveOriginal(bridge, original), original.onFailed);
+  if (original && (!there || original.failed)) save("Save smaller preview…", held);
   if (bridge.openPicture && image) {
     const openPicture = bridge.openPicture.bind(bridge);
     const pngName = pictureFileName(name, "image/png");
@@ -170,7 +186,13 @@ function pictureEntries(
           .then((data) => openPicture({ name: pngName, data }))
           .then(
             (result) => {
-              if (result.status === "failed") fail(`Couldn't open ${pngName}. ${result.message}`);
+              if (result.status === "cancelled") return;
+              const error =
+                result.status === "failed"
+                  ? `Couldn't open ${pngName}. ${result.message}`
+                  : undefined;
+              if (result.saved) saved(result.saved, error);
+              else if (error) fail(error);
             },
             (error: unknown) =>
               fail(
@@ -248,13 +270,33 @@ function PictureMenu({
  * press on it closes it alone, as Escape does, and typing in a field leaves it: its answer can come
  * while the person writes.
  */
-function PictureFailed({ at, text, onClose }: { at: Point; text: string; onClose: () => void }) {
+type PictureNotice = { at: Point; text: string; reveal?: { label: string; show: () => void } };
+function PictureMessage({ at, text, reveal, onClose }: PictureNotice & { onClose: () => void }) {
   const said = useRef<HTMLParagraphElement>(null);
+  const returnTo = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const onDown = (event: Event) => {
       if (!said.current?.contains(event.target as Node)) onClose();
     };
+    const from = document.activeElement;
+    returnTo.current = from instanceof HTMLElement ? from : null;
     const onKey = (event: globalThis.KeyboardEvent) => {
+      if (
+        reveal &&
+        event.target === from &&
+        event.key === "Tab" &&
+        !event.shiftKey &&
+        !takesText(from)
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        said.current?.querySelector("button")?.focus();
+        return;
+      }
+      if (reveal && said.current?.contains(event.target as Node)) {
+        if (event.key === "Enter" || event.key === " ") return;
+        if (from instanceof HTMLElement) from.focus();
+      }
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -269,15 +311,16 @@ function PictureFailed({ at, text, onClose }: { at: Point; text: string; onClose
       removeEventListener("keydown", onKey, true);
       removeEventListener("wheel", onClose, true);
     };
-  }, [onClose]);
+  }, [onClose, reveal]);
   return createPortal(
     <p
       ref={said}
-      className="menu rail-menu picture-menu picture-failed"
-      data-testid="picture-failed"
+      className={`menu rail-menu picture-menu picture-failed${reveal ? " picture-saved" : ""}`}
+      data-testid={reveal ? "picture-saved" : "picture-failed"}
       onClick={(event) => {
         // Never a press on what holds the picture, a slide for one.
         event.stopPropagation();
+        if (reveal && said.current?.contains(document.activeElement)) returnTo.current?.focus();
         onClose();
       }}
       style={{
@@ -285,7 +328,16 @@ function PictureFailed({ at, text, onClose }: { at: Point; text: string; onClose
         top: Math.max(8, Math.min(at.y, innerHeight - 8 - 120)),
       }}
     >
-      {text}
+      {reveal ? (
+        <>
+          <span>{text}</span>
+          <button type="button" onClick={reveal.show}>
+            {reveal.label}
+          </button>
+        </>
+      ) : (
+        text
+      )}
     </p>,
     document.querySelector(".app") ?? document.body,
   );
@@ -505,13 +557,15 @@ export type PicturePlace = { initial: View | null; onView: (chosen: View | null)
 
 /**
  * A drawn picture that opens larger: its name is its text alternative. `name` is the file's own
- * name, which Save image… and Open in default app use; null for a picture a bot made. `inPane`,
+ * name, which Save image… and Open in default app use; null for one with none, as in a document.
+ * `original` is what `url` is a smaller copy of, absent where it is the picture itself. `inPane`,
  * the Work pane's body, zooms and pans in place too, from `place`; the large view opens at fit.
  */
 export function OpenablePicture({
   url,
   alt,
   name = null,
+  original,
   onError,
   inPane = false,
   place,
@@ -520,6 +574,7 @@ export function OpenablePicture({
   url: string;
   alt: string;
   name?: string | null;
+  original?: OriginalPicture | undefined;
   onError?: (() => void) | undefined;
   inPane?: boolean;
   place?: PicturePlace | undefined;
@@ -534,8 +589,10 @@ export function OpenablePicture({
     entries: MenuEntry[];
   } | null>(null);
   const [announcer, announce] = useAnnouncer();
-  const [failed, setFailed] = useState<{ at: Point; text: string } | null>(null);
-  const forget = useCallback(() => setFailed(null), []);
+  const [notice, setNotice] = useState<PictureNotice | null>(null);
+  const forget = useCallback(() => setNotice(null), []);
+  /** A save of the original failed: the smaller copy is offered beside it from then on. */
+  const notSaved = useRef(false);
   const button = useRef<HTMLButtonElement>(null);
   const stop = useRef<HTMLDivElement>(null);
   /** What opened the large view, for focus to go back to: the picture, or its Open larger. */
@@ -576,7 +633,30 @@ export function OpenablePicture({
         announce,
         (text) => {
           announce(text);
-          setFailed({ at, text });
+          setNotice({ at, text });
+        },
+        (copy, error) => {
+          const where = copy.downloads ? "Saved in Downloads" : "Saved in the folder you chose";
+          const text = error ? `${where}. ${error}` : where;
+          announce(text);
+          const missing = () => {
+            const reason = "Couldn’t find the saved picture.";
+            announce(reason);
+            setNotice({ at, text: reason });
+          };
+          setNotice({
+            at,
+            text,
+            reveal: {
+              label: copy.showLabel,
+              show: () => {
+                if (!bridge?.showPicture) return;
+                void bridge.showPicture(copy.id).then((found) => {
+                  if (!found) missing();
+                }, missing);
+              },
+            },
+          });
         },
         () => closeMenu(true),
         open
@@ -585,6 +665,11 @@ export function OpenablePicture({
               setMenu(null);
               setOpen(true);
             },
+        original && {
+          ...original,
+          failed: notSaved.current,
+          onFailed: () => (notSaved.current = true),
+        },
       ),
     });
   };
@@ -597,7 +682,7 @@ export function OpenablePicture({
       onClose={closeMenu}
     />
   );
-  const shownFailure = failed && <PictureFailed {...failed} onClose={forget} />;
+  const message = notice && <PictureMessage {...notice} onClose={forget} />;
   // For a pointer and touch; a keyboard has Shift+F10 or the Menu key on the picture.
   const more = loaded && withMore && (
     <button
@@ -652,7 +737,7 @@ export function OpenablePicture({
         {!open && shownMenu}
         {!open && announcer}
         {viewer}
-        {shownFailure}
+        {message}
       </>
     );
   return (
@@ -680,7 +765,7 @@ export function OpenablePicture({
       {!open && shownMenu}
       {!open && announcer}
       {viewer}
-      {shownFailure}
+      {message}
     </>
   );
 }

@@ -2,6 +2,7 @@
 // into the chat's transcript and the two reads of it the way the engine client folds an engine's
 // (packages/engine-client/src/fold/). Pip leads Otto and Marlow.
 import type { Page } from "@playwright/test";
+import { unreadEvidence } from "../packages/core/src/index.ts";
 import type {
   Bot,
   ClawtrateState,
@@ -196,9 +197,11 @@ export class TeamPlay {
   answers(
     botId: string,
     text: string,
-    more: { actions?: number; files?: TaskFile[]; late?: true } = {},
+    /** `nth`: which of its requests it answers, where that isn't the newest. */
+    more: { actions?: number; files?: TaskFile[]; late?: true; nth?: number } = {},
   ): this {
-    const asked = this.newest(botId);
+    const id = more.nth && taskIdOf(botId, more.nth);
+    const asked = this.asked.find(({ taskId }) => taskId === id) ?? this.newest(botId);
     const { taskId, by } = asked;
     asked.state = "answered";
     asked.actions = more.actions ?? asked.actions;
@@ -321,7 +324,7 @@ export class TeamPlay {
     this.ends("stopped");
     this.tell("message.sent", {
       ...{ messageId: `stop-${this.n}`, role: "system", ordinal: this.next() },
-      ...{ text: "Everyone at work in this chat was stopped.", chatStopped: { runs } },
+      ...{ text: "Everyone at work in this chat was asked to stop.", chatStopped: { runs } },
     });
     return this;
   }
@@ -472,7 +475,7 @@ export async function openTeamChat(page: Page, scene: TeamScene, options: ShowOp
 export async function showScene(page: Page, scene: TeamScene, options: ShowOptions = {}) {
   const { bots = PLAY_BOTS, team = bots.map(({ id }) => id), route = "open" } = options;
   await page.evaluate(
-    ({ scene, bots, team, route, key, name, resets }) => {
+    ({ scene, bots, team, route, key, name, resets, evidence }) => {
       const host = window as unknown as Host;
       Object.assign(host.teamReads, { entries: scene.entries, asked: scene.asked });
       host.clawtrateFixture.setState((state: ClawtrateState) => {
@@ -532,12 +535,28 @@ export async function showScene(page: Page, scene: TeamScene, options: ShowOptio
             bindings: bots.map(({ id }) => ({
               ...{ botId: id, account: "claude:claude", model: null, effort: null },
               ...{ provider: "claude", primary: "claude/default@claude:claude" },
-            })) as unknown as ClawtrateState["accounts"]["bindings"],
+              mode: "account" as const,
+              fallbacks: null,
+              suffixLost: false,
+              accountMissing: false,
+              order: null,
+              evidence,
+              fallbacksUnwritten: false,
+            })),
           },
           transcripts: { ...state.transcripts, ...scene.theirs, [key]: transcript },
         };
       });
     },
-    { scene, bots, team, route, key: TASK, name: TEAM, resets: PLAN_RESETS },
+    {
+      scene,
+      bots,
+      team,
+      route,
+      key: TASK,
+      name: TEAM,
+      resets: PLAN_RESETS,
+      evidence: unreadEvidence,
+    },
   );
 }

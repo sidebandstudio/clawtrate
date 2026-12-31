@@ -32,7 +32,7 @@ const fiddler: AvatarChoice = {
 };
 const variation = avatarVariation("pip");
 
-async function drawn(centred?: boolean) {
+async function drawn(centred?: boolean, state = "idle") {
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(
@@ -41,6 +41,7 @@ async function drawn(centred?: boolean) {
         variation,
         size: 80,
         animate: false,
+        state,
         ...(centred !== undefined && { centred }),
       }),
     );
@@ -73,8 +74,23 @@ it("centred, it drops the sideways shift and widens its drawing by it on both si
     style: undefined,
   });
   // The Svg takes no style or margin: a box of the creature's size centres the wider drawing.
-  expect(box).toEqual({ width: 80, height: 80, alignItems: "center" });
+  expect(box).toEqual({
+    width: 80,
+    height: 80,
+    alignItems: "center",
+    justifyContent: "center",
+  });
   expect(fitted).toBe(fitTransform({ fit, shift: [0, shift[1]] }));
+});
+
+it("#8260: a waiting creature's question has room past the square, and the creature stays put", async () => {
+  const { svg, box, fitted } = await drawn(false, "waiting");
+  // Drawn 5 grid units from the top and 4 from the right, 6 around: past both edges.
+  expect(svg).toEqual({ width: 96, height: 96, viewBox: "-4 -4 48 48", style: undefined });
+  expect(box).toEqual({ width: 80, height: 80, alignItems: "center", justifyContent: "center" });
+  expect(fitted).toBe((await drawn()).fitted);
+  // One drawn large keeps the wider of the two.
+  expect((await drawn(true, "waiting")).svg.viewBox).toBe("-4 -4 48 48");
 });
 
 it("F-020: puts the laptop away as working ends, and draws none once the bot moves on", async () => {

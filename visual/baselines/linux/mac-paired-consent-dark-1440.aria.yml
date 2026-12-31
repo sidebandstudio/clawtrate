@@ -1,4 +1,8 @@
 - region "Otto wants to use Studio Mac":
   - heading "Otto wants to use Studio Mac" [level=2]
+  - button "About this access"
+  - paragraph: See Studio Mac’s screen, click and type
+  - button "Allow for this run"
   - button "Allow for this task"
   - button "Always allow"
+  - button "Don't allow"

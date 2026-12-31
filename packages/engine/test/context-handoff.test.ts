@@ -589,33 +589,23 @@ describe("a task's new agent conversation", () => {
     ["agent", "opening"],
     ["agent", "a refused open"],
   ])(
-    "#2112: only the new %s gets a message after a switch during %s before the turn starts",
+    "#6726: only the %s it was sent for gets a message after a switch during %s before the turn starts",
     async (change, during) => {
       const opening = Promise.withResolvers<void>();
       onTestFinished(() => opening.resolve());
       const first = agent("first", [[say("Previous.")]], {
         open: async () => {
-          if (during === "linking") throw new Error("Previous program unavailable.");
           await opening.promise;
           if (during === "a refused open") throw new Error("Previous program unavailable.");
         },
       });
       const next = agent("next", [[say("Current.")]]);
       const home = realpathSync(tempDir("other-subscription-"));
-      const closed = vi.fn();
       const e = await engine({
         codex: {
           ...first.adapter,
           async openSession(input) {
-            if (input.home === home) return next.adapter.openSession(input);
-            const session = await first.adapter.openSession(input);
-            return {
-              ...session,
-              close() {
-                closed();
-                return session.close();
-              },
-            };
+            return (input.home === home ? next : first).adapter.openSession(input);
           },
         },
         claude: next.adapter,
@@ -633,11 +623,11 @@ describe("a task's new agent conversation", () => {
         letGo();
         opening.resolve();
       });
-      expect(first.opened).toHaveLength(during === "linking" ? 0 : 1);
-      expect(first.prompts).toEqual([]);
-      expect(closed).toHaveBeenCalledTimes(during === "opening" ? 1 : 0);
-      expect(next.prompts).toHaveLength(1);
-      expect(next.prompts[0]).toContain("Make a chart");
+      expect(next.opened).toEqual([]);
+      expect(first.opened).toHaveLength(1);
+      // Refused there, it is given to nobody.
+      expect(first.prompts).toHaveLength(during === "a refused open" ? 0 : 1);
+      if (first.prompts.length > 0) expect(first.prompts[0]).toContain("Make a chart");
     },
   );
 

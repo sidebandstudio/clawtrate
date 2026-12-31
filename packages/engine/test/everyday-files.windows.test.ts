@@ -25,7 +25,9 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { FILE_UNREADABLE, startEngine } from "../src/index.ts";
 import { heldOpen } from "./held-open.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { keepFolderHelper, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+keepFolderHelper();
 
 const PICTURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 const SAY: ScriptStep = { type: "say", pieces: ["Done"] };

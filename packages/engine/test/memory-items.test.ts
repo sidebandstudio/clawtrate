@@ -7,7 +7,9 @@ import {
   USER_TEMPLATES,
   addMemoryItem,
   changeMemoryItem,
+  editMemoryItem,
   memoryItems,
+  memoryItemSource,
 } from "../src/memory/items.ts";
 
 const texts = (content: string) => memoryItems(content).map((item) => item.text);
@@ -61,6 +63,46 @@ describe("memory items", () => {
     const changed = changeMemoryItem(content, tea!, "Prefer green tea.");
     expect(changed).toBe(content.replace("- Prefer tea.\n", "- Prefer green tea.\n"));
     expect(texts(changed)).toEqual(["Prefer green tea.", "Prefer maps."]);
+  });
+
+  it("#6382: an edit preserves the entire source outside its block", () => {
+    const list = "3. See [the plan](https://example.com/a),  `make it`\r\n   and `__init__`.";
+    const fence = "```sh\r\nmake it  now\r\n\r\nmake again\r\n```";
+    for (const note of [list, fence]) {
+      // Nothing after it, so the file ends without a line break.
+      for (const after of ["", "\r\n\r\n- Last  one. "]) {
+        const before = "# Notes\r\n\r\n- First  [one](https://example.com/b).\r\n\r\n";
+        const content = before + note + after;
+        const item = memoryItems(content)[1]!;
+        const source = memoryItemSource(content, item);
+        expect(item.lead + source).toBe(note);
+        expect(editMemoryItem(content, item, source)).toBe(content);
+        const changed = source.replace("make it", "make that");
+        expect(editMemoryItem(content, item, changed)).toBe(before + item.lead + changed + after);
+      }
+    }
+  });
+
+  it("#6382: an edit that would hide, split, join or move a note gives no file", () => {
+    const content = "Likes tea.\n\n- Runs.\n- Swims.\n\n```\nmake it\n```\nReads.\n";
+    const [tea, runs, , fence] = memoryItems(content);
+    for (const [item, body] of [
+      [tea, "Likes tea.\n- Runs too."],
+      [tea, "- Likes tea."],
+      [tea, "Likes tea.\n\nAnd milk."],
+      [tea, "Likes tea.\n<!-- done -->"],
+      [tea, ""],
+      [runs, "Runs.\n```"],
+      [runs, "Runs.\n# Swims"],
+      // The template's own words are no note.
+      [runs, "Prefer ..."],
+      [fence, "```\nmake it"],
+      // As many notes as before, and none where they were.
+      [fence, "```\nmake\n```\nit"],
+      [fence, "```\n```"],
+    ] as const) {
+      expect(editMemoryItem(content, item!, body), body).toBeUndefined();
+    }
   });
 
   it("F-212: removing an item takes its own line and nothing else", () => {

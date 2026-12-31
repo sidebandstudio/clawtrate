@@ -9,18 +9,24 @@ import { lstatSync, mkdirSync, readdirSync, statSync, type BigIntStats } from "n
 import { join } from "node:path";
 import {
   addMemoryItem,
+  addTypedItem,
   changeMemoryItem,
+  cutMemoryItem,
+  editMemoryItem,
+  insertMemoryItem,
   memoryItems,
   memoryItemSource,
   type MemoryItem,
+  notOneItem,
 } from "./items.ts";
-import type { KeptItem, NotesRemoval } from "./rows.ts";
+import type { KeptItem, NotesRemoval, RememberCall } from "./rows.ts";
 import { BOT_FOLDER } from "../bots/bot.ts";
 import {
   folderIdentity,
   MEMORY_ARCHIVE_FILE,
   PROFILE_FILE,
   readBotFile,
+  readBotFileBytes,
   removeTaskNotes,
   taskNotesFile,
   turnParts,
@@ -36,20 +42,24 @@ import {
   idAt,
   isDeviceName,
   PLAIN_NAME,
+  readBytes,
   readFile,
   walk,
   writeFile,
 } from "../bots/files.ts";
+import { broughtAt } from "../import/record.ts";
 import type { EngineRecord } from "../record.ts";
 import { botGetsProfile, turnGetsProfile } from "../turns/speaker.ts";
 import {
   BOT_FILE_MAX_BYTES,
   type MemoryChange,
+  type MemoryCut,
   type MemoryEntry,
   type MemoryScope,
   type MemorySource,
   type MemoryUnread,
   type ReferenceOrigin,
+  type RememberedEntry,
   type Task,
 } from "../wire/frames.ts";
 
@@ -176,8 +186,37 @@ const BOT_FILES: readonly MemoryFile[] = [
 const keyOf = (botId: string, file: MemoryFile): string =>
   file.scope === "personal" ? "profile" : `bot/${botId}/${file.path}`;
 
-const itemId = (key: string, text: string): string =>
-  createHash("sha256").update(`${key}\n${text}`).digest("base64url").slice(0, 16);
+/** What names an item by its words, and by its own lasting id: one put in its place has another. */
+const itemId = (key: string, text: string, entryId: string | undefined): string =>
+  createHash("sha256")
+    .update(`${key}\n${entryId ?? ""}\n${text}`)
+    .digest("base64url")
+    .slice(0, 16);
+
+/** The lasting id of each item of a file, by its text, as last looked at (`KeptItem.entryId`). */
+const entryIdsOf = (place: MemoryPlace, key: string): ((text: string) => string | undefined) => {
+  const kept = place.record.memoryRows().kept(key);
+  return (text) => kept.get(text)?.entryId;
+};
+
+/**
+ * What names one item in one version of its file (#6382): the file, the bot it belongs to, the
+ * file's hash, where the item stands in it and its lasting id, as the same words saved in its place
+ * can leave the same file (#6687). The same however the profile was reached. `made` is when the bot
+ * was made (`madeAt`), which its caller reads once for all the items it names.
+ */
+function revisionOf(
+  botId: string,
+  made: number | null,
+  file: MemoryFile,
+  hash: string | null,
+  { start, end }: MemoryItem,
+  entryId: string | undefined,
+): string {
+  const of = file.scope === "personal" ? null : made;
+  const version = [keyOf(botId, file), of, file.scope, hash, start, end, entryId];
+  return createHash("sha256").update(JSON.stringify(version)).digest("base64url").slice(0, 22);
+}
 
 /** A task's notes; undefined for a task whose id cannot name a file. */
 const notesOf = (taskId: string): MemoryFile | undefined =>
@@ -277,16 +316,53 @@ function profileOf(place: MemoryPlace): string {
   return place.profile;
 }
 
-/** Writes the file, held to the `hash` it was read with, as `writeBotFile` holds a bot's. */
+/**
+ * Whether the file's bytes are exactly `text`. A read leaves out a byte order mark and puts other
+ * characters in place of bytes that are no UTF-8, so a write of what it gave would lose them.
+ */
+function holdsExactly(place: MemoryPlace, botId: string, file: MemoryFile, text: string): boolean {
+  const bytes =
+    file.scope === "personal"
+      ? readBytes(walk(profileOf(place), [], false)!, file.path, BOT_FILE_MAX_BYTES)?.bytes
+      : readBotFileBytes(place.botsRoot, botId, file.path).bytes;
+  return Buffer.from(text).equals(bytes ?? new Uint8Array());
+}
+
+/** A replacement character can be literal or stand for unreadable bytes. */
+function checkReadable(place: MemoryPlace, botId: string, file: MemoryFile, text: string): void {
+  if (
+    text.includes("\uFFFD") &&
+    !holdsExactly(place, botId, file, text) &&
+    !holdsExactly(place, botId, file, `\uFEFF${text}`)
+  ) {
+    throw new BotError(
+      "invalid",
+      file === BOT_ARCHIVE || file === PROFILE_ARCHIVE
+        ? "the memory archive can't be changed because it has characters that can't be read"
+        : "this memory file has characters that can't be read, so nothing was changed",
+    );
+  }
+}
+
+/**
+ * Writes the file, held to the `hash` it was read with, as `writeBotFile` holds a bot's. `last` runs
+ * right before the new file takes the old one's place, and stops the write by throwing.
+ */
 function write(
   place: MemoryPlace,
   botId: string,
   file: MemoryFile,
   text: string,
-  hash: string | null,
+  before: { text: string; hash: string | null },
+  last?: () => void,
 ): void {
+  const { hash } = before;
+  const check = () => {
+    checkReadable(place, botId, file, before.text);
+    last?.();
+  };
   if (file.scope !== "personal") {
-    writeBotFile(place.botsRoot, botId, file.path, text, hash);
+    writeBotFile(place.botsRoot, botId, file.path, text, hash, check);
     return;
   }
   if (Buffer.byteLength(text) > BOT_FILE_MAX_BYTES) {
@@ -298,6 +374,7 @@ function write(
     if (read(place, botId, file).hash !== hash) {
       throw new BotError("changed", "the file changed since it was read");
     }
+    check();
   };
   unchanged();
   writeFile(walk(profile, [], false)!, file.path, text, unchanged);
@@ -315,8 +392,31 @@ function look(
   const live =
     taskId !== undefined && place.record.view((state) => state.task(taskId)?.botId) === botId;
   const identity = live ? found.identity : undefined;
+  endUndos(place, botId, file, found.text);
   place.record.memoryRows().seen(keyOf(botId, file), found.text, found.time, by, identity);
   return found;
+}
+
+/** Takes in one of the bot's own memory files, if `path` is one, as an import just wrote it. */
+export function takeIn(place: MemoryPlace, botId: string, path: string): void {
+  const file = memoryFileAt(path);
+  if (file?.scope !== "bot") return;
+  try {
+    look(place, botId, file);
+  } catch {
+    // It is written all the same, and looked at again next time.
+  }
+}
+
+/** Takes in a chat's notes as a move just wrote them, so a stop right after its deletion leaves none. */
+export function takeInNotes(place: MemoryPlace, botId: string, taskId: string): void {
+  const file = notesOf(taskId);
+  if (file === undefined) return;
+  try {
+    look(place, botId, file);
+  } catch {
+    // As with `takeIn`.
+  }
 }
 
 /** Refuses a change of the notes of a chat that isn't theirs who asks (`cantNote`). */
@@ -327,25 +427,40 @@ function heldNotes(place: MemoryPlace, { taskId }: MemoryFile): void {
 
 /**
  * Changes one file as `source`, from its text as looked at now: `edit` gives the new text, or
- * undefined to leave it. Refused, with nothing written, when the file changed meanwhile.
+ * undefined to leave it. Refused, with nothing written, when the file changed meanwhile: with
+ * `exact`, when any byte of it did. `entryId`, asked once `edit` ran, is the lasting id of the item
+ * it writes (`KeptItem.entryId`).
  */
 function change(
   place: MemoryPlace,
   botId: string,
   file: MemoryFile,
-  edit: (content: string) => string | undefined,
+  edit: (content: string, hash: string | null) => string | undefined,
   source: MemorySource,
   at: number,
+  exact: boolean | "archive" = false,
+  entryId?: () => string | undefined,
 ): void {
   const before = look(place, botId, file);
-  const next = edit(before.text);
+  const next = edit(before.text, before.hash);
   if (next === undefined || next === before.text) return;
   heldNotes(place, file);
-  const save = () => write(place, botId, file, next, before.hash);
+  // Forget and its Undo work on decoded offsets. Keep a leading byte order mark
+  // outside the cut and include it in the final check, even when the cut starts at zero.
+  const mark =
+    exact === "archive" && holdsExactly(place, botId, file, `\uFEFF${before.text}`) ? "\uFEFF" : "";
+  const same = () => {
+    if (!holdsExactly(place, botId, file, mark + before.text)) {
+      throw new BotError("changed", "the file changed since it was read");
+    }
+  };
+  const save = () => write(place, botId, file, mark + next, before, exact ? same : undefined);
   if (place.saving === undefined) save();
   else place.saving(file.path, file.scope, save);
+  endUndos(place, botId, file, next);
   const identity = savedNotes(place, botId, file);
-  place.record.memoryRows().seen(keyOf(botId, file), next, at, { source, at }, identity);
+  const by = { source, at, entryId: entryId?.() };
+  place.record.memoryRows().seen(keyOf(botId, file), next, at, by, identity);
 }
 
 /** A text as one line: how an item is saved, and how a text is matched to an item. */
@@ -375,7 +490,8 @@ function fileFor(scope: MemoryScope, taskId: string): MemoryFile {
 /**
  * Adds `text` to the scope's file as `source`: the item's text as saved, and `existed` when the
  * same item was already there, which then stays as it was. The person saving it again from a
- * reference (`from`) makes it theirs, from that reference: its words stay as they were.
+ * reference (`from`) makes it theirs, from that reference: its words stay as they were. `entryId`: a
+ * new item's lasting id.
  */
 export function remember(
   place: MemoryPlace,
@@ -385,8 +501,11 @@ export function remember(
   text: string,
   source: MemorySource,
   at: number,
+  entryId?: string,
 ): { text: string; existed: boolean } {
-  const line = itemText(text);
+  // Knowledge supplies the origin of the person's own words. Keep them as in Memory.
+  const reference = source.by === "person" && source.from !== undefined;
+  const line = reference ? typedBody(text) : itemText(text);
   const file = fileFor(scope, taskId);
   // A turn can still go on for a moment after its task was deleted.
   if (scope === "task" && place.record.view((state) => state.task(taskId)) === undefined) {
@@ -399,20 +518,51 @@ export function remember(
     file,
     (content) => {
       const items = memoryItems(content);
-      const next = addMemoryItem(content, line);
+      const next = reference ? appendTypedNote(content, line) : addMemoryItem(content, line);
       const after = memoryItems(next);
       // Compared as it would be saved: `**Likes tea.**` is saved as `Likes tea.`.
       const added = after.length === items.length + 1 ? after.at(-1)!.text : undefined;
-      const there = items.find((item) => oneLine(item.text) === oneLine(added ?? line));
+      const there = items.find((item) =>
+        reference ? item.text === added : oneLine(item.text) === oneLine(added ?? line),
+      );
       if (there !== undefined) {
         saved = { text: there.text, existed: true };
         return undefined;
       }
       // A bot's older line never stands beside the correction that replaced it.
       if (source.by === "bot") {
-        const now = currentIn(content, replacements(place, botId, file), added ?? line);
-        if (now !== undefined) {
-          throw new BotError("invalid", `that was corrected, and “${now}” is what stands now`);
+        // A bot saves to MEMORY.md, but the person may have corrected its own USER.md.
+        // Both share an archive. Follow each correction only in the file where it was made.
+        const past = archivedReplacements(place, botId, file);
+        const words = oneLine(added ?? line);
+        for (const each of scope === "bot" ? BOT_FILES : [file]) {
+          const changes = past.filter((entry) => entry.file === each.path);
+          const matches = changes.filter(
+            (entry) =>
+              oneLine(entry.undone === undefined ? entry.text : entry.replacedBy) === words,
+          );
+          if (matches.length === 0) continue;
+          const held = each.path === file.path ? content : read(place, botId, each).text;
+          const index = correctionsIn(held, changes);
+          // The words leave out a link's address. For links follow the saved sources alone,
+          // including when Undo reversed a correction without changing the words.
+          let now = index.older.get(heldKey(line));
+          if (
+            now === undefined &&
+            !linksOf(line) &&
+            matches.every(
+              ({ held, undone }) => !held || !linksOf(undone === undefined ? held.was : held.now),
+            )
+          ) {
+            now = currentAt(index, words);
+            if (now !== undefined && oneLine(now) === words) continue;
+          }
+          if (now === undefined) continue;
+          const reason =
+            oneLine(now) === words
+              ? "that was corrected, and the same words now have a different link or formatting"
+              : `that was corrected, and “${now}” is what stands now`;
+          throw new BotError("invalid", reason);
         }
       }
       // Appended inside an open comment or fence, it would be no item at all.
@@ -424,12 +574,33 @@ export function remember(
     },
     source,
     at,
+    false,
+    () => entryId,
   );
+  if (!saved.existed) savedByTurn(place, keyOf(botId, file), source, entryId);
   if (saved.existed && source.by === "person" && source.from !== undefined) {
     place.record.memoryRows().label(keyOf(botId, file), saved.text, source, at);
   }
   return saved;
 }
+
+/** The removed bytes as text, the file's hash and the two sides of the gap it left. */
+interface ArchivedCut {
+  text: string;
+  key: string;
+  made: number | null;
+  before: string;
+  start: number;
+  tail: number;
+  left: string;
+  right: string;
+}
+
+/** Include the block and both lengths so an edit to the archived cut invalidates either side. */
+const sideHash = (
+  side: string,
+  { start, tail, text }: Pick<ArchivedCut, "start" | "tail" | "text">,
+) => hashText(JSON.stringify([start, tail, text, side]));
 
 /** One item a bot forgot, as its archive keeps it: what it was, where, who forgot it and who saved it. */
 interface Archived {
@@ -447,22 +618,31 @@ interface Archived {
    * it says otherwise, as when the text was an item already.
    */
   wrote?: KeptItem;
-  /** A replacement's own id, and the work item of the call that made it once that is known. */
+  /** A change's own id, and the work item of the call that made it once that is known. */
   id?: string;
   row?: string;
+  /** Kept when taking the block out leaves every other item intact and the bytes round-trip. */
+  cut?: ArchivedCut;
   /**
    * For a replacement into an item already there, which then stays as it is: the old item as the
    * file held it, and the text of the item that followed it, null for none.
    */
   merged?: { cut: string; next: string | null };
   /**
-   * For a bot's correction: the old item and the one holding `replacedBy` as the file held them,
-   * list mark, link addresses and line breaks with them. Undo puts back `was` exactly, and only
-   * while the item still holds `now` exactly.
+   * For a correction or a person's edit: the old item and the one holding `replacedBy` as the file
+   * held them, list mark, link addresses and line breaks with them. Undo puts back `was` exactly,
+   * and only while the item still holds `now` exactly.
    */
   held?: { was: string; now: string };
+  /**
+   * For a correction of one of several items that read the same: the lasting ids of the others. Undo
+   * puts the old one back beside those, and beside no other.
+   */
+  beside?: string[];
   /** When the replacement was undone. */
   undone?: number;
+  /** The note Undo put back or found already there. Older receipts did not record it. */
+  restoredId?: string;
 }
 
 const ARCHIVE_HEAD =
@@ -501,9 +681,9 @@ function changeArchive(
   archive: MemoryFile,
   edit: (content: string) => string,
 ): void {
-  const { text, hash } = read(place, botId, archive);
-  const next = edit(text);
-  if (next !== text) write(place, botId, archive, next, hash);
+  const before = read(place, botId, archive);
+  const next = edit(before.text);
+  if (next !== before.text) write(place, botId, archive, next, before);
 }
 
 const withoutLine = (content: string, line: string): string => {
@@ -534,16 +714,20 @@ const sameKept = (a: KeptItem | undefined, b: KeptItem): boolean =>
   Math.floor(a.updatedAt) === Math.floor(b.updatedAt) &&
   sameSource(a.source, b.source);
 
-/** The replacements the archive of `file` records for it: each text, and what took its place. */
-function replacements(place: MemoryPlace, botId: string, file: MemoryFile): Archived[] {
+/** Each text and what took its place in the archive shared by these files. */
+function archivedReplacements(place: MemoryPlace, botId: string, file: MemoryFile): Replaced[] {
   try {
     return archived(read(place, botId, archiveOf(file)).text)
       .map(({ entry }) => entry)
-      .filter((entry) => entry.file === file.path && typeof entry.replacedBy === "string");
+      .filter((entry): entry is Replaced => typeof entry.replacedBy === "string");
   } catch {
     // An archive that cannot be read records nothing.
     return [];
   }
+}
+
+function replacements(place: MemoryPlace, botId: string, file: MemoryFile): Archived[] {
+  return archivedReplacements(place, botId, file).filter((entry) => entry.file === file.path);
 }
 
 /** An item's source without its list mark, as one line: how a correction's `held` is matched. */
@@ -553,19 +737,21 @@ const heldKey = (source: string): string => oneLine(source.replace(LIST_MARK, ""
  * A file's items and the replacements recorded for it, read once: each item's text by its one-line
  * text, the latest replacement of each text, whether a correction stands in the file (what it left,
  * or what an Undo put back, is there), and the sources, as `heldKey` reads them, of every item a
- * chain of corrections that ends in the file superseded, which the file no longer holds.
+ * chain of corrections superseded, mapped to the text that still stands in the file.
  */
 interface Corrections {
   there: Map<string, string>;
   latest: Map<string, Archived>;
   stands: boolean;
-  older: Set<string>;
+  older: Map<string, string>;
 }
 
 function correctionsIn(content: string, replaced: readonly Archived[]): Corrections {
   const items = memoryItems(content);
   const there = new Map(items.map((item) => [oneLine(item.text), item.text]));
-  const sources = new Set(items.map((item) => heldKey(memoryItemSource(content, item))));
+  const sources = new Map(
+    items.map((item) => [heldKey(memoryItemSource(content, item)), item.text]),
+  );
   const latest = new Map<string, Archived>();
   // For each source a correction left, the sources it took over from: what the item was, or, once
   // the correction was undone, what it had left, which the Undo took over from in turn.
@@ -593,15 +779,14 @@ function correctionsIn(content: string, replaced: readonly Archived[]): Correcti
   }
   // Back along those from each source the file holds: every one passed is superseded, unless the
   // file holds it too. Each source is passed once.
-  const older = new Set<string>();
-  const seen = new Set(sources);
+  const older = new Map<string, string>();
   const next = [...sources];
   for (let at = next.pop(); at !== undefined; at = next.pop()) {
-    for (const was of from.get(at) ?? []) {
-      if (seen.has(was)) continue;
-      seen.add(was);
-      older.add(was);
-      next.push(was);
+    const [source, current] = at;
+    for (const was of from.get(source) ?? []) {
+      if (sources.has(was) || older.has(was)) continue;
+      older.set(was, current);
+      next.push([was, current]);
     }
   }
   return { there, latest, stands, older };
@@ -630,6 +815,11 @@ function currentAt(index: Corrections, text: string): string | undefined {
 const currentIn = (content: string, replaced: readonly Archived[], text: string) =>
   currentAt(correctionsIn(content, replaced), text);
 
+/** What an entry of a replacement can say besides; `saved` where the item isn't told by its words. */
+type ReplacedMore = Partial<
+  Pick<Archived, "wrote" | "id" | "merged" | "held" | "beside" | "saved">
+>;
+
 /** The archive's line for `was` replaced by `text` in `file`, as `by`, with who saved `was`. */
 function replacedLine(
   place: MemoryPlace,
@@ -639,12 +829,13 @@ function replacedLine(
   text: string,
   by: MemorySource,
   at: number,
-  more: Pick<Archived, "wrote" | "id" | "merged" | "held"> = {},
+  more: ReplacedMore = {},
 ): string {
-  const saved = place.record.memoryRows().kept(keyOf(botId, file)).get(was) ?? {
-    source: { by: "earlier" as const },
-    updatedAt: at,
-  };
+  const saved = more.saved ??
+    place.record.memoryRows().kept(keyOf(botId, file)).get(was) ?? {
+      source: { by: "earlier" as const },
+      updatedAt: at,
+    };
   return archiveLine({
     text: was,
     scope: file.scope,
@@ -739,17 +930,142 @@ function recordReplaced(
   text: string,
   by: MemorySource,
   at: number,
-  more?: Pick<Archived, "wrote" | "id" | "merged" | "held">,
+  more?: ReplacedMore,
 ): string {
   const line = replacedLine(place, botId, file, was, text, by, at, more);
   changeArchive(place, botId, archiveOf(file), (content) => withLine(content, line));
   return line;
 }
 
+/** The `id` of each item of a file, by its text. */
+const idsIn = (place: MemoryPlace, key: string): ((text: string) => string) => {
+  const entryIdOf = entryIdsOf(place, key);
+  return (text) => itemId(key, text, entryIdOf(text));
+};
+
+/**
+ * Who saved an item of `content`, the file's text as last looked at, and when, with the lasting id of
+ * that very one though others there read the same.
+ */
+function keptOf(
+  place: MemoryPlace,
+  key: string,
+  content: string,
+  item: MemoryItem,
+  at: number,
+): KeptItem {
+  const rows = place.record.memoryRows();
+  const entryId = rows.entryIdOf(key, item.text, memoryItemSource(content, item));
+  return {
+    ...(rows.kept(key).get(item.text) ?? { source: { by: "earlier" as const }, updatedAt: at }),
+    ...(entryId === undefined ? {} : { entryId }),
+  };
+}
+
+/**
+ * Each task's view of its memory files when the turn began. The lasting id follows an
+ * edit, so hold it to the source too, even if only a link's address changed.
+ */
+type GivenFiles = Map<string, Map<string, string>>;
+const givenItems = new WeakMap<EngineRecord, Map<string, GivenFiles>>();
+const SAVED_SINCE =
+  "That note was saved by someone else after this run began, so it isn't the one you were given, and nothing was changed. Ask the person before you change it.";
+
+/** Advance only the note the turn itself saved. An Undo can carry an older turn's source. */
+function savedByTurn(
+  place: MemoryPlace,
+  key: string,
+  source: MemorySource,
+  entryId: string | undefined,
+): void {
+  if (source.by !== "bot" || entryId === undefined) return;
+  const given = givenItems.get(place.record)?.get(source.taskId)?.get(key);
+  if (given === undefined) return;
+  const hash = place.record.memoryRows().entrySources(key).get(entryId);
+  if (hash !== undefined) given.set(entryId, hash);
+}
+
+/**
+ * Refuses a bot's change of an item somebody else saved since its turn began (#6687). A bot names an
+ * item by its words alone, and the same words can be saved again in the place of those it was given.
+ */
+function heldToGiven(
+  place: MemoryPlace,
+  taskId: string,
+  key: string,
+  kept: KeptItem,
+  by: MemorySource,
+): void {
+  const given = givenItems.get(place.record)?.get(taskId)?.get(key);
+  if (by.by !== "bot" || given === undefined || kept.entryId === undefined) return;
+  const hash = given.get(kept.entryId);
+  if (hash !== undefined) {
+    if (place.record.memoryRows().entrySources(key).get(kept.entryId) === hash) return;
+  } else if (kept.source.by === "earlier" || sameSource(kept.source, by)) {
+    // A new note the program wrote in its file or the turn saved itself.
+    return;
+  }
+  throw new BotError("invalid", asMessage(SAVED_SINCE));
+}
+
+/** A text with each line as an item's text has it: what tells two apart that read the same on one line. */
+const inLines = (text: string): string =>
+  text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .join("\n")
+    .trim();
+
+/**
+ * The item of a file that `named` is the source, text or id of: `exact`, line breaks with it, or
+ * else as one line. Refused, as `done` to none, when that could be one of several that differ.
+ */
+function itemNamed(
+  idOf: (text: string) => string,
+  content: string,
+  named: string,
+  exact: boolean,
+  done: "forgotten" | "replaced",
+): MemoryItem | undefined {
+  const items = memoryItems(content);
+  let found: MemoryItem | undefined;
+  if (exact) {
+    // A bot is given its files as they are, so a link's address can tell two apart.
+    const source = asTyped(named).trim();
+    const match = items.find((each) => sourceText(content, each) === source);
+    if (match) return match;
+    const text = inLines(named);
+    found = items.find((each) => each.text === text || idOf(each.text) === text);
+  } else {
+    const line = oneLine(named);
+    const matches = items.filter((each) => oneLine(each.text) === line);
+    found = matches[0];
+    if (matches.some((each) => each.text !== found?.text)) {
+      throw new BotError(
+        "invalid",
+        asMessage(
+          `More than one note reads like that, so nothing was ${done}. Name it with its own line breaks.`,
+        ),
+      );
+    }
+  }
+  if (!found) return undefined;
+  const own = sourceText(content, found);
+  if (items.some((each) => each.text === found.text && sourceText(content, each) !== own)) {
+    throw new BotError(
+      "invalid",
+      asMessage(
+        `More than one note has those words, each with its own link or formatting, so nothing was ${done}. Name it just as you were given it, with its link.`,
+      ),
+    );
+  }
+  return found;
+}
+
 /**
  * Moves from the scope's files to its archive the item whose id or text is `item`, as `source`:
- * the text it had, or undefined when none is there. Scope `bot` looks in `MEMORY.md`, then
- * `USER.md`. The archive is written first, so a failure never loses the item.
+ * its text and the id of its entry, or undefined when none is there. Scope `bot` looks in
+ * `MEMORY.md`, then `USER.md`. The archive is written first.
  */
 export function forget(
   place: MemoryPlace,
@@ -759,54 +1075,71 @@ export function forget(
   item: string,
   source: MemorySource,
   at: number,
-): string | undefined {
-  const wanted = oneLine(item);
+  row?: string,
+): { text: string; id: string } | undefined {
   const files = scope === "bot" ? [...BOT_FILES].reverse() : [fileFor(scope, taskId)];
-  for (const file of files) {
+  // The very item in any of the files comes before one that only reads the same on one line.
+  const looks = [true, false].flatMap((exact) => files.map((file) => ({ file, exact })));
+  for (const { file, exact } of looks) {
     const key = keyOf(botId, file);
-    let gone: string | undefined;
+    let gone: { text: string; id: string } | undefined;
     let line: string | undefined;
+    let after: string | undefined;
     try {
       change(
         place,
         botId,
         file,
         (content) => {
-          const found = memoryItems(content).find(
-            (each) => oneLine(each.text) === wanted || itemId(key, each.text) === wanted,
-          );
+          const found = itemNamed(idsIn(place, key), content, item, exact, "forgotten");
           if (found === undefined) return undefined;
-          const saved = place.record.memoryRows().kept(key).get(found.text) ?? {
-            source: { by: "earlier" },
-            updatedAt: at,
-          };
-          const entry = {
+          const saved = keptOf(place, key, content, found, at);
+          heldToGiven(place, taskId, key, saved, source);
+          const rest = cutMemoryItem(content, found, "archive");
+          let cut: ArchivedCut | undefined;
+          if (rest !== undefined) {
+            const { start } = found;
+            const tail = rest.length - start;
+            const block = { start, tail, text: content.slice(start, content.length - tail) };
+            cut = {
+              ...block,
+              key,
+              made: madeAt(place, botId),
+              before: hashText(content),
+              left: sideHash(rest.slice(0, start), block),
+              right: sideHash(rest.slice(start), block),
+            };
+          }
+          const next = rest ?? changeMemoryItem(content, found, null);
+          const id = randomBytes(9).toString("base64url");
+          after = hashText(next);
+          const entry = archiveLine({
+            id,
+            ...(row === undefined ? {} : { row }),
             text: found.text,
             scope,
             file: file.path,
             forgotAt: at,
             by: source,
             saved,
-          };
-          const archived = archiveLine(entry);
-          changeArchive(place, botId, archiveOf(file), (text) => {
-            const head = text === "" ? ARCHIVE_HEAD : text.endsWith("\n") ? text : `${text}\n`;
-            return `${head}${archived}\n`;
+            ...(cut === undefined ? {} : { cut }),
           });
-          line = archived;
-          gone = found.text;
-          return changeMemoryItem(content, found, null);
+          changeArchive(place, botId, archiveOf(file), (text) => withLine(text, entry));
+          line = entry;
+          gone = { text: found.text, id };
+          return next;
         },
         source,
         at,
+        "archive",
       );
     } catch (error) {
-      // The item stayed where it was: its entry goes again, so the archive holds only what went.
+      // A save can fail after writing the file. Don't discard the only copy of the note.
       if (line !== undefined) {
         try {
-          changeArchive(place, botId, archiveOf(file), (text) => withoutLine(text, line!));
+          if (read(place, botId, file).hash !== after) dropEntry(place, botId, file, line);
         } catch {
-          // Left in the archive, its Undo answers that the item is already there.
+          // The file couldn't be checked. Keep the entry.
         }
       }
       throw error;
@@ -816,67 +1149,134 @@ export function forget(
   return undefined;
 }
 
-/**
- * Puts back the item the bot forgot in its turn `turnId`, `title` being its text, or the start of
- * it, as the call's row has it: where it was, as whoever saved it then. Returns its text. Refused
- * when its entry is no longer in the archive, or the item is already back.
- */
-export function restore(place: MemoryPlace, botId: string, turnId: string, title: string): string {
+const changedFile = () => new BotError("changed", "the file changed since it was read");
+
+/** Either unchanged side locates the gap. A first or last block has an empty side. */
+function gapAt(content: string, cut: ArchivedCut): number {
+  const { start, tail } = cut;
+  if (
+    typeof cut.text !== "string" ||
+    !Number.isInteger(start) ||
+    start < 0 ||
+    !Number.isInteger(tail) ||
+    tail < 0
+  )
+    throw changedFile();
+  if (start <= content.length && sideHash(content.slice(0, start), cut) === cut.left) return start;
+  const at = content.length - tail;
+  if (at >= 0 && sideHash(content.slice(at), cut) === cut.right) return at;
+  throw changedFile();
+}
+
+/** Undo on a Forgot row. Only an older app or an older archive needs to go by the title alone. */
+export function restore(
+  place: MemoryPlace,
+  botId: string,
+  turnId: string,
+  title: string,
+  itemId?: string,
+): string {
   const archives = [BOT_ARCHIVE, ...(place.profile === undefined ? [] : [PROFILE_ARCHIVE])];
-  for (const archive of archives) {
-    const turns = archived(read(place, botId, archive).text).filter(
-      ({ entry }) =>
-        entry.replacedBy === undefined &&
-        entry.by.by === "bot" &&
-        entry.by.botId === botId &&
-        entry.by.turnId === turnId,
+  const rows = archives.flatMap((archive) => {
+    const { text } = read(place, botId, archive);
+    return archived(text).map((row) => ({ ...row, archive, archiveText: text }));
+  });
+  const gone = () => new BotError("not-found", "that memory is no longer in the archive");
+  const wanted = oneLine(title);
+  const [found, other] = rows.filter(({ entry }) => {
+    if (
+      entry?.replacedBy !== undefined ||
+      entry?.by?.by !== "bot" ||
+      entry.by.botId !== botId ||
+      entry.by.turnId !== turnId
+    )
+      return false;
+    if (itemId !== undefined && (entry.id !== undefined || entry.cut !== undefined))
+      return entry.row === itemId;
+    return (
+      wanted !== "" && (rowTitle(entry.text) === wanted || oneLine(entry.text).startsWith(wanted))
     );
-    // A row's title can be the start of the text alone: the engine and the app each cut a long one.
-    const found =
-      turns.find(({ entry }) => entry.text === title) ??
-      turns.find(({ entry }) => title !== "" && entry.text.startsWith(title));
-    if (found === undefined) continue;
-    const { entry } = found;
-    // The bot can edit its own archive: where an entry goes back follows the archive it is in,
-    // never what the entry says, so a bot's entry never reaches the profile.
-    const toProfile = archive === PROFILE_ARCHIVE;
-    const file = toProfile ? PROFILE : memoryFileAt(entry.file);
-    if (file === undefined) break;
-    if (toProfile && !place.record.view((state) => state.bot(botId)?.usesProfile === true)) {
-      throw new BotError("invalid", "this bot no longer uses your profile");
-    }
-    const { taskId } = file;
-    if (taskId !== undefined && place.record.view((state) => state.task(taskId)) === undefined) {
-      throw new BotError("not-found", "that memory's task was deleted, and its notes with it");
-    }
-    const text = oneLine(entry.text);
-    let back = false;
-    change(
-      place,
-      botId,
-      file,
-      (content) => {
-        back = memoryItems(content).some((each) => oneLine(each.text) === text);
-        if (back) return undefined;
-        const next = addMemoryItem(content, text);
-        if (memoryItems(next).length !== memoryItems(content).length + 1) {
-          throw new BotError("invalid", "the end of that file would hide it");
-        }
-        return next;
-      },
-      entry.saved.source,
-      entry.saved.updatedAt,
-    );
-    if (back) throw new BotError("invalid", "that memory is already back");
-    try {
-      changeArchive(place, botId, archive, (content) => withoutLine(content, found.line));
-    } catch {
-      // The item is back; its entry left in the archive answers a second Undo as already back.
-    }
-    return entry.text;
+  });
+  if (!found && shutChange(place, botId, turnId, false)) throw profileShut();
+  if (!found || other) {
+    if (other && itemId === undefined)
+      throw new BotError("invalid", asMessage("Update Clawtrate to make this change."));
+    throw gone();
   }
-  if (shutChange(place, botId, turnId, false)) throw profileShut();
-  throw new BotError("not-found", "that memory is no longer in the archive");
+  const { entry, archive, line } = found;
+  const { by, cut, saved } = entry;
+  // The archive, never a path supplied by a bot, decides whether this can go into the profile.
+  const file = archive === PROFILE_ARCHIVE ? PROFILE : memoryFileAt(entry.file);
+  if (!file || by.by !== "bot") throw gone();
+  if (file === PROFILE && !place.record.view((state) => state.bot(botId)?.usesProfile === true)) {
+    throw new BotError("invalid", "this bot no longer uses your profile");
+  }
+  const { taskId } = file;
+  if (
+    taskId !== undefined &&
+    (taskId !== by.taskId || place.record.view((state) => state.task(taskId)?.botId) !== botId)
+  ) {
+    throw new BotError("not-found", "that memory's task was deleted, and its notes with it");
+  }
+  heldNotes(place, file);
+  if (itemId !== undefined) {
+    const call = place.record.view((state) => state.item(turnId, itemId));
+    if (
+      call?.engineTool !== "forget" ||
+      call.status !== "completed" ||
+      call.taskId !== by.taskId ||
+      place.record.view((state) => state.task(by.taskId)?.botId) !== botId
+    )
+      throw gone();
+  }
+  if (entry.id !== undefined && rows.some((row) => row !== found && row.entry?.id === entry.id))
+    throw gone();
+  if (
+    cut !== undefined &&
+    (!entry.id || cut?.key !== keyOf(botId, file) || cut.made !== madeAt(place, botId))
+  )
+    throw gone();
+
+  // Undo must be able to retire this entry before it puts the note back.
+  checkReadable(place, botId, archive, found.archiveText);
+  const back = () => new BotError("invalid", "that memory is already back");
+  change(
+    place,
+    botId,
+    file,
+    (content, hash) => {
+      if (cut !== undefined) {
+        if (hash === cut.before) throw back();
+        if (hash === null) throw changedFile();
+        // The same words there now are another copy that stood beside it, which who saved it and when
+        // tells, or were saved again since.
+        const there = place.record.memoryRows().kept(cut.key).get(entry.text);
+        if (there !== undefined && !sameKept(there, saved)) {
+          throw new BotError(
+            "invalid",
+            "that memory was saved again since, so nothing was put back",
+          );
+        }
+        const next = insertMemoryItem(content, gapAt(content, cut), cut.text, entry.text);
+        if (next === undefined) throw changedFile();
+        return next;
+      }
+      // Older entries and files that couldn't give an exact cut kept only the words.
+      const text = oneLine(entry.text);
+      if (memoryItems(content).some((each) => oneLine(each.text) === text)) throw back();
+      const next = addMemoryItem(content, text);
+      if (memoryItems(next).length !== memoryItems(content).length + 1) {
+        throw new BotError("invalid", "the end of that file would hide it");
+      }
+      return next;
+    },
+    saved.source,
+    saved.updatedAt,
+    cut !== undefined && "archive",
+    () => saved.entryId,
+  );
+  dropEntry(place, botId, file, line);
+  return entry.text;
 }
 
 /**
@@ -900,13 +1300,15 @@ export function replace(
   at: number,
 ): { was: string; text: string; id?: string; reads?: string } | undefined {
   const line = itemText(text);
-  const wanted = oneLine(item);
   const files = scope === "bot" ? [...BOT_FILES].reverse() : [fileFor(scope, taskId)];
+  // As `forget` looks: the very item first.
+  const looks = [true, false].flatMap((exact) => files.map((file) => ({ file, exact })));
   let current: string | undefined;
-  for (const file of files) {
+  for (const { file, exact } of looks) {
     const key = keyOf(botId, file);
     let done: { was: string; text: string; id?: string; reads?: string } | undefined;
     let entry: string | undefined;
+    let entryId: string | undefined;
     try {
       change(
         place,
@@ -914,17 +1316,18 @@ export function replace(
         file,
         (content) => {
           const items = memoryItems(content);
-          const found = items.find(
-            (each) => oneLine(each.text) === wanted || itemId(key, each.text) === wanted,
-          );
+          const found = itemNamed(idsIn(place, key), content, item, exact, "replaced");
           if (found === undefined) {
-            current ??= currentIn(content, replacements(place, botId, file), wanted);
+            current ??= currentIn(content, replacements(place, botId, file), item);
             return undefined;
           }
           if (oneLine(found.text) === line) {
             done = { was: found.text, text: found.text };
             return undefined;
           }
+          const sourceOf = (each: MemoryItem) => sourceText(content, each);
+          const saved = keptOf(place, key, content, found, at);
+          heldToGiven(place, taskId, key, saved, source);
           // Read as an item, as `remember` reads a save: `Bring **tea**.` is `Bring tea.`.
           const edited = changeMemoryItem(content, found, line);
           const wrote = memoryItems(edited).find((each) => each.start === found.start);
@@ -935,10 +1338,18 @@ export function replace(
             return undefined;
           }
           // Already an item of its own: the old one goes, so neither stands twice.
-          const same =
-            wrote === undefined
-              ? undefined
-              : items.find((each) => each !== found && oneLine(each.text) === oneLine(wrote.text));
+          const alike = items.filter(
+            (each) =>
+              wrote !== undefined &&
+              each.start !== found.start &&
+              oneLine(each.text) === oneLine(wrote.text),
+          );
+          const same = alike.find((each) => sourceOf(each) === line) ?? alike[0];
+          // That item stays as it is, so an address it doesn't have would be lost.
+          const links = linksOf(line);
+          if (same !== undefined && links !== "" && links !== linksOf(sourceOf(same))) {
+            throw new BotError("invalid", asMessage(SAME_WORDS));
+          }
           const next = same === undefined ? edited : changeMemoryItem(content, found, null);
           const now = same ?? wrote;
           if (now === undefined || memoryItems(next).length !== items.length - (same ? 1 : 0)) {
@@ -949,27 +1360,31 @@ export function replace(
             now: (same === undefined ? edited : content).slice(now.start, now.end),
           };
           const id = randomBytes(9).toString("base64url");
-          const kept = (text: string): KeptItem =>
-            place.record.memoryRows().kept(key).get(text) ?? {
-              source: { by: "earlier" as const },
-              updatedAt: at,
-            };
+          // Corrected in place, it is still that item. One that gave way to another is gone.
+          if (same === undefined) entryId = saved.entryId;
+          const beside = items
+            .filter(
+              (each) => each.start !== found.start && oneLine(each.text) === oneLine(found.text),
+            )
+            .flatMap((each) => keptOf(place, key, content, each, at).entryId ?? []);
           const sameWords = same === undefined && oneLine(now.text) === oneLine(found.text);
           // Into an item already there: that item keeps who saved it, and the old one can go back
           // beside it, where it was.
           const merged =
             same !== undefined
               ? {
-                  wrote: kept(same.text),
+                  wrote: keptOf(place, key, content, same, at),
                   merged: {
                     cut: content.slice(found.start, found.start + content.length - next.length),
-                    next: items[items.indexOf(found) + 1]?.text ?? null,
+                    next: items.find((each) => each.start > found.start)?.text ?? null,
                   },
                 }
               : {};
           entry = recordReplaced(place, botId, file, found.text, now.text, source, at, {
             id,
             held,
+            saved,
+            ...(beside.length > 0 && { beside }),
             ...merged,
           });
           done = {
@@ -982,13 +1397,18 @@ export function replace(
         },
         source,
         at,
+        false,
+        () => entryId,
       );
     } catch (error) {
       // The item stayed as it was: its entry goes again, so the archive holds only what changed.
       if (entry !== undefined) dropEntry(place, botId, file, entry);
       throw error;
     }
-    if (done !== undefined) return done;
+    if (done !== undefined) {
+      savedByTurn(place, key, source, entryId);
+      return done;
+    }
   }
   if (current !== undefined) {
     throw new BotError(
@@ -999,7 +1419,7 @@ export function replace(
   return undefined;
 }
 
-/** Whether the archive no longer holds the entry for a change that failed. */
+/** Removes just this entry after a failed change or a successful Undo. */
 function dropEntry(place: MemoryPlace, botId: string, file: MemoryFile, line: string): boolean {
   try {
     changeArchive(place, botId, archiveOf(file), (text) => withoutLine(text, line));
@@ -1010,14 +1430,23 @@ function dropEntry(place: MemoryPlace, botId: string, file: MemoryFile, line: st
 }
 
 /**
- * The work item `row` of the call that made the replacement `id`, kept with it: its receipt finds it
- * by that. Left without, it is found by the turn and its text alone while no other tells it apart.
+ * The work item of a change once the call's receipt is taken. A Forget names its archive too.
  */
-export function placeChange(place: MemoryPlace, botId: string, id: string, row: string): void {
-  for (const archive of [BOT_ARCHIVE, ...(place.profile === undefined ? [] : [PROFILE_ARCHIVE])]) {
+export function placeChange(
+  place: MemoryPlace,
+  botId: string,
+  id: string,
+  row: string,
+  scope?: MemoryScope,
+): void {
+  const archives =
+    scope === undefined
+      ? [BOT_ARCHIVE, ...(place.profile === undefined ? [] : [PROFILE_ARCHIVE])]
+      : [scope === "personal" ? PROFILE_ARCHIVE : BOT_ARCHIVE];
+  for (const archive of archives) {
     changeArchive(place, botId, archive, (content) => {
-      const found = archived(content).find(({ entry }) => entry.id === id);
-      return found === undefined
+      const [found, other] = archived(content).filter(({ entry }) => entry.id === id);
+      return !found || other || found.entry.row !== undefined
         ? content
         : swapLine(content, found.line, archiveLine({ ...found.entry, row }));
     });
@@ -1117,9 +1546,29 @@ function standing(
   file: MemoryFile,
   entry: Replaced,
   content: string,
-): { state: "done" | "changed" | "gone"; item?: MemoryItem } {
+): { state: MemoryChange["state"]; item?: MemoryItem } {
   const items = memoryItems(content);
-  const kept = place.record.memoryRows().kept(keyOf(botId, file));
+  const rows = place.record.memoryRows();
+  const key = keyOf(botId, file);
+  const kept = rows.kept(key);
+  // Undo can keep a note the person saved again. Follow the one it left in the file.
+  if (entry.undone !== undefined && entry.restoredId !== undefined) {
+    const id = entry.restoredId;
+    const item = items.find((each) => {
+      if (kept.get(each.text)?.entryId === id) return true;
+      // Two links can share one row. Only their sources tell their ids apart.
+      return (
+        each.text === entry.text &&
+        content.slice(each.start, each.end) === entry.held?.was &&
+        rows.entryIdOf(key, each.text, memoryItemSource(content, each)) === id
+      );
+    });
+    if (!item) return { state: "gone" };
+    const same = entry.held
+      ? content.slice(item.start, item.end) === entry.held.was
+      : item.text === entry.text;
+    return { state: same ? "undone" : "changed", item };
+  }
   const lineage = replacements(place, botId, file);
   // Each write is followed by the next entry the archive gained after it that replaced the item it
   // wrote, by its words and who saved it: the archive is written in order, and two calls can share
@@ -1194,10 +1643,10 @@ export function revert(
   if (taskId !== undefined && place.record.view((state) => state.task(taskId)) === undefined) {
     throw new BotError("not-found", "that memory's task was deleted, and its notes with it");
   }
-  const undone = archiveLine({ ...entry, undone: Math.floor(at) });
   let refused: BotError | undefined;
-  let marked: { lineage: string | undefined } | undefined;
+  let marked: { lineage: string | undefined; undone: string } | undefined;
   let back: string | undefined;
+  let entryId: string | undefined;
   try {
     change(
       place,
@@ -1220,7 +1669,32 @@ export function revert(
         const items = memoryItems(content);
         const was = oneLine(entry.text);
         // `now` is of another reading of the file: another item is one at another place.
-        const there = items.find((each) => each.start !== now.start && oneLine(each.text) === was);
+        const alike = items.filter(
+          (each) => each.start !== now.start && oneLine(each.text) === was,
+        );
+        const oldSource = entry.held && asTyped(entry.held.was.replace(LIST_MARK, "")).trim();
+        const isOld = (each: MemoryItem) => sourceText(content, each) === oldSource;
+        // Those that stood beside it, as its entry or theirs tells by their ids, still can.
+        const key = keyOf(botId, file);
+        const own = entry.saved.entryId ?? "";
+        const stoodBeside = (each: MemoryItem) => {
+          const id = keptOf(place, key, content, each, at).entryId ?? "";
+          return (
+            entry.beside?.includes(id) === true ||
+            replacements(place, botId, file).some(
+              ({ saved, beside }) => saved.entryId === id && beside?.includes(own) === true,
+            )
+          );
+        };
+        const there = alike.every((each) => stoodBeside(each) && !isOld(each))
+          ? undefined
+          : (alike.find(isOld) ?? alike[0]);
+        // Undo leaves that one as it is, so the link or the lines the old item had would be lost.
+        if (there !== undefined && oldSource !== undefined && !isOld(there)) {
+          throw new BotError("invalid", asMessage(NOT_BACK));
+        }
+        if (there === undefined) entryId = entry.saved.entryId;
+        const restored = there === undefined ? entry.saved : keptOf(place, key, content, there, at);
         let next = content;
         let lineage: string | undefined;
         if (entry.merged !== undefined) {
@@ -1254,25 +1728,31 @@ export function revert(
             throw new BotError("invalid", "the file would hide it");
           }
           // As an edit, so a change made from an earlier read can tell what it reads now.
-          const kept = place.record.memoryRows().kept(keyOf(botId, file));
           lineage = replacedLine(place, botId, file, now.text, back, PERSON, at, {
-            wrote: (there === undefined ? undefined : kept.get(there.text)) ?? entry.saved,
+            wrote: restored,
           });
         }
+        const undone = archiveLine({
+          ...entry,
+          undone: Math.floor(at),
+          ...(restored.entryId === undefined ? {} : { restoredId: restored.entryId }),
+        });
         changeArchive(place, botId, archive, (text) => {
           const swapped = swapLine(text, line, undone);
           return lineage === undefined ? swapped : withLine(swapped, lineage);
         });
-        marked = { lineage };
+        marked = { lineage, undone };
         return next;
       },
       entry.saved.source,
       entry.saved.updatedAt,
+      false,
+      () => entryId,
     );
   } catch (error) {
     // The item stayed as it was: so does its entry.
     if (marked !== undefined) {
-      const { lineage } = marked;
+      const { lineage, undone } = marked;
       try {
         changeArchive(place, botId, archive, (text) => {
           const swapped = swapLine(text, undone, line);
@@ -1291,6 +1771,9 @@ export function revert(
 /** A link as `memoryItems` reads one: its words, then its address. */
 const LINK = /!?\[([^\]]*)\]\(([^)]*)\)/g;
 const LIST_MARK = /^(?:[-*+]|\d+[.)])[ \t]+/;
+/** The addresses of the links in an item's source, in order, one a line. */
+const linksOf = (source: string): string =>
+  [...source.matchAll(LINK)].map((link) => link[2]).join("\n");
 
 /**
  * What a correction that kept the item's words changed in how the file holds it: its link
@@ -1307,7 +1790,7 @@ function differsOf(entry: Replaced): MemoryChange["differs"] {
   const parts = (source: string) => {
     const own = source.replace(LIST_MARK, "");
     return {
-      links: [...own.matchAll(LINK)].map((link) => link[2]).join("\n"),
+      links: linksOf(own),
       marks: own.replace(LINK, "$1"),
     };
   };
@@ -1383,9 +1866,11 @@ export function isLeftOut(
  */
 export function memoryChange(place: MemoryPlace, botId: string, ref: ChangeRef): MemoryChange {
   const { entry, file } = changeOf(place, botId, ref);
-  let now: MemoryChange["state"] = entry.undone === undefined ? "gone" : "undone";
-  let current: string | null = entry.undone === undefined ? null : entry.text;
-  if (entry.undone === undefined) {
+  // An older archive without a lasting id can only report what Undo put back.
+  const older = entry.undone !== undefined && entry.restoredId === undefined;
+  let now: MemoryChange["state"] = older ? "undone" : "gone";
+  let current: string | null = older ? entry.text : null;
+  if (!older) {
     try {
       // As `listMemory`: while a turn of the bot runs, its own files are read without being taken in.
       const turning = place.record.turnRunningFor(botId) && file.scope !== "personal";
@@ -1449,6 +1934,11 @@ export function listMemory(
   files = filesOf(place, botId),
 ): { items: MemoryEntry[]; unread: MemoryUnread[] } {
   const turning = place.record.turnRunningFor(botId);
+  const made = madeAt(place, botId);
+  const [imported, imports] = place.record.view((state) => [
+    state.importedFiles(botId),
+    state.broughtFiles(botId),
+  ]);
   const unread: MemoryUnread[] = [];
   const items = files.flatMap((file) => {
     const key = keyOf(botId, file);
@@ -1466,24 +1956,92 @@ export function listMemory(
       });
       return [];
     }
-    const { text, time } = found;
+    const { text, hash, time } = found;
+    // While a turn runs its file isn't looked at, and one from before ids has none yet.
+    if (turning) place.record.memoryRows().identify(key);
     const kept = place.record.memoryRows().kept(key);
     const shut = file.taskId !== undefined && place.cantNote?.(file.taskId) !== undefined;
+    // An import writes only a file that is empty or as it was copied before, so what nobody here
+    // saved and was there as one ran came with it.
+    const brought = file.scope === "bot" && imported[file.path] !== undefined ? imports : [];
     return memoryItems(text).map((item): MemoryEntry => {
       const known = kept.get(item.text);
+      const from = known?.source.by === "earlier" ? broughtAt(brought, known.updatedAt) : undefined;
       return {
-        id: itemId(key, item.text),
+        id: itemId(key, item.text, known?.entryId),
+        revision: revisionOf(botId, made, file, hash, item, known?.entryId),
         scope: file.scope,
         ...(file.taskId === undefined ? {} : { taskId: file.taskId }),
         ...(shut && { cantChange: true as const }),
+        ...(isTooLarge(text, changeMemoryItem(text, item, null), item.start) && {
+          tooLarge: true as const,
+        }),
         file: file.path,
         text: item.text,
         source: known?.source ?? { by: "earlier" },
         updatedAt: Math.floor(known?.updatedAt ?? time),
+        ...(from !== undefined && { broughtFrom: from.product }),
+        ...(known?.entryId !== undefined && { entryId: known.entryId }),
       };
     });
   });
   return { items, unread };
+}
+
+/** Keeps that the call of `remember` at `call` saved the item `entryId`, reading `text`, in `scope`. */
+export function keepRemembered(
+  place: MemoryPlace,
+  call: RememberCall,
+  scope: MemoryScope,
+  entryId: string,
+  text: string,
+): void {
+  const file = keyOf(call.botId, fileFor(scope, call.taskId));
+  place.record.memoryRows().keepRemembered(call, { entryId, file, words: hashText(text) });
+}
+
+/**
+ * Where the item stands that the bot's call of `remember` in its turn `turnId`, the work item
+ * `itemId`, saved (#6687). It is followed by its lasting id alone, never by its words: `unknown`
+ * where that can't be told, as for a call from before ids, and for one in a profile whoever asks may
+ * not see.
+ */
+export function rememberedEntry(
+  place: MemoryPlace,
+  botId: string,
+  turnId: string,
+  itemId: string,
+): RememberedEntry {
+  const unknown = { state: "unknown" } as const;
+  const { record } = place;
+  const call = record.view((state) => state.item(turnId, itemId));
+  if (
+    call?.engineTool !== "remember" ||
+    record.view((state) => state.task(call.taskId)?.botId) !== botId
+  )
+    return unknown;
+  const rows = record.memoryRows();
+  const saved = rows.remembered({ botId, taskId: call.taskId, turnId, itemId });
+  const file = filesOf(place, botId).find((each) => keyOf(botId, each) === saved?.file);
+  if (saved === undefined || file === undefined) return unknown;
+  const { items, unread } = listMemory(place, botId, [file]);
+  // What the look just took in can have lost it.
+  if (
+    unread.length > 0 ||
+    rows.remembered({ botId, taskId: call.taskId, turnId, itemId }) === undefined
+  )
+    return unknown;
+  const [text] =
+    [...rows.kept(saved.file)].find(([, kept]) => kept.entryId === saved.entryId) ?? [];
+  if (text === undefined) return { state: "gone" };
+  // While a turn of the bot runs, its file can read otherwise than when last looked at.
+  const [entry, other] = items.filter((item) => item.text === text);
+  if (entry === undefined || other !== undefined) return unknown;
+  return {
+    state: "here",
+    entry,
+    ...(hashText(text) !== saved.words && { changed: true as const }),
+  };
 }
 
 /**
@@ -1514,6 +2072,22 @@ export function listGiven(place: MemoryPlace, botId: string): ReturnType<typeof 
   };
 }
 
+/** The file a new item of the person's goes to: a task's notes only for one of the bot's tasks. */
+function fileToAddTo(
+  place: MemoryPlace,
+  botId: string,
+  scope: MemoryScope,
+  taskId: string | undefined,
+): MemoryFile {
+  const own = (id: string) => place.record.view((state) => state.task(id)?.botId === botId);
+  if (scope === "task" && (taskId === undefined || !own(taskId))) {
+    throw new BotError("not-found", "that conversation is gone");
+  }
+  const file = fileFor(scope, taskId ?? "");
+  appSave(place, botId)?.reserve(keyOf(botId, file));
+  return file;
+}
+
 /**
  * Adds the person's `text` to the scope's file as `remember` does: the profile, `MEMORY.md`, or the
  * notes of `taskId`, which has to be one of the bot's tasks. `from`: the reference it came from.
@@ -1527,63 +2101,318 @@ export function addItem(
   at: number,
   from?: ReferenceOrigin,
 ): void {
-  const own = (id: string) => place.record.view((state) => state.task(id)?.botId === botId);
-  if (scope === "task" && (taskId === undefined || !own(taskId))) {
-    throw new BotError("not-found", "that conversation is gone");
-  }
-  appSave(place, botId)?.reserve(keyOf(botId, fileFor(scope, taskId ?? "")));
+  fileToAddTo(place, botId, scope, taskId);
   const source: MemorySource = from === undefined ? PERSON : { by: "person", from };
   remember(place, botId, taskId ?? "", scope, text, source, at);
 }
 
+/** Why no item has the id a request names, or its file reads otherwise than when it was listed. */
+function changedSinceListed(place: MemoryPlace, botId: string, id: string): BotError {
+  const theirs = shutFrom(place);
+  const shut =
+    theirs !== undefined &&
+    withId(theirs, keyOf(botId, PROFILE), read(theirs, botId, PROFILE).text, id).length > 0;
+  return shut
+    ? profileShut()
+    : new BotError("not-found", "that memory changed since it was listed");
+}
+
+/** Why an item that is there can't be edited by itself, with who can change it instead. */
+function cantEdit(place: MemoryPlace, botId: string): BotError {
+  const name = place.record.view((state) => state.bot(botId)?.name) ?? "a bot";
+  return new BotError("invalid", `this note can't be edited here. Ask ${name} to change it`);
+}
+
+/** What is said of an edit that would be more than this one note, or none. */
+const NOT_ONE = {
+  several: "That would become more than one note, so it wasn't saved.",
+  others: "That would change another note too, so it wasn't saved.",
+  none: "That can't be saved as a note. Change it and try again.",
+};
+/** Of a note that differs from one there only in what the list doesn't show, as a link's address. */
+const SAME_WORDS =
+  "Another note already has these words, with a different link or formatting. Change the words, or edit that note.";
+/** Of an edit that would leave two notes just the same. */
+const SAME_NOTE = "Another note already says this. Change the words, or forget one of the two.";
+/** Of an Undo of a correction beside such a note. */
+const NOT_BACK =
+  "Another note has the old words now, with a different link or formatting, so nothing was put back.";
+const NOT_TEXT = "This memory file has characters that can't be read, so nothing was added to it.";
+
+/** The items of a file with this id: more than one when they read the same. */
+function withId(place: MemoryPlace, key: string, content: string, id: string): MemoryItem[] {
+  const idOf = idsIn(place, key);
+  return memoryItems(content).filter((each) => idOf(each.text) === id);
+}
+
 /**
- * Changes the item `id` of the bot's memory to `text`, or removes it for null, as the person's.
- * Refused when no item has that id: it changed or went since it was listed.
+ * What an app says of an item it listed: its version, and, from one that knows it (#6687), its lasting
+ * id. The item is held to both as it is written, so one put in its place is never taken for it.
  */
-export function changeItem(
+export interface Listed {
+  revision: string;
+  entryId?: string | undefined;
+}
+
+/** The one of `found` that is the very item `listed`, in the file whose hash is `hash`. */
+function theListed(
+  place: MemoryPlace,
+  botId: string,
+  file: MemoryFile,
+  hash: string | null,
+  found: readonly MemoryItem[],
+  listed: Listed,
+): MemoryItem | undefined {
+  const entryIdOf = entryIdsOf(place, keyOf(botId, file));
+  const made = madeAt(place, botId);
+  return found.find((each) => {
+    const entryId = entryIdOf(each.text);
+    return (
+      (listed.entryId === undefined || listed.entryId === entryId) &&
+      revisionOf(botId, made, file, hash, each, entryId) === listed.revision
+    );
+  });
+}
+
+/** The line breaks in `text`, each kind once. */
+const breaksIn = (text: string): string[] => [...new Set(text.match(/\r\n|\r|\n/g))];
+
+/** `text` with the line breaks an app's text field gives, whatever the file has. */
+const asTyped = (text: string): string => text.replace(/\r\n?/g, "\n");
+
+/** An item's source as a text field gives it, without the space around it: whether two are the same. */
+const sourceText = (content: string, item: MemoryItem): string =>
+  asTyped(memoryItemSource(content, item)).trim();
+
+/** `text` without the blank lines at its start and end, which would be no part of an item. */
+function withoutBlankEnds(text: string): string {
+  const lines = text.split("\n");
+  const from = lines.findIndex((line) => line.trim() !== "");
+  const to = lines.findLastIndex((line) => line.trim() !== "");
+  return lines.slice(Math.max(from, 0), to + 1).join("\n");
+}
+
+/**
+ * The item `id` as `listed`, as its file holds it, without its list mark: what an edit starts from
+ * (#6382). Refused when the file changed since it was listed, and when it can't be edited here.
+ */
+export function itemSource(
   place: MemoryPlace,
   botId: string,
   id: string,
-  text: string | null,
-  at: number,
+  listed: Listed,
   files = filesOf(place, botId),
-): void {
-  const line = text === null ? null : itemText(text);
+): { text: string; revision: string } {
+  for (const file of files) {
+    const { text: content, hash } = read(place, botId, file);
+    const found = withId(place, keyOf(botId, file), content, id);
+    if (found.length === 0) continue;
+    heldNotes(place, file);
+    const item = theListed(place, botId, file, hash, found, listed);
+    if (item === undefined) break;
+    const text = memoryItemSource(content, item);
+    const breaks = breaksIn(text);
+    if (
+      found.length > 1 ||
+      breaks.length > 1 ||
+      breaks[0] === "\r" ||
+      !holdsExactly(place, botId, file, content)
+    ) {
+      throw cantEdit(place, botId);
+    }
+    return { text, revision: listed.revision };
+  }
+  throw changedSinceListed(place, botId, id);
+}
+
+function typedBody(text: string): string {
+  const body = withoutBlankEnds(asTyped(text));
+  if (body === "") throw new BotError("invalid", "a memory needs some text");
+  if (body.length > MEMORY_ITEM_MAX_CHARS) {
+    throw new BotError("invalid", `a memory is at most ${MEMORY_ITEM_MAX_CHARS} characters`);
+  }
+  return body;
+}
+
+function appendTypedNote(content: string, body: string): string {
+  const added = addTypedItem(content, body);
+  if ("refused" in added) {
+    throw added.refused === "hidden"
+      ? new BotError("invalid", "the end of that file would hide a new item")
+      : new BotError("invalid", asMessage(NOT_ONE[added.refused]));
+  }
+  return added.next;
+}
+
+/**
+ * Adds the person's `text` to the scope's file as one item with every line break, space, link and
+ * code mark they typed (#6451), and says whether it wrote: the very same note is not added twice.
+ * Refused, with nothing written, when it would not be one note of its own there.
+ */
+export function writeItem(
+  place: MemoryPlace,
+  botId: string,
+  scope: MemoryScope,
+  text: string,
+  taskId: string | undefined,
+  at: number,
+): boolean {
+  const file = fileToAddTo(place, botId, scope, taskId);
+  const body = typedBody(text);
+  let wrote = false;
+  change(
+    place,
+    botId,
+    file,
+    (content) => {
+      const next = appendTypedNote(content, body);
+      const shown = memoryItems(next).at(-1)?.text;
+      const alike = memoryItems(content).filter((item) => item.text === shown);
+      const same = (item: MemoryItem) => sourceText(content, item) === body.trim();
+      if (alike.some(same)) return undefined;
+      // Who saved an item is kept by its words, and two that read the same can't be edited.
+      if (alike.length > 0) throw new BotError("invalid", asMessage(SAME_WORDS));
+      // Bytes that are no UTF-8 would be lost from the notes around it. A byte order mark holds none.
+      if (
+        content !== "" &&
+        !holdsExactly(place, botId, file, content) &&
+        !holdsExactly(place, botId, file, `\uFEFF${content}`)
+      ) {
+        throw new BotError("invalid", asMessage(NOT_TEXT));
+      }
+      wrote = true;
+      return next;
+    },
+    PERSON,
+    at,
+  );
+  return wrote;
+}
+
+/**
+ * What an edit makes of the item's source, or undefined when it says nothing new: `text` as typed
+ * over the source at `revision`, or, from an app that sends none, over the plain text it was shown.
+ */
+function editedSource(
+  place: MemoryPlace,
+  botId: string,
+  content: string,
+  item: MemoryItem,
+  text: string,
+  revision: string | undefined,
+): string | undefined {
+  const source = memoryItemSource(content, item);
+  if (revision === undefined) {
+    const shown = source.trim();
+    const plain = shown === item.text && breaksIn(shown).length === 0;
+    if (plain ? text.trim() === shown : oneLine(text) === oneLine(item.text)) return undefined;
+    // Such an app never showed the link, the code or the line breaks its save would drop.
+    if (!plain) throw new BotError("invalid", asMessage("Update Clawtrate to make this change."));
+    const from = source.indexOf(shown);
+    return source.slice(0, from) + itemText(text) + source.slice(from + shown.length);
+  }
+  const typed = withoutBlankEnds(asTyped(text));
+  if (typed === withoutBlankEnds(asTyped(source))) return undefined;
+  if (typed === "") throw new BotError("invalid", "a memory needs some text");
+  // A longer one, as an import can bring, may be corrected, never made longer.
+  if (typed.length > Math.max(MEMORY_ITEM_MAX_CHARS, asTyped(source).length)) {
+    throw new BotError("invalid", `a memory is at most ${MEMORY_ITEM_MAX_CHARS} characters`);
+  }
+  if (!typed.includes("\n")) return typed;
+  const own = breaksIn(source);
+  const breaks = own.length > 0 ? own : breaksIn(content);
+  if (breaks.length > 1 || breaks[0] === "\r") throw cantEdit(place, botId);
+  return typed.replaceAll("\n", breaks[0] ?? "\n");
+}
+
+/**
+ * Changes the item `id` of the bot's memory to `text` as the person's, that item alone, and says
+ * whether anything was written: a text that says nothing new leaves every file as it was. With
+ * `listed`, only while the file and the very item are as listed. Refused when no item has that id.
+ */
+export function editItem(
+  place: MemoryPlace,
+  botId: string,
+  id: string,
+  text: string,
+  at: number,
+  listed?: Listed,
+  files = filesOf(place, botId),
+): boolean {
   // A lock can prevent reading the item. Once a file is ruled out, a later save there
   // may add the same words again. Never return to that file on a retry.
   const save = appSave(place, botId);
   const remaining = save?.candidates(
     files.map((file) => keyOf(botId, file)),
-    line !== null && botId ? keyOf(botId, BOT_ARCHIVE) : undefined,
+    botId ? keyOf(botId, BOT_ARCHIVE) : undefined,
   );
   for (const file of files) {
     const key = keyOf(botId, file);
     if (remaining && !remaining.has(key)) continue;
-    let found = false;
+    /** The item and the source it gets, or undefined when it is not in this file. */
+    const edited = (content: string) => {
+      const found = withId(place, key, content, id);
+      if (found.length === 0) return undefined;
+      heldNotes(place, file);
+      const item =
+        listed === undefined
+          ? found[0]
+          : theListed(place, botId, file, hashText(content), found, listed);
+      if (item === undefined) throw changedSinceListed(place, botId, id);
+      const body = editedSource(place, botId, content, item, text, listed?.revision);
+      // Two of the same words, such as two links with one name: who saved each can't be told apart.
+      if (body !== undefined && found.length > 1) throw cantEdit(place, botId);
+      return { item, body };
+    };
+    // Read before it is looked at, which would take in what else changed: a save that says
+    // nothing new leaves no trace.
+    const now = edited(read(place, botId, file).text);
+    if (now === undefined) {
+      remaining?.delete(key);
+      continue;
+    }
+    if (now.body === undefined) return false;
     let entry: string | undefined;
+    let entryId: string | undefined;
     try {
       change(
         place,
         botId,
         file,
         (content) => {
-          const item = memoryItems(content).find((each) => itemId(key, each.text) === id);
-          found = item !== undefined;
-          if (item === undefined) return undefined;
-          const next = changeMemoryItem(content, item, line);
-          const now = memoryItems(next).find((each) => each.start === item.start)?.text;
+          const still = edited(content);
+          if (still?.body === undefined) throw changedSinceListed(place, botId, id);
+          const { item, body } = still;
+          if (!holdsExactly(place, botId, file, content)) throw cantEdit(place, botId);
+          const next = editMemoryItem(content, item, body);
+          const wrote = next && memoryItems(next).find((each) => each.start === item.start);
+          if (!next || !wrote) {
+            throw new BotError("invalid", asMessage(NOT_ONE[notOneItem(content, item, body)]));
+          }
+          // Who saved an item is kept by its words, and two that read the same can't be edited.
+          const twin = memoryItems(content).find(
+            (each) => each.start !== item.start && each.text === wrote.text,
+          );
+          if (twin) {
+            const alike = sourceText(content, twin) === asTyped(body).trim();
+            throw new BotError("invalid", asMessage(alike ? SAME_NOTE : SAME_WORDS));
+          }
+          save?.reserve(key, keyOf(botId, archiveOf(file)));
+          entryId = place.record.memoryRows().kept(key).get(item.text)?.entryId;
           // A person can change a link and then put it back. Each edit supersedes the bot's
           // correction even if its words stay the same.
-          if (line !== null && now !== undefined && next !== content) {
-            save?.reserve(key, keyOf(botId, archiveOf(file)));
-            entry = recordReplaced(place, botId, file, item.text, now, PERSON, at);
-          } else {
-            save?.reserve(key);
-          }
+          entry = recordReplaced(place, botId, file, item.text, wrote.text, PERSON, at, {
+            held: {
+              was: content.slice(item.start, item.end),
+              now: next.slice(wrote.start, wrote.end),
+            },
+          });
           return next;
         },
         PERSON,
         at,
+        true,
+        () => entryId,
       );
     } catch (error) {
       // Replaying a held save after a failed rollback would add the same archive entry twice.
@@ -1600,18 +2429,241 @@ export function changeItem(
       }
       throw error;
     }
-    if (found) return;
+    return true;
+  }
+  throw changedSinceListed(place, botId, id);
+}
+
+/**
+ * Changes the item `id` of the bot's memory to `text` as `editItem` does for an app that sends no
+ * revision, or removes it for null, as the person's: whether anything was written.
+ */
+export function changeItem(
+  place: MemoryPlace,
+  botId: string,
+  id: string,
+  text: string | null,
+  at: number,
+  files = filesOf(place, botId),
+): boolean {
+  if (text !== null) return editItem(place, botId, id, text, at, undefined, files);
+  // As an edit: a file ruled out once is never returned to on a retry.
+  const save = appSave(place, botId);
+  const remaining = save?.candidates(files.map((file) => keyOf(botId, file)));
+  for (const file of files) {
+    const key = keyOf(botId, file);
+    if (remaining && !remaining.has(key)) continue;
+    let found = false;
+    change(
+      place,
+      botId,
+      file,
+      (content) => {
+        const [item, other] = withId(place, key, content, id);
+        found = item !== undefined;
+        if (item === undefined) return undefined;
+        // Such an app can't say which of two that read the same was pressed.
+        if (other !== undefined) {
+          throw new BotError("invalid", asMessage("Update Clawtrate to make this change."));
+        }
+        save?.reserve(key);
+        return changeMemoryItem(content, item, null);
+      },
+      PERSON,
+      at,
+    );
+    if (found) return true;
     remaining?.delete(key);
   }
-  const theirs = shutFrom(place);
+  throw changedSinceListed(place, botId, id);
+}
+
+/**
+ * What is needed to put a removed item back exactly (#6390): where it stood, the file's hash with it
+ * and without it, and who saved it and when. Its words are the app's to hold, for as long as it
+ * offers Undo: here is only their hash.
+ */
+interface Removed {
+  botId: string;
+  /** When the bot was made: a later one can have its id. Null for the profile's page. */
+  made: number | null;
+  file: MemoryFile;
+  start: number;
+  /** The hash of the item as the list shows it: a copy saved since can have another list mark. */
+  shown: string;
+  words: string;
+  before: string;
+  after: string;
+  /**
+   * Whether it was undone, or an item that reads the same came or went since: forgetting one again
+   * can leave the same file as the first removal.
+   */
+  used: boolean;
+  saved: KeptItem;
+}
+const removals = new WeakMap<EngineRecord, Map<string, Removed>>();
+/** An engine holds this many at most, the oldest let go first. */
+const REMOVALS_MAX = 100;
+
+/**
+ * Ends the Undo of each earlier removal whose words came to `file` or went from it since the last
+ * look, now that it holds `content`. The bot's two files count as one: a note forgotten from
+ * `USER.md` is saved anew in `MEMORY.md`.
+ */
+function endUndos(place: MemoryPlace, botId: string, file: MemoryFile, content: string): void {
+  const open = [...(removals.get(place.record)?.values() ?? [])].filter(
+    (cut) =>
+      !cut.used &&
+      cut.file.scope === file.scope &&
+      cut.file.taskId === file.taskId &&
+      (file.scope === "personal" || cut.botId === botId),
+  );
+  if (open.length === 0) return;
+  const before = [...place.record.memoryRows().kept(keyOf(botId, file)).keys()].map(hashText);
+  const now = memoryItems(content).map((item) => hashText(item.text));
+  for (const cut of open) cut.used = before.includes(cut.shown) !== now.includes(cut.shown);
+}
+
+/** An item larger than this, as JSON, couldn't come back in one command of the app. */
+const CUT_MAX_BYTES = 48 * 1024;
+const TOO_LARGE = "This note is too large to forget here. Edit the original file to remove it.";
+/** Whether what goes from `content` when `next` is what stays, from `start` on, is larger than that. */
+const isTooLarge = (content: string, next: string, start: number): boolean => {
+  const length = content.length - next.length;
+  // JSON writes a character in six bytes at most.
+  return (
+    length * 6 + 2 > CUT_MAX_BYTES &&
+    Buffer.byteLength(JSON.stringify(content.slice(start, start + length))) > CUT_MAX_BYTES
+  );
+};
+
+const madeAt = ({ record }: MemoryPlace, botId: string): number | null =>
+  record.view((state) => state.bot(botId)?.createdAt) ?? null;
+
+/**
+ * Removes the item `id` as `listed`, as the person's, and gives what puts it back: `text`, the item
+ * as its file held it with its list mark and line ending, and `undo`, which names the removal.
+ * Refused, with nothing written, when the file changed since it was listed.
+ */
+export function removeItem(
+  place: MemoryPlace,
+  botId: string,
+  id: string,
+  listed: Listed,
+  at: number,
+  files = filesOf(place, botId),
+): MemoryCut {
+  // As `editItem`: a file ruled out once is never returned to on a retry.
+  const save = appSave(place, botId);
+  const remaining = save?.candidates(files.map((file) => keyOf(botId, file)));
+  for (const file of files) {
+    const key = keyOf(botId, file);
+    if (remaining && !remaining.has(key)) continue;
+    let cut: { text: string; removed: Removed } | undefined;
+    change(
+      place,
+      botId,
+      file,
+      (content) => {
+        const found = withId(place, key, content, id);
+        if (found.length === 0) return undefined;
+        heldNotes(place, file);
+        const before = hashText(content);
+        const item = theListed(place, botId, file, before, found, listed);
+        if (item === undefined) throw changedSinceListed(place, botId, id);
+        const next = cutMemoryItem(content, item);
+        if (next === undefined || !holdsExactly(place, botId, file, content)) {
+          throw cantEdit(place, botId);
+        }
+        const { start } = item;
+        if (isTooLarge(content, next, start)) {
+          throw new BotError("too-large", asMessage(TOO_LARGE));
+        }
+        const text = content.slice(start, start + content.length - next.length);
+        save?.reserve(key);
+        const saved = keptOf(place, key, content, item, at);
+        const shown = hashText(item.text);
+        const [words, after] = [hashText(text), hashText(next)];
+        const made = madeAt(place, botId);
+        cut = {
+          text,
+          removed: { botId, made, file, start, shown, words, before, after, saved, used: false },
+        };
+        return next;
+      },
+      PERSON,
+      at,
+      true,
+    );
+    if (cut !== undefined) {
+      const kept = removals.get(place.record) ?? new Map<string, Removed>();
+      removals.set(place.record, kept);
+      const undo = randomBytes(18).toString("base64url");
+      kept.set(undo, cut.removed);
+      for (const oldest of kept.keys()) {
+        if (kept.size <= REMOVALS_MAX) break;
+        kept.delete(oldest);
+      }
+      return { undo, text: cut.text };
+    }
+    remaining?.delete(key);
+  }
+  throw changedSinceListed(place, botId, id);
+}
+
+/**
+ * Undo of `removeItem`: puts `text`, the very words it gave, back where they stood, as whoever saved
+ * them then, and says whether anything was written: a second Undo finds them there. Refused when
+ * the file is in any other state than the removal left it in, so nothing newer is written over.
+ */
+export function putItemBack(
+  place: MemoryPlace,
+  botId: string,
+  undo: string,
+  text: string,
+): boolean {
+  const removed = removals.get(place.record)?.get(undo);
+  const changed = () => new BotError("changed", "the file changed since it was read");
   if (
-    theirs !== undefined &&
-    memoryItems(read(theirs, botId, PROFILE).text).some(
-      (each) => itemId(keyOf(botId, PROFILE), each.text) === id,
-    )
-  )
-    throw profileShut();
-  throw new BotError("not-found", "that memory changed since it was listed");
+    removed?.botId !== botId ||
+    removed.made !== madeAt(place, botId) ||
+    removed.words !== hashText(text)
+  ) {
+    throw changed();
+  }
+  const { file, start, saved } = removed;
+  if (file.scope === "personal" && place.profile === undefined) throw profileShut();
+  const { taskId } = file;
+  if (taskId !== undefined && place.record.view((state) => state.task(taskId)?.botId) !== botId) {
+    throw new BotError("not-found", "that memory's task was deleted, and its notes with it");
+  }
+  heldNotes(place, file);
+  const key = keyOf(botId, file);
+  const save = appSave(place, botId);
+  save?.candidates([key]);
+  save?.reserve(key);
+  if (read(place, botId, file).hash === removed.before) {
+    removed.used = true;
+    return false;
+  }
+  if (removed.used) throw changed();
+  change(
+    place,
+    botId,
+    file,
+    (content) => {
+      if (hashText(content) !== removed.after || !holdsExactly(place, botId, file, content)) {
+        throw changed();
+      }
+      return content.slice(0, start) + text + content.slice(start);
+    },
+    saved.source,
+    saved.updatedAt,
+    true,
+    () => saved.entryId,
+  );
+  removed.used = true;
+  return true;
 }
 
 /** The profile is no bot's: what names a bot's files names none for it. */
@@ -1625,19 +2677,49 @@ export function addProfileItem(place: MemoryPlace, text: string, at: number): vo
   addItem(place, NO_BOT, "personal", text, undefined, at);
 }
 
+/** Adds the person's `text` to their profile as they typed it, as `writeItem` does. */
+export const writeProfileItem = (place: MemoryPlace, text: string, at: number): boolean =>
+  writeItem(place, NO_BOT, "personal", text, undefined, at);
+
 /** Changes or removes one item of the profile, as `changeItem` does; no bot's own item has its id. */
 export function changeProfileItem(
   place: MemoryPlace,
   id: string,
   text: string | null,
   at: number,
-): void {
-  changeItem(place, NO_BOT, id, text, at, [PROFILE]);
+): boolean {
+  return changeItem(place, NO_BOT, id, text, at, [PROFILE]);
 }
+
+/** One item of the profile as its file holds it, as `itemSource` gives a bot's. */
+export const profileItemSource = (place: MemoryPlace, id: string, listed: Listed) =>
+  itemSource(place, NO_BOT, id, listed, [PROFILE]);
+
+/** Removes one item of the profile, as `removeItem` does. */
+export const removeProfileItem = (
+  place: MemoryPlace,
+  id: string,
+  listed: Listed,
+  at: number,
+): MemoryCut => removeItem(place, NO_BOT, id, listed, at, [PROFILE]);
+
+/** Undo of `removeProfileItem`, as `putItemBack`. */
+export const putProfileItemBack = (place: MemoryPlace, undo: string, text: string): boolean =>
+  putItemBack(place, NO_BOT, undo, text);
+
+/** Changes one item of the profile while it is as it was listed, as `editItem` does. */
+export const editProfileItem = (
+  place: MemoryPlace,
+  id: string,
+  text: string,
+  at: number,
+  listed: Listed,
+): boolean => editItem(place, NO_BOT, id, text, at, listed, [PROFILE]);
 
 /**
  * Looks at the bot's memory files, the task's notes among them when `taskId` is given, and takes
- * in what changed: as `by`'s, or with no `by` as "earlier" together with the profile. A file that
+ * in what changed: as `by`'s, or with no `by` as "earlier" together with the profile, which is how a
+ * turn of the task begins: the items there then are those it is given (`heldToGiven`). A file that
  * cannot be read is left as last seen.
  */
 export function seeMemory(
@@ -1659,6 +2741,12 @@ export function seeMemory(
       // Too large, or its folder is gone: looked at again next time.
     }
   }
+  if (by !== undefined || taskId === undefined) return;
+  const rows = place.record.memoryRows();
+  const tasks = givenItems.get(place.record) ?? new Map<string, GivenFiles>();
+  givenItems.set(place.record, tasks);
+  const keys = files.map((file) => keyOf(botId, file));
+  tasks.set(taskId, new Map(keys.map((key) => [key, rows.entrySources(key)])));
 }
 
 /**
@@ -1698,6 +2786,7 @@ export function writtenByPerson<T>(
   if (ownFile) place.record.memoryRows().replacedNotes(key);
   else {
     const identity = savedNotes(place, botId, file);
+    endUndos(place, botId, file, text);
     place.record.memoryRows().seen(key, text, at, { source: PERSON, at }, identity);
   }
   return written;
@@ -1740,10 +2829,14 @@ function dropNotesFile(
 
 /**
  * Takes in, at each turn's end, what the turn's bot changed in its memory files by editing them:
- * that turn's. A deleted task's notes and records go, and a purged bot's records. Returns what
- * stops it.
+ * that turn's. A deleted task's notes and records go, and a purged bot's records; `later` does what
+ * a start still has to remove of them. Returns what stops it.
  */
-export function watchMemory(place: MemoryPlace, now: () => number): () => void {
+export function watchMemory(
+  place: MemoryPlace,
+  now: () => number,
+  later: (work: () => void) => void = (work) => work(),
+): () => void {
   const { record } = place;
   const rows = record.memoryRows();
   const dropNotes = (botId: string, taskId: string, notes: MemoryFile, step?: NotesRemoval) => {
@@ -1768,27 +2861,34 @@ export function watchMemory(place: MemoryPlace, now: () => number): () => void {
     }
     rows.forget(key);
   };
-  for (const key of rows.files()) {
-    const [, botId, taskId = ""] = /^bot\/([^/]+)\/memory\/tasks\/(.+)\.md$/.exec(key) ?? [];
-    const notes = notesOf(taskId);
-    if (botId === undefined || notes === undefined || record.view((state) => state.task(taskId)))
-      continue;
-    const step = rows.removal(key, botId, taskId);
-    if (step !== undefined) dropNotes(botId, taskId, notes, step);
-  }
+  const removeLeft = () => {
+    if (!record.isOpen) return;
+    for (const key of rows.files()) {
+      const [, botId, taskId = ""] = /^bot\/([^/]+)\/memory\/tasks\/(.+)\.md$/.exec(key) ?? [];
+      const notes = notesOf(taskId);
+      if (botId === undefined || notes === undefined || record.view((state) => state.task(taskId)))
+        continue;
+      const step = rows.removal(key, botId, taskId);
+      if (step !== undefined) dropNotes(botId, taskId, notes, step);
+    }
+  };
+  later(removeLeft);
   return record.subscribe((event) => {
     if (event.kind === "bot.purged") {
       rows.forget(`bot/${String(event.payload.botId)}/`);
+      rows.forgetRemembered(String(event.payload.botId));
       return;
     }
     const taskId = event.taskId;
     if (event.kind === "task.deleted" && taskId != null) {
       const { botId } = event.payload;
       const notes = notesOf(taskId);
+      if (typeof botId === "string") rows.forgetRemembered(botId, taskId);
       if (typeof botId === "string" && notes !== undefined) dropNotes(botId, taskId, notes);
       return;
     }
     if (event.kind !== "turn.ended" || taskId == null) return;
+    givenItems.get(record)?.delete(taskId);
     const botId = record.view((state) => state.task(taskId)?.botId);
     if (botId === undefined) return;
     const turnId = typeof event.payload.turnId === "string" ? event.payload.turnId : null;

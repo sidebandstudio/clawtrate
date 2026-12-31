@@ -10,12 +10,14 @@
 // reply (`Drafts.pressed`), and only into an empty field: one that holds anything keeps it, the
 // message stays, and its row says so. Its files are copied before it is taken back, so a failed
 // copy leaves it as it was, and all of it comes back at once, so Send never goes with part of it.
-// On the engine it comes back by the engine client's take back, with the tasks it links.
+// On the engine it comes back by the engine client's take back, with the tasks it links, from a
+// copy kept first (`takeOut`), which a lost answer leaves for the composer to ask for.
 // A reply named from history is scrubbed, as shown and as VoiceOver reads it. A refusal is said
 // under its message and by VoiceOver, scrubbed.
 
 import {
   gatewayStamp,
+  unsureSend,
   type ConnectionState,
   type GatewayStamp,
   type Transcript,
@@ -33,6 +35,7 @@ import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { returnedDraft } from "../drafts.ts";
 import { SECRET_IN_BOX } from "../question-drafts.ts";
 import { useRuntime } from "../runtime.ts";
+import { takeOut } from "../take-out.ts";
 
 export const SHELF_WORDS = {
   /** Edit with something in the field: nothing moves. */
@@ -63,6 +66,8 @@ export function useShelf(chat: {
   replies: boolean;
   /** Edit put a message back: its reply, if it had one; the focus goes to the field. */
   onEdited: (quote: ReplyTarget | null) => void;
+  /** What Edit put back was set aside for an answer, not in the field (`Drafts.setAside`). */
+  onAside: () => void;
 }): Shelf {
   const { client, send, redact, drafts, attached, engine } = useRuntime();
   const [notes, setNotes] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -108,7 +113,8 @@ export function useShelf(chat: {
       attached.get(key).length === 0 &&
       now.replying === null;
     if (!empty) return note(messageId, SHELF_WORDS.notEmpty);
-    const replyToId = now.transcript?.outbox.find((each) => each.id === messageId)?.replyToId;
+    const waiting = now.transcript?.outbox.find((each) => each.id === messageId);
+    const replyToId = waiting?.replyToId;
     const pressed = drafts.pressed(messageId);
     if ((replyToId || pressed?.quote) && !now.replies)
       return note(messageId, SHELF_WORDS.questionOpen);
@@ -133,12 +139,19 @@ export function useShelf(chat: {
       if (waits) return note(messageId, waitWords(waits, state.connection));
       return;
     }
-    const back = await send({ type: "takeBackMessage", key: now.taskKey, messageId }).catch(
-      (error: unknown) => {
-        copies.discard();
-        throw error;
-      },
-    );
+    const taking = { type: "takeBackMessage", key: now.taskKey, messageId } as const;
+    const out = await (
+      engine
+        ? takeOut({ send, drafts }, key, taking, pressed, waiting?.createdAt)
+        : send(taking).then((back) => ({ back, editId: undefined }))
+    ).catch((error: unknown) => {
+      copies.discard();
+      // Its copy is kept, and the composer asks for it once the chat is back.
+      if (engine && unsureSend(error)) return null;
+      throw error;
+    });
+    if (!out) return;
+    const { back, editId } = out;
     // A message this composer didn't send comes back as its words, with the reply history shows,
     // scrubbed as it is shown and read, its id kept.
     const words = pressed?.words ?? back.text;
@@ -154,7 +167,17 @@ export function useShelf(chat: {
     // and a reply chosen meanwhile stays the reply.
     if (mounted.current) latest.current.onEdited(latest.current.replying === null ? quote : null);
     copies.keep(key, back.attachments);
-    const put = returnedDraft({ text: drafts.get(key), chip: drafts.chip(key) }, [{ words, chip }]);
+    // The copy goes as its words land, in one write: an app that ends between two would bring them
+    // back again.
+    if (editId) {
+      if (drafts.editEnded(editId, true) && drafts.setAside(key) && mounted.current)
+        latest.current.onAside();
+      return;
+    }
+    const put = returnedDraft(
+      { text: drafts.get(key), chip: drafts.chip(key), app: drafts.app(key) },
+      [{ words, chip, app: back.app ?? null }],
+    );
     // A message this composer didn't send keeps the tasks it links, which the engine took off its
     // words.
     const linked = pressed?.taskKeys ?? back.links;
@@ -163,6 +186,8 @@ export function useShelf(chat: {
       put.text,
       put.chip,
       linked && [...new Set([...linked, ...drafts.taskKeys(key)])],
+      undefined,
+      put.app ?? null,
     );
   };
 

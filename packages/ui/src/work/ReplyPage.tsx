@@ -74,6 +74,7 @@ export function ReplyPageView({
       role="tabpanel"
       aria-labelledby={id + "-preview"}
       className="reply-page"
+      data-counted={text}
       ref={observe}
     >
       <div className="reply-frame-slot" ref={inline} />

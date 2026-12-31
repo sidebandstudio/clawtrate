@@ -61,7 +61,7 @@ export type Button =
       id: string;
     }
   /** To the service's page that opens Clawtrate. The listener makes its address, from its own. */
-  | { press: "open" };
+  | { press: "open"; linkBot?: true };
 /** Everything the service may ask of Discord through the bot login. */
 export type ListenerCall =
   | { call: "thread"; channel: string; message: string; name: string }
@@ -124,6 +124,8 @@ export const HEARD_A_MINUTE = 1_200;
 /** One of Discord's ids: a number of its own, never anything a person wrote. */
 export const snowflake = (value: unknown): value is string =>
   typeof value === "string" && /^\d{1,20}$/.test(value);
+/** When it was made, which each of those ids says. */
+export const madeAt = (id: string): number => Number(BigInt(id) >> 22n) + 1_420_070_400_000;
 const text = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.length <= max;
 
@@ -218,8 +220,8 @@ export function callOf(value: unknown): ListenerCall | null {
 const isNonce = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{1,25}$/.test(value);
 function buttonOf(value: unknown): Button | null {
-  const { press, id } = record(value) ?? {};
-  if (press === "open") return { press };
+  const { press, id, linkBot } = record(value) ?? {};
+  if (press === "open") return linkBot === true ? { press, linkBot: true } : { press };
   return (press === "stop" || press === "see" || press === "new-chat") &&
     typeof id === "string" &&
     /^[A-Za-z0-9_-]{1,64}$/.test(id)

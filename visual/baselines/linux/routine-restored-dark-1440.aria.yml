@@ -1,0 +1,7 @@
+- paragraph:
+  - text: The next answer will be in “Plan the week” under Pip. The run may wait for approval.
+  - button "Open chat"
+  - button "Bot settings"
+- button "Runs and details"
+- button "Cancel"
+- button "Save changes"

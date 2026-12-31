@@ -5,6 +5,8 @@
 
 import {
   MAX_MARKDOWN_NESTING,
+  trimTyped,
+  type PersonShown,
   type QuestionAnswer,
   type QuestionCard,
   type QuestionItem,
@@ -66,11 +68,11 @@ export function answersOf(
   return Object.fromEntries(
     items.map((item) => {
       const draft = draftOf(drafts, item.id);
-      const typed = draft.own.trim();
+      const typed = trimTyped(draft.own);
       return [
         item.id,
         typed !== ""
-          ? [typed]
+          ? [item.secret ? draft.own.replace(/[\r\n]+$/u, "") : typed]
           : draft.picked.map((index) => ({ option: item.options[index]!.index })),
       ];
     }),
@@ -89,8 +91,26 @@ export const QUESTION_WORDS = {
   dismiss: "Dismiss",
   readOnly: "You can read this question but not answer it from this device.",
   couldNotSend: "Couldn't send.",
+  /** `who`: the name of whoever answered, null for the person here. */
+  answered: (who: string | null) => `${who ?? "You"} answered`,
+  sending: (who: string | null) => (who ? `${who} is answering…` : "Sending your answer…"),
+  mayNotHaveArrived: (who: string | null) =>
+    `${who ? `${who}’s` : "Your"} answer may not have arrived.`,
+  /** A private answer never reached the bot, which waits for one still. */
+  notGiven: (bot: string) => `The answer didn't reach ${bot}. Answer again.`,
+  /** The run that waited for a private answer is over: only another question takes one. */
+  asksAgain: (bot: string, lost: boolean) =>
+    `${lost ? `The answer didn't reach ${bot}.` : "This run ended."} ${bot} has to ask again before you can answer.`,
   nothingSent: "State: pending. Nothing is sent for it from here.",
 } as const;
+
+export function privateAnswerWords(card: QuestionCard): string {
+  const by = (card.raw as { answeredBy?: PersonShown } | null)?.answeredBy;
+  const who = !by || by.you ? null : (by.name ?? (by.owner ? "The owner" : "Someone else"));
+  if (card.delivery === "given") return QUESTION_WORDS.answered(who);
+  if (card.delivery === "sending") return QUESTION_WORDS.sending(who);
+  return QUESTION_WORDS.mayNotHaveArrived(who);
+}
 
 /** A pending card's title: its question, or how many it asks. */
 export function pendingTitle(items: readonly QuestionItem[], botName: string): string {

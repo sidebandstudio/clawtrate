@@ -389,8 +389,7 @@ describe("#3873: a bot copies a bot when the person asks", () => {
 
 const DELETED =
   "Deleted Writer. Its folder stays on this computer. The task shows a line saying so, and the " +
-  "person can undo this from this chat on their computer. To delete its folder too, the person undoes " +
-  "this first and then deletes it in its settings.";
+  "person can undo this from this chat on their computer. Only the person can delete its folder, after Undo.";
 
 describe("#3873: a bot deletes a bot when the person asks, once they allow it", () => {
   /** The change its line keeps, in Ana's chat. */
@@ -428,11 +427,9 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
         "- Any access to your accounts and any Slack or Discord link; Undo doesn't bring these back",
         "",
         "What stays",
-        "- Its tasks and routines stay on this computer's disk",
+        "- Its tasks, with the files sent in them, and its routines",
         "- Its folder, with its job, instructions, memory, skills and files",
         "- What Writer said in other bots' tasks",
-        "",
-        "To delete the folder too, use Delete in Writer's settings instead.",
       ].join("\n"),
     });
     // Only who may delete a bot in Settings may allow it.
@@ -456,6 +453,50 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
         },
       },
     ]);
+  });
+
+  it("#7785: the card says how many saved apps stay and names none, and a yes covers only as many as it said", async () => {
+    const e = await bots();
+    const save = (name: string) => {
+      const made = e.ok("app.make", {
+        ...{ botId: "writer", taskId: e.mainOf("writer"), name, icon: "dumbbell", tint: "green" },
+        ...{ kind: "html", source: "<p>Lifts</p>" },
+      });
+      return () => e.ok("app.save", { appId: made.receipt.made[0]! });
+    };
+    const goes = () =>
+      e.cards
+        .at(-1)!
+        .text!.split("\n\n")
+        .find((part) => part.startsWith("What goes"))!
+        .split("\n")
+        .slice(1);
+    const without = [
+      "- Writer, with its settings and its place in your sidebar",
+      "- Any access to your accounts and any Slack or Discord link; Undo doesn't bring these back",
+    ];
+    const keepLifts = save("Lifts");
+    const keepBudget = save("Budget");
+    e.asked();
+    // Made in a chat and kept by nobody: not one of the person's apps.
+    e.answers.push(DECLINE);
+    await e.call(deleteBot, { bot: "Writer" });
+    expect(goes()).toEqual(without);
+
+    keepLifts();
+    // A second one is saved while the card is up.
+    e.meanwhile.push(keepBudget);
+    e.answers.push(ALLOW, DECLINE);
+    expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: CHANGED });
+    expect(goes()).toEqual(without);
+    expect(e.cards.at(-1)?.prompt).toContain("Your saved app stays in Apps.");
+    expect(e.cards.at(-1)?.text).toContain("- Your saved app stays in Apps.");
+    expect(e.bot("writer")?.status).toBe("ready");
+    await e.call(deleteBot, { bot: "Writer" });
+    expect(goes()).toEqual(without);
+    expect(e.cards.at(-1)?.prompt).toContain("Your 2 saved apps stay in Apps.");
+    expect(e.cards.at(-1)?.text).toContain("- Your 2 saved apps stay in Apps.");
+    expect(e.cards.map((card) => `${card.prompt} ${card.text}`).join()).not.toMatch(/Lifts|Budget/);
   });
 
   it("#2531: the card of a bot whose move here hasn't ended says first that this may be its only full copy", async () => {
@@ -622,7 +663,7 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     e.asked();
     expect(await e.call(deleteBot, { bot: "Ana" })).toEqual({
       refused:
-        "You can't delete yourself: this chat would go with you. The person can do it in your settings.",
+        "You can't delete yourself: this chat would go with you. Only the person can delete you.",
     });
     e.asked("writer");
     expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({
@@ -630,7 +671,7 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     });
     e.sql("UPDATE bots SET status = 'failed', failure = 'missing' WHERE id = 'kit'");
     expect(await e.call(deleteBot, { bot: "Kit" })).toEqual({
-      refused: "Kit's folder is missing. The person can delete it in its settings.",
+      refused: "Kit's folder is missing. Only the person can delete it.",
     });
     e.sql("UPDATE bots SET status = 'ready', works_on = 'elsewhere' WHERE id = 'kit'");
     expect(await e.call(deleteBot, { bot: "Kit" })).toEqual({
@@ -666,6 +707,36 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     expect(e.bot("writer")?.status).toBe("ready");
     expect(e.said()).toEqual([]);
   });
+
+  it.each(["a chat it had", "a new chat"])(
+    "#7003: a yes to delete_bot's card takes no messages that came to %s after it, and a new card does",
+    async (where) => {
+      const e = await bots();
+      const main = e.mainOf("writer");
+      e.ok("message.send", { taskId: main, text: "Seen before the card" });
+      const over = (taskId: string) => {
+        const turnId = e.record.snapshot(taskId).turns.at(-1)!.id;
+        e.ok("turn.begin", { turnId });
+        e.ok("turn.end", { turnId, status: "finished" });
+      };
+      over(main);
+      e.asked();
+      e.meanwhile.push(() => {
+        const taskId =
+          where === "a new chat"
+            ? String(e.ok("task.create", { botId: "writer" }).events[0]?.taskId)
+            : main;
+        e.ok("message.send", { taskId, text: "Written while the card waited" });
+        over(taskId);
+      });
+      e.answers.push(ALLOW);
+      expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: CHANGED });
+      expect(e.bot("writer")?.status).toBe("ready");
+      expect(e.said()).toEqual([]);
+      e.answers.push(ALLOW);
+      expect(await e.call(deleteBot, { bot: "Writer" })).toBe(DELETED);
+    },
+  );
 
   it("#3873: a yes to an old card deletes no new bot of the same name and id", async () => {
     const e = await bots();

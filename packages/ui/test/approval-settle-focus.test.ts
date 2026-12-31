@@ -14,6 +14,7 @@ import {
 } from "@clawtrate/core";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
+import { setBotSettingsOpener } from "../src/bots/settings-request.ts";
 
 type Node = { type: string; props: Record<string, unknown> };
 type Instance = Node & { findAll(test: (node: Node) => boolean): Instance[] };
@@ -93,7 +94,7 @@ const task = {
 } as unknown as Task;
 
 /** Otto's turn waiting on an approval, and with `answer`, the engine's record of its answer. */
-function transcript(answer?: string) {
+function transcript(answer?: string, schedule?: Record<string, unknown>) {
   const event = (sequence: number, kind: string, payload: Record<string, unknown>) => ({
     taskId: task.key,
     sequence,
@@ -132,7 +133,7 @@ function transcript(answer?: string) {
       ...request,
       kind: "approval",
       prompt: "Delete the cache folder?",
-      action: { kind: "file_change", paths: ["cache"] },
+      ...(schedule ?? { action: { kind: "file_change", paths: ["cache"] } }),
       options: [
         { id: "allow_once", label: "Allow" },
         { id: "decline", label: "Deny" },
@@ -154,8 +155,8 @@ const bridge = {
   invoke: async (command: unknown) => void sent.push(command),
 } as unknown as ClawtrateBridge;
 
-function view(answer?: string) {
-  const tr = transcript(answer);
+function view(answer?: string, schedule?: Record<string, unknown>) {
+  const tr = transcript(answer, schedule);
   state = {
     ...initialState,
     connection: {
@@ -256,5 +257,47 @@ describe("an approval settling on the engine", () => {
       expect(focused?.type).toBe("summary");
       expect(words(focused)).toMatch(/^Allowed once /);
     });
+  }
+});
+
+it("#6762: a schedule approval shows the full team and lead's setting without allowing", async () => {
+  const title = "Review of all regional deliveries and outstanding orders for the coming month";
+  const opened: string[] = [];
+  const stop = setBotSettingsOpener((id) => void opened.push(id));
+  try {
+    const element = view(undefined, {
+      prompt: "Schedule a routine at 8 AM",
+      routineTarget: "one-task",
+    });
+    state.bots = [
+      { ...otto, permissions: "ask" },
+      { ...otto, id: "june", name: "June" },
+    ];
+    state.tasksByBot.otto = [
+      { ...task, key: "personal", title },
+      {
+        ...task,
+        title,
+        teamChat: { teamId: "team", route: "lead", botIds: ["otto", "june"], atWork: true },
+      },
+    ];
+    await show(element);
+    const summary = card().findAll((node) => node.props["data-testid"] === "routine-summary")[0]!;
+    expect(summary).toBeDefined();
+    const text = words(summary);
+    expect(text).toContain(title);
+    expect(text).toContain("Otto and June");
+    expect(text).toContain("Otto asks before changes");
+    const [settings] = summary.findAll((node) => node.type === "button");
+    await act(() => (settings!.props.onClick as () => void)());
+    expect(opened).toEqual(["otto"]);
+    expect(sent).toEqual([]);
+    await show(view(undefined, { prompt: "Schedule a routine", routineTarget: "new-task" }));
+    const fresh = card().findAll((node) => node.props["data-testid"] === "routine-summary")[0]!;
+    expect(words(fresh)).toContain("The next answer will be in a new task under Otto.");
+    await show(view(undefined, { prompt: "Schedule a routine" }));
+    expect(card().findAll((node) => node.props["data-testid"] === "routine-summary")).toEqual([]);
+  } finally {
+    stop();
   }
 });

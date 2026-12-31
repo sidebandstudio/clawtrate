@@ -420,6 +420,7 @@ export class CodexSession implements AgentSession {
     const taken = turn.untaken.wait(id, () => {
       item.came = true;
       item.resolve({ took: true });
+      input.taken?.();
     });
     try {
       const expectedTurnId = await turn.known;
@@ -494,9 +495,9 @@ export class CodexSession implements AgentSession {
   async respond(input: {
     readonly requestId: string;
     readonly answer: RequestAnswer;
-  }): Promise<void> {
+  }): Promise<readonly string[]> {
     this.#input.beforeActing?.();
-    const { event, reply } = this.#asks.answer(input.requestId, input.answer);
+    const { event, given, reply } = this.#asks.answer(input.requestId, input.answer);
     if (reply?.result instanceof Promise) {
       const { id, result } = reply;
       const hook = this.#hookAsks.has(id);
@@ -505,10 +506,12 @@ export class CodexSession implements AgentSession {
         if (this.#state.status === "closed" || (hook && !this.#hookAsks.has(id))) return;
         this.#reply(id, said);
       });
-      return this.#emit(event);
+      this.#emit(event);
+      return given;
     }
     if (reply) this.#reply(reply.id, reply.result);
     this.#emit(event);
+    return given;
   }
 
   async close(): Promise<void> {

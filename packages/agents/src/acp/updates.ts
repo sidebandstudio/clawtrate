@@ -199,7 +199,7 @@ export class TurnUpdates {
     return [shown];
   }
 
-  /** What the turn's end closes as done: its last message and its thinking. */
+  /** What the turn's end, or a no, closes as done: its last message and its thinking. */
   finish(): AgentEvent[] {
     return [...this.#closeMessage(), ...this.#closeThought()];
   }

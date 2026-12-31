@@ -4,7 +4,7 @@
 // that can't be drawn stays today's chip, that its memory is let go when the tile is removed, its
 // message sent or the conversation left, that what is sent is unchanged, and that the thumbnail
 // opens the attached picture in the conversation's viewer (#1369).
-import { crc32, deflateSync } from "node:zlib";
+import { crc32, inflateSync } from "node:zlib";
 import { test, type Locator, type Page } from "@playwright/test";
 import { bigPicture } from "../packages/core/test/big-picture-fixture.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
@@ -14,12 +14,21 @@ const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 
 /** A PNG of `width` by `height`, each pixel's colour from `paint`; made here, of nothing real. */
-function png(width: number, height: number, paint: (x: number, y: number) => number[]): Buffer {
+function png(
+  width: number,
+  height: number,
+  encoded: string,
+  paint: (x: number, y: number) => number[],
+): Buffer {
   const rows = Buffer.alloc((width * 3 + 1) * height);
   for (let y = 0; y < height; y++) {
     const start = y * (width * 3 + 1);
     for (let x = 0; x < width; x++) rows.set(paint(x, y), start + 1 + x * 3);
   }
+  // Different zlib versions can compress the same pixels to different sizes.
+  // Keep the compressed bytes fixed and check every pixel against the drawing.
+  const data = Buffer.from(encoded, "base64");
+  if (!inflateSync(data).equals(rows)) throw new Error("The PNG does not match its drawing");
   const chunk = (type: string, data: Buffer) => {
     const out = Buffer.alloc(12 + data.length);
     out.writeUInt32BE(data.length, 0);
@@ -35,7 +44,7 @@ function png(width: number, height: number, paint: (x: number, y: number) => num
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk("IHDR", header),
-    chunk("IDAT", deflateSync(rows)),
+    chunk("IDAT", data),
     chunk("IEND", Buffer.alloc(0)),
   ]);
 }
@@ -44,14 +53,52 @@ const SKY = [126, 178, 221];
 const SEA = [31, 86, 128];
 const SUN = [246, 196, 83];
 /** Sky over sea, with a sun right of the middle. */
-const harbour = png(240, 160, (x, y) =>
-  (x - 150) ** 2 + (y - 56) ** 2 < 900 ? SUN : y < 96 ? SKY : SEA,
+const harbour = png(
+  240,
+  160,
+  `
+eJzt0lGNbAUURNFygigS5HTQhAZsYINvJPB4U3TdOb2SJWB/7Lz++AvOyLwAigzNKYbmFENziqE5xdCcYmhOMTSn
+GJpTDM0phuYUQ3OKoTnF0JxiaE4xNKcYmlMMzSmG5hRDc4qhOcXQnGJoTjE0pxiaUwzNKYb+Tv7+89cfN6+dMPQ3
+8J8+/vCzDf1cX/z4M8829EPVb/6Qpw39OP/Tyh+ytaGf5Q03337a0E/xtpVvb23oR5jcfPJpQ+8Nb773tKHH5jcf
+e9rQS/OP7z1t6KX5xIamZn7wyacNvTF/9+rTht6Yj2toaubXHn7a0O82//X204Z+t/mshqZpPquhqZmfev5pQ7/V
+fFND0zTf1NDUzB/9hKcN/T7zQQ1N03xQQ9M0H9TQNM0HNTRN80ENTdN8UEPTNB/U0DTNBzU0TfNBDU3TfFBD0zQf
+1NA0zQc1NE3zQQ1N03xQQ1M2f/T2zS9Dv9l8U0PTNN/U0JTNTz1888vQ7zef1dA0zWc1NGXzX6/e/DL0yvzakze/
+DL0yH9fQlM3fvXfzy9Bb84OP3fwy9NZ8YkNTNv/40s0vQz+Bm4sM/QhubjH0U7i5wtDPYuUvMvTjuPkrDP1QVv45
+hn4uN/8EQ38DPv5xhv5OfPyvDM0phuYUQ3OKoTnF0JxiaE4xNKcYmlMMzSmG5pT88tvvcEbmBVCUeQEUZV4ARZkX
+QFHmBVCUeQEUZV4ARZkXQFHmBVCUeQEUZV4ARZkXQFHmBVCUeQEUZV4ARZkXQFHmBVCUeQEUZV4ARZkXQFHmBVCU
+eQEUZV4ARZkXQFHmBVCUeQEUZV4ARZkXQFHmBVCUeQEUZV4ARZkXQFHmBVCUeQEUZV4ARZkXQFHmBVCUeQEUZV4A
+RZkXQFHmBVCUeQEUZV4ARZkXQFHmBVCUeQEUZV4ARZkXQFHmBVCUeQEUZV4ARZkXQFHmBVCUeQEUZV4ARZkXQFHm
+BVCUeQEUZV4ARZkXQFHmBVCUeQEUZV4ARf8Ae98MLw==
+`,
+  (x, y) => ((x - 150) ** 2 + (y - 56) ** 2 < 900 ? SUN : y < 96 ? SKY : SEA),
 );
 /** Green and cream stripes. */
-const sketch = png(160, 160, (x) => (Math.floor(x / 20) % 2 ? [233, 222, 196] : [74, 132, 92]));
+const sketch = png(
+  160,
+  160,
+  `
+eJzt0TENwDAAA8HgK4bCKbTg6F4W5ZAhw+ck7yfrx/Xcy/veuTzuHnecdvg0V+C4K3DcFTjuChx3BY67AsddgeOu
+wHFX4LgrcNwVOO4KHHcFjrsCx12B467AcVfguCtw3BU47gocdwWOuwLHXYHjrsBxV+C4K3DcFTjuChx3BY67Asdd
+geOuwHFX4LgrcNwVOO4KHHcFjrsCx12B467AcVfguCtw3BU47gocdwWOuwLHXYHjrsBxV+C4K3DcFTjuChx3BY67
+AsddgeOuwHFX4LgrcNwVOO4KHHcFjrsCx12B467AcVfguCtw3BU47gocdwWOuwLHXYHjrsBxV+C4K3DcFTjuChx3
+BY67AsddgeOuwHFX4LgrcNwVOO4KHHcFjrsCx12B467AcVfguCtw3BU47gocdwWOuwLHXYHjrsBxV+C4K3DcFTju
+Chx3BY67AsddgeOuwHFX4LgrcNwVOO4KHHcFjrsCx12B467AcVfguCtw3BU47gocdwWOuwLHXYHjrsBxV+C4K3Dc
+FTjuChx3BY67AsddgeOuwHFX4LgrcNwVOO4KHHcFjrsCx12B467AcVfguCtw3BU47gocdwWOuwLHXYHjrsBxV+C4
+K3DcFTjuChx3BY67AsddgeOuwHFX4LgrcNwVOO4KHHcFjrsCx90fAzdk2A==
+`,
+  (x) => (Math.floor(x / 20) % 2 ? [233, 222, 196] : [74, 132, 92]),
+);
 /** Red on the left, green in the middle square, blue on the right: only green is its middle. */
-const bands = png(160, 80, (x) =>
-  x < 40 ? [220, 40, 40] : x < 120 ? [40, 200, 60] : [40, 60, 220],
+const bands = png(
+  160,
+  80,
+  `
+eJzt0QEJACEUQDHj/BD250IY5mIIz8EabJ2ZK+bbb9nniiVYsGDBggULFpwmOE5wnOA4wXGC4wTHCY4THCc4TnCc
+4DjBcYLjBMcJjhMcJzhOcJzgOMFxguMExwmOExwnOE5wnOA4wXGC4wTHCY4THCc4TnCc4DjBcYLjBMcJjhMcJzhO
+cJzgOMFxguMExwmOExwnOE5wnOA4wXGC4wTHCY4THCc4TnCc4DjBcYLjBMcJjhMcJzhOcJzgOMFxguMExwmOExwn
+OE5w3KXgHwOGlXY=
+`,
+  (x) => (x < 40 ? [220, 40, 40] : x < 120 ? [40, 200, 60] : [40, 60, 220]),
 );
 
 type FileSpec = { name: string; mimeType: string; buffer: Buffer };
@@ -219,10 +266,10 @@ test.describe("an attached picture's thumbnail", () => {
     await expect(shown.locator(":scope > svg.icon")).toHaveCount(0);
     await expect(shown.locator("b")).toHaveCount(0);
     await expect(preview).toHaveAttribute("alt", "");
-    await expect(preview).toHaveAttribute("title", "harbour.png, 1 KB");
+    await expect(preview).toHaveAttribute("title", "harbour.png, 814 B");
     // Exactly the chip's words as before, once, after the thumbnail's own button (#1369).
     expect(await shown.ariaSnapshot()).toBe(
-      '- listitem:\n  - button "Open harbour.png larger"\n  - text: harbour.png 1 KB\n  - button "Remove harbour.png"',
+      '- listitem:\n  - button "Open harbour.png larger"\n  - text: harbour.png 814 B\n  - button "Remove harbour.png"',
     );
     await page.evaluate(() => (window as unknown as { letHostTake: () => void }).letHostTake());
     await expect(shown).not.toHaveAttribute("aria-busy", "true");
@@ -349,7 +396,7 @@ test.describe("an attached picture's thumbnail", () => {
     await expect(broken).not.toHaveAttribute("data-preview");
     await expect(broken.locator(":scope > svg.icon")).toBeVisible();
     await expect(broken.locator("b")).toHaveText("broken.png");
-    await expect(broken.locator("span")).toHaveText("1 KB");
+    await expect(broken.locator("span")).toHaveText("20 B");
     await expect(broken).not.toHaveAttribute("data-tone", "danger");
     expect((await box(broken)).height).toBe(28);
     await expect(page.locator(".composer-shelf [role=alert]")).toHaveCount(0);

@@ -1,0 +1,10 @@
+- region "Otto wants to use this Mac":
+  - heading "Otto wants to use this Mac" [level=2]
+  - button "About this access"
+  - paragraph: See this Mac’s screen, click and type
+  - paragraph: "View only holds for Otto in every task until you change it. It allows nothing by itself: Otto asks again to see the screen."
+  - button "Allow for this run"
+  - button "Allow for this task"
+  - button "Always allow"
+  - button "Don't allow"
+  - button "View only"

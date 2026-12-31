@@ -6,7 +6,7 @@ import {
   type ClawtrateBridge,
   type FileRead,
 } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { collect, isShown } from "../src/work/content.ts";
 import { downloadBytes } from "../src/work/download.ts";
 import { createElement } from "react";
@@ -32,6 +32,25 @@ describe("sizes and names", () => {
     const { start, end } = nameParts("disk-report-for-the-media-box-final.md");
     expect(start + end).toBe("disk-report-for-the-media-box-final.md");
     expect(end.endsWith(".md")).toBe(true);
+  });
+
+  it("#6306: never cuts a name within an emoji or a letter with its accent", () => {
+    expect(nameParts("plan-for-the-garden-🌱abc.pdf")).toEqual({
+      start: "plan-for-the-garden-",
+      end: "🌱abc.pdf",
+    });
+    expect(nameParts("photo-of-the-family-👩‍🌾abc.pdf").end).toBe("👩‍🌾abc.pdf");
+    expect(nameParts("menu-of-the-week-cafe\u0301abc.pdf").end).toBe("e\u0301abc.pdf");
+  });
+
+  it("#6306: cuts no emoji in half in a browser without Intl.Segmenter", () => {
+    vi.stubGlobal("Intl", {});
+    try {
+      expect(nameParts("plan-for-the-garden-🌱abc.pdf").end).toBe("🌱abc.pdf");
+      expect(nameParts("disk-report-for-the-media-box-final.md").end).toBe("final.md");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("F-449: names the limit the file met", () => {

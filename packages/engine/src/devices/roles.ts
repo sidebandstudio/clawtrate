@@ -105,6 +105,7 @@ export const NOBODYS_KINDS: ReadonlySet<string> = new Set([
   "device.revoke",
   "device.here",
   "device.push.set",
+  "device.activity.set",
   "device.push.clear",
   "bots.deleted.said",
   "agents.look",
@@ -126,6 +127,7 @@ export const IMPORT_KINDS: ReadonlySet<string> = new Set([
   "import.start",
   "import.stop",
   "import.settle",
+  "import.undo.bot",
   "import.undo.task",
   "import.homes",
   "import.preview",
@@ -139,14 +141,17 @@ export const IMPORT_KINDS: ReadonlySet<string> = new Set([
  * `bot.skill.undo`: the server's `judgedAs`.) So is a routine that is nobody's, which runs with
  * their accounts once it is theirs, and the end of what Claude Code kept in a bot's folder, which
  * holds their own answers to it: to read that isn't refused, it answers everyone else that it can't
- * be told (`bots/work.ts`). And so is the mark of one of their devices, taken back from another.
+ * be told (`bots/work.ts`). And so is the mark of one of their devices, taken back from another, and
+ * whether the bots of a copied engine work on this computer.
  */
 export const OWNERS_KINDS: ReadonlySet<string> = new Set([
   "subscription.add.undo",
   "setting.undo",
   "checkin.claim",
+  "widget.remove",
   "bot.kept-always.remove",
   "device.owner.unmark",
+  "copied.answer",
 ]);
 
 /**
@@ -169,6 +174,7 @@ export const COMPUTER_KINDS: ReadonlySet<string> = new Set([
   // Where a bot works, and the sign-in there it runs on.
   "bot.relocate",
   "computer.set",
+  "computer.task.end",
   "computer.level",
   "computer.level.undo",
   "computer.settings",
@@ -227,7 +233,7 @@ export function roleRefusal(
       ? unmarkedChanges(computer)
       : ownerDoes(kind);
   if (standing !== "member") return undefined;
-  if (kind === "checkin.run") return RUN_REFUSED;
+  if (kind === "checkin.run" || kind === "checkin.run.reviewed") return RUN_REFUSED;
   if (kind === "usage.buckets" || kind === "bot.week") return USAGE_REFUSED;
   if (kind === "task.main.new") return NEW_MAIN_REFUSED;
   return kind === "task.delete" ? DELETE_REFUSED : undefined;
@@ -245,13 +251,14 @@ export const doesOwners = (standing: Standing | undefined): boolean =>
   roleRefusal(standing, "setting.undo") === undefined;
 
 /**
- * Whether the approval is about this computer's use: a yes to it, an install it needs, or control
- * for a bot that may only look.
+ * Whether the approval is about this computer's use: a yes to it, an install it needs, control for a
+ * bot that may only look, or one more look at a Mac that couldn't be used.
  */
 const forThisMac = ({ action }: Pick<AgentRequest, "action">): boolean =>
   action?.computer !== undefined ||
   action?.installClawtrate === true ||
-  action?.macControl !== undefined;
+  action?.macControl !== undefined ||
+  action?.macBlocked !== undefined;
 
 /**
  * Whether a yes to the approval may be this person's: never a Member's or a device's that is

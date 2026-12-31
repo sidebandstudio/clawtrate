@@ -16,7 +16,15 @@ import {
 import { isPathInside } from "../paths.ts";
 import { ACCESS_BLOCKED, otherComputerWords, PLACES_MAX } from "../other-computers.ts";
 import type { Blocked } from "../rules.ts";
-import { ONE_SPACED, oneLine, plainly, shownPath } from "../text.ts";
+import {
+  ONE_SPACED,
+  oneLine,
+  plainly,
+  questionChoice,
+  questionPrompts,
+  shownPath,
+  startsIn,
+} from "../text.ts";
 import type { ApplyPatchApprovalParams } from "./protocol/ApplyPatchApprovalParams.ts";
 import type { ExecCommandApprovalParams } from "./protocol/ExecCommandApprovalParams.ts";
 import type { CommandExecutionRequestApprovalParams } from "./protocol/v2/CommandExecutionRequestApprovalParams.ts";
@@ -99,9 +107,12 @@ function fileChange(paths: readonly string[] = [], folder?: string): RequestActi
     isPathInside(folder, one);
   return { kind: "file_change", paths: shown, ...(exact && { exact }) };
 }
-/** The action with the reason for it, when there is one. */
-const because = (action: RequestAction, reason: string | null | undefined): RequestAction =>
-  reason ? { ...action, reason } : action;
+/** The action with the reason for it, when there is one: Codex's own, or `engines`. */
+const because = (
+  action: RequestAction,
+  reason: string | null | undefined,
+  engines = false,
+): RequestAction => (reason ? { ...action, reason, ...(!engines && { botReason: true }) } : action);
 
 /**
  * The reply that refuses a request, without asking, when it would change one of the bot's own
@@ -487,11 +498,17 @@ export function describeAsk(
       const action = because(
         files ? fileChange(changed?.(p.itemId), own?.folder) : command(p.command, true),
         reason,
+        said !== undefined,
       );
       return {
         codexTurnId: p.turnId,
         itemId: p.itemId,
-        parts: [approval(lines(reason, what) || "Run a command", options, action)],
+        parts: [
+          approval(lines(reason, what) || "Run a command", options, {
+            ...action,
+            ...startsIn(action, own?.folder, p.cwd),
+          }),
+        ],
         reply: ([answer]) => ({ decision: chosen(answer, DECLINE) }),
       };
     }
@@ -527,14 +544,18 @@ export function describeAsk(
     }
     case "item/tool/requestUserInput": {
       const p = params as ToolRequestUserInputParams;
+      const prompts = questionPrompts(p.questions);
       return {
         codexTurnId: p.turnId,
         itemId: p.itemId,
-        parts: p.questions.map((question) => ({
+        parts: p.questions.map((question, index) => ({
           kind: "question",
-          prompt: question.question,
+          prompt: prompts[index]!,
           options: [
-            ...(question.options ?? []).map(({ label }) => ({ id: label, label })),
+            // A label can itself be "decline", the id reserved for skipping the question.
+            ...(question.options ?? []).map(({ label, description }, at) =>
+              questionChoice(String(at + 1), label, description),
+            ),
             { id: DECLINE, label: "Skip" },
           ],
           freeText: question.isOther || !question.options?.length,
@@ -544,15 +565,13 @@ export function describeAsk(
           answers: Object.fromEntries(
             p.questions.map((question, index) => {
               const answer = answers[index];
-              const labels = (question.options ?? []).map(({ label }) => label);
-              const given = !answer
-                ? []
-                : "text" in answer
-                  ? [answer.text]
-                  : answer.optionId !== DECLINE || labels.includes(DECLINE)
-                    ? [answer.optionId]
-                    : [];
-              return [question.id, { answers: given }];
+              const value =
+                !answer || ("optionId" in answer && answer.optionId === DECLINE)
+                  ? undefined
+                  : "text" in answer
+                    ? answer.text
+                    : question.options?.[Number(answer.optionId) - 1]?.label;
+              return [question.id, { answers: value === undefined ? [] : [value] }];
             }),
           ),
         }),
@@ -577,7 +596,7 @@ export function describeAsk(
       const part = approval(
         prompt,
         options,
-        tool === undefined ? undefined : { kind: "tool", tool },
+        tool === undefined ? undefined : { kind: "tool", server: p.serverName, tool },
       );
       const details = call === undefined ? undefined : cardDetails(call.tool, call.input);
       return {

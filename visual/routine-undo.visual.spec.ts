@@ -5,7 +5,8 @@
 // turns out not to know how to put it back says so. The notice stays at the top of the list as it
 // scrolls, on an opaque band. The fixture's routines are made up (apps/desktop/src/fixture/routines.ts).
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, pictureOnly, settle, SIZES } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 import { onEngine } from "./routines-helpers.ts";
 
 const ADMIN = "scene=main&routines=on&access=admin";
@@ -53,16 +54,16 @@ for (const [size, theme] of [
       const toggle = row(page, "Morning digest").getByRole("switch");
       // Paused: said, with Undo; Undo resumes it.
       await toggle.click();
-      await expect(notice(page)).toContainText("Paused “Morning digest”");
+      await expect(notice(page)).toContainText("Paused “Morning digest” for Marlow");
       await expect(toggle).toHaveAttribute("aria-checked", "false");
       await shot(page, `routine-undo-paused-${theme}-${size.name}.png`);
       await notice(page).getByRole("button", { name: "Undo" }).click();
       await expect(toggle).toHaveAttribute("aria-checked", "true");
-      await expect(announcer(page)).toHaveText("Put back “Morning digest”");
+      await expect(announcer(page)).toHaveText("Put back “Morning digest” for Marlow");
       await expect(notice(page)).toHaveCount(0);
       // Resumed: said, with Undo; Undo pauses it again.
       await row(page, "Inbox tidy-up").getByRole("switch").click();
-      await expect(notice(page)).toContainText("Resumed “Inbox tidy-up”");
+      await expect(notice(page)).toContainText("Resumed “Inbox tidy-up” for Pip");
       await shot(page, `routine-undo-resumed-${theme}-${size.name}.png`);
       await notice(page).getByRole("button", { name: "Undo" }).click();
       await expect(row(page, "Inbox tidy-up").getByRole("switch")).toHaveAttribute(
@@ -74,12 +75,12 @@ for (const [size, theme] of [
       await view(page).evaluate((element) => (element.scrollTop = 0));
       await chooseDelete(page, "Plan the week");
       await expect(row(page, "Plan the week")).toHaveCount(0);
-      await expect(notice(page)).toContainText("Deleted “Plan the week”");
+      await expect(notice(page)).toContainText("Deleted “Plan the week” for Pip");
       await expect(page.getByTestId("routine-delete")).toHaveCount(0);
       await shot(page, `routine-undo-deleted-${theme}-${size.name}.png`);
       await notice(page).getByRole("button", { name: "Undo" }).click();
       await expect(row(page, "Plan the week")).toHaveCount(1);
-      await expect(announcer(page)).toHaveText("Put back “Plan the week”");
+      await expect(announcer(page)).toHaveText("Put back “Plan the week” for Pip");
     });
 
     test("scrolled with a row right under the notice and another behind it, nothing shows above, beside or under the notice", async ({
@@ -87,7 +88,7 @@ for (const [size, theme] of [
     }) => {
       await open(page, "&delete=keep", theme);
       await row(page, "Inbox tidy-up").getByRole("switch").click();
-      await expect(notice(page)).toContainText("Resumed “Inbox tidy-up”");
+      await expect(notice(page)).toContainText("Resumed “Inbox tidy-up” for Pip");
       // The gap under the notice at rest, once its rise in is finished (held at its end, not waited).
       const gapAtRest = await band(page).evaluate((element) => {
         for (const animation of element.getAnimations({ subtree: true })) animation.finish();
@@ -168,7 +169,7 @@ test.describe("Delete on an engine that keeps nothing, and an Undo that can't pu
     await shot(page, "routine-undo-confirm-dark-1440.png");
     await dialog.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(row(page, "Plan the week")).toHaveCount(0);
-    await expect(announcer(page)).toHaveText("Deleted Plan the week");
+    await expect(announcer(page)).toHaveText("Deleted Plan the week for Pip");
     await expect(notice(page)).toHaveCount(0);
     await expect(dialog).toHaveCount(0);
     await shot(page, "routine-undo-plain-deleted-dark-1440.png");
@@ -180,13 +181,15 @@ test.describe("Delete on an engine that keeps nothing, and an Undo that can't pu
     await open(page, "&delete=keep&restore=unknown");
     await chooseDelete(page, "Plan the week");
     await notice(page).getByRole("button", { name: "Undo" }).click();
-    await expect(notice(page)).toHaveText(/^This engine can't bring it back\./);
+    await expect(notice(page)).toHaveText(
+      /^This engine can't bring back “Plan the week” for Pip\./,
+    );
     await expect(row(page, "Plan the week")).toHaveCount(0);
     await open(page, "&delete=keep&restore=gone");
     await chooseDelete(page, "Plan the week");
     await notice(page).getByRole("button", { name: "Undo" }).click();
     await expect(notice(page)).toHaveText(
-      /^Couldn't put back “Plan the week”: it's gone for good\./,
+      /^Couldn't put back “Plan the week” for Pip: it's gone for good\./,
     );
   });
 
@@ -228,7 +231,7 @@ test.describe("the notice on a routine's page", () => {
       .click();
     await expect(view(page).locator("[data-run-at]")).toHaveCount(20);
     await view(page).getByRole("button", { name: "Pause", exact: true }).click();
-    await expect(notice(page)).toContainText("Paused “Morning digest”");
+    await expect(notice(page)).toContainText("Paused “Morning digest” for Marlow");
     await view(page).evaluate((scroller) => (scroller.scrollTop = 500));
     await expect
       .poll(() => view(page).evaluate((scroller) => scroller.scrollTop))
@@ -241,3 +244,157 @@ test.describe("the notice on a routine's page", () => {
     expect(boxes.band).toBeGreaterThanOrEqual(boxes.head);
   });
 });
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`Same-name reports at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#6707: keyboard pause, delete and both Undos affect only the named bot's report", async ({
+      page,
+    }) => {
+      await open(page, "&delete=keep");
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => {
+          const digest = state.routines.routines.find((each) => each.name === "Morning digest")!;
+          const report = {
+            ...digest,
+            name: "Daily report",
+            schedule: { ...digest.schedule, expr: "40 17 * * *" },
+            nextRunAt: Date.now() + 86_400_000,
+          };
+          return {
+            ...state,
+            routines: {
+              ...state.routines,
+              routines: ["otto", "pip"].map((botId) => ({
+                ...report,
+                botId,
+                id: `report-${botId}`,
+              })),
+            },
+          };
+        });
+      });
+      const toggle = (bot: string) =>
+        view(page).getByRole("switch", {
+          name: `Daily report, ${bot}, runs on schedule`,
+          exact: true,
+        });
+      const more = (bot: string) =>
+        view(page).getByRole("button", { name: `More for Daily report, ${bot}`, exact: true });
+      const menu = (bot: string) =>
+        page.getByRole("menu", { name: `Daily report, ${bot}`, exact: true });
+      const undo = async () => {
+        await notice(page).getByRole("button", { name: "Undo", exact: true }).press("Enter");
+        await expect(notice(page)).toHaveCount(0);
+        await expect(announcer(page)).toHaveText("Put back “Daily report” for Pip");
+        await expect(toggle("Otto")).toBeChecked();
+        await expect(toggle("Pip")).toBeChecked();
+      };
+      const picture = async (step: string) => {
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(`routine-twins-${step}-dark-${size.name}.png`);
+      };
+
+      await expect(row(page, "Daily report")).toHaveCount(2);
+      for (const bot of ["Otto", "Pip"]) {
+        await expect(toggle(bot)).toBeChecked();
+        await view(page)
+          .getByRole("button", { name: new RegExp(`^Daily report, ${bot},`) })
+          .focus();
+        await page.keyboard.press("Tab");
+        await expect(toggle(bot)).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(more(bot)).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(menu(bot)).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(more(bot)).toBeFocused();
+      }
+      await page.keyboard.press("Shift+Tab");
+      await expect(toggle("Pip")).toBeFocused();
+      await page.keyboard.press("Space");
+      await expect(notice(page)).toContainText("Paused “Daily report” for Pip");
+      await expect(toggle("Pip")).not.toBeChecked();
+      await expect(toggle("Otto")).toBeChecked();
+      await picture("paused");
+      await undo();
+
+      await more("Pip").press("Enter");
+      await expect(menu("Pip")).toBeVisible();
+      await page.keyboard.press("End");
+      await expect(menu("Pip").getByRole("menuitem", { name: "Delete routine" })).toBeFocused();
+      await picture("menu");
+      await page.keyboard.press("Enter");
+      await expect(notice(page)).toContainText("Deleted “Daily report” for Pip");
+      await expect(toggle("Pip")).toHaveCount(0);
+      await expect(toggle("Otto")).toBeChecked();
+      await picture("deleted");
+      await undo();
+      await picture("restored");
+
+      const writes = await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        return clawtrateFixture.sent.filter(
+          ({ type }) =>
+            type === "setRoutineEnabled" || type === "removeRoutine" || type === "restoreRoutine",
+        );
+      });
+      expect(writes).toMatchObject([
+        { type: "setRoutineEnabled", id: "report-pip", enabled: false },
+        { type: "setRoutineEnabled", id: "report-pip", enabled: true },
+        { type: "removeRoutine", id: "report-pip" },
+        { type: "restoreRoutine", id: "report-pip" },
+      ]);
+    });
+  });
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  for (const theme of ["dark", "light"] as const) {
+    test.describe(`Restored routine at ${size.name} in ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("#8120: Save changes edits the routine brought back with Undo without creating a copy", async ({
+        page,
+      }) => {
+        await open(page, "&delete=keep", theme);
+        await chooseDelete(page, "Plan the week");
+        await expect(row(page, "Plan the week")).toHaveCount(0);
+        await notice(page).getByRole("button", { name: "Undo" }).click();
+        await expect(row(page, "Plan the week")).toHaveCount(1);
+        // The engine client still remembers the last removal after refreshing the list.
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            routines: {
+              ...state.routines,
+              removed: { id: "routine-week", ranOnce: false, runAt: null },
+            },
+          }));
+        });
+        await row(page, "Plan the week").locator(".r-row-main").click();
+        const editor = page.getByTestId("routine-editor");
+        await editor.getByLabel("Name").fill("Plan next week");
+        await settle(page);
+        await expect(editor.locator("footer")).toHaveScreenshot(
+          `routine-restored-${theme}-${size.name}.png`,
+        );
+        await expect(editor.getByTestId("editor-deleted")).toHaveCount(0);
+        await editor.getByRole("button", { name: "Save changes" }).click();
+        await expect(editor).toHaveCount(0);
+        const writes = await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          return clawtrateFixture.sent.filter(
+            ({ type }) => type === "updateRoutine" || type === "createRoutine",
+          );
+        });
+        expect(writes).toMatchObject([
+          { type: "updateRoutine", id: "routine-week", edit: { name: "Plan next week" } },
+        ]);
+      });
+    });
+  }
+}

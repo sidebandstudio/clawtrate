@@ -746,13 +746,15 @@ function saidOf(state: StateView, kept: readonly Kept[]): BotChangesSaid {
  * With a team, the line of what other people changed of the bot since the owner was last told, as
  * a turn begins that works for the owner and may use an account they connected. What was found as a
  * run ended is told apart, with who started that run, and what changed outside its runs in a line of
- * its own. Only the owner's devices are sent them.
+ * its own. Only the owner's devices are sent them. `moved`: the place the turn's own message takes
+ * in the same write, which the line stands below.
  */
 export function ownerTold(
   state: StateView,
   turn: Turn,
   now: number,
   newId: () => string,
+  moved?: number,
 ): NewEvent[] {
   const owner = state.ownerPerson();
   const bot = state.bot(state.task(turn.taskId)?.botId ?? "");
@@ -785,7 +787,7 @@ export function ownerTold(
   }
   // An app from before it was told apart reads it as what someone changed.
   if (outside) lines.push({ kind, botId: bot.id, ...outside, outside: true });
-  const ordinal = (state.messages(turn.taskId).at(-1)?.ordinal ?? 0) + 1;
+  const ordinal = (moved ?? state.messages(turn.taskId).at(-1)?.ordinal ?? 0) + 1;
   // For a reader of the record: an app that doesn't draw the line leaves it out.
   const text = `${bot.name} was changed.`;
   const message = { role: "system", status: "whole", text };
@@ -808,7 +810,7 @@ function toldBy(team: KeptBotTeam | undefined, botId: string): string | undefine
   if (team === undefined || own === undefined) return undefined;
   const others = team.members.filter((member) => member !== own);
   const { goal, leadBotId: lead } = team;
-  return JSON.stringify(lead === botId ? { goal, others } : { goal, lead, role: own.role });
+  return JSON.stringify({ goal, role: own.role, ...(lead === botId ? { others } : { lead }) });
 }
 
 /** The bots that a bot team's event tells something else than before: a goal, a role or a lead. */

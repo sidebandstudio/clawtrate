@@ -1,6 +1,7 @@
 // Drive the production page shell with the engine's compiled bytes. No app
 // bridge, host APIs, test builds of React or bot program are involved here.
 import { test, expect, type Page } from "@playwright/test";
+import { MAX_APP_OPS } from "../packages/core/src/apps.ts";
 import { pageRuntime } from "../packages/engine/pages/build.ts";
 import { compilePage } from "../packages/engine/src/tools/page.ts";
 
@@ -8,12 +9,13 @@ async function mount(
   page: Page,
   input: { jsx: string } | { html: string },
   kept: [string, string][] = [],
+  more: object = {},
 ) {
   const { frame, worker } = await pageRuntime();
   const source = await compilePage(input, { botId: "example", botsRoot: "" });
   await page.goto("data:text/html,<!doctype html><body>");
   await page.evaluate(
-    ({ frame, worker, source, kept }) => {
+    ({ frame, worker, source, kept, more }) => {
       const child = document.createElement("iframe");
       child.sandbox = "allow-scripts";
       child.style.cssText = "border:0;width:100%;height:720px";
@@ -21,18 +23,28 @@ async function mount(
         if (event.source !== child.contentWindow || !event.data?.clawtratePage) return;
         if (event.data.listening)
           child.contentWindow!.postMessage(
-            { openPage: true, source, runtime: worker, dark: false, kept },
+            { openPage: true, source, runtime: worker, dark: false, kept, ...more },
             "*",
           );
         if (event.data.height) child.style.height = event.data.height + "px";
+        if (typeof event.data.controls === "boolean")
+          document.body.dataset.controls = String(event.data.controls);
         if (event.data.error) document.body.dataset.error = event.data.error;
         if (event.data.log) document.body.dataset.log = event.data.log;
+        if (typeof event.data.editing === "boolean")
+          document.body.dataset.editing = String(event.data.editing);
+        if (typeof event.data.edited === "boolean")
+          document.body.dataset.edited = String(event.data.edited);
+        if (event.data.appWrite) {
+          const said = document.body.dataset.said ?? "[]";
+          document.body.dataset.said = JSON.stringify([...JSON.parse(said), event.data]);
+        }
         if (event.data.kept) document.body.dataset.kept = JSON.stringify(event.data.kept);
       });
       child.srcdoc = frame;
       document.body.append(child);
     },
-    { frame, worker, source, kept },
+    { frame, worker, source, kept, more },
   );
   return page.frameLocator("iframe");
 }
@@ -100,12 +112,14 @@ test("F-065 the display accepts local canvas and refuses navigation, scripts in 
     <img src="https://outside.example/i"><a href="https://outside.example/a">Link</a><iframe src="https://outside.example/f"></iframe>
     <canvas width="30" height="20"></canvas><button onclick="window.bad=true">Paint</button><output></output>
     <script>
+      document.querySelector("output").dataset.parent = typeof parent;
       const context=document.querySelector("canvas").getContext("2d");
       context.fillStyle="#cc4400";context.fillRect(0,0,30,20);
       fetch("https://outside.example/").catch(()=>{document.querySelector("output").textContent="offline"});
     </script>`,
   });
   await expect(app.locator("output")).toHaveText("offline");
+  await expect(app.locator("output")).toHaveAttribute("data-parent", "undefined");
   await expect(app.locator("iframe, [onclick], [href], [src], script")).toHaveCount(0);
   await expect
     .poll(() =>
@@ -743,4 +757,612 @@ test("F-065 a saved React page opened in a browser without reportError reports i
   const reported = page.waitForEvent("pageerror");
   await page.goto("http://saved.example/");
   expect((await reported).message).toMatch(/saved page broke/);
+});
+
+/** What the host tells an app's page. */
+const tellApp = (page: Page, message: object) =>
+  page.evaluate(
+    (message) =>
+      document
+        .querySelector("iframe")!
+        .contentWindow!.postMessage({ openPage: true, ...message }, "*"),
+    message,
+  );
+/** What the page asked of its records, whole as the frame let it through. */
+const said = async (page: Page) =>
+  JSON.parse((await page.locator("body").getAttribute("data-said")) ?? "[]");
+const by = { kind: "person", name: "You", you: true };
+const set = (id: string, reps: number, at: number) => ({
+  ...{ id, collection: "sets", values: { reps }, createdAt: at, updatedAt: at, by },
+});
+
+const tracker = `import { useState } from "react";
+import { useRecords, useApp, useDraft } from "clawtrate/app";
+export default function App() {
+  const sets = useRecords("sets");
+  const { loading, connected } = useApp();
+  const [reps, setReps] = useDraft("reps", "");
+  const [error, setError] = useState("");
+  return <main>
+    <style>{"main{background:#102030;color:#fff}"}</style>
+    <p id="state">{loading ? "loading" : connected ? "connected" : "away"}</p>
+    <ol>{sets.items.map((each) => <li key={each.id}>{each.reps + " by " + each.by.name}
+      <button aria-label={"Remove " + each.reps} onClick={() => sets.remove(each.id)}/></li>)}</ol>
+    <input aria-label="Reps" value={reps} onChange={(event) => setReps(event.target.value)}/>
+    <button onClick={() => sets.add({ reps: Number(reps) }).then((added) => { setReps(""); setError("in " + added.reps) }, (reason) => setError(reason.message))}>Log</button>
+    <output>{error}</output>
+  </main>;
+}`;
+
+for (const [change, before, after] of [
+  ["the same id", '<input id="note">', '<input><input id="note">'],
+  ["the same place", "<input>", "<input>"],
+  ["an unnamed input removed", "<input><input>", "<input>"],
+  ["swapped ids", '<input id="a"><input id="b">', '<input id="b"><input id="a">'],
+] as const) {
+  test(`#7032: redrawing the form with ${change} keeps the edit and its first value`, async ({
+    page,
+  }) => {
+    const html = `<form>${before}</form><button>Redraw</button>
+      <script>
+        const field = document.querySelector("form").lastElementChild;
+        field.value = "First";
+        document.querySelector("button").onclick = () => {
+          const form = document.createElement("form");
+          form.innerHTML = '${after}';
+          form.lastElementChild.value = field.value;
+          form.lastElementChild.setAttribute("aria-label", "Redrawn");
+          document.querySelector("form").replaceWith(form);
+        };
+      </script>`;
+    const app = await mount(page, { html }, [], { app: { connected: true } });
+    const host = page.locator("body");
+    await app.getByRole("textbox").last().fill("Still typing");
+    await app.getByRole("button").click();
+    const next = app.getByLabel("Redrawn");
+    await expect(next).toHaveValue("Still typing");
+    await expect(host).toHaveAttribute("data-editing", "false");
+    await expect(host).toHaveAttribute("data-edited", "true");
+    await next.fill("First");
+    await expect(host).toHaveAttribute("data-edited", "false");
+  });
+}
+
+test("#7032: a checkbox with the same id as a removed text field does not inherit its edit", async ({
+  page,
+}) => {
+  const html = `<form><input id="note"></form><button>Redraw</button>
+    <script>document.querySelector("button").onclick = () => {
+      document.querySelector("form").innerHTML = '<input type="checkbox" id="note" value="Draft">';
+    }</script>`;
+  const app = await mount(page, { html }, [], { app: { connected: true } });
+  const host = page.locator("body");
+  await app.getByRole("textbox").fill("Draft");
+  await expect(host).toHaveAttribute("data-edited", "true");
+  await app.getByRole("button").click();
+  await expect(app.getByRole("checkbox")).not.toBeChecked();
+  await expect(host).toHaveAttribute("data-edited", "false");
+});
+
+for (const control of ["checkbox", "radio", "switch"]) {
+  test(`#7032: a ${control} that saves itself on click is clean`, async ({ page }) => {
+    const toggle =
+      control === "switch"
+        ? '<button role="switch" aria-checked="false"><span>Pack</span></button>'
+        : `<input type="${control}">`;
+    const html = `${toggle}<script>
+      const field = document.querySelector("input,button");
+      field.onclick = () => {
+        if (field.localName === "button") field.setAttribute("aria-checked","true");
+        localStorage.setItem("packed", String(field.checked || field.getAttribute("aria-checked")));
+      };
+    </script>`;
+    const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
+    const host = page.locator("body");
+    await (control === "switch" ? app.locator("span") : app.locator("input")).click();
+    await expect(host).toHaveAttribute("data-kept", '[["packed","true"]]');
+    await expect(host).toHaveAttribute("data-editing", "false");
+    await expect(host).toHaveAttribute("data-edited", "false");
+  });
+}
+
+for (const control of ["textarea", "select"]) {
+  test(`#7032: saving the same text in another field leaves the ${control} unsaved`, async ({
+    page,
+  }) => {
+    const html = `<input><textarea></textarea><select><option>A</option><option>B</option></select>
+      <script>
+        const note = document.querySelector("input");
+        note.oninput = () => {
+          localStorage.setItem("note", note.value);
+          note.value = "";
+        };
+      </script>`;
+    const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
+    const field = app.locator(control);
+    if (control === "select") {
+      await field.press("b");
+      await expect(field).toHaveValue("B");
+    } else await field.fill("a");
+    await app.locator("input").fill(control === "select" ? "B" : "a");
+    const host = page.locator("body");
+    await expect(host).toHaveAttribute("data-kept", /note/);
+    await expect(app.locator("input")).toHaveValue("");
+    await expect(host).toHaveAttribute("data-edited", "true");
+    if (control === "select") {
+      await field.press("a");
+      await expect(host).toHaveAttribute("data-edited", "false");
+    }
+  });
+}
+
+test("#7032: choosing the original radio option clears the edit", async ({ page }) => {
+  const html = `<input type="radio" name="choice" checked><input type="radio" name="choice">
+    <output></output><script>document.querySelectorAll("input")[1].onchange = () =>
+      document.querySelector("output").textContent = "Changed"</script>`;
+  const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
+  const host = page.locator("body");
+  await app.getByRole("radio").last().check();
+  await expect(app.locator("output")).toHaveText("Changed");
+  await expect(host).toHaveAttribute("data-edited", "true");
+  await app.getByRole("radio").first().check();
+  await expect(host).toHaveAttribute("data-edited", "false");
+});
+
+for (const control of ["text", "textarea", "checkbox"]) {
+  test(`#7032: an unrelated or unchanged write leaves a ${control} edit alone`, async ({
+    page,
+  }) => {
+    const toggle = control === "checkbox";
+    const field = control === "textarea" ? "<textarea></textarea>" : `<input type="${control}">`;
+    const html = `${field}<button>Save</button><script>
+      const note = document.querySelector("input,textarea");
+      note.oninput = () => localStorage.setItem("tab", "notes");
+      document.querySelector("button").onclick = () => localStorage.setItem("note", note.value);
+    </script>`;
+    const app = await mount(
+      page,
+      { html },
+      [
+        ["tab", control === "textarea" ? "home" : "notes"],
+        ["old", "Draft"],
+      ],
+      { app: { connected: true, keepsValues: true } },
+    );
+    const input = app.locator("input,textarea");
+    if (toggle) await input.check();
+    else await input.fill("Draft");
+    await input.blur();
+    const host = page.locator("body");
+    await expect(host).toHaveAttribute("data-editing", "false");
+    await expect(host).toHaveAttribute("data-edited", "true");
+  });
+}
+
+test("#7032: typing back the original text is clean only before a save", async ({ page }) => {
+  const html = `<input value="Pear"><button>Save</button><script>
+    const note = document.querySelector("input");
+    document.querySelector("button").onclick = () => localStorage.setItem("name", note.value);
+  </script>`;
+  const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
+  const host = page.locator("body");
+  const note = app.getByRole("textbox");
+  await note.fill("Plum");
+  await expect(host).toHaveAttribute("data-edited", "true");
+  await note.fill("Pear");
+  await expect(host).toHaveAttribute("data-edited", "false");
+  await note.fill("Plum");
+  await app.getByRole("button").click();
+  await expect(host).toHaveAttribute("data-kept", /Plum/);
+  await note.fill("Pear");
+  await note.blur();
+  await expect(host).toHaveAttribute("data-editing", "false");
+  await expect(host).toHaveAttribute("data-edited", "true");
+});
+
+test("#7032: an Add field the page empties is clean after every entry", async ({ page }) => {
+  const html = `<input><button>Add</button><script>
+    const note = document.querySelector("input");
+    document.querySelector("button").onclick = () => {
+      localStorage.setItem(note.value, "packed");
+      note.value = "";
+    };
+  </script>`;
+  const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
+  const host = page.locator("body");
+  const note = app.getByRole("textbox");
+  for (const item of ["Pear", "Plum"]) {
+    await note.fill(item);
+    await expect(host).toHaveAttribute("data-edited", "true");
+    await app.getByRole("button").click();
+    await expect(host).toHaveAttribute("data-kept", new RegExp(item));
+    await expect(note).toHaveValue("");
+    await expect(host).toHaveAttribute("data-edited", "false");
+  }
+});
+
+for (const [type, before, after] of [
+  ["text", "Before", " a "],
+  ["number", "4", "42"],
+  ["date", "2025-10-10", "ArrowUp"],
+  ["textarea", "First", "Draft"],
+] as const) {
+  test(`#7032: a ${type} edit survives typing the original value after a storage write`, async ({
+    page,
+  }) => {
+    const field = type === "textarea" ? "<textarea></textarea>" : `<input type="${type}">`;
+    const html = `${field}<script>
+      const note = document.querySelector("input,textarea");
+      note.value = "${before}";
+      note.oninput = async () => {
+        if (note.localName === "textarea") await Promise.resolve();
+        localStorage.setItem("tab", "notes:" + note.value.trim());
+      };
+    </script>`;
+    const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
+    const host = page.locator("body");
+    const note = app.locator("input,textarea");
+    // Playwright fills dates with a synthetic event. Only a trusted edit counts.
+    if (type === "date") await note.press(after);
+    else await note.fill(after);
+    await note.blur();
+    await expect(host).toHaveAttribute("data-kept", /notes:/);
+    await expect(host).toHaveAttribute("data-editing", "false");
+    await expect(host).toHaveAttribute("data-edited", "true");
+    if (type === "date") await note.press("ArrowDown");
+    else await note.fill(before);
+    await expect(note).toHaveValue(before);
+    await note.blur();
+    await expect(host).toHaveAttribute("data-kept", new RegExp("notes:" + before));
+    await expect(host).toHaveAttribute("data-editing", "false");
+    await expect(host).toHaveAttribute("data-edited", "true");
+  });
+}
+
+test("#6634: an app's page lists its records as they change, and a write resolves once it is in", async ({
+  page,
+}) => {
+  const app = await mount(page, { jsx: tracker }, [], { app: { connected: false } });
+  await expect(app.locator("#state")).toHaveText("loading");
+  await tellApp(page, {
+    appRecords: { reset: true, changed: [set("b", 5, 2)], removed: [], loading: true },
+  });
+  await tellApp(page, { appRecords: { changed: [set("a", 8, 1)], removed: [] } });
+  await expect(app.locator("#state")).toHaveText("away");
+  await tellApp(page, { appConnected: true });
+  await expect(app.locator("#state")).toHaveText("connected");
+  // In the order they were made, whatever order they came in.
+  await expect(app.locator("li")).toHaveText(["8 by You", "5 by You"]);
+
+  await app.getByLabel("Reps").fill("12");
+  await expect(page.locator("body")).toHaveAttribute("data-kept", '[["draft:reps","\\"12\\""]]');
+  await app.getByText("Log").click();
+  await expect
+    .poll(() => said(page))
+    .toEqual([
+      {
+        clawtratePage: true,
+        appWrite: { n: 1, ops: [{ op: "add", collection: "sets", values: { reps: 12 } }] },
+      },
+    ]);
+  await expect(app.getByLabel("Reps")).toHaveValue("12");
+  await tellApp(page, { appRecords: { changed: [set("c", 12, 3)], removed: [] } });
+  await tellApp(page, { appReply: { n: 1, ids: ["c"] } });
+  await expect(app.locator("output")).toHaveText("in 12");
+  await expect(app.getByLabel("Reps")).toHaveValue("");
+  // An empty draft is none.
+  await expect(page.locator("body")).toHaveAttribute("data-kept", "[]");
+
+  await app.getByLabel("Remove 5").click();
+  await expect
+    .poll(async () => (await said(page)).at(-1).appWrite.ops)
+    .toEqual([{ op: "remove", id: "b" }]);
+  await tellApp(page, { appRecords: { changed: [], removed: ["b"] } });
+  await tellApp(page, { appReply: { n: 2, ids: [] } });
+  await expect(app.locator("li")).toHaveText(["8 by You", "12 by You"]);
+
+  await app.getByText("Log").click();
+  await tellApp(page, { appReply: { n: 3, error: "The entry was discarded." } });
+  await expect(app.locator("output")).toHaveText("The entry was discarded.");
+});
+
+test("#6634: a draft sends just the fields seen on the original item and an id still works", async ({
+  page,
+}) => {
+  const jsx = `import { useRecords, useDraft } from "clawtrate/app";
+    export default function App() {
+      const sets = useRecords("sets");
+      const [draft] = useDraft("edit", null);
+      return <main>
+        <button onClick={() => sets.update(draft, { reps: 7, note: "Run" })}>Edit</button>
+        <button onClick={() => sets.update(draft.id, { reps: 9 })}>By id</button>
+      </main>;
+    }`;
+  const entry = { id: "a", reps: 4, kg: 50 };
+  const app = await mount(page, { jsx }, [["draft:edit", JSON.stringify(entry)]], {
+    app: { connected: true },
+  });
+  await tellApp(page, { appRecords: { reset: true, changed: [set("a", 6, 1)], removed: [] } });
+  await app.getByText("Edit").click();
+  await app.getByText("By id").click();
+  await expect
+    .poll(async () =>
+      (await said(page)).map((msg: { appWrite: { ops: object[] } }) => msg.appWrite.ops[0]),
+    )
+    .toEqual([
+      { op: "update", id: "a", set: { reps: 7, note: "Run" }, seen: { reps: 4, note: null } },
+      { op: "update", id: "a", set: { reps: 9 } },
+    ]);
+});
+
+test("#6634: an older paint from another device leaves each new control edit in place", async ({
+  page,
+}) => {
+  const html = `<input><textarea></textarea><input type="date"><input type="checkbox">
+    <select><option>a</option><option>b</option></select><output></output>
+    <script>
+      app.subscribe(() => document.querySelector("output").textContent = app.records("sets").items.length);
+      document.addEventListener("keydown", event => {
+        if (event.isComposing) document.querySelector("output").textContent = event.target.value;
+      });
+    </script>`;
+  const frame = await mount(page, { html }, [], { app: { connected: true } });
+  const fields = frame.locator("input, textarea, select");
+  await expect(fields).toHaveCount(5);
+  // Hold the edits until after the worker's next paint, as if it was already on the way.
+  await fields.evaluateAll((elements) => {
+    const post = Worker.prototype.postMessage;
+    const held: (() => void)[] = [];
+    Worker.prototype.postMessage = function (message) {
+      held.push(() => this.postMessage(message));
+    };
+    for (const [i, el] of (elements as HTMLInputElement[]).entries()) {
+      if (el.type === "checkbox") el.checked = true;
+      else el.value = ["87.5", "茶", "2026-02-01", "", "b"][i]!;
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: i === 1 }));
+    }
+    Worker.prototype.postMessage = post;
+    document.addEventListener("keydown", () => held.forEach((send) => send()), {
+      once: true,
+      capture: true,
+    });
+  });
+  await tellApp(page, { appRecords: { changed: [set("a", 8, 1)], removed: [] } });
+  await expect(frame.locator("output")).toHaveText("1");
+  await expect(fields.nth(0)).toHaveValue("87.5");
+  await expect(fields.nth(1)).toHaveValue("茶");
+  await expect(fields.nth(2)).toHaveValue("2026-02-01");
+  await expect(fields.nth(3)).toBeChecked();
+  await expect(fields.nth(4)).toHaveValue("b");
+  await fields.nth(1).dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await expect(frame.locator("output")).toHaveText("茶");
+});
+
+test("#6977: Return in a field of an app or a page does what its form's button does, once", async ({
+  page,
+}) => {
+  const form = (start: string, add: string) => `import { useState } from "react";
+import { useRecords, Stepper } from "clawtrate/app";
+export default function App() {
+  ${start}
+  const [name, setName] = useState("");
+  const [count, setCount] = useState(1);
+  const [day, setDay] = useState("2026-02-01");
+  const [note, setNote] = useState("");
+  const [keys, setKeys] = useState(0);
+  const save = (event) => {
+    event.preventDefault();
+    const values = { name, count, day, note };
+    ${add}
+    setName("");
+  };
+  return <main>
+    <form onSubmit={save}>
+      <label>Item<input value={name} onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && setKeys((n) => n + 1)}/></label>
+      <Stepper label="Count" value={count} onChange={setCount}/>
+      <label>Day<input type="date" value={day} onChange={(e) => setDay(e.target.value)}/></label>
+      <label>Note<textarea value={note} onChange={(e) => setNote(e.target.value)}/></label>
+      <label>Code<input onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}/></label>
+      <button disabled={!name.trim() && count < 5}>Add</button>
+    </form>
+    <output>{keys}</output>
+    <ol>{typeof made === "undefined" ? null : made.map((each, n) => <li key={n}>{JSON.stringify(each)}</li>)}</ol>
+  </main>;
+}`;
+  const kinds = [
+    {
+      jsx: form('const items = useRecords("items");', "items.add(values);"),
+      more: { app: { connected: true } },
+      made: async () =>
+        (await said(page)).flatMap((each: { appWrite: { ops: { values: object }[] } }) =>
+          each.appWrite.ops.map((op) => op.values),
+        ),
+    },
+    {
+      jsx: form("const [made, setMade] = useState([]);", "setMade((all) => [...all, values]);"),
+      more: {},
+      made: async () =>
+        (await page.frameLocator("iframe").locator("li").allTextContents()).map((text) =>
+          JSON.parse(text),
+        ),
+    },
+  ];
+  for (const { jsx, more, made } of kinds) {
+    const frame = await mount(page, { jsx }, [], more);
+    const item = frame.getByLabel("Item");
+    const count = frame.getByRole("spinbutton");
+    const note = frame.getByLabel("Note");
+    const entry = { name: "", count: 1, day: "2026-02-01", note: "" };
+    const all: object[] = [];
+    const adds = async (values: object) => {
+      all.push({ ...entry, ...values });
+      await expect.poll(made).toEqual(all);
+    };
+    // Real keys in a field that has the focus, with nothing between the last letter and Return.
+    await item.click();
+    // The button is off while the field is empty.
+    await page.keyboard.press("Enter");
+    await expect(frame.locator("output")).toHaveText("1");
+    await page.keyboard.type("Milk");
+    await page.keyboard.press("Enter");
+    await adds({ name: "Milk" });
+    await expect(item).toHaveValue("");
+    await page.keyboard.type("Eggs");
+    // The Return that accepts a composed word, as Chrome and as Safari send it.
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }])
+      await item.dispatchEvent("keydown", { key: "Enter", ...composing });
+    await expect(frame.locator("output")).toHaveText("4");
+    await expect(item).toHaveValue("Eggs");
+    await page.keyboard.press("Enter");
+    await adds({ name: "Eggs" });
+    // The words stay in these fields, so only the held key's first press may count.
+    await count.fill("7");
+    for (let n = 0; n < 4; n++) await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await adds({ count: 7 });
+    await note.click();
+    await page.keyboard.type("two");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("lines");
+    await expect(note).toHaveValue("two\nlines");
+    // The page cancels this field's Return.
+    await frame.getByLabel("Code").press("Enter");
+    await frame.getByLabel("Day").press("Enter");
+    await adds({ count: 7, note: "two\nlines" });
+    await expect(page.locator("body")).not.toHaveAttribute("data-log");
+    await expect(page.locator("body")).not.toHaveAttribute("data-error");
+  }
+});
+
+test("#6634: an old paint cannot uncheck the radio just chosen", async ({ page }) => {
+  const frame = await mount(page, {
+    html: `<input type="radio" name="lift" checked><input type="radio" name="lift">
+    <output></output><script>
+      document.addEventListener("keydown", () => document.querySelector("output").textContent = "paint");
+    </script>`,
+  });
+  const radios = frame.getByRole("radio");
+  await expect(radios.first()).toBeChecked();
+  await radios.last().evaluate((node: HTMLInputElement) => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = () => {};
+    node.checked = true;
+    node.dispatchEvent(new Event("input", { bubbles: true }));
+    Worker.prototype.postMessage = post;
+  });
+  await frame.locator("output").dispatchEvent("keydown", { key: "x" });
+  await expect(frame.locator("output")).toHaveText("paint");
+  await expect(radios.last()).toBeChecked();
+});
+
+test("#6634: a control that appears without a resize makes a page saveable", async ({ page }) => {
+  const frame = await mount(page, {
+    html: `<main style="height:200px">Start</main><script>
+      document.addEventListener("click", () => document.querySelector("main").innerHTML = "<button>Go</button>");
+    </script>`,
+  });
+  await expect(page.locator("body")).toHaveAttribute("data-controls", "false");
+  await frame.locator("main").click();
+  await expect(frame.getByRole("button")).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute("data-controls", "true");
+});
+
+test("#6634: a page that isn't an app has no records, and nothing it sends asks for any", async ({
+  page,
+}) => {
+  const html = `<output></output><script>
+    postMessage({ appWrite: { n: 1, ops: [{ op: "remove", id: "a" }] } });
+    document.querySelector("output").textContent = typeof app + " " + typeof pageApp;
+  </script>`;
+  const frame = await mount(page, { html });
+  await expect(frame.locator("output")).toHaveText("undefined undefined");
+  await tellApp(page, { appRecords: { reset: true, changed: [set("a", 8, 1)], removed: [] } });
+  await expect(frame.locator("output")).toHaveText("undefined undefined");
+  expect(await said(page)).toEqual([]);
+});
+
+test("#6634: an app's page asks for changes of its records alone, and can't flood its host", async ({
+  page,
+}) => {
+  // The words an app's page sends its display, sent by hand: the page is not to be believed.
+  const html = `<output></output><script>
+    const sets = app.records("sets");
+    const ask = (appWrite, more) => postMessage({ appWrite, ...more });
+    const values = { reps: 1 };
+    const add = { op: "add", collection: "sets", values };
+    ask({ n: 101, appId: "another", ops: [{ ...add, id: "mine", appId: "another" }] }, { command: "purgeApp" });
+    ask({ n: 102, ops: [] });
+    ask({ n: 103, ops: [{ op: "purge", id: "a" }] });
+    ask({ n: 104, ops: [{ ...add, values: { deep: { x: 1 } } }] });
+    ask({ n: 105, ops: [{ ...add, values: { note: "n".repeat(4001) } }] });
+    ask({ n: 106, ops: [{ ...add, values: { "not-a-key": 1 } }] });
+    ask({ n: 107, ops: Array(${MAX_APP_OPS + 1}).fill(add) });
+    ask({ n: "108", ops: [add] });
+    ask({ n: 109, ops: [{ op: "remove", id: "x".repeat(65) }] });
+    const large = Object.fromEntries(Array.from({ length: 10 }, (_, i) => ["k" + i, "é".repeat(4000)]));
+    ask({ n: 110, ops: Array(${MAX_APP_OPS}).fill({ ...add, values: large }) });
+    ask({ n: 111, ops: [{ op: "update", id: "a", set: values, seen: { reps: {} } }] });
+    ask(null); ask(7);
+    postMessage({ kept: 7, appRecords: { changed: [] }, appReply: { n: 1, ids: [] } });
+    const said = [];
+    const tries = [sets.add({ deep: {} }), sets.add({ call() {} })];
+    for (let n = 0; n < 60; n++) tries.push(sets.add({ reps: n }));
+    for (const each of tries) each.catch((error) => {
+      said.push(error.message);
+      document.querySelector("output").textContent = said.length + " " + error.message;
+    });
+  </script>`;
+  const frame = await mount(page, { html }, [], { app: { connected: true } });
+  await expect(frame.locator("output")).toContainText("This app writes too often.");
+  const asked = (await said(page)) as { appWrite: { n: number; ops: object[] } }[];
+  expect(asked[0]).toEqual({
+    clawtratePage: true,
+    appWrite: { n: 101, ops: [{ op: "add", collection: "sets", values: { reps: 1 } }] },
+  });
+  expect(asked.slice(1).every(({ appWrite: { n } }) => n < 100)).toBe(true);
+  expect(asked.length).toBeLessThanOrEqual(50);
+});
+
+test("#6634: an app given a place of one size fills it with its own background and scrolls inside", async ({
+  page,
+}) => {
+  const jsx = `export default function App() {
+    const [count, setCount] = React.useState(1);
+    return <main style={{ background: "rgb(16, 32, 48)", padding: 12 }}>
+      <button onClick={() => setCount(60)}>More</button>
+      {Array.from({ length: count }, (_, n) => <p key={n}>Row {n}</p>)}
+    </main>;
+  }`;
+  const input = { jsx: `import React from "react";\n${jsx}` };
+  const app = await mount(page, input, [], { app: { connected: true }, fills: true });
+  const sizes = () =>
+    app.locator("main").evaluate((main) => ({
+      page: main.getBoundingClientRect().height,
+      place: innerHeight,
+      scrolls: document.documentElement.scrollHeight > innerHeight,
+    }));
+  await expect.poll(async () => (await sizes()).page).toBe((await sizes()).place);
+  expect((await sizes()).scrolls).toBe(false);
+  const { place } = await sizes();
+  await app.getByText("More").click();
+  await expect(app.locator("p")).toHaveCount(60);
+  expect(await sizes()).toMatchObject({ place, scrolls: true });
+  await app.locator("p").last().scrollIntoViewIfNeeded();
+  await expect(app.locator("p").last()).toBeInViewport();
+});
+
+test("#6634: a field stays visible when the keyboard takes the bottom of an app", async ({
+  page,
+}) => {
+  const app = await mount(
+    page,
+    { html: '<div style="height:400px"></div><input><div style="height:300px"></div>' },
+    [],
+    { app: { connected: true }, fills: true },
+  );
+  const field = app.locator("input");
+  await field.click();
+  await page.locator("iframe").evaluate((frame) => (frame.style.height = "200px"));
+  await expect(field).toBeInViewport({ ratio: 1 });
 });
