@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { ChatCovered } from "../src/settings-close.ts";
+import { ChatCovered, OpenSettings } from "../src/settings-close.ts";
 import type { CallScope } from "../src/Call.tsx";
 import { Composer, keepTakenBack, recordingIn } from "../src/Composer.tsx";
 import { DICTATION_WORDS } from "../src/dictation.ts";
@@ -173,8 +173,13 @@ function world({
         canAnswer: true,
       } as unknown as ComponentProps<typeof Composer>),
     });
+  const openSettings = vi.fn();
   const draw = (task: string, covered = false, appId?: string) =>
-    createElement(ChatCovered.Provider, { value: covered }, composer(task, appId));
+    createElement(
+      ChatCovered.Provider,
+      { value: covered },
+      createElement(OpenSettings.Provider, { value: openSettings }, composer(task, appId)),
+    );
   const found = (testId: string) =>
     tree.root.findAll(
       (node) => typeof node.type === "string" && node.props["data-testid"] === testId,
@@ -199,6 +204,14 @@ function world({
     run,
     press,
     line,
+    openSettings,
+    chooseOriginal: () =>
+      act(() => {
+        const button = tree.root.findAll(
+          (node) => node.type === "button" && textOf(node) === "Use OpenAI",
+        )[0]!;
+        (button.props.onClick as () => void)();
+      }),
     text: () => found("composer-input")!.props.value,
     draft: (text: string) => writeEntry(`${scope}|beds`, text, false, "", null),
     select: (selectionStart: number, selectionEnd: number) => {
@@ -288,7 +301,7 @@ function world({
 }
 
 const FOR = (name: string) =>
-  `Dictation stopped. This recording is for ${name}. To transcribe it, choose ${name} in Settings › Voice. Discard`;
+  `Dictation stopped. This recording is for ${name}. Use ${name} Discard`;
 
 /** The title bar reads what the real composer holds. No update is installed. */
 async function ready(at: ReturnType<typeof world>) {
@@ -549,6 +562,25 @@ describe("a recording that waits", () => {
     await at.close();
   });
 
+  it("#8557: why dictation stopped goes once the message is sent", async () => {
+    const at = world({
+      afterReady: [
+        ...WORDS,
+        { after: 0, event: { kind: "failed", message: "There was a long pause." } },
+      ],
+    });
+    await at.open();
+    await at.choose("device");
+    await at.press("dictate");
+    expect(at.text()).toBe("Water bed 3.");
+    expect(at.line()).toBe("Dictation stopped. There was a long pause.");
+    await at.enter();
+    expect(at.sent).toMatchObject([{ type: "sendMessage", text: "Water bed 3." }]);
+    expect(at.text()).toBe("");
+    expect(at.line()).toBeNull();
+    await at.close();
+  });
+
   it("#4658: the line under a failure says how long it waits, once, and one that kept none doesn't", async () => {
     const at = world();
     await at.open();
@@ -786,7 +818,7 @@ describe("a recording that waits", () => {
   });
 
   it.each(["elevenlabs", "device"] as const)(
-    "#4658: with %s chosen its line says whose it is and offers only Discard, and its own service back it can be sent",
+    "#4658: with %s chosen a recording can only be sent again after choosing its original service",
     async (other) => {
       const at = world();
       await at.open();
@@ -801,6 +833,18 @@ describe("a recording that waits", () => {
       await at.close();
     },
   );
+
+  it("#8542: a kept recording opens its original service without sending it or answering a bot", async () => {
+    const at = world();
+    await at.open();
+    await at.fail();
+    await at.choose("elevenlabs");
+    await at.chooseOriginal();
+    expect(at.openSettings).toHaveBeenCalledWith("voice", false, "voice-key:local:openai");
+    expect(at.source.kept.agains).toBe(0);
+    expect(at.source.kept.drops).toBe(0);
+    await at.close();
+  });
 
   it("#4658: the keys disconnected or the microphone hidden doesn't end it", async () => {
     const at = world();

@@ -24,6 +24,7 @@ import {
   noticesBetween,
   noticeRead,
   noticeStillOpens,
+  noticeRequestOpen,
   noticeTaskOver,
   notifyTaskListed,
   offUntil,
@@ -65,6 +66,8 @@ export type SystemNotifier = {
     text: { title: string; body: string; id?: string },
     events: { chosen(): void; shown(): void; failed(): void; closed(): void },
   ): { close(): void; tag?: string } | null;
+  /** Where the system can tell us without sending a notification. */
+  setting?(): Promise<"on" | "off" | undefined>;
   /** On Windows, remove these toast tags from this app's Action Center history. */
   removeToasts?(tags: string[]): void;
   /** On macOS, this app's notifications still in Notification Center. */
@@ -205,10 +208,12 @@ export function electronNotifier(
   Notification: typeof ElectronNotification,
   asked: { added(): boolean; mark(): boolean },
   removeToasts?: SystemNotifier["removeToasts"],
+  setting?: SystemNotifier["setting"],
 ): SystemNotifier {
   let marked = false;
   return {
     ...(removeToasts && { removeToasts }),
+    ...(setting && { setting }),
     show(text, events) {
       // No notifications on this system: `show` would do nothing and say nothing.
       if (!Notification.isSupported()) return null;
@@ -627,8 +632,9 @@ export function startNotifications(options: {
   const toldAt = new Map<string, number>();
   let system: SystemNotifications = "unknown";
   let showing: string | null = null;
+  let showingTask: string | null = null;
   let calling: string | null = null;
-  let pending: { target: NoticeTarget; homeId: string | undefined } | null = null;
+  let pending: { target: NoticeTarget; homeId: string | undefined; earlier: boolean } | null = null;
   let unread = true;
   let readySent = false;
   // The notifications shown and not yet chosen, closed or failed, the oldest first. Kept so each
@@ -771,10 +777,30 @@ export function startNotifications(options: {
       ...(options.clock && { clock: options.clock() }),
     };
   };
+  let readingSetting = 0;
   const setSystem = (next: SystemNotifications) => {
+    readingSetting++;
     if (system === next) return;
     system = next;
     options.changed(snapshot());
+  };
+  // A delivery, a newer failure or a newer look wins over a slow system answer.
+  const checkSetting = () => {
+    if (!options.system.setting || stopped) return;
+    const mine = ++readingSetting;
+    void options.system.setting().then(
+      (answer) => {
+        if (stopped || mine !== readingSetting || !answer) return;
+        // An enabled switch doesn't explain away a delivery failure.
+        if (answer === "on" && system === "failed") return;
+        setSystem(answer);
+      },
+      () => {},
+    );
+  };
+  const deliveryFailed = () => {
+    setSystem(failureStatus);
+    checkSetting();
   };
   const forget = (kept: Kept) => {
     const at = shown.indexOf(kept);
@@ -894,13 +920,14 @@ export function startNotifications(options: {
   // The choice of a notification whose computer is reconnecting, or hasn't answered this launch yet:
   // the latest alone, opened once it can be, let go after `MAX_CHOICE_WAIT_MS`. `seen`: its computer
   // is one of the app's, which at launch may not be listed yet. Once the person `used` the window, or
-  // while they are `away` in another app, it moves nobody.
+  // while they are `away` in another app, it moves nobody. `earlier`: a request from an earlier launch.
   let waitingChoice: {
     notice: RequestNotice;
     timer: unknown;
     seen: boolean;
     used: boolean;
     away: boolean;
+    earlier: boolean;
   } | null = null;
   const dropChoice = () => {
     if (waitingChoice) options.clearTimer(waitingChoice.timer);
@@ -908,7 +935,7 @@ export function startNotifications(options: {
   };
 
   // A menu choice uses the same handoff even when the system shows no notifications.
-  const choose = (target: NoticeTarget, homeId?: string) => {
+  const choose = (target: NoticeTarget, homeId?: string, earlier = false) => {
     if (stopped) return;
     dropChoice();
     if (options.homes) {
@@ -921,7 +948,7 @@ export function startNotifications(options: {
         return;
       homeId = id;
     }
-    pending = { target, homeId };
+    pending = { target, homeId, earlier };
     options.chosen();
   };
 
@@ -935,14 +962,20 @@ export function startNotifications(options: {
   });
   const stateOf = (notice: RequestOf): NoticeState | undefined =>
     options.homes ? options.homes.homeClients().get(notice.homeId ?? "")?.state : options.current();
-  const canOpen = (notice: RequestNotice) => {
-    const state = stateOf(notice);
-    return state !== undefined && noticeStillOpens(targetOf(notice), state);
-  };
-  const chooseOnceRead = (notice: RequestNotice) => {
+  // A request from an earlier launch opens its chat only once known to be open. The window
+  // comes with the click alone: a later list can still confirm a waiting choice.
+  const chooseOnceRead = (notice: RequestNotice, earlier: boolean) => {
     if (stopped) return;
-    if (canOpen(notice)) return choose(targetOf(notice), notice.homeId);
     dropChoice();
+    // The window that comes takes nothing chosen before this.
+    pending = null;
+    const state = stateOf(notice);
+    if (state && noticeStillOpens(targetOf(notice), state)) {
+      if (!earlier || noticeRequestOpen(notice, state))
+        choose(targetOf(notice), notice.homeId, earlier);
+      else options.comeForward?.();
+      return;
+    }
     const over = () => {
       const seen = waitingChoice?.seen;
       dropChoice();
@@ -950,7 +983,7 @@ export function startNotifications(options: {
     };
     const timer = options.setTimer(over, MAX_CHOICE_WAIT_MS);
     const seen = stateOf(notice) !== undefined;
-    waitingChoice = { notice, timer, seen, used: false, away: false };
+    waitingChoice = { notice, timer, seen, used: false, away: false, earlier };
     options.comeForward?.();
   };
   /** Whether `notice`'s computer is one of the app's that hasn't listed its tasks since it was lost. */
@@ -960,11 +993,11 @@ export function startNotifications(options: {
   };
   /** Opens what `notice` is about, or waits a moment for its computer to be back. */
   const openNotice = (notice: RequestNotice) =>
-    reconnects(notice) ? chooseOnceRead(notice) : choose(targetOf(notice), notice.homeId);
+    reconnects(notice) ? chooseOnceRead(notice, false) : choose(targetOf(notice), notice.homeId);
   /** What waits opens if it still asks, on the same engine; a computer removed ends the wait. */
   const openWaitingChoice = () => {
     if (!waitingChoice) return;
-    const { notice, seen, used, away } = waitingChoice;
+    const { notice, seen, used, away, earlier } = waitingChoice;
     const state = stateOf(notice);
     if (!state) {
       if (seen) dropChoice();
@@ -975,8 +1008,9 @@ export function startNotifications(options: {
     if (gatewayId !== null && gatewayId !== notice.gatewayId) return dropChoice();
     if (rowsReadOn(state) === null) return;
     dropChoice();
-    if (used || away || requestSettled(notice, state)) return;
-    choose(targetOf(notice), notice.homeId);
+    if (used || away) return;
+    if (earlier ? !noticeRequestOpen(notice, state) : requestSettled(notice, state)) return;
+    choose(targetOf(notice), notice.homeId, earlier);
   };
   const done = (kept: Kept) => {
     kept.gone = true;
@@ -988,11 +1022,11 @@ export function startNotifications(options: {
     if (kept.choice.spent) return;
     done(kept);
     kept.choice.spent = true;
+    if (kept.earlier) return chooseOnceRead(kept.notice, kept.notice.requestId !== undefined);
     // On macOS one the system closed is no longer here for `withdraw` when its request settles.
     const state = mac ? stateOf(kept.notice) : undefined;
     if (state && requestSettled(kept.notice, state)) return;
-    if (kept.earlier) chooseOnceRead(kept.notice);
-    else openNotice(kept.notice);
+    openNotice(kept.notice);
   };
 
   const show = (notice: HomeNotice) => {
@@ -1056,7 +1090,7 @@ export function startNotifications(options: {
         failed: () => {
           done(kept);
           if (stopped) return;
-          setSystem(failureStatus);
+          deliveryFailed();
           next();
         },
         closed: () => {
@@ -1121,7 +1155,7 @@ export function startNotifications(options: {
         },
         failed: () => {
           done();
-          if (!stopped) setSystem(failureStatus);
+          if (!stopped) deliveryFailed();
         },
         // On Windows a banner that goes leaves its toast in Action Center.
         closed: () => {
@@ -1252,6 +1286,7 @@ export function startNotifications(options: {
     return {
       enabled: !deviceOff(),
       onScreenBot: current ? showing : null,
+      onScreenTask: current ? showingTask : null,
       calling: current ? calling : null,
       focused: options.focused(),
       ...settingsNow(id),
@@ -1534,7 +1569,13 @@ export function startNotifications(options: {
       if (!here || !state || state.connection.pairingId !== notice.pairing) continue;
       if (!noticeStillOpens(notice, state) || !notifies(notice)) continue;
       const view = viewOf(id);
-      if (view.focused && view.onScreenBot === notice.botId) continue;
+      // As `noticesBetween`: another chat of the bot on screen still asks or fails, never finishes.
+      if (
+        view.focused &&
+        view.onScreenBot === notice.botId &&
+        (view.onScreenTask === notice.taskKey || notice.event === "finished")
+      )
+        continue;
       const task = state.tasksByBot[notice.botId]?.find((each) => each.key === notice.taskKey);
       if (!task) continue;
       if (notice.card !== null) {
@@ -1728,7 +1769,7 @@ export function startNotifications(options: {
       removedWhileReading = null;
     });
     const opened = options.openedWith ? noticeIn(options.openedWith) : null;
-    if (opened) chooseOnceRead(opened);
+    if (opened) chooseOnceRead(opened, opened.requestId !== undefined);
   }
 
   // The change under way; the next one starts after it.
@@ -1993,6 +2034,11 @@ export function startNotifications(options: {
     /** Whether the window has the keyboard: they went to another app, or are back. */
     inFront(on: boolean): void {
       if (waitingChoice) waitingChoice.away = !on;
+      if (on && system !== "on") checkSetting();
+    },
+    /** The task that conversation is, from the window; anything else is none. */
+    showingTask(raw: unknown): void {
+      showingTask = raw === null ? null : parseNotifyId(raw, MAX_NOTIFY_TASK_ID_CHARS);
     },
     /** The task the window has a call on, from the window; anything else is none. */
     calling(raw: unknown): void {
@@ -2001,10 +2047,12 @@ export function startNotifications(options: {
     /** The notification the person chose, once, while it still names that very task. */
     take(): NoticeTarget | null {
       if (!pending) return null;
-      const { target, homeId } = pending;
+      const { target, homeId, earlier } = pending;
       pending = null;
       const state = options.current();
       if (homeId && state.botHomeId !== homeId) return null;
+      if (earlier ? !noticeRequestOpen(target, state) : mac && requestSettled(target, state))
+        return null;
       return noticeStillOpens(target, state) ? target : null;
     },
     /**
@@ -2092,8 +2140,10 @@ export function serveNotifications<Caller>(
   ipc.handle("clawtrate:notifications:off-for", (caller, what, offFor, homeId) =>
     fromAppPage(caller) ? notifications.setOffFor(what, offFor, homeId) : null,
   );
-  ipc.on("clawtrate:notifications:showing", (caller, botId) => {
-    if (fromAppPage(caller)) notifications.showing(botId);
+  ipc.on("clawtrate:notifications:showing", (caller, botId, taskKey) => {
+    if (!fromAppPage(caller)) return;
+    notifications.showing(botId);
+    notifications.showingTask(taskKey);
   });
   ipc.on("clawtrate:notifications:calling", (caller, taskKey) => {
     if (fromAppPage(caller)) notifications.calling(taskKey);

@@ -688,14 +688,18 @@ it("F-034 F-627 #4575: the profile restores a draft only for the same bot and wa
     await act(async () => field()!.props.onChangeText(edited));
     const oldSave = find("bot-job-save")!.props.onPress;
     read.mockImplementationOnce(() => slow.promise);
+    const waiting = () => {
+      expect(field()?.props.value).toBe(edited);
+      expect(find("bot-job-save")?.props.disabled).toBe(true);
+    };
     await draw({ ...hello, status: "reconnecting", gatewayId: null, canManage: false, scopes: [] });
-    expect(field()).toBeUndefined();
+    waiting();
     const next = { ...hello, connectedAt: hello.connectedAt! + 1 };
     await draw(next, hello.connectedAt);
     expect(read).toHaveBeenCalledTimes(1);
-    expect(field()).toBeUndefined();
+    waiting();
     await draw(next);
-    expect(field()).toBeUndefined();
+    waiting();
     await act(async () => slow.resolve({ job: first, stamp }));
     expect(field()?.props.value).toBe(edited);
     await act(async () => oldSave({ nativeEvent: {} }));

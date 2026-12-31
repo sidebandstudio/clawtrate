@@ -42,7 +42,7 @@ async function boot() {
     // What is typed here is on the disk soon after, also when the app ends without a quit.
     copy = draftCopy(api);
     followStorageWrites(api.storageWritten, copy.changed);
-    // An update that installs by itself waits while anything here is unsent.
+    // A quit asks about what is unsent here, and an update that installs by itself waits for it.
     if (api.setUnsent) followUnsent(api.setUnsent);
     if (api.platform === "darwin")
       api.onDifferentiateColor((on) =>

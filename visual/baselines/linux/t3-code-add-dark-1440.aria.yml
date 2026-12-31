@@ -2,4 +2,6 @@
   - heading "Add an app" [level=2]
   - button "Close"
   - button "Google Add account": Google Gmail Add account
-  - text: T3 Code Install T3 Code on studio and turn on its t3 command in its Settings, under About.
+  - text: T3 Code Clawtrate couldn’t find T3 Code on studio.
+  - link "Get T3 Code":
+    - /url: https://t3.codes/

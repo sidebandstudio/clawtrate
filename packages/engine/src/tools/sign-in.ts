@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { signedInBy } from "../agents/installers.ts";
 import type { SignInOutcome } from "../agents/setup.ts";
+import { settingRefusal } from "../setting-refusal.ts";
 import type { EngineRecord } from "../record.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
 import type { StateView } from "../types.ts";
@@ -22,21 +23,16 @@ export const SIGN_IN_WORDS = {
   timedOut: (signIn: string) => `The ${signIn} ran out of time.`,
   couldNotStart: (signIn: string) => `The ${signIn} couldn't start.`,
   notHere: (name: string) => `${name} isn't on the bot's computer.`,
-  needsCode: "This sign-in needs a code. Use Settings.",
+  needsCode: "This sign-in needs a code that only the person can enter.",
   /** The person ended one in this turn: it doesn't open again until they ask in a new one. */
-  endedThisTurn: (signIn: string) =>
-    `The ${signIn} was already ended in this turn, so it can't open again now. ` +
-    "The person can use Settings.",
-  notTheOwner:
-    "A sign-in page opens only when the owner asks for it in Clawtrate on the bot's computer. " +
-    "Ask there, or use Settings.",
-  inTerminal: (name: string) =>
-    `Only the person can sign in to ${name}, from Terminal on the bot's computer.`,
+  endedThisTurn: (signIn: string) => `The ${signIn} ended and can't reopen during this run.`,
+  notTheOwner: "A bot can open a sign-in page only when the owner asks from the bot's computer.",
+  personOnly: (name: string) => `Only the person can sign in to ${name} on the bot's computer.`,
   /** The approval card of a bot that asks before changes: a named one's says which it is for. */
   card: (program: string, name = program) =>
     `Open ${name === program ? `${program}'s sign-in page` : `the sign-in page for ${name}`} on the bot's computer`,
   noAgent: "That agent isn't listed. Call list_subscriptions for the ids.",
-  notSetUp: "This engine can't open a sign-in. Use Settings.",
+  notSetUp: "Clawtrate can't start this sign-in.",
 } as const;
 
 /**
@@ -127,7 +123,7 @@ function signInRefusal(
     if (keep) signIns.set(subscription, "refused");
     return SIGN_IN_WORDS.notTheOwner;
   }
-  if (signedInBy(agent) === "person") return SIGN_IN_WORDS.inTerminal(name);
+  if (signedInBy(agent) === "person") return SIGN_IN_WORDS.personOnly(name);
   if (signedInBy(agent) === "code") return SIGN_IN_WORDS.needsCode;
   return undefined;
 }
@@ -158,12 +154,31 @@ const FAILED: Readonly<
 /** The ends after which the page doesn't open again in the same turn. */
 const ENDED: readonly SignInOutcome[] = ["stopped", "not-finished", "timed-out"];
 
+/** Before a card and again when the call runs. Only a subscription we found gets a link. */
+function checkSignIn(
+  agent: string,
+  wanted: string | undefined,
+  context: ToolContext,
+): string | undefined {
+  const reason = signInRefusal(agent, wanted, context);
+  if (reason === undefined || !context.programs || !isOffered(agent)) return reason;
+  const target = context.record.view((state) => signInFor(state, agent, wanted));
+  if (!target) return reason;
+  return refuse(
+    settingRefusal(
+      reason,
+      target.subscription === agent
+        ? { place: "agent", id: agent }
+        : { place: "subscription", id: target.subscription },
+    ),
+  );
+}
+
 export const signInAgent = defineTool({
   name: "sign_in_agent",
   description:
-    "Opens an agent's sign-in page on the bot's computer, as Sign in in " +
-    "Settings › Providers (called Subscriptions in the iPhone app and older apps) does, and " +
-    "waits until the person has finished there. It signs in " +
+    "Opens an agent's sign-in page on the bot's computer and waits until the person has " +
+    "finished there. It signs in " +
     "the agent's own subscription, or with subscription a named one of that agent. Call it only " +
     "when the person asks to sign in or agrees to, or when add_subscription or set_bot_model says " +
     "to open it. The person signs in on that page: never ask " +
@@ -181,9 +196,9 @@ export const signInAgent = defineTool({
   // The subscription's name as Clawtrate has it, so the card says whose sign-in it is from its start.
   title: ({ agent, subscription }, record) =>
     isOffered(agent) ? record.view((s) => signInFor(s, agent, subscription))?.name : undefined,
-  refusal: ({ agent, subscription }, context) => signInRefusal(agent, subscription, context),
+  refusal: ({ agent, subscription }, context) => checkSignIn(agent, subscription, context),
   async run({ agent, subscription: wanted }, context) {
-    const refused = signInRefusal(agent, wanted, context);
+    const refused = checkSignIn(agent, wanted, context);
     if (refused !== undefined) return refuse(refused);
     const { programs, turnId } = context;
     const target = isOffered(agent)
@@ -204,7 +219,14 @@ export const signInAgent = defineTool({
       .then(() => over.abort());
     const outcome = await programs.signInUntilEnded(subscription, over.signal);
     // Another of the agent's subscriptions is signing in: none started, and it may once that ends.
-    if (typeof outcome === "object") return refuse(outcome.line);
+    if (typeof outcome === "object") {
+      const moved = context.record.view((state) => state.subscription(subscription)?.homeChanged);
+      return refuse(
+        moved
+          ? settingRefusal(outcome.line, { place: "confirm-folder", id: subscription })
+          : outcome.line,
+      );
+    }
     const signIns = context.signInsOf(turnId);
     if (ENDED.includes(outcome)) signIns.set(subscription, "ended");
     // Named again: the person may have renamed it while its page was open.
@@ -213,7 +235,15 @@ export const signInAgent = defineTool({
       return found === undefined ? name : subscriptionName(found);
     });
     if (outcome === "already") return SIGN_IN_WORDS.already(called);
-    if (outcome !== "signed-in") return refuse(FAILED[outcome](signIn, program));
+    if (outcome !== "signed-in")
+      return refuse(
+        settingRefusal(
+          FAILED[outcome](signIn, program),
+          outcome === "not-found" || subscription === agent
+            ? { place: "agent", id: agent }
+            : { place: "subscription", id: subscription },
+        ),
+      );
     context.checks?.repaired(context, (bot) => bot.subscription === subscription);
     // Only a look of the engine's own that found it signed in gets here: the task says so, once.
     if (signIns.get(subscription) !== "said") {

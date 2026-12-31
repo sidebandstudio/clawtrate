@@ -25,7 +25,7 @@ import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { addDevice, addPerson, testRecord } from "./helpers.ts";
 import { connected, DESK, FREE, hasRead, LIST, model, PAID, setup } from "./google-models-setup.ts";
-import { moveTo, otherComputer } from "./moved.ts";
+import { moveTo, otherComputer, removeUnfinished } from "./moved.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const HELD =
@@ -253,6 +253,7 @@ describe("a bot moved from another computer", () => {
       });
       await expect(moving).rejects.toThrow(MOVE_CHANGED);
       expect(parts).toEqual(went);
+      await removeUnfinished(record);
       const { botId } = await moveTo({ record, botsRoot, working: true }, from, "Mac");
       expect(record.view((state) => state.googleReads(botId))).toEqual(["calendar"]);
     },

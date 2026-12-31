@@ -76,6 +76,7 @@ import { shownStamp } from "../stamp.ts";
 import { dragThread, LINK_CHAT_WORDS, linksHere } from "../thread-links.ts";
 import { couldnt, TASK_FAILED, TASK_MENU_WORDS } from "../task-menu.ts";
 import { runsBots } from "../whose.ts";
+import { shortcutKeys } from "../shortcut-keys.ts";
 import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
 import {
   announcement,
@@ -539,7 +540,7 @@ export function SearchPalette({
   const appearance = useAppearance();
   const side = appearanceStore().shownMode();
   const current = appearance[side];
-  const shortcut = mac ? "⇧⌘Y" : "Ctrl+Shift+Y";
+  const shortcut = shortcutKeys("⇧⌘Y", mac);
   const back = () => {
     if (showUnread) {
       setShowUnread(false);

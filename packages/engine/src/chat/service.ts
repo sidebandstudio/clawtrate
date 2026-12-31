@@ -766,18 +766,25 @@ export class ChatServices {
       const sign = { linkId, threadId, eventId, ...(reply && { reply: reply.token }) };
       this.#signs.set(received.seq, sign);
       this.#db.prepare("INSERT INTO chat_signs (seq) VALUES (?)").run(received.seq);
+      // Its sign took the place of one there that waits for its person in Clawtrate.
+      if (!reply)
+        queueMicrotask(() =>
+          this.#standsAgain(
+            (one) => one.linkId === linkId && one.threadId === threadId && !one.reply,
+          ),
+        );
     }
     // After that word of it. An "Ask" at Slack shows no sign, and has read what was said since.
     if (received.result === "duplicate" && !(reply && place.service === "slack"))
-      queueMicrotask(() => this.#standsAgain(eventId));
+      queueMicrotask(() => this.#standsAgain((one) => one.eventId === eventId));
     return received.result;
   }
 
-  /** Handed over again, its place shows it as at work, also while it waits for its person. */
-  #standsAgain(eventId: string): void {
+  /** Their place shows them as at work, also while one waits for its person: that is said again. */
+  #standsAgain(is: (sign: Sign) => boolean): void {
     if (this.#closed) return;
     for (const [seq, { paused: _, ...sign }] of this.#signs)
-      if (sign.eventId === eventId) this.#signs.set(seq, sign);
+      if (is(sign)) this.#signs.set(seq, sign);
     this.#pauses();
   }
 
@@ -977,6 +984,7 @@ export class ChatServices {
         // The card takes the working line's place at Discord. At Slack that line is still there.
         this.#signOver(seq);
         if (link.service === "slack") this.#say(to, "done");
+        this.#signNext(to);
       });
     }
   }
@@ -1179,9 +1187,20 @@ export class ChatServices {
       void this.#send(sign, what, fixedId("last", sign)).then(() => {
         if (this.#closed) return;
         // Cut off on the way, it may not have arrived.
-        if (this.#socket.reachable) this.#signOver(seq);
-        else this.#signs.set(seq, sign);
+        if (!this.#socket.reachable) return void this.#signs.set(seq, sign);
+        this.#signOver(seq);
+        this.#signNext(sign);
       });
+    }
+  }
+
+  /** A thread has one sign, and what is over took it from the message that runs there next. */
+  #signNext({ linkId, threadId }: Sign): void {
+    for (const [seq, sign] of this.#signs) {
+      if (sign.linkId !== linkId || sign.threadId !== threadId || sign.reply || sign.late) continue;
+      const paused = this.chat.paused(seq);
+      if (paused === undefined) continue;
+      return this.#say({ linkId, threadId }, paused ? "waiting" : "working");
     }
   }
 

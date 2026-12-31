@@ -17,6 +17,7 @@ import {
   gatewayAddress,
   listedBots,
   MAX_BOT_NAME_CHARS,
+  NEEDS_A_NAME,
   MAX_GATEWAY_NAME_CHARS,
   namedInAutoLabel,
   pastFailures,
@@ -170,7 +171,7 @@ import { backgroundFoot, backgroundRestarting, backgroundUpdating } from "./back
 import { restartingOn, restartingSaid, restarts } from "./engine-update.ts";
 import { connectionDot } from "./connection-dot.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
-import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
+import { InPlaceField } from "./bots/InPlace.tsx";
 import {
   couldnt,
   APPS_CHANGED,
@@ -229,6 +230,7 @@ import { needsYouRows } from "./needs-you/fold.ts";
 import { NeedsYou } from "./needs-you/NeedsYou.tsx";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { railTaskTitles } from "./rail-task-title.ts";
+import { shortcutKeys } from "./shortcut-keys.ts";
 
 /** The longest the question before a delete waits to hear of apps that go with the chat. */
 const APPS_WAIT_MS = 2_000;
@@ -1230,14 +1232,12 @@ export const Rail = memo(function Rail({
   onShowList,
   onShowWaiting,
   onFold,
-  foldKeys = "⌘B",
   top,
   aboveList,
   botsPaused = false,
   notice,
   unseen = false,
   onOpenSettings,
-  settingsKeys = "⌘,",
   onNewBot,
   onDuplicateBot = null,
   duplicateReason = () => null,
@@ -1247,7 +1247,6 @@ export const Rail = memo(function Rail({
   inert,
   interactive = false,
   sidebar,
-  newTaskHint = "⌘T",
   routines = [],
   showRoutineRuns = false,
   routinesOpen = false,
@@ -1257,7 +1256,6 @@ export const Rail = memo(function Rail({
   appsOpen = false,
   chatVisible = !routinesOpen && !appsOpen,
   onOpenPalette,
-  paletteKeys = "⌘K",
   updating = null,
   engineRestarting = false,
   settingsSlot = null,
@@ -1295,8 +1293,6 @@ export const Rail = memo(function Rail({
   onShowWaiting: () => boolean;
   /** Fold the sidebar to its rail of pictures, or bring back its width, as ⌘B does. */
   onFold?: (() => void) | undefined;
-  /** The fold's keys as this platform names them, for the button's tooltip. */
-  foldKeys?: string;
   /** The one-pane layout's brand and update button, at the start of the top band (titlebar.md). */
   top?: ReactNode;
   /** A question that stays above the scrolling list in one pane. */
@@ -1308,8 +1304,6 @@ export const Rail = memo(function Rail({
   /** The bots are there but this app can't see them (another computer out of reach): no empty line. */
   unseen?: boolean;
   onOpenSettings: (section?: SettingsSection) => void;
-  /** Settings' keys as this platform names them, for the gear's tooltip. */
-  settingsKeys?: string;
   /**
    * "New bot" in the "+" menu (visual-language.md section 7, bots.md section
    * 3); absent, with the "+" itself, when the connection may not write.
@@ -1330,8 +1324,6 @@ export const Rail = memo(function Rail({
   interactive?: boolean;
   /** The arrangement as the gateway keeps it. */
   sidebar?: SidebarState | undefined;
-  /** The New task shortcut as this host takes it: ⌘T in the desktop app, ⌥T in a browser. */
-  newTaskHint?: string;
   /** The gateway's routines: a bot works while one of its routines runs (F-024), and each run shows under it (F-193). */
   routines?: Routine[];
   /** List every routine's latest run under its bot, not only a failed one: with "Show sessions from other tools" on (F-563). */
@@ -1347,8 +1339,6 @@ export const Rail = memo(function Rail({
   onOpenRoutineRun?: (id: string, runAt: number | null) => void;
   /** The round search button opens the search palette (search.md §3). */
   onOpenPalette?: () => void;
-  /** The palette's keys as this platform names them, for the tooltip. */
-  paletteKeys?: string;
   /** OpenClaw updating on the gateway, as the update engine knows it: the footer says so. */
   updating?: UpdatingHere | null;
   /** The engine restarts on its own update: the footer says so, as the strip does. */
@@ -3972,14 +3962,14 @@ export const Rail = memo(function Rail({
         className="rail-find"
         aria-label="Search"
         aria-haspopup="dialog"
-        title={`Search (${paletteKeys})`}
+        title={`Search (${shortcutKeys("⌘K")})`}
         onClick={onOpenPalette ?? openSearch}
       >
         <SearchIcon />
         {!pictures && (
           <>
             <span aria-hidden="true">Search</span>
-            <kbd aria-hidden="true">{paletteKeys}</kbd>
+            <kbd aria-hidden="true">{shortcutKeys("⌘K")}</kbd>
           </>
         )}
       </button>
@@ -3991,7 +3981,7 @@ export const Rail = memo(function Rail({
       className="icon-button rail-fold"
       data-variant="quiet"
       aria-label={foldLabel}
-      title={`${foldLabel} (${foldKeys})`}
+      title={`${foldLabel} (${shortcutKeys("⌘B")})`}
       onClick={onFold}
     >
       <PanelIcon />
@@ -4047,7 +4037,7 @@ export const Rail = memo(function Rail({
             data-testid="plus"
             aria-haspopup="dialog"
             aria-label="Add a bot"
-            title="Add a bot (⌘N)"
+            title={shortcutKeys("Add a bot (⌘N)")}
             disabled={!onNewBot}
             onClick={() => {
               setTip(null);
@@ -4084,7 +4074,8 @@ export const Rail = memo(function Rail({
               className="icon-button rail-new-task-picture"
               data-variant="quiet"
               aria-label="New task"
-              title={`New task for ${openBot.name} (${newTaskHint})`}
+              // A browser keeps ⌘T and Ctrl+T for its tabs.
+              title={`New task for ${openBot.name} (${shortcutKeys(bridge.info.kind === "desktop" ? "⌘T" : "⌥T")})`}
               onClick={(event) => {
                 if (event.detail > 1) return;
                 newTask(openBot);
@@ -4370,7 +4361,7 @@ export const Rail = memo(function Rail({
           className="icon-button settings-gear"
           data-variant="quiet"
           aria-label="Settings"
-          title={`Settings (${settingsKeys})`}
+          title={`Settings (${shortcutKeys("⌘,")})`}
           onClick={(event) => {
             // The gear is what opened Settings, so focus returns to it as Settings closes (#3249),
             // also where a press doesn't focus the button it presses (Safari).

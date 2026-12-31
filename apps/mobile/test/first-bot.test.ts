@@ -931,3 +931,35 @@ it("#8262: the first bot waits for its device sign-in even when another agent be
   expect(p.flow.first?.choices).toHaveLength(2);
   expect(p.flow.first?.setup).toBeNull();
 });
+
+it("#8492: the first bot can be made on the agent that is ready, and keeps it once the other is checked", async () => {
+  const p = await phone(["codex", "claude"]);
+  const { accounts } = p.read();
+  await p.revise({
+    accounts: {
+      ...accounts,
+      status: "loading",
+      accounts: accounts.accounts.map((each) =>
+        each.provider === "claude" ? { ...each, status: null } : each,
+      ),
+    },
+  });
+  expect(p.flow.first).toMatchObject({ account: "codex:plan", disabled: null });
+  expect(p.host("first-bot-checking").props.children).toBe("Still checking the other agents…");
+  await p.revise({ accounts });
+  expect(p.flow.first).toMatchObject({ account: "codex:plan", disabled: null });
+  expect(() => p.host("first-bot-checking")).toThrow();
+  await p.submit();
+  expect(creates(p.send)).toMatchObject([{ account: "codex:plan" }]);
+});
+
+it("#8491: a starter bot with the first bot's name can't be ticked, and its row says why", async () => {
+  const p = await phone();
+  await act(async () => p.host("first-bot-name").props.onChangeText("Scout"));
+  await p.submit();
+  const row = () => p.host("starter-scout");
+  expect(row().props.accessibilityState).toMatchObject({ checked: false, disabled: true });
+  expect(row().props.accessibilityLabel).toContain("Another bot is already called Scout.");
+  await p.press("starter-patch");
+  expect(p.flow.starters!.ticked).toEqual(["patch"]);
+});

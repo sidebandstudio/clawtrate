@@ -287,26 +287,31 @@ it("#8196: the line beside Refresh says when a refresh drops what was typed", as
   const stays = [PAGE_REFRESH.text, PAGE_REFRESH.more];
   await act(async () => onRefresh(() => {}));
   expect(line()).toEqual(stays);
-  const drops = ["This page changed on another device.", "Refreshing drops what you typed here."];
+  const drops = (field?: string) => [
+    "This page changed on another device.",
+    field
+      ? `Refreshing replaces what you entered in “${field}”.`
+      : "Refreshing drops what you typed here.",
+  ];
   const rain: TypedField[] = [["Rain", "On", true]];
   await act(async () => onTyped(rain, rain));
-  expect(line()).toEqual(drops);
+  expect(line()).toEqual(drops("Rain"));
   await act(async () => onTyped(rain, []));
   expect(line()).toEqual(stays);
   await act(async () => onTyped(null, null));
-  expect(line()).toEqual(drops);
+  expect(line()).toEqual(drops());
   // An entry the app refused stays listed to copy after a refresh, until it is discarded.
   const note: TypedField[] = [["Note", "beans", false]];
   await act(async () => onTyped(note, note));
-  expect(line()).toEqual(drops);
+  expect(line()).toEqual(drops("Note"));
   await act(async () => kept!.entry(appPlace, note)("Not saved."));
   expect(line().slice(-2)).toEqual(stays);
   await act(async () => onTyped([...note, ...rain], [...note, ...rain]));
-  expect(line().slice(-2)).toEqual(drops);
+  expect(line().slice(-2)).toEqual(drops("Rain"));
   await act(async () => onTyped(note, note));
   expect(line().slice(-2)).toEqual(stays);
   await act(async () => kept!.dismiss(appPlace));
-  expect(line()).toEqual(drops);
+  expect(line()).toEqual(drops("Note"));
   await act(async () => onTyped([], []));
   expect(line()).toEqual(stays);
 });

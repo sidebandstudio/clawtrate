@@ -33,6 +33,16 @@
   background: var(--bg-selected);
 }
 
+/* On a card it stands out as Settings' other menus do: lighter than a dark card, darker than a
+   light one. */
+.sp-value > .b-select.cx-pick {
+  background: light-dark(var(--bg-inset), var(--bg-hover));
+}
+
+.sp-value > .b-select.cx-pick:hover {
+  background: light-dark(color-mix(in srgb, var(--bg-inset) 95%, var(--text)), var(--bg-selected));
+}
+
 .b-select.cx-pick span {
   font-size: var(--text-sm);
 }
@@ -284,7 +294,7 @@
   padding: 5px 29px 5px 12px;
   border: 0;
   border-radius: 9px;
-  background: var(--bg-hover);
+  background: light-dark(var(--bg-inset), var(--bg-hover));
   box-shadow: inset 0 0 0 1px var(--border-strong);
   color: var(--text);
   font: inherit;

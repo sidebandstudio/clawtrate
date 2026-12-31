@@ -240,6 +240,7 @@ export class EngineRecord {
   readonly #newId: () => string;
   readonly #thinned: log.ThinnedReplies = new Map();
   readonly #listeners = new Set<EventListener>();
+  readonly #filesListeners = new Set<(botId: string | null) => void>();
   readonly #wakers = new Set<() => void>();
   readonly #outbox: StoredEvent[] = [];
   /** The rows the server last read for its list. A write here without an event drops them. */
@@ -731,7 +732,9 @@ export class EngineRecord {
 
   /** Who saved each memory item and when, which no command or event touches either. */
   memoryRows(): MemoryRows {
-    return memoryRows(this.#db);
+    return memoryRows(this.#db, (file) =>
+      this.filesChanged(file === "profile" ? null : file.split("/")[1]!),
+    );
   }
 
   /** The shared skills' record (`library/rows.ts`). */
@@ -1061,6 +1064,20 @@ export class EngineRecord {
   subscribe(listener: EventListener): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
+  }
+
+  /**
+   * The memory, the skills or the given files of the bot `botId` changed, or, for null, the person's
+   * profile. The files stay the truth and no event says it: the server tells the apps to read again.
+   */
+  filesChanged(botId: string | null): void {
+    for (const listener of this.#filesListeners) listener(botId);
+  }
+
+  /** Calls `listener` with each `filesChanged`, as it happens. */
+  onFilesChanged(listener: (botId: string | null) => void): () => void {
+    this.#filesListeners.add(listener);
+    return () => this.#filesListeners.delete(listener);
   }
 
   thin(now: number): boolean {
