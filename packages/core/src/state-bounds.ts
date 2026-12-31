@@ -2258,6 +2258,7 @@ const task = flagged<Task>()({
   routineRun: object<TaskRoutineRun>()({ id: ID, endedAt: NUMBER, failed: FLAG, brief: FLAG }),
   personAtMac: FLAG,
   loadsTools: FLAG,
+  checkingApp: FLAG,
   limitIn: NUMBER,
   usesMac: FLAG,
   sawMac: FLAG,
