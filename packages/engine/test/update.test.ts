@@ -3,7 +3,13 @@
 // through a fetch stand-in. Nothing is fetched from anywhere; the service's programs and
 // `codesign` are stand-ins; only `tar` is the system's own.
 import { execFileSync, spawn } from "node:child_process";
-import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import {
+  createHash,
+  createPublicKey,
+  generateKeyPairSync,
+  sign,
+  type KeyObject,
+} from "node:crypto";
 import fs, {
   chmodSync,
   cpSync,
@@ -110,6 +116,7 @@ const keyPair = () => {
 };
 const KEY = keyPair();
 const OTHER = keyPair();
+const SPARE = keyPair();
 
 const signature = (bytes: Buffer, key: KeyObject = KEY.privateKey): Buffer =>
   Buffer.from(`${sign(null, bytes, key).toString("base64")}\n`);
@@ -1996,13 +2003,38 @@ describe("update", () => {
 });
 
 describe("the keys", () => {
-  it("are exactly the release's one key, in a module of its own", async () => {
+  it("are exactly the release's key and its spare, in that order, in a module of their own", async () => {
     expect(UPDATE_KEYS).toEqual([
       "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAI0uuwTIWBmSsmnOkEr2n29q10RrY+6lIOAnZJ27TqSM=\n-----END PUBLIC KEY-----\n",
+      "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/fa1k3czkiu2V5u0Wyr+N0u9uvOa97Z8OYRMaErDxI0=\n-----END PUBLIC KEY-----\n",
     ]);
+    for (const pem of UPDATE_KEYS) {
+      expect(createPublicKey(pem).asymmetricKeyType).toBe("ed25519");
+    }
     expect(Object.keys(await import("../src/update-keys.ts"))).toEqual(["UPDATE_KEYS"]);
     expect(UPDATE_KEYS).not.toContain(KEY.pem);
     expect(UPDATE_FEED).toBe("https://clawtrate.dev/updates/engine/feed.json");
+  });
+
+  const keys = [KEY.pem, SPARE.pem];
+
+  it.each([
+    ["first", KEY],
+    ["second", SPARE],
+  ])("#9003: with two listed, a feed signed by the %s is taken", async (_which, by) => {
+    const s = stand();
+    const feed = serve(s, systemPackage("2.0.0"));
+    s.bodies.set(`${FEED}.sig`, signature(feed, by.privateKey));
+    expect(await s.update(["--json"], { keys })).toBeUndefined();
+    expect(JSON.parse(s.printed())).toEqual({ updated: true, from: "1.0.0", to: "2.0.0" });
+  });
+
+  it("#9003: with two listed, a feed signed by a key not on the list is refused", async () => {
+    const s = stand();
+    const feed = serve(s, systemPackage("2.0.0"));
+    s.bodies.set(`${FEED}.sig`, signature(feed, OTHER.privateKey));
+    expect(await s.update(["--json"], { keys })).toBe("bad-signature");
+    expect(s.fetched).not.toContain(PACKAGE);
   });
 });
 
