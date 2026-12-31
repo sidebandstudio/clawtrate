@@ -1,7 +1,7 @@
 // A note or file that can't be read when a bot comes over from a made-up OpenClaw home: it is that
 // bot's alone, the list says it again on every look, and once it can be read it comes without
 // bringing a chat twice or taking back a change made here.
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -67,9 +67,9 @@ async function engine(root: string, env: Record<string, string> = {}) {
 }
 
 /** Keeps the file at `path` from being read, until the function given back lets it. */
-function lock(path: string) {
+function lock(path: string, mode = 0o644) {
   chmodSync(path, 0);
-  const open = () => chmodSync(path, 0o644);
+  const open = () => chmodSync(path, mode);
   onTestFinished(open);
   return open;
 }
@@ -127,5 +127,50 @@ it.runIf(canLock)(
     expect((await e.list())[0]!.left.filesUnreadable).toBe(1);
     unlock();
     expect((await e.list())[0]).toMatchObject({ left: { filesUnreadable: 0 }, new: { files: 1 } });
+  },
+);
+
+/** The folder at `path`, kept from being opened. */
+function lockFolder(path: string) {
+  mkdirSync(path, { recursive: true });
+  return lock(path, 0o755);
+}
+
+it.runIf(canLock).each([
+  ["workspace/memory/private", { filesUnreadable: 1 }],
+  ["workspace/IDENTITY.md", { filesUnreadable: 1 }],
+  // With the three of the later places: one of them may have the name of a skill in there.
+  ["workspace/skills", { skillsUnreadable: 4 }],
+  ["workspace/skills/brew", { skillsUnreadable: 1 }],
+  ["workspace", { workspacesNotFound: 1 }],
+  ["agents/main", { unreadableStores: 2 }],
+] as const)(
+  "#8564: one part of an OpenClaw home that can't be opened (%s) keeps no other part back",
+  async (rel, left) => {
+    const made = makeHome();
+    if (rel.endsWith(".md")) lock(join(made.dir, rel));
+    else lockFolder(join(made.dir, rel));
+    const e = await engine(made.root, { OPENCLAW_STATE_DIR: made.dir });
+    expect((await e.list()).map((bot) => bot.name)).toEqual(["Pebble", "Scout"]);
+    const [pebble, scout] = await e.bringOver();
+    expect(pebble!.left).toMatchObject(left);
+    expect(scout!.came.files).toBeGreaterThan(0);
+  },
+);
+
+it.runIf(canLock).each([
+  ["memories", { filesUnreadable: 2 }],
+  ["skills/brew", { skillsUnreadable: 1 }],
+  ["cron", { unreadableSchedules: 1 }],
+] as const)(
+  "#8564: one folder of a Hermes home that can't be opened (%s) keeps no other part back",
+  async (rel, left) => {
+    const made = makeHermesHome();
+    lockFolder(join(made.dir, rel));
+    const e = await engine(made.root);
+    const [atlas, , writer] = await e.bringOver();
+    expect(atlas!.left).toMatchObject(left);
+    expect(atlas!.came).toMatchObject({ chats: 3 });
+    expect(writer!.came.files).toBe(1);
   },
 );

@@ -5,7 +5,7 @@ import { countChats, readChats } from "./chats.ts";
 import { readConfig, type AgentEntry, type HomeConfig } from "./config.ts";
 import { withDatabase, type GaveUp } from "./database.ts";
 import { readFileChats } from "./file-chats.ts";
-import { WHY, entries, findInside, isDir, readText } from "./files.ts";
+import { WHY, entriesOrNone, findInside, isDir, readText } from "./files.ts";
 import { parseIdentity } from "./identity.ts";
 import {
   builtRoot,
@@ -198,6 +198,7 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
       eventsOverLimit: 0,
       workspacesNotFound: 0,
       filesUnreadable: 0,
+      unreadableSchedules: 0,
     };
     const counted = [
       ...skipped.filter((entry) => owns(entry.bot)),
@@ -313,7 +314,7 @@ function gatewayBotOf(
 function reportRemovedBots(context: Context, roster: Map<string, AgentEntry>): void {
   const agents = findInside(context.dir, "agents");
   if (!isDir(agents)) return;
-  for (const entry of entries(agents.path)) {
+  for (const entry of entriesOrNone(agents.path)) {
     if (!entry.isDirectory() || roster.has(entry.name)) continue;
     const chats = countChats(context.dir, agentDb(entry.name), context.gaveUp);
     if (typeof chats === "object" && chats.why === WHY.missing) continue;

@@ -23,12 +23,21 @@ export type SkillPlace = {
 
 const MAX_SKILL_BYTES = 1024 * 1024;
 
-/** One that is another by now, or that comes behind such a one: the next import looks again. */
+/** One that is another by now, that can't be opened, or that comes behind such a one: the next import looks again. */
 export const changedSkill = (what: string, where: string): Skipped => ({
   what,
   where,
   why: WHY.changed,
   left: "skillsUnreadable",
+  count: 1,
+});
+
+/** A link where a skill's folder belongs: never followed, so the person is told. */
+export const linkedSkill = (where: string): Skipped => ({
+  what: "skill",
+  where,
+  why: WHY.link,
+  left: "linkedFiles",
   count: 1,
 });
 
@@ -59,17 +68,19 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
     for (const entry of found) {
       const dir = join(folder.path, entry.name);
       if (!entry.isDirectory()) {
-        skipped.push({
-          what: "skill",
-          where: dir,
-          why: entry.isSymbolicLink() ? WHY.link : WHY.notTaken,
-        });
+        skipped.push(
+          entry.isSymbolicLink()
+            ? linkedSkill(dir)
+            : { what: "skill", where: dir, why: WHY.notTaken },
+        );
         continue;
       }
       const own = andFolder(folders, dir);
       const main = findInside(dir, "SKILL.md");
       const body = own && readText(dir, "SKILL.md", MAX_SKILL_BYTES, own);
-      const wasThere = isFile(main) && main.stat.size <= MAX_SKILL_BYTES;
+      const wasThere = isFile(main)
+        ? main.stat.size <= MAX_SKILL_BYTES
+        : "why" in main && main.why === WHY.unreadable;
       if (own === undefined || !unchanged(own) || (body === undefined && wasThere)) {
         skipped.push(changedSkill("skill", dir));
         changed.add(entry.name);
