@@ -367,7 +367,7 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
     writeFileSync(join(folder, "plan.md"), NOTES);
     e.plan(() => [[changed("first", [{ path: "plan.md", kind: "made" }])]]);
     await turn(e.peer, taskId, 1);
-    return { ...e, taskId };
+    return { ...e, folder, taskId };
   }
 
   it("#6400: an engine opens and works while its helper still starts, and a file a run made opens once the helper has checked it", async () => {
@@ -419,6 +419,28 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
       refused: "That file is not one the task changed.",
     });
     expect((await readAll(e.peer, taskId, "kept.md", 3)).bytes).toBe(NOTES);
+    expect(starts).toEqual(["helper"]);
+  }, 40_000);
+
+  it("#8703: a file whose late check came after its run ended stays the bot's when a program saves a new one over it", async () => {
+    const resume = join(tempDir("engine-late-helper-"), "resume");
+    const waits = `while (![IO.File]::Exists('${resume.replaceAll("'", "''")}')) { [Threading.Thread]::Sleep(20) }`;
+    const starts = replaceHelper((own) => `${waits}\n${own}`);
+    const looks = vi.spyOn(await import("../src/bots/hold-windows.ts"), "onceHelperAnswers");
+    onTestFinished(() => looks.mockRestore());
+    // The run waits up to ten seconds for the helper before it goes on.
+    const { folder, peer, taskId } = await reported();
+    await vi.waitFor(() => expect(looks).toHaveBeenCalledTimes(1));
+    writeFileSync(resume, "");
+    // Nobody opened the list or the file.
+    expect(await looks.mock.results[0]!.value).toBe(true);
+    const saved = "saved again";
+    writeFileSync(join(folder, "new.tmp"), saved);
+    renameSync(join(folder, "new.tmp"), join(folder, "plan.md"));
+    const page = await read(peer, "task.files", { taskId });
+    expect(page).toMatchObject({ files: [{ path: "plan.md", present: true, size: saved.length }] });
+    expect(page.unchecked).toBeUndefined();
+    expect((await readAll(peer, taskId, "plan.md", 20)).bytes).toBe(saved);
     expect(starts).toEqual(["helper"]);
   }, 40_000);
 

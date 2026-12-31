@@ -1945,42 +1945,35 @@ const CHECKED_AT_ONCE = 20;
 /**
  * As a run ends, checks its task's files whose check had no answer, by the rule of `task.files`, so
  * one saved anew later stays the bot's. Each run's end looks once: what gets no answer then waits
- * for the next, or for a list or a read. Gives what stops it.
+ * for the next, or for a list or a read.
  */
-export function checkReportedFiles(record: EngineRecord, botsRoot: string): () => void {
+export function checkReportedFiles(record: EngineRecord, botsRoot: string): void {
   const ended = new Set<string>();
   let looking = false;
-  let stopped = false;
   const look = async (taskId: string): Promise<void> => {
-    for (let before = Number.MAX_SAFE_INTEGER; ;) {
-      // The run's end, and whatever else waits, goes first.
-      await new Promise((go) => setImmediate(go));
-      const rows = stopped ? [] : record.uncheckedChanges(taskId, before, CHECKED_AT_ONCE);
-      if (rows.length === 0) return;
+    let before = Number.MAX_SAFE_INTEGER;
+    let rows: Payload[];
+    while ((rows = record.uncheckedChanges(taskId, before, CHECKED_AT_ONCE)).length > 0) {
+      const { id, bot_id } = rows.at(-1)!;
       const answered = await onceHelperAnswers(
-        () =>
-          !stopped &&
-          !factsAt(record, botsRoot, String(rows[0]!.bot_id), rows).some((fact) => fact?.unchecked),
+        () => !factsAt(record, botsRoot, String(bot_id), rows).some((fact) => fact?.unchecked),
       );
       if (!answered) return;
-      before = Number(rows.at(-1)!.id);
+      before = Number(id);
     }
   };
-  const unsubscribe = record.subscribe(async ({ kind, taskId }) => {
+  record.subscribe(async ({ kind, taskId }) => {
     if (kind !== "turn.ended" || taskId === null) return;
     ended.add(taskId);
     if (looking) return;
     looking = true;
     for (const each of ended) {
       ended.delete(each);
+      // The record may have closed meanwhile: then a later look finds the same rows.
       await look(each).catch(() => {});
     }
     looking = false;
   });
-  return () => {
-    stopped = true;
-    unsubscribe();
-  };
 }
 
 /**

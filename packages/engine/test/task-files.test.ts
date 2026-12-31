@@ -521,6 +521,13 @@ describe("a task's files", () => {
     expect(listed).toMatchObject({ files: gone });
     expect(listed).not.toHaveProperty("unchecked");
     for (const path of names) expect(await open(path)).toEqual({ refused: FILE_GONE });
+    // Nor is one read that comes just after the check found nothing.
+    check.mockImplementation(() => () => {
+      writeFileSync(at("deleted.md"), "put there by someone else");
+      return true;
+    });
+    expect(await open("deleted.md")).toEqual({ refused: FILE_GONE });
+    check.mockImplementation(() => () => true);
     for (const name of names) writeFileSync(at(name), "put there by someone else");
     expect(await page()).toEqual({ files: [], next: null, complete: true, unchecked: 3 });
     for (const path of names)

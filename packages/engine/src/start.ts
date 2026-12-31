@@ -657,7 +657,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let suggested = options.port;
   const folderReads = new Map<AbortSignal, Promise<unknown>>();
   let closeFolderReads: ReturnType<typeof prepareFolderReads> | undefined;
-  let stopChecking = (): void => {};
 
   const folderChecks = new AbortController();
   const shutDown = async (): Promise<void> => {
@@ -667,7 +666,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     stopThinning();
     stopWaiting();
     asked?.close();
-    stopChecking();
     // From here no folder read waits for a helper to start.
     const rest = Promise.withResolvers<void>();
     const folderReadsClosed = closeFolderReads?.(rest.promise);
@@ -1171,7 +1169,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       options.control?.platform === "linux" &&
       !tools.computer &&
       virtualScreen(env, record, names.own);
-    stopChecking = checkReportedFiles(record, botsRoot);
+    checkReportedFiles(record, botsRoot);
     server = await startEngineServer({
       skillSamples: env.CLAWTRATE_SKILL_SAMPLES === "1",
       lostFiles,
