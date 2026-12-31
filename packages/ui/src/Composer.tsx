@@ -240,6 +240,7 @@ import {
   folderExplains,
   folderWords,
   openQuestion,
+  ON_ITS_WAY_WORDS,
   mustChoose,
   secretAsked,
   sendName,
@@ -1985,7 +1986,7 @@ export function Composer({
    * another bot, as either would then go where the other does.
    */
   const boxTaken = useCallback(
-    (to: HandTo | null, queuedOn: string | null) => {
+    (to: HandTo | null, queuedOn: string | null, apart = false) => {
       if (boxAnswers(queuedOn)) return true;
       const home = draftHome(draftNow.current);
       // A send empties this window's box. Another window may since have filled it for a
@@ -1999,7 +2000,7 @@ export function Composer({
       if (kept.words.trim() && (otherAnswer || otherBot)) return true;
       const words = readDraft(home).trim() !== "";
       const goes = readDraftHandTo(home);
-      if (goes?.botId === to?.botId) return false;
+      if (!apart && goes?.botId === to?.botId) return false;
       const at = home.indexOf("|");
       return (
         words ||
@@ -2079,7 +2080,7 @@ export function Composer({
         keptOut.current = true;
         return why;
       }
-      if (!there && (behind || boxTaken(send.handTo, queuedOn))) return why;
+      if (!there && (behind || boxTaken(send.handTo, queuedOn, send.checking))) return why;
       if (!there) {
         returnDraftApp(home, send.app);
         if (send.text !== "") restoreSent(send.at, send.text);
@@ -3438,6 +3439,12 @@ export function Composer({
         // The browser lost its host, which may have it: it is asked for once that is back.
         const cut = error instanceof HostReplyLost;
         if (cut && keptSend?.leaves()) return;
+        // Take back after a lost reply can end the call before the engine settles the
+        // original send id. Keep its files with it, outside the next draft.
+        if (unsureSend(error) && goingTo === null && how !== "new-task" && keptSend) {
+          const pending = asked ? [...taken, attachedAs(asked)] : taken;
+          if (keptSend.leaves(true, pending.map(asKept))) return;
+        }
         if (!cut && !unsureSend(error)) neverWent();
         const week = refusedWeekLimit(error);
         const reader =
@@ -6073,11 +6080,11 @@ export function ShelfRow({
   const going = message.onItsWay === true;
   const label = going
     ? message.unanswered
-      ? "Send unconfirmed"
+      ? ON_ITS_WAY_WORDS.unconfirmed
       : message.takingBack
         ? "Taking it back…"
         : message.carried === "waiting"
-          ? "Sends when reconnected"
+          ? ON_ITS_WAY_WORDS.unconfirmed
           : message.carried === "again"
             ? "Sending again…"
             : "Sending"

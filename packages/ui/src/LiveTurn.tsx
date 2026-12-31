@@ -205,7 +205,11 @@ export function OutgoingBubble({
       else if (!connected || message.carried === "waiting")
         caption = (
           <>
-            <span>Sends when reconnected</span>
+            <span>
+              {message.carried === "waiting"
+                ? ON_ITS_WAY_WORDS.unconfirmed
+                : "Sends when reconnected"}
+            </span>
             {goes && takeBack}
           </>
         );

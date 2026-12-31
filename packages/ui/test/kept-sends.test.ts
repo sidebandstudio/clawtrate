@@ -2207,6 +2207,46 @@ const drafted = (engine: string) => ({
   to: readDraftHandTo(`engine:${engine}|t1`),
   files: keptFilesOf(`engine:${engine}`, "t1").map(({ info }) => info?.id),
 });
+it.each(["sent", "not-sent"] as const)(
+  "#6470: Take back after a lost answer keeps the file and newer draft separate across restart until %s",
+  async (found) => {
+    const engine = engineId();
+    const home = `engine:${engine}|t1`;
+    ordinary(engine);
+    const other = `engine:${engine}|t2`;
+    writeDraft(other, "Another task");
+    const at = await box(engine, (command) => {
+      if (command.type === "sendMessage") throw unanswered();
+      if (command.type === "findSent") return { found: "unsure" };
+    });
+    await at.press();
+    const [command] = sends(at.sent);
+    expect(command).toMatchObject({ text: "Still typing", attachmentIds: ["mine"] });
+    const sendId = command!.sendId;
+    expect(sendId).toBeTruthy();
+    expect(waitingSends([home])).toMatchObject([
+      { asked: true, send: { id: sendId, files: [{ info: { id: "mine" } }] } },
+    ]);
+    expect(at.value()).toBe("");
+    await at.online(false);
+    await at.type("A new draft");
+    await at.close();
+    const again = await box(engine, () => ({ found }));
+    expect(again.sent).toContainEqual({ type: "findSent", key: "t1", sendId });
+    expect(sends(again.sent)).toEqual([]);
+    expect(drafted(engine)).toEqual({ words: "A new draft", to: null, files: [] });
+    await again.type("");
+    expect(drafted(engine)).toEqual(
+      found === "sent"
+        ? { words: "", to: null, files: [] }
+        : { words: "Still typing", to: null, files: ["mine"] },
+    );
+    expect(readDraft(other)).toBe("Another task");
+    expect(sendings()).toEqual([]);
+    await again.close();
+  },
+);
+
 const lostReply = () => new HostReplyLost();
 /** Loses the answer to each take-back named here, counted from the first, once it is done. */
 const losing = (...which: number[]) => {

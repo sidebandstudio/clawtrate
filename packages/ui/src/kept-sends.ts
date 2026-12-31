@@ -71,6 +71,8 @@ export type KeptSend = {
   request?: true;
   unsure?: true;
   repeats?: true;
+  /** A send whose answer was lost. Keep it apart from later drafts until its engine settles it. */
+  checking?: true;
   /** The question it was to wait behind, and not to answer. */
   queueFor?: string;
   /** Why it is back, while it waits for the box to be free (`boxTaken`). */
@@ -246,9 +248,14 @@ export function keepSend(key: string, send: KeptSend) {
      * Its answer can't come any more: it stays kept, to be asked for. `unsure`: and its chat says so
      * meanwhile. False with none kept.
      */
-    leaves(unsure = false) {
-      if (ended || !kept) return false;
-      if (unsure && !put(name, { ...now, unsure: true })) return false;
+    leaves(unsure = false, files = now.files) {
+      if (ended || mine.dropped || !kept) return false;
+      if (unsure) {
+        const waiting: KeptSend = now.request
+          ? { ...now, unsure: true }
+          : { ...now, files, emptied: true, checking: true };
+        if (!put(name, waiting)) return false;
+      }
       left.add(send.id);
       end();
       if (unsure) {
@@ -420,7 +427,7 @@ export const waitingSends = (keys: readonly string[]): WaitingSend[] =>
     if (said) return [{ name, send: { ...send, said } }];
     if (send.unsure) return [{ name, send: { ...send, said: UNKNOWN }, unsure: true }];
     // One the box still holds is there to read.
-    if (!send.emptied || (unsaid.get(send.id)?.since ?? 0) < SLOW_MS) return [];
+    if (!send.checking && (!send.emptied || (unsaid.get(send.id)?.since ?? 0) < SLOW_MS)) return [];
     return [{ name, send: { ...send, said: CHECKING }, asked: true }];
   });
 /** What asks the host for one of the chat `key`. */
@@ -562,7 +569,7 @@ async function recoverOnce(
   settle: Settle,
   stored: () => void,
 ): Promise<boolean> {
-  /** False while nobody can say of a first request: it stays apart from the box. */
+  /** False while an unconfirmed send stays apart from the box. */
   const over = async (name: string, kept: KeptSend): Promise<boolean> => {
     // One known already, with no room to say it: its engine isn't asked again.
     const known = kept.said ?? unwritten.get(kept.id);
@@ -570,6 +577,9 @@ async function recoverOnce(
     const became: Became = known || send.newTask ? { found: "unsure" } : await askFor(send, ask);
     // Gone meanwhile: with its chat, or given back in another window.
     if (read(name) === null) return true;
+    // Taking it back offline can end the send before the engine answers. A timeout
+    // or another lost connection still says nothing about delivery.
+    if (kept.checking && !known && became.found === "unsure") return false;
     if (kept.request && became.found === "unsure") {
       const repeats = became.repeats === true;
       if (!kept.unsure || (repeats && !kept.repeats))

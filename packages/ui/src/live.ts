@@ -1209,6 +1209,7 @@ export function couldNotStart(message: OutgoingMessage): boolean {
  * again, or hears nothing.
  */
 export const ON_ITS_WAY_WORDS = {
+  unconfirmed: "Send unconfirmed",
   takingBack: "Taking it back…",
   again: "Sending again…",
   still: "Still sending…",
