@@ -120,6 +120,10 @@
   margin: -6px 0 12px 78px;
 }
 
+.providers-card > li > .button + .button {
+  margin-left: 8px;
+}
+
 /* A bot's face, in the shared row's mark. */
 .sp-icon:has(> .providers-bot-face) {
   width: 33px;

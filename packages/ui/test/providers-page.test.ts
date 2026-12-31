@@ -19,6 +19,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { HelpProvider } from "../src/help-context.tsx";
 import { requestProvidersPage, setProvidersPageHandler } from "../src/bots/providers-page.ts";
 import { useProvidersSection } from "../src/bots/ProvidersSection.tsx";
 import { ProviderRow } from "../src/settings/ProvidersPage.tsx";
@@ -127,16 +128,19 @@ function draw(state: ClawtrateState, child: ReactElement): string {
 function providers(state: ClawtrateState, bots: Bot[] = BOTS, account: string | null = null) {
   return draw(
     state,
-    createElement(Settings, {
-      connection: state.connection,
-      info,
-      accounts: state.accounts,
-      bots,
-      waitingMessages: "",
-      initialSection: "accounts",
-      initialAccount: account,
-      updateReading: {} as never,
-      onClose: () => {},
+    createElement(HelpProvider, {
+      open: () => {},
+      children: createElement(Settings, {
+        connection: state.connection,
+        info,
+        accounts: state.accounts,
+        bots,
+        waitingMessages: "",
+        initialSection: "accounts",
+        initialAccount: account,
+        updateReading: {} as never,
+        onClose: () => {},
+      }),
     }),
   );
 }
@@ -303,6 +307,29 @@ describe("Settings › Providers' subscriptions", () => {
       '<span data-tone="warn">',
       "Used up for now",
     ]);
+  });
+
+  it("#8989: one whose program couldn't be checked has Get help beside Check again; one that doesn't start has Set up in its place, for who may use it", () => {
+    const state = folded();
+    /** The buttons after Codex's own row, with its program as `more` says. */
+    const buttons = (more: Partial<GatewayAccount>, canManage = true) => {
+      const accounts = state.accounts.accounts.map((each) =>
+        each.id === "codex:codex" ? { ...each, status: "unchecked" as const, ...more } : each,
+      );
+      const html = providers({
+        ...state,
+        connection: { ...connection, canManage },
+        engineAgents: agents(),
+        accounts: { ...state.accounts, accounts },
+      });
+      const own = html.slice(html.indexOf('aria-label="Check again for Codex"'));
+      return [...own.slice(0, own.indexOf("</li>")).matchAll(/>([^<]+)<\/button>/gu)].map(
+        ([, words]) => words,
+      );
+    };
+    expect(buttons({})).toEqual(["Check again", "Get help"]);
+    expect(buttons({ doesntStart: true })).toEqual(["Check again", "Set up"]);
+    expect(buttons({ doesntStart: true }, false)).toEqual(["Check again", "Get help"]);
   });
 
   it("#4656: Add account at the title is today's Add, offered where the engine can start a sign-in", () => {

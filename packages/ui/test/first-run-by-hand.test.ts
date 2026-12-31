@@ -524,6 +524,55 @@ describe("#8989: Claude Code that is there and doesn't start", () => {
   });
 });
 
+it("#8989: a program that couldn't be checked has Get help beside Check again, whether or not Clawtrate installs it, and one that needs a plan doesn't", () => {
+  const buttons = (
+    agent: EngineAgent["agent"],
+    state: EngineAgent["state"],
+    repair?: Parameters<typeof FirstRun>[0]["repair"],
+  ) => {
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(HelpProvider, {
+          open: () => {},
+          children: createElement(FirstRun, {
+            agents: [row(agent, state)],
+            ...{ accounts: [], computer: "this Mac", first: false },
+            ...{ onStart: () => {}, onClose: () => {}, ...(repair && { repair }) },
+          }),
+        }),
+      }),
+    );
+    // The run's own page is one card, ending above Back.
+    const own = html.slice(repair ? 0 : html.indexOf(`data-agent="${agent}"`));
+    return [
+      ...own
+        .slice(0, own.indexOf(repair ? "fr-foot" : "</li>"))
+        .matchAll(/<button[^>]*>([^<]+)<\/button>/gu),
+    ].map(([, words]) => words);
+  };
+  for (const agent of ["claude", "codex", "opencode", "kiro", "copilot"] as const)
+    expect(buttons(agent, "unchecked"), agent).toEqual([W.checkAgain, "Get help"]);
+  expect(buttons("claude", "needs-plan")).toEqual([W.checkAgain]);
+  // The page Sign in opens under a failed run, too.
+  const account = { id: "codex:codex", provider: "codex", subscription: "codex" } as GatewayAccount;
+  for (const [status, more] of [
+    ["unchecked", ["Get help"]],
+    ["needs-plan", []],
+  ] as const) {
+    const press = {
+      checkAgain: () => {},
+      note: () => {},
+      current: () => true,
+      canStop: () => true,
+    };
+    expect(buttons("codex", status, { account, status, ...press })).toEqual([
+      W.checkAgain,
+      ...more,
+    ]);
+  }
+});
+
 describe("Kiro and GitHub Copilot, signed out", () => {
   const shown = (agent: "kiro" | "copilot", signsInBy?: "page" | "code") => {
     const signedOut: EngineAgent = {

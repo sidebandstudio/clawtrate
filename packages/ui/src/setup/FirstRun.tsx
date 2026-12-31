@@ -2316,7 +2316,13 @@ export function FirstRun({
         </span>
       );
     }
-    if (end === null && state !== "looking" && !missing && !signedOut)
+    if (
+      end === null &&
+      state !== "looking" &&
+      (off || state !== "unchecked") &&
+      !missing &&
+      !signedOut
+    )
       end = (
         <Button primary={lead === agent} onClick={() => checkAgain(agent)}>
           {W.checkAgain}
@@ -2332,6 +2338,7 @@ export function FirstRun({
           </div>
           {end}
         </div>
+        {state === "unchecked" && !off && notChecked(row)}
         {(missing || signedOut) && (
           <div className="fr-by-hand">
             {leads && command && (
@@ -2359,6 +2366,18 @@ export function FirstRun({
       </li>
     );
   };
+
+  /** Under a row that couldn't be checked: two buttons beside its line leave a phone no room for it. */
+  const notChecked = ({ agent }: EngineAgent) => (
+    <div className="fr-by-hand">
+      <div className="fr-acts">
+        <Button primary={lead === agent} onClick={() => checkAgain(agent)}>
+          {W.checkAgain}
+        </Button>
+        <GetHelpButton quiet={false} />
+      </div>
+    </div>
+  );
 
   /** A row; `fold` marks one under More agents, coming in or going. */
   const rowOf = (row: EngineAgent, fold?: Fold) => {
@@ -2450,14 +2469,14 @@ export function FirstRun({
           {W.setUp}
         </Button>
       );
-    } else {
-      line = state === "needs-plan" ? W.needsPlan : W.unchecked(facts.name);
+    } else if (state === "needs-plan") {
+      line = W.needsPlan;
       end = (
         <Button primary={lead === agent} onClick={() => checkAgain(agent)}>
           {W.checkAgain}
         </Button>
       );
-    }
+    } else line = W.unchecked(facts.name);
     return (
       <li key={agent} className="fr-agent" data-agent={agent} data-state={state} data-fold={fold}>
         <div className="fr-row">
@@ -2468,6 +2487,7 @@ export function FirstRun({
           </div>
           {end}
         </div>
+        {state === "unchecked" && notChecked(row)}
         {openAgain(row) && <div className="fr-by-hand">{openAgain(row)}</div>}
         {isOpen && <ol className="fr-steps">{openSteps(row)}</ol>}
       </li>
@@ -2552,17 +2572,30 @@ export function FirstRun({
             />
           ) : showStep ? (
             <ol className="fr-card">{openSteps(row)}</ol>
-          ) : isBroken(row) && status !== "looking" ? (
+          ) : status === "unchecked" ? (
             <div className="fr-card">
-              <p className="fr-line" role="status">
-                {W.doesntStart(AGENT_FACTS[row.agent].name)}
-              </p>
-              <InstallAgain
-                row={row}
-                primary
-                checkAgain={() => checkAgain(row.agent)}
-                stillBroken={foundAgain(row)}
-              />
+              <div className="fr-row">
+                <p className="fr-grow fr-line" role="status">
+                  {isBroken(row) ? W.doesntStart(AGENT_FACTS[row.agent].name) : W.unchecked(name)}
+                </p>
+              </div>
+              {isBroken(row) ? (
+                <InstallAgain
+                  row={row}
+                  primary
+                  checkAgain={() => checkAgain(row.agent)}
+                  stillBroken={foundAgain(row)}
+                />
+              ) : (
+                <div className="fr-by-hand">
+                  <div className="fr-acts">
+                    <Button primary onClick={repair.checkAgain}>
+                      {W.checkAgain}
+                    </Button>
+                    <GetHelpButton quiet={false} />
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className="fr-card fr-row">
@@ -2573,9 +2606,7 @@ export function FirstRun({
                     ? W.needsPlan
                     : status === "ready"
                       ? W.ready
-                      : signedOut
-                        ? W.notSignedIn
-                        : W.unchecked(name)}
+                      : W.notSignedIn}
               </p>
               {status !== "looking" && status !== "ready" && (
                 <Button primary onClick={repair.checkAgain}>
