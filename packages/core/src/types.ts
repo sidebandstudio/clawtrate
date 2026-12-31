@@ -367,6 +367,8 @@ export type ConnectionState = {
   savedAnswers?: number;
   /** On an engine with a team: this person's role may not change the turn limit. */
   cantSetTurnLimit?: true;
+  /** The engine will compare the new reply limit with the number the device reviewed. */
+  checksTurnLimit?: true;
   /**
    * On an engine with a team: its computer is an Owner's to run, with its subscriptions, programs,
    * updates, codes, devices and other computers, and this person is none.

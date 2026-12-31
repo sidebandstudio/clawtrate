@@ -1893,6 +1893,7 @@ const connection = object<ConnectionState>()({
   }),
   ownersDevice: FLAG,
   cantSetTurnLimit: FLAG,
+  checksTurnLimit: FLAG,
   cantRunComputer: FLAG,
   ownersAlone: FLAG,
   onlyReads: FLAG,

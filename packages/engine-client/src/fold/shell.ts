@@ -689,6 +689,7 @@ export function foldShell(
   const runsHeld = shell.runsHeld === true;
   const reviews = shell.reviewsStarts === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
+  const checksTurnLimit = shell.checksTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
   const ownersAlone = shell.ownersAlone === true;
   // A device that is nobody's changes nothing that `manage` lets one change.
@@ -701,6 +702,7 @@ export function foldShell(
     ownersDevice === (state.connection.ownersDevice === true) &&
     savedAnswers === state.connection.savedAnswers &&
     cantSetTurnLimit === (state.connection.cantSetTurnLimit === true) &&
+    checksTurnLimit === (state.connection.checksTurnLimit === true) &&
     cantRunComputer === (state.connection.cantRunComputer === true) &&
     ownersAlone === (state.connection.ownersAlone === true) &&
     onlyReads === didOnlyRead &&
@@ -777,6 +779,7 @@ export function foldShell(
     ownersDevice: _was,
     savedAnswers: _saved,
     cantSetTurnLimit: _limit,
+    checksTurnLimit: _checksLimit,
     cantRunComputer: _runs,
     ownersAlone: _alone,
     onlyReads: _reads,
@@ -820,6 +823,7 @@ export function foldShell(
             ...(ownersDevice && { ownersDevice }),
             ...(savedAnswers !== undefined && { savedAnswers }),
             ...(cantSetTurnLimit && { cantSetTurnLimit }),
+            ...(checksTurnLimit && { checksTurnLimit }),
             ...(cantRunComputer && { cantRunComputer }),
             ...(ownersAlone && { ownersAlone }),
             ...(onlyReads && { onlyReads }),

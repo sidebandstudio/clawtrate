@@ -4897,6 +4897,8 @@ export interface Shell {
    * shows the limit and who may change it. Absent for everyone else, and from an older engine.
    */
   cantSetTurnLimit?: true;
+  /** The engine will compare the new reply limit with the number the device reviewed. */
+  checksTurnLimit?: true;
   /**
    * With a team, to a connection whose role leaves the engine's computer to an Owner: its programs,
    * subscriptions and updates, where a bot works, and the codes, devices and other computers. Its app

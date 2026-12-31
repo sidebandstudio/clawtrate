@@ -1603,6 +1603,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             savedAnswers: lastDeletion,
           }),
         ...(!setsTurnLimit(connection) && { cantSetTurnLimit: true as const }),
+        checksTurnLimit: true,
         ...(!runsComputer(viewer.standing) && { cantRunComputer: true as const }),
         ...(!doesOwners(viewer.standing) && { ownersAlone: true as const }),
         ...(seesPeople(connection) && { people: peopleVersion }),
