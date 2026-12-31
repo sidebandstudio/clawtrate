@@ -10,11 +10,10 @@ import {
   isDir,
   isFile,
   readText,
-  skipUnlessMissing,
   unchanged,
   type SeenFolder,
 } from "../files.ts";
-import { changedSkill, frontMatter } from "../skills.ts";
+import { changedSkill, frontMatter, leaveSkills, linkedSkill } from "../skills.ts";
 import type { OpenClawSkill, Skipped } from "../types.ts";
 import type { SkillSettings } from "./settings.ts";
 import { HERMES_WHY } from "./why.ts";
@@ -49,7 +48,7 @@ export function readHermesSkills(
   const skills: OpenClawSkill[] = [];
   const top = findInside(profile, "skills");
   if (!isDir(top)) {
-    skipUnlessMissing(skipped, "skills", join(profile, "skills"), top);
+    leaveSkills(skipped, join(profile, "skills"), top);
     return skills;
   }
   if (settings.externalDirs > 0) {
@@ -67,7 +66,7 @@ export function readHermesSkills(
       return void skipped.push(changedSkill("skills", dir));
     for (const entry of found) {
       const path = join(dir, entry.name);
-      if (entry.isSymbolicLink()) skipped.push({ what: "skill", where: path, why: WHY.link });
+      if (entry.isSymbolicLink()) skipped.push(linkedSkill(path));
       else if (!entry.isDirectory() || EXCLUDED.has(entry.name))
         skipped.push({
           what: entry.isDirectory() ? "folder" : "file",
@@ -83,6 +82,8 @@ export function readHermesSkills(
     const own = andFolder(above, dir);
     const file = findInside(dir, "SKILL.md");
     if ("why" in file && file.why === WHY.missing) return walk(dir, own);
+    if ("why" in file && file.why === WHY.unreadable)
+      return void skipped.push(changedSkill("skill", dir));
     if (!isFile(file) || file.stat.size > MAX_SKILL_BYTES) {
       skipped.push({ what: "skill", where: dir, why: "why" in file ? file.why : WHY.unreadable });
       return;

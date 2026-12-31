@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { inTurns } from "../bots/files.ts";
 import { mailbox } from "./record.ts";
@@ -139,15 +140,32 @@ const whenThere = (value: unknown) => {
   }
 };
 
+/**
+ * A Gmail search with each day in it as the second it begins on this computer's clock, as Gmail's
+ * own search box means it. Gmail's API reads a date as midnight Pacific time instead:
+ * https://developers.google.com/workspace/gmail/api/guides/filtering
+ */
+const daysHere = (query: string): string =>
+  query.replace(
+    /\b(after|before):(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?![\d/-])/gi,
+    (_, operator: string, year: string, month: string, day: string) =>
+      `${operator}:${new Date(Number(year), Number(month) - 1, Number(day)).getTime() / 1000}`,
+  );
+
 const header = (headers: unknown, name: string) =>
   list(headers)
     .map(record)
     .find((each) => typeof each.name === "string" && each.name.toLowerCase() === name)?.value;
 
-/** Base64url text decoded in its charset; one this engine doesn't know reads as UTF-8. */
-function decoded(data: unknown, charset = "utf-8"): string {
+/**
+ * Base64url text decoded in its charset; one this engine doesn't know reads as UTF-8. `inline`: text
+ * in the message itself, which Gmail has turned into UTF-8 while its header still names the sender's
+ * charset. Text it stores apart comes as the sender wrote it.
+ */
+function decoded(data: unknown, charset: string, inline: boolean): string {
   if (typeof data !== "string" || !/^[A-Za-z0-9_=-]*$/.test(data)) return "";
   const bytes = Buffer.from(data, "base64url");
+  if (inline && isUtf8(bytes)) return bytes.toString("utf8");
   try {
     return new TextDecoder(charset).decode(bytes);
   } catch {
@@ -162,55 +180,55 @@ function attached(part: Record<string, unknown>): boolean {
   return typeof disposition === "string" && /^\s*attachment\b/i.test(disposition);
 }
 
-/** One of the message's own text parts: in the message itself (`data`), or stored apart (`stored`). */
+/** One of the message's own text parts: its words, or where Gmail stores them apart (`stored`). */
 interface TextPart {
   html: boolean;
   charset: string;
-  data?: string;
+  text: string;
   stored?: string;
 }
+
+const plain = (words: string, html: boolean) => cut(html ? htmlText(words) : words, Infinity);
 
 function textPart(part: Record<string, unknown>, html: boolean): TextPart {
   const type = header(part.headers, "content-type");
   const named =
     typeof type === "string" ? /charset\s*=\s*"?([A-Za-z0-9_.:-]{1,40})/i.exec(type) : null;
-  const body = record(part.body);
-  const stored = body.attachmentId;
-  // Text in the message itself, else text Gmail stores apart: an empty `data` beside an
-  // attachment id is the stored kind, and a part with neither has no text to give.
+  const charset = named?.[1] ?? "utf-8";
+  const { data, attachmentId } = record(part.body);
+  // An empty `data` beside an attachment id is the stored kind.
+  const stored = !data && typeof attachmentId === "string" && googleId(attachmentId);
   return {
     html,
-    charset: named?.[1] ?? "utf-8",
-    ...(typeof body.data === "string" && body.data !== ""
-      ? { data: body.data }
-      : typeof stored === "string" && googleId(stored)
-        ? { stored }
-        : {}),
+    charset,
+    text: plain(decoded(data, charset, true), html),
+    ...(stored && { stored: attachmentId }),
   };
 }
 
 /**
- * The message's own text part: its first plain-text part, else its first HTML part, preferring one
- * whose text is in the message itself to one Gmail stores apart. A file sent with the message is
- * never its text, and neither is anything inside one. Parts nest at most 8 deep, 50 to a part.
+ * The message's own text, in order: a picture between two paragraphs parts them. Of a
+ * `multipart/alternative`, whose parts are one text in several forms, the first plain one that says
+ * anything, else the first HTML one, preferring text in the message itself to text Gmail stores
+ * apart. A file sent with the message is never its text, and neither is anything inside one. Parts
+ * nest at most 8 deep, 50 to a part.
  */
-function textOf(payload: unknown): TextPart | undefined {
-  const found: Partial<Record<"plain" | "html" | "storedPlain" | "storedHtml", TextPart>> = {};
-  const walk = (part: Record<string, unknown>, depth: number) => {
-    if (attached(part)) return;
-    const type = typeof part.mimeType === "string" ? part.mimeType.toLowerCase() : "";
-    if (type === "text/plain" || type === "text/html") {
-      const html = type === "text/html";
-      const text = textPart(part, html);
-      if (text.data !== undefined) found[html ? "html" : "plain"] ??= text;
-      else if (text.stored !== undefined) found[html ? "storedHtml" : "storedPlain"] ??= text;
-      return;
-    }
-    if (depth >= 8) return;
-    for (const child of list(part.parts).slice(0, 50)) walk(record(child), depth + 1);
-  };
-  walk(record(payload), 0);
-  return found.plain ?? found.html ?? found.storedPlain ?? found.storedHtml;
+function textsOf(part: Record<string, unknown>, depth = 0): TextPart[] {
+  if (attached(part)) return [];
+  const type = typeof part.mimeType === "string" ? part.mimeType.toLowerCase() : "";
+  if (type === "text/plain" || type === "text/html") {
+    const own = textPart(part, type === "text/html");
+    return own.text || own.stored ? [own] : [];
+  }
+  if (depth >= 8) return [];
+  const parts = list(part.parts)
+    .slice(0, 50)
+    .map((child) => textsOf(record(child), depth + 1))
+    .filter((texts) => texts.length > 0);
+  if (type !== "multipart/alternative") return parts.flat();
+  const rank = (texts: TextPart[]) =>
+    (texts.some(({ stored }) => stored) ? 2 : 0) + (texts.some(({ html }) => html) ? 1 : 0);
+  return parts.sort((one, other) => rank(one) - rank(other))[0] ?? [];
 }
 
 const ENTITIES: Record<string, string> = {
@@ -502,6 +520,10 @@ export interface CalendarEvent {
   start: string;
   end: string;
   location: string;
+  /** Said only where they hold: this account declined it, it blocks no time, it is off. */
+  declined?: true;
+  free?: true;
+  cancelled?: true;
   description?: string;
   attendees?: string[];
   /** The guest entries Google gave that `attendees` leaves out: past its most, or no address. */
@@ -514,6 +536,9 @@ export interface MailMessage {
   id: string;
   from: string;
   to: string;
+  /** These two only of one message, where it has them. */
+  cc?: string;
+  reply_to?: string;
   subject: string;
   date: string;
   snippet?: string;
@@ -609,6 +634,13 @@ export function googleApi(testOrigin?: string) {
       start: time(each.start),
       end: time(each.end),
       location: cut(each.location, FIELD_CHARS),
+      ...(guests
+        .map(record)
+        .some((one) => one.self === true && one.responseStatus === "declined") && {
+        declined: true as const,
+      }),
+      ...(each.availability === "AVAILABILITY_FREE" && { free: true as const }),
+      ...(each.status === "cancelled" && { cancelled: true as const }),
       ...(full && {
         description: cut(each.description, BODY_CHARS),
         attendees,
@@ -672,13 +704,17 @@ export function googleApi(testOrigin?: string) {
       if (!googleId(id)) throw new GoogleRefused(404);
       return event(await calendar("get_event", { eventId: id }, await access(), signal), true);
     },
-    /** One request finds the ids, then one per message reads its headers. */
+    /**
+     * One request finds the ids, then one per message reads its headers. `more`: Gmail has others
+     * that match.
+     */
     async search(
       access: () => Promise<string>,
       search: { query: string; max: number },
       signal: AbortSignal,
-    ): Promise<MailMessage[]> {
-      const query = new URLSearchParams({ q: search.query, maxResults: String(search.max) });
+    ): Promise<{ messages: MailMessage[]; more: boolean }> {
+      const q = daysHere(search.query);
+      const query = new URLSearchParams({ q, maxResults: String(search.max) });
       const found = await call("gmail", `/users/me/messages?${query}`, await access(), signal);
       const ids = list(found.messages)
         .slice(0, search.max)
@@ -693,7 +729,7 @@ export function googleApi(testOrigin?: string) {
         const item = await call("gmail", path, await access(), signal);
         messages.push({ ...message(item), snippet: cut(item.snippet, FIELD_CHARS) });
       }
-      return messages;
+      return { messages, more: Boolean(found.nextPageToken) };
     },
     /** The message, then, when its own text is stored apart, that text: never a file sent with it. */
     async message(
@@ -704,16 +740,27 @@ export function googleApi(testOrigin?: string) {
       if (!googleId(id)) throw new GoogleRefused(404);
       const path = `/users/me/messages/${encodeURIComponent(id)}`;
       const item = await call("gmail", `${path}?format=full`, await access(), signal);
-      const part = textOf(item.payload);
-      let data = part?.data;
-      if (part?.stored !== undefined) {
+      const headers = record(item.payload).headers;
+      const cc = cut(header(headers, "cc"), FIELD_CHARS);
+      const replyTo = cut(header(headers, "reply-to"), FIELD_CHARS);
+      const texts = textsOf(record(item.payload));
+      let body = texts
+        .map(({ text }) => text)
+        .filter(Boolean)
+        .join("\n");
+      const [part] = texts;
+      if (!body && part?.stored !== undefined) {
         const stored = `${path}/attachments/${encodeURIComponent(part.stored)}`;
         const answer = await call("gmail", stored, await access(), signal);
         if (typeof answer.data !== "string") throw new GoogleRefused(0);
-        data = answer.data;
+        body = plain(decoded(answer.data, part.charset, false), part.html);
       }
-      const words = part ? decoded(data, part.charset) : "";
-      return { ...message(item), body: cut(part?.html ? htmlText(words) : words, BODY_CHARS) };
+      return {
+        ...message(item),
+        ...(cc && { cc }),
+        ...(replyTo && { reply_to: replyTo }),
+        body: cut(body, BODY_CHARS),
+      };
     },
     /** Only Gmail's drafts create call. It never sends. */
     async draft(access: string, raw: string, signal: AbortSignal): Promise<void> {

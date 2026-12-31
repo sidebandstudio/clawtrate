@@ -5,6 +5,7 @@ import type {
   MemoryScope,
   ReferenceOrigin,
 } from "@clawtrate/core";
+import { splitSkill } from "@clawtrate/engine/skill-file";
 import {
   CLEAR_CHANGES,
   fileGoneTitle,
@@ -45,9 +46,14 @@ export function plainName(name: string, fallback: string): string {
 export const stepsNameOf = (name: string | null) =>
   plainName((name ?? "").replace(/\.[^.]*$/, "").toLowerCase(), "steps");
 
-/** The first line of the text, for a skill's "when to use it", cut to fit. */
-export const firstLine = (text: string) =>
-  (text.split("\n").find((line) => line.trim() !== "") ?? "").trim().slice(0, 120);
+/** A skill's "when to use it": its file's own description, else the text's first line, cut to fit. */
+export function whenOf(text: string): string {
+  const { description, body } = splitSkill(text);
+  return (
+    description.slice(0, STEPS_WHEN_MAX) ||
+    (body.split("\n").find((line) => line.trim() !== "") ?? "").trim().slice(0, 120)
+  );
+}
 
 /** The name a file given from pasted text starts with. */
 export const PASTED_NAME = "notes.txt";
@@ -150,7 +156,7 @@ export function giveReference(
     type: "addBotSkill",
     botId,
     name: stepsName ?? stepsNameOf(file),
-    description: stepsWhen ?? firstLine(text),
+    description: stepsWhen ?? whenOf(text),
     text,
     from,
     stamp,

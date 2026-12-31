@@ -32,7 +32,7 @@ import {
 } from "@clawtrate/agents";
 import { PICTURE_REFUSED } from "@clawtrate/core";
 import { forgetBotChat, keepOthersFiles } from "../chat/tables.ts";
-import { botChanged } from "../checkins/state.ts";
+import { botChanged, endRoutineLanding } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
@@ -387,6 +387,15 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 
 /** How the source of a bot that came from a machine starts (`moveLander`). */
 export const MACHINE_SOURCE = "machine:";
+
+/** Only when an unfinished copy gives up its source for good. */
+export function forgetLandingRoutineRemovals(db: DatabaseSync, id: string): void {
+  const source = db
+    .prepare("SELECT source FROM bots WHERE id = ? AND status = 'removed' AND arrived IS NOT 1")
+    .get(id)?.source;
+  if (typeof source === "string" && source.startsWith(MACHINE_SOURCE))
+    endRoutineLanding(db, id, source);
+}
 
 /** Whether a bot is one a move here can still finish: its machine's session hasn't ended. */
 const ARRIVING = `(arrived IS NOT 1 AND source LIKE '${MACHINE_SOURCE}%' AND NOT EXISTS (
@@ -2896,6 +2905,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   /** The bot and everything of its tasks go in one commit; their queued work is cancelled. */
   "bot.purged"(db, event) {
     const id = String(event.payload.botId);
+    forgetLandingRoutineRemovals(db, id);
     botChanged(db, id, "purged", event.occurredAt);
     cancelTaskEffects(db, TASKS, id, event.occurredAt, "The bot was deleted.");
     for (const task of db.prepare("SELECT id FROM tasks WHERE bot_id = ?").all(id)) {

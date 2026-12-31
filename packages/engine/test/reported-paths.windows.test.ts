@@ -17,6 +17,7 @@ import { DatabaseSync } from "node:sqlite";
 import type * as Threads from "node:worker_threads";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import type * as HoldWindows from "../src/bots/hold-windows.ts";
 import { changeNamer, LINK_LOOKUPS, NAME_LOOKUPS, type NamedReport } from "../src/turns/changes.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 
@@ -129,6 +130,13 @@ function useFolderHelper(script: string): void {
   });
 }
 
+/** As an engine opens, once its helper is ready. */
+async function readyReads(helper: typeof HoldWindows) {
+  const close = helper.prepareFolderReads();
+  await helper.afterFolderRequests(() => undefined);
+  return close;
+}
+
 describe.runIf(process.platform === "win32")("the Windows folder helper", () => {
   it("#2111 F-033: gives a cold search its full walk and shares the helper with another search", async () => {
     const { createBot, searchBotFolder, WORKSPACE_SEARCH_MAX_MS } =
@@ -154,7 +162,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
     const file = join(folder, "plan.md");
     mkdirSync(folder);
     writeFileSync(file, "plan");
-    const close = await helper.prepareFolderReads();
+    const close = await readyReads(helper);
     const { holdFolder } = helper;
     const calls: string[] = [];
     const hold = vi.spyOn(helper, "holdFolder").mockImplementation(async (folders) => {
@@ -196,7 +204,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
     mkdirSync(folder);
     const names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
     for (const name of names) writeFileSync(join(folder, name), "plan");
-    const close = await helper.prepareFolderReads();
+    const close = await readyReads(helper);
     const check = vi
       .spyOn(helper, "checkFolderFile")
       .mockImplementation(async (_folders, name) => name === "c" || name === "f");
@@ -227,14 +235,14 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
         [Console]::Out.WriteLine("$($words[1]) $result")
       }
     `);
-    const { prepareFolderReads } = await import("../src/bots/hold-windows.ts");
+    const helper = await import("../src/bots/hold-windows.ts");
     const { botPathFacts, createBot, listBotFolder, searchBotFolder } =
       await import("../src/bots/index.ts");
     const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
     const folder = join(root, id, "notes");
     mkdirSync(folder);
     for (const file of [skipped, kept]) writeFileSync(join(folder, file), "plan");
-    const close = await prepareFolderReads();
+    const close = await readyReads(helper);
     try {
       expect(botPathFacts(root, id, [`notes/${skipped}`, `notes/${kept}`])).toMatchObject([
         { unsure: true },
@@ -275,7 +283,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
         [Console]::Out.WriteLine("$key 1")
       }
     `);
-    const { prepareFolderReads } = await import("../src/bots/hold-windows.ts");
+    const helper = await import("../src/bots/hold-windows.ts");
     const { createBot } = await import("../src/bots/index.ts");
     const { botReaders } = await import("../src/bots/work.ts");
     const { id: botId } = createBot(root, { id: "bot-1", name: "Bot", agent: "codex" });
@@ -283,7 +291,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
     writeFileSync(join(root, botId, path), "one");
     const readers = botReaders({ record: testRecord(recordPath()), botsRoot: root });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const close = await prepareFolderReads();
+    const close = await readyReads(helper);
     vi.advanceTimersByTime(10_001);
     vi.useRealTimers();
     unlinkSync(resume);
@@ -315,7 +323,8 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
         [Console]::Out.WriteLine("$key 1")
       }
     `);
-    const { prepareFolderReads, prepareReports } = await import("../src/bots/hold-windows.ts");
+    const helper = await import("../src/bots/hold-windows.ts");
+    const { prepareReports } = helper;
     const { changeNamer } = await import("../src/turns/changes.ts");
     const name = changeNamer(root, []);
     const change = { path: "notes.md", kind: "changed" as const };
@@ -324,7 +333,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
     onTestFinished(() => {
       vi.useRealTimers();
     });
-    const close = await prepareFolderReads();
+    const close = await readyReads(helper);
     const wait = vi.spyOn(Atomics, "wait");
     try {
       vi.advanceTimersByTime(10_001);
@@ -386,7 +395,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
         }
       `);
       const helper = await import("../src/bots/hold-windows.ts");
-      const { holdFolder, prepareFolderReads } = helper;
+      const { holdFolder } = helper;
       const { createBot } = await import("../src/bots/index.ts");
       const { botReaders, taskFileReaders } = await import("../src/bots/work.ts");
       const { id: botId } = createBot(root, { id: "bot-1", name: "Bot", agent: "codex" });
@@ -409,7 +418,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
       const tasks = taskFileReaders({ record, botsRoot: root });
       const connection = new AbortController();
       const other = new AbortController().signal;
-      const close = await prepareFolderReads();
+      const close = await readyReads(helper);
       // Follow the real release of the stalled folder. In the nested cases the root
       // has already closed by the time the helper signals that it is waiting.
       const released = Promise.withResolvers<boolean>();
@@ -494,11 +503,11 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
         Start-Sleep -Seconds 12
       `;
       useFolderHelper(script);
-      const { prepareFolderReads } = await import("../src/bots/hold-windows.ts");
+      const helper = await import("../src/bots/hold-windows.ts");
       const { createBot, searchBotFolder } = await import("../src/bots/index.ts");
       const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
       writeFileSync(join(root, id, "report.txt"), "");
-      const close = await prepareFolderReads();
+      const close = await readyReads(helper);
       const wait = vi.spyOn(Atomics, "wait");
       try {
         expect(lstatSync(file).isFile()).toBe(true);
@@ -524,8 +533,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
 
   it("#6068: with a real helper that starts slowly, a turn's file stays closed until it is ready, then opens", async () => {
     vi.resetModules();
-    // The engine's own script, twelve seconds late: past the five that the engine's start waits and
-    // the five that the turn does.
+    // The engine's own script, twelve seconds late: past the five that the turn waits.
     vi.doMock("node:worker_threads", async (load) => {
       const threads = await load<typeof Threads>();
       return {
@@ -561,7 +569,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
     writeFileSync(join(away, "secret.txt"), "two");
     symlinkSync(away, join(folder, "link"), "junction");
     const readers = botReaders({ record: testRecord(recordPath()), botsRoot: root });
-    const close = await prepareFolderReads();
+    const close = prepareFolderReads();
     const release = await prepareReports();
     const wait = vi.spyOn(Atomics, "wait");
     try {
@@ -606,7 +614,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
     mkdirSync(folder);
     const names = Array.from({ length: 20 }, (_, at) => `${String(at).padStart(2, "0")}.md`);
     for (const name of names) writeFileSync(join(folder, name), "plan");
-    const close = await helper.prepareFolderReads();
+    const close = await readyReads(helper);
     let now = 0;
     const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
     const check = vi.spyOn(helper, "checkFolderFile").mockImplementation(async () => {

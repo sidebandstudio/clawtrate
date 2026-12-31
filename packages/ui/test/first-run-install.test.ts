@@ -97,8 +97,8 @@ async function mount(first = row()) {
   };
 }
 
-const MAKERS = "With OpenAI's own installer. It keeps going if you leave this page. Show command";
-const LONG = "This can take a few minutes. It keeps going if you leave this page. Show command";
+const MAKERS = "With OpenAI's own installer. It keeps going if you leave this page.";
+const LONG = "This can take a few minutes. It keeps going if you leave this page.";
 
 describe("an install on the first-run page", () => {
   for (const [agent, name] of [

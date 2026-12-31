@@ -126,6 +126,8 @@ export interface UpdateAttemptOutcome {
    */
   quit?: "finished" | "not-finished" | "not-read";
   quitMs?: number;
+  /** Since this start the person began another download, or a restart into an update began. */
+  triedAgain?: true;
 }
 
 export type DesktopUpdateState =

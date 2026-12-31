@@ -163,9 +163,11 @@ async function pip(
   });
   // Every frame the phone's client sends the engine, as `peer` records them.
   const frames: Array<{ t: string; kind: string; payload: unknown }> = [];
+  const sockets: WebSocket[] = [];
   const phone = engineClient(
     (url) => {
       const socket = new WebSocket(url);
+      sockets.push(socket);
       const send = socket.send.bind(socket);
       socket.send = ((data: string) => {
         frames.push(JSON.parse(data) as (typeof frames)[number]);
@@ -241,6 +243,7 @@ async function pip(
     frames.filter((frame) => frame.t === "read" && frame.kind === kind).map((f) => f.payload);
   return {
     ...{ client, session, engine: engineOf, botId, stamp, sent, reads },
+    drop: () => sockets.at(-1)!.close(),
     ...{ address: started.address, home: started.home, clock: started.clock },
   };
 }
@@ -423,6 +426,31 @@ describe("a bot's profile on the engine", () => {
     expect(tree(view)).toContain(
       "The Personality was changed somewhere else, so your draft wasn't saved. You can copy it here.",
     );
+  });
+
+  it("#8717: the job field stays where it is while the phone reconnects, and saves what was typed meanwhile", async () => {
+    const chosen = await pip();
+    const { botId, session, engine } = chosen;
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("bot-job-change"));
+    await pressButton(view, "bot-job-change");
+    const field = () => view.root.findByProps({ testID: "bot-job-field" });
+    const save = () => view.root.findByProps({ testID: "bot-job-save" }).props.disabled as boolean;
+    await act(async () => field().props.onChangeText("Tends the orchard"));
+    const before = field();
+    const { hello } = engine.state.connection;
+    await act(async () => chosen.drop());
+    await waitFor(() => engine.state.connection.status !== "connected");
+    expect(field()).toBe(before);
+    expect(save()).toBe(true);
+    const typed = "Tends the orchard and the pond.";
+    await act(async () => field().props.onChangeText(typed));
+    await waitFor(() => engine.state.connection.hello > hello && !save());
+    expect(field()).toBe(before);
+    expect(field().props.value).toBe(typed);
+    await pressButton(view, "bot-job-save");
+    await waitFor(() => ids(view).includes("bot-job-value"));
+    expect((await session.apply({ type: "readBotJob", botId })).job).toBe(typed);
   });
 
   it("#1699: once the phone may no longer change bots, a job's Save sends nothing and Change goes", async () => {
