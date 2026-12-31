@@ -69,3 +69,17 @@ export async function answerPhoneWifiCommand<C extends PhoneWifiCommand>(
       return (await phone.sharingOff(caller)) as Answer;
   }
 }
+
+/** The renderer asks for this page by name and supplies no address. */
+export async function openTailscaleCertificates(
+  fromApp: boolean,
+  open: (url: string) => Promise<void>,
+): Promise<boolean> {
+  if (!fromApp) return false;
+  try {
+    await open("https://login.tailscale.com/admin/dns");
+    return true;
+  } catch {
+    return false;
+  }
+}

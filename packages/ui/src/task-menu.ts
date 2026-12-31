@@ -7,6 +7,7 @@ import {
   type ArchivedTask,
   type Task,
 } from "@clawtrate/core";
+import { unsure } from "./task-model.ts";
 
 /** A task's run is active: archiving or deleting it stops the run first. */
 export function isActive(task: Pick<Task, "status">): boolean {
@@ -120,6 +121,17 @@ export const settleWords = (task: Pick<Task, "status">) =>
 export const settleNote = (task: Pick<Task, "status">) =>
   isActive(task) ? TASK_MENU_WORDS.stopAndArchiveNote : TASK_MENU_WORDS.archiveNote;
 
+/**
+ * A chat, told from another under its key: one it was reset to. On the engine its session is its key,
+ * which one kept from the last connection may not have.
+ */
+export const chatIs = ({ key, sessionId }: Pick<Task, "key" | "sessionId">) =>
+  sessionId === null || sessionId === key ? key : `${key} ${sessionId}`;
+
+/** What settling it now does, and to which run. */
+export const settleIs = (task: Pick<Task, "status" | "running">) =>
+  `${settleNote(task)} ${task.running?.turnId ?? ""}`;
+
 export type TaskQuestion = { title: string; body: string[]; confirm: string };
 
 export function stopAndSettleQuestion(
@@ -147,6 +159,10 @@ export function stopAndSettleQuestion(
   };
 }
 
+/** First in that question where it is asked again, as it said other apps. */
+export const APPS_CHANGED = "The apps made here have changed since you looked.";
+/** Beneath it then, in place of why the engine refused the delete as it was first asked. */
+export const CHECK_APPS = "Check what goes, then delete again.";
 /** The question before deleting a task (F-278); `active` when its run is stopped first. */
 export function deleteQuestion(
   title: string,
@@ -154,20 +170,30 @@ export function deleteQuestion(
   active: boolean,
   /** On the engine, the machine the task is on. */
   on?: string,
-  /** The apps made in it that nobody saved: they go with it, and a saved one stays. */
-  unsavedApps = 0,
+  /** How many apps made in it nobody saved: they go with it, and a saved one stays. Null: not known. */
+  unsavedApps: number | null = 0,
   /** It is another person's chat, whose apps were theirs to save. */
   theirs = false,
+  recording = false,
 ): TaskQuestion {
   const apps =
-    unsavedApps === 1
-      ? `An app made here that ${theirs ? "hasn't been saved" : "you haven't saved"} goes too, with everything kept in it.`
-      : `Apps made here that ${theirs ? "haven't been saved" : "you haven't saved"} go too, with everything kept in them.`;
+    unsavedApps === null
+      ? `Apps made here that ${theirs ? "haven't been saved" : "you haven't saved"} may go too.`
+      : unsavedApps === 1
+        ? `1 app made here that ${theirs ? "hasn't been saved" : "you haven't saved"} goes too, with everything kept in it.`
+        : `${unsavedApps} apps made here that ${theirs ? "haven't been saved" : "you haven't saved"} go too, with everything kept in them.`;
+  // The engine keeps copies of a chat's files, and the bot's notes on it: both go at once. The files
+  // they are copies of stay where they are, which "Clawtrate's copies" says.
+  const goes =
+    on === undefined
+      ? `This removes the task and its conversation from the gateway. It can't be undone. What ${botName} saved to memory during it stays.`
+      : `This removes the task, its conversation and ${botName}'s notes on it from ${on}, with Clawtrate's copies of the files sent in it. It can't be undone. Anything else ${botName} saved to its memory or folder stays.`;
   return {
     title: `Delete “${title}”?`,
     body: [
-      `This removes the task and its conversation from ${on ?? "the gateway"}. It can't be undone. What ${botName} saved to memory during it stays.`,
-      ...(unsavedApps > 0 ? [apps] : []),
+      goes,
+      ...(unsavedApps !== 0 ? [`${apps} Saved apps stay in Apps.`] : []),
+      ...(recording ? ["Your Dictate recording in this task goes too."] : []),
       ...(active ? ["Its run is stopped first."] : []),
     ],
     confirm: "Delete",
@@ -209,7 +235,8 @@ export const RAIL_NOTICE_MS = { action: 6800, alone: 2800 } as const;
 /** A refusal in the notice's words. */
 export function couldnt(what: string, failure: unknown): string {
   const message = failure instanceof Error ? failure.message : String(failure);
-  return `Couldn't ${what}. ${message}`;
+  // It may have worked: only the engine's own words are true then.
+  return unsure(failure) ? message : `Couldn't ${what}. ${message}`;
 }
 
 /**

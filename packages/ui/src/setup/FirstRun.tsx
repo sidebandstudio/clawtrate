@@ -6,6 +6,7 @@
 import {
   defaultAvatar,
   randomId,
+  type AccountsState,
   type GatewayStamp,
   type AgentInstallEnd,
   type AgentSignInStart,
@@ -14,6 +15,7 @@ import {
   type EngineAgentKind,
   type GatewayAccount,
   type InstallStep,
+  type ProviderLimits,
   type SignInAccount,
 } from "@clawtrate/core";
 import {
@@ -21,22 +23,26 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type FormEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { ENGINE_AGENT_LOGOS } from "../agent-logos.ts";
 import { Creature } from "../Avatar.tsx";
-import { workingBots } from "../engine-update.ts";
+import { agentUpdate, mayUpdateAgent, type updateByHand } from "./agent-update.ts";
 import { FolderNote } from "../import/BringParts.tsx";
 import { foundByProduct, type ChosenNote, type Found } from "../import/run.ts";
 import { BRING_WORDS as B, foundWords } from "../import/words.ts";
 import { useBridge, useClawtrateSelector, shallowEqual } from "../bridge.tsx";
 import { providerName } from "../bots/runs-on-words.ts";
+import { useUsedUpClock } from "../bots/used-up-clock.ts";
+import { firstAnswer, onFirstPlan, savedFirstPlan } from "./first-answer.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
+import { firstLimits } from "./first-limits.ts";
+import { GetHelpButton } from "../help-context.tsx";
 import { CommandText } from "../CommandText.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
 import {
@@ -46,7 +52,14 @@ import {
   DEVICE_START,
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
+  NO_PAID_PLAN,
+  openCodePrice,
   SIGN_IN_ACCOUNTS,
+  UPDATE_WITH_GET,
+  installs,
+  isOff,
+  startsSignIn,
+  stepLine,
   toSetUp,
 } from "./first-run-words.ts";
 import { anotherRuns, sameComputer, shownAttempt, useLocalStops } from "./local-sign-in-stop.ts";
@@ -85,8 +98,7 @@ interface Done {
   cancelled?:
     | { press: number; id: string | undefined; before: EngineAgent["lastSignInId"] }
     | undefined;
-  command?: boolean;
-  /** Use free models was pressed and not answered yet, or why it was refused. */
+  /** The choice of OpenCode's models is pending, or why it was refused. */
   freeModels?: "pending" | { line: string | undefined } | undefined;
   /** Presses of Sign in on another computer: each starts the sign-in by code. */
   awayPress?: number;
@@ -94,11 +106,13 @@ interface Done {
 
 function Button({
   primary,
+  label,
   onClick,
   disabled,
   children,
 }: {
   primary: boolean;
+  label?: string;
   onClick: () => void;
   disabled?: boolean;
   children: ReactNode;
@@ -109,6 +123,7 @@ function Button({
       className="button"
       data-size="sm"
       data-variant={primary ? "primary" : undefined}
+      aria-label={label}
       disabled={disabled}
       onClick={onClick}
     >
@@ -165,24 +180,15 @@ function Step({
 }
 
 /** What the page doesn't lead with: closed until it is asked for. */
-function OtherWays({
-  line,
-  open = false,
-  children,
-}: {
-  line: string;
-  /** The way the page itself points to: open from the start. */
-  open?: boolean;
-  children?: ReactNode;
-}) {
+function OtherWays({ line, children }: { line?: string; children: ReactNode }) {
   return (
-    <details className="b-disclosure fr-other" open={open}>
+    <details className="b-disclosure fr-other">
       <summary>
         <ChevronIcon aria-hidden="true" />
         {W.otherWays}
       </summary>
       <div className="b-disclosure-body">
-        <p className="fr-line">{line}</p>
+        {line && <p className="fr-line">{line}</p>}
         {children}
       </div>
     </details>
@@ -243,7 +249,10 @@ const subscriptionRow = (row: EngineAgent, account: GatewayAccount): EngineAgent
  */
 const ownRow = (row: EngineAgent, account: GatewayAccount): EngineAgent => ({
   ...subscriptionRow(row, account),
-  state: account.ownSignIn === "ready" ? "ready" : "not-signed-in",
+  state:
+    account.ownSignIn === "needs-plan" || account.ownSignIn === "ready"
+      ? account.ownSignIn
+      : "not-signed-in",
   lookedAt: account.ownLookedAt ?? null,
 });
 
@@ -283,66 +292,33 @@ type Held =
   | { way: "paste"; url: string; expiresAt: number; hello: number; opened: boolean; sent: boolean }
   | { way: "device"; url: string; code: string; expiresAt: number; hello: number };
 
-/** Whether the engine can start the sign-in of `row`'s agent, in any way. */
-const startsSignIn = (row: EngineAgent | undefined): boolean =>
-  row !== undefined && (row.canSignIn || row.signsInBy !== undefined);
-
-/**
- * An agent whose version there runs no bot, too old or not tried yet, or that doesn't start since
- * an update failed: nothing else of it counts.
- */
-const isOff = (row: EngineAgent): boolean =>
-  (row.programNeeds === "runs" || row.programUntried !== undefined || row.updateBroke === true) &&
-  row.state !== "not-found" &&
-  row.state !== "looking";
-
-/** An agent that needs nothing more here: signed in, or its free models are chosen. */
-const isReady = (row: EngineAgent | undefined): boolean =>
+/** An agent that needs nothing more here: signed in, or its own models are chosen. */
+export const isReady = (row: EngineAgent | undefined): boolean =>
   row !== undefined && !isOff(row) && (row.state === "ready" || row.freeModels === "chosen");
 
-/** The engine found free models or offers a way to install OpenCode. */
-const canOfferFree = (row: EngineAgent): boolean =>
+/** The engine found models that need no account or offers a way to install OpenCode. */
+const canOfferOwnModels = (row: EngineAgent): boolean =>
   row.agent === "opencode" &&
   (row.state === "not-found"
     ? row.canInstall || row.installCommand !== null
     : row.state === "unknown" && row.freeModels !== undefined && !isOff(row));
 
-/**
- * What an update of `row`'s agent that waits says: the bots at work on it on the engine's computer,
- * of those this person sees, and which of them go on only once somebody answers. One whose run is
- * queued doesn't hold it up. Undefined while no update waits.
- */
-function useUpdateWaits(row: EngineAgent | undefined): string | undefined {
-  const { accounts, bots, tasksByBot } = useClawtrateSelector(
-    (state) => ({ accounts: state.accounts, bots: state.bots, tasksByBot: state.tasksByBot }),
-    shallowEqual,
-  );
-  if (row?.updateWaits !== true) return undefined;
-  const on = bots.filter(
-    ({ id, worksOn }) =>
-      !worksOn &&
-      accounts.bindings.some((each) => each.botId === id && each.provider === row.agent),
-  );
-  const asking = workingBots({ bots: on, tasksByBot }, ["waiting"]);
-  const working = workingBots({ bots: on, tasksByBot }, ["running", "waiting"]);
-  const once = W.updatesOnce(AGENT_FACTS[row.agent].name, working);
-  return asking === null ? once : `${once} ${W.waitForAnswer(asking)}`;
-}
-
 /** Update on the row of an agent too old there, as pressed here or running since elsewhere. */
 function useAgentUpdate(row: EngineAgent | undefined) {
   const bridge = useBridge();
   const [press, setPress] = useState<"pending" | "failed" | null>(null);
-  const waits = useUpdateWaits(row);
-  const running = waits !== undefined || row?.updating === true || press === "pending";
+  const work = useClawtrateSelector(
+    (state) => ({ accounts: state.accounts, bots: state.bots, tasksByBot: state.tasksByBot }),
+    shallowEqual,
+  );
+  const status = agentUpdate(row, work, press, UPDATE_WITH_GET);
+  const { running, waits } = status;
   const waited = useRef(false);
   useEffect(() => {
     waited.current = waits !== undefined;
   }, [waits]);
   return {
-    running,
-    waits,
-    failed: (press === "failed" || row?.updateBroke === true) && !running,
+    ...status,
     update: () => {
       if (row === undefined || running) return;
       setPress("pending");
@@ -355,51 +331,86 @@ function useAgentUpdate(row: EngineAgent | undefined) {
   };
 }
 
-/** Has the engine look at its agents again. */
-function LookAgain() {
+// Only the maker's page, never an address or a command from the engine. OpenCode 2
+// can't run a bot yet, so point to the same release as the engine's installer.
+const DOWNLOADS: Record<EngineAgentKind, string> = {
+  claude: "https://code.claude.com/docs/en/setup",
+  codex: "https://developers.openai.com/codex/cli/",
+  opencode: "https://github.com/anomalyco/opencode/releases/tag/v1.19.6",
+  kiro: "https://kiro.dev/cli/",
+  copilot: "https://github.com/github/copilot-cli/releases/latest",
+};
+
+/** One fresh look on return, only while the same computer's row still needs it. */
+function GetAgent({ agent, primary }: { agent: EngineAgentKind; primary: boolean }) {
   const bridge = useBridge();
+  const waiting = useRef<AbortController | null>(null);
+  useEffect(() => () => waiting.current?.abort(), [agent, bridge]);
+  const get = () => {
+    waiting.current?.abort();
+    const controller = new AbortController();
+    waiting.current = controller;
+    const { target, hello, gatewayId } = bridge.getState().connection;
+    window.addEventListener(
+      "focus",
+      () => {
+        const now = bridge.getState().connection;
+        if (now.target === target && now.hello === hello && now.gatewayId === gatewayId)
+          void bridge.invoke({ type: "refreshAccounts", fresh: true }).catch(() => {});
+      },
+      { once: true, signal: controller.signal },
+    );
+    window.open(DOWNLOADS[agent], "_blank", "noopener,noreferrer");
+  };
   return (
-    <div className="fr-acts">
-      <Button
-        primary={false}
-        onClick={() => void bridge.invoke({ type: "refreshAccounts", fresh: true }).catch(() => {})}
-      >
-        {W.checkAgain}
-      </Button>
-    </div>
+    <Button primary={primary} onClick={get}>
+      {W.get(AGENT_FACTS[agent].name)}
+    </Button>
   );
 }
 
-/** The engine said how a person updates it: one from before says nothing. */
-const saysHow = (row: EngineAgent): boolean =>
-  row.homebrewAhead === true || row.updateTo !== undefined || row.updateCommand !== undefined;
-
-/**
- * What a person runs to update an agent themselves, behind Other ways, or why nothing is there.
- * `inRow`, the agent's own row already has Check again.
- */
-function UpdateByHand({ row, inRow = false }: { row: EngineAgent; inRow?: boolean }) {
-  if (row.homebrewAhead) return <p className="fr-line">{W.homebrewAhead}</p>;
-  if (row.updateTo !== undefined)
-    return (
-      <>
-        <p className="fr-line">{W.updateYourself(AGENT_FACTS[row.agent].name, row.updateTo)}</p>
-        {!inRow && <LookAgain />}
-      </>
-    );
-  if (row.updateCommand === undefined) return null;
+function UpdateByHand({
+  row,
+  how,
+  checkAgain,
+  primary = false,
+}: {
+  row: EngineAgent;
+  how: ReturnType<typeof updateByHand>;
+  checkAgain?: () => void;
+  primary?: boolean;
+}) {
+  const bridge = useBridge();
+  const look =
+    checkAgain ??
+    (() => void bridge.invoke({ type: "refreshAccounts", fresh: true }).catch(() => {}));
+  const check = (
+    <Button primary={false} onClick={look}>
+      {W.checkAgain}
+    </Button>
+  );
   return (
-    <OtherWays line={W.updateByHand}>
-      <Code line={row.updateCommand} />
-      <LookAgain />
-    </OtherWays>
+    <>
+      {how && how.command === undefined && <p className="fr-line">{how.line}</p>}
+      {!row.canUpdate && (
+        <div className="fr-acts">
+          <GetAgent agent={row.agent} primary={primary} />
+          {check}
+        </div>
+      )}
+      {how?.command !== undefined && (
+        <OtherWays line={how.line}>
+          <Code line={how.command} />
+          {row.canUpdate && <div className="fr-acts">{check}</div>}
+        </OtherWays>
+      )}
+    </>
   );
 }
 
 /**
  * Under a line that says an agent is too old: Update where the engine can, else the person's own
- * ways. Nothing once it isn't, where the engine says no way, or for someone who may not change what
- * the computer runs.
+ * ways. A person who may not change what the computer runs sees neither.
  */
 export function AgentUpdate({
   agent,
@@ -411,10 +422,9 @@ export function AgentUpdate({
   const connection = useClawtrateSelector((state) => state.connection);
   const agents = useClawtrateSelector((state) => state.engineAgents);
   const row = agents?.find((each) => each.agent === agent);
-  const { running, waits, failed, update } = useAgentUpdate(row);
-  if (row?.programNeeds === undefined || !connection.canManage || !runsComputer(connection))
-    return null;
-  if (!running && !failed && !row.canUpdate && !saysHow(row)) return null;
+  const { running, waits, failed, failure, label, byHand, update } = useAgentUpdate(row);
+  if (row?.programNeeds === undefined || !mayUpdateAgent(connection)) return null;
+  const get = !running && !row.canUpdate;
   const { name } = AGENT_FACTS[row.agent];
   return (
     <div className={`fr-update ${className}`.trim()} data-testid="agent-update">
@@ -425,20 +435,20 @@ export function AgentUpdate({
       )}
       {failed && (
         <p className="fr-line" role="alert">
-          {row.updateBroke ? W.brokeUpdating(name) : W.didntUpdate(name)}
+          {failure}
         </p>
       )}
       {!running && !failed && row.updateLosesChats && (
         <p className="fr-line">{W.losesChats(name, connection.computer ?? "this computer")}</p>
       )}
-      {!running && row.canUpdate && (
+      {label && (
         <div className="fr-acts">
           <Button primary={false} onClick={update}>
-            {failed ? W.tryAgain : W.update}
+            {label}
           </Button>
         </div>
       )}
-      {!running && (failed || !row.canUpdate) && <UpdateByHand row={row} />}
+      {(get || byHand) && <UpdateByHand row={row} how={byHand} />}
     </div>
   );
 }
@@ -459,7 +469,7 @@ function OldAgent({
 }) {
   const { agent, state } = row;
   const { name } = AGENT_FACTS[agent];
-  const { running, waits, failed, update } = useAgentUpdate(row);
+  const { running, waits, failed, failure, label, byHand, update } = useAgentUpdate(row);
   return (
     <li className="fr-agent" data-agent={agent} data-state={state} data-fold={fold}>
       <div className="fr-row">
@@ -470,24 +480,22 @@ function OldAgent({
             {running
               ? (waits ?? <span className="fr-shim">{W.updating(name)}</span>)
               : failed
-                ? row.updateBroke
-                  ? W.brokeUpdating(name)
-                  : W.didntUpdate(name)
+                ? failure
                 : W.updateFirst(name, computer)}
           </p>
           {!running && !failed && row.updateLosesChats && (
             <p className="fr-line">{W.losesChats(name, computer)}</p>
           )}
         </div>
-        {!running && (
-          <Button primary={primary} onClick={row.canUpdate ? update : checkAgain}>
-            {!row.canUpdate ? W.checkAgain : failed ? W.tryAgain : W.update}
+        {label && (
+          <Button primary={primary} onClick={update}>
+            {label}
           </Button>
         )}
       </div>
-      {!running && (failed || !row.canUpdate) && saysHow(row) && (
+      {((!running && !row.canUpdate) || byHand) && (
         <div className="fr-by-hand">
-          <UpdateByHand row={row} inRow />
+          <UpdateByHand row={row} how={byHand} checkAgain={checkAgain} primary={primary} />
         </div>
       )}
     </li>
@@ -495,44 +503,33 @@ function OldAgent({
 }
 
 /** The agent's own sign-in command, behind Other ways, for a sign-in that didn't finish. */
-function SignInCommand({
-  row,
-  shell = "Terminal",
-  open = false,
-}: {
-  row: EngineAgent;
-  shell?: string;
-  open?: boolean;
-}) {
-  if (row.signsInBy === undefined || !row.signInCommand) return null;
+function SignInCommand({ row, shell = "Terminal" }: { row: EngineAgent; shell?: string }) {
+  if (!row.signInCommand) return null;
   return (
-    <OtherWays line={W.runCommand(AGENT_FACTS[row.agent].maker, shell)} open={open}>
+    <OtherWays line={W.runCommand(AGENT_FACTS[row.agent].maker, shell)}>
       <Code line={row.signInCommand} />
     </OtherWays>
   );
 }
 
-/** Under a sign-in that didn't finish: what Try again does, or where the agent's command stands. */
+/** Under a sign-in that didn't finish: what a retry does. */
 const signInDidntLine = ({ agent, signsInBy }: EngineAgent): string =>
   signsInBy === undefined
     ? W.signInDidntOpens(AGENT_FACTS[agent].account)
     : W.signInDidntLine(AGENT_FACTS[agent].name);
 
-/** The other way to an agent's own sign-in that didn't finish: its command, or the agent itself. */
-function OtherSignIn({ row, shell }: { row: EngineAgent; shell?: string }) {
-  if (row.signsInBy === undefined)
-    return <OtherWays line={W.signInThere(AGENT_FACTS[row.agent].name)} />;
-  return <SignInCommand row={row} {...(shell !== undefined && { shell })} />;
-}
-
-/** The sign-in of a program with nowhere on `where` to keep one: none was started, so its command. */
+/** A retry asks the engine to check the key store again before it starts anything. */
 function NoKeyStore({
+  retry,
+  named = false,
   row,
   where,
   n,
   primary,
   checkAgain,
 }: {
+  retry: () => void;
+  named?: boolean;
   row: EngineAgent;
   where: string;
   n: number | undefined;
@@ -547,11 +544,15 @@ function NoKeyStore({
       line={W.noKeyStore(AGENT_FACTS[row.agent].name, where)}
     >
       <div className="fr-acts">
-        <Button primary={primary} onClick={checkAgain}>
+        <Button primary={primary} onClick={retry}>
+          {W.tryAgain}
+        </Button>
+        <Button primary={false} onClick={checkAgain}>
           {W.checkAgain}
         </Button>
+        <GetHelpButton quiet={false} />
       </div>
-      <SignInCommand row={row} open />
+      {!named && <SignInCommand row={row} />}
     </Step>
   );
 }
@@ -575,6 +576,7 @@ export function AwaySignIn({
   checkAgain,
   profileId,
   step = 2,
+  instead,
 }: {
   repair?: RunRepair | undefined;
   row: EngineAgent;
@@ -589,6 +591,8 @@ export function AwaySignIn({
   profileId?: string;
   /** Its step's number; null on a card of its own. */
   step?: number | null;
+  /** While it waits and once it didn't finish: another agent for who can't sign in here. */
+  instead?: ReactNode;
 }) {
   const bridge = useBridge();
   const { agent } = row;
@@ -829,7 +833,17 @@ export function AwaySignIn({
   );
   const title = W.signInOn(where);
   if (end === "no-key-store")
-    return <NoKeyStore row={row} where={where} n={n} primary={primary} checkAgain={checkAgain} />;
+    return (
+      <NoKeyStore
+        named={profileId !== undefined}
+        retry={() => start(true)}
+        row={row}
+        where={where}
+        n={n}
+        primary={primary}
+        checkAgain={checkAgain}
+      />
+    );
   // Whose sign-in only its program's own answer ends: with none in time, it didn't finish.
   if (end === "failed" || (end === "expired" && row.signsInBy !== undefined))
     return (
@@ -839,6 +853,7 @@ export function AwaySignIn({
         title={W.signInDidnt}
         line={why ?? (profileId === undefined ? signInDidntLine(row) : W.signInDidntNamedLine)}
       >
+        {instead}
         <div className="fr-acts">
           <Button
             primary={primary}
@@ -849,8 +864,9 @@ export function AwaySignIn({
           <Button primary={false} onClick={checkAgain}>
             {W.checkAgain}
           </Button>
+          <GetHelpButton quiet={false} />
         </div>
-        {profileId === undefined ? <OtherSignIn row={row} /> : <SignInCommand row={row} />}
+        {profileId === undefined && <SignInCommand row={row} />}
       </Step>
     );
   if (end === "expired")
@@ -941,6 +957,7 @@ export function AwaySignIn({
             </button>
           </form>
         )}
+        {instead}
         <div className="fr-acts">
           {waiting(held.sent ? W.waitingFor(facts.name) : W.waitingForCode)}
         </div>
@@ -1186,6 +1203,7 @@ export function SubscriptionSignIn({
           <Button primary={false} onClick={checkAgain}>
             {W.checkAgain}
           </Button>
+          <GetHelpButton quiet={false} />
         </div>
       </Step>
     );
@@ -1240,10 +1258,7 @@ export function foldedAgents(
 }
 
 /** A Set up the page pressed, as `Done` keeps it. */
-type SetUpPress = Pick<Done, "installerRan" | "command"> & { install?: string | undefined };
-
-/** The engine shows an install under way: its installer running, or its own step before or after. */
-const installs = (row: EngineAgent): boolean => row.installing || row.installStep !== undefined;
+type SetUpPress = Pick<Done, "installerRan"> & { install?: string | undefined };
 
 /**
  * A press as the engine's row has it since: a pending one, once its installer runs, keeps that it
@@ -1272,16 +1287,13 @@ export const installEnd = (row: EngineAgent, install: Done["install"]): Failure 
 };
 
 /**
- * What a Set up under way shows, from the engine's record: the install words, with the installer's
- * line and its command toggle, while the engine shows an installer running, and after one has run
- * in this press until it settles; pressed with none run yet, the engine is
- * looking again first, and an agent already there is never installed. The command shows only
- * beside its toggle. Null when none is under way.
+ * Before the installer starts, the engine checks whether the agent is already there.
+ * Once it starts, keep the install step until the press settles.
  */
 export function setUpUnderWay(
   row: EngineAgent,
   press: SetUpPress,
-): { title: string; installer: boolean; command: boolean } | null {
+): { title: string; installer: boolean } | null {
   const { name, maker } = AGENT_FACTS[row.agent];
   const { install } = press;
   const installer = installs(row) || (install === "pending" && press.installerRan === true);
@@ -1294,7 +1306,6 @@ export function setUpUnderWay(
           ? W.installing(name)
           : W.checking(name),
     installer,
-    command: installer && press.command === true,
   };
 }
 
@@ -1358,6 +1369,8 @@ export function FirstRun({
   repair,
   agents: given,
   accounts,
+  setupAccounts = null,
+  limits,
   computer,
   away = false,
   hello = 0,
@@ -1372,12 +1385,15 @@ export function FirstRun({
   folderNote = null,
   gateway = false,
   home,
-  onStart,
-  onClose,
+  onStart: start,
+  onClose: close,
 }: {
   repair?: RunRepair;
   agents: readonly EngineAgent[];
   accounts: readonly GatewayAccount[];
+  /** The accounts and model list read on this connection, for setup and its prices. */
+  setupAccounts?: AccountsState | null;
+  limits?: ProviderLimits | undefined;
   /** Where the bots run, as the app says it: "this Mac", "this PC", or the computer's name. */
   computer: string;
   /** The bots run on another computer (a paired app): sign-ins go by code. */
@@ -1412,19 +1428,25 @@ export function FirstRun({
    * in `slot`. `onWaiting` hears whether any does.
    */
   home?: { slot: HTMLElement | null; onWaiting: (waiting: boolean) => void } | undefined;
-  onStart: () => void;
-  onClose: () => void;
+  onStart: (setUp: EngineAgentKind | null) => void;
+  onClose: (setUp: EngineAgentKind | null) => void;
 }) {
   const bridge = useBridge();
+  const previewOn = first && !fromNewBot ? stamp?.gatewayId : null;
+  const readPlan = () => (previewOn ? savedFirstPlan(previewOn) : null);
+  const saved = useSyncExternalStore(onFirstPlan, readPlan, readPlan);
   const [open, setOpen] = useState<EngineAgentKind | null>(opened);
+  const [completed, setCompleted] = useState<EngineAgentKind | null>(null);
+  const onStart = () => start(completed);
+  const onClose = () => close(completed);
   // Offer account-free models first, then installed agents, then the rest. Keep a row in
-  // its first group so installing it or enabling free models doesn't move it under the pointer.
+  // its first group so installing it or enabling its own models doesn't move it under the pointer.
   const [placed, setPlaced] = useState<Partial<Record<EngineAgentKind, number>>>({});
   const seen = given.filter((each) => each.state !== "looking" && placed[each.agent] === undefined);
   const groups = { ...placed };
   for (const each of seen) {
     if (each.state === "not-found") groups[each.agent] = 1;
-    else if (open === null && each.freeModels === "offered" && canOfferFree(each))
+    else if (open === null && each.freeModels === "offered" && canOfferOwnModels(each))
       groups[each.agent] = -1;
     else groups[each.agent] = 0;
   }
@@ -1445,10 +1467,15 @@ export function FirstRun({
   const [settingUp, setSettingUp] = useState(false);
   if (none && !settingUp) setSettingUp(true);
   // Keep the last answer during a recheck, but never advertise a missing or unusable option.
-  const [offersFree, setOffersFree] = useState(false);
+  const [offersOwnModels, setOffersOwnModels] = useState(false);
   const openCode = given.find((each) => each.agent === "opencode");
-  const freeNow = openCode?.state === "looking" ? offersFree : given.some(canOfferFree);
-  if (freeNow !== offersFree) setOffersFree(freeNow);
+  const price = openCodePrice(setupAccounts?.models ?? []);
+  const free = price === "free";
+  const ownLine = free ? W.freeNoAccount : price === "paid" ? W.priced : W.priceUnknown;
+  const useModels = free ? W.useFreeModels : W.useOwnModels;
+  const offersOpenCode =
+    openCode?.state === "looking" ? offersOwnModels : given.some(canOfferOwnModels);
+  if (offersOpenCode !== offersOwnModels) setOffersOwnModels(offersOpenCode);
   // Opened at the row of an agent that isn't there: unfolded.
   const [more, setMore] = useState(() => opened !== null && folded.includes(opened));
   /** While the folded rows go, after More agents closed. */
@@ -1469,9 +1496,17 @@ export function FirstRun({
         ?.querySelector(`[data-agent="${opened}"]`)
         ?.scrollIntoView?.({ block: "nearest" });
   }, [opened]);
-  const agents = [...given].sort(
-    (a, b) => place(a.agent) - place(b.agent) || ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent),
-  );
+  // An earlier engine can report the missing plan on the default account alone.
+  const agents = given
+    .map((row): EngineAgent =>
+      row.state === "ready" &&
+      accounts.some((each) => each.id === `${row.agent}:${row.agent}` && each.namesNoPaidPlan)
+        ? { ...row, state: "needs-plan" }
+        : row,
+    )
+    .sort(
+      (a, b) => place(a.agent) - place(b.agent) || ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent),
+    );
   /** After Set up both: the rows still to open, in order. */
   const [queue, setQueue] = useState<EngineAgentKind[]>([]);
   const [done, setDone] = useState<Partial<Record<EngineAgentKind, Done>>>({});
@@ -1516,16 +1551,13 @@ export function FirstRun({
     const followed = press && followSetUp(each, press);
     if (followed !== undefined && followed !== press) mark(each.agent, followed);
   }
-  // An open row that is Ready closes; after Set up both, the next one opens at its step.
-  if (open !== null && isReady(find(open))) {
-    setOpen(queue.find((each) => each !== open && !isReady(find(each))) ?? null);
+  // Signing in can finish without a paid plan. Continue with the next program in either case.
+  const doneHere = (row: EngineAgent | undefined) => isReady(row) || row?.state === "needs-plan";
+  if (open !== null && doneHere(find(open))) {
+    if (fromNewBot && isReady(find(open))) setCompleted(open);
+    setOpen(queue.find((each) => each !== open && !doneHere(find(each))) ?? null);
     setQueue(queue.filter((each) => each !== open));
   }
-
-  // An install goes on when the page is left: opened again, it shows that row at its step.
-  const left =
-    open === null ? agents.find((each) => each.state === "not-found" && installs(each)) : undefined;
-  if (left !== undefined) setOpen(left.agent);
 
   const install = (agent: EngineAgentKind) => {
     setOpen(agent);
@@ -1553,15 +1585,22 @@ export function FirstRun({
     const was = done[row.agent]?.signIn;
     return (
       !byCode(row.agent) &&
-      !isReady(row) &&
+      !doneHere(row) &&
       (row.signingIn || was === "pending" || was === "started" || was === "running")
     );
   };
+  // Installs and local sign-ins keep going when the page is left.
+  if (open === null) {
+    const left =
+      agents.find((each) => each.state === "not-found" && installs(each)) ??
+      agents.find((each) => waitsHere(each) && !stops.of(each.agent));
+    if (left) setOpen(left.agent);
+  }
   /** The person's own Cancel ended the last one, and nothing has ended or waits since. */
   const cancelledHere = (row: EngineAgent) => {
     const own = done[row.agent]?.cancelled;
     if (own === undefined || row.lastSignInId === undefined) return false;
-    if (stops.of(row.agent) || waitsHere(row) || isReady(row)) return false;
+    if (stops.of(row.agent) || waitsHere(row) || doneHere(row)) return false;
     return own.id !== undefined && row.lastSignInId === own.id
       ? row.lastSignIn === "not-finished"
       : row.lastSignInId === own.before;
@@ -1569,7 +1608,6 @@ export function FirstRun({
   const signIn = (agent: EngineAgentKind) => {
     if (starting.current.has(agent) || (repair && !repair.current())) return;
     setOpen(agent);
-    // Where the engine starts no sign-in, the open row says to sign in inside the program.
     const row = find(agent);
     if (!row || !startsSignIn(row) || stops.of(agent)) return;
     if (byCode(agent)) return mark(agent, { awayPress: (done[agent]?.awayPress ?? 0) + 1 });
@@ -1655,7 +1693,11 @@ export function FirstRun({
   const listed = agents.filter((each) => !folded.includes(each.agent));
   const tucked = agents.filter((each) => folded.includes(each.agent));
   const bothAtOnce = listed.filter(
-    (each) => each.state === "not-found" && each.canInstall && !BY_HAND.includes(each.agent),
+    (each) =>
+      each.state === "not-found" &&
+      each.canInstall &&
+      done[each.agent]?.install !== "not-supported" &&
+      !BY_HAND.includes(each.agent),
   );
   const setUpBoth = () => {
     setQueue(bothAtOnce.map((each) => each.agent));
@@ -1664,8 +1706,8 @@ export function FirstRun({
   };
 
   // One that can run a bot: ready, or one set up by hand that is there with nothing said of its
-  // sign-in, which its row shows as Installed. One with only free models needs them chosen first.
-  const ready = agents.some(
+  // sign-in, which its row shows as Installed. OpenCode with only its own models needs them chosen first.
+  const usable = agents.filter(
     (each) =>
       isReady(each) ||
       (BY_HAND.includes(each.agent) &&
@@ -1673,12 +1715,33 @@ export function FirstRun({
         each.freeModels === undefined &&
         !isOff(each)),
   );
+  const set = usable.length > 0;
+  // One that named no paid plan holds nobody back: Claude Code doesn't always name one, and only a
+  // run tells. Nothing says that all is set then.
+  const ready = set || agents.some((each) => each.state === "needs-plan" && !isOff(each));
+  const reached = firstLimits(limits);
+  const now = useUsedUpClock(
+    accounts,
+    reached.map((each) => each.until),
+  );
+  const warnings = reached.filter(
+    (each) => each.until > now && usable.some((row) => row.agent === each.provider),
+  );
+  const warningFor = (agent: EngineAgentKind) =>
+    warnings
+      .filter((each) => each.provider === agent)
+      .map((each) => each.words)
+      .join(" ");
   // One is ready: a look at the others later says nothing of setting one up.
   if (ready && settingUp) setSettingUp(false);
-  /** The one white button before one is Ready: the open row's step, else the first row's. */
-  const lead = ready
-    ? null
-    : (open ?? listed.find((each) => each.state !== "looking" && each.state !== "ready")?.agent);
+  // A choice beside a program in New bot goes straight to its steps. Keep the other
+  // programs available to the checks for plans and sign-ins, even when only one is shown.
+  const direct = fromNewBot && opened !== null ? find(opened) : undefined;
+  const lead = direct
+    ? direct.agent
+    : ready
+      ? null
+      : (open ?? listed.find((each) => each.state !== "looking" && !doneHere(each))?.agent);
 
   // Bring your bots over: shown when bots are found; also when OpenClaw there has none, on a
   // machine's ready page or with Choose folder on this Mac. It opens once one agent is ready.
@@ -1759,6 +1822,13 @@ export function FirstRun({
       </OtherWays>
     );
 
+  const awaitingInstall = (row: EngineAgent) =>
+    row.state === "not-found" &&
+    row.canInstall &&
+    !installs(row) &&
+    !row.installUnfinished &&
+    done[row.agent]?.install === undefined;
+
   const openSteps = (row: EngineAgent): ReactNode => {
     const { agent } = row;
     const facts = AGENT_FACTS[agent];
@@ -1767,7 +1837,6 @@ export function FirstRun({
     if (row.state === "not-found") {
       const underWay = setUpUnderWay(row, mine);
       const installing = underWay !== null;
-      const byHand = !row.canInstall || mine.install === "not-supported";
       const how = installEnd(row, mine.install);
       /** The maker's command, behind Other ways, with `more` under it. */
       const byCommand = (more?: ReactNode) =>
@@ -1778,45 +1847,40 @@ export function FirstRun({
           </OtherWays>
         );
       let first: ReactNode;
-      if (installing)
+      if (awaitingInstall(row))
+        first = (
+          <Step
+            n={1}
+            at="now"
+            title={W.install(facts.name)}
+            line={agent === "claude" ? W.notHere(computer) : toSetUp(agent, computer)}
+            action={
+              <Button
+                primary={primary}
+                label={W.install(facts.name)}
+                onClick={() => install(agent)}
+              >
+                Install
+              </Button>
+            }
+          />
+        );
+      else if (installing)
         first = (
           <Step
             n={1}
             at="now"
             title={<span className="fr-shim">{underWay.title}</span>}
             line={
-              underWay.installer && (
-                <>
-                  {row.installSlow ? W.installingLong : W.installingLine(facts.maker)}{" "}
-                  <button
-                    type="button"
-                    className="fr-link"
-                    aria-expanded={mine.command === true}
-                    onClick={() => mark(agent, { command: !mine.command })}
-                  >
-                    {mine.command ? W.hideCommand : W.showCommand}
-                  </button>
-                </>
-              )
+              underWay.installer &&
+              (row.installSlow ? W.installingLong : W.installingLine(facts.maker))
             }
           >
-            {underWay.command && row.installCommand && <Code line={row.installCommand} />}
-          </Step>
-        );
-      else if (byHand && row.installCommand)
-        first = (
-          <Step
-            n={1}
-            at="now"
-            title={W.install(facts.name)}
-            line={W.cantInstall(computer, facts.maker)}
-          >
-            <div className="fr-acts">
-              <Button primary={primary} onClick={() => checkAgain(agent)}>
-                {W.checkAgain}
-              </Button>
-            </div>
-            {byCommand()}
+            {underWay.installer && row.installCommand && (
+              <OtherWays key="installing">
+                <Code line={row.installCommand} />
+              </OtherWays>
+            )}
           </Step>
         );
       else if (mine.install === "timed-out")
@@ -1826,6 +1890,7 @@ export function FirstRun({
               <Button primary={primary} onClick={() => install(agent)}>
                 {W.tryAgain}
               </Button>
+              <GetHelpButton quiet={false} />
             </div>
           </Step>
         );
@@ -1841,6 +1906,7 @@ export function FirstRun({
               <Button primary={primary} onClick={() => install(agent)}>
                 {W.tryAgain}
               </Button>
+              <GetHelpButton quiet={false} />
             </div>
             {byCommand(
               <div className="fr-acts">
@@ -1857,7 +1923,7 @@ export function FirstRun({
           <Step
             n={2}
             at="later"
-            title={agent === "opencode" ? W.useFreeModels : W.signIn}
+            title={agent === "opencode" ? W.useOwnModels : W.signIn}
             line={installing && startsSignIn(row) ? W.signInLater(facts.account) : undefined}
           />
         </>
@@ -1869,15 +1935,20 @@ export function FirstRun({
       mine.signIn === "started" ||
       mine.signIn === "running";
     const stop = stops.of(agent);
+    // Only beside a Codex a person can use here: this page has its row.
+    const codex = find("codex");
+    const instead = agent === "claude" && codex !== undefined && !isOff(codex) && (
+      <p className="fr-line">{NO_PAID_PLAN}</p>
+    );
     let second: ReactNode;
     if (row.freeModels !== undefined) {
       const refused = typeof mine.freeModels === "object" && mine.freeModels.line;
       second = (
-        <Step n={2} at="now" title={W.useFreeModels} line={W.freeModelsLine}>
+        <Step n={2} at="now" title={useModels} line={free ? undefined : ownLine}>
+          <p className="fr-line">{W.freeModelsLine}</p>
           {fromNewBot && (
             <p className="fr-line">
-              Free models will be available to all bots on {computer}. To use one for this bot,
-              choose OpenCode when you return to Runs on.
+              {free ? "Free models" : "These models"} will be available to all bots on {computer}.
             </p>
           )}
           {refused && (
@@ -1891,7 +1962,7 @@ export function FirstRun({
               disabled={mine.freeModels === "pending"}
               onClick={() => chooseFreeModels(agent)}
             >
-              {fromNewBot ? "Enable free models" : W.useFreeModels}
+              {fromNewBot ? (free ? "Enable free models" : "Enable these models") : useModels}
             </Button>
           </div>
           {ownSignIn(
@@ -1911,7 +1982,9 @@ export function FirstRun({
             <Button primary={primary} onClick={() => checkAgain(agent)}>
               {W.checkAgain}
             </Button>
+            <GetHelpButton quiet={false} />
           </div>
+          <SignInCommand row={row} shell={shell} />
         </Step>
       );
     else if (stop)
@@ -1934,12 +2007,14 @@ export function FirstRun({
           repair={repair}
           pressed={mine.awayPress ?? 0}
           onTaken={() => mark(agent, { awayPress: 0 })}
+          instead={instead}
           checkAgain={() => checkAgain(agent)}
         />
       );
     else if (waiting)
       second = (
         <Step n={2} at="now" title={W.signingIn(facts.name)} line={W.signingInLine}>
+          {instead}
           <div className="fr-acts">
             <span className="fr-state" role="status">
               <i className="fr-dot" data-tone="wait" />
@@ -1959,6 +2034,7 @@ export function FirstRun({
     else if (mine.signIn === "no-key-store")
       second = (
         <NoKeyStore
+          retry={() => signIn(agent)}
           row={row}
           where={computer}
           n={2}
@@ -1979,6 +2055,7 @@ export function FirstRun({
               : (mine.signIn === "failed" && mine.signInLine) || signInDidntLine(row)
           }
         >
+          {instead}
           <div className="fr-acts">
             <Button primary={primary} onClick={() => signIn(agent)}>
               {row.signsInBy === undefined ? W.signIn : W.tryAgain}
@@ -1986,8 +2063,9 @@ export function FirstRun({
             <Button primary={false} onClick={() => checkAgain(agent)}>
               {W.checkAgain}
             </Button>
+            <GetHelpButton quiet={false} />
           </div>
-          <OtherSignIn row={row} shell={shell} />
+          <SignInCommand row={row} shell={shell} />
         </Step>
       );
     else
@@ -2017,10 +2095,7 @@ export function FirstRun({
     );
   };
 
-  /**
-   * An agent set up by hand where the engine can't: not on the computer, or signed out, its row
-   * says what to run and shows that command, with Check again; there and usable, it is ready.
-   */
+  /** An agent the engine can't set up here, or one too old for a bot. */
   const byHandRow = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
     const facts = AGENT_FACTS[agent];
@@ -2036,21 +2111,17 @@ export function FirstRun({
           checkAgain={() => checkAgain(agent)}
         />
       );
-    const signsIn = agent === "opencode" && state === "not-signed-in" && !off;
-    const command =
-      state === "not-found"
-        ? row.installCommand
-        : state === "not-signed-in" && !signsIn && !off
-          ? row.signInCommand
-          : null;
+    const missing = state === "not-found";
+    const signedOut = state === "not-signed-in" && !off;
+    const signsIn = agent === "opencode" && signedOut;
+    const command = missing ? row.installCommand : signedOut && !signsIn ? row.signInCommand : null;
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
-    else if (state === "not-found")
-      line = command ? `${toSetUp(agent)} ${W.notYet(computer)}` : W.notHere(computer);
+    else if (missing) line = W.cantInstall(computer, facts.maker);
     else if (off) line = W.untried(facts.name, row.programUntried!);
     else if (signsIn) line = W.noFreeModels;
-    else if (state === "not-signed-in") line = `${toSetUp(agent)} ${W.signInByHand}`;
+    else if (signedOut) line = W.signInThere(facts.name);
     else if (state === "unchecked") line = W.unchecked(facts.name);
     else {
       // Ready, or there with nothing said of its sign-in: usable.
@@ -2062,7 +2133,7 @@ export function FirstRun({
         </span>
       );
     }
-    if (end === null && state !== "looking")
+    if (end === null && state !== "looking" && !missing && !signedOut)
       end = (
         <Button primary={lead === agent} onClick={() => checkAgain(agent)}>
           {W.checkAgain}
@@ -2078,12 +2149,23 @@ export function FirstRun({
           </div>
           {end}
         </div>
-        {command && (
+        {(missing || signedOut) && (
           <div className="fr-by-hand">
-            <Code line={command} />
+            <div className="fr-acts">
+              {missing && <GetAgent agent={agent} primary={lead === agent} />}
+              <Button primary={!missing && lead === agent} onClick={() => checkAgain(agent)}>
+                {W.checkAgain}
+              </Button>
+              {signedOut && <GetHelpButton quiet={false} />}
+            </div>
+            {command && (
+              <OtherWays key={state} line={W.runCommand(facts.maker, shell)}>
+                <Code line={command} />
+              </OtherWays>
+            )}
+            {signsIn && ownSignIn(row)}
           </div>
         )}
-        {signsIn && <div className="fr-by-hand">{ownSignIn(row)}</div>}
       </li>
     );
   };
@@ -2092,30 +2174,37 @@ export function FirstRun({
   const rowOf = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
     // One the engine can install, or sign in to, is set up like any other for that step.
+    const mine = done[agent] ?? {};
     const byEngine =
-      (state === "not-found" && row.canInstall) ||
+      installs(row) ||
+      (state === "not-found" && row.canInstall && mine.install !== "not-supported") ||
       (state === "not-signed-in" && startsSignIn(row)) ||
       row.freeModels !== undefined;
-    if (BY_HAND.includes(agent) && (!byEngine || isOff(row))) return byHandRow(row, fold);
+    if (
+      isOff(row) ||
+      (!byEngine && (state === "not-found" || state === "not-signed-in" || BY_HAND.includes(agent)))
+    )
+      return byHandRow(row, fold);
     const facts = AGENT_FACTS[agent];
-    const mine = done[agent] ?? {};
-    // A row with nothing under way and nothing to say shows its Set up again.
-    const idle =
-      state === "not-found" &&
-      row.canInstall &&
-      !installs(row) &&
-      !row.installUnfinished &&
-      mine.install === undefined;
-    // Keep the open row for a retry, but an unfinished check cannot confirm installation.
+    const setUpLabel = `${W.setUp} ${facts.name}`;
+    // In New bot, show the first step before Install is pressed. An unfinished
+    // check still needs Check again, and a missing plan is never a sign-in step.
     const isOpen =
-      open === agent && !isReady(row) && state !== "looking" && state !== "unchecked" && !idle;
+      (direct === row || (open === agent && !awaitingInstall(row))) &&
+      !doneHere(row) &&
+      state !== "looking" &&
+      state !== "unchecked";
     const step = row.state === "not-found" ? 1 : 2;
+    const warning = warningFor(agent);
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
-    else if (isOpen) line = W.step(step);
-    else if (isReady(row)) {
-      line = row.freeModels === "chosen" ? W.usesFreeModels : plan(agent);
+    else if (isOpen) line = stepLine(agent, step);
+    else if (isReady(row) && warning) {
+      line = <span role="status">{warning}</span>;
+    } else if (isReady(row)) {
+      line =
+        row.freeModels === "chosen" ? (free ? W.usesFreeModels : W.usesOwnModels) : plan(agent);
       end = (
         <span className="fr-state fr-ready" role="status">
           <i className="fr-dot" data-tone="ok" />
@@ -2125,14 +2214,14 @@ export function FirstRun({
     } else if (state === "not-found") {
       line = toSetUp(agent, computer);
       end = (
-        <Button primary={lead === agent} onClick={() => install(agent)}>
+        <Button primary={lead === agent} label={setUpLabel} onClick={() => install(agent)}>
           {W.setUp}
         </Button>
       );
     } else if (state === "not-signed-in" && stops.of(agent)) {
       line = stops.of(agent)?.pending ? W.stoppingSignIn : W.stopUnconfirmed;
       end = (
-        <Button primary={lead === agent} onClick={() => setOpen(agent)}>
+        <Button primary={lead === agent} label={setUpLabel} onClick={() => setOpen(agent)}>
           {W.setUp}
         </Button>
       );
@@ -2146,15 +2235,15 @@ export function FirstRun({
           {W.signIn}
         </Button>
       );
-    } else if (row.freeModels === "offered" && canOfferFree(row)) {
-      line = W.freeNoAccount;
+    } else if (row.freeModels === "offered" && canOfferOwnModels(row)) {
+      line = ownLine;
       end = (
-        <Button primary={lead === agent} onClick={() => setOpen(agent)}>
+        <Button primary={lead === agent} label={setUpLabel} onClick={() => setOpen(agent)}>
           {W.setUp}
         </Button>
       );
     } else {
-      line = W.unchecked(facts.name);
+      line = state === "needs-plan" ? W.needsPlan : W.unchecked(facts.name);
       end = (
         <Button primary={lead === agent} onClick={() => checkAgain(agent)}>
           {W.checkAgain}
@@ -2178,7 +2267,7 @@ export function FirstRun({
 
   /** On home: one that waits, or whose Cancel the engine hasn't confirmed. */
   const onHome = (row: EngineAgent) =>
-    waitsHere(row) || (!byCode(row.agent) && !isReady(row) && stops.of(row.agent) !== undefined);
+    waitsHere(row) || (!byCode(row.agent) && !doneHere(row) && stops.of(row.agent) !== undefined);
   const waitingRow = agents.find(onHome);
   const waitsOnHome = home !== undefined && waitingRow !== undefined;
   const onWaiting = home?.onWaiting;
@@ -2233,8 +2322,7 @@ export function FirstRun({
     const name = providerName(account, accounts);
     const named = account.subscription !== row.agent;
     const signedOut = status === "not-signed-in" && !isOff(row);
-    // The agent's own steps also say how, where the engine can't start it. Signing in inside the
-    // agent itself is never a named plan's way: that one only says it is signed out.
+    // A named plan cannot use the program's default sign-in.
     const showStep = signedOut && (!named || startsSignIn(row));
     return (
       <Dialog kind="page" labelledBy="run-plan-title" onClose={onClose} testId="run-sign-in">
@@ -2260,11 +2348,13 @@ export function FirstRun({
               <p className="fr-grow fr-line" role="status">
                 {status === "looking"
                   ? W.checking(name)
-                  : status === "ready"
-                    ? W.ready
-                    : signedOut
-                      ? W.notSignedIn
-                      : W.unchecked(name)}
+                  : status === "needs-plan"
+                    ? W.needsPlan
+                    : status === "ready"
+                      ? W.ready
+                      : signedOut
+                        ? W.notSignedIn
+                        : W.unchecked(name)}
               </p>
               {status !== "looking" && status !== "ready" && (
                 <Button primary onClick={repair.checkAgain}>
@@ -2283,6 +2373,29 @@ export function FirstRun({
       </Dialog>
     );
   }
+
+  if (direct)
+    return (
+      <Dialog kind="page" labelledBy="first-run-title" onClose={onClose} testId="first-run">
+        <div className="fr-page">
+          <div className="fr-part">
+            <h2 id="first-run-title" tabIndex={-1} className="wbl-part">
+              {W.setUp} {AGENT_FACTS[direct.agent].name}
+            </h2>
+            {away && <span className="fr-note">{W.on(computer)}</span>}
+          </div>
+          <ul className="fr-card" ref={rows}>
+            {rowOf(direct)}
+          </ul>
+          <div className="fr-foot">
+            <span className="fr-sp" />
+            <Button primary={isReady(direct)} onClick={onClose}>
+              {W.done}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    );
 
   return (
     <Dialog kind="page" labelledBy="first-run-title" onClose={onClose} testId="first-run">
@@ -2318,10 +2431,15 @@ export function FirstRun({
             title={W.welcome}
             lead={
               none || (settingUp && !ready)
-                ? W.leadNone(freeNow, folded)
-                : freeNow
-                  ? W.leadFree
+                ? W.leadNone(offersOpenCode, folded)
+                : offersOpenCode
+                  ? W.leadOpenCode
                   : W.lead
+            }
+            answer={
+              first && !fromNewBot && !agents.some((row) => row.state === "looking")
+                ? firstAnswer(usable, computer, setupAccounts, now, saved, warnings)
+                : null
             }
             gateway={gateway}
           />
@@ -2354,8 +2472,8 @@ export function FirstRun({
         </ul>
         {bring}
         <div className="fr-foot">
-          {!first ? null : bringLeads ? null : ready ? (
-            <p className="fr-line">{W.set}</p>
+          {!first ? null : bringLeads ? null : set ? (
+            warnings.length === 0 && <p className="fr-line">{W.set}</p>
           ) : (
             <button type="button" className="fr-quiet" onClick={onClose}>
               {W.skip}

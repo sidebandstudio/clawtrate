@@ -27,7 +27,7 @@
     - listitem:
       - paragraph: Claude Code
       - paragraph: Needs a paid Claude plan. Not on this Mac.
-      - button "Set up"
+      - button "Set up Claude Code": Set up
     - listitem:
       - paragraph: Codex
       - paragraph: Step 1 of 2
@@ -36,6 +36,7 @@
           - paragraph: Codex didn't finish installing.
           - paragraph: The download didn't finish.
           - button "Try again"
+          - button "Get help"
           - group:
             - text: Other ways
             - paragraph: Run OpenAI's command in Terminal, then press Check again.

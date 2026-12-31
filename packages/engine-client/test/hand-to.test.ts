@@ -1,12 +1,14 @@
 // A person's message sent from a task straight to another bot (#4324): through the session against
 // a real engine in this process, its bots run by the scripted agent, and the fold of what the
 // engine tells of it.
+import { menuRowsOf } from "@clawtrate/core";
 import type { ScriptStep } from "@clawtrate/agents";
 import type { StoredEvent, Task } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { applyEvents, fromSnapshot } from "../src/fold/record.ts";
 import { transcriptOf } from "../src/fold/transcript.ts";
 import { HAND_TO_WORDS } from "../../ui/src/hand-to.ts";
+import { unreadReplies } from "../../ui/src/unread.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const ASK = "Check the soil numbers for bed 3.";
@@ -46,7 +48,7 @@ describe("a message sent straight to another bot (#4324)", () => {
 
   it("#4324: @ in a task lists every bot but the task's own, each with its id", async () => {
     const { me, bo, key } = await adaAndBo();
-    const rows = await me.apply({ type: "readComposerMenu", key, trigger: "@" });
+    const rows = menuRowsOf(await me.apply({ type: "readComposerMenu", key, trigger: "@" }));
     expect(rows.filter((row) => row.kind === "bot")).toEqual([
       { kind: "bot", name: "Bo", description: null, insert: "@Bo", botId: bo },
     ]);
@@ -70,7 +72,7 @@ describe("a message sent straight to another bot (#4324)", () => {
     const listed = async (name: string) => {
       const { key } = await me.apply({ type: "newTask", botId: ids[name]!, label: null });
       await me.apply({ type: "openSession", key });
-      const rows = await me.apply({ type: "readComposerMenu", key, trigger: "@" });
+      const rows = menuRowsOf(await me.apply({ type: "readComposerMenu", key, trigger: "@" }));
       return rows.filter((row) => row.kind === "bot").map((row) => row.name);
     };
     const close = async (name: string, closedTo: "all" | string[]) => {
@@ -92,6 +94,36 @@ describe("a message sent straight to another bot (#4324)", () => {
     expect(await listed("Fern")).toEqual(["Ada", "Bo", "Cleo", "Dot"]);
   });
 
+  it.each(["idle", "stopped", "failed"] as const)(
+    "#6366: Unread finds a reply from another bot while the original chat is %s",
+    async (status) => {
+      const script = say(REPLY);
+      const { me, ada, bo, key } = await adaAndBo(script);
+      if (status !== "idle") {
+        script.unshift(
+          status === "failed"
+            ? { type: "end", outcome: status, failure: { kind: "model_refused" } }
+            : { type: "end", outcome: status },
+        );
+        await me.apply({ type: "sendMessage", key, text: "Plan", mode: "auto", attachmentIds: [] });
+        const ended = await until(me.client, (state) =>
+          state.tasksByBot[ada]?.find((task) => task.key === key && task.status === status),
+        );
+        expect(ended.unread).toBe(false);
+        script.shift();
+      }
+      await handTo(me, key, bo);
+      const row = await until(me.client, (state) =>
+        state.tasksByBot[ada]?.find(
+          (task) => task.key === key && task.unread && task.preview === REPLY,
+        ),
+      );
+      expect(row.status).toBe(status);
+      const state = me.client.state;
+      expect(unreadReplies(state.bots, state, {}, null).map(({ task }) => task.key)).toContain(key);
+    },
+  );
+
   it("#4324: it goes to that bot, and this task shows it once, with which message answered it and no run of its own bot", async () => {
     const { me, bo, key } = await adaAndBo(REPLY);
     await handTo(me, key, bo);
@@ -110,11 +142,72 @@ describe("a message sent straight to another bot (#4324)", () => {
       botId: bo,
       taskKey: expect.any(String),
       state: "open",
-      answer: { messageId: answer!.id, at: expect.any(Number) },
+      answer: {
+        messageId: answer!.id,
+        at: expect.any(Number),
+        theirId: expect.any(String),
+      },
     });
     expect(shown.interSession).toMatchObject([{ itemId: answer!.id, text: REPLY }]);
     expect(shown.runs).toEqual([]);
     expect(shown.outbox).toEqual([]);
+  });
+
+  it("#6802: the message that answered is known by its id in that bot's task, after a later reply there with the same words and in an app opened since", async () => {
+    const { address } = await engine([say(REPLY), say(REPLY)]);
+    const me = await peer(address);
+    const ada = await bot(me, "Ada");
+    const bo = await bot(me, "Bo");
+    const { key } = await me.apply({ type: "newTask", botId: ada, label: null });
+    await me.apply({ type: "openSession", key });
+    await until(me.client, (state) => state.transcripts[key]?.status === "ready");
+    await handTo(me, key, bo);
+    const handedOf = (peerOf: Peer) =>
+      until(
+        peerOf.client,
+        (state) => state.transcripts[key]?.items.find((item) => item.handedTo?.answer)?.handedTo,
+      );
+    const handed = await handedOf(me);
+    const theirs = handed.taskKey;
+    await me.apply({ type: "openSession", key: theirs });
+    const replies = (peerOf: Peer) =>
+      peerOf.client.state.transcripts[theirs]!.items.filter((item) => item.role === "assistant");
+    await until(me.client, (state) => state.transcripts[theirs]?.status === "ready");
+    await me.apply({
+      type: "sendMessage",
+      key: theirs,
+      text: "And once more?",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await until(me.client, () => replies(me).length === 2);
+    const [answered, later] = replies(me);
+    expect(handed.answer!.theirId).toBe(answered!.id);
+    expect(handed.answer!.theirId).not.toBe(later!.id);
+    expect(handed.answer!.messageId).not.toBe(answered!.id);
+    const since = await peer(address);
+    await since.apply({ type: "openSession", key });
+    expect((await handedOf(since)).answer).toEqual(handed.answer);
+  });
+
+  it("#6802: an engine that doesn't say which message answered gives the answer with none", async () => {
+    const { me, bo, key } = await adaAndBo(REPLY, {
+      reshape: (frame) => {
+        const messages = [
+          ...((frame.messages as Record<string, unknown>[] | undefined) ?? []),
+          ...((frame.events as { payload: Record<string, unknown> }[] | undefined) ?? []).map(
+            (event) => event.payload,
+          ),
+        ];
+        for (const message of messages) delete message.fromMessage;
+      },
+    });
+    await handTo(me, key, bo);
+    const handed = await until(
+      me.client,
+      (state) => state.transcripts[key]?.items.find((item) => item.handedTo?.answer)?.handedTo,
+    );
+    expect(handed.answer).toEqual({ messageId: expect.any(String), at: expect.any(Number) });
   });
 
   it("#4324: handed to another bot with Queue chosen while this task's turn would take a message, it goes straight there: no steer, and no wait for that turn", async () => {
@@ -161,7 +254,14 @@ describe("a message sent straight to another bot (#4324)", () => {
     );
     expect(me.client.record(key)!.turns.map((turn) => turn.status)).toEqual(["running"]);
     expect(agent.steered).toEqual([]);
+    const answer = await until(me.client, (state) =>
+      state.tasksByBot[ada]?.find((task) => task.key === key && task.unread),
+    );
+    const state = me.client.state;
+    const replies = unreadReplies(state.bots, state, {}, null);
     release();
+    expect(answer).toMatchObject({ status: "running", preview: REPLY });
+    expect(replies.map(({ task }) => task.key)).toContain(key);
   });
 
   it("#4324: at that bot's daily run limit it is answered, as a message written to that bot is, and each run counts", async () => {
@@ -298,4 +398,55 @@ describe("a message sent straight to another bot (#4324)", () => {
       state: "gone",
     });
   });
+});
+
+it("#8156: the new task opens with both messages, no runs and a link to the exact source reply", async () => {
+  const { me, key, ada } = await adaAndBo(REPLY);
+  await me.apply({ type: "sendMessage", key, text: ASK, mode: "auto", attachmentIds: [] });
+  const messageId = await until(
+    me.client,
+    (state) => state.transcripts[key]?.items.find((item) => item.branchable)?.messageId,
+  );
+  const branch = await me.apply({ type: "branchTask", key, messageId });
+  await me.apply({ type: "openSession", key: branch.key });
+  const line = await until(
+    me.client,
+    (state) => state.transcripts[branch.key]?.items.find((item) => item.engineLine)?.engineLine,
+  );
+  expect(line).toMatchObject({
+    kind: "branched-from",
+    taskId: key,
+    messageId,
+    state: "open",
+    earlier: false,
+  });
+  expect(me.client.state.tasksByBot[ada]?.map((t) => t.key)).toContain(branch.key);
+  expect(me.client.state.transcripts[branch.key]).toMatchObject({
+    runs: [],
+    items: [{ role: "user" }, { role: "assistant" }, { role: "system" }],
+  });
+  await me.client.command("task.rename", { taskId: key, title: "Soil tests" });
+  await until(me.client, (state) =>
+    state.transcripts[branch.key]?.items.some(
+      ({ engineLine }) => engineLine?.kind === "branched-from" && engineLine.title === "Soil tests",
+    ),
+  );
+  await me.client.command("task.archive", { taskId: key });
+  await until(me.client, (state) =>
+    state.transcripts[branch.key]?.items.some(
+      ({ engineLine }) => engineLine?.kind === "branched-from" && engineLine.state === "archived",
+    ),
+  );
+});
+
+it("#8156: an older engine never receives a branch command", async () => {
+  const { me, key } = await adaAndBo(REPLY, {
+    reshape: (frame) => {
+      if (frame.t === "welcome") delete frame.branchTask;
+    },
+  });
+  expect(me.client.state.connection.branchTask).toBeFalsy();
+  await expect(me.apply({ type: "branchTask", key, messageId: "m" })).rejects.toThrow(
+    "This engine can't",
+  );
 });

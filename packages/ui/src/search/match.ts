@@ -1,12 +1,12 @@
 // What the device matches itself (search.md §5): names anywhere in them,
 // ignoring case and accents, and the links in the conversations it holds.
 
-import type { Transcript, TranscriptItem } from "@clawtrate/core";
+import { typedMarks, type Transcript, type TranscriptItem } from "@clawtrate/core";
 import { withoutSaidErrors } from "../live.ts";
 
 /** Without case and accents. */
 export const foldChar = (char: string) =>
-  char.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  typedMarks(char).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 /** A name folded for matching, with each folded character's place in the name. */
 function folded(text: string): { text: string; from: number[] } {

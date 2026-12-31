@@ -1,0 +1,16 @@
+- region "Updates":
+  - heading "Updates" [level=3]
+  - heading "Clawtrate on this device" [level=4]
+  - group "Update status":
+    - text: Clawtrate Version 0.1.0 · Couldn't hand the update to the installer.
+    - button "Check for updates"
+  - text: Install the update yourself To update, download the new installer, quit Clawtrate, then run it.
+  - link "Open download page":
+    - /url: https://clawtrate.dev/download/windows/
+  - text: Download updates in the background Downloads each newer build as soon as it's found.
+  - switch "Download updates in the background"
+  - group: Build details Windows · Stable
+  - status: Couldn't hand the update to the installer.
+  - group "Your computers":
+    - heading "Your computers" [level=4]
+    - button "Devbox No newer version yet": Devbox Engine 0.0.9 No newer version yet

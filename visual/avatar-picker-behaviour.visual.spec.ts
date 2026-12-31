@@ -140,6 +140,7 @@ test("F-035: the person's own picture replaces the creature; a file of 25 MB or 
   expect(choiceFromPicture(await picture.getAttribute("src"))).toBeNull();
   // Choosing a creature again puts the creature back.
   await page.getByRole("button", { name: "Use the creature" }).click();
+  await expect(page.getByRole("button", { name: "Use your own picture" })).toBeFocused();
   await expect(page.getByTestId("picture-preview").locator("svg")).toBeVisible();
 });
 
@@ -261,6 +262,21 @@ const openEdit = async (page: Page, query: string) => {
   await page.getByRole("button", { name: "Change Otto's picture" }).click();
   return page.getByTestId("edit-picture");
 };
+
+test("#7446: Use the creature leaves the keyboard on Use your own picture", async ({ page }) => {
+  const dialog = await openEdit(page, "");
+  await dialog.getByTestId("picture-file").setInputFiles({
+    name: "mine.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(await pngFile(page), "base64"),
+  });
+  await dialog.getByRole("button", { name: "Choose another picture" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Use the creature" })).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(dialog.getByRole("button", { name: "Use your own picture" })).toBeFocused();
+  await expect(dialog.getByTestId("picture-preview").locator("svg")).toBeVisible();
+});
 
 test("F-037: Save waits for a change, says Saving… while the gateway hasn't answered, and the editor closes when admin goes", async ({
   page,
@@ -465,6 +481,7 @@ test("F-035: a creature that can't be drawn is not sent: Create keeps the draft 
   });
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("radio", { name: "Shellfolk" }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Viral");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
@@ -566,6 +583,7 @@ test("F-034: a New bot draft closed while its picture was being drawn is never c
   });
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("radio", { name: "Shellfolk" }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Viral");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();

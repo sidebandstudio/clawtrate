@@ -294,6 +294,21 @@ describe("#3548: a bot's rules in words", () => {
     });
   });
 
+  it("#5718: Rules distinguishes every file from one file and all reads below a folder", () => {
+    expect(allowedRow({ kind: "tool", tool: "Read" })).toEqual({
+      title: "Read any file",
+      detail: "Every file.",
+    });
+    expect(allowedRow({ kind: "read_folder", path: "/work/May" })).toEqual({
+      title: "Read files in this folder and its subfolders",
+      detail: "/work/May",
+    });
+    expect(allowedRow({ kind: "read_file", path: "/work/notes.txt" })).toEqual({
+      title: "Read this file only",
+      detail: "/work/notes.txt",
+    });
+  });
+
   it("#3548: offers Rules only on an agent the engine can hold a rule on, or to a bot that has rules", () => {
     expect([...RULES_AGENTS].sort()).toEqual(Object.keys(RULES_ENFORCED).sort());
     expect(rulesOffered({}, "claude")).toBe(true);
@@ -357,20 +372,30 @@ describe("#4315: what a bot does without asking, in words", () => {
     expect(allowedPageLead("studio", { kept: true })).toBe(`On studio: ${line}`);
   });
 
+  it("#7290: saved answers do not say the person looking at the list gave them", () => {
+    for (const line of [
+      allowedLead("Pip"),
+      allowedLead("Pip", false),
+      allowedLead("Pip", true, "kiro"),
+    ]) {
+      expect(line).toMatch(/^Answered with Always allow\./);
+    }
+  });
+
   it("#4315: a bot that never asks is never said to ask again once one is removed", () => {
     expect(allowedLead("Pip", true)).toBe(
-      "You answered Always allow for these. Remove one and Pip asks again.",
+      "Answered with Always allow. Remove one and Pip asks again.",
     );
     expect(allowedRemoved("Pip", true)).toBe("Pip asks again next time");
     const never = "Pip never asks: Ask before changes is off.";
-    expect(allowedLead("Pip", false)).toBe(`You answered Always allow for these. ${never}`);
+    expect(allowedLead("Pip", false)).toBe(`Answered with Always allow. ${never}`);
     expect(allowedRemoved("Pip", false)).toBe(`Removed. ${never}`);
   });
 
   it("#5080: on an agent that decides by itself when it asks, neither is said, whatever the bot is set to", () => {
     for (const asks of [true, false]) {
       expect(allowedLead("Pip", asks, "kiro")).toBe(
-        "You answered Always allow for these. Kiro decides by itself when it asks, whatever is on this list.",
+        "Answered with Always allow. Kiro decides by itself when it asks, whatever is on this list.",
       );
       expect(allowedRemoved("Pip", asks, "kiro")).toBe("Removed");
     }
@@ -378,9 +403,7 @@ describe("#4315: what a bot does without asking, in words", () => {
 
   it("#6492: with a rule to ask, no line says the bot never asks or surely asks again", () => {
     const off = "Ask before changes is off for Pip. A rule can still make it ask.";
-    expect(allowedLead("Pip", false, undefined, true)).toBe(
-      `You answered Always allow for these. ${off}`,
-    );
+    expect(allowedLead("Pip", false, undefined, true)).toBe(`Answered with Always allow. ${off}`);
     expect(allowedRemoved("Pip", false, undefined, true)).toBe(`Removed. ${off}`);
     // Asking first, or on an agent that decides that, the rule changes no words.
     for (const [asks, decides] of [

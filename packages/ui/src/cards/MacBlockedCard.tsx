@@ -5,6 +5,7 @@ import { useState, type FocusEvent, type RefObject } from "react";
 import { availableMac, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { useCardEnv } from "./context.tsx";
+import { DecideButton } from "./DecideButton.tsx";
 import {
   MAC_LAST_FOUND,
   macAwayLine,
@@ -104,7 +105,7 @@ export function MacBlockedCard({
       {(checks || declines) && (
         <div className="request-actions" data-row={checks ? "main" : undefined}>
           {checks && (
-            <button
+            <DecideButton
               type="button"
               className="button"
               data-variant="primary"
@@ -112,12 +113,17 @@ export function MacBlockedCard({
               onClick={() => void send("allow-once")}
             >
               Check again
-            </button>
+            </DecideButton>
           )}
           {declines && (
-            <button type="button" className="button" {...off} onClick={() => void send("deny")}>
+            <DecideButton
+              type="button"
+              className="button"
+              {...off}
+              onClick={() => void send("deny")}
+            >
               Not now
-            </button>
+            </DecideButton>
           )}
         </div>
       )}

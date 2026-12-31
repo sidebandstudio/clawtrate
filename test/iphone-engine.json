@@ -1,0 +1,75 @@
+{
+  "hermes": "260318099.0.5",
+  "lacks": {
+    "Array.fromAsync": "a loop with `await` that fills an array",
+    ".getOrInsert": "`has`, then `set` and `get`",
+    ".getOrInsertComputed": "`has`, then `set` and `get`",
+    "Iterator.concat": "an array of both, `[...a, ...b]`",
+    ".toBase64": "`toBase64` and `fromBase64` from @clawtrate/core",
+    ".fromBase64": "`toBase64` and `fromBase64` from @clawtrate/core",
+    ".setFromBase64": "`toBase64` and `fromBase64` from @clawtrate/core, then `set`",
+    ".toHex": "`toString(16).padStart(2, \"0\")` for each byte",
+    ".fromHex": "`Number.parseInt(pair, 16)` for each two digits",
+    ".setFromHex": "`Number.parseInt(pair, 16)` for each two digits, then `set`",
+    ".transfer()": "`slice`, which copies",
+    ".transferToFixedLength": "`slice`, which copies",
+    ".resize()": "a new ArrayBuffer of that size, and `set` to copy into it",
+    ".resizable": "a new ArrayBuffer of that size, and `set` to copy into it",
+    ".maxByteLength": "a new ArrayBuffer of that size, and `set` to copy into it",
+    "Float16Array": "Float32Array, `getFloat32` and `setFloat32`",
+    ".getFloat16": "Float32Array, `getFloat32` and `setFloat32`",
+    ".setFloat16": "Float32Array, `getFloat32` and `setFloat32`",
+    "Math.f16round": "`Math.fround`",
+    "SharedArrayBuffer": "an ArrayBuffer",
+    "Atomics": "plain reads and writes",
+    "WebAssembly": "JavaScript or a native module",
+    "Intl.DisplayNames": "a table of the names the app shows",
+    "Intl.DurationFormat": "the numbers with words of our own",
+    "Intl.ListFormat": "`listed` or `joinNames` from packages/ui/src/format.ts",
+    "Intl.Locale": "the locale's name as text",
+    "Intl.PluralRules": "`count === 1` to choose the word",
+    "Intl.RelativeTimeFormat": "`daysAgo` or `rowTime` from packages/ui/src/format.ts",
+    ".supportedValuesOf": "a look whether it is there first, and another way without it",
+    ".formatRange": "`format` for each end",
+    ".formatRangeToParts": "`formatToParts` for each end",
+    "JSON.rawJSON": "the number as text",
+    "JSON.isRawJSON": "the number as text",
+    "Temporal": "`Date`",
+    ".toTemporalInstant": "`Date`",
+    "Symbol.dispose": "`try` and `finally`",
+    "Symbol.asyncDispose": "`try` and `finally`",
+    "Symbol.species": "a method that makes the class it needs",
+    "DisposableStack": "`try` and `finally`",
+    "AsyncDisposableStack": "`try` and `finally`",
+    "SuppressedError": "an Error with a `cause`",
+    "RegExp.escape": "`replace(/[\\\\^$.*+?()[\\]{}|]/g, \"\\\\$&\")`",
+    ".unicodeSets": "the `u` flag",
+    "/v": "the `u` flag",
+    "(?i:)": "the `i` flag, or both cases in a set such as `[aA]`",
+    "(?<same>)(?<same>)": "a name of its own for each group"
+  },
+  "added": {
+    ".toSorted": {
+      "by": "./src/polyfills.ts",
+      "words": "Object.defineProperty(Array.prototype, \"toSorted\""
+    },
+    "Intl.Segmenter": {
+      "by": "./src/polyfills.ts",
+      "words": "import \"unicode-segmenter/intl-polyfill\""
+    },
+    "structuredClone": {
+      "by": "expo/src/winter/runtime.native.ts",
+      "words": "install('structuredClone'"
+    },
+    "queueMicrotask": {
+      "by": "react-native/Libraries/Core/setUpTimers.js",
+      "words": "'queueMicrotask',"
+    }
+  },
+  "mayStay": {
+    "apps/mobile/src/presentation/routines.ts: .supportedValuesOf": "Looks first; without it, the list has the person's own zone.",
+    "packages/core/src/bytes.ts: .fromBase64": "Looks first; without it, the file decodes by itself.",
+    "packages/core/src/bytes.ts: .toBase64": "Looks first; without it, the file encodes by itself.",
+    "packages/core/src/files.ts: .transfer()": "PendingSaves is made by the desktop app alone."
+  }
+}

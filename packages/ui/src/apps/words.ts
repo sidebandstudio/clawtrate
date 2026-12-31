@@ -1,4 +1,14 @@
-import type { AppActor, AppChange, AppFieldType, AppValue } from "@clawtrate/core";
+import type {
+  AppActor,
+  AppChange,
+  AppCollection,
+  AppFieldType,
+  AppSessionState,
+  AppValue,
+  AppValues,
+  PageValues,
+  RemovedApp,
+} from "@clawtrate/core";
 import { clockTime, clockWithSeconds, listDay } from "../format.ts";
 
 export const APPS_EMPTY = {
@@ -15,6 +25,7 @@ export const APP_WORDS = {
   discard: "Discard",
   previewing: "Trying the new design on a copy. Nothing you do here is kept.",
   stopPreview: "Back to yours",
+  botDeleted: "The bot that made this app was deleted.",
   edit: "Edit with bot",
   openChat: "Open its chat",
   rename: "Rename",
@@ -72,6 +83,22 @@ export const deleteBody = (entries: number | "page" | null) =>
             : `Its ${entries.toLocaleString("en-US")} entries go`
   } for good after 30 days.`;
 
+export function purgeBody({ page, recordCount }: RemovedApp, pending: number | null) {
+  // Older engines give a saved page a record count of zero, with no page flag.
+  const saved = page
+    ? "The page and everything saved on it"
+    : recordCount === 0
+      ? "The app and everything saved in it"
+      : `The app and its ${recordCount.toLocaleString()} ${recordCount === 1 ? "entry" : "entries"}`;
+  const waiting =
+    pending === 0
+      ? ""
+      : pending === 1
+        ? "1 unsaved change on this device will also be lost. "
+        : `${pending ?? "Any"} unsaved changes on this device will also be lost. `;
+  return `${saved} will be lost. ${waiting}This can’t be undone.`;
+}
+
 export const who = (actor: AppActor) =>
   actor.kind === "bot" ? actor.name : actor.you ? "You" : (actor.name ?? "Someone");
 export const verb = { add: "Added", update: "Changed", remove: "Removed" };
@@ -101,4 +128,53 @@ export function entryFacts(fields: AppChange["fields"]): string {
       return (i ? " · " : "") + fact;
     })
     .join("");
+}
+
+function pageReview(saved: PageValues, next: PageValues) {
+  const now = new Map(saved);
+  const mine = new Map(next);
+  const lines = [];
+  for (const key of new Set([...now.keys(), ...mine.keys()])) {
+    if (now.get(key) === mine.get(key)) continue;
+    lines.push(`${key} · ${now.get(key) ?? "Not set"} → ${mine.get(key) ?? "Remove"}`);
+  }
+  if (lines.length) lines.unshift("Try again replaces the saved values shown here with yours.");
+  return lines;
+}
+
+/** Identify the record here even when a filter hides it in the app itself. */
+export function reviewLines(
+  collections: AppCollection[],
+  { page, items }: Pick<NonNullable<AppSessionState["review"]>, "page" | "items">,
+): string[] {
+  if (page) return pageReview(page.before, page.values);
+  return items.map(({ op, now }) => {
+    const key = op.op === "add" ? op.collection : now?.collection;
+    const collection = collections.find((each) => each.key === key);
+    const label = collection?.label ?? key ?? "Entry";
+    const title =
+      op.op === "add" ? `Add to ${label}` : op.op === "remove" ? `Delete from ${label}` : label;
+    const values: AppValues =
+      op.op === "add" ? op.values : (now?.values ?? (op.op === "update" ? op.was : {}));
+    const set: AppValues = op.op === "update" ? op.set : {};
+    const fields = Object.keys({ ...values, ...set }).map((name) => {
+      const field = collection?.fields.find((each) => each.key === name);
+      const format = (value: AppValue, other: AppValue) => {
+        // A refused value may itself have the wrong type.
+        const type = field?.type ?? "text";
+        if (type === "date" && value && !Number.isFinite(Date.parse(`${value}T12:00:00`)))
+          return String(value);
+        if (type === "time" && value && !Number.isFinite(new Date(Number(value)).getTime()))
+          return String(value);
+        if (type === "yesno" && value !== null && typeof value !== "boolean") return String(value);
+        return activityValue(type, value, other);
+      };
+      const was = values[name] ?? null;
+      const next = set[name] ?? null;
+      const value = format(was, next);
+      const change = Object.hasOwn(set, name) ? ` → ${format(next, was)}` : "";
+      return `${field?.label ?? name} ${value}${change}`;
+    });
+    return [title, ...fields].join(" · ");
+  });
 }

@@ -1,6 +1,7 @@
 // The record of apps (`apps/apps.ts`): what an app keeps and refuses, that a write lands whole or
 // not at all, that nothing a person kept is lost by a new version, and what goes with what.
-import { describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { describe, expect, it, onTestFinished } from "vitest";
 import {
   APP_BOT_MOVING,
   APP_ENTRY_CHANGED,
@@ -13,6 +14,7 @@ import {
   APP_READ_ONLY,
   APP_RECORDS_FULL,
   APP_SOURCE_BAD,
+  APP_UNDO_GONE,
   APP_UPDATE_BAD,
   APP_VALUES_BAD,
   APP_VERSION_GONE,
@@ -125,6 +127,24 @@ describe("an app", () => {
     });
     s.ok("app.pin", { appId, pinned: false });
     expect(s.get(appId).pinnedAt).toBeNull();
+  });
+
+  it("#7130: Restore acts only on the deletion shown and still takes an older client’s request", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.ok("app.remove", { appId });
+    const removedAt = s.clock.now;
+    s.ok("app.restore", { appId });
+    s.ok("app.rename", { appId, name: "Bills" });
+    s.add(appId, "new");
+    s.ok("app.remove", { appId });
+    const latest = s.clock.now;
+    expect(s.send("app.restore", { appId, removedAt }).status).toBe("refused");
+    expect(s.read("apps.removed", {})).toMatchObject({
+      apps: [{ name: "Bills", removedAt: latest, recordCount: 1 }],
+    });
+    s.ok("app.restore", { appId, removedAt: latest });
+    expect(s.records(appId).records[0]!.id).toBe("new");
   });
 
   it("#6634: an earlier confirmation cannot purge an app removed again with new entries", async () => {
@@ -426,8 +446,8 @@ describe("a write", () => {
       ...{ taskId: s.taskId, fileId: s.page(), source: `<p>${secret}</p>` },
       values: [["k", secret]],
     });
-    s.ok("app.values.set", { appId: pageId, values: [["k", `${secret} four`]] });
-    s.send("app.values.set", { appId: pageId, values: [[secret]] });
+    s.ok("app.values.set", { appId: pageId, was: [["k", secret]], set: [["k", `${secret} four`]] });
+    s.send("app.values.set", { appId: pageId, was: [], set: [[secret]] });
     for (const table of ["events", "receipts", "effects"])
       expect(JSON.stringify(s.db.prepare(`SELECT * FROM ${table}`).all()), table).not.toContain(
         secret,
@@ -657,9 +677,71 @@ describe("a version", () => {
     expect(kept).toHaveLength(MAX_APP_VERSIONS);
     expect([kept[0], kept.at(-1)]).toEqual([MAX_APP_VERSIONS + 3, 1]);
   });
+
+  it("#7837: discarded designs make room before one that was used", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.ok("app.save", { appId });
+    for (const n of [2, 3]) {
+      revise(s, appId);
+      s.ok("app.version.use", { appId, n });
+    }
+    for (let n = 4; n <= MAX_APP_VERSIONS + 5; n += 1) {
+      revise(s, appId);
+      s.ok("app.version.setAside", { appId, n });
+    }
+    const { versions } = s.get(appId);
+    expect(versions).toHaveLength(MAX_APP_VERSIONS);
+    expect(versions.slice(-3).map(({ n, state }) => [n, state])).toEqual([
+      [3, "used"],
+      [2, "used"],
+      [1, "used"],
+    ]);
+    s.ok("app.version.use", { appId, n: 2 });
+    expect(s.get(appId).version).toBe(2);
+  });
 });
 
 describe("undo", () => {
+  it("#7318: a new default that leaves the entry unchanged takes away Undo, even on a stale press", async () => {
+    const s = await appSetUp();
+    const note = { key: "note", label: "Note", type: "text" };
+    const appId = s.make({ collections: [{ ...SETS, fields: [...SETS.fields, note] }] });
+    s.add(appId, "a", { note: null });
+    expect(s.write(appId, set("a", { note: "Rest" }, { note: null })).error).toBeNull();
+    const edit = s.activity(appId).changes[0]!;
+    expect(edit.undoable).toBe(true);
+
+    const fields = [{ key: "note", required: true, default: "Rest" }];
+    expect(revise(s, appId, { adds: [{ key: "sets", fields }] }).error).toBeNull();
+    const history = s.activity(appId);
+    expect(history.changes[0]).toEqual({ ...edit, undoable: false });
+    const records = s.records(appId);
+    expect(s.send("app.undo", { appId, change: edit.change })).toMatchObject({
+      status: "refused",
+      error: APP_UNDO_GONE,
+    });
+    expect(s.records(appId)).toEqual(records);
+    expect(s.activity(appId)).toEqual(history);
+  });
+
+  it("#7318: Undo still restores a second field when the first now reads as its default", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.add(appId, "a", { weight: 80 });
+    const edit = set("a", { reps: 5, weight: 90 }, { reps: null, weight: 80 });
+    expect(s.write(appId, edit).error).toBeNull();
+    const fields = [{ key: "reps", required: true, default: 5 }];
+    expect(revise(s, appId, { adds: [{ key: "sets", fields }] }).error).toBeNull();
+    const latest = s.activity(appId).changes[0]!;
+    expect(latest.undoable).toBe(true);
+    s.ok("app.undo", { appId, change: latest.change });
+    expect(s.records(appId).records[0]!.values).toMatchObject({ reps: 5, weight: 80 });
+    expect(s.activity(appId).changes[0]!.fields).toEqual([
+      { label: "Weight", type: "number", before: 90, value: 80 },
+    ]);
+  });
+
   it("#6984: only the add that undoes a removal is marked as restored", async () => {
     const s = await appSetUp();
     const appId = s.make();
@@ -990,6 +1072,175 @@ describe("a bot's use of an app", () => {
 });
 
 describe("what goes with an app's chat and bot", () => {
+  it("#7342: deleting a chat waits for a warning about every unsaved app", async () => {
+    const s = await appSetUp();
+    const taskId = s.taskId;
+    const appId = s.make();
+    s.add(appId, "a");
+    expect(s.send("task.delete", { taskId }).error).toContain("Update Clawtrate");
+    s.make();
+    expect(s.send("task.delete", { taskId, reviewedApps: 1 }).status).toBe("refused");
+    expect(s.records(appId).records).toHaveLength(1);
+    s.ok("task.delete", { taskId, reviewedApps: 2 });
+    expect(s.shell().apps).toEqual([]);
+  });
+
+  it("#7342: a bot's entries survive an older device's purge and return on restore", async () => {
+    const s = await appSetUp();
+    const botId = "pip";
+    const appId = s.make();
+    s.ok("app.save", { appId });
+    s.add(appId, "a");
+    const hidden = s.make();
+    s.ok("app.remove", { appId: hidden });
+    expect(s.record().readers()["bot.teams"]!({ botId, deleting: true })).toMatchObject({
+      value: { appCount: 1 },
+    });
+    await s.settled("bot.remove", { botId });
+    expect(s.send("bot.purge", { botId }).error).toContain("Update Clawtrate");
+    expect(s.send("bot.purge", { botId, reviewedApps: 2 }).status).toBe("refused");
+    await s.settled("bot.restore", { botId });
+    expect(s.records(appId).records).toHaveLength(1);
+    await s.settled("bot.remove", { botId });
+    await s.settled("bot.purge", { botId, reviewedApps: 1 });
+    expect(s.db.prepare("SELECT id FROM apps").all()).toEqual([{ id: appId }]);
+    expect(s.records(appId).records).toHaveLength(1);
+  });
+
+  /** What a paired device's command is told; `iPhone`: whether the engine knows it as one. */
+  const asks = (
+    s: AppSetUp,
+    kind: string,
+    payload: Record<string, unknown>,
+    iPhone: boolean,
+    theirs = false,
+  ) =>
+    s.record().commit({
+      ...{ id: randomUUID(), kind, payload, at: ++s.clock.now, deviceId: "phone", iPhone },
+      from: {
+        allowed: "manage",
+        owner: !theirs,
+        device: "phone",
+        ...(theirs && { person: "sam" }),
+      },
+    }).receipt.error;
+  const MAC = process.platform === "darwin" ? "your Mac" : "a computer";
+
+  it("#7342: an iPhone is told where to delete a chat or a bot whose apps it can't name, and any other device how to go on", async () => {
+    const s = await appSetUp();
+    s.make();
+    const { taskId } = s;
+    const one = "This would delete 1 unsaved app and its entries. Saved apps stay in Apps.";
+    const update = "Update Clawtrate on this device to see what will be deleted";
+    expect(asks(s, "task.delete", { taskId }, true)).toBe(
+      `${one} Delete the chat in Clawtrate on ${MAC}.`,
+    );
+    // One the engine doesn't know as an iPhone can be one that was given another name.
+    expect(asks(s, "task.delete", { taskId }, false)).toBe(
+      `${one} ${update}, or delete the chat in Clawtrate on ${MAC}.`,
+    );
+    // The app on the engine's own computer.
+    expect(s.send("task.delete", { taskId }).error).toBe(`${one} ${update}.`);
+    s.make();
+    expect(asks(s, "task.delete", { taskId }, true)).toBe(
+      `This would delete 2 unsaved apps and their entries. Saved apps stay in Apps. Delete the chat in Clawtrate on ${MAC}.`,
+    );
+    await s.settled("bot.remove", { botId: "pip" });
+    expect(asks(s, "bot.purge", { botId: "pip" }, true)).toBe(
+      `This would delete 2 unsaved apps and their entries. Saved apps stay in Apps. Delete the bot in Clawtrate on ${MAC}.`,
+    );
+    expect(s.db.prepare("SELECT count(*) AS n FROM apps").get()).toEqual({ n: 2 });
+  });
+
+  it("#7342: of somebody else on a shared engine nobody knows that they have a Mac", async () => {
+    const s = await appSetUp();
+    s.make();
+    addPerson(s.db, "sam");
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    onTestFinished(() => void Object.defineProperty(process, "platform", platform));
+    const says = (value: NodeJS.Platform, theirs: boolean) => {
+      Object.defineProperty(process, "platform", { ...platform, value });
+      return asks(s, "task.delete", { taskId: s.taskId }, true, theirs);
+    };
+    expect(says("darwin", false)).toContain("in Clawtrate on your Mac.");
+    expect(says("darwin", true)).toContain("in Clawtrate on a computer.");
+    // Nor does an engine on another kind of computer.
+    expect(says("linux", false)).toContain("in Clawtrate on a computer.");
+  });
+
+  it.each([
+    ["a chat with no app", "task.delete"],
+    ["a chat whose app was saved", "task.delete"],
+    ["a bot with no app, folder and all", "bot.purge"],
+    ["a bot with an app, its folder kept", "bot.remove"],
+  ])("#7342: an iPhone still deletes %s as before", async (what, kind) => {
+    const s = await appSetUp();
+    if (what.includes("saved")) s.ok("app.save", { appId: s.make() });
+    if (kind === "bot.remove") s.make();
+    if (kind === "bot.purge") await s.settled("bot.remove", { botId: "pip" });
+    const payload = kind === "task.delete" ? { taskId: s.taskId } : { botId: "pip" };
+    expect(asks(s, kind, payload, true)).toBeNull();
+  });
+
+  it("#7342: an iPhone that says how many apps go deletes the chat, and the bot with its folder", async () => {
+    const s = await appSetUp();
+    s.make();
+    expect(asks(s, "task.delete", { taskId: s.taskId, reviewedApps: 1 }, true)).toBeNull();
+    s.make({ taskId: s.task("pip") });
+    expect(
+      asks(s, "bot.remove", { botId: "pip", stopWork: true, reviewedApps: 1 }, true),
+    ).toBeNull();
+    await s.drain();
+    expect(asks(s, "bot.purge", { botId: "pip", reviewedApps: 1 }, true)).toBeNull();
+    await s.drain();
+    expect(s.db.prepare("SELECT * FROM apps").all()).toEqual([]);
+  });
+
+  it("#7342: a bot that got another app since the question stays on the list, whole", async () => {
+    const s = await appSetUp();
+    s.make();
+    s.make();
+    for (const reviewedApps of [0, 1, 3])
+      expect(s.send("bot.remove", { botId: "pip", stopWork: true, reviewedApps }).error).toBe(
+        "The apps that would go with it have changed. Check what goes, then delete again.",
+      );
+    expect(s.shell().bots.find(({ id }) => id === "pip")?.status).toBe("ready");
+    await s.settled("bot.remove", { botId: "pip", stopWork: true, reviewedApps: 2 });
+    expect(s.shell().bots.find(({ id }) => id === "pip")?.status).toBe("removed");
+  });
+
+  it("#7342: as many apps as the question showed, but another one, hold the delete of a chat and of a bot", async () => {
+    const s = await appSetUp();
+    const shown = s.make();
+    s.ok("app.save", { appId: shown });
+    const other = s.make();
+    const CHANGED =
+      "The apps that would go with it have changed. Check what goes, then delete again.";
+    const before = { reviewedApps: 1, reviewedAppIds: [shown] };
+    const now = { reviewedApps: 1, reviewedAppIds: [other] };
+    expect(s.send("task.delete", { taskId: s.taskId, ...before }).error).toBe(CHANGED);
+    const remove = { botId: "pip", stopWork: true };
+    expect(s.send("bot.remove", { ...remove, ...before }).error).toBe(CHANGED);
+    await s.settled("bot.remove", { ...remove, ...now });
+    expect(s.send("bot.purge", { botId: "pip", ...before }).error).toBe(CHANGED);
+    await s.settled("bot.restore", { botId: "pip" });
+    s.ok("task.delete", { taskId: s.taskId, ...now });
+    expect(s.db.prepare("SELECT id FROM apps").all()).toEqual([{ id: shown }]);
+  });
+
+  it("#7342: the engine can still delete a chat itself", async () => {
+    const s = await appSetUp();
+    s.make();
+    const result = s.record().commit({
+      id: "internal-delete",
+      kind: "task.delete",
+      payload: { taskId: s.taskId },
+      at: ++s.clock.now,
+    });
+    expect(result.receipt.error).toBeNull();
+    expect(s.shell().apps).toEqual([]);
+  });
+
   it("#6634: a deleted chat takes an unsaved app, and leaves a saved one; an archived one takes neither", async () => {
     const s = await appSetUp();
     const unsaved = s.make();
@@ -999,26 +1250,73 @@ describe("what goes with an app's chat and bot", () => {
     s.ok("task.archive", { taskId: s.taskId });
     const ids = () => s.shell().apps!.map(({ id }) => id);
     expect(ids()).toEqual([unsaved, saved]);
-    s.ok("task.delete", { taskId: s.taskId });
+    s.ok("task.delete", { taskId: s.taskId, reviewedApps: 1 });
     expect(ids()).toEqual([saved]);
     expect(s.get(saved)).toMatchObject({ taskId: null, recordCount: 1 });
   });
 
-  it("#6634: a removed bot's apps are hidden, come back with it, and go once it is deleted for good", async () => {
+  it("#7785: Undo brings unsaved apps back with their entries and saved apps survive deletion for good", async () => {
+    const s = await appSetUp();
+    const unsaved = s.make();
+    s.add(unsaved, "draft");
+    const draft = s.read("app.export", { appId: unsaved });
+    const appId = s.make();
+    s.ok("app.save", { appId });
+    s.ok("app.pin", { appId, pinned: true });
+    s.ok("app.access.set", { appId, botId: "june", level: "change" });
+    s.add(appId, "a");
+    revise(s, appId);
+    const before = s.get(appId);
+    const who = { ...OWNER, kinds: new Set(["codex"]) };
+    await s.settled("bot.remove", { botId: "pip" });
+    expect(s.shell().apps).toMatchObject([{ id: appId, botId: "", taskId: null }]);
+    expect(s.read("app.get", { appId }, who)).toEqual({ ...before, botId: "", taskId: null });
+    expect(s.answer("app.get", { appId: unsaved })).toEqual({ refused: APP_GONE });
+    expect(s.record().view((state) => state.appsFor("pip"))).toEqual([]);
+    await s.settled("bot.restore", { botId: "pip" });
+    expect(s.get(appId)).toEqual(before);
+    expect(s.read("app.export", { appId: unsaved })).toEqual(draft);
+    await s.settled("bot.remove", { botId: "pip" });
+    await s.settled("bot.purge", { botId: "pip", reviewedApps: 1 });
+    await s.settled("bot.create", { name: "Pip", job: "Another.", agent: "codex" });
+    expect(s.record().view((state) => state.bot("pip")?.status)).toBe("ready");
+    expect(s.record().view((state) => state.hasApps("pip"))).toBe(false);
+    expect(s.answer("app.get", { appId: unsaved })).toEqual({ refused: APP_GONE });
+    expect(revise(s, appId).error).toBe(APP_GONE);
+    expect(s.send("app.write.bot", { botId: "pip", appId, ops: [add("b")] }).error).toBe(APP_GONE);
+    expect(s.read("app.get", { appId }, who)).toEqual({ ...before, botId: "", taskId: null });
+    s.ok("app.version.use", { appId, n: 2 });
+    s.ok("app.version.use", { appId, n: 1 });
+    s.ok("app.write.bot", { botId: "june", appId, ops: [add("b")] });
+    s.ok("app.write", { appId, ops: [set("a", { weight: 65 }, { weight: null })] });
+    expect(s.activity(appId).changes).toHaveLength(3);
+    s.ok("app.undo", { appId, change: 3 });
+    expect(s.read("app.export", { appId }, who)).toMatchObject({
+      records: [{ id: "a", values: { exercise: "Squat" } }, { id: "b" }],
+    });
+  });
+
+  it("#7785: deleting a bot leaves a removed app's deadline and pending design alone", async () => {
     const s = await appSetUp();
     const appId = s.make();
     s.ok("app.save", { appId });
-    s.add(appId, "a");
-    await s.settled("bot.remove", { botId: "pip" });
-    expect(s.shell().apps).toEqual([]);
-    expect(s.answer("app.records", { appId })).toEqual({ refused: APP_GONE });
-    expect(s.write(appId, add("b")).error).toBe(APP_GONE);
-    await s.settled("bot.restore", { botId: "pip" });
-    expect(s.records(appId).records).toHaveLength(1);
+    revise(s, appId);
+    s.ok("app.remove", { appId });
+    const removedAt = s.clock.now;
+    const who = { ...OWNER, kinds: new Set(["codex"]) };
     await s.settled("bot.remove", { botId: "pip" });
     await s.settled("bot.purge", { botId: "pip" });
-    expect(s.db.prepare("SELECT * FROM apps").all()).toEqual([]);
-    expect(s.db.prepare("SELECT * FROM app_records").all()).toEqual([]);
+    expect(s.read("apps.removed", {}, who)).toMatchObject({
+      apps: [
+        { id: appId, botId: "", taskId: null, removedAt, purgedAt: removedAt + 30 * 86_400_000 },
+      ],
+    });
+    s.ok("app.restore", { appId });
+    s.ok("app.version.setAside", { appId, n: 2 });
+    expect(s.get(appId).proposed).toBeNull();
+    s.ok("app.remove", { appId });
+    s.ok("app.purge", { appId, removedAt: s.clock.now });
+    expect(s.read("apps.removed", {})).toEqual({ apps: [] });
   });
 
   it("#6634: a copy of a bot has none of its apps", async () => {
@@ -1031,6 +1329,59 @@ describe("what goes with an app's chat and bot", () => {
 });
 
 describe("a page kept as an app", () => {
+  it("#8450: Recently deleted identifies a saved page without sending what it keeps", async () => {
+    const s = await appSetUp();
+    const appId = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page(),
+      source: "<p>Shopping</p>",
+      values: [["list", "Bread"]],
+    });
+    s.ok("app.remove", { appId });
+    const removed = s.read("apps.removed", {});
+    expect(removed).toMatchObject({ apps: [{ id: appId, page: true }] });
+    expect(removed).not.toHaveProperty("apps.0.values");
+  });
+
+  it("#7850: a removed page stays read-only outside its person's chat when its bot is gone", async () => {
+    const s = await appSetUp();
+    const id = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page(),
+      source: "<p>Budget</p>",
+    });
+    s.ok("app.remove", { appId: id });
+    addPerson(s.db, "sam");
+    await s.settled("bot.remove", { botId: "pip" });
+    const other = { viewer: { owner: false, person: "sam" } };
+    expect(s.read("apps.removed", {}, other)).toMatchObject({
+      apps: [{ id, botId: "", taskId: null, readOnly: true }],
+    });
+    expect(s.read("apps.removed", {})).not.toHaveProperty("apps.0.readOnly");
+  });
+
+  it("#7785: a saved page still loads, takes values and exports them after its bot and folder go", async () => {
+    const s = await appSetUp();
+    const fileId = s.page();
+    const source = '<input name="rent"><input name="food">';
+    const appId = s.ok("app.save-page", { taskId: s.taskId, fileId, source });
+    s.ok("app.values.set", { appId, was: [], set: [["rent", "900"]] });
+    await s.settled("bot.remove", { botId: "pip" });
+    await s.settled("bot.purge", { botId: "pip" });
+    expect(s.record().view((state) => state.storedFile(fileId))).toBeUndefined();
+    expect(s.read("app.source", { appId })).toMatchObject({ kind: "html", source });
+    expect(s.get(appId).values).toEqual([["rent", "900"]]);
+    const values = [
+      ["rent", "900"],
+      ["food", "250"],
+    ];
+    s.ok("app.values.set", { appId, was: [], set: [["food", "250"]] });
+    expect(s.read("app.export", { appId })).toMatchObject({ app: { source, values } });
+    s.ok("app.remove", { appId });
+    s.ok("app.restore", { appId });
+    expect(s.get(appId).values).toEqual(values);
+  });
+
   it("#6634: making an app or saving a page carries the chat's Google mark in the same commit", async () => {
     const s = await appSetUp();
     s.record().markGmailRead("pip", s.taskId);
@@ -1040,6 +1391,95 @@ describe("a page kept as an app", () => {
       ["mail"],
       ["mail"],
     ]);
+  });
+
+  it("#7032: a saved page reads the last value of a repeated key and can edit it", async () => {
+    const s = await appSetUp();
+    const appId = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page("Packing.html"),
+      source: "<p>Packing</p>",
+      values: [
+        ["bag", "red"],
+        ["bag", "blue"],
+      ],
+    });
+    expect(s.get(appId).values).toEqual([["bag", "blue"]]);
+    s.ok("app.values.set", { appId, was: [["bag", "blue"]], set: [["bag", "green"]] });
+    expect(s.get(appId).values).toEqual([["bag", "green"]]);
+  });
+
+  it("#7032: renaming a page in the same millisecond keeps its update ahead of the write", async () => {
+    const s = await appSetUp();
+    const appId = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page("Packing.html"),
+      source: "<p>Packing</p>",
+    });
+    const at = s.clock.now;
+    s.clock.now--;
+    s.ok("app.values.set", { appId, was: [], set: [["bag", "red"]] });
+    s.clock.now--;
+    s.ok("app.rename", { appId, name: "Bags" });
+    expect(s.shell().apps).toMatchObject([{ id: appId, updatedAt: at + 2 }]);
+  });
+
+  it("#7032: a whole page from an older device cannot erase a more recent edit", async () => {
+    const s = await appSetUp();
+    const values = [["list", "[true]"]];
+    const appId = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page("Packing.html"),
+      source: "<p>Packing</p>",
+      values,
+    });
+    expect(s.send("app.values.set", { appId, values: [] }).error).toContain(
+      "Update Clawtrate on this device",
+    );
+    expect(s.get(appId).values).toEqual(values);
+  });
+
+  it("#7032: saved pages compare edits and removals and merge only independent changes", async () => {
+    const s = await appSetUp();
+    const appId = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page("Packing.html"),
+      source: "<p>Packing</p>",
+      values: [
+        ["list", "[false,false]"],
+        ["note", "home"],
+      ],
+    });
+    const edit = (was: unknown, set: unknown) =>
+      s.send("app.values.set", { appId, was, set }).error;
+    const start = [["list", "[false,false]"]];
+    expect(edit(start, [["list", "[true,false]"]])).toBeNull();
+    expect(
+      edit(start, [
+        ["list", "[false,true]"],
+        ["bag", "blue"],
+      ]),
+    ).toBeNull();
+    expect(edit([["note", "home"]], [])).toBeNull();
+    const kept = [
+      ["list", "[true,true]"],
+      ["bag", "blue"],
+    ];
+    expect(s.get(appId).values).toEqual(kept);
+    for (const set of [
+      [],
+      [
+        ["bag", "green"],
+        ["other", "new"],
+      ],
+    ]) {
+      expect(edit([["bag", "red"]], set)).toContain("changed elsewhere");
+      expect(s.get(appId).values).toEqual(kept);
+    }
+    expect(edit([["note", "home"]], [["note", "away"]])).toContain("changed elsewhere");
+    expect(edit([], [["k", "x".repeat(32767)]])).toBe(APP_VALUES_BAD);
+    expect(edit([["bag"]], [])).toBe(APP_VALUES_BAD);
+    expect(s.get(appId).values).toEqual(kept);
   });
 
   it("#6634: is saved with what it holds, and its last values stay", async () => {
@@ -1056,13 +1496,13 @@ describe("a page kept as an app", () => {
     expect(file()).toMatchObject({ id: fileId, app: appId });
     expect(s.send("app.save-page", page).error).toBe(APP_PAGE_KEPT);
 
-    s.ok("app.values.set", { appId, values: [["rent", "950"]] });
-    s.ok("app.values.set", { appId, values: [] });
+    s.ok("app.values.set", { appId, was: [["rent", "900"]], set: [["rent", "950"]] });
+    s.ok("app.values.set", { appId, was: [["rent", "950"]], set: [] });
     expect(s.get(appId).values).toEqual([]);
     const large = [["k", "é".repeat(16 * 1024)]];
     for (const values of [large, [["k"]], [["k", 1]], { k: "v" }, undefined])
-      expect(s.send("app.values.set", { appId, values }).error).toBe(APP_VALUES_BAD);
-    expect(s.send("app.values.set", { appId: s.make(), values: [] }).status).toBe("refused");
+      expect(s.send("app.values.set", { appId, was: [], set: values }).error).toBe(APP_VALUES_BAD);
+    expect(s.send("app.values.set", { appId: s.make(), was: [], set: [] }).status).toBe("refused");
     expect(s.write(appId, add("a")).status).toBe("refused");
 
     // Deleted for good, the page can be kept again.

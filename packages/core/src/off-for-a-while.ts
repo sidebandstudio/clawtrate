@@ -5,8 +5,11 @@
 
 import type { ClockTime, NotifyTask, QuietHours } from "./notifications.ts";
 
-/** For how long: an hour, until tomorrow morning, or until the next time the clock shows a time. */
-export type OffFor = "hour" | "morning" | ClockTime;
+/**
+ * For how long: an hour, until tomorrow morning, or until the next time the clock shows a time; or
+ * until the very moment a screen said, whatever the clock shows by the press.
+ */
+export type OffFor = "hour" | "morning" | ClockTime | { until: number };
 
 /** What is turned off: this device, one bot, or one task. */
 export type OffWhat = "device" | { botId: string } | { task: NotifyTask };
@@ -72,8 +75,9 @@ export function quietEnds(
   };
 }
 
-/** The moment `offFor` ends when chosen at `now`: always later than it. */
+/** The moment `offFor` ends when chosen at `now`: later than it, but for one named that has passed. */
 export function offUntil(offFor: OffFor, now: Date, quiet: QuietHours): number {
+  if (typeof offFor === "object" && "until" in offFor) return offFor.until;
   if (offFor === "hour") return now.getTime() + HOUR_MS;
   if (offFor === "morning")
     return onDay(now, now.getHours() < DAY_STARTS ? 0 : 1, morningTime(quiet)).getTime();
@@ -96,8 +100,11 @@ export const stillOff = (until: number, now: number): boolean =>
 /** How a device writes a time of day: its locale, and 12 or 24 hours where the person chose. */
 export type ClockStyle = { locale?: string; hour12?: boolean };
 
-/** A time of day as a sentence has it: "8 AM", "5:30 PM", or "08:00" on a 24-hour clock. */
-export function timeWords(at: Date, { locale, hour12 }: ClockStyle = {}): string {
+/**
+ * A time of day as a sentence has it: "8 AM", "5:30 PM", or "08:00" on a 24-hour clock. With `whole`
+ * its minutes always show: "8:00 AM".
+ */
+export function timeWords(at: Date, { locale, hour12 }: ClockStyle = {}, whole = false): string {
   // By its cycle: some regions write midnight as 24:00 when only told that it isn't 12 hours.
   const chosen = hour12 === undefined ? {} : hour12 ? { hour12 } : { hourCycle: "h23" as const };
   const as = (more: Intl.DateTimeFormatOptions) =>
@@ -105,7 +112,7 @@ export function timeWords(at: Date, { locale, hour12 }: ClockStyle = {}): string
   const half = as({ hour: "numeric" }).resolvedOptions().hour12 === true;
   const words = as(
     half
-      ? { hour: "numeric", ...(at.getMinutes() !== 0 && { minute: "2-digit" }) }
+      ? { hour: "numeric", ...((whole || at.getMinutes() !== 0) && { minute: "2-digit" }) }
       : { hour: "2-digit", minute: "2-digit" },
   );
   return words.format(at).replace(/\s/gu, " ");

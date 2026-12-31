@@ -175,7 +175,7 @@ describe("the engine's server, against what a peer may send", () => {
     await owner(port);
   });
 
-  it("tells a client only that a command failed, and keeps the error", async () => {
+  it("tells a client in plain words that a command failed, and keeps the error", async () => {
     const record = testRecord(undefined, {
       deciders: {
         "task.create"() {
@@ -186,7 +186,8 @@ describe("the engine's server, against what a peer may send", () => {
     const server = await serve(record);
     const peer = await owner(server.port);
     peer.send({ t: "command", id: "c-1", kind: "task.create", payload: {} });
-    expect(await peer.next()).toEqual({ t: "result", id: "c-1", ok: false, reason: "failed" });
+    const reason = "Clawtrate couldn't do this. Try again.";
+    expect(await peer.next()).toEqual({ t: "result", id: "c-1", ok: false, reason });
     expect(String(server.lastError)).toContain("/private/folder");
   });
 

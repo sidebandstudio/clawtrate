@@ -27,9 +27,50 @@ public final class ClawtrateShareModule: Module {
   /// Sheets cancelled before they were presented, and those presented and not yet settled.
   private var cancelled = Set<String>()
   private var presented = Set<String>()
+  private static var sweptInbox = false
 
   public func definition() -> ModuleDefinition {
     Name("ClawtrateShare")
+
+    // The scene appends on the main queue, including while an earlier file waits for a bot.
+    let key = "clawtrate.openedFile"
+    AsyncFunction("openedFiles") { (keep: Bool) throws -> [[String: String]] in
+      let defaults = UserDefaults.standard
+      let waiting = defaults.array(forKey: key) ?? []
+      // Earlier builds queued just the URL.
+      let files = waiting.compactMap { item -> [String: String]? in
+        if let uri = item as? String { return ["id": UUID().uuidString, "uri": uri] }
+        return item as? [String: String]
+      }
+      if waiting.first is String { defaults.set(files, forKey: key) }
+      if keep, !files.isEmpty {
+        var directory = URL.applicationSupportDirectory.appending(path: "Opened")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try directory.setResourceValues(values)
+      }
+      if !Self.sweptInbox {
+        Self.sweptInbox = true
+        Self.sweepInbox(keeping: files.compactMap { $0["uri"] })
+      }
+      return files
+    }.runOnQueue(.main)
+
+    AsyncFunction("finishOpenedFile") { (id: String) in
+      let defaults = UserDefaults.standard
+      let files = defaults.array(forKey: key) as? [[String: String]] ?? []
+      let waiting = files.filter { $0["id"] != id }
+      if waiting.isEmpty { defaults.removeObject(forKey: key) }
+      else { defaults.set(waiting, forKey: key) }
+    }.runOnQueue(.main)
+
+    // A native alert, picker or sheet can still be up after its React screen has left.
+    AsyncFunction("canPresentFile") { () -> Bool in
+      guard let top = Self.presenter() else { return false }
+      return top.presentingViewController == nil && top.transitionCoordinator == nil
+        && top.view.window?.windowLevel == .normal
+    }.runOnQueue(.main)
 
     AsyncFunction("share") { (id: String, uri: String, promise: Promise) in
       var settled = false
@@ -78,6 +119,25 @@ public final class ClawtrateShareModule: Module {
     Function("photosOff") { () -> Bool in
       let status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
       return status == .denied || status == .restricted
+    }
+  }
+
+  private static func sweepInbox(keeping files: [String]) {
+    // The scene and FileManager can spell the same container path differently.
+    let waiting = Set(files.compactMap { URL(string: $0)?.lastPathComponent })
+    let manager = FileManager.default
+    let inbox = URL.documentsDirectory.appending(path: "Inbox", directoryHint: .isDirectory)
+    let keys: Set<URLResourceKey> = [.fileResourceTypeKey, .addedToDirectoryDateKey]
+    guard (try? inbox.resourceValues(forKeys: [.fileResourceTypeKey]))?.fileResourceType == .directory,
+      let copies = try? manager.contentsOfDirectory(at: inbox, includingPropertiesForKeys: Array(keys))
+    else { return }
+    // iOS can copy a photo before it delivers the URL. Its creation date can be years old.
+    let cutoff = Date(timeIntervalSinceNow: -3600)
+    for copy in copies where !waiting.contains(copy.lastPathComponent) {
+      guard let values = try? copy.resourceValues(forKeys: keys), values.fileResourceType == .regular,
+        let added = values.addedToDirectoryDate, added < cutoff
+      else { continue }
+      try? manager.removeItem(at: copy)
     }
   }
 

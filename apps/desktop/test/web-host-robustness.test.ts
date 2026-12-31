@@ -1,4 +1,5 @@
 // A2: hostile upgrades against a real child host process.
+import { MAX_BRIDGE_FRAME_BYTES, MAX_PAGE_VALUE_BYTES } from "@clawtrate/core";
 import { spawn, type ChildProcess } from "node:child_process";
 import { connect } from "node:net";
 import { join } from "node:path";
@@ -97,6 +98,29 @@ async function healthy(): Promise<boolean> {
 }
 
 describe("web host bridge frames", () => {
+  it("#7032: Save as app allows only the encoded page above the web frame limit", async () => {
+    const socket = await authedSocket();
+    const values = [["k", '"'.repeat(MAX_PAGE_VALUE_BYTES - 1)]];
+    const command = {
+      type: "savePageAsApp",
+      key: "agent:a:x",
+      artifactId: "v1",
+      stamp: { gatewayId: "eng", target: 1 },
+      values,
+    };
+    const limit = MAX_BRIDGE_FRAME_BYTES + JSON.stringify(values).length;
+    const frame = JSON.stringify({ type: "command", id: "1", command }).padEnd(limit);
+    const result = new Promise<unknown>((resolve) => {
+      socket.once("message", (data) => resolve(JSON.parse(String(data))));
+      socket.once("close", (code) => resolve(code));
+    });
+    socket.send(frame);
+    expect(await result).toMatchObject({ type: "result", id: "1" });
+    const closed = new Promise<number>((resolve) => socket.once("close", resolve));
+    socket.send(frame + " ");
+    expect(await closed).toBe(1009);
+  });
+
   it("survives a frame one byte over the bridge limit", async () => {
     const socket = await authedSocket();
     const closed = new Promise<number>((resolve) => socket.once("close", (code) => resolve(code)));

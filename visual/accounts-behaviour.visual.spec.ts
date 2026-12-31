@@ -57,6 +57,33 @@ test("F-034: the bots' + adds a bot, as ⌘N does, and New task is the open bot'
   );
 });
 
+test("#7402: Control+N and Control+F stay in the Mac message box, Command opens New bot and Find", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+  });
+  await openFixture(page, ADMIN);
+  const box = page.getByTestId("composer-input");
+  await box.fill("First line\nSecond line");
+  for (const key of ["n", "f"]) {
+    const leftToMac = await box.evaluate(
+      (field, key) =>
+        field.dispatchEvent(
+          new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, cancelable: true }),
+        ),
+      key,
+    );
+    expect(leftToMac).toBe(true);
+    await expect(box).toBeFocused();
+  }
+  await box.press("Meta+f");
+  await expect(page.getByRole("textbox", { name: "Find in conversation" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await box.press("Meta+n");
+  await expect(newBot(page)).toBeVisible();
+});
+
 test("#7075: ⌘Return on New bot's Close sends nothing of the draft behind it, and sends it once New bot has closed", async ({
   page,
 }) => {
@@ -141,6 +168,7 @@ test("F-472: focus a person moves into the Runs on step at once stays there when
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await holdFrames(page);
+  await page.getByRole("textbox", { name: "Name" }).fill("Viral");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const radios = page.getByRole("radiogroup", { name: "Subscriptions" }).getByRole("radio");
@@ -158,6 +186,7 @@ test("F-472: with focus left alone, the Runs on step's heading takes it as the s
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await holdFrames(page);
+  await page.getByRole("textbox", { name: "Name" }).fill("Viral");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await releaseFrames(page);
@@ -171,7 +200,7 @@ test("#531: Tab pressed right after New bot changes step stays where it went, on
   await page.getByTestId("plus").click();
   const name = page.getByRole("textbox", { name: "Name" });
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
-  await name.focus();
+  await name.fill("Viral");
   const heading = page.getByRole("heading", { name: "Runs on", level: 2 });
   await tabRightAfter(page, () => page.keyboard.press("Enter"), heading);
   await page.getByRole("button", { name: "Back to the picture" }).focus();
@@ -344,6 +373,7 @@ async function newBotOnWork(page: Page, query: string) {
   await openFixture(page, query, "light");
   await onEngine(page, { listed: true });
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "Name" }).fill("Viral");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^Codex/ }).click();
@@ -494,6 +524,7 @@ test("F-476: on admin two unlabelled accounts of one provider read differently, 
 }) => {
   await openFixture(page, `${ADMIN}&labels=none`, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "Name" }).fill("Viral");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const group = page.getByRole("radiogroup", { name: "Subscriptions" });
@@ -527,6 +558,7 @@ test("F-476: two accounts that share a label, whatever its case, are told apart 
 }) => {
   await openFixture(page, `${ADMIN}&labels=same`, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "Name" }).fill("Viral");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const group = page.getByRole("radiogroup", { name: "Subscriptions" });
@@ -568,6 +600,7 @@ for (const size of [WIDE, PHONE]) {
       await openFixture(page, ADMIN, "light");
       await labelsOf(page, "My  plan", "my plan");
       await page.keyboard.press("ControlOrMeta+n");
+      await page.getByRole("textbox", { name: "Name" }).fill("Viral");
       await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
       await page.getByRole("button", { name: "Next" }).click();
       expect(await idsShown(page)).toEqual([
@@ -594,6 +627,7 @@ for (const size of [WIDE, PHONE]) {
       await openFixture(page, ADMIN, "light");
       await labelsOf(page, "W".repeat(32), "W".repeat(32));
       await page.keyboard.press("ControlOrMeta+n");
+      await page.getByRole("textbox", { name: "Name" }).fill("Viral");
       await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
       await page.getByRole("button", { name: "Next" }).click();
       expect(await idsShown(page)).toEqual([

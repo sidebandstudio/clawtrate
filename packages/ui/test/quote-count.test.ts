@@ -189,13 +189,20 @@ const PARTS: [string, string][] = [
 afterEach(() => void vi.unstubAllGlobals());
 
 describe("a quote's place", () => {
+  it("#6971: a page preview counts the leading spaces in its code before a quote", () => {
+    const reply = "Start here.\n\n```html preview\n  <h1>Beds</h1>\n```\n\nWater them twice.";
+    const { unit, select } = drawn(reply);
+    const found = passage(unit, select("Water", "twice."), false)!;
+    expect(engineTakes(reply, found)).toEqual({ at: found.at, text: "Water them twice." });
+  });
+
   it.each(PARTS)("#7023: after %s is where the engine counts it", (_, part) => {
     const reply = `Start here.\n\n${part}\n\nWater them twice.`;
     const { unit, select } = drawn(reply);
-    const found = passage(unit, select("Water", "twice."))!;
+    const found = passage(unit, select("Water", "twice."), false)!;
     expect(found.text).toBe("Water them twice.");
     expect(engineTakes(reply, found)).toEqual({ at: found.at, text: found.text });
-    const back = passage(unit, asKept(found))!;
+    const back = passage(unit, asKept(found), false)!;
     expect(back.range.startContainer.nodeValue).toBe("Water them twice.");
     expect(back.folded).toEqual([]);
   });
@@ -204,7 +211,7 @@ describe("a quote's place", () => {
     const reply = PARTS.map(([, part], i) => `${part}\n\nStep-${i} is done.`).join("\n\n");
     const { unit, select } = drawn(reply);
     PARTS.forEach((_, i) => {
-      const found = passage(unit, select(`Step-${i} is`, `Step-${i} is done.`))!;
+      const found = passage(unit, select(`Step-${i} is`, `Step-${i} is done.`), false)!;
       expect(engineTakes(reply, found)).toEqual({ at: found.at, text: `Step-${i} is done.` });
     });
   });
@@ -213,7 +220,7 @@ describe("a quote's place", () => {
 describe("a selection over what the reply doesn't have as it is drawn", () => {
   const taken = (reply: string, from: string, to: string) => {
     const { unit, select } = drawn(reply);
-    const found = passage(unit, select(from, to));
+    const found = passage(unit, select(from, to), false);
     if (found) expect(engineTakes(reply, found)).toEqual({ at: found.at, text: found.text });
     return found && { text: found.text, cut: found.cut };
   };
@@ -255,15 +262,15 @@ describe("a kept quote", () => {
 
   it("#7023: has the same place with its block open or collapsed", () => {
     const open = drawn(reply, { whole: true });
-    const found = passage(open.unit, open.select("Water", "twice."))!;
+    const found = passage(open.unit, open.select("Water", "twice."), false)!;
     const inside = { at: code.indexOf("bed-18") + "Start here.\n".length, text: "bed-18 dry" };
     expect(engineTakes(reply, inside)).toEqual(inside);
-    expect(passage(open.unit, asKept(inside))?.folded).toEqual([]);
+    expect(passage(open.unit, asKept(inside), false)?.folded).toEqual([]);
 
     const onOpen = vi.fn();
     const cut = drawn(reply, { onOpen });
-    expect(passage(cut.unit, asKept(found))).toMatchObject({ at: found.at, folded: [] });
-    const hidden = passage(cut.unit, asKept(inside))!;
+    expect(passage(cut.unit, asKept(found), false)).toMatchObject({ at: found.at, folded: [] });
+    const hidden = passage(cut.unit, asKept(inside), false)!;
     expect(hidden).toMatchObject({ ...inside, folded: [onOpen] });
     // Only looking opens nothing.
     expect(onOpen).not.toHaveBeenCalled();
@@ -346,7 +353,7 @@ describe("what the count says of a reply", () => {
       "Read the notes (/srv/shared/notes.txt), print plan.pdf, ask the crew (crew@example.org) and see Autumn beds.",
     );
     expect(htmlOfSelection(md as unknown as DocumentFragment, md.textContent!)).toBe(
-      "<p>Read the notes (<code>/srv/shared/notes.txt</code>), print , ask the crew (crew@example.org) and see .</p>",
+      "<p>Read the notes (<code>/srv/shared/notes.txt</code>), print plan.pdf, ask the crew (crew@example.org) and see <strong>Autumn beds</strong>.</p>",
     );
     vi.stubGlobal("getComputedStyle", () => ({ display: "inline" }));
     for (const words of ["notes (/srv", "crew (crew@example.org) and", "print plan.pdf, ask"])

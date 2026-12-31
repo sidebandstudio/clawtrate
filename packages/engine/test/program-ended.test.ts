@@ -278,6 +278,28 @@ describe("#6093: a message waiting behind a run whose agent program ended", () =
     expect(e.at.given).toEqual(["First", "Third"]);
   });
 
+  it("#6218: a Stop just after its program ended keeps it in the chat, never given, and the next one goes once", async () => {
+    const e = await sent("dies");
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
+    await settled();
+    e.at.program = "shuts";
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.at.opened).toBe(2));
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
+    const { id: turnId } = e.record().snapshot(e.taskId).turns[1]!;
+    // Two devices that still show it running.
+    for (const id of ["stop-1", "stop-2"])
+      e.record().commit({ id, kind: "turn.stop", payload: { turnId }, at: e.clock.now() });
+    expect(e.statuses()).toEqual(["process-ended", "stopped", "queued"]);
+    e.at.program = "works";
+    await settled();
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "stopped", "finished"]));
+    expect(e.at.given).toEqual(["First", "Third"]);
+    const { messages } = e.record().snapshot(e.taskId);
+    expect(messages.map(({ text }) => text)).toEqual(TEXTS);
+  });
+
   it("#6093: waits behind a run whose program ended as it opened, too", async () => {
     const e = await sent("shuts");
     await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
