@@ -48,8 +48,11 @@ import {
 } from "../../../../packages/ui/src/bots/file-words.ts";
 import {
   ASK_FIRST_LABEL,
+  ASK_FIRST_NEXT_RUN,
+  ASK_FIRST_STOP,
   askFirstLine,
   EFFORT_LABEL,
+  inARun,
   levelWord,
   neverAsksLine,
   ruleAsksLine,
@@ -1283,8 +1286,12 @@ export function BotProfile({
                         line={
                           notYet ??
                           ((on) => {
-                            if (on) return askFirstLine(name, agent);
-                            return hasAskRule(bot) ? ruleAsksLine(name) : neverAsksLine(name);
+                            const off = hasAskRule(bot) ? ruleAsksLine(name) : neverAsksLine(name);
+                            return [
+                              on ? askFirstLine(name, agent) : off,
+                              ASK_FIRST_NEXT_RUN,
+                              ...(inARun(state.tasksByBot[bot.id] ?? []) ? [ASK_FIRST_STOP] : []),
+                            ].join(" ");
                           })
                         }
                         off={notYet !== null && bot.permissions !== "ask"}

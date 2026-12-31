@@ -41,6 +41,7 @@ import { useState, type ComponentProps } from "react";
 import { AccessibilityInfo, Modal, View } from "react-native";
 import { runsComputer } from "../../../../packages/ui/src/access.ts";
 import { computerLabel, machineName } from "../../../../packages/ui/src/format.ts";
+import { startInstead } from "../../../../packages/ui/src/bots/reviewed-start.ts";
 import { moveLine } from "../../../../packages/ui/src/bots/rule-words.ts";
 import { RUNS_ON_WORDS, subscriptionName } from "../../../../packages/ui/src/bots/runs-on-words.ts";
 import {
@@ -280,6 +281,12 @@ export function MoveSheet({
   const cantAsk = (agent: string) =>
     askOn && agent !== provider ? moveLine(shown, agent, askOn, shown.name) : null;
   const yesTo = useYesToChange();
+  const only = shown.google?.choice !== undefined;
+  const account = state.accounts.accounts.find((each) => each.id === chosen);
+  const instead =
+    canMove && to === null && sheet.same && account && binding
+      ? startInstead(state.accounts, account, binding, { bot: shown.name, held: only })
+      : null;
   const move = async (withoutAsking?: string) => {
     if (!canMove || choice === undefined) return;
     setBusy(true);
@@ -289,7 +296,6 @@ export function MoveSheet({
     // takes before it has looked at that sign-in; a move between computers is judged on what the
     // engine found signed in there.
     const offered = withModelsOf(state.accounts, choice.account);
-    const only = shown.google?.choice !== undefined;
     const keeps =
       binding !== undefined &&
       choice.agent === binding.provider &&
@@ -303,10 +309,11 @@ export function MoveSheet({
               account: choice.account,
               provider: choice.agent,
               model:
+                instead?.model ??
                 (keeps ? binding.model : null) ??
                 firstModel(offered, choice.agent, false, only) ??
                 "",
-              effort: keeps ? binding.effort : null,
+              effort: instead ? instead.effort : keeps ? binding.effort : null,
               ...yes,
               stamp,
             }
@@ -330,7 +337,7 @@ export function MoveSheet({
   if (canMove && choice && choice.agent !== provider && shown.ownModels) {
     const noGoogle =
       to === null
-        ? state.accounts.accounts.find((each) => each.id === chosen)?.noGoogle
+        ? account?.noGoogle
         : modelsThere(state.workMachines, to, choice.agent)?.every((each) => each.noGoogle);
     const blocked =
       shown.google?.agents?.[choice.agent] ?? (noGoogle ? shown.google?.choice : undefined);
@@ -390,6 +397,7 @@ export function MoveSheet({
               footer={
                 reads !== null ||
                 chats !== null ||
+                instead !== null ||
                 sheet.states.length > 0 ||
                 (error !== null && sheet.away === null) ? (
                   <VStack alignment="leading" spacing={6}>
@@ -401,6 +409,11 @@ export function MoveSheet({
                     {chats !== null ? (
                       <Words color="text-muted" sub testID="move-bot-models">
                         {redact(chats)}
+                      </Words>
+                    ) : null}
+                    {instead !== null ? (
+                      <Words color="text-muted" sub testID="move-bot-model">
+                        {redact(instead.line)}
                       </Words>
                     ) : null}
                     {sheet.states.map((line) => (
