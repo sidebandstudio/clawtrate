@@ -61,10 +61,11 @@ export class Computer {
   readonly registry = new Map<string, string>();
   /** The folders a Clawtrate runs from. */
   readonly running = new Set<string>();
-  /** Files that can't be removed. */
+  /** Files that can't be removed, for so many tries. */
   readonly held = new Set<string>();
-  /** Whether no file can be read for its hash. */
-  unreadable = false;
+  heldTries = Infinity;
+  /** How many times no file can be read for its hash. */
+  unreadable = 0;
   /** Everything the code did, in order. */
   readonly did: string[] = [];
   readonly nsh: string;
@@ -88,7 +89,8 @@ export class Computer {
     [...this.folders].some((one) => same(one, plain(path)) || under(one, path));
   read = (path: string) => [...this.files].find(([file]) => same(file, plain(path)))?.[1];
   drop(path: string): boolean {
-    if ([...this.held].some((file) => same(file, plain(path)))) return false;
+    if ([...this.held].some((file) => same(file, plain(path))) && this.heldTries-- > 0)
+      return false;
     for (const file of this.files.keys()) if (same(file, plain(path))) this.files.delete(file);
     return true;
   }
@@ -122,6 +124,13 @@ export class Computer {
     run.vars.appexe = `${folder}\\Clawtrate.exe`;
     const context = `SetShellVarContext ${mode === "all" ? "all" : "current"}`;
     return run.finish(() => run.body(`${context}\n!insertmacro CHECK_APP_RUNNING\n${removal}`));
+  }
+
+  /** The installer's own steps around a new copy for every user in `folder`: its links and entries. */
+  register(folder: string) {
+    const run = new Run(this, false, "S:\\setup.exe", "/S", folder);
+    Object.assign(run.vars, { installmode: "all", appexe: `${folder}\\Clawtrate.exe` });
+    run.body("SetShellVarContext all\n!insertmacro customInit\n!insertmacro customInstall");
   }
 
   /** Starts an uninstaller's file, with `folder` as the one it is for. */
@@ -302,6 +311,7 @@ class Run {
           this.pc.has(path) || this.pc.hasFolder(path.replace(/\\\*\.\*$/, "")),
         "${isdeleteappdata}": () => flag("--delete-app-data"),
         "${isforallusers}": () => flag("/allusers"),
+        "${isforcurrentuser}": () => flag("/currentuser"),
         "${iskeepshortcuts}": () => flag("--keep-shortcuts"),
         "${isupdated}": () => flag("--updated"),
         "${runningx64}": () => true,
@@ -390,7 +400,7 @@ class Run {
         for (const name of args.slice(1)) this.set(name, "");
         break;
       case "${stdutils.hashfile}": {
-        const bytes = pc.unreadable ? undefined : pc.read(value(2));
+        const bytes = pc.unreadable-- > 0 ? undefined : pc.read(value(2));
         // As long as a real one, and the same for the same bytes.
         this.set(
           args[0]!,
@@ -501,6 +511,9 @@ class Run {
         this.set(args[0]!, found ?? "");
         break;
       }
+      case "writeregstr":
+        pc.registry.set(`${this.root(args[0]!)} ${value(1)} ${value(2)}`, value(3));
+        break;
       case "deleteregkey": {
         const key = `${this.root(args[0]!)} ${value(1)}`;
         pc.did.push(`remove key ${key}`);
@@ -511,7 +524,7 @@ class Run {
       case "delete":
         if (pc.has(value(0))) {
           pc.did.push(`delete ${plain(value(0))}`);
-          this.errors ||= !pc.drop(value(0));
+          if (!pc.drop(value(0))) this.errors = true;
         }
         break;
       case "rename": {

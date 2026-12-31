@@ -54,11 +54,33 @@ for (const [what, args, pick] of [
     );
   });
 
-it("#8783: a silent uninstall that doesn't say which copy stops also when both are the same version", () => {
+for (const [how, from, registered] of [
+  ["", MACHINE, MACHINE],
+  [", started through a short name", "C:\\PROGRA~1\\Clawtrate", MACHINE],
+  [", registered with a closing backslash", MACHINE, `${MACHINE}\\`],
+] as const)
+  it(`#8783: a silent uninstall that doesn't say which copy stops also when both are the same version${how}`, () => {
+    two("old");
+    pc.registry.set("HKLM install InstallLocation", registered);
+    pc.files.set(`${from}\\${UNINSTALLER}`, pc.read(`${MACHINE}\\${UNINSTALLER}`)!);
+    const before = state();
+    expect(pc.uninstall(from, "/S")).toBe(2);
+    expect(state()).toEqual(before);
+  });
+
+it("#8783: a silent uninstall told to remove the other copy does so when both are the same version", () => {
   two("old");
-  const before = state();
-  expect(pc.uninstall(MACHINE, "/S")).toBe(2);
-  expect(state()).toEqual(before);
+  expect(pc.uninstall(MACHINE, "/S /currentuser")).toBe(0);
+  expect(pc.left(USER)).toEqual([]);
+  expect(pc.left(MACHINE)).toEqual(OLD);
+  expect([...pc.running]).toEqual([MACHINE]);
+});
+
+it("#8783: beside another copy, this account's own uninstaller needs no copy named", () => {
+  two();
+  expect(pc.uninstall(USER, "/S")).toBe(0);
+  expect(pc.left(USER)).toEqual([GONE]);
+  expect([...pc.running]).toEqual([MACHINE]);
 });
 
 it("#8783: the uninstaller of a copy Windows doesn't know leaves the known copy's folder alone", () => {
@@ -79,18 +101,52 @@ it("#8783: a folder whose uninstaller is gone keeps its files from another copy'
   expect(state()).toEqual(before);
 });
 
-it("#8783: an uninstaller that can't be compared removes nothing", () => {
-  pc.install("HKCU", USER, "old", OLD);
-  pc.unreadable = true;
+const MISSING = /uninstaller is missing from this folder, or Windows can't read it:[^]*Nothing was/;
+
+it("#8783: a copy moved by hand, with its old folder left, is told that the uninstaller there is missing", () => {
+  const moved = "D:\\Moved\\Clawtrate";
+  pc.install("HKCU", moved, "old", OLD);
+  pc.registry.set("HKCU install InstallLocation", USER);
+  pc.files.set(`${USER}\\${GONE}`, "mine");
   const before = state();
-  expect(pc.uninstall(USER, "/S /currentuser")).toBe(2);
+  expect(pc.uninstall(moved, "/currentuser", "one")).toBe(2);
   expect(state()).toEqual(before);
+  expect(pc.did).toEqual([expect.stringMatching(MISSING)]);
 });
 
-for (const [hive, folder, mode] of [
-  ["HKLM", MACHINE, "/allusers"],
-  ["HKCU", USER, "/currentuser"],
-] as const)
+for (const [hive, folder, mode, pick] of [
+  ["HKLM", MACHINE, "/allusers", "all"],
+  ["HKCU", USER, "/currentuser", "one"],
+] as const) {
+  for (const [how, args, picked] of [
+    ["in the wizard", mode, pick],
+    ["silently", `${mode} /S`, undefined],
+  ] as const)
+    it(`#8783: the only copy, ${hive}, is uninstalled ${how} also when its uninstaller can't be read`, () => {
+      pc.install(hive, folder, "old", OLD);
+      pc.unreadable = Infinity;
+      expect(pc.uninstall(folder, args, picked)).toBe(0);
+      expect(pc.left(folder)).toEqual([]);
+      expect(pc.registry.size).toBe(0);
+      expect(pc.did.filter((one) => one.startsWith("message"))).toEqual([]);
+    });
+
+  it(`#8783: beside another copy, ${hive} stops when its uninstaller can't be read, and says so`, () => {
+    two();
+    pc.unreadable = Infinity;
+    const before = state();
+    expect(pc.uninstall(folder, mode, pick)).toBe(2);
+    expect(state()).toEqual(before);
+    expect(pc.did).toEqual([expect.stringMatching(MISSING)]);
+  });
+
+  it(`#8783: beside another copy, ${hive} waits for an uninstaller that is held for a moment`, () => {
+    two();
+    pc.unreadable = 6;
+    expect(pc.uninstall(folder, `${mode} /S`)).toBe(0);
+    expect(pc.registry.has(`${hive} install InstallLocation`)).toBe(false);
+  });
+
   it(`#8783: beside another copy, the command Windows keeps for ${hive} still removes the copy it names`, () => {
     two();
     expect(pc.uninstall(folder, `${mode} /S`)).toBe(0);
@@ -101,6 +157,7 @@ for (const [hive, folder, mode] of [
     expect(pc.registry.has(`${hive} install InstallLocation`)).toBe(false);
     expect(pc.registry.size).toBe(2);
   });
+}
 
 it("#8783: one folder that Windows has for both can still be uninstalled", () => {
   pc.install("HKLM", USER, "old", OLD);
@@ -116,7 +173,7 @@ it("#8783: a silent uninstall looks for a running Clawtrate in the folder it set
   pc.install("HKCU", USER, "new", APP);
   pc.running.add(USER);
   expect(pc.uninstall(copied, "/S")).toBe(0);
-  expect(pc.did.slice(0, 4)).toEqual([look(copied), look(USER), close(USER), look(USER)]);
+  expect(pc.did.slice(0, 3)).toEqual([look(USER), close(USER), look(USER)]);
   expect(pc.left(USER)).toEqual([]);
   expect(pc.left(copied)).toEqual(APP);
 });
@@ -140,7 +197,32 @@ it("#8783: an install for every user stops when the first copy's uninstaller can
   pc.held.add(TEMPORARY);
   expect(pc.setup("all", MACHINE, "--updated /S")).toBe(2);
   expect(pc.did.filter((one) => one.startsWith("start "))).toHaveLength(1);
+  // Nothing waits for an answer in a silent run.
+  expect(pc.did.filter((one) => one.startsWith("message"))).toEqual([]);
   expect(pc.read(`${USER}\\${GONE}`)).toBe("mine");
+});
+
+it("#8783: an install for every user waits for a first uninstaller that is held for a moment", () => {
+  two();
+  pc.held.add(TEMPORARY);
+  pc.heldTries = 3;
+  expect(pc.setup("all", MACHINE, "--updated /S")).toBe(0);
+  expect(pc.registry.size).toBe(0);
+});
+
+it("#8783: an install for every user takes over a folder that Windows has for this account too", () => {
+  pc.install("HKLM", MACHINE, "old", OLD);
+  pc.install("HKCU", MACHINE, "old", OLD);
+  expect(pc.setup("all", MACHINE, "/S")).toBe(0);
+  expect(pc.registry.has("HKCU install InstallLocation")).toBe(true);
+  pc.register(MACHINE);
+  expect([...pc.registry.keys()].filter((key) => /^HKCU/.test(key))).toEqual([]);
+});
+
+it("#8783: an install for every user leaves this account's copy in another folder on Windows' list", () => {
+  pc.install("HKCU", USER, "old", OLD);
+  pc.register(MACHINE);
+  expect(pc.registry.get("HKCU install InstallLocation")).toBe(USER);
 });
 
 it("#8783: an install for every user still removes both copies, each with its own uninstaller", () => {
