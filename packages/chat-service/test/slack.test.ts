@@ -1591,6 +1591,32 @@ describe("what leaves for Slack", () => {
     expect(toSlackText("2 * 3 * 4 and snake_case_name")).toBe("2 * 3 * 4 and snake_case_name");
   });
 
+  it("#8588: bold and struck words show as such right beside other letters, as in Japanese", () => {
+    const cases = {
+      "これは**重要**です": "これは\u200b*重要*\u200bです",
+      "「**重要**」。": "「\u200b*重要*\u200b」。",
+      "**重要**：~~古い~~値段": "*重要*\u200b：\u200b~古い~\u200b値段",
+      "un**believ**able": "un\u200b*believ*\u200bable",
+      "a **b**, (**c**) and\n**d**": "a *b*, (*c*) and\n*d*",
+      "[a](https://b.example)**c**": "<https://b.example|a>*c*",
+    };
+    for (const [markdown, text] of Object.entries(cases))
+      expect(toSlackText(markdown), markdown).toBe(text);
+  });
+
+  it("#8588: code in a line leaves the words around it as they were written", () => {
+    const cases = {
+      "`-v` - says more": "`-v` - says more",
+      "`a` + `b` or `a` * `b`": "`a` + `b` or `a` * `b`",
+      "`a` > `b` # not a heading": "`a` &gt; `b` # not a heading",
+      "**Run `pnpm i` first**, then **`pnpm test`**": "*Run `pnpm i` first*, then *`pnpm test`*",
+      "- `a` is ~~`b`~~ *`c`*": "• `a` is ~`b`~ _`c`_",
+      "## Use `a` now\n# `b`": "*Use `a` now*\n*`b`*",
+    };
+    for (const [markdown, text] of Object.entries(cases))
+      expect.soft(toSlackText(markdown), markdown).toBe(text);
+  });
+
   it("#4187: code between lines of ~~~ stays as it is too, and is shown as code", () => {
     const code = "**a** < [b](https://b.example)\n# not a heading\n~~";
     const shown = "**a** &lt; [b](https://b.example)\n# not a heading\n~~";
@@ -1610,7 +1636,7 @@ describe("what leaves for Slack", () => {
   it("#4187: a text is never sent longer than it was measured, whatever is in it", () => {
     const pieces = [
       ..."&<>*_~`#-[]()!|. \n\u0000a1",
-      ...["**", "~~", "~~~", "```", "~~~ts\n", "\n# ", "\n- ", "\n> ", "&amp;", "https://"],
+      ...["重", "**", "~~", "~~~", "```", "~~~ts\n", "\n# ", "\n- ", "\n> ", "&amp;", "https://"],
       ...[
         "https://a.example/b",
         "[a](https://b.example)",

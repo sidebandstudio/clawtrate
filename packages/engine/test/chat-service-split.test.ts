@@ -55,6 +55,18 @@ it("#4187: a cut code block is closed in one post and opened again in the next",
   expect(parts.at(-1)).toContain("That is all.");
 });
 
+it("#8588: a long code block under a list item stays code in every post, and the words after it words", () => {
+  for (const indent of ["    ", "\t", "      "]) {
+    const code = Array.from({ length: 20 }, (_, i) => `${indent}line(${i});`);
+    const block = [`${indent}\`\`\`ts`, ...code, `${indent}\`\`\``].join("\n");
+    const parts = splitAnswer(`1. Run this:\n${block}\n2. That is all.`, 160);
+    fits(parts, 160);
+    for (const part of parts) expect((part.match(/```/g) ?? []).length % 2, part).toBe(0);
+    expect(parts.slice(1, -1).every((part) => part.startsWith("```ts\n"))).toBe(true);
+    expect(parts.at(-1)).toMatch(/That is all\.$/);
+  }
+});
+
 it("#4187: a code block that fits in a post of its own isn't cut", () => {
   const code = `\`\`\`ts\n${Array.from({ length: 8 }, (_, i) => `line(${i});`).join("\n")}\n\`\`\``;
   expect(splitAnswer(`Here it is:\n${code}\nThat is all.`, 95)).toEqual([

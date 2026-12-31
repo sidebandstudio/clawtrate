@@ -8,7 +8,8 @@ interface Fence {
   marks: string;
 }
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+/** Slack and Discord take backticks for code however far in they stand, as below a list's item. */
+const FENCE = /^(?: {0,3}(?=~)|[ \t]*(?=`))(`{3,}|~{3,})(.*)$/;
 /** A link in Markdown, a bare address, or a short run of code. */
 const WHOLE = /!?\[[^\]\n]*\]\([^)\s]*(?:\s+"[^"\n]*")?\)|<[^>\s]+>|https?:\/\/\S+|`[^`\n]+`/g;
 /** What stands between two posts: the lines left empty by the cut, or the space of one in a line. */
@@ -132,7 +133,7 @@ export function splitAnswer(
     // Room to close whatever code block is open at the cut.
     const marks = Math.max(
       3,
-      ...[...rest.matchAll(/^ {0,3}([`~]{3,})/gm)].map((m) => m[1]!.length),
+      ...[...rest.matchAll(/^[ \t]*([`~]{3,})/gm)].map((m) => m[1]!.length),
     );
     const closing = 1 + Math.min(marks, FENCE_LINE_MAX);
     const cut = cutOf(rest, max - length(head) - closing, length, open);
