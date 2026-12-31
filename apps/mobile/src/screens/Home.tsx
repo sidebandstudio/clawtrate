@@ -1294,12 +1294,13 @@ function HomeInner({
       }
   }
   if (swipedTask !== null && !entries.some((entry) => entry.id === swipedTask)) setSwipedTask(null);
+  const hiddenUnread = !hiddenOpen && model.hidden.some((row) => row.unread);
   const hiddenToggle = (
     <View testID="hidden-section" style={{ marginTop: S["space-2"] }}>
       <Pressable
         testID="hidden-toggle"
         accessibilityRole="button"
-        accessibilityLabel={`${hiddenToggleWords(everyBotHidden, hiddenOpen)}, ${model.hidden.length}`}
+        accessibilityLabel={`${hiddenToggleWords(everyBotHidden, hiddenOpen)}, ${model.hidden.length}${hiddenUnread ? ", unread" : ""}`}
         accessibilityState={{ expanded: hiddenOpen }}
         onPress={() => setHiddenOpen((was) => !was)}
         style={({ pressed }) => ({
@@ -1321,6 +1322,7 @@ function HomeInner({
         <Txt size={S["text-sm"]} color="text-faint">
           {String(model.hidden.length)}
         </Txt>
+        {hiddenUnread && <UnreadDot />}
       </Pressable>
     </View>
   );
