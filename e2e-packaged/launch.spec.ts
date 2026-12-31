@@ -34,7 +34,7 @@ import { checkUniversal } from "../apps/desktop/packaging/mac-slices.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { applicationMenu, type MenuShortcut } from "../apps/desktop/src/main/application-menu.ts";
-import { SLOW_START_MS, STARTING_TITLE } from "../apps/desktop/src/main/starting-window.ts";
+import { SLOW_START_MS } from "../apps/desktop/src/main/starting-window.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
@@ -1357,7 +1357,7 @@ test("#311: denying the first edit on Windows leaves the file unchanged and tell
   await withCopy(task.dir, [], () => {}, task.send);
 });
 
-test("#5901: a long start shows the small window first, then a chat with every reply in it", async () => {
+test("#5901: a long start keeps to the app's one window, then has a chat with every reply in it", async () => {
   test.setTimeout(150_000);
   // An engine that changes its record keeps closed for a while, longer than a start may take unsaid.
   expect(CLOSED_MS).toBeGreaterThan(SLOW_START_MS);
@@ -1396,8 +1396,8 @@ test("#5901: a long start shows the small window first, then a chat with every r
       } finally {
         record.close();
       }
-      // On a busy Mac the small window can come and go between two looks at Chromium.
-      // Hold this copy at its read of the previous migration attempt until we see the window.
+      // Hold this copy at its read of the previous migration attempt for longer than a start may take
+      // unsaid.
       // Removing the pipe and closing the writer leaves it with no previous attempt.
       if (!WINDOWS) {
         const path = join(home, ATTEMPT_FILE);
@@ -1428,7 +1428,10 @@ test("#5901: a long start shows the small window first, then a chat with every r
     async (opened) => {
       port = opened;
       try {
-        await expect.poll(titles, { timeout: 20_000, intervals: [100] }).toContain(STARTING_TITLE);
+        await expect.poll(titles, { timeout: 20_000 }).toEqual(["Clawtrate"]);
+        // The logo comes up in that window. It is no page, and neither is there one beside it.
+        await sleep(SLOW_START_MS + 1_000);
+        expect(await titles()).toEqual(["Clawtrate"]);
       } finally {
         releaseMigration();
       }
