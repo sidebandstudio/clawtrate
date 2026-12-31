@@ -5839,7 +5839,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           unlessProved({ event, on, untilRead: true, again: () => tell(event, taskId, id) });
           return false;
         }
-        return pushAllowed(choices, moment.kind, moment.botId, taskId, now);
+        // What came in quiet hours isn't sent once they end either.
+        return [now, event.occurredAt].every((at) =>
+          pushAllowed(choices, moment.kind, moment.botId, taskId, at),
+        );
       });
       const base = { ...shared, engineId: record.engineId, taskId };
       if (approval === undefined) return notifier.notify(allowed, base);

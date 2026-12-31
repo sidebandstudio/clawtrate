@@ -2505,6 +2505,22 @@ describe("notifications to a closed device", () => {
       expect(kinds()).toEqual([]);
     });
 
+    it("#8894: isn't told once its quiet hours end of what came during them", async () => {
+      const { me, clock, taskId, device, kinds } = await setUp([QUESTION]);
+      const quiet = {
+        from: { hour: 23, minute: 0 },
+        to: { hour: 0, minute: 1 },
+        timeZone: "UTC",
+      };
+      await ask(device.peer, "call", "device.push.set", { address: ADDRESS, quiet });
+      device.peer.socket.pause();
+      await message(me, taskId, "request.changed");
+      await cutOff(me, clock, device.id);
+      expect(clock.now()).toBe(60_000);
+      await settle();
+      expect(kinds()).toEqual([]);
+    });
+
     it("#8894: isn't told of a question it was still there for", async () => {
       const { me, clock, taskId, device, kinds } = await setUp([QUESTION]);
       await message(me, taskId, "request.changed");
