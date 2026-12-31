@@ -11,6 +11,7 @@ export function offersDeviceCode({
   connection,
   engineWork,
   engineCopied,
+  hasTeam,
 }: ClawtrateState): boolean {
   return (
     connection.engine === true &&
@@ -18,7 +19,7 @@ export function offersDeviceCode({
     connection.gatewayId !== null &&
     connection.scopes.includes("owner") &&
     !connection.otherComputer?.current &&
-    !connection.hasTeam &&
+    hasTeam === false &&
     !connection.onlyReads &&
     !connection.cantRunComputer &&
     !connection.ownersAlone &&

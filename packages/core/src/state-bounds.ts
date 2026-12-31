@@ -1905,7 +1905,6 @@ const connection = object<ConnectionState>()({
     ours: FLAG,
   }),
   ownersDevice: FLAG,
-  hasTeam: FLAG,
   cantSetTurnLimit: FLAG,
   checksTurnLimit: FLAG,
   cantRunComputer: FLAG,

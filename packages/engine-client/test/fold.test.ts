@@ -1719,8 +1719,8 @@ describe("the shell and the connection", () => {
   it("#8669: the original owner's app knows when the engine gains or loses a team even with People hidden", () => {
     const alone = foldShell(initialState, shell("Garden"), read);
     const shared = foldShell(alone, { ...shell("Garden"), you: { owner: true, you: true } }, read);
-    expect(shared.connection.hasTeam).toBe(true);
-    expect(foldShell(shared, shell("Garden"), read).connection.hasTeam).toBeUndefined();
+    expect(shared.hasTeam).toBe(true);
+    expect(foldShell(shared, shell("Garden"), read).hasTeam).toBe(false);
   });
 
   it("#4315: carries when each action was allowed beside the actions, and nothing from an engine that keeps no times", () => {

@@ -4,6 +4,7 @@ import { deviceMenuRequest, deviceMenus } from "../src/main/device-menu.ts";
 
 const local: ClawtrateState = {
   ...initialState,
+  hasTeam: false,
   connection: {
     ...initialState.connection,
     engine: true,
@@ -46,10 +47,13 @@ it("#8669: only a local owner with sharing gets Connect a device, never a team o
       connection: { ...connection, tunnel: { available: true, on: true } },
     }),
   ).toBe(true);
+  expect(offersDeviceCode({ ...local, hasTeam: true })).toBe(false);
+  // Not known yet: nothing is offered.
+  const { hasTeam: _team, ...unread } = local;
+  expect(offersDeviceCode(unread)).toBe(false);
   expect(offersDeviceCode({ ...local, engineWork: { joined: true } })).toBe(false);
   expect(offersDeviceCode({ ...local, engineCopied: { state: "asking" } })).toBe(false);
   for (const changed of [
-    { hasTeam: true },
     { onlyReads: true },
     { cantRunComputer: true },
     { ownersAlone: true },

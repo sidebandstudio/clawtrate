@@ -695,7 +695,6 @@ export function foldShell(
   const makesNone = shell.cantMakeBots === true;
   const runsHeld = shell.runsHeld === true;
   const reviews = shell.reviewsStarts === true;
-  const hasTeam = shell.you !== undefined;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
   const checksTurnLimit = shell.checksTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
@@ -713,7 +712,6 @@ export function foldShell(
     ownersDevice === (state.connection.ownersDevice === true) &&
     savedAnswers === state.connection.savedAnswers &&
     profileRev === state.connection.profileRev &&
-    hasTeam === (state.connection.hasTeam === true) &&
     cantSetTurnLimit === (state.connection.cantSetTurnLimit === true) &&
     checksTurnLimit === (state.connection.checksTurnLimit === true) &&
     cantRunComputer === (state.connection.cantRunComputer === true) &&
@@ -793,7 +791,6 @@ export function foldShell(
     ownersDevice: _was,
     savedAnswers: _saved,
     profileRev: _profile,
-    hasTeam: _team,
     cantSetTurnLimit: _limit,
     checksTurnLimit: _checksLimit,
     cantRunComputer: _runs,
@@ -840,7 +837,6 @@ export function foldShell(
             ...(ownersDevice && { ownersDevice }),
             ...(savedAnswers !== undefined && { savedAnswers }),
             ...(profileRev !== undefined && { profileRev }),
-            ...(hasTeam && { hasTeam }),
             ...(cantSetTurnLimit && { cantSetTurnLimit }),
             ...(checksTurnLimit && { checksTurnLimit }),
             ...(cantRunComputer && { cantRunComputer }),

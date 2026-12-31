@@ -127,7 +127,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             };
             clawtrateFixture.setState((state) => ({
               ...state,
-              connection: { ...state.connection, hasTeam: true },
+              hasTeam: true,
             }));
           });
           await expect(shown).toHaveCount(0);
