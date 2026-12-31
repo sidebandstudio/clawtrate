@@ -23,6 +23,9 @@ const MEMORY: Readonly<Record<string, string>> = {
   "team-notes": "notes shared with the team",
 };
 
+/** Added after the line of what was left out had a hash, so its own is kept after that one. */
+const TEAM_NOTES = "team-notes";
+
 /** The line that says what of its memory was left out to fit: the engine's own, no file. */
 const LEFT_OUT = "left-out";
 
@@ -30,7 +33,13 @@ const LEFT_OUT = "left-out";
  * The parts of the bot's own text hashed apart, in the order their hashes are kept. A new one goes
  * last: a conversation from before it has no hash of it, and keeps the others.
  */
-const PARTS = ["instructions", "job", ...Object.keys(MEMORY), LEFT_OUT];
+const PARTS = [
+  "instructions",
+  "job",
+  ...Object.keys(MEMORY).filter((name) => name !== TEAM_NOTES),
+  LEFT_OUT,
+  TEAM_NOTES,
+];
 
 /** Which of `MEMORY` a memory file is, by its name and scope. */
 export const memoryPart = (file: string, scope: MemoryScope): string =>

@@ -633,10 +633,10 @@ describe("previewing a task's next turn", () => {
         [both, trimmed],
       ] as const)
         expect(changedText(before.hash, now, false)).toEqual({});
-      // Kept before that line had a hash of its own.
-      const older = (hash: string) => hash.split(".").slice(0, -1);
+      // Kept before that line, and the team's notes after it, had a hash of their own.
+      const older = (hash: string) => hash.split(".").slice(0, -2);
       expect(changedText(older(fits.hash).join("."), fits)).toEqual({});
-      const combined = older(trimmed.hash).with(-4, trimmed.hash.split(".").at(-1)!);
+      const combined = older(trimmed.hash).with(-4, trimmed.hash.split(".").at(-2)!);
       expect(changedText(combined.join("."), trimmed)).toEqual({});
     });
 
@@ -1268,6 +1268,26 @@ describe("one note shared with a bot team", () => {
       expect(textOf(await e.preview())).not.toContain("Gate B");
     },
   );
+
+  it("#8114: a conversation from before team notes, its memory too long, is told only of a note shared since", () => {
+    const given = (...notes: string[]) =>
+      givenText(
+        {
+          ...{ folder: "/srv/ada", agent: "codex", instructions: "" },
+          parts: [
+            { kind: "memory", scope: "bot", file: "MEMORY.md", text: "- Likes tea." },
+            { kind: "left-out", text: "[Left out to fit: the rest of MEMORY.md.]" },
+            ...notes.map((text) => ({ kind: "team-notes" as const, text })),
+          ],
+        },
+        undefined,
+      )!;
+    const before = given().hash.split(".").slice(0, -1).join(".");
+    expect(changedText(before, given())).toEqual({});
+    expect(changedText(before, given("Meet at Gate B."))).toEqual({
+      memoryParts: "Meet at Gate B.",
+    });
+  });
 
   it("#8114: a fenced team note cannot write application marks and ends before the next part", async () => {
     const e = await team("claude");

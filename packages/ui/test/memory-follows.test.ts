@@ -1,6 +1,11 @@
 // The open Memory page and About you follow what another device or a run changed, on a real
 // in-process engine with a second device on it.
-import { gatewayStamp, type BridgeCommand, type ClawtrateBridge } from "@clawtrate/core";
+import {
+  gatewayStamp,
+  type BotTeam,
+  type BridgeCommand,
+  type ClawtrateBridge,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
@@ -146,4 +151,58 @@ it("#8482: an Edit just pressed still opens when a phone adds another memory mea
   await act(async () => source.resolve());
   await waitUntil(() => page.field() !== undefined, "the editor");
   expect(page.field()!.props.value).toBe("Likes tea.");
+});
+
+it("#8114: Stop sharing a missing note asks the engine this window shows, and its line goes", async () => {
+  const { address } = await engine([]);
+  const me = await peer(address);
+  const botId = await bot(me, "Ada");
+  const real = bridgeFor(me);
+  const team: BotTeam = {
+    id: "homes",
+    name: "Homes",
+    goal: null,
+    leadBotId: botId,
+    example: null,
+    revision: 1,
+    route: "lead",
+    chatKey: null,
+    members: [{ botId, role: "" }],
+  };
+  const state = { ...real.getState(), botTeams: [team] };
+  const share = { teamId: team.id, entryId: "gone" };
+  const stops: BridgeCommand[] = [];
+  const bridge = {
+    ...real,
+    getState: () => state,
+    subscribe: () => nothing,
+    invoke: async (command: BridgeCommand) => {
+      if (command.type === "unshareMemoryItem") return void stops.push(command);
+      if (command.type !== "listMemoryItems") return real.invoke(command);
+      const list = await real.invoke(command);
+      return stops.length > 0 ? list : { ...list, missingShares: [share] };
+    },
+  } as unknown as ClawtrateBridge;
+  const { connection } = state;
+  let tree!: Renderer;
+  await act(async () => {
+    tree = create(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(EngineMemory, {
+          ...{ botId, connection, visible: true, name: "Ada", missingFolder: undefined },
+          ...{ announce: nothing, onBack: nothing },
+        }),
+      }),
+    );
+  });
+  onTestFinished(() => act(() => tree.unmount()));
+  const missing = () => drawnText(tree.root).includes("A note shared with Homes is missing.");
+  await waitUntil(missing, "the missing note");
+  const [stop] = tree.root.findAllByProps({
+    "aria-label": "Stop sharing the missing note with Homes",
+  });
+  await act(async () => (stop!.props.onClick as () => void)());
+  expect(stops).toEqual([{ type: "unshareMemoryItem", ...share, stamp: gatewayStamp(connection) }]);
+  await waitUntil(() => !missing(), "the list without it");
 });
