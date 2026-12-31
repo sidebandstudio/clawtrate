@@ -722,6 +722,23 @@ it.each([
   },
 );
 
+it("#6315: after an update that didn't take, says that the record of the quit couldn't be read, and nothing about the quit", () => {
+  const attempt = {
+    kind: "old-version-running",
+    target: "1.1.0",
+    from: "1.0.0",
+    track: "stable",
+    running: "1.0.0",
+    quit: "not-read",
+  } as const;
+  expect(attemptLine(attempt, "stable")).toBe(
+    "Clawtrate 1.0.0 is running, not 1.1.0. Clawtrate couldn't read whether the app finished quitting for the update. Check for updates to try again.",
+  );
+  expect(attemptLine({ ...attempt, kind: "unconfirmed", running: "1.0.1" }, "stable")).toBe(
+    "Clawtrate 1.0.1 is running. Clawtrate couldn't confirm that it restarted into 1.1.0. Clawtrate couldn't read whether the app finished quitting for the update.",
+  );
+});
+
 it("F-554: an offer's list is open, a skipped build's and the running build's closed, as plain text; nothing without lists", () => {
   const offered: DesktopUpdateState = {
     kind: "offered",

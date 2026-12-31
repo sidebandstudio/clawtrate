@@ -219,6 +219,8 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
             target: version,
             track: selectedTrack,
             running: observed,
+            // quit=not-read: its record of the quit is there and can't be read.
+            ...(params.get("quit") === "not-read" && { quit: "not-read" as const }),
           }
         : null,
     install: installFor(initialState),

@@ -42,7 +42,8 @@ import {
   undoRefusedWords,
   type LineUndo,
 } from "./line-words.ts";
-import { needsYes } from "./decides-itself.ts";
+import { decidesThere, needsYes } from "./decides-itself.ts";
+import { SettingLinkButton } from "./SettingLink.tsx";
 import { DecidesItselfConfirm } from "./DecidesItself.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
 import { botsOn, programNames } from "./runs-on-words.ts";
@@ -416,7 +417,9 @@ export function AskingOffLine({
   line: Extract<EngineLine, { kind: "asking-turned-off" }>;
   bot: string;
 }) {
-  const { connection } = useClawtrateState();
+  const state = useClawtrateState();
+  const { connection } = state;
+  const current = canChangeBots(connection) && state.bots.find((each) => each.id === line.botId);
   return (
     <section
       className="c-composer-note name-line engine-note"
@@ -427,6 +430,16 @@ export function AskingOffLine({
       <p className="name-line-words" role="status">
         {askingTurnedOffWords(line, bot, connection.scopes.includes("owner"))}
       </p>
+      {current &&
+        !decidesThere(state, current) &&
+        !connection.onlyReads &&
+        connection.gatewayId && (
+          <div className="name-line-actions">
+            <SettingLinkButton
+              link={{ engine: connection.gatewayId, botId: current.id, part: "ask-first" }}
+            />
+          </div>
+        )}
     </section>
   );
 }
