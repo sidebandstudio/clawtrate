@@ -6,7 +6,6 @@ import { REMOVED_THROUGH, TO_CLOSE, type Said } from "./earlier-answers.ts";
 import { enqueueEffect, RUNNING_EFFECT, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
-import { keepOffered } from "./bots/arriving-chats.ts";
 import { followAppWidgets, shellWidgets } from "./widgets.ts";
 import { shellApps } from "./apps/apps.ts";
 import { readApp, type AppReadFor } from "./apps/reads.ts";
@@ -817,11 +816,6 @@ export class EngineRecord {
   keepLastLook(botId: string, look: string | null): void {
     if (look === null) forgetLastLook(this.#db, botId);
     else writeMeta(this.#db, lastLookOf(botId), look);
-  }
-
-  /** What each chat of a bot still arriving holds in the try that begins (`bots/arriving-chats.ts`). */
-  keepOffered(botId: string, chats: Parameters<typeof keepOffered>[2]): void {
-    transaction(this.#db, () => keepOffered(this.#db, botId, chats));
   }
 
   /** What couldn't be looked at of a bot's files, to be looked at again (`finishLate`); null for none. */

@@ -13,7 +13,7 @@
 // engine keeps that it did. A move stopped part way is moved again from the start: every part lands
 // once, and a drop a stop cut short is finished, after a restart too. One whose bot a person at
 // home removed meanwhile ends there.
-import { createHash, randomUUID, type Hash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -35,7 +35,6 @@ import {
 } from "./bots/index.ts";
 import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
 import { RECEIVED_FOLDER } from "./bots/received.ts";
-import { forgetArrivingDeleted } from "./bots/arriving-chats.ts";
 import {
   addReferenceFile,
   readReferenceFile,
@@ -323,12 +322,6 @@ export interface MovingTask {
   others?: true;
   /** What was read of a Google account in it, when anything, as the bot's own (`MovingBot`). */
   googleRead?: GoogleRead[];
-  /**
-   * A hash of its conversation and its notes, by which a home tells whether anything was written in
-   * it since the last try. Its title, a read mark and a reaction aren't in it. An engine from before
-   * doesn't say.
-   */
-  words?: string;
 }
 
 export interface MovingRoutine {
@@ -774,21 +767,13 @@ export function ownBots(options: {
       digest.update(text);
     };
     goes(JSON.stringify({ bot, tasks, routines }));
-    /** What each chat holds, but for the names of who wrote it: those change with nothing written. */
-    const holds = new Map<string, Hash>();
     let readUnproven = false;
     for (const task of tasks) {
-      const words = createHash("sha256");
-      holds.set(task.from, words);
       const entries = entriesOf(record, task.from);
       if (typeof entries === "string") return entries;
       if (entries[0]?.type === "message" && entries[0].readUnproven) readUnproven = true;
       for (const entry of entries) {
-        const { by, ...said } = entry.type === "message" ? entry : { ...entry, by: undefined };
-        const text = JSON.stringify(said);
-        bytes += Buffer.byteLength(text);
-        words.update(`${text}\n`);
-        goes(JSON.stringify(by ?? null));
+        goes(JSON.stringify(entry));
         if (bytes > MOVE_BYTES_MAX) return BOT_TOO_LARGE;
       }
       // Where one chat ends and the next begins.
@@ -828,16 +813,10 @@ export function ownBots(options: {
     digest.update(
       JSON.stringify([files, references.map(({ name, hash, imported }) => [name, hash, imported])]),
     );
-    const notes = new Map(files.map(({ name, hash }) => [name, hash]));
-    const offered = tasks.map((task) => {
-      const note = notes.get(`memory/tasks/${task.from}.md`) ?? "";
-      return { ...task, words: holds.get(task.from)!.update(note).digest("hex") };
-    });
-    digest.update(JSON.stringify(offered.map(({ words }) => words)));
     return {
       born: row.createdAt,
       bot,
-      tasks: offered,
+      tasks,
       routines,
       dropped,
       weekLimited: row.weekLimit !== null && now() < (row.weekLimit.until ?? Infinity),
@@ -1327,6 +1306,12 @@ export function moveLander(options: {
   once: (part: string) => boolean,
 ) => Promise<Payload> {
   const { record, botsRoot, machineName, now = Date.now, carries = new Map() } = options;
+  /**
+   * The chats each arriving bot has at its computer, as its last try named them, by the bot's source.
+   * One of them that isn't here any more was deleted here. A try ends with its link, so this needn't
+   * outlast the engine: the next one names them again, and makes each that isn't here.
+   */
+  const chatsThere = new Map<string, Set<string>>();
   const commit = (kind: string, payload: Payload) =>
     record.commit({ id: `${REPORT_ID_PREFIX}move:${randomUUID()}`, kind, payload, at: now() });
   const taken = (kind: string, payload: Payload) => {
@@ -1345,9 +1330,9 @@ export function moveLander(options: {
     const source = `${MACHINE_SOURCE}${machineId}:${from}:${born}`;
     const taskSource = (task: string) => `${source}:${task}`;
     const taskOf = (task: string) => record.view((state) => state.taskOfSource(taskSource(task)));
-    /** A chat deleted here while its bot still arrives: nothing more of it is taken in this try. */
-    const deletedHere = (botId: string, task: string) =>
-      record.view((state) => state.deletedArriving(botId, taskSource(task)));
+    /** Whether a person here deleted the chat since this try began: nothing more of it is taken. */
+    const deletedHere = (task: string) =>
+      chatsThere.get(source)?.has(task) === true && taskOf(task) === undefined;
     // Keep a fixed-size key even for a chat or a file name the home will refuse.
     const onlyOnce = (...named: (string | ChatEntry[])[]) => {
       if (!once(hashText(JSON.stringify([source, body.part, ...named])))) {
@@ -1381,7 +1366,6 @@ export function moveLander(options: {
             isTime(task.createdAt) &&
             (task.main === undefined || task.main === true) &&
             (task.archived === undefined || task.archived === true) &&
-            (task.words === undefined || isText(task.words, 64)) &&
             (task.googleRead === undefined || isGoogleReads(task.googleRead)),
         );
         // Only an agent both engines offer: the bot runs on the machine's own program of it.
@@ -1445,14 +1429,7 @@ export function moveLander(options: {
         if (dropped) return { botId: row.id };
         const { model, effort, fast } = bot;
         taken("bot.update", { botId: row.id, model, effort, fast });
-        const chats = tasks as unknown as MovingTask[];
-        // Before any of it lands: one deleted here with new words there since comes back whole.
-        record.keepOffered(
-          row.id,
-          chats.map((task) => ({ source: taskSource(task.from), words: task.words })),
-        );
-        for (const task of chats) {
-          if (deletedHere(row.id, task.from)) continue;
+        for (const task of tasks as unknown as MovingTask[]) {
           taken("import.task", {
             botId: row.id,
             source: taskSource(task.from),
@@ -1465,6 +1442,10 @@ export function moveLander(options: {
           }
           if (task.archived === true) taken("task.archive", { taskId: taskOf(task.from) });
         }
+        chatsThere.set(
+          source,
+          new Set((tasks as unknown as MovingTask[]).map((task) => task.from)),
+        );
         return { botId: row.id, arrived: false };
       }
 
@@ -1476,7 +1457,7 @@ export function moveLander(options: {
         // A task's notes are named by its task, which has another id here; others keep their name.
         const note = /^memory\/tasks\/([^/]+)\.md$/.exec(sent)?.[1];
         const taskId = note === undefined ? undefined : taskOf(note);
-        if (note !== undefined && deletedHere(botId, note)) return {};
+        if (note !== undefined && deletedHere(note)) return {};
         const name = taskId === undefined ? sent : `memory/tasks/${taskId}.md`;
         const read = Buffer.from(bytes, "base64");
         if (read.length > BOT_FILE_MAX_BYTES) break;
@@ -1525,7 +1506,7 @@ export function moveLander(options: {
         onlyOnce(task, entries);
         const taskId = taskOf(task);
         // Its machine goes on with the rest of the bot.
-        if (deletedHere(botId, task)) return {};
+        if (deletedHere(task)) return {};
         if (taskId === undefined || record.view((state) => state.task(taskId)?.botId) !== botId) {
           break;
         }
@@ -1592,6 +1573,7 @@ export function moveLander(options: {
         // moved on here by its owner since: nothing changes.
         if (back(row) || (body.dropped === true && row.arrived)) return said;
         taken("move.arrived", { botId: landing(row), machineId });
+        chatsThere.delete(source);
         // No more of its chats comes, nor of one deleted before its bot arrived.
         record.view((state) => {
           for (const taskId of carries.keys()) {
@@ -1779,7 +1761,6 @@ export const MOVE_PROJECTORS: Record<string, Projector> = {
       `UPDATE bots SET works_on = ?, subscription = agent, subscription_chosen = 0, arrived = 1
        WHERE id = ?`,
     ).run(String(event.payload.machineId), String(event.payload.botId));
-    forgetArrivingDeleted(db, String(event.payload.botId));
   },
   "bot.landing"(db, event) {
     const { botId, joinKey } = event.payload;

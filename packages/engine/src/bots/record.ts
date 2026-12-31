@@ -34,7 +34,6 @@ import { PICTURE_REFUSED } from "@clawtrate/core";
 import { forgetBotChat, keepOthersFiles } from "../chat/tables.ts";
 import { botChanged, endRoutineLanding } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
-import { forgetArrivingDeleted } from "./arriving-chats.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { unsaidApps } from "./unsaid-apps.ts";
@@ -2964,8 +2963,6 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     forgetGoogleRead(db, id);
     // Its makes go with it, made or making: their lines went with its tasks.
     db.prepare("DELETE FROM bot_makes WHERE bot_id = ? OR maker_id = ?").run(id, id);
-    // Moved here again, it has all of its chats.
-    forgetArrivingDeleted(db, id);
     // A bot made later under its id gets none of its shared skills' switches, copies or credit.
     forgetLibraryBot(db, id);
   },

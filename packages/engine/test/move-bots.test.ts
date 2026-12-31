@@ -76,7 +76,6 @@ import { googleReads, markGoogleRead } from "../src/connections/google-models.ts
 import { watchMemory } from "../src/memory/index.ts";
 import { createMachineHub, MOVE_ALLOW_MAX_MS, MOVE_ALLOW_MS } from "../src/remote.ts";
 import { EngineRecord } from "../src/record.ts";
-import { readMeta } from "../src/schema.ts";
 import { arrivingAwayLine, noSubscriptionLine, STILL_ARRIVING } from "../src/turns/commands.ts";
 import { rulesNotHeldLine } from "../src/turns/runner.ts";
 import { processStartedAt } from "../src/update.ts";
@@ -162,8 +161,6 @@ const systemClock = {
     return () => clearTimeout(timer);
   },
 };
-
-const HOUR = 60 * 60_000;
 
 let ids = 0;
 
@@ -3539,10 +3536,10 @@ describe("moving this computer's bots to the engine it joined", () => {
 
   /**
    * Wren's own move, a part at a time: `before` runs ahead of each part, and what it answers stops
-   * the move there. Wren's "Launch" chat here has notes and a routine of its own. While
-   * `older.is`, this computer's engine doesn't say what each chat holds.
+   * the move there. Wren's "Launch" chat here has notes and a routine of its own. With `older`,
+   * this computer's engine is from before it says that the bot is still here.
    */
-  async function wrenAtParts(at: At, older = { is: false }) {
+  async function wrenAtParts(at: At, older = false) {
     const launch = (await shellNow(at.mac.me)).tasks.find((task) => task.title === "Launch")!;
     putFile(at, `memory/tasks/${launch.id}.md`, "The launch is a secret.");
     putFile(at, `memory/tasks/${at.mainId}.md`, "The plan is on paper.");
@@ -3574,8 +3571,7 @@ describe("moving this computer's bots to the engine it joined", () => {
       expect(await ask(at.home.me, "call", "machine.move.allow", allow)).toEqual({ value: null });
       const send = async (body: Payload) => {
         await before(body);
-        if (older.is && body.part === "bot")
-          for (const task of body.tasks as Payload[]) delete task.words;
+        if (older) delete body.fresh;
         const answer = await part(body as Frame);
         if (answer.ok !== true) throw new MoveRefused(String(answer.reason));
         return answer.value;
@@ -3647,19 +3643,17 @@ describe("moving this computer's bots to the engine it joined", () => {
     };
   }
 
-  /** The engine at home starts again, its clock `ahead` of this computer's. */
-  async function homeStartsAgain(at: At, ahead = 0) {
+  async function homeStartsAgain(at: At) {
     await at.home.running.close();
     const running = await startEngine({
       ...{ home: at.homeHome, ownerSecret: SECRET, env: {}, remoteTurns: true },
       agents: new Map([["codex", answering("Noted.")]]),
-      clock: { ...systemClock, now: () => Date.now() + ahead },
     });
     onTestFinished(() => running.close());
     at.home = { running, me: await owner(running.port) };
   }
 
-  it("a chat deleted at home while its bot arrives leaves no notes there, and the rest of the bot still comes", async () => {
+  it("#6377: a chat deleted at home while its bot arrives leaves no notes there, and the rest of the bot still comes", async () => {
     const at = await thisComputerAndHome({ joined: true });
     const { launch, move, deleteLaunch, cameWithoutLaunch } = await wrenAtParts(at);
     const sent: unknown[] = [];
@@ -3675,45 +3669,31 @@ describe("moving this computer's bots to the engine it joined", () => {
     await cameWithoutLaunch(moved!.botId);
   });
 
-  const clocks = [
-    ["as this computer's", 0],
-    ["an hour ahead", HOUR],
-    ["an hour behind", -HOUR],
-  ] as const;
-
-  it.each(clocks)(
-    "a chat deleted at home stays deleted, with its notes, when the engine there restarts and the bot is moved again with nothing new in it (its clock: %s)",
-    async (_clock, ahead) => {
+  it.each(["nothing new", "new words", "new notes"])(
+    "#6377: moved again after a stop, a chat deleted from the unfinished copy stays out of it, and comes back whole once that copy is removed (%s in it since)",
+    async (since) => {
       const at = await thisComputerAndHome({ joined: true });
-      await homeStartsAgain(at, ahead);
-      const { move, deletedAndStopped, cameWithoutLaunch } = await wrenAtParts(at);
+      const moving = await wrenAtParts(at);
+      const { launch, move, deletedAndStopped, launchAtHome, says, cameWithLaunch } = moving;
       await deletedAndStopped();
-      await homeStartsAgain(at, ahead);
-      // Stopped once more before anything else came, it is still known what the chat held.
-      const stopped = move(async (body) => {
-        if (body.part !== "bot") throw new MoveRefused(MOVE_LOST);
-      });
-      await expect(stopped).rejects.toThrow(MOVE_LOST);
+      const more = since === "new words" ? ["New words."] : [];
+      const notes = since === "new notes" ? "The launch is on Friday." : "The launch is a secret.";
+      if (more.length > 0) await says(more[0]!);
+      putFile(at, `memory/tasks/${launch.id}.md`, notes);
+      await homeStartsAgain(at);
+      const sent: unknown[] = [];
+      const again = move(async ({ part }) => void sent.push(part));
+      await expect(again).rejects.toThrow("An unfinished copy of Wren from the last try is on");
+      expect(sent).toEqual(["bot"]);
+      expect(await launchAtHome()).toEqual([]);
+      const old = await removeLanding(at);
       const [moved] = await move(async () => {});
-      await cameWithoutLaunch(moved!.botId);
+      expect(moved!.botId).not.toBe(old);
+      await cameWithLaunch(moved!.botId, more, notes);
     },
   );
 
-  it.each(clocks)(
-    "words written in a chat after it was deleted at home bring it back whole, with its notes, also when the engine there restarts (its clock: %s)",
-    async (_clock, ahead) => {
-      const at = await thisComputerAndHome({ joined: true });
-      await homeStartsAgain(at, ahead);
-      const { move, deletedAndStopped, says, cameWithLaunch } = await wrenAtParts(at);
-      await deletedAndStopped();
-      await says("New words.");
-      await homeStartsAgain(at, ahead);
-      const [moved] = await move(async () => {});
-      await cameWithLaunch(moved!.botId, ["New words."], "The launch is a secret.");
-    },
-  );
-
-  it("words written in a chat deleted at home while the move goes on stop the move, and the next one brings them", async () => {
+  it("#6377: words written in a chat deleted at home while the move goes on keep the bot here, and come with it once the unfinished copy is removed", async () => {
     const at = await thisComputerAndHome({ joined: true });
     const { move, deleteLaunch, says, cameWithLaunch } = await wrenAtParts(at);
     let files = 0;
@@ -3723,134 +3703,49 @@ describe("moving this computer's bots to the engine it joined", () => {
       await says("New words.");
     });
     await expect(changed).rejects.toThrow(MOVE_CHANGED);
+    expect((await shellNow(at.mac.me)).bots).toContainEqual(
+      expect.objectContaining({ id: at.wren, status: "ready" }),
+    );
+    await removeLanding(at);
     const [moved] = await move(async () => {});
     await cameWithLaunch(moved!.botId, ["New words."], "The launch is a secret.");
   });
 
-  it.each([
-    ["new notes alone", false, false],
-    ["an engine there that doesn't say what the chat holds", true, true],
-    ["an engine there that says what the chat holds only since it was deleted", true, false],
-  ])("a chat deleted at home comes back whole with %s", async (_what, first, then) => {
+  it("#6377: an engine from before that fills the unfinished copy brings a chat deleted there back whole", async () => {
     const at = await thisComputerAndHome({ joined: true });
-    const older = { is: first };
-    const { launch, move, deletedAndStopped, cameWithLaunch } = await wrenAtParts(at, older);
+    const { move, deletedAndStopped, says, cameWithLaunch } = await wrenAtParts(at, true);
     await deletedAndStopped();
-    older.is = then;
-    const notes = first ? "The launch is a secret." : "The launch is on Friday.";
-    putFile(at, `memory/tasks/${launch.id}.md`, notes);
+    const { id } = (await wrenAtHome(at))[0]!;
+    await says("New words.");
     const [moved] = await move(async () => {});
-    await cameWithLaunch(moved!.botId, [], notes);
+    expect(moved!.botId).toBe(id);
+    await cameWithLaunch(id, ["New words."], "The launch is a secret.");
   });
 
-  it("a chat's title, a read mark, a reaction and a routine's new name are nothing new in it for a move, and a message or a note is", async () => {
-    const at = await thisComputerAndHome({ joined: true });
-    const { launch } = await wrenAtParts(at);
-    const mac = async (kind: string, payload: Payload) =>
-      expect(await command(at.mac.me, kind, payload)).toMatchObject({ ok: true });
-    const [countdown] = (
-      (await ask(at.mac.me, "read", "checkins.list", { botId: at.wren })).value as {
-        checkIns: { id: string; name: string }[];
-      }
-    ).checkIns.filter(({ name }) => name === "Countdown");
-    const ended = (turns: number) =>
-      settle(async () => {
-        const shown = await snapshot(at.mac.me, launch.id);
-        expect(shown.turns).toHaveLength(turns);
-        expect(shown.turns.at(-1)!.endedAt).toEqual(expect.any(Number));
-        return shown;
+  it.each(["while it arrives", "once it has left"])(
+    "#6377: a chat deleted at home %s stays deleted when the move is finished after a stop, also after a restart",
+    async (when) => {
+      const at = await thisComputerAndHome({ joined: true });
+      const { move, deleteLaunch, cameWithoutLaunch } = await wrenAtParts(at);
+      let gone = false;
+      const stopped = move(async ({ part }) => {
+        if (part === "file" && when === "while it arrives" && !gone) {
+          gone = true;
+          await deleteLaunch();
+        }
+        if (part === "arrived") throw new MoveRefused(MOVE_LOST);
       });
-    // Its routine writes in the chat, so its name is in who wrote that.
-    await mac("checkin.run", { checkInId: countdown!.id });
-    const { messages } = await ended(2);
-    const holds = () => {
-      const read = at.mac.running.own!.read(at.wren);
-      if (typeof read === "string") throw new Error(read);
-      const { words } = read.tasks.find(({ from }) => from === launch.id)!;
-      const [first] = read.pages(launch.id);
-      return { words, by: first!.flatMap((entry) => (entry.type === "message" ? [entry.by] : [])) };
-    };
-    const before = holds();
-    expect(before.by).toContainEqual(expect.objectContaining({ name: "Countdown" }));
+      await expect(stopped).rejects.toThrow(MOVE_LOST);
+      const { id } = (await wrenAtHome(at))[0]!;
+      if (!gone) await deleteLaunch();
+      await homeStartsAgain(at);
+      const [moved] = await move(async () => {});
+      expect(moved!.botId).toBe(id);
+      await cameWithoutLaunch(id);
+    },
+  );
 
-    await mac("task.rename", { taskId: launch.id, title: "Lift" });
-    await mac("task.mark", { taskId: launch.id, unread: true });
-    const answer = messages.find(({ role }) => role === "bot") as unknown as { id: string };
-    await mac("message.react", { messageId: answer.id, emoji: "👍" });
-    await mac("checkin.update", { checkInId: countdown!.id, name: "Ten to one" });
-    const after = holds();
-    expect(after.by).toContainEqual(expect.objectContaining({ name: "Ten to one" }));
-    expect(after.words).toBe(before.words);
-
-    putFile(at, `memory/tasks/${launch.id}.md`, "The launch is on Friday.");
-    const noted = holds();
-    expect(noted.words).not.toBe(before.words);
-    await mac("message.send", { taskId: launch.id, text: "New words." });
-    await ended(3);
-    expect(holds().words).not.toBe(noted.words);
-  });
-
-  it("a deleted chat is kept in mind only until its bot arrives or is deleted for good, and for that bot alone", async () => {
-    const path = join(tempDir("move-deleted-"), "record.sqlite");
-    const record = testRecord(path);
-    const db = new DatabaseSync(path);
-    onTestFinished(() => db.close());
-    const botsRoot = tempDir("move-deleted-bots-");
-    const worker = record.startWorker({
-      handlers: botEffectHandlers(record, botsRoot, async () => {}),
-    });
-    onTestFinished(() => worker.stop());
-    const always = () => true;
-    const land = moveLander({ record, botsRoot });
-    const part = (body: Payload) => land("machine-1", body, ["codex"], always, always);
-    let commands = 0;
-    const commit = (kind: string, payload: Payload) => {
-      const { receipt } = record.commit({ id: `c-${++commands}`, kind, payload, at: 2 });
-      expect(receipt).toMatchObject({ status: "accepted" });
-    };
-    const bot = {
-      ...{ name: "Pip", label: null, picture: null, agent: "codex", model: null, effort: null },
-      ...{ fast: false, permissions: "full", usesProfile: true, rules: null },
-    };
-    const tasks = ["Plans", "Notes"].map((title) => ({ from: title, title, createdAt: 1 }));
-    const bring = async (from: string) =>
-      String((await part({ from, born: 1, part: "bot", bot, tasks, limits: MOVED_LIMITS })).botId);
-    const chat = (from: string, task: string) =>
-      record.view((state) => state.taskOfSource(`machine:machine-1:${from}:1:${task}`));
-    const minded = (botId: string, from: string) =>
-      record.view((state) => state.deletedArriving(botId, `machine:machine-1:${from}:1:Notes`));
-
-    const pip = await bring("pip");
-    const kit = await bring("kit");
-    for (const from of ["pip", "kit"]) commit("task.delete", { taskId: chat(from, "Notes") });
-    expect([minded(pip, "pip"), minded(kit, "kit"), minded(kit, "pip")]).toEqual([
-      true,
-      true,
-      false,
-    ]);
-    await part({ from: "pip", born: 1, part: "arrived", on: [] });
-    expect([minded(pip, "pip"), minded(kit, "kit")]).toEqual([false, true]);
-    // Nor is what its chats held.
-    const offered = () => [pip, kit].map((id) => readMeta(db, `arriving-chats-offered:${id}`));
-    expect(offered()).toEqual([undefined, expect.any(String)]);
-    // One deleted once its bot has arrived needs none: nothing more of it comes.
-    commit("task.delete", { taskId: chat("pip", "Plans") });
-    expect(
-      record.view((state) => state.deletedArriving(pip, "machine:machine-1:pip:1:Plans")),
-    ).toBe(false);
-
-    // Deleted for good and moved again, Kit has all of its chats.
-    commit("bot.remove", { botId: kit });
-    await settle(() => expect(record.view((state) => state.bot(kit))?.status).toBe("removed"));
-    commit("bot.purge", { botId: kit });
-    await settle(() => expect(record.view((state) => state.bot(kit))).toBeUndefined());
-    expect(minded(kit, "kit")).toBe(false);
-    expect(offered()).toEqual([undefined, undefined]);
-    await bring("kit");
-    expect(chat("kit", "Notes")).toBeDefined();
-  });
-
-  it("a chat deleted right before the engine stops leaves no notes once it starts again, and another chat's same notes and a person's own file stay", async () => {
+  it("#6377: a chat deleted right before the engine stops leaves no notes once it starts again, and another chat's same notes and a person's own file stay", async () => {
     const path = join(tempDir("move-stopped-"), "record.sqlite");
     const record = testRecord(path);
     const botsRoot = tempDir("move-stopped-bots-");
@@ -3858,33 +3753,22 @@ describe("moving this computer's bots to the engine it joined", () => {
       handlers: botEffectHandlers(record, botsRoot, async () => {}),
     });
     const always = () => true;
-    const part = (at: EngineRecord, body: Payload) =>
-      moveLander({ record: at, botsRoot })(
-        "machine-1",
-        { from: "pip", born: 1, ...body },
-        ["codex"],
-        always,
-        always,
-      );
+    const land = moveLander({ record, botsRoot });
+    const part = (body: Payload) =>
+      land("machine-1", { from: "pip", born: 1, ...body }, ["codex"], always, always);
     const bot = {
       ...{ name: "Pip", label: null, picture: null, agent: "codex", model: null, effort: null },
       ...{ fast: false, permissions: "full", usesProfile: true, rules: null },
     };
-    const tasks = ["one", "two"].map((id) => ({
-      from: id,
-      title: id,
-      createdAt: 1,
-      words: "same",
-    }));
-    const begin = { part: "bot", bot, tasks, limits: MOVED_LIMITS };
-    const botId = String((await part(record, begin)).botId);
+    const tasks = ["one", "two"].map((id) => ({ from: id, title: id, createdAt: 1 }));
+    const { botId } = await part({ part: "bot", bot, tasks, limits: MOVED_LIMITS });
     const bytes = Buffer.from("- The launch is on Friday.\n").toString("base64");
     const files = ["one", "two", "ideas"].map((name) => `memory/tasks/${name}.md`);
-    for (const name of files) await part(record, { part: "file", name, bytes });
-    const chat = (at: EngineRecord, id: string) =>
-      at.view((state) => state.taskOfSource(`machine:machine-1:pip:1:${id}`));
-    const [one, two] = [chat(record, "one")!, chat(record, "two")!];
-    const folder = join(botsRoot, botId, "memory", "tasks");
+    for (const name of files) await part({ part: "file", name, bytes });
+    const chat = (id: string) =>
+      record.view((state) => state.taskOfSource(`machine:machine-1:pip:1:${id}`));
+    const [one, two] = [chat("one")!, chat("two")!];
+    const folder = join(botsRoot, String(botId), "memory", "tasks");
     const left = [`${two}.md`, "ideas.md"].toSorted();
     expect(readdirSync(folder).toSorted()).toEqual([`${one}.md`, ...left].toSorted());
 
@@ -3896,13 +3780,6 @@ describe("moving this computer's bots to the engine it joined", () => {
     let ids = 0;
     const again = testRecord(path, { newId: () => `again-${++ids}` });
     watchMemory({ record: again, botsRoot }, () => 3)();
-    expect(readdirSync(folder).toSorted()).toEqual(left);
-
-    // Nor does another try bring them, and the other chat keeps its own.
-    await part(again, begin);
-    for (const name of files) await part(again, { part: "file", name, bytes });
-    await part(again, { part: "arrived", on: [] });
-    expect(chat(again, "one")).toBeUndefined();
     expect(readdirSync(folder).toSorted()).toEqual(left);
   });
 

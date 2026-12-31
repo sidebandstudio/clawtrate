@@ -5,7 +5,6 @@ import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import type { RoutineWarning } from "@clawtrate/import";
-import { deletedArriving } from "../bots/arriving-chats.ts";
 import { checkLabel, checkPicture } from "../bots/bot.ts";
 import { hashText } from "../bots/files.ts";
 import {
@@ -341,8 +340,6 @@ export interface ImportView {
   botWithSourceEnd(end: string): string | undefined;
   /** The task brought over from `source`, while its bot holds its source. */
   taskOfSource(source: string): string | undefined;
-  /** Whether the bot's chat from `source` was deleted here while the bot still arrives. */
-  deletedArriving(botId: string, source: string): boolean;
   /** Whether the task is an imported chat's own, rather than one a person talks in that holds one. */
   isImportedTask(taskId: string): boolean;
   /** Whether the task holds an imported message after its last line, or imported messages and no line. */
@@ -599,7 +596,6 @@ export function importView(db: DatabaseSync): ImportView {
          WHERE tasks.source = ? AND ${HOLDS_SOURCE}`,
         source,
       )?.id as string,
-    deletedArriving: (botId, source) => deletedArriving(db, botId, source),
     isImportedTask: (taskId) =>
       one("SELECT imported FROM tasks WHERE id = ?", taskId)?.imported === 1,
     needsLine: (taskId) =>

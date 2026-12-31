@@ -2,7 +2,6 @@ import type { DatabaseSync } from "node:sqlite";
 import { commandTitle, jsonTextLength, MAX_BOT_TOOL_CHARS, pastFolder } from "@clawtrate/core";
 import { cutMiddle, shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { leaveTaskApps, unsavedOf } from "../apps/apps.ts";
-import { keepArrivingDeleted } from "../bots/arriving-chats.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import type { BotAgent } from "../bots/bot.ts";
 import { cancelTaskEffects } from "../effects.ts";
@@ -933,7 +932,6 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     // Its retries go with it: nothing is left to run.
     db.prepare("DELETE FROM retries WHERE task_id = ?").run(taskId);
     db.prepare("DELETE FROM events WHERE task_id = ? AND sequence < ?").run(taskId, event.sequence);
-    keepArrivingDeleted(db, taskId);
     const deleted = db.prepare("DELETE FROM tasks WHERE id = ?").run(taskId);
     if (deleted.changes !== 1) throw new Error(`${event.kind} names no task`);
     leaveTaskApps(db, taskId);
