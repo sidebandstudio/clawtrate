@@ -11,10 +11,11 @@ import { certificateOf, pinOf } from "../../../packages/engine/src/lan/key.ts";
 
 /**
  * An engine with a key of its own at `/key`: what it heard in each session, and `answers`, what it
- * does at each message there.
+ * does at each message there. `first`: what it says in one piece with its answer to a request.
  */
 export async function engineWithKey(
   answers: (socket: WebSocket, said: string) => void = (socket) => socket.send("welcome"),
+  first?: string,
 ) {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const secureContext = createSecureContext({
@@ -32,7 +33,12 @@ export async function engineWithKey(
   );
   const inner = createServer().on("upgrade", (request, socket, head) => {
     heard.push(`upgrade ${request.url}`);
-    sockets.handleUpgrade(request, socket, head, (each) => sockets.emit("connection", each));
+    socket.cork();
+    sockets.handleUpgrade(request, socket, head, (each) => {
+      if (first !== undefined) each.send(first);
+      sockets.emit("connection", each);
+    });
+    socket.uncork();
   });
   const server = createServer();
   const carriers = new WebSocketServer({ server, path: "/key" });

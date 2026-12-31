@@ -37,18 +37,16 @@ export const LINES = {
   cardEnded: () => "This can't be posted anymore. The bot was changed or unlinked.",
   pressEnded: () => "This doesn't work anymore. The bot was changed or unlinked.",
   /** To the person whose own link there just ended. */
-  unlinked: () => "No bot is linked here anymore. Link one in Clawtrate › Settings › Connections.",
+  unlinked: () => "No bot is linked here anymore.",
   today: () => "You've reached today's limit. Try again tomorrow.",
   full: (service: "Slack" | "Discord") =>
     `Clawtrate has reached its limit in ${service} for today. Your bot still answers in Clawtrate.`,
-  notLinked: () => "No bot of yours is linked here. You can link one in Clawtrate, in Settings.",
+  notLinked: () => "No bot of yours is linked here.",
   /** To someone whose own conversation is linked, about a channel that isn't. */
-  channelNotLinked: () =>
-    "No bot of yours is linked in this channel. Link one in Clawtrate › Settings › Connections › Slack.",
+  channelNotLinked: () => "No bot of yours is linked in this channel.",
   openClawtrate: () => "Open Clawtrate",
   /** To "Ask" by someone with no bot in that workspace. */
-  askNotLinked: () =>
-    "No bot of yours is linked in Slack. Link one in Clawtrate › Settings › Connections › Slack.",
+  askNotLinked: () => "No bot of yours is linked in Slack.",
   askElsewhere: () => "No bot of yours is linked in this channel. Ask in one you linked.",
   chosen: () => "Go back to Clawtrate to finish linking this channel.",
   /** The same where a bot of theirs is already: what they wrote there went to none. */
@@ -76,8 +74,7 @@ export const LINES = {
   serverCouldnt: () => "Clawtrate couldn't answer this.",
   serverFailed: (person: string) =>
     `Clawtrate couldn't answer this. ${person} can see why in Clawtrate.`,
-  serverNotLinked: (person: string) =>
-    `No bot of yours is linked here, ${person}. You can link one in Clawtrate, in Settings.`,
+  serverNotLinked: (person: string) => `No bot of yours is linked here, ${person}.`,
   serverNewChat: () => "New chat. Ask again here.",
   noThread: () => "Clawtrate can't open a thread here. Someone who runs this server can allow it.",
   /** To whoever named the role that Discord made for the app. */
@@ -124,7 +121,7 @@ export const PAGES = {
   },
   open: {
     title: "Link a bot in Clawtrate",
-    text: "If the button does nothing, open Clawtrate yourself and go to Settings › Connections › Slack.",
+    text: "This button works on a computer with Clawtrate installed.",
     button: "Open Clawtrate",
   },
   /** Behind "Open Clawtrate" under a line that says a bot waits. */

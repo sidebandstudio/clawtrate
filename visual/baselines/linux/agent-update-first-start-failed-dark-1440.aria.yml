@@ -31,7 +31,7 @@
       - button "Try again"
       - group:
         - text: Other ways
-        - paragraph: Run this command in Terminal, then press Check again.
+        - paragraph: After the update, press Check again.
         - code: npm install -g --allow-scripts=opencode-ai@1.19.6 opencode-ai@1.19.6
         - button "Copy"
         - button "Check again"

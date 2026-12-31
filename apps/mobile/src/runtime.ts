@@ -503,6 +503,8 @@ function createRuntime(
   let leaving: (() => void) | null = null;
   const away = (background: boolean) => {
     if (!background) {
+      // iOS stops the timers with the app: a close that is due comes first, so what it cuts off
+      // goes again as any.
       leaving?.();
       // The Keychain refuses writes while the phone is locked; what it refused then goes again.
       void drafts.reload().catch(() => {});
@@ -531,8 +533,13 @@ function createRuntime(
     // A message sent just before leaving is answered first. iOS suspends the app shortly after
     // it goes to the background; what still waits then goes again once when it comes back.
     const timer = setTimeout(close, AWAY_MS);
-    leaving = stop;
-    void engine!.idle().then(close);
+    const since = Date.now();
+    leaving = () => (Date.now() - since < AWAY_MS ? stop() : close());
+    // The files of one just sent are read before anything of it goes.
+    void attached
+      .handedOver()
+      .then(() => engine!.idle())
+      .then(close);
   };
   const shown: Runtime = {
     generation: ++generation,

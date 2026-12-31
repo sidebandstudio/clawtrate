@@ -185,7 +185,7 @@ export const keepCopiedAnswer = (db: DatabaseSync, here: boolean): void =>
 export function copiedRefusal(state: CopiedState, computer = "this computer"): string {
   return state === "asking"
     ? `Clawtrate was copied to ${computer}. Its bots wait until you choose whether they work there. If you aren't asked, update Clawtrate.`
-    : `You chose that these bots don't work on ${computer}. You can change that in Clawtrate there, in Settings › Computers.`;
+    : `These bots don't work on ${computer} until you let them work there.`;
 }
 
 /** The calls a copy still takes: reading, who may read, its own update, and the answer. */

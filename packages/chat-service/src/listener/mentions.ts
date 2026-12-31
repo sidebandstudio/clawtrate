@@ -195,7 +195,13 @@ export class Mentions {
   /** One line an hour for someone with no link here. In a server everyone can read it. */
   async #stranger({ user, channel, server }: Heard): Promise<void> {
     const content = server === null ? LINES.notLinked() : LINES.serverNotLinked(named(user));
-    await this.#call({ call: "post", channel, content, hourly: user });
+    await this.#call({
+      call: "post",
+      channel,
+      content,
+      hourly: user,
+      button: { press: "open", linkBot: true },
+    });
   }
 
   async #take(link: Link, message: Heard, known?: Thread): Promise<void> {

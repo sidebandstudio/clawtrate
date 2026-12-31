@@ -3,7 +3,7 @@
 // takes to remember (#8463).
 import { describe, expect, it } from "vitest";
 import { TOO_LONG_TO_REMEMBER } from "../src/bots/knowledge-words.ts";
-import { blank, giveProblem, plainName } from "../src/bots/knowledge.ts";
+import { blank, giveProblem, giveReference, plainName } from "../src/bots/knowledge.ts";
 
 describe("plainName", () => {
   it("#3857: a name with no Latin letters keeps its own extension", () => {
@@ -40,4 +40,25 @@ it("#8463: a note's length counts its first line's indent and no blank lines aro
   const problem = (text: string) => giveProblem({ ...blank, use: "memory", text });
   expect(problem(`\n  \n  ${"x".repeat(1998)}\n\n`)).toBeNull();
   expect(problem(`  ${"x".repeat(1999)}`)).toBe(TOO_LONG_TO_REMEMBER);
+});
+
+const stamp = { gatewayId: "engine-a", target: 1 };
+
+describe("a skill's file given as steps", () => {
+  const whenOf = (text: string) => {
+    const given = giveReference({ ...blank, use: "steps", text }, "otto", false, stamp);
+    return given.type === "addBotSkill" ? given.description : null;
+  };
+
+  it("#8701: when to use it starts as the file's own description, not the line above it", () => {
+    const skill =
+      "---\nname: trail-report\ndescription: Use when a trail closes.\n---\n\n# Report\n";
+    expect(whenOf(skill)).toBe("Use when a trail closes.");
+    expect(whenOf("---\nname: trail-report\n---\n\n# Report\n")).toBe("# Report");
+    expect(whenOf(`---\ndescription: ${"y".repeat(2000)}\n---\n`)).toBe("y".repeat(1024));
+  });
+
+  it("#3857: with no description, it starts as the text's first line", () => {
+    expect(whenOf("\n  Before a trip  \nPack.\n")).toBe("Before a trip");
+  });
 });

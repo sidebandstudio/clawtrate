@@ -35,7 +35,15 @@ import {
   type Link,
   type Sign,
 } from "./installation-room.ts";
-import { DAY, KEEP_MS, MINUTE, minuteLimit, WAITING_PATH, within } from "./room.ts";
+import {
+  DAY,
+  KEEP_MS,
+  MINUTE,
+  minuteLimit,
+  SLACK_LINK_PATH,
+  WAITING_PATH,
+  within,
+} from "./room.ts";
 import type { Delivered, FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import { newer, readOf } from "./slack-read.ts";
 import {
@@ -255,7 +263,9 @@ export class SlackRoom extends InstallationRoom {
     for (const { reply } of signs)
       if (reply !== undefined) {
         const line = replaced ? LINES.pressEnded() : LINES.unlinked();
-        this.host.background(this.#toAddress(link, reply, line));
+        this.host.background(
+          this.#toAddress(link, reply, line, replaced ? {} : this.#opens(SLACK_LINK_PATH)),
+        );
       }
     const { kept } = this.host;
     const signIn = kept.get<SignIn>("sign-in");
@@ -269,8 +279,10 @@ export class SlackRoom extends InstallationRoom {
       kept.delete(name);
       calls.push(["chat.delete", { channel: line.channel, ts: line.ts }]);
     }
-    if (!replaced && !this.holding(senderId))
-      calls.push(lineAt({ channel, user: senderId, audience }, LINES.unlinked()));
+    if (!replaced && !this.holding(senderId)) {
+      const [method, body] = lineAt({ channel, user: senderId, audience }, LINES.unlinked());
+      calls.push([method, { ...body, ...this.#opens(SLACK_LINK_PATH) }]);
+    }
     if (calls.length === 0) return;
     const say = async () => {
       const token = await this.parts.seal.open(signIn.sealed, this.id);
@@ -427,7 +439,7 @@ export class SlackRoom extends InstallationRoom {
     const came = this.taken(user, `${channel}-${ts}`, full);
     if (came === "before") return;
     if (came !== "new") return this.host.background(this.#usedUp(came, spot, link));
-    if (own) return this.host.background(this.#sayChannelNotLinked(spot));
+    if (own) return this.host.background(this.#sayNotLinked(spot, LINES.channelNotLinked()));
     if (thread !== ts) this.#answered(spot.audience, channel, thread);
     if (!link) return this.host.background(this.#stranger(spot, ts));
     // Only a message to the app itself says which conversation is theirs. A press says nothing of
@@ -486,9 +498,8 @@ export class SlackRoom extends InstallationRoom {
   }
 
   /** With a button to the page that opens Clawtrate: Slack's own open only web addresses. */
-  async #sayChannelNotLinked(spot: Spot): Promise<void> {
-    const [method, body] = lineAt(spot, LINES.channelNotLinked());
-    await this.#call(method, { ...body, ...this.#opens("/open/slack") });
+  async #sayNotLinked(spot: Spot, line: string): Promise<void> {
+    await this.#line(spot, line, undefined, this.#opens(SLACK_LINK_PATH));
   }
   #opens(path: string) {
     const url = `${this.parts.settings.origin}${path}`;
@@ -515,7 +526,7 @@ export class SlackRoom extends InstallationRoom {
     if (before && before.at + TOLD_MS > now) return;
     kept.put(told, { at: now });
     this.plan(now + TOLD_MS);
-    await this.#say(spot, LINES.notLinked());
+    await this.#sayNotLinked(spot, LINES.notLinked());
   }
 
   /** Once an hour, and always to a press or an "Ask": whoever made one is looking for an answer. */
@@ -544,8 +555,8 @@ export class SlackRoom extends InstallationRoom {
       const link = signIn && (this.at(channel, user) ?? this.at(user, user));
       if (!link) {
         return this.#sayUnkept(spot, () => {
-          if (!signIn) return LINES.askNotLinked();
-          if (this.holding(user)) return LINES.linking();
+          if (!signIn) return this.#sayNotLinked(spot, LINES.askNotLinked());
+          if (this.holding(user)) return this.#say(spot, LINES.linking());
           const elsewhere = this.host.kept
             .list<Link>("link:")
             .some(
@@ -554,7 +565,7 @@ export class SlackRoom extends InstallationRoom {
                 other.workspaceId === signIn.workspaceId &&
                 other.audience === "shared",
             );
-          return elsewhere ? LINES.askElsewhere() : LINES.askNotLinked();
+          return this.#sayNotLinked(spot, elsewhere ? LINES.askElsewhere() : LINES.askNotLinked());
         });
       }
       const came = this.taken(user, eventId, full);
@@ -590,7 +601,7 @@ export class SlackRoom extends InstallationRoom {
     if (!link) {
       // Only its person was ever shown it. The press brings the address, so no sign-in is needed.
       const spot: Spot = { channel, user, audience: "private", response };
-      return this.#sayUnkept(spot, () => endedLine(press));
+      return this.#sayUnkept(spot, () => this.#say(spot, endedLine(press)));
     }
     // Shown to the linked person alone; anyone else's press counts for nothing.
     if (link.senderId !== user) return;
@@ -891,10 +902,15 @@ export class SlackRoom extends InstallationRoom {
     await this.#say(spot, SAID[now](bot), link);
   }
   /** One line where Slack takes an answer to one "Ask". */
-  async #toAddress(link: Link, reply: string, line: string): Promise<void> {
+  async #toAddress(
+    link: Link,
+    reply: string,
+    line: string,
+    more: Record<string, unknown> = {},
+  ): Promise<void> {
     const response = responseUrl(reply);
     if (response && this.#isGiven(link, response))
-      await this.#respond(response, { text: plain(line), replace_original: false });
+      await this.#respond(response, { text: plain(line), replace_original: false, ...more });
   }
   /** Where a line about a thread goes: in it, or in a channel only once people look into it. */
   #spot(link: Link, thread: string): Spot {
@@ -918,9 +934,8 @@ export class SlackRoom extends InstallationRoom {
   }
 
   /** The same where nothing is kept, so that many of them don't become many calls. */
-  #sayUnkept(spot: Spot, line: () => string): void {
-    if (this.#unkept(spot.user) && this.#unkeptToday(spot.user))
-      this.host.background(this.#say(spot, line()));
+  #sayUnkept(spot: Spot, say: () => Promise<void>): void {
+    if (this.#unkept(spot.user) && this.#unkeptToday(spot.user)) this.host.background(say());
   }
   /** One fixed line for this person, tried once. In a channel nobody else sees it. */
   async #say(spot: Spot, line: string, link?: Link): Promise<void> {

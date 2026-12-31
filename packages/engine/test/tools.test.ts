@@ -161,6 +161,8 @@ async function engine(
     open?: () => Promise<void>;
     /** A picture's file work waits on this before it runs. */
     picture?: () => Promise<void>;
+    /** A Stop waits on this before it reaches the agent's program. */
+    stop?: () => Promise<void>;
     /** The agent takes the engine's receipts on its calls (`engineReceipts`). */
     receipts?: boolean;
     canSteer?: boolean;
@@ -218,7 +220,10 @@ async function engine(
           return session.startTurn(turn);
         },
         steerTurn: (steer) => session.steerTurn(steer),
-        interruptTurn: () => session.interruptTurn(),
+        interruptTurn: () =>
+          options.stop === undefined
+            ? session.interruptTurn()
+            : options.stop().then(() => session.interruptTurn()),
         respond: (answer) => session.respond(answer),
         close: () => session.close(),
       };
@@ -2596,13 +2601,17 @@ if (process.argv[2] === "serve") {
     },
   );
 
-  it("#4626: what a bot planned from a picture newer than the person's last key goes in after the wait", async () => {
+  it("#7341: what a bot planned from a picture taken before the person's 15 quiet seconds isn't sent after them", async () => {
     const { later, use, landed, call, quiets } = await atTheMac();
     use("key");
     later(1);
     expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+    expect(await call("computer", KEY)).toEqual(MEANWHILE);
+    expect(quiets()).toBe(15);
+    expect(landed).toEqual([]);
+    expect((await call("computer", { action: "screenshot" })).error).toBe(false);
     expect((await call("computer", KEY)).error).toBe(false);
-    expect(quiets()).toBe(3);
+    expect(quiets()).toBe(15);
     expect(landed).toEqual([["TextEdit", "enter"]]);
   });
 
@@ -2622,7 +2631,7 @@ if (process.argv[2] === "serve") {
     expect(landed).toHaveLength(2);
   });
 
-  it("#4626: after 2 minutes without 3 quiet seconds the bot says so and leaves the Mac for this run", async () => {
+  it("#4626: after 2 minutes without 15 quiet seconds the bot says so and leaves the Mac for this run", async () => {
     const { clockMac, use, landed, call, told, activity, quiets } = await atTheMac();
     use("scroll");
     clockMac.second = () => use();
@@ -2784,7 +2793,7 @@ if (process.argv[2] === "serve") {
     await end(first.task);
     expect(landed).toEqual([]);
     delete clockMac.second;
-    later(1);
+    later(HOUR);
     const second = await next();
     expect((await second.call("computer", KEY)).error).toBe(false);
     expect(landed).toEqual([["TextEdit", "enter"]]);
@@ -3731,6 +3740,64 @@ if (process.argv[2] === "serve") {
     );
     expect(turns.map((turn) => turn.status)).toEqual(["stopped", "finished"]);
   });
+
+  it.each([
+    {
+      when: "asked after the Stop",
+      ends: [],
+      says: "This run was stopped before the question was asked, so the person never saw it. No answer will come.",
+      left: [],
+    },
+    {
+      when: "open at the Stop",
+      ends: ["turn.stop"],
+      says: "You stopped waiting. The question stays open; its answer will come as a new message.",
+      left: ["open"],
+    },
+    {
+      when: "open when its task is archived",
+      ends: ["task.archive"],
+      says: "The question was closed without an answer. No answer will come.",
+      left: ["closed"],
+    },
+    {
+      when: "skipped right before the Stop",
+      ends: ["request.skip", "turn.stop"],
+      says: "The person skipped the question.",
+      left: ["skipped"],
+    },
+    {
+      when: "answered right before the Stop",
+      ends: ["request.answer", "turn.stop"],
+      says: "You stopped waiting. The person has answered; it will come as a new message.",
+      left: ["answered"],
+    },
+  ])(
+    "#6144: a stopped run is told what became of its question, one $when",
+    async ({ ends, says, left }) => {
+      const stopped = Promise.withResolvers<void>();
+      const e = await engine({ stop: () => stopped.promise });
+      onTestFinished(() => stopped.resolve());
+      const { taskId, token } = await e.working();
+      const { call } = await e.client(token);
+      const turnId = String(e.record.snapshot(taskId).turns[0]?.id);
+      if (ends.length === 0) e.commit("turn.stop", { turnId });
+      const asked = until(e.record, (event) => event.kind === "request.changed");
+      const reply = call("ask_question", { question: "Which day?" });
+      if (ends.length > 0) {
+        const { requestId } = (await asked).payload;
+        const given = { taskId, turnId, requestId, stop: true, answer: { text: "Monday" } };
+        for (const kind of ends) expect(e.commit(kind, given).receipt.error).toBeNull();
+      }
+      expect(await reply).toEqual({ text: says, error: false });
+      const requests = e.record.view((state) => state.requestsOf(turnId));
+      expect(requests.map(({ status }) => status)).toEqual(left);
+      if (!ends.includes("request.answer")) return;
+      // The answer does come as a message, once the run has ended.
+      stopped.resolve();
+      await vi.waitFor(() => expect(e.given.at(-1)).toContain("Monday"));
+    },
+  );
 
   async function waitingLead(canSteer: boolean) {
     const e = await engine({ canSteer });

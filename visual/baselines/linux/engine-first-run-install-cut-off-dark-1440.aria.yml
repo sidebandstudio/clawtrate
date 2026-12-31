@@ -36,6 +36,7 @@
           - paragraph: Codex didn't finish installing.
           - paragraph: Its last install was cut off.
           - button "Try again"
+          - button "Get help"
           - group: Other ways
         - listitem:
           - paragraph: Sign in

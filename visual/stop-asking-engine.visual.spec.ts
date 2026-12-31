@@ -147,9 +147,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     test("#4144: the card waits with Allow and Don't allow", async ({ page }) => {
       const card = await show(page, record({}), OWNER);
-      await expect(card.getByRole("button")).toHaveText(["Allow", "Don't allow"]);
+      await expect(card.getByRole("button")).toHaveText([
+        "Open Ask before changes",
+        "Allow",
+        "Don't allow",
+      ]);
       await card.scrollIntoViewIfNeeded();
       await picture(page, `stop-asking-waiting-${size.name}.png`);
+    });
+
+    test("#8562: opening Ask before changes leaves the bot's request unanswered", async ({
+      page,
+    }) => {
+      const card = await show(page, record({}), OWNER);
+      await card.getByRole("button", { name: "Open Ask before changes for Otto" }).click();
+      await expect(page.getByTestId("bot-settings")).toBeVisible();
+      const answered = await page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.some(
+          (command) => command.type === "resolveApproval",
+        ),
+      );
+      expect(answered).toBe(false);
     });
 
     test("#4144: where bots can't be changed it offers Don't allow alone and says who may", async ({

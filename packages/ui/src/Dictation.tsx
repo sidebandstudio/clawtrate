@@ -22,6 +22,7 @@ import {
   type DictationView,
 } from "./dictation.ts";
 import { stillMotion } from "./rail-motion.ts";
+import { dictationRow } from "./settings/asked-key.ts";
 import { OpenSettings } from "./settings-close.ts";
 
 const noChoice = () => () => {};
@@ -218,24 +219,6 @@ export function ChangeLanguage() {
   );
 }
 
-/** After a line about the service's key: the way to where another goes in. */
-function ChangeKey() {
-  const openSettings = useContext(OpenSettings);
-  if (!openSettings) return null;
-  return (
-    <>
-      {" "}
-      <button
-        type="button"
-        className="link-button"
-        onClick={() => openSettings("voice", false, "voice-transcribe")}
-      >
-        {DICTATION_WORDS.changeKey}
-      </button>
-    </>
-  );
-}
-
 /**
  * The line under the composer after a refusal or a stop, with the way to settings, or after words
  * that were never settled. A recording whose words didn't come can be sent again from here, or let
@@ -256,6 +239,8 @@ export function DictationNote({
   again?: boolean;
   onDiscard?: () => void;
 }) {
+  const openVoice = useContext(OpenSettings);
+  const service = line.kind === "failed" ? (line.key ?? line.resumeWith) : undefined;
   return (
     <p className="dictation-line" role="status" data-testid="dictation-line">
       {line.kind === "refused" ? (
@@ -276,7 +261,20 @@ export function DictationNote({
         <>
           {DICTATION_WORDS.failed(line.message, line.started)}
           {line.language && <ChangeLanguage />}
-          {line.key && <ChangeKey />}
+          {openVoice && service && (
+            <>
+              {" "}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => openVoice("voice", false, dictationRow(service))}
+              >
+                {line.resumeWith
+                  ? DICTATION_WORDS.resumeService(service)
+                  : DICTATION_WORDS.changeKey}
+              </button>
+            </>
+          )}
           {onAgain && (
             <>
               {" "}

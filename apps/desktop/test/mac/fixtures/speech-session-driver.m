@@ -4,6 +4,7 @@
 // would report comes in on descriptor 3, one a line:
 //   ready            the microphone is on              level <0..1>       a level
 //   words <text>     words still being heard           final <text>       settled words ("final": none)
+//   ended <text>     words it ended at a pause, without settling them
 //   silence          no speech was heard               error              any other recognizer error
 //   words+error <t>  words that come with an error     fail <why>         listening stopped on its own
 //   refused <what>   the system said no                flood <n> <bytes>  n different words lines at once
@@ -38,11 +39,12 @@ static void event(NSString *line) {
     if ([kind isEqualToString:@"ready"]) [session ready];
     else if ([kind isEqualToString:@"time"]) now = text.doubleValue;
     else if ([kind isEqualToString:@"level"]) [session level:text.floatValue];
-    else if ([kind isEqualToString:@"words"]) [session recognized:text final:NO error:nil nextPiece:piece];
-    else if ([kind isEqualToString:@"final"]) [session recognized:text final:YES error:nil nextPiece:piece];
-    else if ([kind isEqualToString:@"silence"]) [session recognized:nil final:NO error:silence nextPiece:piece];
-    else if ([kind isEqualToString:@"error"]) [session recognized:nil final:NO error:other nextPiece:piece];
-    else if ([kind isEqualToString:@"words+error"]) [session recognized:text final:NO error:other nextPiece:piece];
+    else if ([kind isEqualToString:@"words"]) [session recognized:text final:NO ended:NO error:nil nextPiece:piece];
+    else if ([kind isEqualToString:@"ended"]) [session recognized:text final:NO ended:YES error:nil nextPiece:piece];
+    else if ([kind isEqualToString:@"final"]) [session recognized:text final:YES ended:NO error:nil nextPiece:piece];
+    else if ([kind isEqualToString:@"silence"]) [session recognized:nil final:NO ended:NO error:silence nextPiece:piece];
+    else if ([kind isEqualToString:@"error"]) [session recognized:nil final:NO ended:NO error:other nextPiece:piece];
+    else if ([kind isEqualToString:@"words+error"]) [session recognized:text final:NO ended:NO error:other nextPiece:piece];
     else if ([kind isEqualToString:@"fail"]) [session fail:text];
     else if ([kind isEqualToString:@"refused"]) [session refused:text];
     else if ([kind isEqualToString:@"sound"])
@@ -53,7 +55,7 @@ static void event(NSString *line) {
         NSArray<NSString *> *sizes = [text componentsSeparatedByString:@" "];
         NSString *filler = [@"" stringByPaddingToLength:(NSUInteger)sizes[1].integerValue withString:@"x" startingAtIndex:0];
         for (NSInteger i = 0; i < sizes[0].integerValue && !session.over; i++)
-            [session recognized:[NSString stringWithFormat:@"%ld %@", (long)i, filler] final:turns error:nil nextPiece:piece];
+            [session recognized:[NSString stringWithFormat:@"%ld %@", (long)i, filler] final:turns ended:NO error:nil nextPiece:piece];
     } else
         _exit(2);
 }
