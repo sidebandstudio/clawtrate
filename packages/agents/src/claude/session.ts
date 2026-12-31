@@ -260,6 +260,8 @@ export class ClaudeSession implements AgentSession {
   #prompts = new AsyncQueue<SDKUserMessage>();
   #translator: Translator;
   #limit: SDKRateLimitInfo | undefined;
+  /** The last one told in a turn before, as Claude Code tells of a limit only when it changes. */
+  #limitBefore: SDKRateLimitInfo | undefined;
   /** Each window Claude Code has told of, by its id, as last reported. */
   readonly #windows = new Map<string, LimitWindow>();
   #turn: Turn | null = null;
@@ -433,6 +435,7 @@ export class ClaudeSession implements AgentSession {
       end,
     };
     this.#turn = turn;
+    this.#limitBefore = this.#limit ?? this.#limitBefore;
     this.#limit = undefined;
     this.#translator.lastError = undefined;
     this.#emit({ type: "turn_started", turnId: turn.id });
@@ -894,6 +897,8 @@ export class ClaudeSession implements AgentSession {
       input.answersOnly === true
         ? limitedQueryOptions(input, executable, stderr)
         : queryOptions(input, executable, callbacks, strict, skillCommandsOn(this.#version?.said));
+    this.#limit = undefined;
+    this.#limitBefore = undefined;
     this.#prompts = new AsyncQueue<SDKUserMessage>();
     this.#translator = new Translator(this.#secrets, engineServer(input)?.name, (id) =>
       this.#asks.blocked(id),
@@ -1394,7 +1399,7 @@ export class ClaudeSession implements AgentSession {
     if (result.subtype === "success" && !result.is_error) {
       return this.#endTurn(turn, { outcome: "finished" });
     }
-    const failure = failureOf(result, this.#translator.lastError, this.#limit);
+    const failure = failureOf(result, this.#translator.lastError, this.#limit, this.#limitBefore);
     this.#endTurn(turn, { outcome: "failed", failure });
   }
 

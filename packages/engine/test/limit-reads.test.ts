@@ -8,6 +8,8 @@ import {
   type AgentAdapter,
   type AgentLimits,
   type LookInput,
+  type OpenSessionInput,
+  type TurnInput,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -588,7 +590,11 @@ describe("a turn's end", () => {
     ends: ("say" | "limits" | "signed-out" | "used-up")[],
   ) {
     const readLimits = vi.fn(async (): Promise<AgentLimits | undefined> => used(61));
+    /** What happens as a turn's program is given its message. */
+    const during = vi.fn();
     const scripted = new ScriptedAgent({
+      sessionId: "conversation-1",
+      capabilities: { canResumeAfterRestart: true },
       turns: ends.map((end) =>
         end === "say" || end === "limits"
           ? [
@@ -607,8 +613,17 @@ describe("a turn's end", () => {
     const adapter: AgentAdapter = {
       kind: "claude",
       capabilities: () => scripted.capabilities(),
-      openSession: async (input) =>
-        Object.assign(await scripted.openSession(input), { readLimits }),
+      openSession: vi.fn(async (input: OpenSessionInput) => {
+        const session = await scripted.openSession(input);
+        const startTurn = session.startTurn.bind(session);
+        return Object.assign(session, {
+          readLimits,
+          startTurn: (turn: TurnInput) => {
+            during();
+            return startTurn(turn);
+          },
+        });
+      }),
     };
     const root = tempDir("bots-");
     const agents = new Map([["claude", adapter]]);
@@ -636,7 +651,7 @@ describe("a turn's end", () => {
       e.commit("message.send", { taskId, text: "Hello" });
       await worker.drain();
     };
-    return { readLimits, task, turn };
+    return { readLimits, during, opened: adapter.openSession, task, turn };
   }
 
   it("#4655: asks the session's own program, at most every five minutes", async () => {
@@ -654,15 +669,14 @@ describe("a turn's end", () => {
 
   it("#4655: a session opened under the account before tells nothing of the one signed in since", async () => {
     const e = setUp();
-    const { readLimits, task, turn } = turns(e, e.record, ["say", "say", "limits", "say"]);
+    const { readLimits, during, task, turn } = turns(e, e.record, ["say", "limits", "say"]);
     const taskId = await task();
     await turn(taskId);
     await vi.waitFor(() => expect(e.limits()?.windows[0]?.usedPercent).toBe(61));
-    e.reads.forget("claude");
+    during.mockImplementationOnce(() => e.reads.forget("claude"));
     await turn(taskId);
     expect(readLimits).toHaveBeenCalledTimes(1);
     // Nor does an event of its own.
-    await turn(taskId);
     expect(e.limits()).toBeNull();
     // One opened since does.
     await turn(await task("Otto"));
@@ -671,19 +685,38 @@ describe("a turn's end", () => {
 
   it("#5276: a usage limit of the account before doesn't mark the one signed in since", async () => {
     const e = setUp();
-    const { readLimits, task, turn } = turns(e, e.record, ["used-up", "used-up", "used-up"]);
+    const { readLimits, during, task, turn } = turns(e, e.record, [
+      "used-up",
+      "used-up",
+      "used-up",
+    ]);
     // A reading with room would clear the mark before we change accounts.
     readLimits.mockResolvedValue(used(100));
     const marked = () => e.record.view((state) => state.subscriptionState("claude")?.outAt != null);
     const taskId = await task();
     await turn(taskId);
     expect(marked()).toBe(true);
-    e.reads.forget("claude");
-    expect(marked()).toBe(false);
+    during.mockImplementationOnce(() => e.reads.forget("claude"));
     await turn(taskId);
     expect(marked()).toBe(false);
     await turn(await task("Otto"));
     expect(marked()).toBe(true);
+  });
+
+  it("#8847: a chat whose program runs since before a sign-in goes on in a new one, with its conversation", async () => {
+    const e = setUp();
+    const { opened, task, turn } = turns(e, e.record, ["say", "signed-out", "say", "say"]);
+    const taskId = await task();
+    await turn(taskId);
+    await turn(taskId);
+    expect(opened).toHaveBeenCalledTimes(1);
+    e.reads.forget("claude");
+    await turn(taskId);
+    await turn(taskId);
+    expect(opened).toHaveBeenCalledTimes(2);
+    expect(opened).toHaveBeenLastCalledWith(
+      expect.objectContaining({ resumeSessionId: "conversation-1" }),
+    );
   });
 
   it("#4655: a turn that failed signed out asks nothing", async () => {

@@ -1312,7 +1312,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const week = routinePastWeek(state, checkIn, command.at, newId);
     const daily = week ? undefined : routinePastLimit(state, checkIn, command.at, newId);
     const pastLimit = week ? { ...week, week: true } : daily && { ...daily, week: false };
-    const plan = planOut(state, checkIn, command.at);
+    // A one-time routine has no next time: its run fails out loud, where a skip could go unseen.
+    const plan = schedule.kind === "once" ? undefined : planOut(state, checkIn, command.at);
     const out = plan && { plan, at: command.at };
     const ends = text(command.payload, "ends");
     const asleep = command.payload.asleep === true;

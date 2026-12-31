@@ -2206,6 +2206,72 @@ describe("a sign-in", () => {
     expect(looks()).toBe(after);
   });
 
+  it("#8848: signs in a program that calls itself signed in, once runs on it are refused all the same", async () => {
+    const { folder, claude, stand, clock, call, entry, work } = setUpWork();
+    placeProgram(folder, "claude");
+    claude.state.signed = "yes";
+    const refused = () => {
+      clock.advance(1);
+      work.ran("claude", { startedAt: clock.now(), refused: true });
+    };
+    const look = async () => {
+      clock.advance(1);
+      await work.lookAt("claude");
+    };
+    await look();
+    // The first time, a look's yes may be of a sign-in made since.
+    refused();
+    await look();
+    expect(entry("claude").state).toBe("ready");
+    refused();
+    await until(() => expect(entry("claude").state).toBe("not-signed-in"));
+    expect(await call("agent.sign-in", { agent: "claude" })).toMatchObject({
+      value: { result: "started" },
+    });
+    // Its program goes on until the person has signed in, whatever it says of the one before.
+    const lookedAt = entry("claude").lookedAt!;
+    clock.advance(SIGN_IN_LOOK_MS);
+    await until(() => expect(entry("claude").lookedAt).toBeGreaterThan(lookedAt));
+    expect(entry("claude")).toMatchObject({ state: "not-signed-in", signingIn: true });
+    stand.children[0]!.exit(0);
+    await until(() =>
+      expect(entry("claude")).toMatchObject({ state: "ready", lastSignIn: "finished" }),
+    );
+  });
+
+  it("#8848: a run that is answered ends what a refused sign-in left", async () => {
+    const { folder, claude, clock, entry, work } = setUpWork();
+    placeProgram(folder, "claude");
+    claude.state.signed = "yes";
+    for (let n = 0; n < 2; n += 1) {
+      clock.advance(1);
+      await work.lookAt("claude");
+      clock.advance(1);
+      work.ran("claude", { startedAt: clock.now(), refused: true });
+    }
+    await until(() => expect(entry("claude").state).toBe("not-signed-in"));
+    work.ran("claude", { startedAt: clock.now(), refused: false });
+    await until(() => expect(entry("claude").state).toBe("ready"));
+  });
+
+  it("#8848: Check again believes a program that was signed in from a terminal after runs on it were refused", async () => {
+    const { folder, claude, clock, call, entry, work } = setUpWork();
+    placeProgram(folder, "claude");
+    claude.state.signed = "yes";
+    for (let n = 0; n < 2; n += 1) {
+      clock.advance(1);
+      await work.lookAt("claude");
+      clock.advance(1);
+      work.ran("claude", { startedAt: clock.now(), refused: true });
+    }
+    await until(() => expect(entry("claude").state).toBe("not-signed-in"));
+    clock.advance(1);
+    await call("agents.look", { subscription: "claude" });
+    expect(entry("claude").state).toBe("not-signed-in");
+    await call("agents.look", { subscription: "claude", fresh: true });
+    await until(() => expect(entry("claude").state).toBe("ready"));
+  });
+
   it("refuses a second while one is under way, and starts nothing when signed in or missing", async () => {
     const { folder, claude, stand, call } = setUpWork();
     expect(await call("agent.sign-in", { agent: "claude" })).toEqual({

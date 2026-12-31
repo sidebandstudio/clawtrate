@@ -1868,11 +1868,11 @@ describe("a conversation too long for its agent", () => {
     await e.send("Remember the launch is on Friday");
     await command(e.peer, "message.send", { taskId: e.taskId, text: "When is the launch?" });
     await settle(() => expect(paused).toBe(1));
-    e.clock.advance(2 * MINUTE);
+    e.clock.work(2 * MINUTE);
     waits[0]!.letGo();
     await settle(() => expect(paused).toBe(2));
     expect(turnsOf(await e.shown()).at(-1)).toMatchObject({ status: "running" });
-    e.clock.advance(MINUTE + TURN_LIMIT_CHECK_MS);
+    e.clock.work(MINUTE + TURN_LIMIT_CHECK_MS);
     await settle(async () =>
       expect(turnsOf(await e.shown()).at(-1)).toMatchObject({
         status: "stopped",
