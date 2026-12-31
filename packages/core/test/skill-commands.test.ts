@@ -18,6 +18,23 @@ const change = {
 };
 
 describe("Settings › Skills' commands", () => {
+  it("#7149: a skill removal keeps the revision and folder the person saw", () => {
+    const own = {
+      type: "removeBotSkill",
+      botId: "otto",
+      name: "tide",
+      hash: change.hash,
+      made: "123",
+      stamp,
+    };
+    const shared = { type: "deleteSharedSkill", skillId: "s-1", versionId: "v-1", stamp };
+    expect(parseBridgeCommand(own)).toEqual(own);
+    expect(parseBridgeCommand(shared)).toEqual(shared);
+    expect(() => parseBridgeCommand({ ...own, hash: "short" })).toThrow();
+    expect(() => parseBridgeCommand({ ...own, made: 2 })).toThrow();
+    expect(() => parseBridgeCommand({ ...shared, versionId: "" })).toThrow();
+  });
+
   it("#4321: each command passes as it was sent, and nothing else in it does", () => {
     const text = { description: "Reads the tide.", text: "Ask which harbor.\n" };
     for (const command of [
@@ -66,6 +83,21 @@ describe("Settings › Skills' commands", () => {
       { type: "deleteSharedSkill", skillId: "s-1" },
     ])
       expect(() => parseBridgeCommand(command), JSON.stringify(command).slice(0, 80)).toThrow();
+  });
+
+  it("#7071: a bot skill save carries the folder identity when it was read", () => {
+    const save = {
+      type: "saveBotSkill",
+      botId: "otto",
+      name: "notes",
+      description: "Notes",
+      text: "Ask.",
+      hash: "a".repeat(64),
+      made: "123",
+      stamp,
+    };
+    expect(parseBridgeCommand(save)).toEqual(save);
+    expect(() => parseBridgeCommand({ ...save, made: 123 })).toThrow();
   });
 
   it("#5249: a bot's skill is opened, saved, removed and put back under any name its folder has", () => {

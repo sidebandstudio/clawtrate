@@ -325,6 +325,11 @@
   margin-top: 0;
 }
 
+/* Let the words set the height even on touch, where a single-line field is taller. */
+.sp-team-sheet .b-field > textarea.b-job {
+  height: auto;
+}
+
 .sp-team-sheet textarea.b-job {
   min-height: 62px;
   padding: 9px 16px;
@@ -354,6 +359,10 @@
   flex-wrap: wrap;
   gap: 7px;
   margin-top: 12px;
+}
+
+.b-field > .sp-team-examples {
+  margin-top: 0;
 }
 
 .sp-team-sheet .b-foot > .b-actions {

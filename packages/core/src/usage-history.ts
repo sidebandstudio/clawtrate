@@ -75,8 +75,8 @@ export type UsageView = {
   more: boolean;
 };
 
-/** The key of bots deleted for good: their use stays, with nothing of them. */
-export const DELETED_BOTS = "deleted-bots";
+/** A bot id names a folder and can never contain a slash, even for a bot named Deleted Bots. */
+export const DELETED_BOTS = "/deleted-bots";
 
 /** The key of runs kept before the engine kept which subscription ran them. */
 export const UNKNOWN_ACCOUNT = "unknown-account";

@@ -172,7 +172,7 @@ test("a file opened before its document's other format came: Show in chat finds 
   await expect(reader.getByRole("heading", { name: "trail-report.pdf" })).toBeVisible();
 
   // The other format comes: the PDF joins one card with it, the reader still open on the PDF.
-  await page.getByRole("radio", { name: /Send it/ }).click();
+  await page.getByRole("button", { name: /Send it/ }).click();
   await expect(transcript(page).getByText(HANDED_OVER)).toBeVisible({ timeout: 30_000 });
   await expect(cards(page)).toHaveCount(1);
   await expect(files(page)).toHaveCount(0);

@@ -29,7 +29,7 @@ export function notSentDelete(reason: NotSentReason): string {
  * "Not confirmed", never "Couldn't": it may have landed.
  */
 export function switchNote(
-  word: "pause" | "resume" | "confirm the team",
+  word: "pause" | "resume" | "confirm the team" | "skip this run" | "undo the skip",
   result: RoutineWrite,
   subject?: string,
 ): string | null {
@@ -50,6 +50,16 @@ export function switchNote(
     case "conflict":
       return `Couldn't ${action}: it changed meanwhile.`;
   }
+}
+
+/** A skip that met another device's change: nothing failed, so it is not in red. */
+export const CHANGED_ELSEWHERE =
+  "This routine changed on another device. Check the new time first.";
+
+export function skipNote(skip: boolean, result: RoutineWrite): string | null {
+  return result.status === "conflict"
+    ? CHANGED_ELSEWHERE
+    : switchNote(skip ? "skip this run" : "undo the skip", result);
 }
 
 /** Keeping a routine nobody reads as it is, in the view's notice; null once it is kept. */

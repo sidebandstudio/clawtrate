@@ -3,6 +3,8 @@
 import type { SetupCodeProblem } from "../engine-join.ts";
 import type { ConnectionState } from "@clawtrate/core";
 import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
+import { MACHINES_WORDS } from "../../../../packages/ui/src/setup/machine-words.ts";
+import type { Unsent } from "../drafts.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
 export const SLOGAN = "Your agents, orchestrated.";
@@ -36,7 +38,7 @@ export const SETUP_CODE_WORDS = {
   unreadable: "Could not read a Clawtrate setup code. Try again or paste it.",
   severalCodes: "More than one QR code is visible. Show one setup code at a time.",
   noCamera: "This device has no camera. Paste a setup code instead.",
-  cameraOff: "The camera is off for Clawtrate. Paste a setup code instead.",
+  cameraOff: "Camera access is off for Clawtrate. Paste a setup code instead.",
   cameraFailed: "Could not open the camera. Paste a setup code instead.",
   destination: "Your messages and files go to this computer.",
   sharing:
@@ -53,7 +55,7 @@ export const SETUP_CODE_WORDS = {
       "That address can't be used safely. Clawtrate needs an encrypted address that isn't this phone's own.",
     expired: "This code has expired. Make a new one in Clawtrate on your computer.",
     "code-refused":
-      "This code couldn't be used. It may have been used already. Make a new one in Clawtrate on your computer.",
+      "This code couldn't be used. It may have expired or been used already. Make a new one in Clawtrate on your computer.",
     unreachable: "Could not reach this computer from your iPhone.",
     "join-dropped":
       "The connection dropped while joining, and a code works only once. Make a new one in Clawtrate on your computer.",
@@ -79,7 +81,7 @@ export const breakableAddress = (address: string): string =>
 export const ENGINE_CODE_WORDS = {
   expired: "This code has expired. Make a new one in Clawtrate on your computer.",
   "code-refused":
-    "This code couldn't be used. It may have been used already. Make a new one in Clawtrate on your computer.",
+    "This code couldn't be used. It may have expired or been used already. Make a new one in Clawtrate on your computer.",
   unreachable: (host: string) => `Could not reach ${host} from your iPhone.`,
   /** The session the engine ended, where the connection's state shows. */
   ended: (computer: string) => `This iPhone is no longer connected to ${computer}.`,
@@ -88,6 +90,19 @@ export const ENGINE_CODE_WORDS = {
   forget: "Forget this computer",
   forgetTitle: (computer: string) => `Forget ${computer}?`,
   forgetMessage: "This iPhone will need a new setup code to connect again.",
+  /** After either message, while something typed for its bots goes too; null for what can't be read. */
+  forgetTyped: (drafts: Unsent | null, entries: number | null) => {
+    const { chats, unsaved } = drafts ?? { chats: 0, unsaved: false };
+    const unread = [
+      ...(drafts === null ? ["unsent words"] : []),
+      ...(entries === null ? ["app entries waiting to be saved"] : []),
+    ];
+    return (
+      (chats || entries || unsaved
+        ? ` ${MACHINES_WORDS.removeTyped({ chats, entries: entries ?? 0, unsaved }, "this iPhone")}`
+        : "") + (unread.length ? ` You may lose ${unread.join(" and ")}.` : "")
+    );
+  },
   forgetChoice: "Forget",
   forgetting: "Forgetting…",
   forgetFailed: "Could not forget this computer",

@@ -1263,6 +1263,17 @@
   color: var(--text-muted);
 }
 
+.card .unsent-answer {
+  max-height: 40vh;
+  overflow-y: auto;
+  margin: var(--space-3) 0 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-pane);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .card .request-ended {
   margin: 10px 0 0;
   font-size: var(--text-md);
@@ -1551,7 +1562,7 @@
   color: var(--text-muted);
 }
 
-.card .option[aria-checked="true"] .option-key {
+.card .option:is([aria-checked="true"], [aria-pressed="true"]) .option-key {
   background: var(--bg-inverse);
   color: var(--text-inverse);
 }
@@ -1566,7 +1577,7 @@
   visibility: hidden;
 }
 
-.card .option[aria-checked="true"] .glyph {
+.card .option:is([aria-checked="true"], [aria-pressed="true"]) .glyph {
   visibility: visible;
 }
 

@@ -207,9 +207,14 @@ export function botTeamsCommand(
     unconfirmed = false;
     // The app hears of the save only after its answer was given up.
     const kept = botTeamsCommand(command, get, (state) => setTimeout(() => set(state)))!;
-    const lost = Object.assign(new Error("The engine didn't confirm it."), {
-      name: "OutcomeUnknownError",
-    });
+    const lost = Object.assign(
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
+      {
+        name: "OutcomeUnknownError",
+      },
+    );
     return kept.then(() => Promise.reject(lost));
   }
   const put = (botTeams: BotTeam[]) => set({ ...get(), botTeams });

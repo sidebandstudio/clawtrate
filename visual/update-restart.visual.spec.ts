@@ -74,6 +74,24 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
         await picture(panel, `restart-${state}-${size.name}.png`);
       });
     }
+
+    test(`#6315: an update that didn't take says that the record of the quit couldn't be read, ${size.name}`, async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        "scene=main&updates=not-checked&after=old-version-running&quit=not-read",
+        "light",
+      );
+      await showList(page);
+      await page.keyboard.press("ControlOrMeta+,");
+      await page.getByRole("button", { name: "Updates", exact: true }).click();
+      await expect(page.getByRole("group", { name: "Update status" })).toContainText(
+        "Clawtrate couldn't read whether the app finished quitting for the update. Check for updates to try again.",
+      );
+      await settle(page);
+      await picture(page.getByTestId("settings"), `restart-quit-not-read-${size.name}.png`);
+    });
   });
 }
 
@@ -101,6 +119,21 @@ test("#531: Escape on Restart to update? goes back to Restart to Update while th
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await settle(page);
   await expect(restart).toBeFocused();
+});
+
+test("#8026: after a download check fails, check again and get a fresh Download without restarting", async ({
+  page,
+}) => {
+  await openFixture(page, "scene=main&updates=inspection-failed&signed=1", "dark");
+  await showList(page);
+  await page.getByRole("button", { name: "Open Updates" }).click();
+  const panel = page.getByTestId("settings");
+  await expect(panel.getByRole("button", { name: "Restart to Update", exact: true })).toHaveCount(
+    0,
+  );
+  await panel.getByRole("button", { name: "Check for updates", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "Download", exact: true })).toBeEnabled();
+  await expect(panel.getByRole("button", { name: "Copy details" })).toHaveCount(0);
 });
 
 // A failed inspection's plain reason and its "Copy details" control, in both themes.

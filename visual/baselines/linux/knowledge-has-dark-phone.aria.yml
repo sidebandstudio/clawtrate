@@ -123,7 +123,7 @@
           - text: Prefers an aisle seat. Remembered · For Otto · From trip.txt
           - button "Options for Prefers an aisle seat."
         - listitem:
-          - text: before-a-trip Steps · For Otto · From text you pasted
+          - text: before-a-trip Steps · For Otto · From pasted text
           - button "Options for before-a-trip"
   - status: Saved as one of Otto's skills.
 - status

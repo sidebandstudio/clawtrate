@@ -27,7 +27,7 @@
     - listitem:
       - paragraph: Claude Code
       - paragraph: Needs a paid Claude plan. Not on this Mac.
-      - button "Set up"
+      - button "Set up Claude Code": Set up
     - listitem:
       - paragraph: Codex
       - paragraph: Step 1 of 2
@@ -36,6 +36,7 @@
           - paragraph: Codex is being installed already.
           - paragraph: Try again in a few minutes.
           - button "Try again"
+          - button "Get help"
           - group: Other ways
         - listitem:
           - paragraph: Sign in

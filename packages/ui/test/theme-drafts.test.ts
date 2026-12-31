@@ -7,6 +7,7 @@ import { createAppearanceStore, type AppearanceStore } from "../src/appearance/s
 import { themePanel } from "../src/appearance/theme-panel.ts";
 import { THEMES } from "../src/appearance/themes.ts";
 import * as wallpaper from "../src/appearance/wallpaper.ts";
+import { forgetSheets, keptSheet, sheetKey } from "../src/kept-sheets.ts";
 import {
   act,
   create,
@@ -42,6 +43,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(() => tree?.unmount());
   themePanel.close();
+  // The dialog's words are kept as it goes, under no engine.
+  forgetSheets("");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -119,4 +122,54 @@ it("#7084: when 200 themes are saved, Import and apply keeps the edited text and
   expect(find("textarea").props.value).toBe(edited);
   expect(find("textarea").props.readOnly).toBe(false);
   expect(store.get().saved).toHaveLength(200);
+});
+
+const KEPT = sheetKey("", null, "import-theme");
+/** Something else closes Settings, and Import theme is opened again. */
+async function again() {
+  await act(() => tree.unmount());
+  const onClose = vi.fn();
+  await act(() => {
+    tree = create(createElement(ThemeDialog, { onClose }));
+  });
+  return onClose;
+}
+const press = (name: string) =>
+  act(() =>
+    (
+      tree.root.findAll((node) => node.type === "button" && textOf(node) === name)[0]!.props
+        .onClick as () => void
+    )(),
+  );
+
+it("#7151: a pasted theme is there again after something else closed Settings, until it is imported", async () => {
+  await paste();
+  const closed = await again();
+  expect(find("textarea").props.value).toBe(edited);
+  await submit();
+  expect(closed).toHaveBeenCalledOnce();
+  expect(store.get().saved.map((theme) => theme.name)).toEqual(["Edited tide"]);
+  expect(keptSheet(KEPT)).toBeNull();
+  await again();
+  expect(find("textarea").props.value).toBe("");
+});
+
+it("#7151: Cancel lets a pasted theme go, and so does an emptied field", async () => {
+  await paste();
+  await again();
+  await press("Cancel");
+  await again();
+  expect(find("textarea").props.value).toBe("");
+  await change(find("textarea"), edited);
+  await change(find("textarea"), "");
+  expect(keptSheet(KEPT)).toBeNull();
+});
+
+it("#7151: a theme refused by the import is still there after something else closed Settings", async () => {
+  for (let i = 0; i < 200; i++) store.saveTheme({ ...base, id: "", name: `Sky ${i}` });
+  const closed = await paste();
+  await submit();
+  expect(closed).not.toHaveBeenCalled();
+  await again();
+  expect(find("textarea").props.value).toBe(edited);
 });

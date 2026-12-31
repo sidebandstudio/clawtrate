@@ -13,7 +13,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { machineName } from "../format.ts";
+import { dayOfMonth, machineName } from "../format.ts";
 import { messageOf } from "../message-words.ts";
 import { writtenBy, writtenByInside } from "../whose.ts";
 import { plural, type IndexedLink } from "./match.ts";
@@ -33,8 +33,6 @@ export const FIRST_ROWS = 5;
 export const EACH_BOTS = 24;
 /** Requests one lane keeps in flight. */
 export const POOL = 4;
-/** Tasks the device's list keeps (`MAX_LISTED_TASKS`). */
-export const LISTED = 500;
 /** The live region speaks this long after the last source in view answers. */
 export const SAY_AFTER_MS = 400;
 /** The gateway's message search reported its index still catching up (`indexing`). */
@@ -62,9 +60,13 @@ export const SEARCH_WORDS = {
   /** On the engine: a bot's files not searched, as the connection's folder read didn't finish. */
   filesUnsent: (bot: string) =>
     `${bot}'s files weren't searched. Clawtrate was waiting for another folder.`,
+  /** A bot's files searched in part: the walk stopped, or found more than are listed (#7327). */
+  filesCut: (bot: string) => `Not all of ${bot}'s files were searched.`,
   /** On the engine, offline: the machine by its name, never its address. */
-  notConnectedOn: (on: string) =>
-    `Messages and files weren't searched. Clawtrate isn't connected to ${on}.`,
+  notConnectedOn: (on: string, sources = "Messages and files") =>
+    `${sources} weren't searched. Clawtrate isn't connected to ${on}.`,
+  /** With several computers, whose bots and chats are found by name everywhere (#7325). */
+  onlyOn: (on: string, sources = "messages and files") => `Only ${sources} on ${on} were searched.`,
   placeholder: "Search bots, tasks, messages, files, links, routines and settings",
   /** On the engine, which can't search routines yet (`asksRoutines`). */
   placeholderOnEngine: "Search bots, tasks, messages, files, links and settings",
@@ -83,6 +85,36 @@ export const SEARCH_WORDS = {
   /** After the bot or sender of a result in a settled chat, and after its title as it is read. */
   settled: "Settled",
   settledTitle: (title: string) => `${title}, settled`,
+  moreSettled: "Show more settled chats",
+  settledFailed: "Couldn't load more settled chats.",
+  /** The person's saved answers, listed by the button beside the field. */
+  savedLoading: "Loading saved answers…",
+  savedNone: "No saved answers yet. Choose Save answer from a reply’s More menu.",
+  /** On a device that can only read. */
+  savedNoneHere: "No saved answers yet.",
+  savedFailed: "Couldn't load saved answers.",
+  moreSaved: "Show more saved answers",
+  remove: "Remove",
+  putBack: "Put back",
+  removed: "Removed from saved answers.",
+  notRemoved: "Couldn't remove this answer.",
+  notPutBack: "Couldn't put this answer back.",
+  /** A saved answer read in Search, as its chat can't show it, and why. */
+  readSaved: "Read answer",
+  savedNotShown: "The chat can't show this answer in place, so you can read it here.",
+  savedShut: "You can't reopen this chat, so you can read its answer here.",
+  /** After why its chat didn't open. */
+  savedReadHere: "You can read its answer here.",
+  /** Its computer isn't connected: what Search had read stays, and says so. */
+  savedAway: (on: string) =>
+    `Clawtrate isn't connected to ${on}. Its chat opens once it is connected again.`,
+  savedListAway: (on: string) =>
+    `Clawtrate isn't connected to ${on}. These are the saved answers it last sent.`,
+  answerLoading: "Loading the answer…",
+  answerFailed: "Couldn't load the rest of this answer.",
+  answerAway: (on: string) => `The rest is on ${on}, which isn't connected.`,
+  answerGone: "This answer isn't saved any more.",
+  moreOfAnswer: "Show more of this answer",
   loadFailed: (why: string) => `Couldn't load this conversation: ${why}.`,
 } as const;
 
@@ -138,6 +170,8 @@ export type EachBot = {
   botId: string;
   state: "queued" | "pending" | "done" | "failed";
   reply?: MessageSearch;
+  /** What refreshes found in it since it was asked, which its own reply can lack. */
+  added?: MessageSearch | undefined;
   error?: string;
 };
 
@@ -162,7 +196,138 @@ export type MessagesState =
       each: { bots: EachBot[] } | null;
       /** On the engine, what was read after `reply`, older each time, and whether more is on its way. */
       older?: SearchedOlder;
+      settledMore?: "loading" | "failed" | null;
+      /** New rows above the phone's cut since the last change of query. */
+      added?: number;
     };
+
+const hitKey = (hit: MessageHit) => `${hit.sessionKey}:${hit.messageId}`;
+
+/** Every message found so far, wherever it is drawn. */
+const known = (now: MessagesState) =>
+  new Set(
+    now.status !== "done"
+      ? []
+      : [
+          now.reply,
+          ...(now.older?.replies ?? []),
+          ...(now.each?.bots.flatMap((bot) => bot.reply ?? []) ?? []),
+        ].flatMap((page) => page.hits.map(hitKey)),
+  );
+
+/** Where a search reads on. A page belongs in the list only while the list still ends where it starts. */
+export const readTo = (now: { reply: MessageSearch; older?: SearchedOlder }) =>
+  (now.older?.replies.at(-1) ?? now.reply).searchedTo;
+
+type Refresh = { first: MessageSearch; replies: MessageSearch[] };
+
+/** Reads from the newest message down to one already found. */
+export async function readRefresh(
+  now: () => MessagesState,
+  read: (after?: SearchedTo) => Promise<MessageSearch | null>,
+): Promise<Refresh | null> {
+  const first = await read();
+  if (!first) return null;
+  const replies: MessageSearch[] = [];
+  let page = first;
+  while (page.searchedTo && replies.length + 1 < SEARCH_PARTS) {
+    const held = known(now());
+    if (page.hits.some((hit) => held.has(hitKey(hit)))) break;
+    const next = await read(page.searchedTo);
+    if (!next) return null;
+    replies.push(next);
+    page = next;
+  }
+  return { first, replies };
+}
+
+/**
+ * Whether a search stopped before it got to this message. The engine reads by time and id, newest
+ * first; one without a cursor shows how far it got only by the last message it found.
+ */
+function beyond(hit: MessageHit, read: MessageSearch) {
+  if (!read.truncated) return false;
+  const last = read.hits.at(-1);
+  const at = read.searchedTo?.at ?? last?.timestamp;
+  const id = read.searchedTo?.id ?? last?.messageId;
+  return (
+    at == null ||
+    hit.timestamp === null ||
+    hit.timestamp < at ||
+    (hit.timestamp === at && hit.messageId < id!)
+  );
+}
+
+/** As far as the fresh pages reach they are the truth; what lies beyond them stays as it was. */
+export function refreshedMessages(
+  now: MessagesState,
+  { first, replies }: Refresh,
+  listed: ReadonlySet<string>,
+): MessagesState {
+  const older = first.searchedTo && { replies, reading: false };
+  const fresh = wholeReply(first, older);
+  const held = known(now);
+  // A message refresh reads only the first page of titles. Once we have asked
+  // for more, keep the titles and their cursor together, even across a gap in messages.
+  const settledMore = now.status === "done" ? now.settledMore : undefined;
+  const titles = now.status === "done" && settledMore !== undefined ? now.reply : first;
+  const withTitles = (page: MessageSearch) => {
+    const reply = { ...page };
+    if (titles.settled) reply.settled = titles.settled;
+    if (titles.settledNext) reply.settledNext = titles.settledNext;
+    else delete reply.settledNext;
+    return reply;
+  };
+  // Nothing in common: there may be a gap between the two, so the list starts over.
+  if (
+    now.status !== "done" ||
+    ((older || !fresh.truncated) && !fresh.hits.some((hit) => held.has(hitKey(hit))))
+  )
+    return {
+      status: "done",
+      reply: withTitles(first),
+      listed,
+      each: null,
+      ...(older && { older }),
+      ...(settledMore !== undefined && { settledMore }),
+    };
+
+  const found = new Map(fresh.hits.map((hit) => [hitKey(hit), hit]));
+  const update = (page: MessageSearch): MessageSearch => ({
+    ...page,
+    titles: { ...page.titles, ...fresh.titles },
+    hits: page.hits.flatMap((hit) => found.get(hitKey(hit)) ?? (beyond(hit, fresh) ? hit : [])),
+  });
+  // Past the list's own end, a message comes with the page that reads on from there.
+  const end = readTo(now) && wholeReply(now.reply, now.older);
+  const added = fresh.hits.filter((hit) => !held.has(hitKey(hit)) && !(end && beyond(hit, end)));
+  const reply = update({
+    ...(older || now.older ? now.reply : first),
+    hits: now.reply.hits,
+    titles: now.reply.titles,
+  });
+  return {
+    ...now,
+    reply: withTitles({ ...reply, hits: [...added, ...reply.hits] }),
+    listed: new Set([...now.listed, ...listed]),
+    added: (now.added ?? 0) + added.length,
+    ...(now.older && { older: { ...now.older, replies: now.older.replies.map(update) } }),
+    each: now.each && {
+      bots: now.each.bots.map((bot) => ({
+        ...bot,
+        ...(bot.reply && { reply: update(bot.reply) }),
+        added: {
+          ...fresh,
+          hits: [
+            ...fresh.hits.filter((hit) => hit.botId === bot.botId),
+            ...(bot.added?.hits.filter((hit) => !found.has(hitKey(hit)) && beyond(hit, fresh)) ??
+              []),
+          ],
+        },
+      })),
+    },
+  };
+}
 
 /** Some of a reply's hits, under the line that goes with them. */
 export type HitSection = {
@@ -186,6 +351,7 @@ export type MessagesGroup =
   | {
       drawn: "yes";
       count: number;
+      partial?: boolean;
       lines: string[];
       tone?: "danger";
       sections: HitSection[];
@@ -261,7 +427,13 @@ export function messagesGroup(
             reply,
           },
         ];
-      const r = bot.reply!;
+      const added = bot.added?.hits ?? [];
+      const held = new Set(added.map(hitKey));
+      const r = {
+        ...bot.reply!,
+        hits: [...added, ...bot.reply!.hits.filter((hit) => !held.has(hitKey(hit)))],
+        titles: { ...bot.reply!.titles, ...reply.titles },
+      };
       const flags = replyFlags(r);
       // A bot that found nothing isn't named, unless its reply says what it left out: then it
       // has its line and no rows, since its matches may be among what was left out.
@@ -302,6 +474,7 @@ export function messagesGroup(
     return {
       drawn: "yes",
       count: sections.reduce((sum, section) => sum + section.hits.length, 0),
+      partial: running || actions.length > 0 || each.bots.some((bot) => bot.reply?.truncated),
       lines: [],
       sections,
       actions,
@@ -311,6 +484,7 @@ export function messagesGroup(
   return {
     drawn: "yes",
     count: reply.hits.length,
+    partial: reply.truncated,
     // "No results" or a short list can be untrue while the gateway is still indexing.
     // With no match these are the search's own status lines instead (`searchStatus`).
     lines: reply.hits.length ? replyFlags(reply) : [],
@@ -356,7 +530,7 @@ export function olderGroup(messages: MessagesState): OlderGroup | null {
   });
   const count = replies.reduce((sum, part) => sum + part.hits.length, 0);
   const none = count + reply.hits.length === 0;
-  const to = [reply, ...replies].at(-1)!.searchedTo;
+  const to = readTo(messages);
   const below = asked !== undefined || (!reading && to !== undefined);
   const searching = reading && asked === undefined;
   if (count === 0 && !below && !searching) return null;
@@ -452,7 +626,7 @@ export function snippetText(snippet: string): string {
 
 export function dayAndTime(timestamp: number | null): string {
   if (timestamp === null) return "";
-  return new Date(timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return dayOfMonth(timestamp);
 }
 
 /** A bot row's accessible name. */
@@ -551,7 +725,7 @@ export function unheldLine(
     return null;
   return wasListed
     ? "This task is no longer in this device's task list."
-    : `This task isn't in this device's task list, which keeps up to ${LISTED} tasks.`;
+    : "This task isn't in this device's task list.";
 }
 
 /**
@@ -664,6 +838,7 @@ export const GROUP_WORD = {
   routines: ["routine", "routines"],
   settings: ["setting", "settings"],
   themes: ["theme", "themes"],
+  saved: ["saved answer", "saved answers"],
 } as const satisfies Record<string, readonly [string, string]>;
 
 export type GroupId = keyof typeof GROUP_WORD;
@@ -674,6 +849,7 @@ export type GroupFacts = {
   name: string;
   /** Results it found; drawn after the name. */
   count: number;
+  partial?: boolean;
   lines: readonly string[];
   tone?: "danger";
   sections: ReadonlyArray<{ line: string | null }>;
@@ -684,13 +860,13 @@ export type GroupFacts = {
  * Only a group that found something is drawn, or one that failed or has more to search on
  * request. Without a result it shows no lines: it is there for its error or its action. A group
  * drawn without results carries only failures and what a reply left out: a bot's file search
- * that failed, with its retry; a bot whose own message search is still indexing.
+ * that failed, with its retry, or stopped early; a bot whose own message search is still indexing.
  */
 export const isDrawn = (group: GroupFacts) =>
   group.count > 0 ||
   group.tone === "danger" ||
   group.actions.length > 0 ||
-  (group.lines.length > 0 && group.id === "older") ||
+  (group.lines.length > 0 && (group.id === "older" || group.id === "files")) ||
   group.sections.some((section) => section.line !== null);
 
 /**
@@ -717,6 +893,8 @@ export function searchStatus(at: {
   gatewayName: string;
   /** On the engine, the machine searched. */
   where?: string | undefined;
+  /** There are other computers, whose messages and files this search asks nobody for. */
+  others?: boolean;
 }): string[] {
   if (!at.query) return [];
   const found = at.groups.reduce((sum, group) => sum + group.count, 0);
@@ -751,6 +929,10 @@ export function searchStatus(at: {
         : "",
     ...(at.pending ? [] : unshown),
     ...stale,
+    // Offline, the line below says that nothing was searched here either.
+    at.others && at.where !== undefined && at.connected && !at.pending
+      ? SEARCH_WORDS.onlyOn(at.where)
+      : "",
     at.connected || at.notSearched === null
       ? ""
       : at.where === undefined
@@ -763,13 +945,18 @@ export function searchStatus(at: {
 export function announcement(drawn: readonly GroupFacts[], status: readonly string[]): string {
   const found = drawn.filter((group) => group.count > 0);
   const total = found.reduce((sum, group) => sum + group.count, 0);
-  const counts = found.map((group) =>
-    plural(group.count, GROUP_WORD[group.id][0], GROUP_WORD[group.id][1]),
+  const partial = drawn.some((group) => group.partial);
+  const counts = found.map(
+    (group) =>
+      (group.partial ? "at least " : "") +
+      plural(group.count, GROUP_WORD[group.id][0], GROUP_WORD[group.id][1]),
   );
   // Then each drawn group's own lines, as the screen shows them: a source that failed, a bot
   // that failed (Files' lines, Messages' per-bot lines), and what a reply left out.
   return [
-    total > 0 ? `${plural(total, "result")}: ${counts.join(", ")}.` : "",
+    total > 0
+      ? `${partial ? "At least " : ""}${plural(total, "result")}: ${counts.join(", ")}.`
+      : "",
     ...drawn.flatMap((group) =>
       group.tone === "danger"
         ? [`${group.name} couldn't be searched.`]

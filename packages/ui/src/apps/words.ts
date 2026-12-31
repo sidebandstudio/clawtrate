@@ -6,6 +6,8 @@ import type {
   AppSessionState,
   AppValue,
   AppValues,
+  PageValues,
+  RemovedApp,
 } from "@clawtrate/core";
 import { clockTime, clockWithSeconds, listDay } from "../format.ts";
 
@@ -23,6 +25,7 @@ export const APP_WORDS = {
   discard: "Discard",
   previewing: "Trying the new design on a copy. Nothing you do here is kept.",
   stopPreview: "Back to yours",
+  botDeleted: "The bot that made this app was deleted.",
   edit: "Edit with bot",
   openChat: "Open its chat",
   rename: "Rename",
@@ -80,6 +83,22 @@ export const deleteBody = (entries: number | "page" | null) =>
             : `Its ${entries.toLocaleString("en-US")} entries go`
   } for good after 30 days.`;
 
+export function purgeBody({ page, recordCount }: RemovedApp, pending: number | null) {
+  // Older engines give a saved page a record count of zero, with no page flag.
+  const saved = page
+    ? "The page and everything saved on it"
+    : recordCount === 0
+      ? "The app and everything saved in it"
+      : `The app and its ${recordCount.toLocaleString()} ${recordCount === 1 ? "entry" : "entries"}`;
+  const waiting =
+    pending === 0
+      ? ""
+      : pending === 1
+        ? "1 unsaved change on this device will also be lost. "
+        : `${pending ?? "Any"} unsaved changes on this device will also be lost. `;
+  return `${saved} will be lost. ${waiting}This can’t be undone.`;
+}
+
 export const who = (actor: AppActor) =>
   actor.kind === "bot" ? actor.name : actor.you ? "You" : (actor.name ?? "Someone");
 export const verb = { add: "Added", update: "Changed", remove: "Removed" };
@@ -111,11 +130,24 @@ export function entryFacts(fields: AppChange["fields"]): string {
     .join("");
 }
 
+function pageReview(saved: PageValues, next: PageValues) {
+  const now = new Map(saved);
+  const mine = new Map(next);
+  const lines = [];
+  for (const key of new Set([...now.keys(), ...mine.keys()])) {
+    if (now.get(key) === mine.get(key)) continue;
+    lines.push(`${key} · ${now.get(key) ?? "Not set"} → ${mine.get(key) ?? "Remove"}`);
+  }
+  if (lines.length) lines.unshift("Try again replaces the saved values shown here with yours.");
+  return lines;
+}
+
 /** Identify the record here even when a filter hides it in the app itself. */
 export function reviewLines(
   collections: AppCollection[],
-  items: NonNullable<AppSessionState["review"]>["items"],
+  { page, items }: Pick<NonNullable<AppSessionState["review"]>, "page" | "items">,
 ): string[] {
+  if (page) return pageReview(page.before, page.values);
   return items.map(({ op, now }) => {
     const key = op.op === "add" ? op.collection : now?.collection;
     const collection = collections.find((each) => each.key === key);

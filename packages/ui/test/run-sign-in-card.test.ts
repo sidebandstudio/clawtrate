@@ -204,7 +204,7 @@ it("#7352: a missing app is named before a press sends the message without it", 
       scopes: OWNER,
       app: "lifts",
       told: { apps: [] },
-      connection: { apps: true },
+      connection: { apps: true, retryTargets: true },
       run: { error: { kind: "other", message: "That app is no longer available." } },
     },
     { retryNotRun: over, sendAgain: over },
@@ -213,9 +213,11 @@ it("#7352: a missing app is named before a press sends the message without it", 
   expect(at.asked).toEqual([]);
   await press("Send without app");
   await press("Send once anyway");
+  // Without the app, still only on the plan and computer shown.
+  const retryOn = { subscription: "codex", worksOn: null };
   expect(at.asked).toMatchObject([
-    { withoutApp: "lifts" },
-    { withoutApp: "lifts", pastWeekLimit: true },
+    { withoutApp: "lifts", retryOn },
+    { withoutApp: "lifts", retryOn, pastWeekLimit: true },
   ]);
 });
 
@@ -389,7 +391,7 @@ it("#6507: a plan found signed out where the engine can't start its sign-in says
   const own = await mount({ plan: "codex", scopes: OWNER }, { refreshAccounts: undefined });
   await press("Sign in");
   await own.becomes({ agent: { ...signedOut, canSignIn: false } });
-  expect(text()).toContain("Sign in inside Codex itself, then press Check again.");
+  expect(text()).toContain("Clawtrate can't start Codex's sign-in here.");
   expect(text()).not.toContain("Couldn't check");
   await press("Check again");
   expect(own.types()).toEqual(["refreshAccounts", "refreshAccounts"]);

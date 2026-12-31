@@ -26,6 +26,8 @@ export interface DeviceRow {
   personId: string | null;
   /** Who made the code a person's device joined with, the owner by `ownerPerson`; null: not kept. */
   madeBy: string | null;
+  /** Its app last said it shows widgets. */
+  showsWidgets: boolean;
   /** Where its notifications go while it has no socket open; null when it gave none. */
   pushAddress: string | null;
   /** What it chose about them, given with the address; null with none. */
@@ -42,7 +44,7 @@ export interface DeviceRows {
    * With `joins`, that person joins with it, in one commit; false when they no longer can.
    */
   insert(
-    row: Omit<DeviceRow, "ownerDevice" | "here" | "personId" | "madeBy"> & {
+    row: Omit<DeviceRow, "ownerDevice" | "here" | "personId" | "madeBy" | "showsWidgets"> & {
       here?: boolean | undefined;
       personId?: string | null;
       madeBy?: string | null;
@@ -84,6 +86,7 @@ export interface DeviceRows {
   wasRemoved(tokenHash: string): boolean;
   rename(id: string, name: string): void;
   setOwnerDevice(id: string, ownerDevice: boolean): boolean;
+  setShowsWidgets(id: string, shows: boolean): void;
   seen(id: string, at: number): void;
   claim(id: string): void;
   setPush(
@@ -124,6 +127,7 @@ const toRow = (row: Record<string, unknown>): DeviceRow => ({
   here: row.here == null ? undefined : row.here === 1,
   personId: row.person_id == null ? null : String(row.person_id),
   madeBy: row.made_by == null ? null : String(row.made_by),
+  showsWidgets: row.shows_widgets === 1,
   pushAddress: row.push_address == null ? null : String(row.push_address),
   pushChoices:
     row.push_choices_json == null
@@ -211,6 +215,8 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
     setOwnerDevice: (id, ownerDevice) =>
       db.prepare("UPDATE devices SET owner_device = ? WHERE id = ?").run(ownerDevice ? 1 : 0, id)
         .changes === 1,
+    setShowsWidgets: (id, shows) =>
+      void db.prepare("UPDATE devices SET shows_widgets = ? WHERE id = ?").run(shows ? 1 : 0, id),
     seen: (id, at) =>
       void db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(at, id),
     claim: (id) => void db.prepare("UPDATE devices SET claimed = 1 WHERE id = ?").run(id),

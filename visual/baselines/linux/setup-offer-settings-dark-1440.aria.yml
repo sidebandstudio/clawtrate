@@ -82,7 +82,7 @@
       - button "Knowledge"
     - region "Permissions":
       - heading "Permissions" [level=3]
-      - text: Ask before changes Marlow can change or delete files and run commands without checking with you.
+      - text: Ask before changes Marlow can change or delete files and run commands without checking with you. A change here applies from the next run.
       - switch "Ask before changes"
     - region "Model":
       - heading "Model" [level=3]

@@ -164,6 +164,8 @@ export type ApprovalAction = {
   command?: string;
   paths?: string[];
   tool?: string;
+  /** The server when the agent supplies it separately from the tool. */
+  server?: string;
   /** Why it asks: the agent's own words (`botReason`), or the engine's. */
   reason?: string;
   /** The reason is the bot's own account of the call, which may not be all that the call does. */
@@ -347,9 +349,42 @@ export const WEB_ASK_CHARS = 160;
 /** The words for "Always allow" where the title names one site: it allows every one. */
 export const ALWAYS_ANY_SITE = "Always allow any site";
 
+/** Connected tools on approval cards. Codex supplies two names. Claude Code supplies one
+ * identifier, so only read it as two names when there is just one possible boundary. */
+export function connectedTool(action: ApprovalAction | undefined) {
+  if (action?.kind !== "tool" || !action.tool) return null;
+  // Quote unusual names and show spaces, non-ASCII characters and literal opening brackets
+  // as codes, so even a typed "[U+0430]" differs from the letter it describes.
+  const plain = (name: string) => /^[a-zA-Z0-9_.-]+$/u.test(name);
+  const spelling = (name: string) =>
+    plain(name) ? name : JSON.stringify(name).replace(/[^!-~]|\[/gu, codeOf);
+  let { server, tool } = action;
+  if (server === undefined) {
+    if (!tool.startsWith("mcp__")) return null;
+    const rest = tool.slice(5);
+    const at = rest.indexOf("__");
+    if (at < 0) return null;
+    if (at === 0 || at !== rest.lastIndexOf("__") || at + 2 === rest.length)
+      return { words: shownExactly(tool), original: plain(tool) ? undefined : spelling(tool) };
+    server = rest.slice(0, at);
+    tool = rest.slice(at + 2);
+  }
+  const readable = /^[a-zA-Z0-9]+(?:_[a-zA-Z0-9]+)+$/u.test(tool)
+    ? tool.replaceAll("_", " ")
+    : tool;
+  const words = `${nameInWords(server)}: ${nameInWords(readable)}`;
+  const original =
+    readable === tool && plain(server) && plain(tool)
+      ? undefined
+      : action.server === undefined
+        ? spelling(action.tool)
+        : `${spelling(server)}: ${spelling(tool)}`;
+  return { words, original };
+}
+
 /** What a web request asks for, or null for any other request and for one in other words. */
 export function webAsk(action: ApprovalAction | undefined, prompt: string): WebAsk | null {
-  if (action?.kind !== "tool") return null;
+  if (action?.kind !== "tool" || action.server !== undefined) return null;
   const { tool } = action;
   if ((tool !== "WebFetch" && tool !== "WebSearch") || !prompt.startsWith(`${tool}: `)) return null;
   const asked = askedOf(tool, prompt);
@@ -407,6 +442,14 @@ export function approvalHeadline(
       return { words, call: paths.length === 0 ? prompt : paths.join("\n") };
     }
     case "tool": {
+      const connected = connectedTool(action);
+      if (connected) {
+        const { words, original } = connected;
+        return {
+          words: `Use ${words}`,
+          call: original && original !== prompt ? `${prompt}\n${original}` : prompt,
+        };
+      }
       const web = webAsk(action, prompt);
       if (web?.site) return { words: `Open ${web.site}`, call: web.whole };
       return {

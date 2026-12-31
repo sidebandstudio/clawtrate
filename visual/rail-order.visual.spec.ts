@@ -13,6 +13,7 @@ import {
   showList,
   SIZES,
 } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -75,8 +76,101 @@ const LIST = [
   "Quartermaster of the Family Calendar and Errands",
 ];
 
+/** Marlow asks something, as a run of its would. */
+const asks = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      tasksByBot: {
+        ...state.tasksByBot,
+        marlow: (state.tasksByBot.marlow ?? []).map((task, at) =>
+          at > 0
+            ? task
+            : {
+                ...task,
+                status: "waiting" as const,
+                asking: {
+                  ...{ requestId: "ask-7423", kind: "question" as const, createdAt: 1 },
+                  prompt: "Which of the beds should I water first?",
+                },
+              },
+        ),
+      },
+    }));
+  });
+const question = (page: Page) =>
+  page.getByTestId("rail-need").filter({ hasText: "Which of the beds" });
+
 test.describe("your order, desktop", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  test("#7424: a bot dragged while sorted by name can be undone, which brings your earlier order back", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    const choose = async (name: string) => {
+      await sort(page).click();
+      await page.getByRole("menuitemradio", { name }).click();
+    };
+    await choose("Your order");
+    await dragTo(page, bot(page, "Pip"), bot(page, "Juniper"), "top");
+    const own = await listOrder(page);
+    // In your order already: nothing to say.
+    await expect(page.getByTestId("rail-notice")).toHaveCount(0);
+    await choose("Name");
+    const byName = await listOrder(page);
+    expect(byName).not.toEqual(own);
+    await dragTo(page, bot(page, "Otto"), bot(page, "Juniper"), "top");
+    const notice = page.getByTestId("rail-notice");
+    await expect(notice).toContainText("Bots are in your order now.");
+    await expect(sort(page)).toHaveAccessibleName("Sort bots: Your order, this device only");
+    await notice.getByRole("button", { name: "Undo" }).click();
+    await expect(notice).toHaveCount(0);
+    await expect(sort(page)).toHaveAccessibleName("Sort bots: Name");
+    await expect.poll(() => listOrder(page)).toEqual(byName);
+    await choose("Your order");
+    await expect.poll(() => listOrder(page)).toEqual(own);
+  });
+
+  test("#7423: a question that arrives leaves the bot under the pointer in its place until the pointer has left", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    const y = async () => (await bot(page, "Pip").boundingBox())!.y;
+    const before = await y();
+    await bot(page, "Pip").hover();
+    await asks(page);
+    // Drawn once more after it came.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))));
+    expect(await question(page).count()).toBe(0);
+    expect(await y()).toBe(before);
+    await page.locator(".composer-input").hover();
+    await expect(question(page)).toBeVisible();
+    await expect.poll(y).toBeGreaterThan(before);
+  });
+
+  test("#7423: a question that arrives while a bot is dragged doesn't change where it lands", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await expect.poll(() => listOrder(page)).toEqual(LIST);
+    await dragTo(page, bot(page, "Pip"), bot(page, "Juniper"), "top", false);
+    await asks(page);
+    await page.waitForTimeout(1200);
+    await expect(question(page)).toHaveCount(0);
+    await page.mouse.up();
+    await expect
+      .poll(() => listOrder(page))
+      .toEqual([
+        "Otto",
+        "Pip",
+        "Juniper",
+        "Marlow",
+        "Quartermaster of the Family Calendar and Errands",
+      ]);
+    await expect(question(page)).toBeVisible();
+  });
 
   test("F-624: a row pressed and dragged follows the pointer, the others make room where it lands, and the drop puts it there, kept after a reload; the sort shows Your order", async ({
     page,

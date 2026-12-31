@@ -43,6 +43,7 @@ import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { RECORD as ENGINE_RECORD } from "../packages/engine/src/record-copy.ts";
 import { ATTEMPT_FILE, CLOSED_MS } from "../packages/engine/src/record-switch.ts";
 import { migrateTo, SCHEMA_VERSION } from "../packages/engine/src/schema.ts";
+import { BUSY_MS, longestWait } from "./busy-frame.ts";
 import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
 import { debuggingPort, ownWindow } from "./desktop-driver.ts";
@@ -50,6 +51,7 @@ import { firstTask } from "./first-task.ts";
 import { computerLinkIdle } from "./first-run/computer.ts";
 import { hostCheck, hostCheckProblem, type Answer } from "./computer-host.ts";
 import { quitWithin } from "./quit.ts";
+import { runsEnded } from "./runs-ended.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
 import {
   CHECKOUT,
@@ -62,6 +64,7 @@ import {
   askToClose,
   integrityLevels,
   mainWindowTitle,
+  openQuestion,
   taskbarOverlayDescription,
   windowsProcesses,
 } from "./windows.ts";
@@ -261,7 +264,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // folder, by its task or bot and its path, with the engine it was opened on: the main process
   // checks those again, reads the file from that engine alone and asks the person where to save it,
   // so the page gives no bytes and no place to write, `openPicture` hands it a PNG the
-  // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link and
+  // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link or work invitation and
   // nothing else from the clipboard, `chooseFolder` has it show a folder picker and hands back
   // only the chosen path, `gatewayWelcomeSeen` records that the first launch after a gateway was
   // shown, `setBadge` gives it the number of
@@ -276,17 +279,19 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
   // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
   // alone and `onFullScreen` hears the window enter and leave full screen.
-  // On both, `chatOnScreen` says which chat is on screen, by its id, or none.
-  // Only on a Mac, `haptic` asks for a tap on the trackpad, `setUnsent` says whether the window
-  // holds anything unsent, and `macPermissions` reads whether macOS lets the app see and use the
-  // screen, and opens the page of each in System Settings. `draftCopy`, `draftsAre` and
+  // On both, `chatOnScreen` says which chat is on screen, by its id, or none, and `setUnsent` says
+  // what the window holds that a quit would lose.
+  // Only on a Mac, `haptic` asks for a tap on the trackpad, and `macPermissions` reads whether macOS
+  // lets the app see and use the screen, and opens the page of each in System Settings. `draftCopy`, `draftsAre` and
   // `draftsChanged` read and write the second copy of unsent messages, and `onDraftCopyState` hears
-  // whether it could be written (#6853). Anything else here is a regression.
+  // whether it could be written (#6853). `copiedTheme` reads the theme in it for the first picture
+  // (#6863). Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "chatOnScreen",
     "chooseFolder",
     "computerKeys",
+    "copiedTheme",
     "desktopUpdates",
     "draftCopy",
     "draftsAre",
@@ -294,6 +299,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "gatewayWelcomeSeen",
     ...(process.platform === "darwin" ? ["haptic"] : []),
     "hello",
+    "joinWork",
+    "localWork",
     ...(process.platform === "darwin" ? ["macPermissions"] : []),
     "notifications",
     "onAppSetting",
@@ -309,6 +316,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "onThermalState",
     "onWindowMenuKey",
     "openPicture",
+    "openTailscaleCertificates",
     "pasteSetupLink",
     "platform",
     "save",
@@ -319,7 +327,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "send",
     "setBackground",
     "setBadge",
-    ...(process.platform === "darwin" ? ["setUnsent"] : []),
+    ...(process.platform === "linux" ? [] : ["setUnsent"]),
+    "showPicture",
     "storageWritten",
     "undoInPage",
     "windowMenu",
@@ -542,6 +551,44 @@ test("F-307: a PDF the bot hands over is drawn in the Work pane of the built win
   await expect(work).toBeHidden();
 });
 
+test("the window answers while the frame of a bot's page is busy", async () => {
+  const bot = (await hello()).state.bots.find((each) => each.name === "Juniper");
+  expect(bot, "the bot made above").toBeDefined();
+  const folder = join(USER_DATA, "engine", "bots", bot!.id, "out");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "ridge-loop.html"), "<h1>Ridge loop</h1>");
+  writeFileSync(
+    join(folder, "planets.tsx"),
+    "export default function Planets() { return <h1>Planets</h1>; }",
+  );
+  const transcript = page.getByTestId("transcript");
+  const composer = page.getByTestId("composer-input");
+  // Drawn under its message, where nothing of it runs, and one that runs in the chat.
+  const said = transcript.getByText(HANDED_OVER, { exact: true });
+  for (const [asked, drawn, heading] of [
+    ["Please hand over out/ridge-loop.html", "handed-page", "Ridge loop"],
+    ["publish page out/planets.tsx", "interactive-page", "Planets"],
+  ] as const) {
+    const before = await said.count();
+    await composer.fill(asked);
+    await composer.press("Enter");
+    await expect(said).toHaveCount(before + 1, { timeout: 30_000 });
+    const post = transcript.getByTestId(drawn);
+    const inside = post.frameLocator("iframe");
+    await expect(post).toHaveCount(1, { timeout: 30_000 });
+    await post.scrollIntoViewIfNeeded();
+    await expect(inside.getByRole("heading", { name: heading })).toBeVisible({ timeout: 30_000 });
+    // Both are measured before the test fails, so one run says it of each. A window on the frame's
+    // own thread would wait all of it; one that is covered takes a turn each second.
+    expect
+      .soft(
+        await longestWait(page, inside.locator("body")),
+        `${heading}: the window's longest wait`,
+      )
+      .toBeLessThan(BUSY_MS / 2);
+  }
+});
+
 test("F-735: Settings and New Task do the same thing once by menu or keyboard", async () => {
   // CDP reaches the window, not the native menu. Take each click's shortcut into the window.
   const shortcuts: MenuShortcut[] = [];
@@ -577,6 +624,19 @@ test("F-735: Settings and New Task do the same thing once by menu or keyboard", 
     await expect(page.getByTestId("composer-input")).toBeFocused();
     expect(await tasks()).toBe(before + 1);
   }
+});
+
+test("#8164: the packaged app exposes no chat update list, saves no versions and shows no batch controls", async () => {
+  expect(
+    await page.evaluate(() => {
+      const { desktopUpdates } = (
+        window as unknown as { clawtrateHost: { desktopUpdates: DesktopUpdates } }
+      ).clawtrateHost;
+      return "computers" in desktopUpdates;
+    }),
+  ).toBe(false);
+  expect(existsSync(join(USER_DATA, "computer-versions.json"))).toBe(false);
+  await expect(page.getByRole("button", { name: /^(Update all|Review updates)$/ })).toHaveCount(0);
 });
 
 test("starts with the update tracks compiled into the packaged app", async () => {
@@ -916,10 +976,14 @@ test("runs its renderer in the operating system's sandbox", () => {
     const renderers = helpers().filter(({ command }) => /\s--type=renderer(\s|$)/.test(command));
     expect(renderers.length, "the app's renderer processes").toBeGreaterThan(0);
     const levels = integrityLevels([APP_PID, ...renderers.map(({ pid }) => pid)]);
-    for (const { pid, command } of renderers) {
-      expect(command, `renderer ${pid}`).not.toMatch(/\s--no-sandbox(\s|$)/);
+    // One can end before its level is read, as the frame of a page that was closed does.
+    const now = new Set(helpers().map(({ pid }) => pid));
+    const read = renderers.filter(({ pid }) => levels.get(pid) !== undefined || now.has(pid));
+    expect(read.length, "renderers that still ran").toBeGreaterThan(0);
+    for (const { pid } of read)
       expect(levels.get(pid), `integrity level of renderer ${pid}`).toBe(0);
-    }
+    for (const { pid, command } of renderers)
+      expect(command, `renderer ${pid}`).not.toMatch(/\s--no-sandbox(\s|$)/);
     expect(levels.get(APP_PID), "integrity level of the main process").toBeGreaterThan(0);
     return;
   }
@@ -1395,6 +1459,8 @@ test("#6134: a message's words and files are there after a quit and after a forc
     { name: "image.png", mimeType: "image/png", buffer: picture },
     { name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("Rows one to four") },
   ];
+  // Each says its size once it is saved. Until then it says "Saving…", and a close asks (#8763).
+  const SAVED = [/image\.png\s*68 B/, /plan\.txt\s*16 B/];
   const open = async (shown: Page) => {
     await shown
       .getByTestId("bot-list")
@@ -1424,7 +1490,7 @@ test("#6134: a message's words and files are there after a quit and after a forc
     await open(shown);
     try {
       await expect(shown.getByTestId("composer-input")).toHaveValue(words);
-      await expect(chips(shown)).toHaveText([/image\.png/, /plan\.txt/]);
+      await expect(chips(shown)).toHaveText(SAVED, { timeout: STEP_MS });
       await expect(shown.locator(".composer .chip[data-tone=danger]")).toHaveCount(0);
       expect(onDisk()).toBe(2);
     } catch (error) {
@@ -1476,6 +1542,10 @@ test("#6134: a message's words and files are there after a quit and after a forc
       await expect(transcript.getByText("plan.txt").first()).toBeVisible();
       await expect(chips(shown)).toHaveCount(0);
       await expect.poll(onDisk).toBe(0);
+      // The chat shows the words before the engine has them. The reply says that their run began.
+      await expect(
+        transcript.getByText("Hello from the scripted bot.", { exact: true }),
+      ).toHaveCount(1, { timeout: 30_000 });
     },
   );
 });
@@ -1518,7 +1588,8 @@ test("#6853: a message's words and file outlive the browser's storage, and a sen
       await createBot(name, shown);
       await open(shown);
       await shown.locator('.composer input[type="file"]').setInputFiles([plan]);
-      await expect(chips(shown)).toHaveText([/plan\.txt/]);
+      // Its size takes the place of "Saving…" once it is saved. Until then a close asks (#8763).
+      await expect(chips(shown)).toHaveText([/plan\.txt\s*16 B/], { timeout: STEP_MS });
       await shown.getByTestId("composer-input").fill(words);
     },
   );
@@ -1553,6 +1624,39 @@ test("#6853: a message's words and file outlive the browser's storage, and a sen
     await expect(transcript.getByText(words, { exact: true })).toHaveCount(1);
     await expect(shown.getByTestId("composer-input")).toHaveValue("");
     await expect(chips(shown)).toHaveCount(0);
+  });
+});
+
+test("#6863: the theme in use outlives the browser's storage", async () => {
+  test.skip(!WINDOWS, "a copy on macOS seals its data under a Keychain that is gone as it ends");
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "theme-kept-")),
+  );
+  const storage = join(dir, "data", "Local Storage");
+  const connected = (shown: Page) =>
+    expect
+      .poll(async () => (await hello(shown)).state.connection.gatewayId, { timeout: 30_000 })
+      .not.toBeNull();
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown) => {
+      await connected(shown);
+      await shown.evaluate(() => localStorage.setItem("clawtrate.theme", "light"));
+    },
+  );
+  const thrownAway = () => {
+    expect(existsSync(storage), "the browser's storage").toBe(true);
+    rmSync(storage, { recursive: true });
+  };
+  await withCopy(dir, [], thrownAway, async (shown) => {
+    await connected(shown);
+    const theme = await shown.evaluate(() => ({
+      stored: localStorage.getItem("clawtrate.theme"),
+      attribute: document.documentElement.dataset.theme,
+    }));
+    expect(theme).toEqual({ stored: "light", attribute: "light" });
   });
 });
 
@@ -1679,6 +1783,7 @@ async function withCopy(
     await check(shown, copy.pid!);
     // With `forced` it is ended below, as a person's Force Quit does.
     if (!forced) {
+      if (WINDOWS) await runsEnded(async () => (await hello(shown)).state);
       const quit = await quitWithin(
         () => {
           if (WINDOWS) expect(askToClose(copy.pid!), "asking the copy to close").toBeNull();
@@ -1688,7 +1793,8 @@ async function withCopy(
         async () => view?.close(),
         15_000,
       );
-      expect(quit, "the copy quits within 15 seconds").toBe(true);
+      const why = quit || !WINDOWS ? "" : `: ${openQuestion(copy.pid!)}`;
+      expect(quit, `the copy quits within 15 seconds${why}`).toBe(true);
       expect(copy.exitCode, "the copy's exit code").toBe(0);
     }
   } finally {

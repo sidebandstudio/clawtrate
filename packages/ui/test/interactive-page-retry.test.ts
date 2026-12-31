@@ -4,6 +4,14 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createRequire } from "node:module";
+import type {
+  AppLink,
+  AppSummary,
+  BridgeCommand,
+  ClawtrateBridge,
+  ClawtrateState,
+  PageValues,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -211,7 +219,7 @@ describe("a page still starting past its time, where it can't be seen", () => {
 
 describe("what was set on a page whose frame was removed", () => {
   /** A frame with the page of `result`, and what the app has said to it. */
-  async function open(result: string) {
+  async function open(result: string, onEdited = (_edited: boolean) => {}, more: object = {}) {
     loads.failing = 0;
     const { PageSurface } = await import("../src/work/InteractivePage.tsx");
     const told: { source?: string; kept?: unknown }[] = [];
@@ -222,8 +230,10 @@ describe("what was set on a page whose frame was removed", () => {
           source: "<p>Hi</p>",
           title: "Budget",
           result,
+          onEdited,
           onClose: () => {},
           onHeight: () => {},
+          ...more,
         }),
         { createNodeMock: () => ({ contentWindow: frame }) },
       );
@@ -241,6 +251,73 @@ describe("what was set on a page whose frame was removed", () => {
     await act(async () => tree!.unmount());
     tree = null;
   };
+
+  it("#8163: Refresh leaves with a failed frame and Try again starts a clean page", async () => {
+    loads.failing = 0;
+    const { AppSurface } = await import("../src/apps/AppSurface.tsx");
+    const { BridgeProvider } = await import("../src/bridge.tsx");
+    const app = { id: "budget", name: "Budget", version: 1, changed: 0 } as AppSummary;
+    const state = {
+      connection: { status: "connected", gatewayId: "home", target: 1 },
+      apps: [app],
+    };
+    let follow: () => void;
+    const bridge = {
+      getState: () => state,
+      subscribe(listener: (next: typeof state) => void) {
+        follow = () => listener(state);
+        return () => {};
+      },
+      async invoke(command: BridgeCommand) {
+        if (command.type === "readAppSource") return { source: "<p>Budget</p>", collections: [] };
+        return { values: [["count", String(app.changed)]] };
+      },
+    } as unknown as ClawtrateBridge;
+    const frame = { postMessage() {} };
+    const say = (data: object) =>
+      act(async () => {
+        for (const listener of [...hearing])
+          listener({ source: frame, data: { clawtratePage: true, ...data } });
+      });
+    await act(async () => {
+      tree = create(
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(AppSurface, { app }),
+        }),
+        { createNodeMock: () => ({ contentWindow: frame }) },
+      );
+    });
+    await act(() => vi.dynamicImportSettled());
+    await say({ listening: true });
+    await say({ edited: true });
+    await act(async () => {
+      app.changed++;
+      follow();
+    });
+    const buttons = () => all((node) => node.type === "button");
+    expect(buttons().map(text)).toEqual(["Refresh"]);
+    await say({ error: "Stopped" });
+    expect(buttons().map(text)).toEqual(["Try again"]);
+    expect(all((node) => node.type === "iframe")).toHaveLength(0);
+    await act(async () => (buttons()[0]!.props.onClick as () => void)());
+    expect(all((node) => node.type === "iframe")).toHaveLength(1);
+    expect(buttons()).toHaveLength(0);
+  });
+
+  it("#7316: the design follows only this frame's edit flag and lets go on restart", async () => {
+    const changes: boolean[] = [];
+    const frame = await open("design", (edited) => changes.push(edited));
+    await frame.say({ edited: true });
+    expect(changes.at(-1)).toBe(true);
+    await frame.say({ listening: true });
+    expect(changes.at(-1)).toBe(false);
+    await frame.say({ edited: true });
+    await leave();
+    expect(changes.at(-1)).toBe(false);
+    await frame.say({ edited: true });
+    expect(changes.at(-1)).toBe(false);
+  });
 
   it("#7011: a frame holds an idle update until cleared or closed, at most three days from the first edit", async () => {
     const { followUnsent, useUnsentHere } = await import("../src/unsent-here.ts");
@@ -268,7 +345,7 @@ describe("what was set on a page whose frame was removed", () => {
       expect(told).toEqual([false]);
       await first.say({ edited: true });
       expect(told).toEqual([false, start]);
-      expect(details()).toEqual(["Restarting may discard changes in an app or on a page."]);
+      expect(details()).toEqual(["Restarting discards changes on 1 page."]);
       vi.setSystemTime(start + 23 * hour);
       await first.say({ edited: true });
       expect(told.at(-1)).toBe(start + 23 * hour);
@@ -297,6 +374,88 @@ describe("what was set on a page whose frame was removed", () => {
       stop();
       await act(async () => prompt.unmount());
     }
+  });
+
+  it("#8196: a new start drops what was typed until the page itself has stored it", async () => {
+    let elsewhere: [string, string][] = [["music", "on"]];
+    const app = {
+      ...{ keepsValues: true, state: { connected: true }, values: () => elsewhere },
+      open: () => ({ receive() {}, close() {} }),
+    };
+    let drops: boolean | undefined;
+    const onTyped = (_typed: unknown, unstored: readonly unknown[] | null) =>
+      void (drops = unstored === null || unstored.length > 0);
+    const page = await open("", undefined, { result: undefined, app, onTyped });
+    expect(drops).toBe(false);
+    await page.say({ typed: [["Rain", "On", true]] });
+    expect(drops).toBe(true);
+    // The same choice made on another device isn't this page's own.
+    elsewhere = [...elsewhere, ["sun", "on"]];
+    await page.say({ typed: [["Rain", "On", true]] });
+    expect(drops).toBe(true);
+    await page.say({
+      kept: [
+        ["music", "on"],
+        ["rain", "on"],
+      ],
+    });
+    expect(drops).toBe(false);
+    await page.say({ typed: [["Note", "beans", false]] });
+    expect(drops).toBe(true);
+    await page.say({ typed: [] });
+    expect(drops).toBe(false);
+    await page.say({ typed: "more than can be told" });
+    expect(drops).toBe(true);
+  });
+
+  it("#8498: Refresh names the saved field another device replaces, even after an earlier offer", async () => {
+    const { createAppSession } = await import("@clawtrate/core");
+    let saved: PageValues = [];
+    const link = {
+      values: async () => saved,
+      write: async () => ({ outcome: "taken" }),
+    } as unknown as AppLink;
+    const app = createAppSession({ appId: "trip", gatewayId: "home", values: saved, link });
+    let changed = 0;
+    const follow = (values: PageValues) =>
+      act(async () => {
+        saved = values;
+        app.follow({
+          connection: { status: "connected", gatewayId: "home" },
+          apps: [{ id: "trip", changed: ++changed }],
+        } as unknown as ClawtrateState);
+      });
+    await follow([]);
+    const onTyped = vi.fn();
+    const onRefresh = vi.fn();
+    const page = await open("", undefined, { result: undefined, app, onTyped, onRefresh });
+    const note = ["Note", "milk", false];
+    const typed = [note, ["Day", "Friday", false]];
+    await page.say({ edited: true });
+    await page.say({ typed });
+    saved = [
+      ["note", "milk"],
+      ["day", "Friday"],
+    ];
+    await page.say({ kept: saved });
+    expect(onTyped).toHaveBeenLastCalledWith(typed, []);
+    await follow([...saved, ["other", "milk"]]);
+    expect(onRefresh).toHaveBeenLastCalledWith(expect.any(Function));
+    expect(onTyped).toHaveBeenLastCalledWith(typed, []);
+    await follow([
+      ["note", "tea"],
+      ["day", "Friday"],
+      ["other", "milk"],
+    ]);
+    expect(onTyped).toHaveBeenLastCalledWith(typed, [note]);
+    await follow([["day", "Friday"]]);
+    expect(onTyped).toHaveBeenLastCalledWith(typed, [note]);
+    await follow([
+      ["note", "milk"],
+      ["day", "Friday"],
+    ]);
+    expect(onTyped).toHaveBeenLastCalledWith(typed, []);
+    app.close();
   });
 
   it("#3925 is given back when the page is met again, and the old frame never writes over it", async () => {
@@ -345,10 +504,14 @@ describe("what was set on a page whose frame was removed", () => {
   });
 });
 
-it("#7011: only a person's edits reach the host, as a flag, until the fields are cleared or removed", () => {
+it("#7011: only a person's edits reach the host, until the fields are cleared or removed", () => {
   const script = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
   const told: object[] = [];
-  const context = { tell: (message: object) => told.push(message) };
+  const typed: unknown[] = [];
+  const context = {
+    tell: (message: object) =>
+      "typed" in message ? typed.push(message.typed) : told.push(message),
+  };
   // The display's field tracking in isolation, with the browser's controls standing in.
   const from = script.indexOf("  const originalFields =");
   const to = script.indexOf("  function draw(", from);
@@ -361,8 +524,12 @@ it("#7011: only a person's edits reach the host, as a flag, until the fields are
     editField(event: object): void;
     checkFields(): void;
   };
-  const note = { localName: "textarea", isConnected: true, value: "" };
-  const toggle = { localName: "input", type: "checkbox", isConnected: true, checked: false };
+  const label = (name: string) => ({ getAttribute: () => name });
+  const note = { ...label("Note"), localName: "textarea", isConnected: true, value: "" };
+  const toggle = {
+    ...{ ...label("Rain"), localName: "input", type: "checkbox" },
+    ...{ isConnected: true, checked: false },
+  };
   const input = (target: object, inputType: string, isTrusted = true) =>
     editField({ type: "input", isTrusted, target, inputType });
   observeField(note);
@@ -371,19 +538,25 @@ it("#7011: only a person's edits reach the host, as a flag, until the fields are
   observeField(note);
   input(note, "insertText", false);
   checkFields();
-  expect(told).toEqual([]);
+  expect([told, typed]).toEqual([[], []]);
   note.value = "private paste";
   input(note, "insertFromPaste");
   note.value = "dictated words";
   input(note, "insertText");
   toggle.checked = true;
   input(toggle, "");
+  expect(typed.at(-1)).toEqual([
+    ["Note", "dictated words", false],
+    ["Rain", "On", true],
+  ]);
   note.value = "";
   checkFields();
+  expect(typed.at(-1)).toEqual([["Rain", "On", true]]);
   expect(told).toEqual([{ edited: true }, { edited: true }, { edited: true }]);
   toggle.checked = false;
   input(toggle, "");
   expect(told.at(-1)).toEqual({ edited: false });
+  expect(typed.at(-1)).toEqual([]);
   note.value = "more";
   input(note, "insertText");
   note.isConnected = false;
@@ -391,6 +564,7 @@ it("#7011: only a person's edits reach the host, as a flag, until the fields are
   expect(told.slice(-2)).toEqual([{ edited: true }, { edited: false }]);
   // A partly typed number such as "-" or "1e" has no value until the number is complete.
   const amount = {
+    ...label("Amount"),
     localName: "input",
     type: "number",
     isConnected: true,
@@ -424,18 +598,126 @@ const textField = (id: string, value = "") => ({
   localName: "input",
   type: "text",
   matches: () => false,
+  getAttribute: (): string | null => null,
+});
+
+it.each([false, true])(
+  "#7993: typing 4,001 letters without a redraw keeps the title readable, password present %s",
+  (password) => {
+    const script = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
+    const tracking = script.slice(
+      script.indexOf("  const originalFields ="),
+      script.indexOf("  function draw("),
+    );
+    const { observeField, editField, entryOf } = runInNewContext(
+      tracking + "\ncopyLimit = 1000000; ({ observeField, editField, entryOf })",
+      {
+        tell() {},
+        getComputedStyle: (field: { id: string }) => ({
+          webkitTextSecurity: field.id === "Code" ? "disc" : "none",
+        }),
+      },
+    ) as {
+      observeField(field: object): void;
+      editField(event: object): void;
+      entryOf(ops: object[]): { fields: unknown[] };
+    };
+    const type = (label: string, text: string) => {
+      const field = { ...textField(label), getAttribute: () => label };
+      observeField(field);
+      for (const letter of text) {
+        field.value += letter;
+        editField({ type: "input", isTrusted: true, target: field });
+      }
+      return field.value;
+    };
+    const title = type("Title", "Work");
+    const secret = password ? { code: type("Code", "covered") } : {};
+    const note = type("Note", "a".repeat(4001));
+    const { fields } = entryOf([{ op: "add", values: { title, ...secret, note } }]);
+    expect(fields[0]).toEqual(["Title", "Work", false]);
+    if (password) expect(fields[1]).toEqual(["Code", "covered", false, true]);
+    expect(fields.at(-1)).toEqual(["Note", note, false]);
+  },
+);
+
+function part(code: string, first: string, last: string) {
+  const start = code.indexOf(first);
+  const end = code.indexOf(last, start);
+  expect(start).toBeGreaterThan(0);
+  expect(end).toBeGreaterThan(start);
+  return code.slice(start, end);
+}
+
+it.each([
+  ["a promise beside them", "sets.add({ exercise: field.value, date: Promise.resolve('Monday') })"],
+  ["a promise that never ends", "sets.add({ exercise: field.value, date: new Promise(() => {}) })"],
+  ["a promise that fails", "sets.add({ exercise: field.value, date: Promise.reject(Error()) })"],
+  ["a promise of them", "sets.add({ exercise: Promise.resolve(field.value) })"],
+  ["a promise of the entry", "sets.add(Promise.resolve({ exercise: field.value }))"],
+  ["a function", "sets.add({ exercise: field.value, date: () => 1 })"],
+  ["the field itself", "sets.add({ exercise: field })"],
+  ["a list", "sets.add({ exercise: [field.value] })"],
+  ["an object", "sets.add({ exercise: { text: field.value } })"],
+  ["a map", "sets.add(new Map([['exercise', field.value]]))"],
+  ["the words alone", "sets.add(field.value)"],
+  ["a loop", "(() => { const all = [field.value]; all.push(all); return sets.add({ all }); })()"],
+  ["a change with a promise", "sets.update('row', { exercise: field.value, date: field.later })"],
+  ["a change of a missing entry", "sets.update(undefined, { exercise: field.value })"],
+])("#8221: an app that clears its form keeps the typed words of %s", async (_, save) => {
+  const display = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
+  const runtime = readFileSync(new URL("../../engine/pages/worker.js", import.meta.url), "utf8");
+  const told: { appRefusal?: string; appEntry?: { fields: unknown[] }; appWrite?: object }[] = [];
+  // The worker's records API on the display's refusal, with what a browser can copy between them.
+  const saving = runInNewContext(
+    [
+      "class Node {}",
+      part(display, "  const MAX_APP_OPS", "  const body ="),
+      part(display, "  const originalFields =", "  function draw("),
+      part(runtime, "let told =", "const rectOf ="),
+      "copyLimit = 1000000; let writes = 0;",
+      "const worker = { postMessage: (data) => told(data) };",
+      "function send(message) {",
+      "const msg = structuredClone(message);",
+      part(
+        display,
+        "      if (asApp && Number.isSafeInteger(msg.appWrite",
+        "      if (!resting && msg.focus)",
+      ),
+      "}",
+      "const field = Object.assign(new Node(), typedField, { later: Promise.resolve('Monday') });",
+      "observeField(field);",
+      "field.value = 'Sow beans';",
+      "editField({ isTrusted: true, type: 'input', target: field });",
+      "const sets = env.app.records('sets');",
+      `const saving = ${save};`,
+      "field.value = '';",
+      "saving",
+    ].join("\n"),
+    {
+      asApp: true,
+      typedField: { ...textField("note"), getAttribute: () => "Note" },
+      nodes: new Map(),
+      edits: new WeakMap(),
+      env: {},
+      invalidate() {},
+      structuredClone,
+      TextEncoder,
+      setTimeout: (done: () => void) => setTimeout(done, 0),
+      tell: (data: (typeof told)[number]) => told.push(data),
+    },
+  ) as Promise<unknown>;
+  await expect(saving).rejects.toMatchObject({ name: "TypeError" });
+  const refusals = () => told.filter((data) => data.appRefusal);
+  await vi.waitFor(() => expect(refusals()).toHaveLength(1));
+  expect(refusals()[0]!.appRefusal).toBe("invalid");
+  expect(refusals()[0]!.appEntry!.fields).toContainEqual(["Note", "Sow beans", false]);
+  expect(told.some((data) => data.appWrite)).toBe(false);
 });
 
 function pageFields(...fields: object[]) {
   const display = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
   const runtime = readFileSync(new URL("../../engine/pages/worker.js", import.meta.url), "utf8");
-  const part = (code: string, first: string, last: string) => {
-    const start = code.indexOf(first);
-    const end = code.indexOf(last, start);
-    expect(start).toBeGreaterThan(0);
-    expect(end).toBeGreaterThan(start);
-    return code.slice(start, end);
-  };
   const flags: boolean[] = [];
   const writes: number[] = [];
   const edits = new WeakMap<object, number>();
@@ -447,7 +729,11 @@ function pageFields(...fields: object[]) {
       part(runtime, "let told =", "const rectOf ="),
       "const worker = { postMessage: data => told(data) }; let writes = 0;",
       "function send(msg) {",
-      part(display, "      if (msg.kept)", "      if (msg.focus)"),
+      part(
+        display,
+        "      if (asApp && Number.isSafeInteger(msg.appWrite",
+        "      if (!resting && msg.focus)",
+      ),
       "}",
       "function reply(data) {",
       part(display, "    if (Array.isArray(data.pins))", "    // Marking and pins"),
@@ -486,6 +772,10 @@ function pageFields(...fields: object[]) {
     ].join("\n"),
     {
       asApp: true,
+      fills: true,
+      synced: false,
+      edit() {},
+      sendGiven() {},
       nodes: new Map(fields.map((field, i) => [i + 1, field])),
       edits,
       TextEncoder,
@@ -505,10 +795,31 @@ function pageFields(...fields: object[]) {
     input(target: object): void;
     save(data: object): void;
     reply(data: object): void;
-    checkFields(): void;
+    checkFields(saved?: object, reset?: object): void;
   };
   return { input, save, reply, checkFields, redraw, flags, writes, click };
 }
+
+it.each(["save", "reset", "restore"])(
+  "#7316: clearing a prefilled note stays an edit through a redraw until %s",
+  (finish) => {
+    const note = textField("note", "Tea");
+    const { input, save, reply, redraw, flags, checkFields } = pageFields(note);
+    note.value = "";
+    input(note);
+    if (finish === "save") save({ type: "input", id: 1, edit: 1 });
+    const next = { ...textField("note"), form: {} };
+    redraw(next);
+    expect(flags).toEqual([true]);
+    if (finish === "save") reply({ appReply: { n: 1, ids: ["row"] } });
+    else if (finish === "reset") checkFields(undefined, next.form);
+    else {
+      next.value = "Tea";
+      input(next);
+    }
+    expect(flags.at(-1)).toBe(false);
+  },
+);
 
 const redrawBeforeReply = [
   "redrawn text",
@@ -537,6 +848,7 @@ it.each(saveCases)(
       localName: choice ? "select" : "input",
       type: button ? "text" : choice ? "select-one" : "checkbox",
       checked: false,
+      ...(choice && { selectedOptions: [] }),
     };
     const other = textField("other");
     const { input, save, reply, checkFields, redraw, flags, writes } = pageFields(field, other);
@@ -631,6 +943,12 @@ it.each(["equal before", "equal after", "equal both times"])(
     expect(flags.at(-1)).toBe(when !== "equal before");
     right.value = "";
     input(right);
+    // A distinguishable second row started at "Other". Clearing it is a new edit.
+    if (when === "equal before") {
+      expect(flags.at(-1)).toBe(true);
+      right.value = "Other";
+      input(right);
+    }
     expect(flags.at(-1)).toBe(false);
   },
 );
