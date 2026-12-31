@@ -90,6 +90,7 @@ export function installedComputer(
     );
     return {
       perform: host.perform,
+      ...(host.released && { released: host.released }),
       close() {
         probe.close();
         sharing?.close();

@@ -58,6 +58,8 @@ export const KNOWS_OLD_FROM = 2_000_000;
 export const KNOWS_BEHIND_FROM = 3_000_000;
 /** Stop at the Mac can precede a final typing count. */
 export const KNOWS_STOP_FROM = 4_000_000;
+/** A bind from here on can hear whether the app understands a release request. */
+export const KNOWS_RELEASE_FROM = 5_000_000;
 
 // Each direction has a closed vocabulary. No paths, launch arguments, raw driver commands
 // or persisted frames cross the private stream.
@@ -68,13 +70,14 @@ export const request = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("setup"), id }),
   z.strictObject({ op: z.enum(["full", "mini"]), id }),
   z.strictObject({ op: z.literal("bind"), id }),
+  z.strictObject({ op: z.literal("release"), id }),
   z.strictObject({ op: z.literal("input"), id, action: gesture, until: z.int().positive() }),
 ]);
 export type Request = z.infer<typeof request>;
 export type Operation = Extract<Request, { id: number }>;
 export type Lane = "bot" | "control" | "full" | "mini";
 export function lane(op: Operation["op"]): Lane {
-  if (op === "bind" || op === "input") return "control";
+  if (op === "bind" || op === "input" || op === "release") return "control";
   return op === "setup" ? "bot" : op;
 }
 
@@ -122,7 +125,7 @@ const result = z.union([
 export const response = z.union([
   z.strictObject({ version: z.literal(1) }),
   z.strictObject({ stopped: z.literal(true) }),
-  z.strictObject({ id, result }),
+  z.strictObject({ id, result, canRelease: z.literal(true).optional() }),
 ]);
 export type Response = z.infer<typeof response>;
 

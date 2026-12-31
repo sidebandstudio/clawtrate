@@ -373,6 +373,26 @@ describe.runIf(process.platform !== "win32")(
       15000,
     );
 
+    it.each(["ready", "refused"])(
+      "#7298: a closed viewer reports its own drag release (%s) without asking the bot driver",
+      async (result) => {
+        const { host, change, commands, begin, warn } = desktop();
+        begin();
+        const controller = host.controller!();
+        await controller.perform(shot, signal);
+        change("holding");
+        const drag = controller.perform({ action: "drag", x: 2, y: 3, to: { x: 8, y: 7 } }, signal);
+        await vi.waitFor(() => expect(commands()).toContain("drag"), { timeout: 5000 });
+        change(result);
+        controller.close();
+        expect(await controller.released!()).toBe(result === "ready");
+        expect(await drag).toEqual({ status: "failed" });
+        expect(commands().filter((each) => each.startsWith("release"))).toEqual(["release 128"]);
+        expect(warn).toHaveBeenCalledTimes(result === "ready" ? 0 : 1);
+      },
+      15000,
+    );
+
     it("#7298: Stop warns of a refused release even when no one asks for control", async () => {
       const { host, change, commands, begin, show, warn } = desktop();
       begin();

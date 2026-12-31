@@ -343,6 +343,10 @@ export function macComputer(
       untold = 0;
       close();
     },
+    async released() {
+      await leaving;
+      return !releaseFailed;
+    },
     async perform(action, signal, until): Promise<ComputerResult> {
       // An answer after a stop says that nothing more goes in: whoever stopped it waits for one.
       if (leaving) await leaving;

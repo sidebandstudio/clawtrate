@@ -266,6 +266,31 @@ it("#6835: after a stop the Mac answers only once the driver it closed is gone",
   expect(answered).toHaveBeenCalledWith({ status: "ready" });
 });
 
+it("#7298: an older app never gets a release request or confirms another controller's release", async () => {
+  const [socket, peer] = duplexPair();
+  const engine = linkedComputer(vi.fn(), () => socket);
+  const active = actor();
+  let requests = "";
+  peer.on("data", (part: Buffer) => {
+    requests += part.toString();
+    const bind = requests.split("\n").find((line) => line.includes('"op":"bind"'));
+    if (!bind || requests.includes('"op":"close"')) return;
+    const { id } = JSON.parse(bind) as { id: number };
+    peer.write(JSON.stringify({ id, result: picture }) + "\n");
+  });
+  engine.activity!(active);
+  peer.write('{"version":1}\n');
+  const lease = engine.controller!();
+  expect(await lease.perform(shot, signal)).toEqual(picture);
+  lease.close();
+  expect(await lease.released!()).toBe(false);
+  await vi.waitFor(() => expect(requests).toContain('"target":"control"'));
+  expect(requests).not.toContain('"op":"release"');
+  expect(active.stop).not.toHaveBeenCalled();
+  engine.activity!(null);
+  peer.destroy();
+});
+
 it("#3348: a handoff cancels the previous driver before binding the next one", async () => {
   const held = Promise.withResolvers<ComputerResult>();
   const started = Promise.withResolvers<AbortSignal>();

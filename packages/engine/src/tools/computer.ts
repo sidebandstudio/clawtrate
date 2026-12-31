@@ -9,7 +9,7 @@ import { macLevelOf } from "../bots/mac-access.ts";
 import { ALLOW_RUN, CHECK_AGAIN, type MacBlock, type MacLevel } from "../wire/frames.ts";
 import { input, actionOf, VIEW_ONLY_ACTIONS } from "./computer-actions.ts";
 import { computerActivity } from "./computer-activity.ts";
-import { computerView } from "./computer-view.ts";
+import { computerView, HALT_MS } from "./computer-view.ts";
 import {
   computerWords,
   macBlockedPrompt,
@@ -37,8 +37,6 @@ const LOOK_FIRST = "Take a fresh screenshot before continuing.";
 /** How often the Mac is asked whether the person has stopped using it, and for how long at most. */
 const ASK_PERSON_MS = 1000;
 const PERSON_MS = 2 * 60_000;
-/** How long the Mac has to say that the bot's input ended, once someone takes control. */
-const HALT_MS = 3000;
 /** What the bot is told when its rules refuse computer use once its card was answered. */
 export const RULED_OUT = "Not started. A rule set while this waited doesn't allow it.";
 
@@ -502,7 +500,9 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     try {
       return (answer = await asked);
     } finally {
-      if (sends && (!answer || answer.status === "failed")) unconfirmed = true;
+      // A display change can interrupt typing with an uncertain count and a stale picture.
+      if (sends && (!answer || answer.status === "failed" || answer.typed?.unsure))
+        unconfirmed = true;
       else if (answer && answer.status !== "failed") unconfirmed = false;
     }
   }
@@ -523,12 +523,13 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
    */
   async function halt(): Promise<void | "unconfirmed"> {
     const late = new AbortController();
+    const deadline = performance.now() + HALT_MS;
     const confirm = async () => {
       await dispatch?.catch(() => undefined);
       if (!host || !unconfirmed) return;
       const check = await host.perform({ action: "check" }, late.signal).catch(() => undefined);
       if (late.signal.aborted) return;
-      if (!check || check.status === "failed") {
+      if (!check || check.status === "failed" || performance.now() >= deadline) {
         (activity?.stop ?? stopUse)();
         return "unconfirmed" as const;
       }
@@ -556,6 +557,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     activity,
     name,
     session.tell,
+    stopUse,
   );
 
   // Keep the request open while System Settings is in front. Only the Mac can settle it.
