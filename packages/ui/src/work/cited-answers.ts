@@ -4,9 +4,9 @@
 // compared as it reads: its words, what its run was given, the files handed over up to it, and
 // whether the conversation is loaded from its start, with all its files.
 
-import { MAX_HISTORY_FILES, type Run, type TranscriptItem } from "@clawtrate/core";
+import { attachmentsCut, MAX_HISTORY_FILES, type Run, type TranscriptItem } from "@clawtrate/core";
 import { itemText } from "../message-words.ts";
-import { citedPlace, runQuestions, type Asked, type Cited } from "./cited-place.ts";
+import { citableFiles, citedPlace, runQuestions, type Asked, type Cited } from "./cited-place.ts";
 
 type Kept = {
   reply: string;
@@ -36,14 +36,17 @@ export function citedAnswers(look: typeof citedPlace = citedPlace) {
     const files: string[] = [];
     const names: string[] = [];
     const upTo = new Map<string, number>();
+    let handed = 0;
+    let whole = fromStart;
     for (const item of items) {
-      for (const file of item.files ?? []) {
-        files.push(JSON.stringify([file, item.timestamp]));
-        names.push(file.name);
+      handed += item.files?.length ?? 0;
+      if (handed >= MAX_HISTORY_FILES || attachmentsCut(item)) whole = false;
+      for (const each of citableFiles(item)) {
+        files.push(JSON.stringify(each));
+        names.push(each.file.name);
       }
       upTo.set(item.id, names.length);
     }
-    const whole = fromStart && files.length < MAX_HISTORY_FILES;
     // The first files that are the last drawing's too: an offer that looked at no others stands.
     let same = 0;
     while (same < files.length && files[same] === held[same]) same += 1;

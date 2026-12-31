@@ -32,7 +32,7 @@ import {
   makeJunctions,
   type SeenId,
 } from "../../src/bots/junctions.ts";
-import { removeSkill } from "../../src/bots/skill-edits.ts";
+import { removeSkill, restoreSkill } from "../../src/bots/skill-edits.ts";
 import { linkSkills, type SkillCalls } from "../../src/bots/skills.ts";
 import {
   addSkillFile,
@@ -267,6 +267,23 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     for (const place of PLACES) {
       expect(readFileSync(join(folder, place, name, "SKILL.md"), "utf8")).toBe("Ask first.");
     }
+  });
+
+  it("#8064: Undo replaces the junction from a run with the original skill and leaves its target alone", async () => {
+    const { root, id, folder } = setUp([]);
+    const first = join(folder, ".claude", "skills", "notes");
+    const other = join(folder, ".agents", "skills", "notes");
+    for (const dir of [first, other]) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(first, "SKILL.md"), "First copy");
+    writeFileSync(join(other, "SKILL.md"), "Other copy");
+    const archived = removeSkill(root, id, "notes", 1000);
+    expect(archived).toBe("notes-1000-claude");
+    expect(await linkBotSkills(root, id)).toEqual([]);
+    expect(readlinkSync(first)).toBe(other);
+    expect(restoreSkill(root, id, archived)).toBe("notes");
+    expect(lstatSync(first).isDirectory()).toBe(true);
+    expect(readFileSync(join(first, "SKILL.md"), "utf8")).toBe("First copy");
+    expect(readFileSync(join(other, "SKILL.md"), "utf8")).toBe("Other copy");
   });
 
   it("links the agent's own skill into the other place, and leaves what is in the way as it was", async () => {

@@ -155,6 +155,7 @@ describe("F-721: what a Codex approval asks to do", () => {
     };
     expect(actionOf("mcpServer/elicitation/request", elicitation)).toEqual({
       kind: "tool",
+      server: "github",
       tool: "create_issue",
     });
     expect(
@@ -255,6 +256,69 @@ describe("the work item a Codex request waits on", () => {
     expect(events.map((event) => event.secret)).toEqual([true, undefined]);
   });
 
+  it("#8339: a question's choices keep what Codex says of each", () => {
+    const options = [{ label: "East", description: "Arrives at 6 pm" }];
+    const question = { id: "q", header: "", question: "Which?", isOther: true, isSecret: false };
+    const questions = [{ ...question, options }];
+    const params = { ...ids, questions, isBlocking: true, autoResolutionMs: null };
+    expect(describeAsk("item/tool/requestUserInput", params)!.parts[0]!.options).toEqual([
+      { id: "1", label: "East", description: "Arrives at 6 pm" },
+      { id: "decline", label: "Skip" },
+    ]);
+  });
+
+  it("#5890: a question Codex gives no room for own words says so, and any other doesn't", () => {
+    const options = [{ label: " Blue ", description: "" }];
+    const question = { id: "q", header: "", question: "Which?", isSecret: false };
+    const questions = [
+      { ...question, id: "closed", isOther: false, options },
+      { ...question, id: "open", isOther: true, options },
+      { ...question, id: "words", isOther: false, options: null },
+      { ...question, id: "none", isOther: false, options: [] },
+    ];
+    const params = { ...ids, questions, isBlocking: true, autoResolutionMs: null };
+    const asks = new OpenAsks();
+    const add = (id: number, method: string, given: object) =>
+      asks.add(id, describeAsk(method, given)!, { id: "u" } as never);
+    const events = add(1, "item/tool/requestUserInput", params);
+    expect(events.map((event) => event.optionsOnly)).toEqual([
+      ...[true, undefined],
+      ...[undefined, undefined],
+    ]);
+    const command = { ...ids, command: "ls", cwd: "/work", reason: null };
+    const [approval] = add(2, "item/commandExecution/requestApproval", command);
+    expect(approval).not.toHaveProperty("optionsOnly");
+    // A choice goes back in Codex's own words, spaces and all.
+    asks.answer("1/1", { optionId: events[0]!.options[0]!.id });
+    for (const part of [2, 3]) asks.answer(`1/${part}`, { text: "Green" });
+    expect(asks.answer("1/4", { text: "Green" }).reply?.result).toEqual({
+      answers: {
+        closed: { answers: [" Blue "] },
+        open: { answers: ["Green"] },
+        words: { answers: ["Green"] },
+        none: { answers: ["Green"] },
+      },
+    });
+  });
+
+  it("#7438: Skip leaves the answer empty even when Codex offers a choice called decline", () => {
+    const options = ["accept", "decline", "2"].map((label) => ({ label, description: "" }));
+    const question = { id: "q", header: "", question: "RSVP?", isOther: true, options };
+    const ask = describeAsk("item/tool/requestUserInput", { ...ids, questions: [question] })!;
+    const offered = ask.parts[0]!.options;
+    const answer = (optionId: string) => {
+      const asks = new OpenAsks();
+      asks.add(1, ask, { id: "u" } as never);
+      return asks.answer("1", { optionId }).reply?.result;
+    };
+    expect(offered.at(-1)).toEqual({ id: "decline", label: "Skip" });
+    expect(answer("decline")).toEqual({ answers: { q: { answers: [] } } });
+    for (const [index, { label }] of options.entries()) {
+      expect(answer(offered[index]!.id)).toEqual({ answers: { q: { answers: [label] } } });
+    }
+    expect(ask.reply([{ text: "decline" }])).toEqual({ answers: { q: { answers: ["decline"] } } });
+  });
+
   it("#6447: an answer Codex's question doesn't take leaves it waiting for another, and says so", () => {
     const options = [{ label: "Blue", description: "" }];
     const question = { header: "", question: "Which?", isOther: false, options, isSecret: true };
@@ -263,11 +327,12 @@ describe("the work item a Codex request waits on", () => {
     const asks = new OpenAsks();
     asks.add(1, ask, { id: "u" } as never);
     expect(() => asks.answer("1", { text: "Red" })).toThrow(NotTakenError);
-    expect(asks.answer("1", { optionId: "Blue" }).reply?.result).toEqual({
+    const blue = { optionId: ask.parts[0]!.options[0]!.id };
+    expect(asks.answer("1", blue).reply?.result).toEqual({
       answers: { q: { answers: ["Blue"] } },
     });
     // Once its reply went, nothing says Codex still waits.
-    const gone = () => asks.answer("1", { optionId: "Blue" });
+    const gone = () => asks.answer("1", blue);
     expect(gone).toThrow("no open request");
     expect(gone).not.toThrow(NotTakenError);
   });
@@ -296,5 +361,41 @@ describe("the work item a Codex request waits on", () => {
     expect(last.reply?.result).toEqual({
       answers: { one: { answers: ["a"] }, two: { answers: ["c"] } },
     });
+  });
+});
+
+it("#7444: distinct questions keep their original wording even with headings", () => {
+  const questions = [
+    { header: "Day", question: "Which day?" },
+    { header: "Time", question: "Which time?" },
+  ];
+  const ask = describeAsk("item/tool/requestUserInput", { questions })!;
+  expect(ask.parts.map(({ prompt }) => prompt)).toEqual(["Which day?", "Which time?"]);
+});
+
+it("#7444: a repeated question gives the whole group headings and keeps each answer", () => {
+  const questions = ["Outbound", "Return", "Seat"].map((header) => ({
+    id: header.toLowerCase(),
+    header,
+    question: header === "Seat" ? "Which row?" : "Which time?",
+    isOther: true,
+    options: null,
+  }));
+  const ask = describeAsk("item/tool/requestUserInput", { questions })!;
+  const asks = new OpenAsks();
+  const events = asks.add(1, ask, { id: "u" } as never);
+  expect(events.map(({ prompt }) => prompt)).toEqual([
+    "Outbound — Which time?",
+    "Return — Which time?",
+    "Seat — Which row?",
+  ]);
+  asks.answer("1/3", { text: "Front" });
+  asks.answer("1/2", { text: "Evening" });
+  expect(asks.answer("1/1", { text: "Morning" }).reply?.result).toEqual({
+    answers: {
+      outbound: { answers: ["Morning"] },
+      return: { answers: ["Evening"] },
+      seat: { answers: ["Front"] },
+    },
   });
 });

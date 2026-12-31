@@ -350,3 +350,51 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  for (const theme of ["dark", "light"] as const) {
+    test.describe(`Restored routine at ${size.name} in ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("#8120: Save changes edits the routine brought back with Undo without creating a copy", async ({
+        page,
+      }) => {
+        await open(page, "&delete=keep", theme);
+        await chooseDelete(page, "Plan the week");
+        await expect(row(page, "Plan the week")).toHaveCount(0);
+        await notice(page).getByRole("button", { name: "Undo" }).click();
+        await expect(row(page, "Plan the week")).toHaveCount(1);
+        // The engine client still remembers the last removal after refreshing the list.
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            routines: {
+              ...state.routines,
+              removed: { id: "routine-week", ranOnce: false, runAt: null },
+            },
+          }));
+        });
+        await row(page, "Plan the week").locator(".r-row-main").click();
+        const editor = page.getByTestId("routine-editor");
+        await editor.getByLabel("Name").fill("Plan next week");
+        await settle(page);
+        await expect(editor.locator("footer")).toHaveScreenshot(
+          `routine-restored-${theme}-${size.name}.png`,
+        );
+        await expect(editor.getByTestId("editor-deleted")).toHaveCount(0);
+        await editor.getByRole("button", { name: "Save changes" }).click();
+        await expect(editor).toHaveCount(0);
+        const writes = await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          return clawtrateFixture.sent.filter(
+            ({ type }) => type === "updateRoutine" || type === "createRoutine",
+          );
+        });
+        expect(writes).toMatchObject([
+          { type: "updateRoutine", id: "routine-week", edit: { name: "Plan next week" } },
+        ]);
+      });
+    });
+  }
+}

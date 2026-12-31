@@ -109,6 +109,18 @@ async function report(page: Page, update: EngineUpdateState) {
   }, update);
 }
 
+/** Hold what the computer answers from reaching the window, or let it through. */
+const answers = (page: Page, change: "holdSnapshots" | "releaseSnapshots") =>
+  page.evaluate(
+    (name) =>
+      (
+        window as unknown as {
+          clawtrateFixture: Record<"holdSnapshots" | "releaseSnapshots", () => void>;
+        }
+      ).clawtrateFixture[name](),
+    change,
+  );
+
 /** An ordinary drop of Devbox's engine, with no update under way: its wait begins now. */
 async function dropped(page: Page) {
   await page.evaluate(() => {
@@ -390,6 +402,49 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         { type: "updateEngine" },
         { type: "dismissEngineUpdate" },
       ]);
+    });
+
+    for (const by of ["pointer", "Enter", "Space"] as const)
+      test(`#6560: two ${by} presses before the computer answers only ask it to wait for Otto`, async ({
+        page,
+      }) => {
+        await open(page, "working");
+        await openUpdates(page);
+        const row = card(page);
+        const defer = row.getByRole("button", { name: "Update when it finishes" });
+        const press = () =>
+          by !== "pointer" ? defer.press(by) : size.phone ? defer.tap() : defer.click();
+        await answers(page, "holdSnapshots");
+        await press();
+        await expect.poll(() => sent(page)).toEqual([{ type: "updateEngine" }]);
+        // With no answer yet, the card still offers the same choice.
+        await expect(defer).toBeEnabled();
+        await press();
+        // Both ask to wait, never to update now. The engine's client makes one update of them
+        // (packages/engine-client/test/engine-update.test.ts).
+        await expect
+          .poll(() => sent(page))
+          .toEqual([{ type: "updateEngine" }, { type: "updateEngine" }]);
+        await answers(page, "releaseSnapshots");
+        await expect(row).toContainText("updates once Otto finishes");
+        await expect(row.getByRole("button")).toHaveText(["Update now", "Cancel"]);
+        expect(await sent(page)).toHaveLength(2);
+      });
+
+    test("#6560: Enter pressed twice in the panel before the computer answers asks once", async ({
+      page,
+    }) => {
+      await open(page, "working");
+      const surface = await openPanel(page);
+      await answers(page, "holdSnapshots");
+      await surface.getByRole("button", { name: "Update when it finishes" }).press("Enter");
+      await expect(button(page)).toBeFocused();
+      // The first press closed the panel, so the second opens it again.
+      await page.keyboard.press("Enter");
+      await expect(surface).toBeVisible();
+      await answers(page, "releaseSnapshots");
+      await expect(surface).toContainText("updates once Otto finishes");
+      expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
     });
 
     test("F-790: waiting: the button opens the wait, with Update now and Cancel", async ({
@@ -694,6 +749,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row.getByRole("button")).toHaveCount(0);
       await picture(surface, shot("restarting-long-panel"));
       await page.keyboard.press("Escape");
+      // `surface` matches the panel only while it is open, not as it fades.
+      await expect(page.locator('[data-testid="update-panel"]:visible')).toHaveCount(0);
       if (size.phone)
         await page
           .getByTestId("bot")

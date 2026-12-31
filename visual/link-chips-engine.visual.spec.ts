@@ -89,7 +89,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(chip).toHaveAttribute("data-tone", "danger");
       await expect(chip).toContainText(THREAD_STATE_WORDS.gone);
       await expect(composer.getByText(/^Remove the unavailable link/)).toHaveText(
-        "Remove the unavailable link “Weekly backup check” to send. To link another task, type @.",
+        "Remove the unavailable link “Weekly backup check” to send. To link another chat, type @.",
       );
       await expect(field).toHaveValue("Compare it with this one");
       await page.mouse.move(0, 0);

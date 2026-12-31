@@ -58,6 +58,13 @@ describe("Forget on a Remembered row", () => {
   });
 });
 
+it("#7457: a widget action names the confirmed widget on the phone", () => {
+  const line = (engineTool: string) =>
+    shownLineOf(remember({ name: engineTool, engineTool, engineTitle: "Next up" }), {}).title;
+  expect(line("make_widget")).toBe("Made the widget Next up");
+  expect(line("update_widget")).toBe("Updated the widget Next up");
+});
+
 describe("a memory tool's line", () => {
   it("reads Remembered with the title, and Forgot once forgotten", () => {
     const line = shownLineOf(remember(), {});

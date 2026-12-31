@@ -14,11 +14,13 @@ import {
   type AvatarChoice,
   type Bot,
   type BotCreationState,
+  type BotMade,
   type BridgeCommand,
   type ClawtrateState,
   type GatewayAccount,
+  type EngineAgent,
 } from "@clawtrate/core";
-import { defaultModelName } from "@clawtrate/engine-client";
+import { defaultModelName, OutcomeUnknownError } from "@clawtrate/engine-client";
 import { AccessibilityInfo } from "react-native";
 import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -41,6 +43,8 @@ import {
   useNewBotDraft,
 } from "../src/presentation/new-bot.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { createDrafts, DRAFTS_KEY, MAX_DRAFTS } from "../src/drafts.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import { creates, engineCreates } from "./fixtures/engine-creates.ts";
 import { plainBot } from "./fixtures/plain-state.ts";
@@ -50,8 +54,14 @@ import { BotJob } from "../src/components/BotJob.tsx";
 import { BotJobInput } from "../src/components/BotJobInput.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
+const chooser = vi.hoisted(() => vi.fn());
 const dimensions = vi.hoisted(() => ({ scale: 3, fontScale: 1 }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => true) }));
 vi.mock("react-native", () => ({
+  AppState: { currentState: "active" },
+  Linking: { openURL: vi.fn(async () => {}) },
+  ActionSheetIOS: { showActionSheetWithOptions: chooser, dismissActionSheet: vi.fn() },
+  StyleSheet: { hairlineWidth: 1 },
   AccessibilityInfo: {
     announceForAccessibilityWithOptions: vi.fn(),
     sendAccessibilityEvent: vi.fn(),
@@ -183,6 +193,9 @@ async function sheet(
   defaultModel: string | null,
   admin = true,
   options?: {
+    storage?: ReturnType<typeof memoryStorage>;
+    receipt?: BotMade;
+    redact?: Runtime["redact"];
     accounts?: GatewayAccount[];
     models?: ClawtrateState["accounts"]["models"];
     labels?: boolean;
@@ -236,7 +249,8 @@ async function sheet(
     missing: [],
   });
   let refreshResult: Promise<void> | null = null;
-  const send = vi.fn(async (command: BridgeCommand) => {
+  const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {
+    if (command.type === "readBotMade") return options?.receipt ?? { kind: "unread" };
     if (command.type === "createBot" || command.type === "finishBot") return creation;
     if (command.type === "refreshAccounts" && refreshResult) return refreshResult;
     return undefined;
@@ -244,15 +258,17 @@ async function sheet(
   const created = vi.fn();
   const focus = vi.fn();
   let drafts!: ReturnType<typeof useNewBotDraft>;
+  const kept = createDrafts(options?.storage ?? memoryStorage());
   const runtime = {
+    drafts: kept,
     send,
-    redact: (text: string) => text,
+    redact: options?.redact ?? ((text: string) => text),
     client: { store: { get: () => state } },
     ...(options?.engine ? { engine: true } : {}),
     ...(options?.simulator && { simulator: true }),
   } as unknown as Runtime;
   function Screens() {
-    const draftState = useNewBotDraft(state.connection.gatewayId);
+    const draftState = useNewBotDraft(state.connection, runtime);
     drafts = draftState;
     return open
       ? createElement(NewBotSheet, {
@@ -280,6 +296,7 @@ async function sheet(
   const host = (id: string) =>
     renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
   return {
+    kept,
     send,
     created,
     focus,
@@ -293,7 +310,7 @@ async function sheet(
       renderer.root.findAll(
         (node) => typeof node.type === "string" && node.props.testID?.startsWith("creature-"),
       ),
-    job: (text = JOB) => act(async () => host("new-bot-job").props.onChangeText(text)),
+    job: (text = JOB) => act(async () => void host("new-bot-job").props.onChangeText(text)),
     host,
     press: (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} })),
     text: () => JSON.stringify(renderer.toJSON()),
@@ -304,13 +321,17 @@ async function sheet(
           node.props.accessibilityRole === "radio" &&
           node.props.accessibilityLabel.startsWith(label),
       ),
-    type: (name: string) => act(async () => host("new-bot-name").props.onChangeText(name)),
+    type: (name: string) => act(async () => void host("new-bot-name").props.onChangeText(name)),
     setOpen: (next: boolean) => {
       open = next;
       return revise();
     },
     creation: (next: Promise<{ botId: string; missing: BotCreationState["missing"] }>) => {
       creation = next;
+    },
+    status: (status: "connected" | "disconnected") => {
+      state = { ...state, connection: { ...state.connection, status } };
+      return revise();
     },
     reconnect: (gatewayId: string) => {
       const connection = { ...state.connection, gatewayId, target: state.connection.target + 1 };
@@ -325,8 +346,12 @@ async function sheet(
       state = { ...state, accounts: { ...state.accounts, creation: next } };
       return revise();
     },
-    setAccounts: (next: GatewayAccount[]) => {
-      state = { ...state, accounts: { ...state.accounts, accounts: next } };
+    setAccounts: (next: GatewayAccount[], engineAgents = state.engineAgents) => {
+      state = {
+        ...state,
+        ...(engineAgents && { engineAgents }),
+        accounts: { ...state.accounts, accounts: next },
+      };
       return revise();
     },
     refreshResult: (next: Promise<void> | null) => {
@@ -346,6 +371,333 @@ async function sheet(
     },
   };
 }
+
+describe("New bot after a restart", () => {
+  const open = async (
+    storage: ReturnType<typeof memoryStorage>,
+    options?: Parameters<typeof sheet>[2],
+  ) => {
+    await act(async () => drawn.pop()?.unmount());
+    return sheet("openai/model", true, { engine: true, storage, ...options });
+  };
+  const fill = async (storage: ReturnType<typeof memoryStorage>) => {
+    const ui = await open(storage);
+    await ui.type("Fern");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-ask-first-full");
+    return ui;
+  };
+
+  it.each(["Next", "Create"])(
+    "#8387: a full Keychain at %s warns and the last saved draft already has the receipt id",
+    async (at) => {
+      const storage = memoryStorage();
+      const ui = await open(storage);
+      await ui.type("Fern");
+      await ui.job();
+      if (at === "Create") await ui.press("new-bot-next");
+      vi.spyOn(storage, "set").mockRejectedValue(new Error("Full"));
+      if (at === "Next") await ui.press("new-bot-next");
+      ui.send.mockImplementation(engineCreates(ui.send.getMockImplementation()!));
+      await ui.press("new-bot-create");
+      const commandId = creates(ui.send)[0]!.commandId;
+      expect(ui.text()).toContain("Couldn't save");
+      const back = await open(storage, { receipt: { kind: "none" } });
+      expect(back.send).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "readBotMade", commandId }),
+      );
+      if (at === "Next") await back.press("new-bot-next");
+      await back.press("new-bot-create");
+      expect(creates(back.send)).toMatchObject([{ commandId }]);
+    },
+  );
+
+  it("#8387: the fields wait for the Keychain and opening a card meanwhile preserves the personal draft", async () => {
+    const storage = memoryStorage();
+    await fill(storage);
+    const read = Promise.withResolvers<string>();
+    vi.spyOn(storage, "get").mockReturnValueOnce(read.promise);
+    const ui = await open(storage);
+    expect(ui.text()).not.toContain("new-bot-name");
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await act(async () => {
+      read.resolve(storage.data.get(DRAFTS_KEY)!);
+      await ui.kept.ready;
+    });
+    expect(ui.host("new-bot-name").props.value).toBe("Maple");
+    await ui.leave();
+    const back = await open(storage);
+    await back.press("new-bot-back");
+    expect(back.host("new-bot-name").props.value).toBe("Fern");
+  });
+
+  it("#8387: repeated Keychain read failures still let Create reach the computer", async () => {
+    const storage = memoryStorage();
+    vi.spyOn(storage, "get").mockRejectedValue(new Error("Unavailable"));
+    const ui = await open(storage);
+    await ui.type("Fern");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(creates(ui.send)).toMatchObject([{ name: "Fern" }]);
+    expect(ui.created).toHaveBeenCalledOnce();
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("#8387: a successful Keychain read saves edits made while it was unavailable without another edit", async () => {
+    const storage = memoryStorage();
+    const read = vi.spyOn(storage, "get").mockRejectedValue(new Error("Unavailable"));
+    const ui = await open(storage);
+    await ui.type("Fern");
+    await ui.job();
+    expect(storage.data.size).toBe(0);
+    read.mockRestore();
+    await act(async () => ui.kept.reload());
+    const back = await open(storage);
+    expect(back.host("new-bot-name").props.value).toBe("Fern");
+    expect(back.host("new-bot-job").props.value).toBe(JOB);
+  });
+
+  it("#8387: a credential in one card leaves another card and the personal draft on disk", async () => {
+    const storage = memoryStorage();
+    const ui = await open(storage, { redact: (text) => text.replaceAll("held-code", "••••") });
+    await ui.type("Fern");
+    const card = { name: "Maple", job: JOB, proposal: SUGGESTION };
+    await ui.suggest(card);
+    await ui.type("Rowan");
+    await ui.leave();
+    await ui.suggest({ ...card, proposal: { ...SUGGESTION, proposalId: "other" } });
+    await ui.job("Check held-code");
+    expect(storage.data.get(DRAFTS_KEY) ?? "").not.toContain("held-code");
+    const back = await open(storage);
+    expect(back.host("new-bot-name").props.value).toBe("Fern");
+    await back.suggest(card);
+    expect(back.host("new-bot-name").props.value).toBe("Rowan");
+  });
+
+  it("#8387: a lost answer is checked after the request ends and again on reconnect", async () => {
+    const storage = memoryStorage();
+    const ui = await fill(storage);
+    const answer = Promise.withResolvers<never>();
+    ui.creation(answer.promise);
+    await ui.press("new-bot-create");
+    const commandId = creates(ui.send)[0]!.commandId;
+    const read = expect.objectContaining({ type: "readBotMade", commandId });
+    expect(ui.send).not.toHaveBeenCalledWith(read);
+    await act(async () => answer.reject(new OutcomeUnknownError()));
+    expect(ui.send).toHaveBeenCalledWith(read);
+    await ui.status("disconnected");
+    const send = ui.send.getMockImplementation()!;
+    ui.send.mockImplementation(async (command) =>
+      command.type === "readBotMade" ? { kind: "made", botId: "fern" } : send(command),
+    );
+    await ui.status("connected");
+    expect(ui.host("new-bot-name").props.value).toBe("");
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("#8387: refused suggestions stay bounded and never displace the personal draft", async () => {
+    const storage = memoryStorage();
+    const ui = await open(storage);
+    await ui.type("Fern");
+    for (let i = 0; i <= MAX_DRAFTS; i++) {
+      await ui.suggest({
+        name: "Maple " + i,
+        job: JOB,
+        proposal: { ...SUGGESTION, proposalId: String(i) },
+      });
+      await ui.press("new-bot-next");
+      ui.send.mockRejectedValueOnce(new Error(BOT_PROPOSAL_ANSWERED));
+      await ui.press("new-bot-create");
+      await ui.leave();
+    }
+    const kept = storage.data.get(DRAFTS_KEY)!;
+    expect(kept).toContain("Fern");
+    expect(kept).not.toContain('"Maple 0"');
+    const back = await open(storage);
+    await back.press("new-bot-back");
+    expect(back.host("new-bot-name").props.value).toBe("Maple " + MAX_DRAFTS);
+  });
+
+  it("#8387: New bot keeps the step, name, job, look, account and permissions only on its computer and pairing", async () => {
+    const storage = memoryStorage();
+    const connection = { pairingId: "phone" };
+    const ui = await open(storage, { connection });
+    await ui.type("Fern");
+    await ui.job();
+    await ui.press("new-bot-picture");
+    await ui.press("creature-teal");
+    const picture = ui.picture();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-ask-first-full");
+    await ui.leave();
+    for (const other of [{ ...connection, gatewayId: "shed" }, { pairingId: "again" }]) {
+      const away = await open(storage, { connection: other });
+      expect(away.host("new-bot-name").props.value).toBe("");
+    }
+    const back = await open(storage, {
+      connection,
+      accounts: [account, { ...account, id: "openai:other", label: "Other" }],
+    });
+    expect(back.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
+    expect(back.radio("Let it work without asking").props.accessibilityState.checked).toBe(true);
+    await back.press("new-bot-back");
+    expect(back.host("new-bot-name").props.value).toBe("Fern");
+    expect(back.host("new-bot-job").props.value).toBe(JOB);
+    expect(back.picture()).toEqual(picture);
+  });
+
+  it("#8387: only a chosen picture starts a draft, and making its bot clears it", async () => {
+    const storage = memoryStorage();
+    const ui = await open(storage);
+    expect(storage.data.size).toBe(0);
+    await ui.press("new-bot-picture");
+    await ui.press("creature-teal");
+    const picture = ui.picture();
+    const back = await open(storage);
+    expect(back.picture()).toEqual(picture);
+    await back.job();
+    await back.press("new-bot-next");
+    await back.press("new-bot-create");
+    expect(back.created).toHaveBeenCalledOnce();
+    expect(storage.data.size).toBe(0);
+    expect((await open(storage)).picture()).not.toEqual(picture);
+  });
+
+  it("#8387: a suggestion keeps its edits on its card and making it uncovers the earlier draft", async () => {
+    const storage = memoryStorage();
+    const ui = await open(storage);
+    await ui.type("Fern");
+    const suggestion = { name: "Maple", job: JOB, proposal: SUGGESTION };
+    await ui.suggest(suggestion);
+    await ui.type("Willow");
+    await ui.leave();
+    const back = await open(storage);
+    await back.suggest(suggestion);
+    expect(back.host("new-bot-name").props.value).toBe("Willow");
+    const active = await open(storage);
+    await active.press("new-bot-next");
+    await active.press("new-bot-create");
+    expect(creates(active.send)).toMatchObject([{ name: "Willow", proposal: SUGGESTION }]);
+    const own = await open(storage);
+    expect(own.host("new-bot-name").props.value).toBe("Fern");
+    await own.suggest(suggestion);
+    expect(own.host("new-bot-name").props.value).toBe("Maple");
+  });
+
+  it("#8387: a Create still waiting when the phone closes is checked by id and cleared when made", async () => {
+    const storage = memoryStorage();
+    const ui = await fill(storage);
+    ui.creation(new Promise(() => {}));
+    await ui.press("new-bot-create");
+    const back = await open(storage, { receipt: { kind: "made", botId: "fern" } });
+    expect(back.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "readBotMade",
+        commandId: creates(ui.send)[0]!.commandId,
+      }),
+    );
+    expect(creates(back.send)).toEqual([]);
+    expect(back.host("new-bot-name").props.value).toBe("");
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("#8387: a lost answer with no receipt yet retries under the original Create id after restart", async () => {
+    const storage = memoryStorage();
+    const ui = await fill(storage);
+    ui.send.mockImplementation(engineCreates(ui.send.getMockImplementation()!));
+    await ui.press("new-bot-create");
+    const back = await open(storage, {
+      receipt: { kind: "none" },
+      accounts: [{ ...account, id: "openai:another" }],
+    });
+    await back.press("new-bot-create");
+    expect(creates(back.send)).toMatchObject([{ commandId: creates(ui.send)[0]!.commandId }]);
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("#8387: a refused Create leaves the words for a fresh try", async () => {
+    const storage = memoryStorage();
+    const ui = await fill(storage);
+    ui.send.mockRejectedValueOnce(new Error("Name taken."));
+    await ui.press("new-bot-create");
+    const back = await open(storage);
+    await back.press("new-bot-create");
+    expect(creates(back.send)[0]!.name).toBe("Fern");
+    expect(creates(back.send)[0]!.commandId).not.toBe(creates(ui.send)[0]!.commandId);
+  });
+
+  it.each(["account", "program"])(
+    "#8387: a vanished %s takes its permission with it",
+    async (gone) => {
+      const storage = memoryStorage();
+      await fill(storage);
+      const other = { ...account, id: "openai:other", label: "Other" };
+      const accounts = gone === "account" ? [other] : [other, { ...account, status: "not-found" }];
+      const back = await open(storage, { accounts });
+      expect(back.radio("OpenAI · Other").props.accessibilityState.checked).toBe(true);
+      expect(back.radio("Ask me first").props.accessibilityState.checked).toBe(true);
+      await back.press("new-bot-create");
+      expect(creates(back.send)).toMatchObject([{ account: other.id, permissions: "ask" }]);
+    },
+  );
+
+  it("#8387: forgetting a computer removes its draft and its suggestions", async () => {
+    const storage = memoryStorage();
+    const ui = await fill(storage);
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.leave();
+    const back = await open(storage);
+    expect(back.text()).toContain("new-bot-create");
+    await act(async () => back.kept.forgetGateway(stamp.gatewayId));
+    expect(storage.data.size).toBe(0);
+    expect((await open(storage)).host("new-bot-name").props.value).toBe("");
+  });
+
+  it("#8387: damaged and older forms leave New bot usable and other drafts intact", async () => {
+    const storage = memoryStorage();
+    const ui = await fill(storage);
+    await act(async () => ui.kept.set("gateway-1|chat", "Earlier"));
+    const kept = storage.data.get(DRAFTS_KEY)!;
+    expect(kept).toContain("Fern");
+    for (const broken of [kept.replace('"Fern"', "42"), kept.replace('"step"', '"oldStep"')]) {
+      storage.data.set(DRAFTS_KEY, broken);
+      const back = await open(storage);
+      expect(back.host("new-bot-name").props.value).toBe("");
+      expect(back.kept.get("gateway-1|chat")).toBe("Earlier");
+      await back.type("Oak");
+    }
+  });
+
+  it("#8387: New bot keeps only the account id and leaves a credential in memory only", async () => {
+    const storage = memoryStorage();
+    const ui = await open(storage, { accounts: [{ ...account, label: "Private label" }] });
+    await ui.type("Fern");
+    await ui.job();
+    await ui.press("new-bot-next");
+    expect(storage.data.get(DRAFTS_KEY)).toContain(account.id);
+    expect(storage.data.get(DRAFTS_KEY)).not.toContain("Private label");
+    const back = await open(storage, { redact: (text) => text.replaceAll("held-code", "••••") });
+    await back.press("new-bot-back");
+    await back.job("Check held-code");
+    expect(back.host("new-bot-job").props.value).toBe("Check held-code");
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("#8387: a full store still lets the person edit and create a restored bot", async () => {
+    const storage = memoryStorage();
+    await fill(storage);
+    const back = await open(storage);
+    vi.spyOn(storage, "set").mockRejectedValue(new Error("Full"));
+    await back.press("new-bot-back");
+    await back.type("Oak");
+    await back.press("new-bot-next");
+    await back.press("new-bot-create");
+    expect(creates(back.send)).toMatchObject([{ name: "Oak" }]);
+    expect(back.created).toHaveBeenCalledOnce();
+  });
+});
 
 describe("New bot on iPhone", () => {
   it("F-035: a random look can be any creature, part and colour the picker offers", () => {
@@ -460,7 +812,16 @@ describe("New bot on iPhone", () => {
     expect(100 + bottom - at).toBeLessThanOrEqual(400);
   });
 
-  it("F-035: each family offers its own parts and fourteen colours in order, and every choice reaches the live picture", async () => {
+  it("#7848: Change picture shows Color and gives VoiceOver the same group name", async () => {
+    const ui = await sheet("openai/model");
+    await ui.press("new-bot-picture");
+    const group = drawn
+      .at(-1)!
+      .root.findByProps({ accessibilityRole: "radiogroup", accessibilityLabel: "Color" });
+    expect(group.findByProps({ accessibilityRole: "header" }).props.children).toBe("Color");
+  });
+
+  it("F-035: each family offers its own parts and fourteen colors in order, and every choice reaches the live picture", async () => {
     const ui = await sheet("openai/model");
     expect(ui.face()).toMatchObject({ size: 104, centred: true });
     await ui.press("new-bot-picture");
@@ -941,6 +1302,23 @@ describe("New bot on iPhone", () => {
     expect(ui.host("new-bot-create").props.disabled).toBe(false);
   });
 
+  it("#8522: an account you added is checked as New bot opens, and Create turns on once it is", async () => {
+    const work = { ...account, id: "openai:work", title: "Work" };
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [{ ...work, ownSignIn: "unchecked" }],
+    });
+    expect(ui.send).toHaveBeenCalledWith({ type: "refreshAccounts", named: true });
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+    expect(ui.text()).toContain("hasn't been checked yet, so it can't run this bot.");
+    await ui.setAccounts([{ ...work, ownSignIn: "ready" }]);
+    expect(ui.host("new-bot-create").props.disabled).toBe(false);
+    expect(ui.text()).not.toContain("hasn't been checked yet");
+  });
+
   it("#5572: on the engine an account whose agent can't answer says why on its row and can't be chosen, and one chosen that stops answering keeps Create off and says why", async () => {
     const plan = (provider: string, status: string) => ({
       ...account,
@@ -1213,6 +1591,48 @@ describe("New bot on iPhone", () => {
     expect(ui.created).toHaveBeenCalledOnce();
   });
 
+  it("#8274: reopening New bot resumes a refused suggestion before the draft it put aside", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    await ui.type("Fern");
+    await ui.job("Tends the orchard.");
+    await ui.leave();
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.type("Willow");
+    await ui.job("Plans the week.");
+    await ui.press("new-bot-next");
+    ui.send.mockRejectedValueOnce(new Error(BOT_PROPOSAL_ANSWERED));
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain(BOT_PROPOSAL_ANSWERED);
+    await ui.leave();
+    await ui.setOpen(true);
+    await ui.press("new-bot-create");
+    const retry = creates(ui.send).at(-1);
+    expect(retry).toMatchObject({ name: "Willow", job: "Plans the week." });
+    expect(retry).not.toHaveProperty("proposal");
+    await ui.leave();
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+    expect(ui.host("new-bot-job").props.value).toBe("Tends the orchard.");
+  });
+
+  it("#8274: creating an ordinary bot after a suggestion is refused restores my own New bot draft", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    await ui.type("Fern");
+    await ui.job("Tends the orchard.");
+    await ui.leave();
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.press("new-bot-next");
+    ui.send.mockRejectedValueOnce(new Error(BOT_PROPOSAL_ANSWERED));
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain(BOT_PROPOSAL_ANSWERED);
+    await ui.press("new-bot-create");
+    expect(ui.created).toHaveBeenCalledOnce();
+    await ui.leave();
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+    expect(ui.host("new-bot-job").props.value).toBe("Tends the orchard.");
+  });
+
   it("#5777: a suggestion goes when New bot is left or makes its bot, and the person's own draft is there again", async () => {
     const ui = await sheet("openai/model", true, { engine: true });
     await ui.type("Fern");
@@ -1280,7 +1700,10 @@ describe("New bot on iPhone", () => {
     const reading = Promise.withResolvers<void>();
     ui.refreshResult(reading.promise);
     await ui.press("new-bot-refresh-accounts");
-    expect(ui.send).toHaveBeenCalledExactlyOnceWith({ type: "refreshAccounts" });
+    expect(ui.send).toHaveBeenCalledExactlyOnceWith({
+      type: "refreshAccounts",
+      named: true,
+    });
     expect(ui.host("new-bot-refresh-accounts").props.accessibilityLabel).toBe(READING_ACCOUNTS);
     expect(ui.host("new-bot-refresh-accounts").props.accessibilityState).toEqual({
       disabled: true,
@@ -1474,5 +1897,261 @@ describe("#5740: OpenCode's free models in New bot on iPhone", () => {
       "Not set up. Only the owner can do this.",
     );
     expect(ui.text()).not.toContain("Use free models");
+  });
+});
+
+describe("Setting up an agent in New bot", () => {
+  const codex = { ...account, id: "codex:codex", provider: "codex", status: "not-found" } as const;
+  const missing = {
+    agent: "codex",
+    state: "not-found",
+    canInstall: true,
+    installCommand: "install codex",
+  } as EngineAgent;
+  const open = async (engineAgents: EngineAgent[], connection = {}) => {
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [codex],
+      engineAgents,
+      connection,
+      models: [
+        {
+          provider: "codex",
+          id: "model",
+          name: null,
+          available: true,
+          levels: [],
+          defaultLevel: null,
+        },
+      ],
+    });
+    await ui.type("Pip");
+    await ui.job();
+    const face = ui.picture();
+    await ui.press("new-bot-next");
+    return { ...ui, face };
+  };
+
+  it("#8262: choosing Claude after setup keeps that choice when only Codex can answer later", async () => {
+    const ui = await open([missing]);
+    const ready = { ...codex, status: "ok" } as const;
+    const claude = { ...ready, id: "claude:claude", provider: "claude" };
+    await ui.setAccounts([ready, claude]);
+    await act(async () => ui.radio("Claude").props.onPress({ nativeEvent: {} }));
+    expect(ui.radio("Claude").props.accessibilityState.checked).toBe(true);
+    await ui.setAccounts([ready, { ...claude, status: "missing" }]);
+    expect(ui.radio("Claude").props.accessibilityState.checked).toBe(true);
+    expect(ui.radio("Codex").props.accessibilityState.checked).toBe(false);
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+  });
+
+  it("#8262: New bot keeps the device code when another agent becomes ready during sign-in", async () => {
+    const row = { ...missing, state: "not-signed-in", canSignIn: true } as const;
+    const ui = await open([row]);
+    ui.send.mockResolvedValueOnce({
+      result: "started",
+      way: "device",
+      id: "s1",
+      code: "ABCD-5678",
+      url: "https://example.invalid/code",
+      expiresAt: Date.now() + 60_000,
+    });
+    await ui.press("setup-sign-in-codex");
+    const claude = { ...codex, id: "claude:claude", provider: "claude", status: "ok" } as const;
+    await ui.setAccounts([{ ...codex, status: "missing" }, claude], [{ ...row, signingIn: true }]);
+    expect(ui.text()).toContain("ABCD-5678");
+    await ui.setAccounts(
+      [{ ...codex, status: "ok" }, claude],
+      [{ ...row, state: "ready", lastSignInId: "s1", lastSignIn: "finished" }],
+    );
+    expect(ui.text()).not.toContain("ABCD-5678");
+    expect(ui.radio("Claude").props.accessibilityState.checked).toBe(false);
+  });
+
+  it("#8262: losing the reply to a pasted code stops that sign-in by reference and offers a fresh start without resending the code", async () => {
+    const row = { agent: "claude", state: "not-signed-in", canSignIn: true } as EngineAgent;
+    const ui = await open([row], { clientId: "phone" });
+    const start = {
+      result: "started",
+      way: "paste",
+      id: "s1",
+      url: "https://example.invalid/sign-in",
+      expiresAt: Date.now() + 60_000,
+    };
+    ui.send.mockResolvedValueOnce(start);
+    await ui.press("setup-sign-in-claude");
+    const sent = (type: BridgeCommand["type"]) =>
+      ui.send.mock.calls.map(([cmd]) => cmd).filter((cmd) => cmd.type === type);
+    const first = sent("signInAgent")[0]!;
+    expect(first).toMatchObject({ agent: "claude", away: true, ref: expect.any(String) });
+    await ui.setAccounts(
+      [{ ...codex, provider: "claude", id: "claude:claude", status: "missing" }],
+      [{ ...row, signingIn: true, signingInId: "s1" }],
+    );
+    await act(async () => ui.host("setup-paste").props.onChangeText("code-456"));
+    const reply = Promise.withResolvers<unknown>();
+    ui.send.mockImplementationOnce(() => reply.promise);
+    await ui.press("setup-send");
+    await ui.status("disconnected");
+    await act(async () => reply.reject(new Error("Connection lost")));
+    await ui.status("connected");
+    expect(sent("stopAgentSignIn")).toEqual([{ ...first, type: "stopAgentSignIn" }]);
+    expect(ui.host("setup-sign-in-claude").props.disabled).toBe(false);
+    ui.send.mockResolvedValueOnce({ ...start, id: "s2" });
+    await ui.press("setup-sign-in-claude");
+    expect(sent("signInAgent")).toHaveLength(2);
+    expect(ui.host("setup-paste").props.value).toBe("");
+    expect(sent("sendAgentSignInCode")).toEqual([
+      { type: "sendAgentSignInCode", agent: "claude", code: "code-456" },
+    ]);
+  });
+
+  it("#8262: New bot installs once, signs in by device code and continues with the same name, job and picture only once ready", async () => {
+    const ui = await open([missing]);
+    expect(ui.text()).not.toContain("in Clawtrate on your computer");
+    const install = ui.host("setup-install-codex");
+    expect(install.props.accessibilityLabel).toBe("Install Codex on Garden Mac");
+    const answer = Promise.withResolvers<unknown>();
+    ui.send.mockImplementationOnce(() => answer.promise);
+    await act(async () => {
+      install.props.onPress({ nativeEvent: {} });
+      install.props.onPress({ nativeEvent: {} });
+    });
+    expect(ui.send.mock.calls.filter(([cmd]) => cmd.type === "installAgent")).toEqual([
+      [{ type: "installAgent", agent: "codex" }],
+    ]);
+    await act(async () => answer.resolve({ result: "installed" }));
+    expect(ui.send).toHaveBeenLastCalledWith({ type: "refreshAccounts", fresh: true });
+    const found = { ...missing, state: "not-signed-in", canSignIn: true } as const;
+    await ui.setAccounts([{ ...codex, status: "missing" }], [found]);
+    ui.send.mockResolvedValueOnce({
+      result: "started",
+      way: "device",
+      id: "s1",
+      url: "https://example.invalid/code",
+      code: "ABCD-1234",
+      expiresAt: Date.now() + 60_000,
+    });
+    const signIn = ui.host("setup-sign-in-codex");
+    await act(async () => {
+      signIn.props.onPress({ nativeEvent: {} });
+      signIn.props.onPress({ nativeEvent: {} });
+    });
+    expect(ui.send.mock.calls.filter(([cmd]) => cmd.type === "signInAgent")).toEqual([
+      [{ type: "signInAgent", agent: "codex", away: true }],
+    ]);
+    expect(ui.text()).toContain("ABCD-1234");
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+    await ui.setAccounts(
+      [{ ...codex, status: "ok" }],
+      [{ ...found, state: "ready", lastSignInId: "s1", lastSignIn: "finished" }],
+    );
+    expect(ui.text()).not.toContain("ABCD-1234");
+    expect(ui.radio("Codex").props.accessibilityState.checked).toBe(true);
+    await ui.press("new-bot-create");
+    const [made] = creates(ui.send);
+    expect(made).toMatchObject({ name: "Pip", job: JOB, account: "codex:codex" });
+    expect(choiceFromPicture(made!.avatar)).toEqual(ui.face);
+  });
+
+  it("#8262: Kiro asks which account to sign in with and never starts it on a different computer", async () => {
+    const rows = [
+      {
+        agent: "kiro",
+        state: "not-signed-in",
+        signsInBy: "code",
+        signInAccounts: ["github", "google"],
+      } as EngineAgent,
+    ];
+    const ui = await open(rows);
+    await ui.press("setup-sign-in-kiro");
+    const [sheet, choose] = chooser.mock.calls.at(-1)!;
+    expect(sheet.options).toEqual(["GitHub", "Google", "Cancel"]);
+    await ui.reconnect("another");
+    await act(async () => choose(0));
+    expect(ui.send.mock.calls.some(([cmd]) => cmd.type === "signInAgent")).toBe(false);
+    const back = await open(rows);
+    await back.press("setup-sign-in-kiro");
+    back.send.mockResolvedValueOnce({ result: "failed", reason: "other", line: "Try later." });
+    await act(async () => chooser.mock.calls.at(-1)![1](1));
+    expect(back.send).toHaveBeenLastCalledWith({
+      type: "signInAgent",
+      agent: "kiro",
+      away: true,
+      account: "google",
+    });
+    expect(back.text()).toContain("Try later.");
+  });
+
+  it("#8262: choosing free models in setup goes once and only to the computer that offered them", async () => {
+    const row = { agent: "opencode", state: "unknown", freeModels: "offered" } as EngineAgent;
+    const ui = await open([row]);
+    await ui.setAccounts([
+      {
+        ...codex,
+        provider: "opencode",
+        id: "opencode:opencode",
+        status: "unknown",
+        freeModels: "offered",
+      },
+    ]);
+    const use = ui.host("setup-free-models-use").props;
+    await act(async () => {
+      use.onPress({ nativeEvent: {} });
+      use.onPress({ nativeEvent: {} });
+    });
+    await ui.reconnect("another");
+    await act(async () => use.onPress({ nativeEvent: {} }));
+    expect(ui.send.mock.calls.filter(([cmd]) => cmd.type === "useFreeModels")).toHaveLength(1);
+  });
+
+  it("#8262: manual setup names the computer, offers both commands and checks again, while a manager sees who can set it up", async () => {
+    dimensions.fontScale = 3;
+    const rows = [
+      { ...missing, canInstall: false },
+      { agent: "kiro", state: "not-signed-in", signInCommand: "kiro-cli login" } as EngineAgent,
+    ];
+    const ui = await open(rows);
+    expect(ui.text()).not.toContain("setup-install-codex");
+    expect(ui.text()).not.toContain("setup-sign-in-kiro");
+    expect(ui.host("setup-copy-kiro").props.accessibilityLabel).toBe("Copy kiro-cli login");
+    expect(ui.host("setup-copy-codex").props.accessibilityLabel).toBe("Copy install codex");
+    await ui.press("setup-check");
+    expect(ui.send).toHaveBeenLastCalledWith({ type: "refreshAccounts", fresh: true });
+    for (const access of [{ cantRunComputer: true }, { canManage: false }, { onlyReads: true }]) {
+      const other = await open([missing], access);
+      expect(other.text()).toContain("Only the owner can do this.");
+      expect(other.text()).not.toContain("setup-install-codex");
+    }
+  });
+
+  it("#8262: setup follows an install elsewhere, offers Update before sign-in and leaves a late press on its original computer", async () => {
+    const ui = await open([{ ...missing, installStep: "download" }]);
+    expect(ui.text()).toContain("Downloading Codex");
+    expect(ui.text()).not.toContain("setup-install-codex");
+    await ui.setAccounts(
+      [codex],
+      [
+        {
+          ...missing,
+          state: "not-signed-in",
+          canSignIn: true,
+          programNeeds: "runs",
+          canUpdate: true,
+        },
+      ],
+    );
+    expect(ui.host("update-codex").props.disabled).toBe(false);
+    expect(ui.text()).not.toContain("setup-sign-in-codex");
+    await ui.setAccounts([codex], [missing]);
+    const install = ui.host("setup-install-codex").props;
+    ui.send.mockResolvedValueOnce({ result: "failed", reason: "download-failed" });
+    await ui.press("setup-install-codex");
+    expect(ui.text()).toContain("The download didn't finish.");
+    expect(ui.text()).toContain("Copy install codex");
+    await ui.reconnect("other");
+    ui.send.mockClear();
+    await act(async () => install.onPress({ nativeEvent: {} }));
+    expect(ui.send).not.toHaveBeenCalled();
   });
 });

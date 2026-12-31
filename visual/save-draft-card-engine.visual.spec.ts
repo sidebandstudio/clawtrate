@@ -172,7 +172,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       const card = await show(page, DRAFT);
-      await card.getByRole("button", { name: "Save draft" }).focus();
+      const save = card.getByRole("button", { name: "Save draft" });
+      await expect(save).toBeEnabled();
+      await save.focus();
       await page.keyboard.press("Enter");
       await expect
         .poll(() =>

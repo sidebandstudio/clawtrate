@@ -14,6 +14,29 @@ const reply = (transcript: Transcript | undefined, text: string) =>
   ) ?? [];
 
 describe("chat on the engine", () => {
+  it("#8104: Codex Skip after Stop dismisses the question without sending a new message", async () => {
+    const command = vi.fn();
+    const options = [
+      { id: "1", label: "decline" },
+      { id: "decline", label: "Skip" },
+    ];
+    const request = { id: "q", turnId: "old", kind: "question", status: "open", options };
+    const turns = [{ id: "old", status: "stopped", stopRequested: true }];
+    const viewer = {
+      client: { command, record: () => ({ requests: [request], turns }) },
+      mine: (key: string) => key,
+    } as unknown as Viewer;
+    const press = { type: "answerQuestion", key: "task", questionId: "old:q" } as const;
+    const ids = { turnId: "old", requestId: "q" };
+    for (const choice of [{ option: 1 }, { option: 0 }, "Skip"])
+      await TASK_COMMANDS.answerQuestion({ ...press, answers: { answer: [choice] } }, viewer);
+    expect(command.mock.calls).toEqual([
+      ["request.skip", ids],
+      ["request.answer", { ...ids, answer: { optionId: "1" } }],
+      ["request.answer", { ...ids, answer: { text: "Skip" } }],
+    ]);
+  });
+
   it("#6447: a private answer goes only to an open question of a run that still waits", async () => {
     const command = vi.fn((_kind: string, _payload: object, _id: string) => {});
     const request = {
@@ -90,6 +113,47 @@ describe("chat on the engine", () => {
     expect([times("stand-in-words"), times("Plain words")]).toEqual([1, 2]);
     expect(await ended).toBe("OutcomeUnknownError");
     requests.fail();
+  });
+
+  it("#5718: a scoped yes echoes the displayed folder as one use on the wire, never a generic always", async () => {
+    const command = vi.fn();
+    const readScope = { kind: "read_folder", path: "/work/May" } as const;
+    const request = {
+      id: "read",
+      turnId: "run",
+      kind: "approval",
+      status: "open",
+      action: { kind: "tool", tool: "Read", readScope },
+      options: [
+        { id: "allow_once", label: "Allow once" },
+        { id: "decline", label: "Decline" },
+      ],
+    };
+    const viewer = {
+      client: { command, record: () => ({ requests: [request] }) },
+      mine: (key: string) => key,
+    } as unknown as Viewer;
+    const yes = {
+      type: "resolveApproval",
+      key: "task",
+      approvalId: "run:read",
+      decision: "allow-always",
+      expiresInDays: null,
+    } as const;
+    await expect(TASK_COMMANDS.resolveApproval(yes, viewer)).rejects.toThrow();
+    await expect(
+      TASK_COMMANDS.resolveApproval({ ...yes, readScope: { ...readScope, path: "/work" } }, viewer),
+    ).rejects.toThrow();
+    await TASK_COMMANDS.resolveApproval({ ...yes, readScope }, viewer);
+    expect(command).toHaveBeenCalledWith("request.answer", {
+      turnId: "run",
+      requestId: "read",
+      answer: { optionId: "allow_once", readScope },
+    });
+    Object.assign(request, { action: { kind: "tool", tool: "Read", exact: true } });
+    await expect(TASK_COMMANDS.resolveApproval({ ...yes, readScope }, viewer)).rejects.toThrow();
+    await expect(TASK_COMMANDS.resolveApproval(yes, viewer)).rejects.toThrow();
+    expect(command).toHaveBeenCalledTimes(1);
   });
 
   it("#3348: the Allow button and the live card must agree about installing Clawtrate", async () => {

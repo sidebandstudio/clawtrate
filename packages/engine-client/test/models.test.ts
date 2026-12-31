@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
 import { MODEL_REFUSED_LINE } from "../../engine/src/turns/runner.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { machineCatalog } from "../src/fold/accounts.ts";
 import { accountIdOf } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -42,6 +43,35 @@ const replied = (transcript: Transcript | undefined, text: string) =>
   ) === true;
 
 describe("models on the engine", () => {
+  it("#7125: the catalog carries each reported price and leaves an older engine's price absent", () => {
+    const model = {
+      id: "opencode/demo",
+      name: "Demo",
+      isDefault: false,
+      efforts: [],
+      defaultEffort: null,
+      fast: false,
+    };
+    const rows = machineCatalog([
+      {
+        agent: "opencode",
+        models: [
+          { ...model, price: "free" },
+          { ...model, id: "opencode/paid", price: "paid" },
+          { ...model, id: "opencode/unsaid", price: "unknown" },
+          { ...model, id: "opencode/older" },
+        ],
+      },
+    ]);
+    expect(rows.map((each) => each.price)).toEqual([
+      undefined,
+      "free",
+      "paid",
+      "unknown",
+      undefined,
+    ]);
+  });
+
   it("folds an agent's listed models into its accounts, its default first", async () => {
     const { address } = await engine([], listing(LISTED));
     const me = await peer(address);

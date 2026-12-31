@@ -371,7 +371,7 @@ test("#3783: a question left open while another run goes still waits after it, t
     await row.click();
     const question = page.getByTestId("question-card");
     await expect(question).toContainText("Which bed should I water?");
-    await expect(question.getByRole("radio", { name: "North bed" })).toBeEnabled();
+    await expect(question.getByRole("button", { name: "North bed" })).toBeEnabled();
   } finally {
     notified.stop();
     here.close();
@@ -429,7 +429,7 @@ test("#3783: a connector call and a Mac approval are only previews in the list: 
     const connector = need(page, CONNECTOR.prompt);
     const mac = need(page, MAC_ASK);
     await expect(connector).toHaveAccessibleName(
-      `Approval: ${CONNECTOR.prompt} Allowing lets Sedum use mail's send. From Sedum · Main. Opens the task to answer.`,
+      `Approval: ${CONNECTOR.prompt} Allowing lets Sedum use mail: send. From Sedum · Main. Opens the task to answer.`,
     );
     await expect(mac).toHaveAccessibleName(
       `Approval: ${MAC_ASK} Allowing lets Sedum see this Mac’s screen, click and type. From Sedum · Tidy the desktop. Opens the task to answer.`,

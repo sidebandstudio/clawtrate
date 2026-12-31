@@ -11,10 +11,11 @@ import {
   type ConnectionState,
   type Routine,
   type RoutineRun,
+  type RoutineRunNow,
   type Task,
 } from "@clawtrate/core";
 import { createElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { TEAM_HOLD } from "../src/routines/words.ts";
@@ -89,6 +90,8 @@ async function shown(
   first: ClawtrateState,
   { nav: at = {}, phone = false }: { nav?: Partial<RoutinesNav>; phone?: boolean } = {},
   runs: RoutineRun[] = [stopped],
+  review?: () => Promise<unknown>,
+  result: RoutineRunNow = { status: "started", runId: "first" },
 ) {
   let state = first;
   let nav: RoutinesNav = { ...ROUTINES_HOME, ...at };
@@ -101,10 +104,11 @@ async function shown(
     subscribe: () => () => {},
     invoke: async (command: BridgeCommand) => {
       sent.push(command);
+      if (command.type === "readRoutine" && command.review && review) return review();
       if (command.type === "readUnreadRoutines") return [];
       if (command.type === "setRoutineEnabled") return { status: "refused", error: CHANGED };
       if (command.type === "readRoutineRuns") return { runs, nextOffset: null };
-      if (command.type === "runRoutineNow") return { status: "started", runId: "first" };
+      if (command.type === "runRoutineNow") return result;
       // An engine from before it could check: the page is as it was then.
       if (command.type === "readRoutineTeam") return { status: "unsupported" };
       // Nothing else is known here: a read of it stays out.
@@ -128,6 +132,8 @@ async function shown(
     ...{ addEventListener: () => {}, removeEventListener: () => {} },
     ...{ showModal: () => {}, close: () => {}, hasAttribute: () => false },
     getClientRects: () => [],
+    getBoundingClientRect: () => ({ right: 320, bottom: 100 }),
+    matches: () => false,
   });
   let tree!: ReturnType<typeof create>;
   await act(async () => void (tree = create(element(), { createNodeMock })));
@@ -142,7 +148,8 @@ async function shown(
     text: () => drawnText(tree.root),
     said: (id: string) => all(id).map(textOf),
     press: async (button: Instance) => {
-      await act(async () => (button.props.onClick as (event: unknown) => void)({}));
+      const currentTarget = createNodeMock({ type: "button" });
+      await act(async () => (button.props.onClick as (event: unknown) => void)({ currentTarget }));
       await draw();
     },
     named: (name: string, within?: Instance) =>
@@ -371,4 +378,114 @@ it("#6709: a paused routine explains its new task, then opens the chat made by R
     await view.press(view.named("Runs in “Private garden plans”"));
     expect(view.chats).toEqual(["otto:new", "otto:new", "otto:garden"]);
   }
+});
+
+describe("an open routine menu", () => {
+  beforeEach(() => {
+    vi.stubGlobal("innerWidth", 1200);
+    vi.stubGlobal("innerHeight", 900);
+  });
+  afterEach(() => void vi.unstubAllGlobals());
+
+  const first = { ...paused, enabled: true, nextRunAt: ran + 3_600_000, change: "c1" };
+  const guard = "a".repeat(64);
+  const rows = (routines: Routine[]) => {
+    const state = stateOf(routines);
+    state.connection.routineGuards = true;
+    state.connection.routineRestore = true;
+    return state;
+  };
+  const more = "More for Morning check, Otto";
+
+  it("#7565: a held routine's menu leads to the team's live check without starting a run", async () => {
+    const view = await shown(rows([held]), {}, [], async () => ({ ...held, runGuard: guard }));
+    await view.press(view.named(more));
+    expect(view.named("Run once now")).toBeUndefined();
+    await view.press(view.named("Runs and details"));
+    expect(view.nav().routine).toBe(held.id);
+    expect(view.sent.some((each) => each.type === "readRoutineTeam")).toBe(true);
+    expect(view.sent.filter((each) => WRITES.test(each.type))).toEqual([]);
+  });
+
+  it("#7211: the row menu stays for unrelated changes and closes on a new revision or removal", async () => {
+    const view = await shown(rows([first]));
+    await view.press(view.named(more));
+    await view.become(rows([{ ...first }, { ...first, id: "r2", name: "Other" }]));
+    expect(!!view.named("Run now")).toBe(true);
+    await view.become(rows([{ ...first, change: "c2" }]));
+    expect(!!view.named("Run now")).toBe(false);
+    await view.press(view.named(more));
+    await view.become(rows([]));
+    expect(!!view.named("Delete routine")).toBe(false);
+  });
+
+  it("#7211: without a revision a change of instruction closes More too", async () => {
+    const view = await shown(stateOf([paused]));
+    await view.press(view.named(more));
+    await view.become(stateOf([{ ...paused, text: "Water bed three." }]));
+    expect(!!view.named("Run once now")).toBe(false);
+  });
+
+  it("#7211: only the row's own review enables Run now and its guard goes with the press", async () => {
+    const read = Promise.withResolvers<unknown>();
+    const view = await shown(rows([first]), {}, [], () => read.promise);
+    await view.press(view.named(more));
+    expect(view.named("Run now").props["aria-disabled"]).toBe(true);
+    await act(async () => read.resolve({ ...first, runGuard: guard }));
+    await view.press(view.named("Run now"));
+    expect(view.sent.filter((each) => WRITES.test(each.type))).toMatchObject([
+      { type: "runRoutineNow", id: first.id, runGuard: guard },
+    ]);
+  });
+
+  it("#7211: Run once anyway at the weekly limit keeps the menu's guard", async () => {
+    const view = await shown(rows([first]), {}, [], async () => ({ ...first, runGuard: guard }), {
+      status: "refused",
+      error: "Otto reached its weekly limit.",
+      weekLimit: {
+        botId: "otto",
+        botName: "Otto",
+        resetsAt: Date.now() + 86_400_000,
+        tokens: 100_000,
+        mayChange: true,
+      },
+    });
+    await view.press(view.named(more));
+    await view.press(view.named("Run now"));
+    await view.press(view.named("Run once anyway"));
+    expect(view.sent.filter((each) => each.type === "runRoutineNow")).toMatchObject([
+      { runGuard: guard },
+      { runGuard: guard, pastWeekLimit: true },
+    ]);
+  });
+
+  it("#7211: a newer review or one without a guard never starts work", async () => {
+    for (const detail of [first, { ...first, text: "Changed", change: "c2", runGuard: guard }]) {
+      const view = await shown(rows([first]), {}, [], async () => detail);
+      await view.press(view.named(more));
+      const run = view.named("Run now");
+      expect(run.props["aria-disabled"]).toBe(true);
+      expect(run.props.onClick).toBeUndefined();
+      // Only Run now waits: the menu is still there, and says why.
+      expect(run.props["aria-description"]).toMatch(
+        detail === first ? /^Update Clawtrate on / : /^This routine just changed\.$/,
+      );
+      expect(view.named("Delete routine").props.onClick).toBeDefined();
+    }
+  });
+
+  it("#7211: narrow More closes on change and holds Pause and Delete to the displayed version", async () => {
+    const view = await shown(rows([first]), { ...page, phone: true });
+    await view.press(view.named("More"));
+    await view.become(rows([{ ...first, change: "c2" }]));
+    expect(!!view.named("Pause")).toBe(false);
+    await view.press(view.named("More"));
+    await view.press(view.named("Pause"));
+    await view.press(view.named("More"));
+    await view.press(view.named("Delete"));
+    expect(view.sent.filter((each) => WRITES.test(each.type))).toMatchObject([
+      { type: "setRoutineEnabled", enabled: false, ifChange: "c2" },
+      { type: "removeRoutine", ifChange: "c2" },
+    ]);
+  });
 });
