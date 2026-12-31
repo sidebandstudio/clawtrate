@@ -219,13 +219,18 @@ const asRead = (at: string, target: string): string =>
  * Whether the entry `name` of a place (`place`, its parts in the bot's folder, at the path `at`) is
  * a link the engine makes there: to the bot's skill of that name, or to the other place's.
  */
-export function isEngineSkillEntry(at: string, place: readonly string[], name: string): boolean {
+export function isEngineSkillEntry(
+  at: string,
+  place: readonly string[],
+  name: string,
+  only?: "other",
+): boolean {
   const path = join(at, name);
   try {
     if (entryAt(path)?.isSymbolicLink() !== true) return false;
     const target = readlinkSync(path);
     return (
-      target === asRead(at, targetOf(name, "bot")) ||
+      (only !== "other" && target === asRead(at, targetOf(name, "bot"))) ||
       target === asRead(at, targetOf(name, otherPlace(place)))
     );
   } catch {

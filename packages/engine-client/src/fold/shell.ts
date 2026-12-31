@@ -98,6 +98,7 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
     ...(bot.usesProfile !== undefined && { usesProfile: bot.usesProfile }),
     commandsRev: bot.commandsRev,
     ...(bot.instructionsRev !== undefined && { instructionsRev: bot.instructionsRev }),
+    ...(bot.filesRev !== undefined && { filesRev: bot.filesRev }),
     ...(bot.rules !== undefined &&
       bot.ruleStatus !== undefined && {
         rules: {
@@ -158,6 +159,8 @@ export const UNTITLED = "New task";
 
 export const titleOf = (title: string): string => (title === "" ? UNTITLED : title);
 
+const modelRef = (bot: ShellBot, model: string | null) => `${bot.agent}/${model ?? DEFAULT_MODEL}`;
+
 /**
  * What a task runs on, as the screens read a session row's: the model its bot gives it, its own
  * when it has one (each `<agent>/<model>`, the agent's default named `default`), its own effort,
@@ -165,15 +168,14 @@ export const titleOf = (title: string): string => (title === "" ? UNTITLED : tit
  */
 function choiceOf(task: ShellTask, bot: ShellBot | undefined): Partial<Task> {
   if (bot === undefined) return {};
-  const ref = (model: string | null) => `${bot.agent}/${model ?? DEFAULT_MODEL}`;
   const mode = task.fast ?? bot.fast;
   const fast: TaskFast =
     task.fast === null
       ? { mode, from: mode ? "defaults" : "none" }
       : { mode, from: "task", own: task.fast };
   return {
-    inheritedModel: ref(bot.model),
-    ...(task.model === null ? {} : { modelOverride: ref(task.model) }),
+    inheritedModel: modelRef(bot, bot.model),
+    ...(task.model === null ? {} : { modelOverride: modelRef(bot, task.model) }),
     ...(task.effort === null ? {} : { effort: task.effort }),
     fast,
   };
@@ -261,6 +263,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
     ...(asking.byOwner === true && { byOwner: true }),
     ...settingAsked(asking.requestId),
     ...(asking.live === true && { live: true }),
+    ...(asking.kind === "question" && asking.endsWithRun === true && { endsWithRun: true }),
     ...(asking.stopAsking === true && { stopAsking: true }),
     ...(asking.inWords === true && { inWords: true }),
     ...(words(asking.title) && { title: asking.title }),
@@ -335,6 +338,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     status: waitsForReset ? "idle" : (TASK_STATUS[task.status] ?? "idle"),
     unread: task.unread,
     readThrough: task.lastSequence,
+    ...(task.suggestionsAfter && { suggestionsAfter: task.suggestionsAfter }),
     ...(task.replyInProgress && { replyInProgress: true }),
     // A person's mark: an open chat's read on opening leaves it (`useGatewayRead`).
     ...(task.markedUnreadAt === undefined ? {} : { unreadMarker: task.markedUnreadAt }),
@@ -351,6 +355,9 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
     ...(task.lastMessageAt === null && { noMessages: true as const }),
     ...(task.cutOff === true && { cutOff: true as const }),
+    ...((task.endedAs === "time-limit" || task.endedAs === "handed-on") && {
+      endedAs: task.endedAs,
+    }),
     ...(waitsForReset && { waitsForReset }),
     ...(task.status === "failed" &&
       task.notTriedAgain !== undefined && { notTriedAgain: task.notTriedAgain }),
@@ -361,14 +368,20 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
         ...(task.lastRun.asks === true && { asks: true as const }),
       },
     }),
+    ...(task.running && { running: task.running }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
+    ...(task.sendsApart === true && { sendsApart: true as const }),
+    ...(task.runningOn !== undefined && { runningOn: task.runningOn }),
     ...(task.activityAt !== undefined &&
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
+    ...(task.teamPreviewBy && { teamPreviewBy: task.teamPreviewBy }),
+    ...(task.askedFromChat && { askedFromChat: task.askedFromChat }),
     ...(task.teamChat && { teamChat: teamChatOf(task.teamChat) }),
     ...routineOf(task),
     ...routineRunOf(task),
     ...(task.personAtMac === true && { personAtMac: true as const }),
     ...(task.loadsTools === true && { loadsTools: true as const }),
+    ...(task.limitIn !== undefined && { limitIn: task.limitIn }),
     ...(task.usesMac === true && { usesMac: true as const }),
     ...(task.sawMac === true && { sawMac: true as const }),
     ...((task.macNeeds === "accessibility" || task.macNeeds === "recording") && {
@@ -473,8 +486,10 @@ const machineOf = (
   ...(machine.asksNotYet && {
     asksNotYet: { ...machine.asksNotYet, agents: machine.asksNotYet.agents.filter(offers) },
   }),
+  ...(machine.moveLink && { moveLink: machine.moveLink }),
   ...(machine.bringing === true && { bringing: true }),
   ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),
+  ...(machine.canDuplicate === true && { canDuplicate: true }),
   ...(machine.twoConnected === true && { twoConnected: true }),
   ...(models && { models }),
 });
@@ -512,7 +527,7 @@ function jobsOf(tasks: readonly ShellTask[]): Map<string, JobsOn[]> {
 
 export function foldShell(
   state: ClawtrateState,
-  shell: Shell & { changed?: ShellChanges },
+  shell: Shell & { changed?: ShellChanges; more?: boolean },
   read: ReadStamp,
   pictureOf: (bot: ShellBot) => string | null = () => null,
   /** The app shows what waits from Slack and Discord (`EngineClientOptions.showsServiceWaits`). */
@@ -525,33 +540,68 @@ export function foldShell(
   showsWorkspaces = false,
 ): ClawtrateState {
   const jobs = jobsOf(shell.tasks);
-  const shown = shownBots(shell).map((bot) => {
+  const visible = shownBots(shell);
+  const shown = visible.map((bot) => {
     const jobsOn = jobs.get(bot.id);
     return { ...botOf(bot, pictureOf(bot)), ...(jobsOn && { jobsOn }) };
   });
   const bots = keep(state.bots, shown, (bot) => bot.id);
-  const grouped: Record<string, Task[]> = {};
-  for (const bot of bots) grouped[bot.id] = [];
-  const byId = new Map(shell.bots.map((bot) => [bot.id, bot]));
+  const grouped = new Map<
+    string,
+    {
+      bot: ShellBot;
+      held: Task[];
+      index: number;
+      byKey?: Map<string, Task>;
+      rows?: Task[];
+    }
+  >();
+  for (const bot of visible)
+    grouped.set(bot.id, { bot, held: state.tasksByBot[bot.id] ?? [], index: 0 });
   const waits = showsServiceWaits ? serviceWaitsIn(shell, showsWorkspaces) : undefined;
-  for (const task of shell.tasks) {
+  const changed = shell.changed && new Set(shell.changed.at);
+  for (const [place, task] of shell.tasks.entries()) {
+    const group = grouped.get(task.botId);
+    if (!group) continue;
+    const { bot, held } = group;
+    const index = group.index++;
+    let row = held[index];
+    if (row?.key !== task.id) {
+      group.byKey ??= new Map(held.map((each) => [each.key, each]));
+      row = group.byKey.get(task.id);
+    }
+    // A task the engine didn't resend can still inherit new defaults or gain or lose a wait.
     const serviceWaits = waits?.get(task.id);
-    const row = taskOf(task, byId.get(task.botId));
-    grouped[task.botId]?.push(serviceWaits ? { ...row, serviceWaits } : row);
+    if (
+      !row ||
+      !changed ||
+      changed.has(place) ||
+      row.inheritedModel !== modelRef(bot, bot.model) ||
+      row.fast?.mode !== (task.fast ?? bot.fast) ||
+      (row.serviceWaits !== serviceWaits &&
+        JSON.stringify(row.serviceWaits) !== JSON.stringify(serviceWaits))
+    ) {
+      const next = taskOf(task, bot);
+      if (serviceWaits) next.serviceWaits = serviceWaits;
+      if (!row || !same(row, next)) row = next;
+    }
+    if (row !== held[index]) group.rows ??= held.slice(0, index);
+    group.rows?.push(row);
   }
   const tasksByBot: Record<string, Task[]> = {};
-  for (const [botId, tasks] of Object.entries(grouped)) {
-    tasksByBot[botId] = keep(state.tasksByBot[botId], tasks, (task) => task.key);
+  for (const [botId, { held, rows, index }] of grouped) {
+    tasksByBot[botId] = rows ?? (index === held.length ? held : held.slice(0, index));
   }
   const sameTasks =
     Object.keys(tasksByBot).length === Object.keys(state.tasksByBot).length &&
     Object.entries(tasksByBot).every(([botId, tasks]) => state.tasksByBot[botId] === tasks);
   const discovery: DiscoveryState = {
-    status: "ready",
+    // Not read until all of it came: a chat that isn't listed yet is no chat that is gone.
+    status: shell.more ? "loading" : "ready",
     error: null,
     detail: null,
-    partial: false,
-    tasksRead: read,
+    partial: shell.more === true,
+    tasksRead: shell.more ? null : read,
     botsRead: read,
   };
   const held = state.discovery;
@@ -597,6 +647,15 @@ export function foldShell(
   // Whether this computer joined another engine, and its last move there.
   const work = shell.work;
   const sameWork = JSON.stringify(work) === JSON.stringify(state.engineWork);
+  // Whether it was copied from another computer. A state this app doesn't know is one to ask about.
+  const copied = (shell.copied || shell.copiedFrom) && {
+    ...(shell.copied && {
+      state: shell.copied === "not-here" ? ("not-here" as const) : ("asking" as const),
+    }),
+    ...(shell.copiedFrom && { from: shell.copiedFrom }),
+    ...(shell.copiedPhones === true && { phones: true as const }),
+  };
+  const sameCopied = JSON.stringify(copied) === JSON.stringify(state.engineCopied);
   // The devices waiting for a yes, to a connection that may change settings.
   const joining = shell.joining && {
     letIn: shell.joining.letIn === true,
@@ -629,10 +688,13 @@ export function foldShell(
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   const ownersDevice = shell.ownersDevice === true;
   const savedAnswers = typeof shell.savedAnswers === "number" ? shell.savedAnswers : undefined;
+  const { profileRev } = shell;
   const makesNone = shell.cantMakeBots === true;
+  const runsHeld = shell.runsHeld === true;
   const reviews = shell.reviewsStarts === true;
   const projects = shell.projectFolders === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
+  const checksTurnLimit = shell.checksTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
   const ownersAlone = shell.ownersAlone === true;
   // A device that is nobody's changes nothing that `manage` lets one change.
@@ -644,7 +706,9 @@ export function foldShell(
   const sameOwner =
     ownersDevice === (state.connection.ownersDevice === true) &&
     savedAnswers === state.connection.savedAnswers &&
+    profileRev === state.connection.profileRev &&
     cantSetTurnLimit === (state.connection.cantSetTurnLimit === true) &&
+    checksTurnLimit === (state.connection.checksTurnLimit === true) &&
     cantRunComputer === (state.connection.cantRunComputer === true) &&
     ownersAlone === (state.connection.ownersAlone === true) &&
     onlyReads === didOnlyRead &&
@@ -656,6 +720,7 @@ export function foldShell(
   const botTeams = botTeamsOf(shell);
   const sameTeams = JSON.stringify(botTeams) === JSON.stringify(state.botTeams);
   const apps = appsOf(shell);
+  const widgets = shell.changed ? (shell.widgets ?? state.widgets) : shell.widgets;
   const sameApps = JSON.stringify(apps) === JSON.stringify(state.apps);
   const taskNews = shell.changed?.news;
   if (
@@ -666,12 +731,14 @@ export function foldShell(
     sameTeams &&
     sameApps &&
     shell.removedAppsWithoutBot === state.removedAppsWithoutBot &&
+    widgets === state.widgets &&
     bots === state.bots &&
     sameTasks &&
     sameDiscovery &&
     sameLimit &&
     state.freeModelChoice === freeModelChoice &&
     sameAgents &&
+    shell.lastEndedImportId === state.lastEndedImportId &&
     sameImport &&
     sameLan &&
     sameTunnel &&
@@ -679,20 +746,30 @@ export function foldShell(
     sameMachines &&
     elsewhere === (state.botsElsewhere === true) &&
     makesNone === (state.cantMakeBots === true) &&
+    runsHeld === (state.runsHeld === true) &&
     reviews === (state.reviewsStarts === true) &&
     projects === (state.projectFolders === true) &&
     sameWork &&
+    sameCopied &&
     sameJoining
   )
     return state;
   // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
-  const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
+  const {
+    engineImport: _ended,
+    lastEndedImportId: _last,
+    engineWork: _work,
+    engineCopied: _copied,
+    joining: _joins,
+    ...others
+  } = base;
   const {
     botTeams: _teams,
     botsElsewhere: _elsewhere,
     cantMakeBots: _none,
     reviewsStarts: _reviews,
+    runsHeld: _held,
     projectFolders: _projects,
     ...known
   } = others;
@@ -700,6 +777,7 @@ export function foldShell(
     people: _people,
     apps: _apps,
     removedAppsWithoutBot: _removed,
+    widgets: _widgets,
     freeModelChoice: _choice,
     ...rest
   } = known;
@@ -708,7 +786,9 @@ export function foldShell(
     tunnel: _tunnel,
     ownersDevice: _was,
     savedAnswers: _saved,
+    profileRev: _profile,
     cantSetTurnLimit: _limit,
+    checksTurnLimit: _checksLimit,
     cantRunComputer: _runs,
     ownersAlone: _alone,
     onlyReads: _reads,
@@ -721,9 +801,11 @@ export function foldShell(
     ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
     ...(apps && { apps: sameApps ? state.apps! : apps }),
     ...(shell.removedAppsWithoutBot && { removedAppsWithoutBot: true }),
+    ...(widgets && { widgets }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     ...(elsewhere && { botsElsewhere: true as const }),
     ...(makesNone && { cantMakeBots: true as const }),
+    ...(runsHeld && { runsHeld: true as const }),
     ...(reviews && { reviewsStarts: true as const }),
     ...(projects && { projectFolders: true as const }),
     bots,
@@ -734,8 +816,10 @@ export function foldShell(
     ...(freeModelChoice !== undefined && { freeModelChoice }),
     ...((state.t3Code === true) === t3Code ? {} : { t3Code }),
     ...(sameAgents ? {} : { engineAgents: agents }),
+    ...(shell.lastEndedImportId && { lastEndedImportId: shell.lastEndedImportId }),
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),
     ...(work && { engineWork: sameWork ? state.engineWork! : work }),
+    ...(copied && { engineCopied: sameCopied ? state.engineCopied! : copied }),
     ...(people !== undefined && { people }),
     ...(joining && { joining: sameJoining ? state.joining! : joining }),
     ...(sameLan && sameTunnel && sameOwner
@@ -748,7 +832,9 @@ export function foldShell(
             ...(tunnel && { tunnel }),
             ...(ownersDevice && { ownersDevice }),
             ...(savedAnswers !== undefined && { savedAnswers }),
+            ...(profileRev !== undefined && { profileRev }),
             ...(cantSetTurnLimit && { cantSetTurnLimit }),
+            ...(checksTurnLimit && { checksTurnLimit }),
             ...(cantRunComputer && { cantRunComputer }),
             ...(ownersAlone && { ownersAlone }),
             ...(onlyReads && { onlyReads }),

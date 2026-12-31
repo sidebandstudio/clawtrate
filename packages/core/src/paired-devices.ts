@@ -21,6 +21,8 @@ export type ListedDevice = {
   cantChange?: true;
   /** Beside `cantChange`: another device of this person's, which they may remove. */
   mayRemove?: true;
+  /** The team member the device belongs to, when the engine names them. */
+  person?: string;
   /** Another person's or their own, with a team: who made the code it joined with (`JoinedNotice`). */
   by?: MadeBy;
   /** They may say so, there: with a `team`, it then does more than approve their bots' emails. */

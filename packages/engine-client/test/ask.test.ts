@@ -3,6 +3,8 @@
 import type { AgentLook, AgentModel, AskOnceAnswer, AskOnceInput } from "@clawtrate/agents";
 import { parseBridgeCommand, type ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
+import { OWN_HOME } from "../../../test/temp-dir.ts";
+import { createEngineSession } from "../src/index.ts";
 import { engine, peer, until } from "./engine.ts";
 
 const MODELS: AgentModel[] = [
@@ -340,4 +342,75 @@ it("needs an explicit illustration offer on the current connection, even for a t
   await me.apply({ type: "listAskableSubscriptions" });
   expect(await me.apply(req)).toEqual({ answer: { route: "chatgpt", model: "gpt-image", photo } });
   expect(ordinary).not.toHaveBeenCalled();
+});
+
+it("#94: an engine without protected questions gets no sample, even from a newer form", async () => {
+  const me = await asking(async () => ({ answer: "Unexpected" }));
+  const sample = { ...question, sampleId: "sample", prompt: "What would happen?" };
+  expect(parseBridgeCommand(sample)).toEqual(sample);
+  expect(await me.apply(sample)).toMatchObject({ kind: "unsupported" });
+  expect(me.sockets[0]!.sent.some((frame) => frame.kind === "agent.ask")).toBe(false);
+});
+
+it("#94: two viewers sharing a socket can stop only their own question", async () => {
+  const started = Promise.withResolvers<AskOnceInput>();
+  const { address } = await engine([], {
+    env: { ...OWN_HOME, CLAWTRATE_SKILL_SAMPLES: "1" },
+    look,
+    agent: {
+      askOnce: (input) =>
+        new Promise((_resolve, reject) => {
+          started.resolve(input);
+          input.signal?.addEventListener("abort", () => reject(new Error("stopped")));
+        }),
+    },
+  });
+  const me = await peer(address);
+  await until(me.client, listed);
+  expect(me.client.state.connection.skillSamples).toBe(true);
+  const other = createEngineSession(me.client);
+  const sample = { ...question, sampleId: "sample", prompt: "What would happen?" };
+  const answer = me.apply(sample);
+  const input = await started.promise;
+  expect(input.skillSample).toBe(true);
+  const busy = other.apply(sample);
+  const cancel = { type: "stopAskingAgent", sampleId: "sample" } as const;
+  expect(parseBridgeCommand(cancel)).toEqual(cancel);
+  await other.apply(cancel);
+  expect(await busy).toMatchObject({ kind: "busy" });
+  await me.apply({ type: "stopAskingAgent" });
+  await me.apply({ ...cancel, sampleId: "another" });
+  expect(await me.client.call("agent.ask.stop", {})).toEqual({ result: "none" });
+  expect(input.signal?.aborted).toBe(false);
+  await me.apply(cancel);
+  expect(await answer).toMatchObject({ kind: "stopped" });
+  other.dispose();
+});
+
+it("#94: a Member cannot send a protected question directly to the engine", async () => {
+  const askOnce = vi.fn(async () => ({ answer: "Unexpected" }));
+  const { address } = await engine([], {
+    people: true,
+    env: { ...OWN_HOME, CLAWTRATE_SKILL_SAMPLES: "1" },
+    look,
+    agent: { askOnce },
+  });
+  const owner = await peer(address, { people: true });
+  await until(owner.client, listed);
+  const { code } = (await owner.client.call("person.invite", { name: "Sam", role: "member" })) as {
+    code: string;
+  };
+  const member = await peer(address, { people: true, pair: { code, name: "Phone" } });
+  await until(member.client, (state) => state.connection.status === "connected");
+  expect(member.client.state.connection.skillSamples).toBe(false);
+  await expect(
+    member.client.call("agent.ask", {
+      skillSample: true,
+      questionId: "1",
+      subscription: "codex",
+      model: "gpt-a",
+      prompt: "Sample",
+    }),
+  ).rejects.toThrow("not allowed");
+  expect(askOnce).not.toHaveBeenCalled();
 });

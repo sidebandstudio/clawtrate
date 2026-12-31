@@ -23,11 +23,11 @@ import type { SetupAsk } from "./setup-ask.ts";
 import {
   createRefusedWords,
   choiceGoneAwayWords,
-  NOT_CHECKED,
   requestText,
   requestGiven,
   createOutcome,
   type CreateChoices,
+  COST_CHANGED,
   costChanged,
   type CreateAttempt,
   DRAFT,
@@ -235,32 +235,41 @@ export function choicesUsable(
 const MAKING_LOOK_MS = 1_000;
 const MAKING_LOOKS = 20;
 
-/**
- * What became of a Create whose answer was lost and that can't go again as it was pressed
- * (`costChanged`): the engine is only asked, by the Create's id, and makes nothing. `made`: the bot
- * it made. `not-made`: it never made one. `later`: not known yet. `never`: this engine can't say.
- */
-export async function createBecame(
-  bridge: Pick<ClawtrateBridge, "getState" | "invoke">,
-  attempt: CreateAttempt,
-): Promise<{ made: CreatedBot } | "not-made" | "later" | "never"> {
-  const { gatewayId, target } = bridge.getState().connection;
-  if (gatewayId !== attempt.on) return "later";
+/** Wait for an in-progress Create before deciding whether to offer it again. */
+export async function readMade(
+  bridge: Pick<ClawtrateBridge, "invoke">,
+  stamp: GatewayStamp,
+  commandId: string,
+): Promise<BotMade> {
   const read = (): Promise<BotMade> =>
     bridge
-      .invoke({ type: "readBotMade", commandId: attempt.id, stamp: { gatewayId, target } })
+      .invoke({ type: "readBotMade", commandId, stamp })
       .catch(() => ({ kind: "unread" }) as const);
   let became = await read();
   for (let tries = 0; became.kind === "making" && tries < MAKING_LOOKS; tries += 1) {
     await new Promise<void>((resolve) => setTimeout(resolve, MAKING_LOOK_MS));
     became = await read();
   }
+  return became;
+}
+
+/**
+ * What became of a Create whose answer was lost and that can't go again as it was pressed: the
+ * engine is only asked, by the Create's id, and makes nothing. `made`: the bot it made. `later`: not
+ * known yet. `not-made`: none so far, or this engine can't say.
+ */
+async function createBecame(
+  bridge: Pick<ClawtrateBridge, "getState" | "invoke">,
+  attempt: CreateAttempt,
+): Promise<{ made: CreatedBot } | "not-made" | "later"> {
+  const { gatewayId, target } = bridge.getState().connection;
+  if (gatewayId !== attempt.on) return "later";
+  const became = await readMade(bridge, { gatewayId, target }, attempt.id);
   if (became.kind === "made") {
     const { botId } = became;
     const createdAt = bridge.getState().bots.find((bot) => bot.id === botId)?.createdAt;
     return { made: { botId, missing: [], ...(createdAt === undefined ? {} : { createdAt }) } };
   }
-  if (became.kind === "older") return "never";
   return became.kind === "making" || became.kind === "unread" ? "later" : "not-made";
 }
 
@@ -275,25 +284,27 @@ export const closeCreate = (id: string, provider: string, stamp: GatewayStamp) =
 });
 
 /**
- * Ends a Create whose answer was lost and whose subscription's look ended with no result (#7012):
- * the bot it made, or why it made none, now or later. Null when the engine hasn't said, or when
- * `unchecked` no longer holds: what the look found can come after its answer. Then it stands.
+ * Ends a Create whose answer was lost and that can't go again as it was pressed (#7012): the bot it
+ * made, or why it made none, now or later. Null when the engine hasn't said, or when `why`, asked
+ * right before, gives no reason: what a look found can come after its answer. Then it stands.
  */
 export async function endLost(
   bridge: Pick<ClawtrateBridge, "getState" | "invoke">,
   attempt: CreateAttempt,
   first: boolean,
-  unchecked: () => boolean,
+  why: () => string | null,
 ): Promise<{ made: CreatedBot } | { refused: string } | null> {
+  // Keep the request unsent even if the price returns while the engine looks up the bot.
+  if (!attempt.ending && why() === COST_CHANGED)
+    attempt = keep({ ...attempt, ending: COST_CHANGED }, first);
   const became = await createBecame(bridge, attempt);
   if (typeof became === "object") return became;
   const { gatewayId, target } = bridge.getState().connection;
   if (became === "later" || gatewayId !== attempt.on || !attemptStands(attempt, first)) return null;
   const { ending: _, ...before } = attempt;
-  if (!attempt.ending) {
-    if (!unchecked()) return null;
-    keep({ ...attempt, ending: true }, first);
-  }
+  const ending = attempt.ending ?? why();
+  if (ending === null) return null;
+  keep({ ...attempt, ending }, first);
   const { id, choices } = attempt;
   const stamp = { gatewayId, target };
   try {
@@ -307,7 +318,7 @@ export async function endLost(
         .invoke({ type: "readBotMade", commandId: id, stamp })
         .catch(() => ({ kind: "unread" }) as const);
       if (!["refused", "removed", "older"].includes(kept.kind)) return null;
-      return { refused: said.includes(MADE_THEN_REMOVED) ? said : NOT_CHECKED };
+      return { refused: said.includes(MADE_THEN_REMOVED) ? said : ending };
     }
     // It never left: the Create may still go as it was pressed.
     if (outcome === "not-sent" && !attempt.ending && attemptStands(attempt, first))
@@ -333,7 +344,8 @@ export const madeAlready = (
   accounts: AccountsState,
   computer: string,
 ): CreatedBot | null =>
-  attempt?.made !== undefined && !choicesUsable(attempt.choices, accounts, computer)
+  attempt?.made !== undefined &&
+  (attempt.ending === COST_CHANGED || !choicesUsable(attempt.choices, accounts, computer))
     ? attempt.made
     : null;
 
@@ -462,7 +474,7 @@ export function answeredAway(
   if (createHeld(kept)) return void attemptHeld(kept, first, made);
   if ("made" in answer) {
     const { botId, createdAt } = answer.made;
-    const request = changed ? "" : kept.request;
+    const request = changed || kept.ending === COST_CHANGED ? "" : kept.request;
     const stamp = { gatewayId: kept.on, target: now.target };
     const forBot = {
       bot: { on: kept.on, botId, made: createdAt },

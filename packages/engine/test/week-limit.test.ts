@@ -399,6 +399,7 @@ describe("a bot's weekly limit", () => {
     e.limit({ tokens: 1_000_000 });
     const spent = { status: "failed", failureKind: "usage-limit", failureMessage: "No." };
     e.end(e.asked().turnId, undefined, spent);
+    e.end(e.asked().turnId, undefined, { ...spent, failureKind: "busy" });
     expect(e.told()).toEqual([]);
     const early = e.begun(e.commit("message.send", { taskId: e.main(), text: "Go" }).events);
     e.commit("turn.begin", { turnId: early });
@@ -1065,7 +1066,7 @@ describe("a bot's own change to its weekly limit", () => {
   const ONLY = (now: string) => ({
     refused:
       "Only a person can raise or remove your weekly limit, or change what it does or how long it " +
-      `holds, in Settings › Usage. It is ${now} Nothing was changed.`,
+      `holds. It is ${now} Nothing was changed.`,
   });
   const NOT_ASKED = {
     refused:
@@ -1149,7 +1150,7 @@ describe("a bot's own change to its weekly limit", () => {
       e.limit(null);
       expect(await nothingWritten(e, refused)).toBe(
         "Only a person can raise or remove your weekly limit, or change what it does or how long " +
-          "it holds, in Settings › Usage. You have none now. Nothing was changed.",
+          "it holds. You have none now. Nothing was changed.",
       );
       e.limit({ tokens: 2_000_000 });
     }

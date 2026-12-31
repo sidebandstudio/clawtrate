@@ -329,6 +329,20 @@ describe("where a bot works", () => {
     expect(running).not.toHaveProperty("waitsForReset");
   });
 
+  it("#7370 #7371: a task says how its last run ended as the shell does, and nothing it doesn't know", () => {
+    const said = (endedAs: unknown) => {
+      const given = shell();
+      given.tasks = [
+        { ...given.tasks[0]!, status: "stopped", cutOff: undefined, endedAs },
+      ] as never;
+      return foldShell(initialState, given, read).tasksByBot.pip![0]!;
+    };
+    expect(said("time-limit")).toMatchObject({ status: "stopped", endedAs: "time-limit" });
+    expect(said("handed-on")).toMatchObject({ endedAs: "handed-on" });
+    for (const other of [undefined, "another way"])
+      expect(said(other)).not.toHaveProperty("endedAs");
+  });
+
   it("#7387: a failed task keeps the try the engine gave up there, and no other task has one", () => {
     const notTriedAgain = { turnId: "u1", at: AT };
     const said = (more: Record<string, unknown>) => {
@@ -361,6 +375,16 @@ describe("where a bot works", () => {
     expect(held.tasksByBot.pip?.[0]).toMatchObject({ status: "running", loadsTools: true });
     waits.tasks = [task] as never;
     expect(foldShell(held, waits, read).tasksByBot.pip?.[0]).not.toHaveProperty("loadsTools");
+  });
+
+  it("#7312: a task says the minutes before its run's time limit only as long as the shell does", () => {
+    const near = shell();
+    const task = { ...near.tasks[0]!, status: "running", cutOff: undefined };
+    near.tasks = [{ ...task, limitIn: 4 }] as never;
+    const held = foldShell(initialState, near, read);
+    expect(held.tasksByBot.pip?.[0]).toMatchObject({ status: "running", limitIn: 4 });
+    near.tasks = [task] as never;
+    expect(foldShell(held, near, read).tasksByBot.pip?.[0]).not.toHaveProperty("limitIn");
   });
 
   it("#3617: a task says it is another person's, and whose, only as long as the shell does", () => {

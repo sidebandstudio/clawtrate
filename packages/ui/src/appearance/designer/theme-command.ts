@@ -153,7 +153,7 @@ export function useThemeCommand() {
       if ("kept" in end) {
         const { name } = end.kept;
         finish?.({
-          reply: replyFor(false, name, end.kept.session) + " Find it in Settings → Appearance.",
+          reply: replyFor(false, name, end.kept.session),
           saved: true,
           undo: savedUndo(appearanceStore(), session, end.turn),
         });
@@ -161,7 +161,8 @@ export function useThemeCommand() {
       }
       if ("failure" in end || "busy" in end) {
         const failure = "failure" in end ? end.failure : ASK_BUSY_LINE;
-        finish?.({ reply: failure, failed: true });
+        const signIn = "failure" in end ? session.get().signIn : undefined;
+        finish?.({ reply: failure, failed: true, ...(signIn && { signIn }) });
         return finish ? { failure, inChat: true } : { failure };
       }
       finish?.({ reply: "Theme creation stopped." });

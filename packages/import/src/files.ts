@@ -54,7 +54,12 @@ export function findInside(root: string, rel: string): Found {
   let stat: Stats | undefined;
   for (const part of clean.split(sep).filter((each) => each && each !== ".")) {
     path = join(path, part);
-    stat = lstatSync(path, { throwIfNoEntry: false });
+    try {
+      stat = lstatSync(path, { throwIfNoEntry: false });
+    } catch {
+      // In a folder this user can't open: one such part never keeps the rest of the home unread.
+      return { why: WHY.unreadable };
+    }
     if (!stat) return { why: WHY.missing };
     if (stat.isSymbolicLink()) return { why: WHY.link };
   }
@@ -64,6 +69,15 @@ export function findInside(root: string, rel: string): Found {
 /** The entries of a folder, sorted by name; links are reported by the caller, never followed. */
 export function entries(dir: string): Dirent[] {
   return readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+
+/** The same, or none when the folder can't be listed: who reads a file in it reports that file. */
+export function entriesOrNone(dir: string): Dirent[] {
+  try {
+    return entries(dir);
+  } catch {
+    return [];
+  }
 }
 
 export const isDir = (found: Found): found is { path: string; stat: Stats } =>
@@ -119,19 +133,22 @@ export function andFolder(
 export const unchanged = (folders: readonly SeenFolder[]): boolean =>
   folders.every(({ path, id, root }) => (root ? rootId(path) : folderId(path)) === id);
 
-/** The entries of the last of `folders`; undefined when one of them is another by then. */
+/** The entries of the last of `folders`; undefined when it can't be listed, `whyNoEntries` says why. */
 export function entriesOf(folders: readonly SeenFolder[]): Dirent[] | undefined {
   const last = folders.at(-1);
   if (last === undefined) return undefined;
   let found: Dirent[];
   try {
     found = entries(last.path);
-  } catch (error) {
-    if (unchanged(folders)) throw error;
+  } catch {
     return undefined;
   }
   return unchanged(folders) ? found : undefined;
 }
+
+/** Why `entriesOf` gave none: one of `folders` is another by now, or this user can't open the last. */
+export const whyNoEntries = (folders: readonly SeenFolder[] | undefined): string =>
+  folders?.length && unchanged(folders) ? WHY.unreadable : WHY.changed;
 
 /**
  * Why the open file `opened` is not the plain file at `path`, or undefined when it is. Asked after
@@ -194,8 +211,8 @@ export function fileFacts(
 }
 
 /**
- * Reads a small text file at `rel` inside `root`, or undefined when it isn't a plain file or is in
- * a folder that is no longer the one of `folders`.
+ * Reads a small text file at `rel` inside `root`, or undefined when it isn't a plain file, can't be
+ * opened or is in a folder that is no longer the one of `folders`.
  */
 export function readText(
   root: string,
@@ -210,11 +227,8 @@ export function readText(
   let fd: number;
   try {
     fd = openSync(found.path, OPEN_PLAIN);
-  } catch (error) {
-    // Gone, or a link by now.
-    if (["ENOENT", "ELOOP"].includes(String((error as NodeJS.ErrnoException).code)))
-      return undefined;
-    throw error;
+  } catch {
+    return undefined;
   }
   try {
     const opened = fstatSync(fd, { bigint: true });

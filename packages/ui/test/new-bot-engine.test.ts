@@ -609,6 +609,15 @@ describe("New bot on the engine", () => {
               },
             );
             const asks = permissions === "ask";
+            if (first && windows && asks) {
+              expect(
+                radios(html).some((row) => row.checked),
+                at,
+              ).toBe(false);
+              expect(html, at).toContain("Choose what this bot runs on.");
+              expect(create(html), at).toContain("disabled");
+              continue;
+            }
             expect(choices(html), at).toEqual([
               { name: "Ask me first", checked: asks && !windows, off: windows },
               { name: "Let it work without asking", checked: !asks, off: false },
@@ -748,7 +757,12 @@ describe("New bot on the engine", () => {
         const engineAgents = [{ ...oldRow(needs), ...broke }];
         const on = { engine: true, chosen: "opencode:opencode", permissions: "ask" as const };
         const html = draw(on, [old(needs)], { ...models, engineAgents });
-        for (const each of ["now it doesn", "Try again", "Other ways", "Run this command in"])
+        for (const each of [
+          "now it doesn",
+          "Try again",
+          "Other ways",
+          "After the update, press Check again.",
+        ])
           expect(html).toContain(each);
       }
     });

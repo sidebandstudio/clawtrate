@@ -1,0 +1,149 @@
+// The open Memory page and About you follow what another device or a run changed, on a real
+// in-process engine with a second device on it.
+import { gatewayStamp, type BridgeCommand, type ClawtrateBridge } from "@clawtrate/core";
+import { createElement } from "react";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
+import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
+import { EngineMemory } from "../src/memory/EngineMemory.tsx";
+import { AboutYouPage } from "../src/settings/AboutYouPage.tsx";
+import {
+  act,
+  bridgeFor,
+  create,
+  drawnText,
+  setUpRailWorld,
+  textOf,
+  waitUntil,
+  type Renderer,
+} from "./rail-harness.ts";
+
+setUpRailWorld();
+vi.stubGlobal("cancelAnimationFrame", () => {});
+
+const nothing = () => {};
+
+/** Ada's Memory page, or with `aboutYou` the profile's, on one device, and a phone on the engine. */
+async function open(aboutYou = false) {
+  const { address, clock } = await engine([]);
+  const [me, phone] = [await peer(address), await peer(address)];
+  const botId = await bot(me, "Ada");
+  await until(phone.client, () => phone.client.bot(botId));
+  const add = (text: string, scope: "bot" | "personal" = "bot") =>
+    act(() =>
+      phone.apply({
+        type: "addMemoryItem",
+        ...{ botId, scope, text, stamp: gatewayStamp(phone.client.state.connection) },
+      }),
+    );
+  await add("Water at dawn.");
+  await add("Likes tea.", "personal");
+  // What the engine held back of those is told, and the next change is told at once.
+  const settle = async () => {
+    for (let n = 0; n < 2; n++)
+      await act(async () => {
+        clock.advance(1_000);
+      });
+  };
+  await settle();
+  const real = bridgeFor(me);
+  let hold: Promise<void> | null = null;
+  const sent: string[] = [];
+  const bridge = {
+    ...real,
+    invoke: async (command: BridgeCommand) => {
+      sent.push(command.type);
+      if (command.type === "readMemoryItemSource") await hold;
+      return real.invoke(command);
+    },
+  } as ClawtrateBridge;
+  function Page({ visible }: { visible: boolean }) {
+    const { connection } = useClawtrateState();
+    return aboutYou
+      ? createElement(AboutYouPage, {
+          ...{ connection, announce: nothing, onList: nothing, onBusy: nothing },
+        })
+      : createElement(EngineMemory, {
+          ...{ botId, connection, visible, name: "Ada", missingFolder: undefined },
+          ...{ announce: nothing, onBack: nothing },
+        });
+  }
+  const draw = (visible: boolean) =>
+    createElement(BridgeProvider, { bridge, children: createElement(Page, { visible }) });
+  let tree!: Renderer;
+  await act(async () => {
+    tree = create(draw(true));
+  });
+  onTestFinished(() => act(() => tree.unmount()));
+  const text = () => drawnText(tree.root);
+  const shows = (words: string) => waitUntil(() => text().includes(words), words);
+  await shows("Likes tea.");
+  return {
+    ...{ add, settle, shows, text },
+    lists: () => sent.filter((type) => /^list(Memory|Profile)Items$/.test(type)).length,
+    show: (visible: boolean) => act(async () => tree.update(draw(visible))),
+    holdSource: (until: Promise<void>) => (hold = until),
+    field: () => tree.root.findAll((node) => node.type === "textarea")[0],
+    press: (name: string) =>
+      act(async () => {
+        const button = tree.root.findAll(
+          (node) => node.type === "button" && textOf(node).includes(name),
+        )[0]!;
+        (button.props.onClick as (event: unknown) => void)({ currentTarget: null });
+      }),
+  };
+}
+
+it("#8482: the open Memory page shows what a phone added, in the profile too, with the words being typed left", async () => {
+  const page = await open();
+  await page.press("Edit");
+  await waitUntil(() => page.field() !== undefined, "the editor");
+  const field = page.field()!;
+  await act(async () =>
+    (field.props.onChange as (event: unknown) => void)({ target: { value: "Mint." } }),
+  );
+  await page.add("Never in rain.");
+  await page.shows("Never in rain.");
+  await page.settle();
+  await page.add("Likes jazz.", "personal");
+  await page.shows("Likes jazz.");
+  expect(page.field()!.props.value).toBe("Mint.");
+});
+
+it("#8482: Settings' About you shows what a phone added to the profile", async () => {
+  const page = await open(true);
+  const lists = page.lists();
+  await page.add("Never in rain.");
+  expect(page.lists()).toBe(lists);
+  await page.add("Likes jazz.", "personal");
+  await page.shows("Likes jazz.");
+});
+
+it("#8482: several changes at once are two reads of the open page, and a page out of sight reads nothing", async () => {
+  const page = await open();
+  let lists = page.lists();
+  for (let n = 0; n < 5; n++) await page.add(`Bed ${n}.`);
+  await page.settle();
+  await page.shows("Bed 4.");
+  expect(page.lists()).toBe(lists + 2);
+  await page.settle();
+  await page.show(false);
+  lists = page.lists();
+  await page.add("Seen later.");
+  expect(page.lists()).toBe(lists);
+  await page.show(true);
+  await page.shows("Seen later.");
+});
+
+it("#8482: an Edit just pressed still opens when a phone adds another memory meanwhile", async () => {
+  const page = await open();
+  const source = Promise.withResolvers<void>();
+  page.holdSource(source.promise);
+  await page.press("Edit");
+  await page.add("Water the beans.");
+  await page.shows("Water the beans.");
+  expect(page.field()).toBeUndefined();
+  await act(async () => source.resolve());
+  await waitUntil(() => page.field() !== undefined, "the editor");
+  expect(page.field()!.props.value).toBe("Likes tea.");
+});

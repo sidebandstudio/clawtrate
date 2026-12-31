@@ -21,6 +21,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -295,6 +296,11 @@ export function useConnectionsSection({
   // account, or with a new write for the two.
   const [notRemoved, setNotRemoved] = useState<readonly NotRemoved[]>([]);
   const moreButton = useRef<HTMLButtonElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const addApp = (event: React.MouseEvent<HTMLButtonElement>) => {
+    addButton.current = event.currentTarget;
+    setOver("add-app");
+  };
 
   // Each account's times leaving the list: a write whose account left while it was under way
   // drops its answer, even once the account is back.
@@ -763,9 +769,28 @@ export function useConnectionsSection({
     if (kind !== "disconnected") setCame({ accountId: of.id, ...words });
     if (kind === "disconnected" || kind === "removed-here") setEnded(of);
   };
+  // A pending question belongs to this visit to the account. Opening another menu also
+  // leaves it behind, even if the person closes the menu before the question arrives.
+  const asking = useRef<symbol | null>(null);
+  const leaveQuestion = useCallback(() => {
+    if (asking.current === null) return;
+    asking.current = null;
+    setBusy(false);
+  }, []);
+  const onAccount = shown && !services.page && !notYet && account !== undefined;
+  useLayoutEffect(
+    () => leaveQuestion,
+    [leaveQuestion, bridge, gatewayId, target, hello, onAccount, page, account?.id],
+  );
+  useLayoutEffect(() => {
+    if (over !== null) leaveQuestion();
+  }, [leaveQuestion, over]);
+
   /** Asks the engine the question to show before Disconnect: nothing changes until it is answered. */
   const askDisconnect = async () => {
     if (busy || !account) return;
+    const request = Symbol();
+    asking.current = request;
     setOver(null);
     setCame(null);
     setEnded(null);
@@ -779,6 +804,14 @@ export function useConnectionsSection({
         reviewed,
       })
       .catch((): GoogleRemovalQuestion => ({ kind: "failed" }));
+    if (asking.current !== request) {
+      if (question.kind === "ask")
+        void bridge
+          .invoke({ type: "googleRemovalAnswer", id: question.id, yes: false })
+          .catch(() => {});
+      return;
+    }
+    asking.current = null;
     setBusy(false);
     if (question.kind === "ask") setOver({ disconnect: { account, question, reviewed, stamp } });
     else removalCame(account, "failed");
@@ -791,7 +824,7 @@ export function useConnectionsSection({
       accounts={accounts}
       reviewed={reviewed}
       stamp={stamp}
-      fallbackFocus={moreButton}
+      fallbackFocus={page.page === "list" ? addButton : moreButton}
       onDone={signedIn}
       onAgain={(accountId, asked) => {
         if (page.page !== "account" || account?.id !== accountId)
@@ -1074,7 +1107,7 @@ export function useConnectionsSection({
             className="button cx-add-button"
             data-variant="primary"
             aria-haspopup="dialog"
-            onClick={() => setOver("add-app")}
+            onClick={addApp}
           >
             <PlusIcon />
             {CONNECT_WORDS.addApp}
@@ -1088,7 +1121,7 @@ export function useConnectionsSection({
           <NoConnections
             told={state.connections !== undefined}
             notHere={notHere}
-            onAdd={member ? null : () => setOver("add-app")}
+            onAdd={member ? null : addApp}
           />
         ) : (
           <div className="cx-by">

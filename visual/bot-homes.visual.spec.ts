@@ -171,6 +171,15 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Pip, Studio/);
     });
 
+    test("#8929: Routines names the computer whose routines it lists", async ({ page }) => {
+      await homes(page, "&routines=on");
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+      const title = page.getByTestId("routines-view").getByRole("heading", { level: 1 });
+      await expect(title).toHaveText("Routines on this Mac");
+      // The name is whole beside the page's title.
+      expect(await title.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+    });
+
     test("#3721: Settings removes just the selected code pairing", async ({ page }) => {
       await homes(page);
       await page.keyboard.press("ControlOrMeta+,");
@@ -289,7 +298,7 @@ for (const from of ["Search", "the sidebar"]) {
       .getByRole("button", { name: "Restart", exact: true })
       .click();
     const ask = page.getByRole("alertdialog", { name: "Restart to update?" });
-    await expect(ask).toContainText("Restarting may discard changes in an app or on a page.");
+    await expect(ask).toContainText("Restarting discards changes on 1 page.");
     await ask.getByRole("button", { name: "Cancel" }).click();
     await back();
     await expect(field).toHaveValue("Green beans");
@@ -370,6 +379,46 @@ for (const pairing of ["first", "replacement"]) {
     }
   });
 }
+
+for (const paired of ["the same pairing", "a new pairing"])
+  test(`#7990: an app's form in a chat stays on its own computer, and comes back to ${paired}`, async ({
+    page,
+  }) => {
+    await homes(page, "&apps=chat");
+    await pairStudio(page, "first");
+    // Both computers list the same chat with the same app: only the computer tells them apart.
+    await page.evaluate(() => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      const { invoke } = fixture;
+      fixture.invoke = async (command) => {
+        const answer = await invoke(command);
+        if (command.type !== "readAppSource") return answer;
+        return { ...(answer as object), source: "<label>Draft<input></label>" };
+      };
+    });
+    const to = async (name: string) => {
+      await otto(page, name).click();
+      await expect(page.locator(".title-pill")).toHaveAccessibleName(new RegExp(`^Otto, ${name}`));
+      const chats = page.getByRole("list", { name: `Otto's tasks, ${name}` });
+      await chats.getByRole("button", { name: /^(Disk almost full|Studio storage)/ }).click();
+    };
+    const draft = page.getByTestId("app-card").frameLocator("iframe").getByLabel("Draft");
+    await to("Studio");
+    await draft.fill("Slow squats");
+    await to("This Mac");
+    await expect(page.locator(".kept-pages iframe")).toHaveCount(1);
+    await expect(draft).toHaveValue("");
+    await draft.fill("Here only");
+    if (paired === "a new pairing") await pairStudio(page, "replacement");
+    await to("Studio");
+    await expect(draft).toHaveValue(paired === "a new pairing" ? "" : "Slow squats");
+    await to("This Mac");
+    await expect(draft).toHaveValue("Here only");
+    const writes = await page.evaluate(() =>
+      (window as unknown as Fixture).clawtrateFixture.sent.filter((c) => c.type === "writeApp"),
+    );
+    expect(writes).toEqual([]);
+  });
 
 test("#7959: a fresh pairing cannot refill the form from values the app kept itself", async ({
   page,

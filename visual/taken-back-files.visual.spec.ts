@@ -172,6 +172,47 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         baseExpect(last.engineFiles?.map((file) => file.fileName)).toEqual(["beds.txt"]);
         baseExpect(last.attachmentIds?.[1]).toBe(last.engineFiles![0]!.id);
       });
+
+      test("#8608: after a removal that couldn't be saved it asks about the files, and asks for none again", async ({
+        page,
+      }) => {
+        await openFixture(page, QUERY, theme);
+        await takeBack(page);
+        // As a start finds it: both are named still, one has no copy left, and no order was taken.
+        await page.evaluate(() => {
+          const ENGINE = "clawtrate.draft-engine-files.";
+          const list = Object.keys(localStorage).find((name) => name.startsWith(ENGINE))!;
+          const draft = list.slice(ENGINE.length);
+          const [seeds, beds] = JSON.parse(localStorage.getItem(list)!) as AttachmentInfo[];
+          localStorage.setItem(list, JSON.stringify([beds]));
+          localStorage.setItem(`clawtrate.draft-held-files.${draft}`, JSON.stringify([seeds]));
+          localStorage.setItem(`clawtrate.draft-file-order.${draft}`, "[]");
+        });
+        await openAgain(page);
+        const seeds = chips(page).filter({ hasText: "seeds.txt" });
+        await expect(chips(page)).toHaveCount(2);
+        await expect(seeds).toHaveText(/Wasn't kept\. You may have removed it\./);
+        const question = page.getByText(
+          "These files may include one you removed. Check them before you send.",
+        );
+        await expect(question).toBeVisible();
+        await expect(page.getByTestId("send")).toBeDisabled();
+        await field(page).press("Enter");
+        await settle(page);
+        baseExpect(await sends(page)).toHaveLength(0);
+        await expect(page).toHaveScreenshot(`taken-back-files-unsure-${theme}-${size.name}.png`);
+
+        // Kept, the one that is gone is asked for as ever.
+        await page.getByRole("button", { name: "Keep these files" }).click();
+        await expect(question).toHaveCount(0);
+        await expect(seeds).toHaveText(/Wasn't kept\. Add it again\./);
+        await seeds.getByRole("button", { name: "Remove seeds.txt" }).click();
+        await page.getByTestId("send").click();
+        await expect(chips(page)).toHaveCount(0);
+        const sent = await sends(page);
+        baseExpect(sent).toHaveLength(1);
+        baseExpect(sent[0]!.engineFiles?.map((file) => file.fileName)).toEqual(["beds.txt"]);
+      });
     });
   }
 }

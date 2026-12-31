@@ -31,7 +31,6 @@ import {
 import { createAttached } from "../../src/attached.ts";
 import { historyStamps } from "../../src/bot-files.ts";
 import { createDrafts } from "../../src/drafts.ts";
-import { createQuestionDrafts } from "../../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../../src/runtime.ts";
 import { Chat } from "../../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../../src/theme/index.ts";
@@ -221,8 +220,9 @@ export async function engineChat(
     task: () => me.client.state.tasksByBot[botId]!.find((each) => each.key === key)!,
     bot: () => me.client.state.bots.find((each) => each.id === botId)!,
     commands,
-    runtime: (extra = {}) =>
-      ({
+    runtime: (extra = {}) => {
+      const drafts = extra.drafts ?? createDrafts(memoryStorage(), me.client.store);
+      return {
         client: me.client,
         engine: true,
         work: me.client,
@@ -232,14 +232,15 @@ export async function engineChat(
         },
         redact: (text: string) => text,
         readOn: readOn.of,
-        drafts: createDrafts(memoryStorage(), me.client.store),
-        questions: createQuestionDrafts(me.client.store),
+        drafts,
+        questions: drafts.questions,
         attached: createAttached(files, { read: async () => "", remove: () => {} }),
         attachments: files,
         pickers: { pasted: () => () => {} },
         threadReads: createStore<readonly string[]>([]),
         ...extra,
-      }) as unknown as Runtime,
+      } as unknown as Runtime;
+    },
     sent: (kind) =>
       me.sockets
         .flatMap((socket) => socket.sent)

@@ -11,15 +11,18 @@ import {
   type ChatLinkDelivery,
   type ClawtrateBridge,
   type ClawtrateState,
+  type EngineUpdateState,
   type Task,
 } from "@clawtrate/core";
 import { createElement, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
+import { ChatOrigin, useChatOrigin } from "../src/chat-origin.ts";
 import { LINK_WORDS } from "../src/chat-links.ts";
 import { onLinkWords, takeLinkWords } from "../src/link-words.ts";
 import { OtherComputerSheetProvider } from "../src/OtherComputer.tsx";
 import { Rail, type FoundAway } from "../src/Rail.tsx";
+import * as rowDrag from "../src/row-drag.ts";
 import { useSelection } from "../src/selection.ts";
 import { IDENTITY_WAIT_MS } from "../src/stamp.ts";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
@@ -151,9 +154,16 @@ function scriptedHost(first: ClawtrateState) {
     state = next;
     for (const listener of listeners) listener(state);
   };
+  let reply: Promise<unknown> | undefined;
   const run = async (command: BridgeCommand) => {
     commands.push(command);
-    if (command.type === "newTask") return { key: "new-chat" };
+    if (command.type === "newTask") return reply ?? { key: "new-chat" };
+    if (command.type === "restoreTask") return reply;
+    if (command.type === "archiveTask") {
+      const remaining = state.tasksByBot.otto!.filter((each) => each.key !== command.key);
+      set({ ...state, tasksByBot: { otto: remaining } });
+      return { stoppedRun: false };
+    }
     if (command.type === "useBotHome" && command.homeId === "studio") {
       const studio = state.botHomes?.find((home) => home.id === "studio");
       if (!studio?.connected) return false;
@@ -179,6 +189,8 @@ function scriptedHost(first: ClawtrateState) {
       return () => (giveLink = null);
     },
     notifications: {
+      get: () => new Promise(() => {}),
+      subscribe: () => () => {},
       onUnreached: (listener: (homeId: string) => void) => {
         unreached = listener;
         return () => (unreached = null);
@@ -189,6 +201,9 @@ function scriptedHost(first: ClawtrateState) {
   return {
     bridge,
     commands,
+    holdReply: (answer: Promise<unknown>) => {
+      reply = answer;
+    },
     state: () => state,
     step: (next: ClawtrateState) => act(async () => set(next)),
     link: (id: number, raw: string) =>
@@ -222,7 +237,8 @@ function RailOnState() {
   find = setFoundAway;
   const state = useClawtrateState();
   const selection = useSelection(state, true);
-  return createElement(Rail, {
+  const capture = useChatOrigin(selection.bot?.id, selection.task?.key, "chat");
+  const rail = createElement(Rail, {
     botHomes: state.botHomes,
     botHomeId: state.botHomeId,
     foundAway,
@@ -243,6 +259,7 @@ function RailOnState() {
     interactive: railInteractive,
     sidebar: state.sidebar,
   });
+  return createElement(ChatOrigin.Provider, { value: capture }, rail);
 }
 
 /** What the person does in the window reaches these listeners, as it does the page's. */
@@ -480,6 +497,26 @@ describe("A chat link taken while another computer connects", () => {
     expect(offlineRows(app.tree)).toHaveLength(2);
   });
 
+  it("#7563: a resting drag holds the Retry row until the bot is put down", async () => {
+    // The rail stays mounted after the spy is restored, so keep its hooks in the same order.
+    const real = rowDrag.useRowDrag;
+    let lifted: rowDrag.RowDrag | null = { id: "otto", group: "list" };
+    vi.spyOn(rowDrag, "useRowDrag").mockImplementation((options) => ({
+      ...real(options),
+      drag: lifted,
+    }));
+    const app = await launch(windowOn("here", "connected"));
+    await listEvent(app.tree, "onPointerMove");
+    await app.step(windowOn("here", "connecting"));
+    await app.wait(2000);
+    expect(offlineRows(app.tree)).toHaveLength(0);
+    await listEvent(app.tree, "onPointerLeave");
+    expect(offlineRows(app.tree)).toHaveLength(0);
+    lifted = null;
+    await app.step(windowOn("here", "connecting"));
+    expect(offlineRows(app.tree)).toHaveLength(1);
+  });
+
   it("#7077: an offline row appears even under a resting mouse and further updates do not defer it", async () => {
     const app = await launch(windowOn("here", "connected"));
     await listEvent(app.tree, "onPointerMove");
@@ -489,6 +526,67 @@ describe("A chat link taken while another computer connects", () => {
     await app.step(windowOn("here", "connecting", "connecting"));
     await app.wait(500);
     expect(offlineRows(app.tree)).toHaveLength(2);
+  });
+
+  it("#8383: a late New task stays in the list without opening over another chat of the same bot", async () => {
+    const state = windowOn("here", "removed");
+    const other = task("other", "otto", "Watering");
+    const tasks = [...hereTasks.otto, other];
+    const app = await launch({ ...state, tasksByBot: { otto: tasks } });
+    const pending = Promise.withResolvers<{ key: string }>();
+    app.holdReply(pending.promise);
+    const row = (key: string) =>
+      app.tree.root.findAllByProps({ "data-testid": "task", "data-key": key })[0]!;
+    await act(async () => {
+      window.dispatchEvent(
+        Object.assign(new Event("keydown"), { code: "KeyT", key: "t", metaKey: true }),
+      );
+    });
+    expect(app.commands).toContainEqual({ type: "newTask", botId: "otto", label: null });
+    await act(async () => (row("other").props.onClick as () => void)());
+    expect(row("other").props["aria-current"]).toBe("true");
+    openedChat.mockClear();
+    await app.step({ ...state, tasksByBot: { otto: [...tasks, task("new", "otto", "New task")] } });
+    await act(async () => pending.resolve({ key: "new" }));
+    expect(row("new").props["aria-current"]).toBeUndefined();
+    expect(row("other").props["aria-current"]).toBe("true");
+    expect(openedChat).not.toHaveBeenCalled();
+    await act(async () => app.tree.unmount());
+  });
+
+  it("#8383: Undo restores the settled row without reopening it over a chat chosen during the wait", async () => {
+    const state = windowOn("here", "removed");
+    const tasks = [
+      ...hereTasks.otto,
+      task("settle", "otto", "Beds"),
+      task("next", "otto", "Seeds"),
+    ];
+    const listed = { ...state, tasksByBot: { otto: tasks } };
+    const app = await launch(listed);
+    const row = (key: string) =>
+      app.tree.root.findAllByProps({ "data-testid": "task", "data-key": key })[0]!;
+    await act(async () => (row("settle").props.onClick as () => void)());
+    const circle = app.tree.root.findAllByProps({
+      "data-testid": "task-settle",
+      "data-current": true,
+    })[0]!;
+    await act(async () =>
+      (circle.props.onClick as (event: unknown) => void)({ currentTarget: null }),
+    );
+    await act(async () => (row("next").props.onClick as () => void)());
+    expect(row("next").props["aria-current"]).toBe("true");
+    const pending = Promise.withResolvers<void>();
+    app.holdReply(pending.promise);
+    await app.press("Undo");
+    expect(app.commands).toContainEqual({ type: "restoreTask", key: "settle" });
+    const main = app.tree.root.findAllByProps({ "data-testid": "main-task" })[0]!;
+    await act(async () => (main.props.onClick as () => void)());
+    openedChat.mockClear();
+    await app.step(listed);
+    await act(async () => pending.resolve());
+    expect(row("settle").props["aria-current"]).toBeUndefined();
+    expect(openedChat).not.toHaveBeenCalled();
+    await act(async () => app.tree.unmount());
   });
 
   it("#7181: New task uses the desktop's command key and leaves Option to text editors", async () => {
@@ -855,12 +953,45 @@ describe("A chat link taken while another computer connects", () => {
   const needs = (app: Awaited<ReturnType<typeof launch>>) =>
     app.tree.root.findAllByProps({ "data-testid": "rail-need" });
 
+  it("#7560: a summary pressed while another computer opens shows Needs you once after the move", async () => {
+    const app = await launch(onStudio(windowOn("here", "connected")));
+    const answer = Promise.withResolvers<boolean>();
+    const invoke = app.bridge.invoke;
+    app.bridge.invoke = ((command: BridgeCommand) =>
+      command.type === "useBotHome" ? answer.promise : invoke(command)) as typeof invoke;
+    const [studio] = app.tree.root.findAllByProps({
+      "data-row": JSON.stringify(["studio", "otto"]),
+      "data-testid": "bot",
+    });
+    await act(async () => (studio!.props.onClick as () => void)());
+    await app.link(1, OPEN_LINK);
+    expect(waitingShown).not.toHaveBeenCalled();
+    await app.step(asking(windowOn("studio", "connected")));
+    expect(waitingShown).not.toHaveBeenCalled();
+    await act(async () => answer.resolve(true));
+    await app.settle();
+    expect(waitingShown).toHaveBeenCalledTimes(1);
+  });
+
   it("#6432: Studio's row shows at once while this computer is offline and opens only on press", async () => {
     const app = await launch(onStudio(hereOffline("connected")));
     await app.link(1, OPEN_LINK);
     expect(waitingShown).toHaveBeenCalledWith();
     expect(needs(app).map(textOf).join(" ")).toContain("Studio");
     expect(app.commands).toEqual([]);
+    await act(async () => (needs(app)[0]!.props.onClick as () => void)());
+    expect(app.state().botHomeId).toBe("studio");
+  });
+
+  it("#7423: a row of another computer held under the pointer still opens there when pressed", async () => {
+    const app = await launch(onStudio(windowOn("here", "connected")));
+    const list = app.tree.root.findAllByProps({ "data-testid": "bot-list" })[0]!;
+    await act(async () =>
+      (list.props.onPointerMove as (event: object) => void)({ pointerType: "mouse" }),
+    );
+    // Answered elsewhere: Studio sends its chats anew, and the row stays for a moment.
+    await app.step(windowOn("here", "connected"));
+    expect(needs(app)).toHaveLength(1);
     await act(async () => (needs(app)[0]!.props.onClick as () => void)());
     expect(app.state().botHomeId).toBe("studio");
   });
@@ -1211,6 +1342,52 @@ describe("This computer's name in the sidebar", () => {
     const line = given.tree.root.findAllByProps({ className: "rail-offline" })[0]!;
     expect(textOf(line)).toContain("this old Mac offline");
   });
+});
+
+describe("A computer that restarts on its update, in the list of bots", () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => {
+    vi.useRealTimers();
+    stopListening();
+  });
+
+  /** Studio away with its bots still listed, in use or not. */
+  const away = (current: boolean, engineUpdate: EngineUpdateState): ClawtrateState => {
+    const state = windowOn(current ? "studio" : "here", "connected");
+    return {
+      ...state,
+      engineUpdate,
+      ...(current && {
+        connection: {
+          ...state.connection,
+          engine: true,
+          status: "reconnecting" as const,
+          computer: "Studio",
+          otherComputer: { name: "Studio", host: "studio", current: true, here: "this PC" },
+        },
+      }),
+      botHomes: state.botHomes!.map((home) =>
+        home.id === "studio" ? { ...home, connected: false, engineUpdate } : home,
+      ),
+    };
+  };
+
+  it.each([true, false])(
+    "#6441: it and its bots say that it restarts, with no Retry, until that wait is over (in use: %s)",
+    async (current) => {
+      const app = await launch(away(current, { phase: "restarting" }));
+      const line = () => app.tree.root.findAllByProps({ className: "rail-offline" })[0]!;
+      const under = () =>
+        app.tree.root.findAllByProps({ className: "bot-machine" }).map((node) => textOf(node));
+      expect(textOf(line())).toBe("Restarting Clawtrate on Studio…");
+      expect(line().findAll((node) => node.type === "button")).toEqual([]);
+      expect(under()).toContain("Studio · Restarting…");
+      expect(under().join()).not.toContain("Offline");
+      await app.step(away(current, { phase: "failed", reason: "not-running", asked: true }));
+      expect(textOf(line())).toBe("Studio offlineRetry");
+      expect(under()).toContain("Studio · Offline");
+    },
+  );
 });
 
 describe("A press on a computer listed beside this Mac's own bots", () => {
