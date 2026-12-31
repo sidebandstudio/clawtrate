@@ -903,7 +903,7 @@ describe("joining an engine by its link", () => {
     }
   });
 
-  it("#4280: an engine that no longer says its computer is called the same before and after a relaunch", async () => {
+  it("#4280: an engine that no longer says its computer is called the same before and after a relaunch, also when a new code replaces its session", async () => {
     const nameless = await startEngine({
       home: join(tempDir("mobile-engine-nameless-"), "home"),
       ownerSecret,
@@ -924,15 +924,20 @@ describe("joining an engine by its link", () => {
       runtime.machines!.set([runtime, other]);
       return runtime;
     };
+    const numberedOffline = (each: Runtime) => {
+      expect(each.client.state.connection.status).not.toBe("connected");
+      expect(machineLabel(each)).toBe("Garden Mac 1");
+    };
     let runtime: Runtime | undefined;
     try {
       await owner.connect({ url: `ws://${address}/ws` });
       await whenState(owner.store, (state) => state.connection.status === "connected");
-      const { code } = (await owner.call("device.code.create", { host: address })) as {
-        code: string;
+      const link = async () => {
+        const made = await owner.call("device.code.create", { host: address });
+        return pairLink(address, (made as { code: string }).code);
       };
       const { setup, joined } = codes();
-      expect(await redeem(setup, pairLink(address, code))).toBe("paired");
+      expect(await redeem(setup, await link())).toBe("paired");
       const session = joined[0]!;
       host.session = session;
       keepMachine(READS_STORE, session.id, "Garden Mac.local", true);
@@ -945,9 +950,31 @@ describe("joining an engine by its link", () => {
 
       host.reaches = host.opened.length;
       runtime = await launch();
-      expect(runtime.client.state.connection.status).not.toBe("connected");
-      expect(machineLabel(runtime)).toBe("Garden Mac 1");
+      numberedOffline(runtime);
       expect(keptMachine(READS_STORE, session.id)).toBe("Garden Mac.local");
+      runtime.client.stop();
+
+      // Out of reach but for the connection that takes a new code, which replaces the session.
+      const held = { ...session, engineId: owner.state.connection.gatewayId! };
+      const scope = sessionScope(held);
+      host.session = held;
+      keepMachine(READS_STORE, scope, "Garden Mac.local", true);
+      host.reaches = host.opened.length;
+      const replaced = await launch();
+      runtime = replaced;
+      expect(machineLabel(replaced)).toBe("Garden Mac, while Clawtrate is open");
+      host.reaches = host.opened.length + 1;
+      expect(await redeem(replaced.setupCodes!, await link())).toBe("paired");
+      runtime = (await import("../src/runtime.ts")).shownRuntime.get();
+      expect(runtime).not.toBe(replaced);
+      expect(host.session.id).not.toBe(held.id);
+      expect(sessionScope(host.session)).toBe(scope);
+      numberedOffline(runtime);
+      runtime.client.stop();
+      host.reaches = host.opened.length;
+      runtime = await launch();
+      numberedOffline(runtime);
+      expect(keptMachine(READS_STORE, scope)).toBe("Garden Mac.local");
     } finally {
       runtime?.client.stop();
       owner.stop();

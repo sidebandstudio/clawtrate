@@ -427,8 +427,9 @@ function createRuntime(
       // The app's own engine can close before the session's first welcome: its name is kept now.
       const keep = (session: EngineSession) => {
         saved();
-        if (said.computer)
-          keepMachine(READS_STORE, sessionScope(session), said.computer, said.withApp);
+        const under = sessionScope(session);
+        const computer = said.computer ?? keptMachine(READS_STORE, under);
+        if (computer) keepMachine(READS_STORE, under, computer, said.withApp);
       };
       if (previous) return previous.engineSession!.forget(next, keep);
       await ios.engineSessions.save(next);
