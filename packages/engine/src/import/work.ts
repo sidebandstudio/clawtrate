@@ -1118,8 +1118,11 @@ export function importEffectHandlers(options: {
         /** Of `page`, the steps an earlier `flush` kept for later. */
         let held = { entries: 0, bytes: 0 };
         let pages = 0;
-        /** Writes some entries as one page, with `ends` its line. */
-        const writePage = (entries: ChatEntry[], ends?: Payload) => {
+        /**
+         * Writes some entries as one page, with `ends` its line. `replyComes`: the next message
+         * after them is the bot's, so it belongs with their last steps.
+         */
+        const writePage = (entries: ChatEntry[], ends?: Payload, replyComes = false) => {
           folder.confirm();
           // A page the task already has is not written again.
           const { placed, end } = record.view((state) => newEntries(state, taskId, entries, carry));
@@ -1133,6 +1136,7 @@ export function importEffectHandlers(options: {
             entries,
             carry,
             ...(ends === undefined ? {} : { line: ends }),
+            ...(replyComes && { replyComes }),
           });
           wrote();
           const payload = written.events[0]?.payload ?? {};
@@ -1160,8 +1164,10 @@ export function importEffectHandlers(options: {
           let ready = all.slice(0, until).filter((_, index) => !found.left.has(index));
           // Steps that waited may be many pages.
           while (ready.length > 2 * CHAT_BATCH_MESSAGES) {
-            writePage(ready.slice(0, CHAT_BATCH_MESSAGES));
+            const now = ready.slice(0, CHAT_BATCH_MESSAGES);
             ready = ready.slice(CHAT_BATCH_MESSAGES);
+            const next = ready.find((entry) => entry.type === "message");
+            writePage(now, undefined, next?.role === "bot");
           }
           writePage(ready, ends);
           // A result still to come of a step left out stays out with it.

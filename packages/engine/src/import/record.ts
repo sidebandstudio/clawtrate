@@ -847,7 +847,8 @@ const NEW_TURN = "+";
 
 /**
  * An entry not in the task yet, with its turn: one in the record, or `+<index>` for one the page
- * starts. `after`, for a step: the turn, there already, whose message a turn it starts belongs to.
+ * starts. `after`, for a step: the turn, there already, whose message a turn of steps alone that
+ * it starts belongs to.
  */
 export interface PlacedEntry {
   entry: ChatEntry;
@@ -1358,6 +1359,11 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     let ordinal = state.lastOrdinal(taskId);
     /** The turns this page starts, by their place's name. */
     const started = new Map<string, string>();
+    /** The turns, by their place's name, that a reply belongs to, here or on the next page. */
+    const replied = new Set(
+      placed.flatMap(({ entry, turn }) => (entry.type === "message" ? [turn] : [])),
+    );
+    if (command.payload.replyComes === true && end.open !== undefined) replied.add(end.open);
     /** The calls of this page, by turn and id. */
     const called = new Set<string>();
     const turnOf = (place: string, at: number, messageId = newId()): string => {
@@ -1393,8 +1399,10 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
         });
         continue;
       }
-      // A page of the chat holds the turns of its messages, so one a step starts needs one of them.
-      const turnId = turnOf(place, entry.at, after && state.messageOf(after));
+      // A page of the chat holds the turns of its messages, so one of steps alone needs one of them.
+      // One with a reply is on that reply's page, and stands there, not at a question long before.
+      const quiet = after !== undefined && !replied.has(place);
+      const turnId = turnOf(place, entry.at, quiet ? state.messageOf(after) : undefined);
       const key = `${turnId}\n${entry.id}`;
       const item = { turnId, id: entry.id, title: entry.title, at: entry.at };
       if (entry.type === "call") {

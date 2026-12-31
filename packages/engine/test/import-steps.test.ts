@@ -291,6 +291,27 @@ describe("the steps of a chat brought over", () => {
     }
   });
 
+  it("#6391: more steps than a page holds, before a reply, stay with that reply", async () => {
+    const { from, add } = hermesHome({ Garden: [asks("Look around."), ...step("Roses")] });
+    const e = engine(from);
+    await e.bring();
+    const leaves = Array.from({ length: CHAT_BATCH_MESSAGES + 10 }, (_, n) => `Leaf ${n}`);
+    add("Garden", [...leaves.flatMap(step), says("All seen.")]);
+    const pages: number[] = [];
+    e.record.subscribe((event: StoredEvent) => {
+      if (event.kind === "import.messages") pages.push((event.payload.items as unknown[]).length);
+    });
+    await e.bring();
+    expect(pages.length).toBeGreaterThan(1);
+    expect(e.chat("Garden")).toEqual([
+      ["Look around.", ...looks("Roses")],
+      ["All seen.", ...looks(...leaves)],
+    ]);
+    // Its own turn, not one of the question's: the app would draw the reply up there.
+    const [asked, seen] = e.record.snapshot(e.taskNamed("Garden"), 100).turns;
+    expect(seen!.messageId).not.toBe(asked!.messageId);
+  });
+
   it("#6391: a result goes to its own step under a shared id, and to none it may not belong to", async () => {
     const { from } = hermesHome({
       // Started together, answered the other way round.

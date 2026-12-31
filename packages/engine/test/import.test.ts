@@ -3932,6 +3932,33 @@ describe("a bot's main chat", () => {
     expect(page.earlier).toBe(true);
   });
 
+  it.each<[string, string[], string[], string[]]>([
+    ["steps alone on their question's page", [], [], ["call-1", "call-9"]],
+    ["steps with a reply on the reply's page", ["Found it."], ["call-9"], ["call-1"]],
+  ])(
+    "#6391: a chat brought over later has its %s, and on no other",
+    async (_, replies, newest, older) => {
+      const { made, e, main } = await withLiveTurn(
+        "finished",
+        undefined,
+        say("x".repeat(600 * 1024)),
+      );
+      appendToMain(made, "m5", [
+        ["y1", "assistant", [{ type: "toolCall", id: "call-9", name: "calendar", arguments: {} }]],
+        ...replies.map((text): [string, string, unknown] => ["y2", "assistant", text]),
+      ]);
+      await importAll(e, "codex", false);
+      const page = e.record.snapshot(main, 100);
+      expect(page.items.map(({ id }) => id)).toEqual(newest);
+      expect(page.earlier).toBe(true);
+      const before = page.messages[0]!.id;
+      const rest = await ask(e.peer, "read", "task.history", { taskId: main, before });
+      const { items, earlier } = rest as Pick<typeof page, "items" | "earlier">;
+      expect(items.map(({ id }) => id)).toEqual(older);
+      expect(earlier).toBe(false);
+    },
+  );
+
   /** The second import's new entries are in a turn of their own; no earlier turn is touched. */
   async function expectOwnTurn(setup: Awaited<ReturnType<typeof withLiveTurn>>, after: string) {
     const { made, e, main, liveTurn, release } = setup;
