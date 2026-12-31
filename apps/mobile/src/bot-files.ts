@@ -15,7 +15,7 @@ import {
   type GatewayStamp,
   type TranscriptItem,
 } from "@clawtrate/core";
-import type { handedForSave } from "@clawtrate/engine-client";
+import { ENGINE_SEND_LIMITS, fileTooLarge, type handedForSave } from "@clawtrate/engine-client";
 import { screenStamp, shownStamp, type ShownStamp } from "../../../packages/ui/src/stamp.ts";
 import type { ShareFile, Viewer } from "./host/share.ts";
 import type { BotFilePhase } from "./presentation/bot-files.ts";
@@ -39,6 +39,10 @@ const NOT_READ = {
   message: "The file's content could not be read.",
   retryable: true,
 } as const;
+
+const ALREADY_SAVING = "Another large file is being saved. Try again once it is done.";
+/** One large file at a time, until its sheet closes: each is whole in memory. */
+let savingLarge = false;
 
 /** A stamp no connection has: core refuses what carries it. */
 const NOWHERE: ShownStamp = { gatewayId: null, target: -1, connectedAt: null };
@@ -94,12 +98,18 @@ export async function saveBotFile(
   const fail = (message: string, retryable = true) =>
     set({ status: "failed", message: redact(message), retryable });
   const gone = viewer.gone;
+  let large = false;
   set({ status: "reading" });
   try {
-    const read =
+    let read: Awaited<ReturnType<typeof readBotFile>> =
       handedFile && isTooLargeToSave(file.sizeBytes)
-        ? await readInPieces(handedFile, source, drawnOn, taskKey, artifactId, gone)
+        ? { status: "too-large" }
         : await readBotFile(send, source, drawnOn, taskKey, artifactId, gone);
+    if (read?.status === "too-large" && handedFile) {
+      if (savingLarge) return fail(ALREADY_SAVING);
+      savingLarge = large = true;
+      read = await readInPieces(handedFile, source, drawnOn, taskKey, artifactId, gone);
+    }
     if (read === null) return;
     if (read.status === "too-large") return set({ status: "too-large" });
     if (read.status === "failed") return fail(read.message, read.retryable);
@@ -109,6 +119,8 @@ export async function saveBotFile(
     set(outcome === "dismissed" ? { status: "ready" } : { status: outcome });
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
+  } finally {
+    if (large) savingLarge = false;
   }
 }
 
@@ -122,7 +134,9 @@ async function readInPieces(
 ): ReturnType<typeof readBotFile> {
   const stamp = await screenStamp(source, drawnOn);
   if (gone()) return null;
-  const { size, pieces } = handedFile(stamp, taskKey, artifactId);
+  const { name, size, pieces } = handedFile(stamp, taskKey, artifactId);
+  if (size > ENGINE_SEND_LIMITS.fileBytes)
+    return { status: "failed", message: fileTooLarge(name), retryable: false };
   const bytes = new Uint8Array(size);
   let at = 0;
   for await (const piece of pieces()) {

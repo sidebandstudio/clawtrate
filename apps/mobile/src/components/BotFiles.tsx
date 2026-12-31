@@ -112,7 +112,10 @@ export function BotFile({
 
   const preview = () => {
     if (canRead && !view.busy)
-      openFile(file, { onTooLarge: () => setPhase({ status: "too-large" }) });
+      openFile(file, {
+        // Save still reads it a piece at a time.
+        onTooLarge: () => handedFile || setPhase({ status: "too-large" }),
+      });
   };
 
   // A link in the bot's reply to this file opens it here, by this same path (`file-links.ts`).
@@ -144,8 +147,8 @@ export function BotFile({
         if (shown.gone()) return;
         setPhase(next);
         // Each state is said as it comes, as the desktop's live region says it.
-        const note = botFileView(saved, next, true).note;
-        if (note) AccessibilityInfo.announceForAccessibility(note);
+        const note = botFileView(saved, next, true, engine, handedFile !== undefined).note;
+        if (note && next.status !== "ready") AccessibilityInfo.announceForAccessibility(note);
       },
       shown,
       redact,

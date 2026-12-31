@@ -11,7 +11,7 @@ export function createInlinePictures() {
   const recent = new Map<string, CheckedPicture>();
   // A picture that failed stays failed when its row unmounts offscreen, until Try again.
   const failed = new Map<string, string>();
-  // The files of pictures too large to draw, or that aren't one: trying again changes nothing.
+  // The files of pictures too large to draw, or that iOS can't: each is its file row instead.
   const undrawn = new Set<string>();
   const queue = new Set<() => Promise<void>>();
   let reading = false;

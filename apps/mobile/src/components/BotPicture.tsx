@@ -237,12 +237,9 @@ function VisiblePicture({
               setDecoded(true);
             }}
             onError={() => {
-              const error = "This iPhone couldn't draw the picture.";
               inlinePictures.forget(result.key);
-              inlinePictures.failed.set(failureKey, error);
-              // Its pixels no longer hold a place: the next picture waiting can draw.
-              slot.measure(0);
-              setResult({ error });
+              inlinePictures.undrawn.add(artifactId);
+              onUndrawn(true);
             }}
           />
         )}

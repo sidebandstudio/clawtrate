@@ -48,6 +48,9 @@ export type FileLinks = ReturnType<typeof createFileLinks>;
 
 export const FileLinksContext = createContext<FileLinks | null>(null);
 
+/** Whether the chat is in front: one covered by another stays mounted. */
+export const ChatInFrontContext = createContext(true);
+
 /** Brings the chat to the page that begins with `page`, where its revisions are drawn. */
 export const ShowPageContext = createContext<((page: string, title: string) => void) | null>(null);
 

@@ -1,11 +1,12 @@
 import type { ChatFile } from "@clawtrate/core";
-import { useLayoutEffect, useRef, useState, type ComponentRef } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
 import { AccessibilityInfo, type Pressable } from "react-native";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { readFailedTitle } from "../../../../packages/ui/src/bots/knowledge-words.ts";
 import { stampTime } from "../../../../packages/ui/src/format.ts";
 import { readBotFile } from "../bot-files.ts";
 import { watchMachine } from "../engine.ts";
+import { ChatInFrontContext } from "../file-links.ts";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
 import { BOT_FILE_WORDS as W } from "../presentation/bot-files.ts";
@@ -34,6 +35,14 @@ export function usePreview(
   }, []);
   const active = useRef<ReturnType<typeof createViewer> | null>(null);
   const [reading, setReading] = useState(false);
+  // Covered by another chat or Task details, a read under way opens nothing over it.
+  const inFront = useContext(ChatInFrontContext);
+  useLayoutEffect(() => {
+    if (inFront) return;
+    active.current?.leave();
+    active.current = null;
+    setReading(false);
+  }, [inFront]);
   const opener = useRef<ComponentRef<typeof Pressable>>(null);
   const [error, setError] = useState<{ note: string; retry: boolean } | null>(null);
 
@@ -95,6 +104,7 @@ export function usePreview(
       .finally(() => {
         stopRow();
         stopConnection();
+        if (active.current !== shown) return;
         active.current = null;
         if (!row.gone()) setReading(false);
       });
