@@ -349,6 +349,26 @@ describe("a socket that says how many bytes came in", () => {
     me.clock.advance(RESUME_MS);
     expect(me.client.state.connection.status).toBe("reconnecting");
   });
+
+  it("#6092: when the host says this computer woke, any byte in the next 10 s answers, one from before doesn't, and the clock needn't show the sleep", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    await settle();
+    freeze(me);
+    me.arrived.bytes += 1_000;
+    me.client.afterWake();
+    expect(sentBy(me, isPing)[0]).toHaveLength(1);
+    me.arrived.bytes += 1;
+    me.clock.advance(RESUME_MS);
+    expect(me.client.state.connection.status).toBe("connected");
+    me.arrived.bytes += 1_000;
+    me.client.afterWake();
+    me.clock.advance(RESUME_MS - 1);
+    expect(me.client.state.connection.status).toBe("connected");
+    me.clock.advance(1);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+  });
 });
 
 describe("what waits, by the kind of drop", () => {

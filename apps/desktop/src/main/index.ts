@@ -1306,6 +1306,7 @@ async function startOnEngine(): Promise<boolean> {
     pkg: ENGINE_PACKAGE,
     deviceName: deviceNameOf(hostname()),
   });
+  powerMonitor.on("resume", () => engine?.afterWake());
   // Its owner's phone codes, for the window only while it shows this computer's own bots.
   if (!started.joined) {
     thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine, {

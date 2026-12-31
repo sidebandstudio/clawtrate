@@ -378,6 +378,11 @@ export interface EngineClient extends HostClient {
    * read on connecting, on connecting again or to catch up brought.
    */
   handlingEvent(): boolean;
+  /**
+   * This computer woke: a connection that is `liveness`-watched and welcomed is asked at once and has
+   * `RESUME_MS` from now to bring anything, however long the sleep and whatever the clock says of it.
+   */
+  afterWake(): void;
   suspend(): void;
   /**
    * Lets go of the socket as a drop does, but dials nothing until `retry`: a command that went
@@ -834,6 +839,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let heard: (() => void) | null = null;
   /** Tells it a piece of a long frame came: the engine is there, the frame isn't whole yet. */
   let arriving: (() => void) | null = null;
+  /** Tells it this computer woke, which has it ask at once (`afterWake`). */
+  let woke: (() => void) | null = null;
   /**
    * Asks that watch, as a frame arrives, whether the socket is still its own: a look already due
    * is taken first, as if its timer had fired, so a frame never revives a socket that look lets go.
@@ -1610,7 +1617,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
    * stalled: the engine is asked once (once welcomed) and has until `RESUME_MS` from then, when that
    * is later than its deadline, once in a silence. A frame that arrives once a look is due has that
    * look taken first (`stillWatched`), so the order of the two never changes the outcome. A look that
-   * finds more bytes than the last one takes them as heard just then.
+   * finds more bytes than the last one takes them as heard just then. A short sleep makes no look that
+   * late, and a clock that stands still in a sleep none at all: there the host says it (`woke`).
    */
   function watch(on: EngineSocket) {
     stopWatching();
@@ -1683,6 +1691,19 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       deadline = elapsed() + SILENT_MS;
       extended = false;
     };
+    woke = () => {
+      // A dial has its own time, as one that waits for Tailscale's check does.
+      if (!ready) return;
+      cancel();
+      const at = elapsed();
+      // What came in until now may be from before the sleep, and says nothing of now.
+      had = on.received?.() ?? 0;
+      deadline = at + RESUME_MS;
+      nextPing = at + PING_AFTER_MS;
+      extended = true;
+      send({ t: "ping" });
+      next();
+    };
     unwatch = () => cancel();
   }
   function stopWatching() {
@@ -1690,6 +1711,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     unwatch = null;
     heard = null;
     arriving = null;
+    woke = null;
     stillWatched = null;
   }
 
@@ -2070,6 +2092,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return store.get();
     },
     handlingEvent: () => live,
+    afterWake: () => woke?.(),
     get engineKey() {
       const key: unknown = ready ? said?.key : undefined;
       return typeof key === "string" && PIN_PATTERN.test(key) ? key : null;

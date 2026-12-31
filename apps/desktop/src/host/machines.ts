@@ -343,6 +343,8 @@ export type MachinesOptions = {
  * Each of these is the one function its button calls, for a later caller to make the same change.
  */
 export type MachinesRuntime = OtherComputerRuntime & {
+  /** This computer woke: each connection over SSH is asked at once whether it still works. */
+  afterWake(): void;
   found(): ReturnType<typeof foundMachines>;
   /**
    * Where `ssh` goes for a machine found, in one line: its host, with the user when it isn't this
@@ -3365,6 +3367,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
 
   const runtime: MachinesRuntime = {
+    afterWake() {
+      for (const machine of machines) machine.client?.afterWake();
+    },
     client: {
       store,
       get state() {

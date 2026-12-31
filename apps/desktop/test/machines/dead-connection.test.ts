@@ -2,6 +2,7 @@
 // and nothing closes. A real engine in this process, over a made-up transport, and a clock moved by
 // hand for the client's own watch. No `ssh` runs.
 import { PING_AFTER_MS, RESUME_MS, SILENT_MS, type EngineClock } from "@clawtrate/engine-client";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 
@@ -134,6 +135,57 @@ it("#6092: a dead SSH connection that ends only after the new one is in leaves t
   expect(forwardsOf(fake)).toBe(forwards + 1);
 });
 
+it.each([
+  ["the clock stood still", true, 0],
+  ["the clock stood still", false, 0],
+  ["the clock went on for 12 seconds", true, 12_000],
+  ["the clock went on for 12 seconds", false, 12_000],
+] as const)(
+  "#6092: after a short sleep in which %s, a dead connection is replaced 10 seconds after this computer woke (streams: %s)",
+  async (_, streams, slept) => {
+    const clock = manualClock();
+    const { fake, runtime, shows, connected } = await added({ streams }, { clock });
+    const forwards = forwardsOf(fake);
+    await settle();
+    freeze(fake, streams);
+    clock.advance(slept);
+    runtime.afterWake();
+    clock.advance(RESUME_MS - 1);
+    expect(runtime.client.state.connection.status).toBe("connected");
+    const away = shows((state) => state.connection.status !== "connected");
+    clock.advance(1);
+    await away;
+    await connected();
+    expect(forwardsOf(fake)).toBe(forwards + 1);
+  },
+);
+
+it("#6092: the app tells these connections of every wake", () => {
+  const main = readFileSync(new URL("../../src/main/index.ts", import.meta.url), "utf8");
+  expect(main).toContain('powerMonitor.on("resume", () => engine?.afterWake());');
+});
+
+it.each([true, false])(
+  "#6092: a connection that is fine stays when this computer wakes, however often (streams: %s)",
+  async (streams) => {
+    const clock = manualClock();
+    const { fake, runtime } = await added({ streams }, { clock });
+    const before = { dials: fake.dials.length, forwards: forwardsOf(fake) };
+    const client = [...runtime.homeClients().values()].find(({ state }) =>
+      state.bots.some((bot) => bot.name === "Ada"),
+    );
+    for (let wakes = 0; wakes < 3; wakes++) {
+      runtime.afterWake();
+      // The engine answers in order: with this one here, the answer to the wake's question is too.
+      await client!.read("devices.list", {});
+      clock.advance(RESUME_MS);
+      await settle();
+    }
+    expect(runtime.client.state.connection.status).toBe("connected");
+    expect({ dials: fake.dials.length, forwards: forwardsOf(fake) }).toEqual(before);
+  },
+);
+
 it.each([true, false])(
   "#6092: a slow connection still in the middle of a big chat stays, also after a sleep, and once nothing comes it goes (streams: %s)",
   async (streams) => {
@@ -160,6 +212,11 @@ it.each([true, false])(
     clock.advance(RESUME_MS);
     await settle();
     expect(runtime.client.state.connection.status).toBe("connected");
+    runtime.afterWake();
+    await arrives(Buffer.alloc(1_000));
+    clock.advance(RESUME_MS);
+    await settle();
+    expect(runtime.client.state.connection.status).toBe("connected");
 
     const away = shows((state) => state.connection.status !== "connected");
     clock.advance(8 * 60 * 60_000);
@@ -180,6 +237,7 @@ it("#6092: a new connection that Tailscale's check holds keeps the check's own t
   const dials = fake.dials.length;
   for (let gone = 0; gone < 2 * SILENT_MS; gone += PING_AFTER_MS) clock.advance(PING_AFTER_MS);
   clock.advance(8 * 60_000);
+  runtime.afterWake();
   clock.advance(RESUME_MS);
   await settle();
   expect(runtime.checkLink()).toBe(link);
