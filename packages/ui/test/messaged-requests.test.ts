@@ -208,7 +208,9 @@ describe("what a bot a bot messaged waits on the person for, in the chat that as
       ...{ decision: "deny", expiresInDays: null },
     });
     await waitUntil(() => card.asked().length === 0, "the card without it");
-    expect([card.state(), card.isOpen()]).toEqual(["sent", false]);
+    // The no ends June's run with nothing said (#6331).
+    await waitUntil(() => card.state() === "finished", "that June's run is over");
+    expect(card.isOpen()).toBe(false);
     await card.close();
   });
 

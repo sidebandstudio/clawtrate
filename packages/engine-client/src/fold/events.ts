@@ -81,7 +81,7 @@ const isTargetState = (value: unknown): value is NonNullable<WorkItem["targetSta
   value === "open" || value === "archived" || value === "gone";
 
 const isTargetEnd = (value: unknown): value is NonNullable<WorkItem["targetEnd"]> =>
-  value === "replied" || value === "failed" || value === "stopped";
+  value === "replied" || value === "failed" || value === "stopped" || value === "no-reply";
 
 const isHandedEnd = (value: unknown): value is NonNullable<HandedTo["end"]> =>
   value === "failed" || value === "stopped" || value === "no-reply";

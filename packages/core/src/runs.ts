@@ -269,10 +269,11 @@ export type Step = {
     files?: MessageFile[];
     /**
      * `waiting` while the call runs; `refused` when the engine sent the message to no bot. Once the
-     * bot was given it: its run `failed` or was `stopped`, or the call failed (`timed-out`) or was
-     * ended with its run (`cut-off`) before a reply came. Absent once it is sent with no more said.
+     * bot was given it: its run `failed`, was `stopped` or finished with nothing said (`no-reply`),
+     * or the call failed (`timed-out`) or was ended with its run (`cut-off`) before a reply came.
+     * Absent once it is sent with no more said.
      */
-    outcome?: "waiting" | "refused" | "failed" | "stopped" | "timed-out" | "cut-off";
+    outcome?: "waiting" | "refused" | "failed" | "stopped" | "no-reply" | "timed-out" | "cut-off";
     /** With `refused`, for its files: why, as the person reads it. The call's result is the bot's. */
     refusal?: string;
     /**

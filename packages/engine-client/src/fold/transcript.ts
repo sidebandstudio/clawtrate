@@ -1103,8 +1103,8 @@ function unsentOf(
 /** What became of a message a bot was given, from its call and its run; nothing once just sent. */
 function outcomeOf(item: WorkItem): Pick<Messaged, "outcome"> {
   if (item.status === "running") return { outcome: "waiting" };
-  if (item.targetEnd === "failed" || item.targetEnd === "stopped")
-    return { outcome: item.targetEnd };
+  const end = item.targetEnd;
+  if (end === "failed" || end === "stopped" || end === "no-reply") return { outcome: end };
   if (item.status === "completed") return {};
   return { outcome: item.status === "failed" ? "timed-out" : "cut-off" };
 }
