@@ -137,6 +137,22 @@ describe("F-633: Previous and Next in the reader move through the task's files a
     expect(end.previous?.file).toBe(first);
   });
 
+  it("#1411: a file whose late answer says it is gone is skipped, also once its preview closed", async () => {
+    const [first, late] = [file("open.txt", "open"), file("late.txt", "late")];
+    const chat = transcript(KEY, [item("turn", 100, [first, late])]);
+    let current = true;
+    const bridge = {
+      getState: () => ({ connection: SHOWN }),
+      invoke: async () => {
+        current = false;
+        return { status: "failed", message: "This file is gone.", gone: true };
+      },
+    } as unknown as ClawtrateBridge;
+    expect(placeWords(placeOf(chat, request(first))!)).toBe("File 1 of 2");
+    expect(await readArtifact(bridge, request(late), () => current)).toBeNull();
+    expect(placeOf(chat, request(first))).toBeNull();
+  });
+
   it("F-633: Next opens the file below in the list the conversation shows, and the place reads 2 of 7", () => {
     expect(handedFiles(SEVEN).map((each) => each.file.name)).toEqual([
       "plan.md",

@@ -172,6 +172,46 @@ describe("Mac computer", () => {
     },
   );
 
+  it("#8694: a timeout after driver startup or after capture sends no key or picture through the desktop port", async () => {
+    expect(macPermissionsOf({ recording: null, accessibility: true })).toEqual({
+      recording: null,
+      accessibility: true,
+    });
+    const call = vi.fn<Driver["call"]>(async () => ({
+      details: {
+        screenshot_width: 800,
+        screenshot_height: 600,
+        screen_width: 800,
+        screen_height: 600,
+        scale_factor: 2,
+      },
+      png: "cG5n",
+    }));
+    const close = vi.fn();
+    const check = vi
+      .fn<() => Promise<"ready" | "check-timeout">>()
+      .mockResolvedValueOnce("ready")
+      .mockResolvedValueOnce("check-timeout")
+      .mockResolvedValueOnce("ready")
+      .mockResolvedValueOnce("ready")
+      .mockResolvedValueOnce("check-timeout");
+    const { engine, end } = channel(macComputer(check, outside, async () => ({ call, close })));
+    const signal = new AbortController().signal;
+    try {
+      expect(await engine.perform({ action: "key", key: "b", modifiers: [] }, signal)).toEqual({
+        status: "check-timeout",
+      });
+      expect(call).not.toHaveBeenCalled();
+      expect(await engine.perform({ action: "screenshot" }, signal)).toEqual({
+        status: "check-timeout",
+      });
+      expect(call.mock.calls.map(([method]) => method)).toEqual(["get_desktop_state"]);
+      expect(close).toHaveBeenCalledTimes(2);
+    } finally {
+      end();
+    }
+  });
+
   it("F-143 uses the latest picture and refuses points after a display change or disconnect", async () => {
     const size = { width: 1800, height: 1100, scale_factor: 2 };
     const call = vi.fn<Driver["call"]>(async (name) => {

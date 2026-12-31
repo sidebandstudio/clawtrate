@@ -42,6 +42,7 @@ import { PROGRAM_ENDED_WAIT_MS } from "./recovery.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { STILL_ASKS } from "./still-asks.ts";
 import { forgetAgain, passAgain } from "./again-kept.ts";
+import { keepLeftOut } from "./left-out.ts";
 import { runsOnOf } from "./runs-on.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
@@ -1546,13 +1547,18 @@ const projectors: Record<string, Projector> = {
     // know whether the agent has it.
     attemptTo(db, value(event, "turnId"), "sending", event.occurredAt);
     // The replies that came back late, given with the turn, and the lines its note told of.
-    const { replies = [], lines = [] } = event.payload as Record<string, string[] | undefined>;
+    const {
+      replies = [],
+      lines = [],
+      leftOut = [],
+    } = event.payload as Record<string, string[] | undefined>;
     for (const id of [...replies, ...lines]) {
       db.prepare("UPDATE messages SET handed_at = ? WHERE id = ?").run(
         event.occurredAt,
         String(id),
       );
     }
+    if (leftOut.length > 0) keepLeftOut(db, String(value(event, "turnId")), leftOut);
   },
   /** With `reason` when the engine asked, not a person. */
   "turn.stopping"(db, event) {

@@ -2717,10 +2717,13 @@ const RUNNER: Record<string, Decider> = {
     if (turn?.status !== "running") return NOTHING;
     const told = Array.isArray(command.payload.told) ? command.payload.told : [];
     const asked = Array.isArray(command.payload.replies) ? command.payload.replies : [];
+    const waits = Array.isArray(command.payload.leftOut) ? command.payload.leftOut : [];
     // Only the replies that came back late to this turn's task and are this turn's to give.
-    const given = asked.length === 0 ? [] : state.lateReplies(turn.id);
+    const given = asked.length + waits.length === 0 ? [] : state.lateReplies(turn.id);
     const late = new Set(given.map((message) => message.id));
     const replies = asked.filter((id) => late.has(String(id))).map(String);
+    // Those it had no room for, which wait for a later turn.
+    const leftOut = waits.filter((id) => late.has(String(id))).map(String);
     // The lines its bot now knows of: told of what came over, or given it with the conversation.
     const lines = command.payload.lines === true ? state.untoldLines(turn.taskId) : [];
     const payload = {
@@ -2729,6 +2732,7 @@ const RUNNER: Record<string, Decider> = {
       handed: true,
       ...(lines.length === 0 ? {} : { lines }),
       ...(replies.length === 0 ? {} : { replies }),
+      ...(leftOut.length === 0 ? {} : { leftOut }),
     };
     return { events: [{ kind: "turn.handed", taskId: turn.taskId, payload }], effects: [] };
   },

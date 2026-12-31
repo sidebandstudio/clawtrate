@@ -9,6 +9,10 @@ const SENTENCES: Record<keyof ReturnType<typeof computerWords>, [string, string]
   locked: ["studio is locked.", "The bot's computer is locked."],
   display: ["studio has no available display.", "The bot's computer has no available display."],
   inUse: ["studio is already in use.", "The bot's computer is already in use."],
+  "check-timeout": [
+    "This Mac didn't answer in time. Try again.",
+    "This Mac didn't answer in time. Try again.",
+  ],
   failed: [
     "studio couldn't carry out that action.",
     "The bot's computer couldn't carry out that action.",
