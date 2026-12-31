@@ -741,6 +741,9 @@ const settingChangeOf = ({
   settingChange: {
     changeId,
     setting: settingId(setting),
+    ...(setting.startsWith("agent-install:") && {
+      installAgent: setting.slice("agent-install:".length),
+    }),
     undone,
     replaced: replacedBy !== undefined,
     ...(yours !== undefined && { yours }),

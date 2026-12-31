@@ -19,6 +19,7 @@ import {
   type SignInFlow,
   type SignInResult,
   type SignInState,
+  type Task,
 } from "@clawtrate/core";
 
 export { providerName };
@@ -75,6 +76,18 @@ export const neverAsksLine = (name: string): string =>
 /** And for a bot that has a rule to ask. */
 export const ruleAsksLine = (name: string): string =>
   `${neverAsksLine(name)} A rule can still make it ask.`;
+
+/** After what the switch does: a run goes on as it began. */
+export const ASK_FIRST_NEXT_RUN = "A change here applies from the next run.";
+/** And while the bot is `inARun`. */
+export const ASK_FIRST_STOP = "To end a run, open its chat and press Stop.";
+/** A run of one of `tasks` goes on, or waits for the person. */
+export const inARun = (tasks: readonly Task[]): boolean =>
+  tasks.some(
+    (task) =>
+      task.status === "running" ||
+      (task.status === "waiting" && (task.asking?.live || task.liveHiddenQuestion)),
+  );
 
 /** Under a skill in a bot's folder that the bot works without while it asks first. */
 export const unusedLine = (bot: string) => `Not used while ${bot} asks first.`;

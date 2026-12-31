@@ -75,6 +75,9 @@ export const RUNS_ON_WORDS = {
   },
   /** Under a program that picks its own model, which that is now. */
   itsModel: (model: string) => `Model: ${model}`,
+  /** Before a move to a subscription that doesn't list the bot's model, where none is asked for. */
+  modelInstead: (subscription: string, model: string, bot: string, instead: string) =>
+    `${subscription} doesn't list ${model}, so ${bot} will use ${instead} there.`,
   /** Under a model to move with that the other subscription doesn't list. */
   modelGone: (agent: string) => `${agent} no longer lists this model. Choose another model.`,
   modelAsk: (agent: string) =>

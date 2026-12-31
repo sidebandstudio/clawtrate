@@ -27,6 +27,7 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { ThreadLinksContext, type ThreadLinks } from "../src/thread-links.ts";
 
+const native = vi.hoisted(() => ({ fontScale: 1 }));
 const alerts = vi.hoisted(() =>
   vi.fn<(title: string, text: string, buttons: { text: string; onPress?: () => void }[]) => void>(),
 );
@@ -42,7 +43,7 @@ vi.mock("react-native", async () => {
       createElement("Pressable", { ...props, ref }),
     ),
     ActivityIndicator: "ActivityIndicator",
-    useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
+    useWindowDimensions: () => ({ width: 402, height: 874, fontScale: native.fontScale, scale: 3 }),
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
       addEventListener: () => ({ remove: () => {} }),
@@ -226,6 +227,7 @@ async function draw(
     sent,
     opened,
     words: () => find("bot-line-words")[0]!.props.children as string,
+    style: (id: string) => find(id)[0]!.props.style,
     job: () => (find("made-line-job")[0]?.props.children as string | undefined) ?? null,
     /** The buttons drawn, by their words. */
     buttons: () =>
@@ -241,6 +243,22 @@ async function draw(
       }),
   };
 }
+
+it("#8743: at the largest text sizes Undo stands under the line about a skill", async () => {
+  const learned = {
+    ...{ kind: "skill-learned", botId: "pip", changeId: "c1", name: "packing", change: "made" },
+    undone: false,
+  } as const;
+  const line = await draw(learned as never);
+  expect(line.buttons()).toHaveLength(1);
+  expect(line.style("skill-line").flexDirection).toBe("row");
+  native.fontScale = 3.12;
+  try {
+    expect((await draw(learned as never)).style("skill-line").flexDirection).toBe("column");
+  } finally {
+    native.fontScale = 1;
+  }
+});
 
 describe("the made line on iPhone", () => {
   it("says who made which bot, its job cut as the line has it, with Open and Undo", async () => {

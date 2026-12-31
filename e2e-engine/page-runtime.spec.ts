@@ -1291,23 +1291,23 @@ test("#6634: an app's page asks for changes of its records alone, and can't floo
     const ask = (appWrite, more) => postMessage({ appWrite, ...more });
     const values = { reps: 1 };
     const add = { op: "add", collection: "sets", values };
-    ask({ n: 101, appId: "another", ops: [{ ...add, id: "mine", appId: "another" }] }, { command: "purgeApp" });
-    ask({ n: 102, ops: [] });
-    ask({ n: 103, ops: [{ op: "purge", id: "a" }] });
-    ask({ n: 104, ops: [{ ...add, values: { deep: { x: 1 } } }] });
-    ask({ n: 105, ops: [{ ...add, values: { note: "n".repeat(4001) } }] });
-    ask({ n: 106, ops: [{ ...add, values: { "not-a-key": 1 } }] });
-    ask({ n: 107, ops: Array(${MAX_APP_OPS + 1}).fill(add) });
-    ask({ n: "108", ops: [add] });
-    ask({ n: 109, ops: [{ op: "remove", id: "x".repeat(65) }] });
+    ask({ n: 1001, appId: "another", ops: [{ ...add, id: "mine", appId: "another" }] }, { command: "purgeApp" });
+    ask({ n: 1002, ops: [] });
+    ask({ n: 1003, ops: [{ op: "purge", id: "a" }] });
+    ask({ n: 1004, ops: [{ ...add, values: { deep: { x: 1 } } }] });
+    ask({ n: 1005, ops: [{ ...add, values: { note: "n".repeat(4001) } }] });
+    ask({ n: 1006, ops: [{ ...add, values: { "not-a-key": 1 } }] });
+    ask({ n: 1007, ops: Array(${MAX_APP_OPS + 1}).fill(add) });
+    ask({ n: "1008", ops: [add] });
+    ask({ n: 1009, ops: [{ op: "remove", id: "x".repeat(65) }] });
     const large = Object.fromEntries(Array.from({ length: 10 }, (_, i) => ["k" + i, "é".repeat(4000)]));
-    ask({ n: 110, ops: Array(${MAX_APP_OPS}).fill({ ...add, values: large }) });
-    ask({ n: 111, ops: [{ op: "update", id: "a", set: values, seen: { reps: {} } }] });
+    ask({ n: 1010, ops: Array(${MAX_APP_OPS}).fill({ ...add, values: large }) });
+    ask({ n: 1011, ops: [{ op: "update", id: "a", set: values, seen: { reps: {} } }] });
     ask(null); ask(7);
     postMessage({ kept: 7, appRecords: { changed: [] }, appReply: { n: 1, ids: [] } });
     const said = [];
     const tries = [sets.add({ deep: {} }), sets.add({ call() {} })];
-    for (let n = 0; n < 60; n++) tries.push(sets.add({ reps: n }));
+    for (let n = 0; n < 250; n++) tries.push(sets.add({ reps: n }));
     for (const each of tries) each.catch((error) => {
       said.push(error.message);
       document.querySelector("output").textContent = said.length + " " + error.message;
@@ -1318,10 +1318,10 @@ test("#6634: an app's page asks for changes of its records alone, and can't floo
   const asked = (await said(page)) as { appWrite: { n: number; ops: object[] } }[];
   expect(asked[0]).toEqual({
     clawtratePage: true,
-    appWrite: { n: 101, ops: [{ op: "add", collection: "sets", values: { reps: 1 } }] },
+    appWrite: { n: 1001, ops: [{ op: "add", collection: "sets", values: { reps: 1 } }] },
   });
-  expect(asked.slice(1).every(({ appWrite: { n } }) => n < 100)).toBe(true);
-  expect(asked.length).toBeLessThanOrEqual(50);
+  expect(asked.slice(1).every(({ appWrite: { n } }) => n < 1000)).toBe(true);
+  expect(asked.length).toBeLessThanOrEqual(200);
 });
 
 test("#6634: an app given a place of one size fills it with its own background and scrolls inside", async ({

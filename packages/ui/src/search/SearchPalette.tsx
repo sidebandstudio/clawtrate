@@ -1760,7 +1760,7 @@ export function SearchPalette({
     const settledNext = messages.status === "done" && messages.reply.settledNext;
     const more = messages.status === "done" && messages.settledMore;
     const taskLines: string[] = discoveryFailed ? [SEARCH_WORDS.tasksStale] : [];
-    if (more === "failed") taskLines.push("Couldn't load more settled chats.");
+    if (more === "failed") taskLines.push(SEARCH_WORDS.settledFailed);
     out.push({
       id: "tasks",
       name: "Tasks",
@@ -1774,7 +1774,7 @@ export function SearchPalette({
       actions:
         settledNext && more !== "loading"
           ? [
-              action("tasks:more", "Show more settled chats", () => {
+              action("tasks:more", SEARCH_WORDS.moreSettled, () => {
                 setShown((now) => new Set([...now, "tasks"]));
                 void searchSettled(gen, query, settledNext);
               }),
@@ -1787,7 +1787,7 @@ export function SearchPalette({
     out.push(filesGroup());
 
     const linkRows: Row[] = links
-      .filter((link) => link.address.toLowerCase().includes(query.toLowerCase()))
+      .filter((link) => findIn(link.address, query))
       .map((link) => {
         const task = taskByKey.get(link.sessionKey);
         const botId = task?.botId ?? link.sessionKey.split(":")[1] ?? "";

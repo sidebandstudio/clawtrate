@@ -276,7 +276,8 @@
 }
 
 /* An Allow from before the bot last changed: off, with its line in the warning colour. */
-.cx-renew {
+.cx-renew,
+.cx-line.cx-paused {
   color: var(--warn);
 }
 

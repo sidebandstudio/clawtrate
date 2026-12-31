@@ -340,9 +340,12 @@ it("#5913: an older page behind a follow includes reactions that arrive while it
   const a = chat(record, ...steps(1));
   const taskId = chat(record);
   run(record, "message.send", { taskId, text: "Next" });
-  const { sequence: after, messages } = record.snapshot(taskId);
+  const { sequence: after, messages, turns } = record.snapshot(taskId);
   const messageId = messages[0]!.id;
   const before = messages[1]!.id;
+  // The order of the runs (#6412) comes with it: its own, and the one it is read before.
+  const order = turns.map(({ id }) => id);
+  expect(order).toHaveLength(2);
   const { app, next, drain, ping } = await stuck(record);
   follow(app, a);
   expect(await next()).toMatchObject({ t: "task.snapshot", taskId: a });
@@ -356,7 +359,7 @@ it("#5913: an older page behind a follow includes reactions that arrive while it
   expect(await next()).toMatchObject({
     t: "answer",
     id: "page",
-    value: { messages: [{ id: messageId, reactions: [emoji] }] },
+    value: { messages: [{ id: messageId, reactions: [emoji] }], order },
   });
   expect(await next()).toEqual({ t: "pong" });
 });

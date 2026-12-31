@@ -6,13 +6,13 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Socket } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { hashText } from "../src/bots/files.ts";
-import { createBot } from "../src/bots/index.ts";
+import { createBot, taskNotesFile } from "../src/bots/index.ts";
 import { macControlRequest } from "../src/bots/mac-level.ts";
 import { stopAskingRequest } from "../src/bots/stop-asking.ts";
 import { botCallers, botReaders, createBotResolver } from "../src/bots/work.ts";
@@ -954,7 +954,7 @@ describe("#3617: what each role may ask for", () => {
         expect(
           await request(sam, "command", kind, { messageId, taskId: e.chat(e.ada, MEMBERS) }),
         ).toMatchObject(REFUSED);
-      // Stopping a run that waits takes its message back.
+      // After a Stop of a run that waits, its message never runs.
       expect(
         await request(sam, "command", "turn.stop", { turnId: turnOf(messageId) }),
       ).toMatchObject(REFUSED);
@@ -1651,6 +1651,28 @@ describe("#3617: what each role may ask for", () => {
         e.db.exec("UPDATE people SET name = 'kit' WHERE name = 'sam'");
         e.db.exec("UPDATE people SET name = 'sam' WHERE name = 'robin'");
       }
+  });
+
+  it("#6218: a Stop of a run that waits again keeps its message and says who stopped it, and a Member's is refused on someone else's", async () => {
+    const e = engine();
+    const { sam, kit, me } = await apps(e);
+    const { taskId, turnId } = e.working(e.ada, OWNERS);
+    e.commit("turn.requeue", { turnId });
+    const before = await snapshotOf(me, taskId);
+    expect(before.turns).toMatchObject([{ id: turnId, status: "queued" }]);
+    expect(await request(sam, "command", "turn.stop", { turnId })).toMatchObject(
+      only("change this message"),
+    );
+    expect(await snapshotOf(me, taskId)).toMatchObject({
+      turns: [{ id: turnId, status: "queued" }],
+      messages: before.messages.map(({ id }) => ({ id })),
+    });
+    for (const _ of [1, 2])
+      expect(await request(kit, "command", "turn.stop", { turnId })).toMatchObject({ ok: true });
+    const { turns, messages } = await snapshotOf(me, taskId);
+    expect(turns).toMatchObject([{ id: turnId, status: "stopped" }]);
+    expect(messages.map(({ id }) => id).slice(0, -1)).toEqual(before.messages.map(({ id }) => id));
+    expect(messages.at(-1)).toMatchObject({ role: "system", text: "kit stopped this." });
   });
 
   it("#3617: a Stop of a run its time limit was stopping already says who stopped it, once, in a bot team's chat too", async () => {
@@ -4846,16 +4868,25 @@ describe("#3617: the owner's profile on a shared engine", () => {
       const note = { scope: "task", text };
       const said = (await e.call({ taskId, turnId }, rememberTool, note, elsewhere)).text;
       const setup = await resolver.preview(e.ada, taskId);
-      expect(said.includes("too long")).toBe(!setup!.instructions.includes(text));
+      const notes = setup!.parts!.find((part) => part.scope === "task")!;
+      expect(notes.text).toContain(text);
+      expect(said.includes("too long")).toBe(notes.cut);
       const { value } = botReaders(options)["bot.memory"]!({ botId: e.ada }, signal) as {
         value: { items: MemoryEntry[] };
       };
-      const listed = value.items.find((item) => item.taskId === taskId && item.text === text);
-      expect(listed?.leftOut === true).toBe(said.includes("too long"));
+      const listed = value.items.filter((item) => item.taskId === taskId);
+      expect(listed.some((item) => item.leftOut)).toBe(said.includes("too long"));
       return said;
     };
-    // The bot's own memory leaves room for a few notes, or for most of the profile.
-    writeFileSync(join(botsRoot, e.ada, "MEMORY.md"), `- ${"Dry soil ".repeat(160)}\n`.repeat(10));
+    const chatNotes = (taskId: string) => {
+      const file = join(botsRoot, e.ada, taskNotesFile(taskId));
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, `- ${"Book a train ".repeat(90)}\n`.repeat(4));
+    };
+    // The bot's own memory leaves room for all a chat's notes, or for the profile.
+    writeFileSync(join(botsRoot, e.ada, "MEMORY.md"), `- ${"Dry soil ".repeat(160)}\n`.repeat(6));
+    chatNotes(mine.taskId);
+    chatNotes(theirs.taskId);
     about(0);
     expect(await told(mine.taskId, mine.turnId, "Book on Friday.")).not.toContain("too long");
     const short = await told(theirs.taskId, theirs.turnId, "Water at six.");
@@ -4872,6 +4903,7 @@ describe("#3617: the owner's profile on a shared engine", () => {
     expect(await told(mine.taskId, joined.turnId, "Book on Tuesday.")).not.toContain("too long");
     // Nor is any turn of a bot on another computer.
     const own = e.working(e.ada, OWNERS);
+    chatNotes(own.taskId);
     expect(await told(own.taskId, own.turnId, "Pack a map.")).toContain("too long");
     e.db.prepare("UPDATE bots SET works_on = 'garden' WHERE id = ?").run(e.ada);
     expect(await told(own.taskId, own.turnId, "Pack a hat.", true)).not.toContain("too long");
@@ -4885,9 +4917,12 @@ describe("#3617: the owner's profile on a shared engine", () => {
       join(e.botsRoot, e.ada, "MEMORY.md"),
       `- ${"Dry soil ".repeat(200)}\n`.repeat(10),
     );
+    const notes = join(e.botsRoot, e.ada, taskNotesFile(theirs.taskId));
+    mkdirSync(dirname(notes), { recursive: true });
+    writeFileSync(notes, `- ${"Dry soil ".repeat(200)}\n`.repeat(3));
     const note = { scope: "task", text: "Water at six." };
     expect((await e.call(theirs, rememberTool, note)).text).toBe(
-      "Remembered in this task's notes: Water at six. But your memory is too long. At the start of a turn you get only its first part, so you won't see this note next time. Tell the person that it's too long.",
+      "Remembered in this task's notes: Water at six. But your memory is too long. At the start of a turn you get only part of it, this note but not every other one. Tell the person that it's too long.",
     );
   });
 

@@ -95,7 +95,7 @@ export function MacPicture({
   );
 }
 
-export function MacTyping({ frame, input }: Omit<Controls, "uri">) {
+export function MacTyping({ name, frame, input }: Omit<Controls, "uri"> & { name: string }) {
   const { c } = useTheme();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -115,7 +115,7 @@ export function MacTyping({ frame, input }: Omit<Controls, "uri">) {
         style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"], width: "100%" }}
       >
         <TextInput
-          accessibilityLabel="Text to type on the Mac"
+          accessibilityLabel={`Text to type on ${name}`}
           placeholder="Text to type"
           placeholderTextColor={c["text-muted"]}
           autoCorrect={false}

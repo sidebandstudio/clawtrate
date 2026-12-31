@@ -84,6 +84,12 @@ describe("the composer menus' rules (F-071, F-070)", () => {
     expect(shown(weather)).toBe("/weather");
   });
 
+  it("#8860: matches a name whose accents a Mac wrote apart", () => {
+    const file: MenuRow = { ...otto, kind: "file", name: "re\u0301sume\u0301.md" };
+    expect(matches(file, "R\u00c9sum\u00e9")).toBe(true);
+    expect(matches({ ...file, name: "r\u00e9sum\u00e9.md" }, "re\u0301s")).toBe(true);
+  });
+
   it("leaves a mention where it was typed with the caret after it, and takes a chip's trigger out", () => {
     expect(chosenText("ask @ot  later", menuAt("ask @ot", false)!, 7, otto)).toEqual({
       text: "ask @Otto later",

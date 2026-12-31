@@ -38,7 +38,7 @@ import {
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
-import { Menu, type MenuEntry } from "../Menu.tsx";
+import { allAbout, Menu, type MenuEntry } from "../Menu.tsx";
 import { Select, useAnnouncer } from "../bots/parts.tsx";
 import {
   DeleteRoutine,
@@ -127,6 +127,7 @@ import {
   waitingSince,
   zoneOf,
 } from "./words.ts";
+import { homeInside, namesHomes } from "../computer-title.ts";
 import { atStart, machineName } from "../format.ts";
 import { haptic } from "../haptics.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
@@ -814,7 +815,12 @@ function RunView({
                   )}
                   <GetHelpButton
                     quiet={false}
-                    subject={{ botId: routine.botId, routine: routine.id }}
+                    subject={{
+                      botId: routine.botId,
+                      routine: routine.id,
+                      ...(key !== null &&
+                        run.turnId !== undefined && { run: { key, runId: run.turnId } }),
+                    }}
                   />
                   {under}
                 </div>
@@ -962,6 +968,9 @@ export function RoutinesView({
   const { routines: store, bots } = state;
   // The machine the routines run on.
   const on = machineName(state.connection);
+  // The sidebar lists bots of every computer; these routines are of the one connected.
+  const homes = namesHomes(state.botHomes) ? state.botHomes! : [];
+  const shownHome = homes.length > 1 && homes.find((each) => each.current);
   const gateway = state.connection.gatewayUrl ?? "";
   const [announcer, announce] = useAnnouncer();
   // Kept fewer routines than the gateway has: one bot's are read from the gateway when chosen.
@@ -1536,6 +1545,14 @@ export function RoutinesView({
         ) : (
           <h1 ref={headingRef} tabIndex={-1}>
             Routines
+            {shownHome && (
+              <>
+                {" "}
+                <span className="r-where">
+                  on <bdi>{homeInside(shownHome)}</bdi>
+                </span>
+              </>
+            )}
           </h1>
         )}
         <span className="spacer" />
@@ -2112,12 +2129,16 @@ function PageActions({
             top: more.getBoundingClientRect().bottom + 6,
           }}
           trigger={more}
-          entries={routineEntries(
-            routine,
-            actions,
-            { edit: onEdit, remove: onDelete, removesNow },
-            () => setMore(null),
-            narrow ? [...(held || over ? [] : ["pause" as const]), "edit", "delete"] : ["delete"],
+          inPlace="close"
+          entries={allAbout(
+            routine.id,
+            routineEntries(
+              routine,
+              actions,
+              { edit: onEdit, remove: onDelete, removesNow },
+              () => setMore(null),
+              narrow ? [...(held || over ? [] : ["pause" as const]), "edit", "delete"] : ["delete"],
+            ),
           )}
           onClose={(refocus) => {
             if (refocus) more.focus();

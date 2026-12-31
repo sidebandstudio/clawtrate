@@ -57,6 +57,7 @@ import {
   whoseMemory,
 } from "../../../../packages/ui/src/memory/memory-edits.ts";
 import { refusalWords } from "../presentation/composer.ts";
+import { tasksToCome } from "../presentation/access.ts";
 import { profileDrafts } from "../profile-drafts.ts";
 import { profileWords } from "../profile-read.ts";
 import type { Runtime } from "../runtime.ts";
@@ -198,7 +199,7 @@ export function MemoryList({
   };
   canEdit: boolean;
   inRail: boolean;
-  state: Pick<ClawtrateState, "bots" | "tasksByBot">;
+  state: Pick<ClawtrateState, "bots" | "tasksByBot" | "discovery">;
   runtime: Runtime;
   edits: Edits;
   held?: ReturnType<typeof memoryEditor> | undefined;
@@ -220,6 +221,7 @@ export function MemoryList({
       return task ? clean(task.title) : null;
     },
   };
+  const chatGone = (id: string) => names.task(id) === null && !tasksToCome(state);
   const [store] = useState(() => held ?? createStore(blank));
   const { busy, draft, failure, forgotten, lost } = useSyncExternalStore(
     store.subscribe,
@@ -237,7 +239,7 @@ export function MemoryList({
   const gone =
     trip?.line === null &&
     (!items?.some((item) => sameItem(item, trip.item)) ||
-      (trip.item.source.by === "bot" && names.task(trip.item.source.taskId) === null));
+      (trip.item.source.by === "bot" && chatGone(trip.item.source.taskId)));
   useLayoutEffect(() => {
     if (!visible) setTrip((was) => (was?.line === null ? null : was));
     else {
@@ -455,7 +457,7 @@ export function MemoryList({
     const text = clean(item.text);
     const { before, chat, after } = memorySourceParts(item, names);
     const here = trip && sameItem(item, trip.item);
-    const missing = item.source.by === "bot" && chat === null;
+    const missing = item.source.by === "bot" && chatGone(item.source.taskId);
     const source =
       clean(before + (chat ?? "") + after) +
       (missing ? ` · ${SOURCE_CHAT_GONE}` : here && trip.line === null ? ` · ${OPENING_CHAT}` : "");

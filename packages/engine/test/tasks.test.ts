@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type AgentSession } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -20,6 +20,7 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { DECIDERS } from "../src/commands.ts";
+import { briefOf } from "../src/devices/brief.ts";
 import { cutAtWord } from "../src/tasks/commands.ts";
 import { drawnWords } from "../src/tasks/words.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
@@ -354,9 +355,11 @@ describe("archiving and deleting", () => {
     const { commandId } = record.snapshot(taskId).messages.find((m) => m.id === first)!;
     expect(read(first)).toMatchObject({ value: { message: { commandId } } });
     expect(run(record, "task.archive", { taskId, stop: true }).receipt.status).toBe("refused");
-    // Stop outside an archive still cancels the queued turn.
+    // Stopped, it waits no more, and stays in the chat (#6218).
     run(record, "turn.stop", { turnId: record.snapshot(taskId).turns[0]!.id });
-    expect(record.snapshot(taskId).messages).toEqual([]);
+    expect(read(first)).toMatchObject({ value: { count: 0, last: null } });
+    expect(record.snapshot(taskId).messages).toMatchObject([{ id: first, text: "First" }]);
+    expect(run(record, "task.archive", { taskId, stop: true }).receipt.status).toBe("accepted");
   });
 
   it("takes no message or answer once archived, and is never marked unread", async () => {
@@ -1152,6 +1155,18 @@ describe("text cut short", () => {
     expect(found(`${"a".repeat(43)} Try _pear_ today.`, "Try pear today")).toBeDefined();
   });
 
+  it("#8909: Search finds words by either kind of apostrophe, quote and hyphen", () => {
+    const message = "Don’t forget Ada’s “blue” **check\u2011up**, 2024–2025.";
+    for (const term of ["don't forget ada's", "DON’T", '"blue" check-up', "2024-2025"])
+      expect(found(message, term), term).toMatchObject({
+        excerpt: "Don’t forget Ada’s “blue” check\u2011up, 2024–2025.",
+      });
+    expect(found("Don't forget the check-up", "don’t forget the check\u2011up")?.excerpt).toBe(
+      "Don't forget the check-up",
+    );
+    expect(found("Dont forget", "don’t")).toBeUndefined();
+  });
+
   it("#7024: Search accepts formatted phrases and keeps literal marks and file names searchable", () => {
     const long = `${"Earlier. ".repeat(30)}The final invoice is due.`;
     expect(found(long, "**final**  invoice")?.excerpt).toContain("final invoice");
@@ -1653,6 +1668,49 @@ describe("reads", () => {
         items: [{ id: "one" }, { id: "two" }],
       },
     });
+  });
+
+  it("#8756: the messages that wait in it are found by their turns, not by going through it", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = newTask(record);
+    say(record, taskId, "Waiting");
+    say(record, taskId, "Next");
+    const all = vi.spyOn(StatementSync.prototype, "all");
+    onTestFinished(() => all.mockRestore());
+    expect(record.snapshot(taskId, 1).waits).toMatchObject([{ text: "Waiting" }]);
+    const waits = all.mock.contexts
+      .map((statement) => (statement as StatementSync).sourceSQL)
+      .filter((sql) => /^SELECT \* FROM messages .* status = 'queued'/s.test(sql));
+    all.mockRestore();
+    expect(waits).toHaveLength(1);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${waits[0]}`).all(taskId, 2);
+    expect(plan.map((step) => step.detail)).toContainEqual(
+      expect.stringMatching(/^SEARCH messages USING INDEX \S+ \(id=\?\)$/),
+    );
+  });
+
+  it("#8756: a notification's words are found in its run's own messages, not by reading them all", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    let ended;
+    for (const n of [1, 2, 3]) {
+      const turnId = String(say(record, taskId, `Check ${n}`).events[0]?.payload.startsTurn);
+      run(record, "turn.begin", { turnId, canSteer: false });
+      run(record, "turn.message", {
+        ...{ turnId, messageId: `reply-${n}` },
+        ...{ text: `Checked ${n}`, whole: true },
+      });
+      const { events } = run(record, "turn.end", { turnId, status: "finished" });
+      ended ??= events.find(({ kind }) => kind === "turn.ended");
+    }
+    const all = vi.spyOn(StatementSync.prototype, "all");
+    onTestFinished(() => all.mockRestore());
+    expect(record.view((state) => briefOf(ended!, state, "finished"))).toBe("Checked 1");
+    const read = all.mock.results.flatMap(({ value }) => value as { id?: unknown }[]);
+    expect(read.map(({ id }) => id)).toEqual(["reply-1"]);
   });
 
   it("follows a task with its newest messages and reads the page before", async () => {
