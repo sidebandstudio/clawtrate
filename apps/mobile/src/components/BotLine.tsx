@@ -24,7 +24,7 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import { useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 import {
   engineLineWords,
   macViewOnlyLineWords,
@@ -63,7 +63,7 @@ import { useYesToChange } from "../decides-itself.ts";
 import type { BotOwnLine } from "../presentation/engine-lines.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
-import { S, TOUCH } from "../theme/index.ts";
+import { S, stacked, TOUCH } from "../theme/index.ts";
 import { Button, Txt } from "./ui.tsx";
 
 /** This view's Undo of one line: which line, and what it came to. */
@@ -82,6 +82,7 @@ export function BotLine({
   const { client, send, redact } = useRuntime();
   const state = useClawtrateState();
   const links = useContext(ThreadLinksContext);
+  const stack = stacked(useWindowDimensions().fontScale);
   const [pressed, setPressed] = useState<Pressed | null>(null);
   const routine = line.kind === "routine-changed";
   const now = useMinuteClock(routine && line.until !== undefined);
@@ -190,8 +191,8 @@ export function BotLine({
         testID="skill-line"
         style={{
           minHeight: TOUCH.taskRow,
-          flexDirection: "row",
-          alignItems: "center",
+          flexDirection: stack ? "column" : "row",
+          alignItems: stack ? "flex-start" : "center",
           gap: S["space-2"],
           paddingHorizontal: 14,
         }}

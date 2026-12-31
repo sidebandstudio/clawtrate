@@ -377,12 +377,12 @@ it("#7993: a trimmed save matches a copy across designs regardless of a choice, 
 });
 
 it("#7993: the copy limit keeps the oldest and newest entries whole and says it is full", () => {
-  for (let i = 0; i < 100; i++) store.entry(garden, note(String(i)))("Full");
+  for (let i = 0; i < 200; i++) store.entry(garden, note(String(i)))("Full");
   expect(store.full(garden)).toBe(true);
   store.entry(garden, note("one too many"))("Full");
   expect(store.refused(garden)?.[0]?.fields).toEqual(note("0"));
-  expect(store.refused(garden)).toHaveLength(100);
-  expect(store.refused(garden)?.at(-1)?.fields).toEqual(note("99"));
+  expect(store.refused(garden)).toHaveLength(200);
+  expect(store.refused(garden)?.at(-1)?.fields).toEqual(note("199"));
   expect(store.full(garden)).toBe(true);
   store.dismiss(garden);
   expect(store.full(garden)).toBe(false);

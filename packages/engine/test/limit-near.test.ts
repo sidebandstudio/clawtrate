@@ -80,19 +80,19 @@ it("#7312: a wait for the person in the middle takes the minutes away, and they 
     10,
   );
   const peer = await app(e.port);
-  e.clock.advance(4 * MINUTE);
+  e.clock.work(4 * MINUTE);
   expect((await told(peer, e.taskId)).at(-1)).toBeUndefined();
-  e.clock.advance(2 * MINUTE);
+  e.clock.work(2 * MINUTE);
   expect(await told(peer, e.taskId)).toEqual([4]);
   // Less than a minute more: the same number is not sent again.
-  e.clock.advance(TURN_LIMIT_CHECK_MS);
+  e.clock.work(TURN_LIMIT_CHECK_MS);
   expect(await told(peer, e.taskId)).toEqual([]);
 
   const request = () => e.record.snapshot(e.taskId).requests[0];
   e.go();
   await vi.waitFor(() => expect(request()?.status).toBe("open"));
   expect((await told(peer, e.taskId)).at(-1)).toBeUndefined();
-  e.clock.advance(30 * MINUTE);
+  e.clock.work(30 * MINUTE);
   expect((await told(peer, e.taskId)).filter((minutes) => minutes !== undefined)).toEqual([]);
 
   const answer = { text: "The first." };
@@ -100,7 +100,7 @@ it("#7312: a wait for the person in the middle takes the minutes away, and they 
   await e.paused(2);
   expect((await told(peer, e.taskId)).at(-1)).toBe(4);
   // The run is stopped when they are over, and the row says no more.
-  e.clock.advance(4 * MINUTE);
+  e.clock.work(4 * MINUTE);
   await vi.waitFor(() => expect(e.turn()).toMatchObject({ stopReason: "limit" }));
   await vi.waitFor(() => expect(e.turn()?.status).toBe("stopped"));
   expect((await told(peer, e.taskId)).at(-1)).toBeUndefined();
@@ -109,7 +109,7 @@ it("#7312: a wait for the person in the middle takes the minutes away, and they 
 it("#7312: a limit changed while the run goes on counts at once", async () => {
   const e = await working([HOLD], 50);
   const peer = await app(e.port);
-  e.clock.advance(6 * MINUTE);
+  e.clock.work(6 * MINUTE);
   expect((await told(peer, e.taskId)).at(-1)).toBeUndefined();
   e.command("settings.set", { turnLimitMinutes: 9 });
   expect((await told(peer, e.taskId)).at(-1)).toBe(3);
@@ -121,7 +121,7 @@ it("#7312: an app that doesn't ask for the minutes is sent none", async () => {
   const e = await working([HOLD], 10);
   const asks = await app(e.port);
   const others = [await app(e.port, false), await app(e.port, null)];
-  e.clock.advance(6 * MINUTE);
+  e.clock.work(6 * MINUTE);
   expect((await told(asks, e.taskId)).at(-1)).toBe(4);
   for (const other of others) {
     const said = await told(other, e.taskId);
@@ -133,7 +133,7 @@ it("#7312: an app that doesn't ask for the minutes is sent none", async () => {
 it("#7312: changing the minute preference updates a shell already being followed", async () => {
   const e = await working([HOLD], 10);
   const peer = await app(e.port, false);
-  e.clock.advance(6 * MINUTE);
+  e.clock.work(6 * MINUTE);
   await told(peer, e.taskId);
   for (const limitIn of [true, false]) {
     await peer.call("connection.understands", { limitIn });

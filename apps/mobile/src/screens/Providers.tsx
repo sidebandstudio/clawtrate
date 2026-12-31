@@ -2,8 +2,8 @@
 // desktop's rows say, and under each the bots that run on it, a tap opening that bot. A named
 // subscription is renamed as on the desktop. A signed-out one has Sign in on its own card where the
 // engine starts a sign-in away (`agent-sign-in.ts`); an agent that signs in only in its own terminal
-// shows the command to run there, and otherwise one grey line says where. It offers nothing that
-// would only look like a sign-in.
+// has the command to run there under Other ways, and otherwise one grey line says where. It offers
+// nothing that would only look like a sign-in.
 
 import type { ClawtrateState, GatewayAccount, GatewayStamp } from "@clawtrate/core";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
@@ -41,7 +41,7 @@ import {
 } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { useAgentSignIn } from "../agent-sign-in.ts";
 import { Code } from "../components/AgentSetup.tsx";
-import { AgentUpdate } from "../components/AgentUpdate.tsx";
+import { AgentUpdate, OtherWays } from "../components/AgentUpdate.tsx";
 import { FreeModels } from "../components/FreeModels.tsx";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { SheetHeader } from "../components/SheetHeader.tsx";
@@ -339,25 +339,30 @@ export function Providers({
         {byHand.map(({ agent, command }) => (
           <View key={agent} testID={`providers-sign-in-${agent}`} style={{ gap: S["space-2"] }}>
             <Txt size={S["text-sm"]} color="text-muted">
-              {signInWith(ENGINE_AGENT_NAMES[agent] ?? agent, computer)}
+              {FIRST_RUN_WORDS.notSignedInOn(ENGINE_AGENT_NAMES[agent] ?? agent, computer)}
             </Txt>
-            <View style={box}>
-              <Txt
-                size={S["text-sm"]}
-                selectable
-                style={[{ fontFamily: FONTS.mono }, !stack && { flex: 1 }]}
-              >
-                {command}
-              </Txt>
-              <Button
-                label={FIRST_RUN_WORDS.copy}
-                spoken={`${FIRST_RUN_WORDS.copy} ${command}`}
-                small
-                large={stack}
-                testID={`providers-copy-${agent}`}
-                onPress={() => void copyAndSay(command, copiedWords("command"))}
-              />
-            </View>
+            <OtherWays
+              testID={`providers-other-ways-${agent}`}
+              line={signInWith(ENGINE_AGENT_NAMES[agent] ?? agent, computer)}
+            >
+              <View style={box}>
+                <Txt
+                  size={S["text-sm"]}
+                  selectable
+                  style={[{ fontFamily: FONTS.mono }, !stack && { flex: 1 }]}
+                >
+                  {command}
+                </Txt>
+                <Button
+                  label={FIRST_RUN_WORDS.copy}
+                  spoken={`${FIRST_RUN_WORDS.copy} ${command}`}
+                  small
+                  large={stack}
+                  testID={`providers-copy-${agent}`}
+                  onPress={() => void copyAndSay(command, copiedWords("command"))}
+                />
+              </View>
+            </OtherWays>
           </View>
         ))}
       </ScrollView>

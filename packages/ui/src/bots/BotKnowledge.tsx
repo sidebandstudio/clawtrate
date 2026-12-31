@@ -83,11 +83,12 @@ import {
   readFailedTitle,
   REMOVE,
   REMOVE_FILE,
+  REMOVE_FROM_PROFILE,
   REMOVE_MEMORY,
   REMOVE_STEPS,
   REMOVE_THIS_MEMORY,
   STEPS_EDITED,
-  STEPS_UNCHECKED,
+  stepsUnchecked,
   removedLine,
   removeFileLine,
   removeMemoryLine,
@@ -374,7 +375,7 @@ export function KnowledgePage({
     const answered = beginGive();
     try {
       await bridge.invoke(giveReference(draft, botId, usesProfile, await stamp()));
-      const said = givenLine(use, name);
+      const said = givenLine(use, name, keptIn === "personal");
       setDone({ use, text: said });
       announce(said);
       // What was given leaves the page, open or not; what was typed since stays.
@@ -515,13 +516,19 @@ export function KnowledgePage({
       <MoreIcon />
     </button>
   );
-  const confirmCard = (key: string, what: Confirm, title: string, line: string, button: string) => (
+  const confirmCard = (
+    key: string,
+    what: Confirm,
+    title: string,
+    line: string | null,
+    button: string,
+  ) => (
     <div className="b-note kn-confirm" role="group" aria-label={title} ref={card}>
       <div className="kn-grow">
         <p>
           <b>{title}</b>
         </p>
-        <p>{line}</p>
+        {line !== null && <p>{line}</p>}
         {error && (
           <p className="b-field-error" role="alert">
             {error}
@@ -959,12 +966,12 @@ export function KnowledgePage({
             })}
             {memory.map((each) => {
               const key = memoryRow(each);
+              const personal = each.scope === "personal";
               const fromFile = each.from.kind === "file" ? each.from.name : null;
               // Said only of the bot's own memory: an About you item may name another bot's file.
               const gone =
-                fromFile !== null && each.scope !== "personal" && !present.has(fromFile)
-                  ? fromFile
-                  : null;
+                fromFile !== null && !personal && !present.has(fromFile) ? fromFile : null;
+              const asking = confirm?.kind === "memory" && confirm.row === key;
               return (
                 <li key={key} className="kn-item" data-kind="memory">
                   <div className="kn-row">
@@ -974,9 +981,9 @@ export function KnowledgePage({
                     <span className="kn-words">
                       <b className="kn-clip">{each.text}</b>
                       <span className="kn-line">
-                        {rowLine(MEMORY_KIND, name, each.from, each.scope === "personal")}
+                        {rowLine(MEMORY_KIND, name, each.from, personal)}
                       </span>
-                      {gone !== null && <span className="kn-line">{fileGoneLine(gone)}</span>}
+                      {gone !== null && <span className="kn-line">{fileGoneLine(gone, name)}</span>}
                       {notRemoved === key && (
                         <span className="kn-line" data-tone="warn">
                           {notRemovedWords(key, read, name)}
@@ -985,13 +992,15 @@ export function KnowledgePage({
                     </span>
                     {admin && !each.cantChange && optionsButton(key, each.text.slice(0, 40))}
                   </div>
-                  {options === key && (
+                  {options === key && !(personal && asking) && (
                     <div className="b-actions kn-end kn-options">
                       <button
                         type="button"
                         className="button"
                         data-size="sm"
-                        onClick={() =>
+                        onClick={() => {
+                          // The profile question replaces this button. Tab goes to Cancel next.
+                          if (personal) focusRow(key);
                           askRemove({
                             kind: "memory",
                             row: key,
@@ -999,26 +1008,23 @@ export function KnowledgePage({
                             revision: each.revision,
                             entryId: each.entryId,
                             from: each.from,
-                          })
-                        }
+                          });
+                        }}
                       >
                         <TrashIcon aria-hidden="true" />
                         {REMOVE}
                       </button>
                     </div>
                   )}
-                  {confirm?.kind === "memory" &&
-                    confirm.row === key &&
+                  {asking &&
                     confirmCard(
                       key,
                       confirm,
-                      REMOVE_THIS_MEMORY,
-                      removeMemoryLine(
-                        name,
-                        fromFile !== null && present.has(fromFile) ? fromFile : null,
-                        each.scope === "personal",
-                      ),
-                      REMOVE_MEMORY,
+                      personal ? REMOVE_FROM_PROFILE : REMOVE_THIS_MEMORY,
+                      personal
+                        ? null
+                        : removeMemoryLine(name, gone === null ? fromFile : null, false),
+                      personal ? REMOVE : REMOVE_MEMORY,
                     )}
                 </li>
               );
@@ -1050,7 +1056,7 @@ export function KnowledgePage({
                         data-size="sm"
                         onClick={() => {
                           const { name, hash, made } = each;
-                          if (hash === undefined) return setError(STEPS_UNCHECKED);
+                          if (hash === undefined) return setError(stepsUnchecked());
                           askRemove({
                             kind: "steps",
                             name,

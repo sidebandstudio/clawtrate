@@ -1853,6 +1853,12 @@ export interface TaskChange {
   outside?: true;
   /** False when it did not happen: only its file is named. */
   applied?: false;
+  /**
+   * On Windows, the check that its file is really in the bot's folder had no answer: which file was
+   * at its path then, by its numbers on the disk, or `none`. `task.files` names it only once a check
+   * finds that very file there. Not there when the check had an answer, nor from older engines.
+   */
+  unchecked?: string;
 }
 
 /** One entry of a folder in a bot's folder, as `bot.workspace` lists it. A link is never followed. */
@@ -3034,6 +3040,8 @@ export const ROOM_THEN_AGAIN = "Make some room there, then try again.";
 export const FAULT_LINE = "Clawtrate couldn't do this. Try again.";
 /** The same where the engine can't tell whether it was done. */
 export const FAULT_UNKNOWN = "It isn't known whether this was done. Check before you try again.";
+/** Why an engine that is about to stop did none of a request. */
+export const ENGINE_CLOSING = "The engine is closing.";
 /** Why a bot was not made: its folder could not be. Its name is free for the next try. */
 export const botNotMadeLine = (failure: unknown): string =>
   [
@@ -3906,6 +3914,8 @@ export interface ShellAgent {
    * then.
    */
   updateTo?: string;
+  /** The same, where any later version within its first number will do too. */
+  updateFrom?: string;
   /** Update was pressed, and waits for the bots at work on the program here to finish. */
   updateWaits?: true;
   /** While that update runs, with `installing`, which an app from before this field goes by. */
@@ -4682,6 +4692,11 @@ export interface ShellConnection {
   readsAsk?: true;
   /** A missing bot or capability has no access. */
   grants: ConnectionGrant[];
+  /**
+   * The bots with a grant here whose settings file couldn't be opened when the engine last looked:
+   * they can use none of it until the engine can open the file, and each grant stays as it was set.
+   */
+  heldBots?: string[];
 }
 
 export type ConnectionAccess = BotAccess | DeviceMarkAccess;
@@ -5374,6 +5389,9 @@ export type ClientFrame =
    * With `holds` too, after a welcome that has `shellMarks`, each shell carries `marks`. `holds` is
    * the marks of the tasks the client holds from an earlier connection, in their order, empty for
    * none: the first shell then has only what changed since.
+   * With `pages` too, after a welcome that has `shellPages`, the first shell lists the newest tasks
+   * and those that can't wait, and `more` asks for the next ones (`more` of the shell). `pages` is
+   * the tasks the client has open: one of these the first shell doesn't list is gone.
    */
   | {
       t: "follow";
@@ -5384,10 +5402,13 @@ export type ClientFrame =
       widgets?: true;
       changes?: true;
       holds?: string;
+      pages?: string[];
     }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
+  /** Asks for the next tasks of a list followed with `pages`. */
+  | { t: "more" }
   /** A machine bots work on leaves: its session ends, as `machine.remove` ends it. */
   | { t: "leave" }
   /** Only on a machine's session: what it says of the turns it runs (`remote.ts` reads `body`). */
@@ -5595,6 +5616,8 @@ export type ServerFrame =
       shellChanges?: true;
       /** It marks each task for a client that says what it `holds`, and sends it only the others. */
       shellMarks?: true;
+      /** It sends the list a part at a time to a client that asks (`follow` with `pages`). */
+      shellPages?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** This connection may read the skills bots share (`library.*`), and change them with `manage`. */
@@ -5632,9 +5655,10 @@ export type ServerFrame =
       /**
        * The computer the engine runs on: its name, its operating system with the version, and its
        * processor architecture. For an app to say which computer it is connected to; absent when
-       * the engine was not told.
+       * the engine was not told. `withApp` on the desktop app's own engine, which runs only while
+       * Clawtrate is open there: the same computer may have another that runs in the background.
        */
-      computer?: { host: string; os: string; arch: string };
+      computer?: { host: string; os: string; arch: string; withApp?: true };
       /**
        * Only to a device that came in over the local network: the port the engine listens on there,
        * the pin of its key, and every private address of the computer now, the first the one a link
@@ -5732,9 +5756,11 @@ export type ServerFrame =
     }
   /**
    * With `changed`, `tasks` holds only the tasks that changed since the shell before it. `marks`
-   * has `MARK_CHARS` characters for each of `tasks`, to a client that follows with `holds`.
+   * has `MARK_CHARS` characters for each of `tasks`, to a client that follows with `holds`. `more`,
+   * to one that follows with `pages`, is in the first shell and in each that answers a `more`: true
+   * while there are tasks it was not sent. Until then `changed` is about those it was sent.
    */
-  | ({ t: "shell"; changed?: ShellChanges; marks?: string } & Shell)
+  | ({ t: "shell"; changed?: ShellChanges; marks?: string; more?: boolean } & Shell)
   | { t: "task.events"; taskId: string; events: StoredEvent[] }
   | {
       t: "task.snapshot";
@@ -5868,6 +5894,7 @@ export function decodeClientFrame(text: string): ClientFrame {
           ...(frame.widgets === true && { widgets: true as const }),
           ...(frame.changes === true && { changes: true as const }),
           ...(frame.changes === true && "holds" in frame && { holds: marks(frame.holds) }),
+          ...(frame.changes === true && "pages" in frame && { pages: names(frame.pages) }),
         };
         exactKeys(frame, ["t", "stream", ...Object.keys(asks)]);
         return { t: "follow", stream: "shell", ...asks };
@@ -5891,6 +5918,7 @@ export function decodeClientFrame(text: string): ClientFrame {
       exactKeys(frame, ["t", "stream", "taskId"]);
       return { t: "unfollow", stream: taskStream(frame), taskId: name(frame.taskId) };
     case "ping":
+    case "more":
     case "leave":
       exactKeys(frame, ["t"]);
       return { t: frame.t };
@@ -5944,6 +5972,10 @@ function string(value: unknown): string {
 function name(value: unknown): string {
   const text = string(value);
   return text !== "" && text.length <= MAX_NAME_CHARS ? text : bad("Bad id or kind.");
+}
+
+function names(value: unknown): string[] {
+  return Array.isArray(value) ? value.map(name) : bad("Bad list of ids.");
 }
 
 function bad(message: string): never {

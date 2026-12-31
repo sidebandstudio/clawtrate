@@ -161,8 +161,9 @@ export const FIRST_RUN_WORDS = {
    */
   homebrewAhead:
     "Homebrew installed this copy, and it now only has OpenCode 2, which can't run a bot yet.",
-  updateYourself: (name: string, version: string) =>
-    `Clawtrate can't update this copy of ${name}. Update it to version ${version} the way you installed it, then press Check again.`,
+  /** `later`: any later version will do too. */
+  updateYourself: (name: string, version: string, later = false) =>
+    `Clawtrate can't update this copy of ${name}. Update it to version ${version}${later ? " or later" : ""} the way you installed it, then press Check again.`,
   ready: "Ready",
   needsPlan: "Needs a paid plan",
   setUp: "Set up",
@@ -256,6 +257,11 @@ export const FIRST_RUN_WORDS = {
   codeRefused: "That code didn't work. Open the sign-in page again for a new one.",
   deviceStart: "Sign in with a code on OpenAI's page.",
   deviceLine: "Enter this code on OpenAI's page.",
+  /** Before another sign-in takes the place of one whose page or code shows. */
+  stopSigningIn: (name: string) => `Stop signing in to ${name}?`,
+  stopSigningInLine: "Its code stops working, and the other sign-in starts.",
+  keepSigningIn: "Keep signing in",
+  stopAndSignIn: "Stop and start the other",
   /** Before the code, where the agent has to be told: with `SIGN_IN_ACCOUNTS`, a button each. */
   signInHow: (name: string) => `How do you sign in to ${name}?`,
   /** The program has no key store on the computer to keep a sign-in in. */
@@ -297,8 +303,8 @@ export const FIRST_RUN_WORDS = {
 export const UPDATE_WITH_GET = {
   updateByHand: "After the update, press Check again.",
   homebrewAhead: "Homebrew offers OpenCode 2, but bots need OpenCode 1.",
-  updateYourself: (name: string, version: string) =>
-    `Clawtrate can't update this copy of ${name} to version ${version}.`,
+  updateYourself: (name: string, version: string, later = false) =>
+    `Clawtrate can't update this copy of ${name} to version ${version}${later ? " or later" : ""}.`,
 };
 
 /**

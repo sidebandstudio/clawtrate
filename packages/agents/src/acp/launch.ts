@@ -343,6 +343,7 @@ export interface AcpAgent {
   readonly ownStart?: (given: {
     readonly access: LocalAccess;
     readonly env: Readonly<Record<string, string>>;
+    readonly permissionMode?: PermissionMode | undefined;
     /** Where this start's `ownFile` is. */
     readonly file?: string;
   }) => {

@@ -140,6 +140,20 @@ describe("checking", () => {
     }
   });
 
+  it("#8715: keeps that the Clawtrate app there updates it, only where the engine says so", async () => {
+    for (const [answer, kept] of [
+      [{ inApp: true }, { detail: "in-app" }],
+      [{}, {}],
+      [{ inApp: "yes" }, {}],
+    ] as const) {
+      const s = stand();
+      s.updates.check();
+      s.calls[0]!.answer({ result: "failed", reason: "not-packaged", ...answer });
+      await s.settle();
+      expect(s.shown()).toEqual({ phase: "failed", reason: "not-packaged", ...kept });
+    }
+  });
+
   it("#5144: an update that was cut off is kept as that, and Try again sends it again", async () => {
     const s = stand();
     s.updates.update(false);

@@ -2,18 +2,20 @@
 // bot is never run a second time for it.
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
-  NOT_SAVED_LINE,
   SAVED_AT_ONCE,
   STREAM_WRITE_MS,
   UNSAVED_MAX_BYTES,
   WRITE_AGAIN_MS,
 } from "../src/turns/runner.ts";
+import { NOT_SAVED_LINE } from "../src/turns/commands.ts";
 import { startEngine, type Command } from "../src/index.ts";
-import { testRecord } from "./helpers.ts";
+import type { From } from "../src/turns/speaker.ts";
+import { addPerson, testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET } from "./socket.ts";
 import {
   ada,
@@ -462,8 +464,8 @@ it("#5906: a Stop while nothing can be written stops the bot at once, and the ch
 });
 
 it.each([
-  // Still queued: a Stop takes such a message back, as on any day.
-  ["to begin", ["turn.begin"], { roles: [], turns: [] }],
+  // Still queued: its message stays all the same (#6218).
+  ["to begin", ["turn.begin"], { roles: ["person"], turns: [["stopped", null]] }],
   // Begun, and neither given to its bot nor queued again.
   [
     "to be given its message",
@@ -537,7 +539,7 @@ it("#8331: the limit interrupts once with a full disk and leaves an ordinary cha
   const slow = Promise.withResolvers<void>();
   engine.program.stop = () => slow.promise;
   const room = fill(engine, (command) => command?.kind === "turn.limit");
-  engine.clock.advance(65_000);
+  engine.clock.work(65_000);
   await settled();
   expect(engine.program.stopped).toEqual([1]);
   room();
@@ -560,7 +562,7 @@ it("#8331: a routine's limit stops its blocked helper with a full disk and recor
   const taskId = String(ran.events.find((event) => event.kind === "message.sent")!.taskId);
   const helper = await juneAsks(engine, taskId);
   const room = fill(engine, (command) => command?.kind === "turn.limit");
-  engine.clock.advance(65_000);
+  engine.clock.work(65_000);
   await settled();
   expect(engine.program.stopped.toSorted()).toEqual([1, 2]);
   expect(lastTurn(engine, helper).status).toBe("running");
@@ -590,7 +592,7 @@ it("#8331: a run that finishes before its interrupt and the next write keeps its
   const slow = Promise.withResolvers<void>();
   engine.program.stop = () => slow.promise;
   const room = fill(engine, (command) => command?.kind === "turn.limit");
-  engine.clock.advance(65_000);
+  engine.clock.work(65_000);
   expect(engine.program.stopped).toEqual([1]);
   await goOn(engine);
   slow.resolve();
@@ -606,7 +608,7 @@ it("#8331: a kill before the limit can be written leaves the interrupted run sto
   send(engine, taskId, "Go");
   await settled();
   fill(engine, reports);
-  engine.clock.advance(65_000);
+  engine.clock.work(65_000);
   await settled();
   expect(engine.program.stopped).toEqual([1]);
   const next = killed(engine);
@@ -620,15 +622,45 @@ it("#8331: a kill before the limit can be written leaves the interrupted run sto
 });
 
 /** A person's Stop, as the server takes it: written, or refused by the record and given here. */
-function pressStop(engine: Engine, taskId: string) {
+function pressStop(engine: Engine, taskId: string, from?: From) {
   const payload = { turnId: lastTurn(engine, taskId).id };
-  const command = { id: randomUUID(), kind: "turn.stop", payload, at: engine.clock.now() };
+  const at = engine.clock.now();
+  const command = { id: randomUUID(), kind: "turn.stop", payload, at, ...(from && { from }) };
   try {
     engine.record.commit(command);
   } catch {
     expect(engine.runner.stopUnsaved(command)).toBe(true);
   }
 }
+
+it.each([
+  ["The owner", "kit"],
+  ["kit", "The owner"],
+] as const)(
+  "#6218: %s stops a run while the disk is full and %s after them: the chat says the first did",
+  async (first, second) => {
+    const from: Record<typeof first, From> = {
+      "The owner": { allowed: "owner", owner: true },
+      kit: { allowed: "manage", owner: false, person: "kit" },
+    };
+    const { engine, taskId } = ada([[HOLD]]);
+    const db = new DatabaseSync(engine.path);
+    addPerson(db, "kit", "manager");
+    db.close();
+    send(engine, taskId, "Start");
+    await vi.waitFor(() => expect(engine.held).toHaveLength(1));
+    const room = fill(engine, (command) => command !== undefined);
+    for (const who of [first, second]) pressStop(engine, taskId, from[who]);
+    await settled();
+    expect(engine.program.stopped).toEqual([1]);
+    room();
+    await again(engine, 2);
+    expect(chat(engine, taskId).messages).toEqual([
+      ["person", "Start", "stopped"],
+      ["system", `${first} stopped this.`, undefined],
+    ]);
+  },
+);
 
 /** Ada stopped while June works for her: what each chat is told of it from then on. */
 async function stoppedWithJune(disk: "has room" | "is full" | "has room as they stop") {

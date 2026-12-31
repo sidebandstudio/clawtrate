@@ -13,6 +13,8 @@ export const FIELD_CHARS = 200;
 export const BODY_CHARS = 16_000;
 /** Each recipient list a call returns or a draft takes holds at most this many addresses. */
 export const MAX_ADDRESSES = 20;
+/** At most this many of the files sent with one message are named. */
+const MAX_FILES = 50;
 /** A reply from Google is read up to this many bytes; a longer one fails. */
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 
@@ -180,7 +182,7 @@ function attached(part: Record<string, unknown>): boolean {
   return typeof disposition === "string" && /^\s*attachment\b/i.test(disposition);
 }
 
-/** One of the message's own text parts: its words, or where Gmail stores them apart (`stored`). */
+/** One of the message's own text parts, as written, or where Gmail stores it apart (`stored`). */
 interface TextPart {
   html: boolean;
   charset: string;
@@ -188,7 +190,11 @@ interface TextPart {
   stored?: string;
 }
 
-const plain = (words: string, html: boolean) => cut(html ? htmlText(words) : words, Infinity);
+/** The number of each address that a message's text links to. */
+type Links = Map<string, number>;
+
+const plain = (words: string, html: boolean, links: Links = new Map()) =>
+  cut(html ? htmlText(words, links) : words, Infinity);
 
 function textPart(part: Record<string, unknown>, html: boolean): TextPart {
   const type = header(part.headers, "content-type");
@@ -201,7 +207,7 @@ function textPart(part: Record<string, unknown>, html: boolean): TextPart {
   return {
     html,
     charset,
-    text: plain(decoded(data, charset, true), html),
+    text: decoded(data, charset, true),
     ...(stored && { stored: attachmentId }),
   };
 }
@@ -218,7 +224,7 @@ function textsOf(part: Record<string, unknown>, depth = 0): TextPart[] {
   const type = typeof part.mimeType === "string" ? part.mimeType.toLowerCase() : "";
   if (type === "text/plain" || type === "text/html") {
     const own = textPart(part, type === "text/html");
-    return own.text || own.stored ? [own] : [];
+    return plain(own.text, own.html) || own.stored ? [own] : [];
   }
   if (depth >= 8) return [];
   const parts = list(part.parts)
@@ -231,39 +237,157 @@ function textsOf(part: Record<string, unknown>, depth = 0): TextPart[] {
   return parts.sort((one, other) => rank(one) - rank(other))[0] ?? [];
 }
 
-const ENTITIES: Record<string, string> = {
-  "&nbsp;": " ",
-  "&lt;": "<",
-  "&gt;": ">",
-  "&quot;": '"',
-  "&#39;": "'",
-  "&amp;": "&",
+/** The files sent with a message, as far in as its text is looked for. */
+function filesOf(part: Record<string, unknown>, depth = 0): string[] {
+  if (attached(part)) return [cut(part.filename, FIELD_CHARS) || cut(part.mimeType, FIELD_CHARS)];
+  if (depth >= 8) return [];
+  return list(part.parts).flatMap((child) => filesOf(record(child), depth + 1));
+}
+
+/** The names HTML gives U+00A0 to U+00FF, in their order. */
+const LATIN =
+  "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn " +
+  "sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave " +
+  "Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml " +
+  "ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN " +
+  "szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute " +
+  "icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml " +
+  "yacute thorn yuml";
+/** The other names mail uses. One that isn't here stays as it is written. */
+const ENTITIES = new Map<string, string>([
+  ...LATIN.split(" ").map((name, at): [string, string] => [name, String.fromCharCode(0xa0 + at)]),
+  ...Object.entries({
+    ...{ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" },
+    ...{ ndash: "–", mdash: "—", hellip: "…", bull: "•", minus: "−", euro: "€", trade: "™" },
+    ...{ lsquo: "‘", rsquo: "’", sbquo: "‚", ldquo: "“", rdquo: "”", bdquo: "„" },
+    ...{ lsaquo: "‹", rsaquo: "›", prime: "′", Prime: "″", dagger: "†", Dagger: "‡" },
+    ...{ larr: "←", uarr: "↑", rarr: "→", darr: "↓", le: "≤", ge: "≥", ne: "≠", infin: "∞" },
+    ...{ OElig: "Œ", oelig: "œ", Scaron: "Š", scaron: "š", Yuml: "Ÿ", hearts: "♥" },
+    ...{ ensp: " ", emsp: " ", thinsp: " ", zwnj: "", zwj: "", lrm: "", rlm: "" },
+  }),
+]);
+
+/** Text with each character that HTML writes as a code put back, once: `&amp;lt;` is `&lt;`. */
+const unescaped = (text: string) =>
+  text.replace(/&(?:#(\d+);?|#x([\da-f]+);?|([a-z]+\d*);)/gi, (whole, ten, sixteen, name) => {
+    if (name) return ENTITIES.get(name) ?? whole;
+    const code = ten ? Number(ten) : parseInt(sixteen, 16);
+    // HTML reads these as the characters Windows has there, such as 146 for ’.
+    if (code >= 0x80 && code < 0xa0)
+      return new TextDecoder("windows-1252").decode(Uint8Array.of(code));
+    return code > 0x10ffff ? whole : String.fromCodePoint(code);
+  });
+
+/** What begins and ends on a line of its own. */
+const BLOCK =
+  /^(?:address|article|blockquote|center|d[dlt]|div|footer|form|h[1-6r]|header|li|main|nav|ol|p|pre|section|table|tr|ul)$/;
+
+/** An address without what people leave out when they write it. */
+const bare = (address: string) =>
+  address
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/$/, "")
+    .toLowerCase();
+
+/** A tag's attribute, the first of that name: never one written inside another's value. */
+const attribute = (tag: string, name: string) => {
+  const inside = tag.replace(/^<[^\s/]*/, "");
+  for (const [, key, ...values] of inside.matchAll(
+    /([^\s=>"'/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g,
+  ))
+    if (key!.toLowerCase() === name)
+      return unescaped(values.find((value) => value !== undefined) ?? "")
+        .replace(/\s+/g, " ")
+        .trim();
+  return "";
 };
 
+/** Where the tag that opens at `open` ends: a ">" in an attribute's quotes is not its end. */
+function tagEnd(html: string, open: number): number {
+  const mark = />|=\s*(["'])/g;
+  mark.lastIndex = open;
+  for (let found = mark.exec(html); found; found = mark.exec(html)) {
+    if (found[1] === undefined) return found.index;
+    const quote = html.indexOf(found[1], mark.lastIndex);
+    // Never closed: a ">" ends it after all, or every word after it would be lost.
+    if (quote === -1) return html.indexOf(">", open);
+    mark.lastIndex = quote + 1;
+  }
+  return -1;
+}
+
 /**
- * HTML as plain text, in one pass: each tag a space, a line break or a paragraph's end a new line,
- * and a script or style dropped with what it holds. An unclosed tag, script or style ends the text.
+ * HTML as plain text, in one pass: a line for each block, a picture as the words it has for who
+ * can't see it, and nothing of a comment, script, style or title. An unclosed one ends the text, as
+ * an unclosed tag does. A link has a number after its words, from `links`, which gets its address.
  */
-function htmlText(html: string): string {
+function htmlText(html: string, links: Links): string {
   // Only A to Z folded, so every offset in `lower` is the same in `html`: a full lowercasing can
   // lengthen the text (İ becomes two characters) and move a tag out from under its index.
   const lower = html.replace(/[A-Z]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) + 32));
-  let text = "";
+  const lines: string[] = [];
+  let line = "";
+  let link: { address: string; words: string } | undefined;
+  let pre = false;
   let at = 0;
+  const say = (words: string) => {
+    line += words;
+    if (link) link.words += words;
+  };
+  const words = (from: number, to: number) => {
+    const raw = html.slice(from, to);
+    // A line's end in the source is only a space, but where the text is laid out already.
+    if (!pre) return say(unescaped(raw.replace(/\s+/g, " ")));
+    raw.split(/\r\n?|\n/).forEach((each, index) => {
+      if (index > 0) endLine(true);
+      say(unescaped(each));
+    });
+  };
+  const endLine = (blank: boolean) => {
+    // Newsletters fill the line under their subject with characters nobody sees.
+    const seen = line.replace(/[\p{Cf}\u034f]/gu, "");
+    const said = pre ? seen.trimEnd() : seen.replace(/\s+/g, " ").trim();
+    if (said || (blank && lines.at(-1) !== "")) lines.push(said);
+    line = "";
+  };
+  const endLink = () => {
+    const said = link?.words.trim();
+    // Words that are the address already say where it goes.
+    if (link && said && bare(said) !== bare(link.address)) {
+      const number = links.get(link.address) ?? links.size + 1;
+      links.set(link.address, number);
+      // A link around a whole block ends after the block's last line.
+      if (line.trim() || lines.length === 0) line += ` [${number}]`;
+      else lines.push(`${lines.pop()} [${number}]`);
+    }
+    link = undefined;
+  };
   while (at < html.length) {
     const open = html.indexOf("<", at);
     if (open === -1) {
-      text += html.slice(at);
+      words(at, html.length);
       break;
     }
-    text += html.slice(at, open);
-    const close = html.indexOf(">", open + 1);
+    words(at, open);
+    if (html.startsWith("<!--", open)) {
+      const end = html.indexOf("-->", open + 4);
+      if (end === -1) break;
+      at = end + 3;
+      continue;
+    }
+    if (!/[a-z/!?]/.test(lower[open + 1] ?? "")) {
+      // No tag begins so: it is the sign a person wrote.
+      say("<");
+      at = open + 1;
+      continue;
+    }
+    const close = tagEnd(html, open);
     if (close === -1) break;
     const inside = lower.slice(open + 1, close);
     const closing = inside.startsWith("/");
     const name = /^\/?\s*([a-z0-9]*)/.exec(inside)?.[1] ?? "";
     at = close + 1;
-    if (!closing && (name === "script" || name === "style")) {
+    if (!closing && (name === "script" || name === "style" || name === "title")) {
       // Its end: the next "<" followed by "/" and its name, found without spelling out a tag.
       let end = lower.indexOf("<", at);
       while (end !== -1 && !(lower[end + 1] === "/" && lower.startsWith(name, end + 2)))
@@ -271,12 +395,40 @@ function htmlText(html: string): string {
       if (end === -1) break;
       const after = html.indexOf(">", end);
       at = after === -1 ? html.length : after + 1;
-      text += " ";
-    } else text += name === "br" || (closing && name === "p") ? "\n" : " ";
+      say(" ");
+    } else if (name === "a") {
+      endLink();
+      const address = closing ? "" : attribute(html.slice(open, close), "href");
+      if (/^https?:\/\/\S+$/i.test(address)) link = { address, words: "" };
+    } else if (name === "img") say(` ${attribute(html.slice(open, close), "alt")} `);
+    else if (name === "br") endLine(true);
+    else if (BLOCK.test(name)) {
+      endLine(false);
+      if (name === "pre") pre = !closing;
+    }
+    // Two cells of a row are two words; the bold half of a word is not.
+    else if (name === "td" || name === "th") say(" ");
   }
-  return text
-    .replace(/&(?:nbsp|lt|gt|quot|#39|amp);/g, (entity) => ENTITIES[entity]!)
-    .replace(/[ \t]+/g, " ");
+  endLink();
+  endLine(false);
+  return lines.join("\n");
+}
+
+/**
+ * A message's text with the addresses it links to under it, so that the long ones of a newsletter
+ * never push its words past the limit.
+ */
+function withAddresses(words: string, links: Links): string {
+  if (links.size === 0) return cut(words, BODY_CHARS);
+  // Room for the line that says how many are missing. A number cut in half names no link.
+  let text = cut(words, BODY_CHARS - 60).replace(/ ?\[\d*…$/, "…");
+  let left = 0;
+  for (const [address, number] of links) {
+    const listed = `\n[${number}] ${address}`;
+    if (text.length + listed.length > BODY_CHARS - 60) left++;
+    else text += listed;
+  }
+  return left ? `${text}\n(${left} more link addresses don't fit here.)` : text;
 }
 
 /** RFC 5322 section 2.1.1: a line MUST be at most 998 characters, and SHOULD be at most 78. */
@@ -543,6 +695,9 @@ export interface MailMessage {
   date: string;
   snippet?: string;
   body?: string;
+  /** The names of the files sent with it, or a nameless one's type. Only of one message. */
+  files?: string[];
+  files_left_out?: number;
 }
 
 /** Each call takes the access token it uses. The test server replaces both origins together. */
@@ -727,7 +882,10 @@ export function googleApi(testOrigin?: string) {
           metadata.append("metadataHeaders", name);
         const path = `/users/me/messages/${encodeURIComponent(id)}?${metadata}`;
         const item = await call("gmail", path, await access(), signal);
-        messages.push({ ...message(item), snippet: cut(item.snippet, FIELD_CHARS) });
+        messages.push({
+          ...message(item),
+          snippet: cut(unescaped(String(item.snippet ?? "")), FIELD_CHARS),
+        });
       }
       return { messages, more: Boolean(found.nextPageToken) };
     },
@@ -744,8 +902,10 @@ export function googleApi(testOrigin?: string) {
       const cc = cut(header(headers, "cc"), FIELD_CHARS);
       const replyTo = cut(header(headers, "reply-to"), FIELD_CHARS);
       const texts = textsOf(record(item.payload));
+      const files = filesOf(record(item.payload));
+      const links: Links = new Map();
       let body = texts
-        .map(({ text }) => text)
+        .map(({ text, html }) => plain(text, html, links))
         .filter(Boolean)
         .join("\n");
       const [part] = texts;
@@ -753,13 +913,15 @@ export function googleApi(testOrigin?: string) {
         const stored = `${path}/attachments/${encodeURIComponent(part.stored)}`;
         const answer = await call("gmail", stored, await access(), signal);
         if (typeof answer.data !== "string") throw new GoogleRefused(0);
-        body = plain(decoded(answer.data, part.charset, false), part.html);
+        body = plain(decoded(answer.data, part.charset, false), part.html, links);
       }
       return {
         ...message(item),
         ...(cc && { cc }),
         ...(replyTo && { reply_to: replyTo }),
-        body: cut(body, BODY_CHARS),
+        body: withAddresses(body, links),
+        ...(files.length > 0 && { files: files.slice(0, MAX_FILES) }),
+        ...(files.length > MAX_FILES && { files_left_out: files.length - MAX_FILES }),
       };
     },
     /** Only Gmail's drafts create call. It never sends. */
