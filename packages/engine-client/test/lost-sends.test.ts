@@ -219,6 +219,29 @@ describe("a message whose connection is lost before its answer", () => {
     expect(sends(me)[1]).toEqual([]);
   });
 
+  it("#7505: a message already waiting offline before sleep stops promising to send after waking offline", async () => {
+    const { me, key, line, server } = await idle();
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    await server.close();
+    await until(me.client, () => rows(me, key)[0]?.carried === "waiting");
+    me.clock.step(60 * 60_000);
+    // The first check after sleep gives a returning connection one last chance to answer.
+    me.clock.advance(5_000);
+    me.clock.advance(29_999);
+    expect(rows(me, key)).toHaveLength(1);
+    me.clock.advance(1);
+    await expect.poll(() => rows(me, key)).toHaveLength(0);
+    const error = await ended;
+    expect(error?.message).toBe(BACK.unsure);
+    expect(unsureSend(error)).toBe(true);
+    expect(
+      sends(me)
+        .flat()
+        .filter((frame) => (frame.payload as Frame).text === "Next"),
+    ).toHaveLength(1);
+  });
+
   it("#5864: with no connection for ten minutes it comes back, and says that it may have arrived", async () => {
     const { me, key, line, server } = await idle();
     line.dead = true;

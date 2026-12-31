@@ -4,7 +4,9 @@
 // sign-in there, of which the page reads nothing. Ready comes only from the engine's look. One row
 // is open at a time; after Set up both, the next opens once the first is Ready.
 import {
+  CONNECTION_CHANGED,
   defaultAvatar,
+  helloStamp,
   randomId,
   type AccountsState,
   type GatewayStamp,
@@ -320,8 +322,9 @@ const canOfferOwnModels = (row: EngineAgent): boolean =>
     : row.state === "unknown" && row.freeModels !== undefined && !isOff(row));
 
 /** Update on the row of an agent too old there, as pressed here or running since elsewhere. */
-function useAgentUpdate(row: EngineAgent | undefined) {
+function useAgentUpdate(row: EngineAgent | undefined, setNotSent: (value: boolean) => void) {
   const bridge = useBridge();
+  const connection = useClawtrateSelector((state) => state.connection);
   const [press, setPress] = useState<"pending" | "failed" | null>(null);
   const work = useClawtrateSelector(
     (state) => ({ accounts: state.accounts, bots: state.bots, tasksByBot: state.tasksByBot }),
@@ -337,11 +340,16 @@ function useAgentUpdate(row: EngineAgent | undefined) {
     ...status,
     update: () => {
       if (row === undefined || running) return;
+      setNotSent(false);
       setPress("pending");
-      bridge.invoke({ type: "updateAgent", agent: row.agent }).then(
+      bridge.invoke({ type: "updateAgent", agent: row.agent, stamp: helloStamp(connection) }).then(
         (end) => setPress(end.result === "failed" ? "failed" : null),
         // Cut off while it waited: nothing was tried, and the row says whether it still waits.
-        () => setPress(waited.current ? null : "failed"),
+        (error: unknown) => {
+          const changed = messageOf(error)?.includes(CONNECTION_CHANGED);
+          if (changed) setNotSent(true);
+          setPress(changed || waited.current ? null : "failed");
+        },
       );
     },
   };
@@ -438,7 +446,11 @@ export function AgentUpdate({
   const connection = useClawtrateSelector((state) => state.connection);
   const agents = useClawtrateSelector((state) => state.engineAgents);
   const row = agents?.find((each) => each.agent === agent);
-  const { running, waits, failed, failure, label, byHand, update } = useAgentUpdate(row);
+  const [notSent, setNotSent] = useState(false);
+  const { running, waits, failed, failure, label, byHand, update } = useAgentUpdate(
+    row,
+    setNotSent,
+  );
   if (row?.programNeeds === undefined || !mayUpdateAgent(connection)) return null;
   const get = !running && !row.canUpdate;
   const { name } = AGENT_FACTS[row.agent];
@@ -449,9 +461,9 @@ export function AgentUpdate({
           {waits ?? <span className="fr-shim">{W.updating(name)}</span>}
         </p>
       )}
-      {failed && (
+      {(failed || notSent) && (
         <p className="fr-line" role="alert">
-          {failure}
+          {notSent ? CONNECTION_CHANGED : failure}
         </p>
       )}
       {!running && !failed && row.updateLosesChats && (
@@ -460,7 +472,7 @@ export function AgentUpdate({
       {label && (
         <div className="fr-acts">
           <Button primary={false} onClick={update}>
-            {label}
+            {notSent ? W.tryAgain : label}
           </Button>
         </div>
       )}
@@ -471,6 +483,7 @@ export function AgentUpdate({
 
 /** An agent's row while it is too old there to run any bot. */
 function OldAgent({
+  setNotSent,
   row,
   computer,
   primary,
@@ -481,11 +494,15 @@ function OldAgent({
   computer: string;
   primary: boolean;
   fold: Fold | undefined;
+  setNotSent: (value: boolean) => void;
   checkAgain: () => void;
 }) {
   const { agent, state } = row;
   const { name } = AGENT_FACTS[agent];
-  const { running, waits, failed, failure, label, byHand, update } = useAgentUpdate(row);
+  const { running, waits, failed, failure, label, byHand, update } = useAgentUpdate(
+    row,
+    setNotSent,
+  );
   return (
     <li className="fr-agent" data-agent={agent} data-state={state} data-fold={fold}>
       <div className="fr-row">
@@ -1404,6 +1421,7 @@ type RunRepair = {
 const NOWHERE: GatewayStamp = { gatewayId: null, target: 0 };
 
 export function FirstRun({
+  refusal,
   repair,
   agents: given,
   accounts,
@@ -1426,6 +1444,8 @@ export function FirstRun({
   onStart: start,
   onClose: close,
 }: {
+  /** The shell keeps a refusal when a computer switch replaces all the rows. */
+  refusal?: [boolean, (value: boolean) => void];
   repair?: RunRepair;
   agents: readonly EngineAgent[];
   accounts: readonly GatewayAccount[];
@@ -1473,6 +1493,8 @@ export function FirstRun({
   const previewOn = first && !fromNewBot ? stamp?.gatewayId : null;
   const readPlan = () => (previewOn ? savedFirstPlan(previewOn) : null);
   const saved = useSyncExternalStore(onFirstPlan, readPlan, readPlan);
+  const localRefusal = useState(false);
+  const [notSent, setNotSent] = refusal ?? localRefusal;
   const [open, setOpen] = useState<EngineAgentKind | null>(opened);
   const [completed, setCompleted] = useState<EngineAgentKind | null>(null);
   const onStart = () => start(completed);
@@ -1606,15 +1628,20 @@ export function FirstRun({
     // open row says so.
     if (done[agent]?.install === "pending" || (row && installs(row))) return;
     if (!row?.canInstall) return;
+    setNotSent(false);
     mark(agent, { install: "pending" });
-    bridge.invoke({ type: "installAgent", agent }).then(
+    bridge.invoke({ type: "installAgent", agent, stamp: helloStamp({ ...shownOn, hello }) }).then(
       (end) =>
         mark(agent, {
           install: end.result === "failed" ? end.reason : undefined,
           during: end.result === "failed" ? end.during : undefined,
           installerRan: undefined,
         }),
-      () => mark(agent, { install: "no-answer", installerRan: undefined }),
+      (error: unknown) => {
+        const changed = messageOf(error)?.includes(CONNECTION_CHANGED);
+        if (changed) setNotSent(true);
+        mark(agent, { install: changed ? undefined : "no-answer", installerRan: undefined });
+      },
     );
   };
   /** Its sign-in goes by code: on another computer, where this one can't reach it, or always. */
@@ -2188,6 +2215,7 @@ export function FirstRun({
     if (off && row.programUntried === undefined)
       return (
         <OldAgent
+          setNotSent={setNotSent}
           key={agent}
           row={row}
           computer={computer}
@@ -2486,6 +2514,11 @@ export function FirstRun({
     );
   }
 
+  const refusalLine = notSent && (
+    <p className="fr-line" role="alert">
+      {CONNECTION_CHANGED}
+    </p>
+  );
   if (direct)
     return (
       <Dialog kind="page" labelledBy="first-run-title" onClose={onClose} testId="first-run">
@@ -2496,6 +2529,7 @@ export function FirstRun({
             </h2>
             {away && <span className="fr-note">{W.on(computer)}</span>}
           </div>
+          {refusalLine}
           <ul className="fr-card" ref={rows}>
             {rowOf(direct)}
           </ul>
@@ -2565,6 +2599,7 @@ export function FirstRun({
             </Button>
           )}
         </div>
+        {refusalLine}
         <ul className="fr-card" ref={rows}>
           {listed.map((row) => rowOf(row))}
           {tucked.length > 0 && (

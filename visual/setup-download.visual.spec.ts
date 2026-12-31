@@ -2,6 +2,8 @@ import { test, type Page } from "@playwright/test";
 import { contextFor, expect, SIZES } from "./fixture.ts";
 import { agentRow, agents, answers, calls, firstRun, picture, row } from "./first-run-helpers.ts";
 
+const stamp = expect.objectContaining({ target: expect.any(Number), hello: expect.any(Number) });
+
 test.use(contextFor(SIZES[0]!));
 
 /** Stands in for the clipboard. Returns what reads the texts copied to it, in order. */
@@ -60,7 +62,7 @@ test("#8546: an unsupported install offers the download instead of retrying the 
   await expect(codex.locator("code")).toBeHidden();
   await codex.getByText("Other ways").click();
   await expect(codex.locator("code")).toBeVisible();
-  expect(await calls(page)).toEqual([{ type: "installAgent", agent: "codex" }]);
+  expect(await calls(page)).toEqual([{ type: "installAgent", agent: "codex", stamp }]);
 });
 
 test("#8546: an old package manager copy offers Get OpenCode with its command folded", async ({
@@ -91,7 +93,7 @@ test("#8546: a second failed install keeps the reason and opens Get help without
   await expect(codex.locator("code")).toBeHidden();
   await codex.getByRole("button", { name: "Get help" }).click();
   await expect(page.getByTestId("get-help-panel")).toBeVisible();
-  expect(await calls(page)).toEqual(Array(2).fill({ type: "installAgent", agent: "codex" }));
+  expect(await calls(page)).toEqual(Array(2).fill({ type: "installAgent", agent: "codex", stamp }));
 });
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {

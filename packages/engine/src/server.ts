@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD, DECLINES } from "@clawtrate/agents";
+import { ENGINE_UNCONFIRMED } from "@clawtrate/core";
 import { FOLLOW_LOOK_MS, type AgentWork, type SubscriptionLook } from "./agents/setup.ts";
 import {
   appSettingChange,
@@ -1602,7 +1603,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           viewer,
         ),
         ...(managing && doesOwners(viewer.standing) && lastEndedImportId && { lastEndedImportId }),
-        ...(seesAccounts(connection) && accounts && { connections: accounts }),
+        ...(sees && accounts && { connections: accounts }),
+        // No account yet to carry readsAsk. A team may have just its owner left.
+        ...(sees &&
+          accounts?.length === 0 &&
+          you && {
+            connectionReadsAsk: record.view((state) => state.severalPeople()),
+          }),
         ...(connection.apps &&
           apps && {
             apps: connection.appsStay ? apps : apps.filter((app) => app.botId),
@@ -3359,8 +3366,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // A Stop reaches its bot also while nothing can be written, and is written after.
         if (kind !== "turn.stop" || !isRefusedWrite(error) || options.stopUnsaved?.(sent) !== true)
           throw error;
-        // Nothing of it is in the record yet for the app to wait for.
-        return { t: "result", id, ok: true, committed: false, sequence: 0, made: [], at: sent.at };
+        // Until then it can be lost, so the app never hears that it is done.
+        return { t: "result", id, ok: false, reason: ENGINE_UNCONFIRMED, kind: "unconfirmed" };
       }
       const { committed, receipt, events } = done;
       if (committed && receipt.status === "accepted") {
