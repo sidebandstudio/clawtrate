@@ -2012,27 +2012,62 @@ describe("a start while another program has the record", () => {
     }
   });
 
-  it("#8820: whichever look at the record is refused, never opens an unfinished update or starts a record of its own", () => {
-    let looks = 0;
-    for (let nth = 1; ; nth += 1) {
-      const { home, record, before } = oldHome();
-      endedStarts(home, 1);
-      const refused = refuseRecord(record, { nth, times: 1 });
-      let said: unknown;
-      try {
-        said = heldAt(home, { version: "2.0.1", now: 9 });
-      } catch (error) {
-        said = error;
+  const held = { why: "blocked", record: true };
+  const unread = { errcode: 3850 };
+  const short = { errcode: 3850, code: null };
+  // What a start says when its first look is refused, and when its second is.
+  it.each([
+    ["another program has it", {}, [held, held]],
+    ["it is locked", { errcode: 5, code: null }, [held, held]],
+    ["a part of it is locked", { errcode: 6, code: null }, [held, held]],
+    ["Windows lets go of it before it is asked for", short, [{ mode: "closed" }, unread]],
+    ["it can't be read a second time either", { ...short, times: 2 }, [unread, unread]],
+  ])(
+    "#8820: whichever look at the record is refused, never opens an unfinished update or starts a record of its own: %s",
+    (_why, how, says) => {
+      let looks = 0;
+      for (let nth = 1; ; nth += 1) {
+        const { home, record, before } = oldHome();
+        endedStarts(home, 1);
+        const refused = refuseRecord(record, { times: 1, ...how, nth });
+        let said: unknown;
+        try {
+          said = heldAt(home, { version: "2.0.1", now: 9 });
+        } catch (error) {
+          said = error;
+        }
+        refused.free();
+        if (!refused.met()) break;
+        looks = nth;
+        expect(said, `look ${nth}`).toMatchObject(says[nth - 1]!);
+        expect([schemaAt(record), markAt(record)], `look ${nth}`).toEqual([SCHEMA_VERSION, BEFORE]);
+        expect(backAt(home, OLDER), `look ${nth}`).toBe("restored");
+        expect(rowsAt(record), `look ${nth}`).toEqual(before);
       }
-      refused.free();
-      if (!refused.met()) break;
-      looks = nth;
-      expect(said, `look ${nth}`).toMatchObject({ why: "blocked", record: true });
-      expect([schemaAt(record), markAt(record)], `look ${nth}`).toEqual([SCHEMA_VERSION, BEFORE]);
-      expect(backAt(home, OLDER), `look ${nth}`).toBe("restored");
-      expect(rowsAt(record), `look ${nth}`).toEqual(before);
-    }
-    expect(looks).toBe(2);
+      expect(looks).toBe(2);
+    },
+  );
+
+  it("#8820: goes on with an unfinished update for what it is when its record is read-only", () => {
+    const { home, record, before } = oldHome();
+    endedStarts(home, 1);
+    chmodSync(record, 0o444);
+    expect(heldAt(home, { version: "2.0.1", now: 9 }).mode).toBe("closed");
+    expect(markAt(record)).toBe(BEFORE);
+    expect(backAt(home, OLDER)).toBe("restored");
+    expect(rowsAt(record)).toEqual(before);
+  });
+
+  it("#8820: makes no record in the place of one that went away while it was looked at", () => {
+    const { home, record } = oldHome();
+    endedStarts(home, 1);
+    const spy = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementationOnce(() => {
+      renameSync(record, `${record}.away`);
+      throw Object.assign(new Error("unable to open"), { errcode: 14 });
+    });
+    onTestFinished(() => spy.mockRestore());
+    expect(() => heldAt(home, { version: "2.0.1", now: 9 })).toThrow("unable to open");
+    expect(existsSync(record)).toBe(false);
   });
 });
 
@@ -2135,8 +2170,8 @@ describe("a start that can't read a file it decides by", () => {
       }
       if (!free()) break;
       // It stops, or goes on with the unfinished update for what it is.
-      expect(["EBUSY", "closed"], `look ${nth}`).toContain(said);
-      if (said === "EBUSY") stopped += 1;
+      expect(["EBUSY", "held", "closed"], `look ${nth}`).toContain(said);
+      if (said !== "closed") stopped += 1;
       expect([schemaAt(record), markAt(record)], `look ${nth}`).toEqual([SCHEMA_VERSION, BEFORE]);
       expect(backAt(home, OLDER), `look ${nth}`).toBe("restored");
       expect(rowsAt(record), `look ${nth}`).toEqual(before);

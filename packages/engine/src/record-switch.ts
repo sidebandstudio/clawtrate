@@ -722,7 +722,8 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const recordPath = join(home, RECORD);
   const asFound = recordId(home);
   const looked = peekRecord(recordPath);
-  const peek = typeof looked === "string" ? undefined : looked;
+  const refused = looked !== undefined && "refused" in looked;
+  const peek = refused ? undefined : looked;
   // A record at this version's schema and open to apps has nothing left to decide: a note that can't
   // be read is then one of an update that is over. Any other could name this very record and its copy.
   const over = peek !== undefined && peek.schema === reads && peek.opened >= peek.schema;
@@ -730,7 +731,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
     ? { found: readAttempt(home), pending: readSwitch(home), back: readBack(home) }
     : unlessBlocked(home, () => readNotes(home));
   // Never taken for a record that isn't there, or for one with nothing to decide.
-  if (typeof looked === "string") throw inUse(looked);
+  if (refused) throw looked.refused;
   const { found, pending } = notes;
   // A service start launched through the previous current link can arrive just after the
   // updater lets go of the home. It must not migrate the record we just put back.
@@ -936,24 +937,37 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   }
 }
 
+/** What a look at the record finds: the schema it says and the one it was last opened to apps at. */
+type Looked = { readonly schema: number; readonly opened: number };
+
 /**
- * The schema the record says and the one it was last opened to apps at, read without holding it;
- * the file of it that another program has; undefined for none. Throws when it can't be read now.
+ * Looks at the record without holding it; undefined for none, and `refused` with what ends the start
+ * for one that can't be read; throws when it can't be told whether there is one. Without another
+ * program to name, it is looked at once more: one that Windows let go of in between was opened to
+ * read only.
  */
-function peekRecord(path: string): { schema: number; opened: number } | string | undefined {
+function peekRecord(path: string): Looked | { readonly refused: unknown } | undefined {
   if (!readyRecord(path)) return undefined;
-  let db: DatabaseSync | undefined;
+  const look = (): Looked => {
+    const db = holdRaw(path);
+    try {
+      return { schema: schemaOf(db), opened: openedFor(db) };
+    } finally {
+      db.close();
+    }
+  };
   try {
-    db = holdRaw(path);
-    return { schema: schemaOf(db), opened: openedFor(db) };
+    return look();
   } catch (error) {
-    db?.close();
-    db = undefined;
     const file = recordInUse(path, error);
-    if (file === undefined) throw error;
-    return file;
-  } finally {
-    db?.close();
+    if (file !== undefined) return { refused: inUse(file) };
+    try {
+      // Gone since: looking again would make an empty one.
+      return readyRecord(path) ? look() : { refused: error };
+    } catch (again) {
+      const since = recordInUse(path, again);
+      return { refused: since === undefined ? again : inUse(since) };
+    }
   }
 }
 
