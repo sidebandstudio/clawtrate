@@ -1,7 +1,7 @@
 - region "Otto wants to use this Mac":
   - heading "Otto wants to use this Mac" [level=2]
   - button "About this access" [expanded]
-  - note: Allow for this run ends when Otto is done. Allow for this task and Always allow last until you turn them off in Settings › Computer use.
+  - note: Allow for this run ends when Otto is done. Allow for this task and Always allow last until you turn them off.
   - paragraph: See this Mac’s screen, click and type
   - paragraph: "View only holds for Otto in every task until you change it. It allows nothing by itself: Otto asks again to see the screen."
   - button "Allow for this run"

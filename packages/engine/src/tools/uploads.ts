@@ -11,13 +11,17 @@ import { join } from "node:path";
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
 import type { EngineRecord } from "../record.ts";
+import { shownName } from "../bots/index.ts";
+import { isFull } from "../record-copy.ts";
 import type { From } from "../turns/speaker.ts";
 import type { Payload } from "../types.ts";
 import { ARCHIVED } from "../turns/commands.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
+import { NO_ROOM } from "./no-room.ts";
 import {
   APP_KEEP_DAYS,
+  MAX_FILE_NAME_BYTES,
   MAX_PUT_PIECE_BYTES,
   MAX_SENT_FILE_BYTES,
   MAX_TASK_FILE_BYTES,
@@ -34,8 +38,12 @@ import { typeOf } from "./send-file.ts";
 export const MAX_CONNECTION_UPLOADS = 4;
 /** The engine has at most this many uploads open at once. */
 export const MAX_ENGINE_UPLOADS = 16;
-/** An upload not ended this long after it began is removed. */
-export const UPLOAD_OPEN_MINUTES = 10;
+/**
+ * An upload that brings less than this in this long is removed: about 4 kbit/s, slower than any
+ * connection a person sends on, so a few bytes a minute never hold a place for days.
+ */
+export const UPLOAD_LEAST_BYTES = 256 * 1024;
+export const UPLOAD_LEAST_MINUTES = 10;
 /** An upload that has had no piece for this long is removed. */
 export const UPLOAD_IDLE_SECONDS = 60;
 /** Of the engine's upload places, this many are kept for the owner: devices never hold them. */
@@ -59,6 +67,8 @@ export interface UploadsOptions {
   /** The engine's own folder. */
   home: string;
   clock: { now(): number; after(ms: number, fn: () => void): () => void };
+  /** Does what clears away once a copied engine's bots work here (`copied.ts`). */
+  later?(work: () => void): void;
 }
 
 export interface Uploads {
@@ -96,11 +106,35 @@ interface Ended {
 
 const NOT_OPEN = "That upload is not open.";
 
+/** `nameRefusal` for a person, whose message may have several files: which one, and what to do. */
+function uploadNameRefusal(name: unknown): string | undefined {
+  const refused = nameRefusal(name);
+  if (refused === undefined || typeof name !== "string" || name.trim() === "") return refused;
+  const shown = shownName(name, 80);
+  const why =
+    Buffer.byteLength(name) > MAX_FILE_NAME_BYTES
+      ? `${shown} has a name that's too long.`
+      : `${shown} has a character in its name that can't be sent, such as : or /.`;
+  return `${why} Rename the file, then add it again.`;
+}
+
+/** The refusal for `error` where the disk is full; any other error is thrown on. */
+function whenFull(error: unknown, name: string): { refused: string } {
+  if (!isFull(error)) throw error;
+  // The person may sit at another computer than the one the engine runs on.
+  const where = "The computer that keeps this chat is full.";
+  return {
+    refused: `${shownName(name, 80)} couldn't be saved. ${where} Make some room there, then send it again.`,
+  };
+}
+
 export function createUploads(options: UploadsOptions): Uploads {
   const { record, files, sweep, home, clock } = options;
   const folder = join(home, "uploads");
   // What a run that ended left unfinished.
-  rmSync(folder, { recursive: true, force: true });
+  const clear = (): void => rmSync(folder, { recursive: true, force: true });
+  if (options.later) options.later(clear);
+  else clear();
   const open = new Map<string, Upload>();
   /** Each ended upload whose file is put and not sent, by its id; nothing of it is kept after. */
   const ended = new Map<string, Ended>();
@@ -130,7 +164,7 @@ export function createUploads(options: UploadsOptions): Uploads {
     const { taskId, name, size } = payload;
     if (closed || owner.aborted) return { refused: "The engine is closing." };
     if (typeof taskId !== "string") return { refused: "That task does not exist." };
-    const refusedName = nameRefusal(name);
+    const refusedName = uploadNameRefusal(name);
     if (refusedName !== undefined) return { refused: refusedName };
     if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) {
       return { refused: "A file's size is a whole number of bytes." };
@@ -148,9 +182,7 @@ export function createUploads(options: UploadsOptions): Uploads {
     if (found.archived) return { refused: ARCHIVED };
     const waiting = [...open.values()].filter((upload) => upload.taskId === taskId);
     const coming = waiting.reduce((sum, upload) => sum + upload.size, 0);
-    if (found.bytes + coming + size > MAX_TASK_FILE_BYTES) {
-      return { refused: "This task has no room for more files." };
-    }
+    if (found.bytes + coming + size > MAX_TASK_FILE_BYTES) return { refused: NO_ROOM };
     const allComing = [...open.values()].reduce((sum, upload) => sum + upload.size, 0);
     if (found.unsent + allComing + size > MAX_UNSENT_FILE_BYTES)
       return { refused: TOO_MUCH_WAITING };
@@ -165,10 +197,20 @@ export function createUploads(options: UploadsOptions): Uploads {
     }
     const id = randomUUID();
     const path = join(folder, id);
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(path, new Uint8Array(), { flag: "wx", mode: 0o600 });
+    try {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(path, new Uint8Array(), { flag: "wx", mode: 0o600 });
+    } catch (error) {
+      return whenFull(error, name as string);
+    }
     const gone = () => remove(upload);
-    const cancel = clock.after(UPLOAD_OPEN_MINUTES * MINUTE_MS, gone);
+    let cancel = () => {};
+    const measure = (from: number) => {
+      cancel = clock.after(UPLOAD_LEAST_MINUTES * MINUTE_MS, () => {
+        if (upload.received - from < UPLOAD_LEAST_BYTES) gone();
+        else measure(upload.received);
+      });
+    };
     owner.addEventListener("abort", gone, { once: true });
     const stop = () => {
       cancel();
@@ -189,6 +231,7 @@ export function createUploads(options: UploadsOptions): Uploads {
       stop,
       idle: clock.after(UPLOAD_IDLE_SECONDS * 1000, gone),
     };
+    measure(0);
     open.set(id, upload);
     return { value: { uploadId: id } };
   };
@@ -220,7 +263,7 @@ export function createUploads(options: UploadsOptions): Uploads {
       appendFileSync(upload.path, data);
     } catch (error) {
       remove(upload);
-      throw error;
+      return whenFull(error, upload.name);
     }
     upload.hash.update(data);
     if (upload.head.byteLength < HEAD_BYTES) {
@@ -253,7 +296,11 @@ export function createUploads(options: UploadsOptions): Uploads {
     // The type is the bytes', never what the client said.
     const type = typeOf(upload.head, name);
     const hash = upload.hash.digest("hex");
-    files.holdFile(upload.path, hash);
+    try {
+      files.holdFile(upload.path, hash);
+    } catch (error) {
+      return whenFull(error, name);
+    }
     try {
       const result = commit(
         "file.put",
@@ -266,6 +313,8 @@ export function createUploads(options: UploadsOptions): Uploads {
       const answer = { fileId, name, type, size };
       ended.set(upload.id, { fileId, answer });
       return { value: answer };
+    } catch (error) {
+      return whenFull(error, name);
     } finally {
       files.release(hash);
       // A refused file is not kept.
@@ -316,7 +365,8 @@ export function createUploads(options: UploadsOptions): Uploads {
     }
     stopExpiring = clock.after(EXPIRE_EVERY_MS, expire);
   };
-  expire();
+  if (options.later) options.later(expire);
+  else expire();
 
   // An unfinished upload goes with its task; an ended one's id, once its file is sent or gone.
   const unsubscribe = record.subscribe((event) => {

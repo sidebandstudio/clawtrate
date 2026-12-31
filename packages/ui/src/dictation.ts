@@ -56,7 +56,9 @@ export type DictationLine =
       started: boolean;
       language?: true | undefined;
       /** Another key for the service may be the way on. */
-      key?: true | undefined;
+      key?: SpeechServiceId | undefined;
+      /** A recording kept for a service other than the one in use now. */
+      resumeWith?: SpeechServiceId;
     };
 
 /**
@@ -93,7 +95,8 @@ export type DictationView =
 
 export type Dictation = {
   view(): DictationView;
-  hasRecording(): boolean;
+  /** A recording can still be waiting during Try again or a later on-device dictation. */
+  hasRecording(includeLive?: boolean): boolean;
   /**
    * Press the microphone: ask the source to listen. Nothing happens while one is open, nor for a
    * service while a recording waits: a second one would take its place.
@@ -254,7 +257,7 @@ export function createDictation(
             message: event.message,
             started: view.phase !== "starting",
             language: event.language,
-            key: event.key,
+            key: event.key ? (view.service ?? undefined) : undefined,
           };
           const { service, phase } = view;
           if (service)
@@ -272,7 +275,8 @@ export function createDictation(
   };
   return {
     view: () => view,
-    hasRecording: () => !!kept || (view.phase !== "off" && !!view.service),
+    hasRecording: (includeLive = false) =>
+      !!kept || (includeLive && view.phase !== "off" && !!view.service),
     start() {
       if (view.phase !== "off" || (kept && serviceNow())) return;
       begin(
@@ -578,6 +582,7 @@ export const DICTATION_WORDS = {
   again: "Try again",
   transcribe: "Transcribe",
   changeKey: "Change key",
+  resumeService: (service: SpeechServiceId) => `Use ${SPEECH_SERVICES[service].name}`,
   refused: {
     microphone: "Clawtrate can’t use the microphone.",
     speech: "Clawtrate can’t use speech recognition.",

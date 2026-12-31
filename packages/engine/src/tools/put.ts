@@ -1,15 +1,16 @@
 // A person's files, put with the `file.put` calls before a message carries them. These kinds are
 // not in the scope table: the engine commits them for the calls that take the bytes in.
+import { nameRefusal } from "@clawtrate/core";
 import type { DatabaseSync } from "node:sqlite";
 import { speakerColumns, type From } from "../turns/speaker.ts";
 import type { Decider, NewEvent, Projector, StateView, StoredEvent, TaskFile } from "../types.ts";
 import {
-  MAX_FILE_NAME_BYTES,
   MAX_MESSAGE_FILES,
   MAX_SENT_FILE_BYTES,
   MAX_TASK_FILE_BYTES,
   TOO_MUCH_WAITING,
 } from "../wire/frames.ts";
+import { NO_ROOM } from "./no-room.ts";
 import type { OutgoingFile } from "./outgoing.ts";
 /**
  * The files put and not sent with a message add up to at most this many bytes, across the engine.
@@ -40,19 +41,7 @@ export interface StoredFile extends TaskFile {
 
 const HASH = /^[0-9a-f]{64}$/;
 
-/**
- * Why a file's name is refused, or undefined for one kept as it is. It is a name only: it never
- * holds a separator, a control or format character, a line or paragraph separator, or a name a
- * folder has of its own.
- */
-export function nameRefusal(name: unknown): string | undefined {
-  if (typeof name !== "string" || name.trim() === "") return "A file needs a name.";
-  if (Buffer.byteLength(name) > MAX_FILE_NAME_BYTES) return "That file's name is too long.";
-  if (/[/\\:\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name) || name === "." || name === "..") {
-    return "That file's name has a character a name can't have.";
-  }
-  return undefined;
-}
+export { nameRefusal };
 
 export const toStored = (row: Record<string, unknown>): StoredFile => ({
   id: String(row.id),
@@ -122,7 +111,6 @@ export function putView(
  * (`StateView.heldFile`): the one answer, whatever the id is, so it never says where an id is.
  */
 export const FILE_NOT_HERE = "That file is not in this task.";
-const NO_ROOM = "This task has no room for more files.";
 
 /**
  * With a team, whether a file that waits to be sent, put by `person` or given back to them, is

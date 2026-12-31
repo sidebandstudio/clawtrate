@@ -3,6 +3,7 @@
 // canvas are stood in for; every name is made up.
 import type { ClawtrateBridge } from "@clawtrate/core";
 import { createRequire } from "node:module";
+import { AnnotationMode } from "pdfjs-dist";
 import { createElement } from "react";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { PdfFile } from "../src/work/pdf.ts";
@@ -36,13 +37,14 @@ const PDF = new TextEncoder().encode("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n");
 
 /** A stand-in PDF of one page whose drawing ends when `finish` is called, or at once. */
 function standIn(options: { draws?: "now" | "never"; pages?: number } = {}) {
-  const calls = { closed: 0, cancelled: 0, viewports: [] as unknown[] };
+  const calls = { closed: 0, cancelled: 0, viewports: [] as unknown[], modes: [] as number[] };
   const page = {
     getViewport: (at: { scale: number; offsetX?: number }) => {
       calls.viewports.push(at);
       return { width: 612 * at.scale, height: 792 * at.scale };
     },
-    render: () => {
+    render: ({ annotationMode = AnnotationMode.ENABLE }: { annotationMode?: number }) => {
+      calls.modes.push(annotationMode);
       let reject: (error: Error) => void = () => {};
       const promise =
         options.draws === "never" ? new Promise<void>((_, no) => (reject = no)) : Promise.resolve();
@@ -98,6 +100,13 @@ describe("F-771: a PDF's first page drawn for its row", () => {
     expect(made).toBe("data:image/png;base64,cGFnZQ==");
     expect(calls.viewports.at(-1)).toEqual({ scale: 96 / 612, offsetX: -0, offsetY: 0 });
     expect(calls.closed).toBe(1);
+  });
+
+  it("#8420: both first-page covers include saved form appearances", async () => {
+    const { open, calls } = standIn();
+    for (const whole of [false, true])
+      await pdfCover(PDF, new AbortController().signal, open, 500, whole);
+    expect(calls.modes).toEqual([AnnotationMode.ENABLE, AnnotationMode.ENABLE]);
   });
 
   it("gives a page that draws too long up, and still closes the file", async () => {

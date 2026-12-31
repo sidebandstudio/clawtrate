@@ -662,6 +662,41 @@ describe("moving this computer's bots to the engine it joined", () => {
     for (const input of at.atWork) expect(input.cwd).toBe(folder);
   });
 
+  it("#7358: the main chat moves with its name and messages", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    expect(
+      await command(at.mac.me, "task.rename", { taskId: at.mainId, title: "Garden" }),
+    ).toMatchObject({ ok: true });
+    const { botId } = await movedHome(at);
+    const main = await mainOf(at, botId);
+    expect(main.title).toBe("Garden");
+    expect(await messagesOf(at.home.me, main.id)).toContainEqual({
+      role: "person",
+      text: "Remember the plan.",
+    });
+  });
+
+  it("#7358: a name given to the empty main chat before its messages arrive stays", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const leaving = at.mac.running.own!.read(at.wren);
+    if (typeof leaving === "string") throw new Error(leaving);
+    const part = await machineParts(at);
+    const bot = { from: at.wren, born: leaving.born, part: "bot", bot: leaving.bot };
+    // An earlier sender can repeat the bot part with a chat it didn't send the first time.
+    await at.allowed();
+    const made = await part({ ...bot, tasks: [] });
+    expect(made.ok).toBe(true);
+    const { botId } = made.value as { botId: string };
+    const { id: taskId } = await mainOf(at, botId);
+    expect(await command(at.home.me, "task.rename", { taskId, title: "Here" })).toMatchObject({
+      ok: true,
+    });
+    await at.allowed();
+    const tasks = [{ from: at.mainId, title: "Garden", createdAt: 1, main: true }];
+    expect(await part({ ...bot, tasks })).toMatchObject({ ok: true, value: { botId } });
+    expect(await mainOf(at, botId)).toMatchObject({ id: taskId, title: "Here" });
+  });
+
   it("#4659: a moved bot takes its weekly limit home, and its week is counted there from nothing", async () => {
     const at = await thisComputerAndHome({ joined: true });
     const link = at.startLink();
@@ -1467,22 +1502,38 @@ describe("moving this computer's bots to the engine it joined", () => {
       return sent.at(-1)!.ok;
     };
     expect(hub.allowMoves("machine-1", 1)).toBe(true);
+    const first = hub.moveLink("machine-1")!;
+    expect(first.bots).toBe(1);
     expect(hub.bringing("machine-1")).toBe(false);
     expect(await part()).toBe(true);
-    expect([hub.bringing("machine-1"), said]).toEqual([true, 1]);
+    expect([hub.bringing("machine-1"), said]).toEqual([true, 2]);
     // Each part that lands keeps it from then.
     vi.advanceTimersByTime(MOVE_ALLOW_MS - 1);
     expect(await part()).toBe(true);
     vi.advanceTimersByTime(MOVE_ALLOW_MS - 1);
-    expect([hub.bringing("machine-1"), said]).toEqual([true, 1]);
+    expect([hub.bringing("machine-1"), said]).toEqual([true, 2]);
     vi.advanceTimersByTime(2);
-    expect([hub.bringing("machine-1"), said]).toEqual([false, 2]);
+    expect([hub.bringing("machine-1"), said]).toEqual([false, 3]);
+    expect(hub.moveLink("machine-1")).toEqual({ id: first.id });
     // Allowed again, then its link ends.
     expect(hub.allowMoves("machine-1", 1)).toBe(true);
     expect(await part()).toBe(true);
-    expect([hub.bringing("machine-1"), said]).toEqual([true, 3]);
+    expect([hub.bringing("machine-1"), said]).toEqual([true, 5]);
+    // The replacement is up before the old link closes.
+    const next = hub.link("machine-1", () => {});
+    next.receive({ kind: "agents", agents: {} });
+    const replacement = hub.moveLink("machine-1")!;
+    expect(replacement.id).not.toBe(first.id);
+    expect(replacement.bots).toBeUndefined();
     link.close();
-    expect([hub.bringing("machine-1"), said]).toEqual([false, 4]);
+    expect(hub.moveLink("machine-1")).toEqual(replacement);
+    expect([hub.bringing("machine-1"), said]).toEqual([false, 6]);
+    expect(hub.allowMoves("machine-1", 2)).toBe(true);
+    expect(hub.moveLink("machine-1")?.bots).toBe(2);
+    vi.advanceTimersByTime(MOVE_ALLOW_MS + 1);
+    expect(hub.moveLink("machine-1")).toEqual(replacement);
+    expect(said).toBe(8);
+    next.close();
   });
 
   it("F-713 #2535: a turn whose chat comes in two parts lands as one turn", async () => {
@@ -1798,7 +1849,7 @@ describe("moving this computer's bots to the engine it joined", () => {
       ok: false,
       reason:
         "This Mac can't be reached. Finish moving Wren when it's back. If it's gone for good, " +
-        "remove it in Settings › Computers, then choose a subscription for Wren.",
+        "remove it, then choose a subscription for Wren.",
     };
     const chosen = { botId, subscription: "codex" };
     for (const [kind, payload] of [
@@ -1967,7 +2018,7 @@ describe("moving this computer's bots to the engine it joined", () => {
       ok: false,
       reason:
         "Two computers have connected as This Mac, so Wren can't finish moving. To go on with " +
-        "what has arrived, remove This Mac in Settings › Computers, then choose a subscription " +
+        "what has arrived, remove This Mac, then choose a subscription " +
         "for Wren. The rest stays on the computer Wren came from.",
     });
     return landing!.id;
@@ -2851,6 +2902,31 @@ describe("moving this computer's bots to the engine it joined", () => {
     return JSON.stringify(at.atWork).replaceAll("\\n", "\n");
   }
   const CAME = "Files that came with an imported bot, in references/.";
+
+  it("#8361: a moved bot is told of the files it brought, and that it can't check one given at home since", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await giveBoth(at);
+    const { botId, folder } = await movedHome(at);
+    expect(readFileSync(join(folder, "references/trip.txt"), "utf8")).toBe("Train at 9:15.");
+    const later = { botId, name: "later.md", text: "New." };
+    expect(await ask(at.home.me, "call", "bot.reference.add", later)).toEqual({ value: {} });
+    const told = await toldAfterMove(at, botId);
+    expect(told).toContain("- references/trip.txt");
+    expect(told).toContain("- references/prices.csv");
+    expect(told).toContain("other files that aren't on this computer");
+    expect(told).not.toContain("later.md");
+  });
+
+  it("#8361: a moved bot isn't told of a file changed or removed where it works, even with both intact at home", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await giveBoth(at);
+    const { botId, folder } = await movedHome(at);
+    writeFileSync(join(folder, "references/prices.csv"), "A,C");
+    rmSync(join(folder, "references/trip.txt"));
+    const told = await toldAfterMove(at, botId);
+    expect(told).toContain("The files you were given aren't on this computer.");
+    expect(told).not.toMatch(/prices\.csv|trip\.txt|given you no files/);
+  });
 
   it("#4419: a file that came with an imported bot still says so once its bot is moved, on its page and to the bot", async () => {
     const at = await thisComputerAndHome({ joined: true });

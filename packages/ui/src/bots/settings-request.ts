@@ -23,6 +23,11 @@ export type BotSettingsPart =
   | "instructions"
   | "memory"
   | "skill"
+  | "mac-level"
+  | "fast-mode"
+  | "messages"
+  | "delete"
+  | "personality"
   | "ask-first"
   | "settings";
 export type BotSettingsRequest = {
@@ -88,9 +93,20 @@ export function settlement(
       ? { focus: "[data-bs-job]", press: true }
       : { focus: null, press: false };
   }
+  // These links only put focus on a control. Never press a switch or a destructive button.
+  const controls = {
+    "mac-level": '[data-testid="bot-mac-level"] [role="radio"][aria-checked="true"]',
+    "fast-mode": '[data-testid="bot-fast-mode-switch"]',
+    messages: '[data-testid="bot-messages"] button[aria-haspopup="menu"]',
+    delete: '[data-bs="delete-bot"]',
+  };
+  if (Object.hasOwn(controls, request.part)) {
+    const selector = controls[request.part as keyof typeof controls];
+    return control(selector) === null ? null : { focus: usable(selector), press: false };
+  }
   // The Rules page, from the chat's line after "Always allow", and the page of what someone changed:
   // its heading.
-  if (["rules", "instructions", "skill"].includes(request.part)) {
+  if (["rules", "instructions", "personality", "skill"].includes(request.part)) {
     const heading = usable("[data-bs-focus]");
     return heading ? { focus: heading, press: false } : null;
   }

@@ -1,10 +1,10 @@
 // The files a person sent, on their message's side (F-557), as the desktop shows them
 // (`packages/ui/src/SentFiles.tsx`): every file above the words, in the order sent. A picture is
 // read once it is on screen: a quiet placeholder keeps its place while it loads, and a tap opens
-// it larger. A line shows only when it can't be shown, with Try again when the read failed. Any
-// other file is its name and size.
+// it larger. A line shows only when it can't be shown, with Try again when the read failed. A sent
+// document opens like one from a bot.
 
-import { pictureBytes, pictureFileName, type SentAttachment } from "@clawtrate/core";
+import { pictureBytes, pictureFileName, type ChatFile, type SentAttachment } from "@clawtrate/core";
 import {
   useEffect,
   useLayoutEffect,
@@ -26,12 +26,10 @@ import {
   type ViewStyle,
 } from "react-native";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
-import { NameValueRow } from "./NameValueRow.tsx";
 import { useRuntime } from "../runtime.ts";
 import { useHeldPress, useHeldText } from "./MessageActions.tsx";
 import {
   drawsAsPicture,
-  fileSize,
   pictureLogLine,
   pictureRatio,
   sentPictureLine,
@@ -39,11 +37,14 @@ import {
   type SentPictureShown,
 } from "../presentation/sent-files.ts";
 import { loadSentPicture } from "../sent-pictures.ts";
-import { createViewer } from "../host/share.ts";
+import { createViewer, SHARE_WORDS } from "../host/share.ts";
 import { S, useTheme, type Theme } from "../theme/index.ts";
+import { attachedSize } from "../../../../packages/ui/src/file-limits.ts";
+import { messageFilePlaces } from "../../../../packages/ui/src/same-name-files.ts";
+import { sentDocument } from "../../../../packages/ui/src/work/file-kind.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { CloseIcon, FileIcon, ShareIcon } from "./icons.tsx";
-import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
+import { Button, PhoneSettings, SHEET_TURNS, Txt } from "./ui.tsx";
 import { useMachine } from "../machine.ts";
 import { useReduceMotion } from "./motion.ts";
 
@@ -74,7 +75,7 @@ function FileLine({
 }) {
   const { c } = useTheme();
   const held = useHeldText();
-  const size = file.sizeBytes === null ? "" : fileSize(file.sizeBytes);
+  const size = file.sizeBytes === null ? "" : attachedSize(file.sizeBytes);
   return (
     <View
       style={{
@@ -99,13 +100,13 @@ function FileLine({
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <FileIcon color={c["text-muted"]} />
-          <View style={{ flexGrow: 1, flexShrink: 1 }}>
-            <NameValueRow
-              label={file.fileName}
-              labelProps={{ size: S["text-sm"], testID: `${testID}-name` }}
-              value={size}
-              valueProps={{ testID: `${testID}-size` }}
-            />
+          <View style={{ flexShrink: 1 }}>
+            <Txt size={S["text-sm"]}>{file.fileName}</Txt>
+            {size !== "" && (
+              <Txt size={S["text-sm"]} color="text-muted">
+                {size}
+              </Txt>
+            )}
           </View>
         </View>
         {line !== null && (
@@ -258,6 +259,7 @@ export function PictureViewer({
               {shareError}
             </Txt>
           )}
+          {shareError === SHARE_WORDS.photosOff && <PhoneSettings />}
         </ClockRow>
         {/* Below Share and Close, so a zoomed picture never covers them. */}
         <ScrollView
@@ -423,15 +425,20 @@ export function SentFiles({
   messageKey,
   files,
   onScreen,
+  renderDocument,
+  sentAt,
   children,
 }: {
   taskKey: string;
   messageKey: string | null;
   files: readonly SentAttachment[];
   onScreen: boolean;
+  renderDocument?: ((file: ChatFile, place: string | undefined) => ReactNode) | undefined;
+  sentAt?: number | undefined;
   /** The person's words, when the message has them. */
   children?: ReactNode;
 }) {
+  const places = messageFilePlaces(files);
   return (
     <>
       {files.length > 0 && (
@@ -441,8 +448,13 @@ export function SentFiles({
           testID="sent-files"
           style={{ alignSelf: "stretch", alignItems: "flex-end", gap: 6 }}
         >
-          {files.map((file, index) =>
-            drawsAsPicture(file) ? (
+          {files.map((file, index) => {
+            const document = sentDocument(file);
+            if (document && renderDocument) {
+              if (sentAt !== undefined) document.sentAt = sentAt;
+              return renderDocument(document, places[index]);
+            }
+            return drawsAsPicture(file) ? (
               <SentPicture
                 key={index}
                 taskKey={taskKey}
@@ -453,8 +465,8 @@ export function SentFiles({
               />
             ) : (
               <FileLine key={index} file={file} line={null} testID="sent-file" />
-            ),
-          )}
+            );
+          })}
         </View>
       )}
       {children}

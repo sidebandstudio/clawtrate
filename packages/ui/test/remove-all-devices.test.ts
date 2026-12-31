@@ -14,7 +14,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 type Instance = {
   type: unknown;
-  props: Record<string, unknown> & { onClick?: () => void };
+  props: Record<string, unknown> & { onClick?: () => void; onClose?: () => void };
   children: (Instance | string)[];
   findAll(test: (node: Instance) => boolean): Instance[];
 };
@@ -28,8 +28,8 @@ const { create, act } = createRequire(import.meta.url)(
 vi.mock("../src/bots/Dialog.tsx", async () => {
   const react = await import("react");
   return {
-    Dialog: ({ children }: { children: React.ReactNode }) =>
-      react.createElement("dialog", {}, children),
+    Dialog: ({ children, onClose }: { children: React.ReactNode; onClose: () => void }) =>
+      react.createElement("dialog", { onClose }, children),
   };
 });
 vi.stubGlobal("document", { activeElement: null });
@@ -44,7 +44,7 @@ let opened: boolean[];
 /** Mounts it for devices named so; each press is answered by the next of `answers`. */
 async function mount(
   names: string[],
-  answers: (BackgroundEngineAnswer | Promise<never>)[] = [],
+  answers: (BackgroundEngineAnswer | Promise<BackgroundEngineAnswer>)[] = [],
   computers: string[] = [],
 ) {
   asked = [];
@@ -162,4 +162,22 @@ it("#4124: while they are removed its button says so, and a second press does no
   await press("Remove all");
   await press("Removing…");
   expect(asked).toEqual([command]);
+});
+
+it("#7048: removing all devices keeps the sheet open until a reply and allows dismissal after failure", async () => {
+  const reply = Promise.withResolvers<BackgroundEngineAnswer>();
+  await mount(["Tablet"], [reply.promise]);
+  await press(REMOVE);
+  await press("Remove all");
+  const cancel = () =>
+    dialog()!.findAll((node) => node.type === "button" && textOf(node) === "Cancel")[0]!;
+  expect(cancel().props.disabled).toBe(true);
+  await act(() => dialog()!.props.onClose!());
+  expect(opened.at(-1)).toBe(true);
+  await press("Removing…");
+  expect(asked).toEqual([command]);
+  await act(async () => reply.resolve({ kind: "failed" }));
+  expect(cancel().props.disabled).toBe(false);
+  await act(() => dialog()!.props.onClose!());
+  expect(dialog()).toBeUndefined();
 });

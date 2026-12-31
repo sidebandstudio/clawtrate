@@ -613,6 +613,23 @@ describe("#3705: Always allow on the engine", () => {
     }
   });
 
+  it("#7288: Only these files keeps a listed change to one use even if an older card offers Always", async () => {
+    const change: RequestAction = { kind: "file_change", paths: ["/work/notes.md"], exact: true };
+    const { peer, botId, taskId, send, bot } = await engineWith([[ask("edit", change)]]);
+    const rules = { deny: [], writeOnly: ["notes.md"] };
+    expect(await command(peer, "bot.update", { botId, rules })).toMatchObject({ ok: true });
+    await send("Update the notes");
+    expect(await answerOpen(peer, taskId, { optionId: "allow_once", always: true })).toMatchObject({
+      ok: false,
+      reason: "That approval can't be allowed for good.",
+    });
+    expect(await answerOpen(peer, taskId, { optionId: "allow_once" })).toMatchObject({ ok: true });
+    await snapshotWhen(peer, taskId, turnsEnded(1));
+    const saved = await bot();
+    expect(saved.allowed).toBeUndefined();
+    expect(saved.rules).toMatchObject(rules);
+  });
+
   it("#3705: a rule still wins over an allowed action, and the list is never added to by bot.update", async () => {
     const { peer, botId, taskId, send, bot } = await engineWith([
       [ask("first", GIT_STATUS), { type: "say", pieces: ["Done."] }],

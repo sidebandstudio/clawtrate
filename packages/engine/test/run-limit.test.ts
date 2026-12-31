@@ -793,7 +793,7 @@ describe("a bot's own change to its daily run limit", () => {
     e.send("bot.run-setting.undo", { botId, changeId: lines(e)[line]!.limitLowered!.changeId })
       .receipt;
   const ONLY_LOWER = (limit: number) =>
-    `Only the person can raise your daily run limit or turn it off, in your settings. It is ${limit} now. Nothing was changed.`;
+    `Only the person can raise your daily run limit or turn it off. It is ${limit} now. Nothing was changed.`;
   const NOT_ASKED =
     "You can lower your daily run limit only when the person asks you to in the chat. Nothing was changed.";
 

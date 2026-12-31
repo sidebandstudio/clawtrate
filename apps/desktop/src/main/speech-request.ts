@@ -77,7 +77,7 @@ export function wav(samples: readonly Uint8Array[]): Buffer<ArrayBuffer> {
 
 /** Why a service gave no words, in a sentence of the app's own. */
 export const REQUEST_PROBLEMS = {
-  key: (name: string) => `${name} refused the key. Check it in Settings › Voice.`,
+  key: (name: string) => `${name} refused the key.`,
   credit: (name: string) =>
     `Your ${name} account is out of credit or over its limit. Check it with ${name}.`,
   notAllowed: (name: string) => `${name} didn’t allow this request.`,

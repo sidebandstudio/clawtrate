@@ -14,6 +14,7 @@ import { applyEvents, fromSnapshot } from "../packages/engine-client/src/fold/re
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
 import {
   contextFor,
+  enableExtended,
   expect,
   NOW,
   openFixture,
@@ -329,6 +330,17 @@ const sent = (page: Page, type: BridgeCommand["type"]) =>
     type,
   );
 
+/** The engine can schedule a message in a bot team's chat (#6499). */
+const canSchedule = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, teamRoutines: true },
+    }));
+  });
+const schedule = (page: Page) => page.getByRole("button", { name: "Schedule a message…" });
+
 const heading = (page: Page) => page.getByTestId("team-heading");
 const sheet = (page: Page) => page.getByTestId("who-can-see");
 const card = (page: Page, bot: string) =>
@@ -458,7 +470,7 @@ for (const [size, theme] of [
       await open(page, "question", theme);
       await expect(card(page, "Marlow")).toContainText(QUESTION);
       await shot(page, "question");
-      await card(page, "Marlow").getByRole("radio", { name: "Only the last 90 days" }).click();
+      await card(page, "Marlow").getByRole("button", { name: "Only the last 90 days" }).click();
       await expect.poll(() => sent(page, "answerQuestion")).toMatchObject([{ key: MARLOW_TASK }]);
     });
 
@@ -486,17 +498,108 @@ for (const [size, theme] of [
       await expect(page.getByTestId("approval-card")).toHaveCount(0);
       await shot(page, "stopped");
     });
+
+    test("#6499: a message is scheduled in this chat from its heading, and the unsent draft stays", async ({
+      page,
+    }) => {
+      const words = "Check this week's new listings and tell me which are worth a tour.";
+      await open(page, "stopped", theme);
+      await expect(schedule(page)).toHaveCount(0);
+      await canSchedule(page);
+      const draft = page.getByTestId("composer-input");
+      await draft.fill("Not sent yet");
+      await schedule(page).click();
+      const form = page.getByTestId("routine-editor");
+      await form.getByLabel("Instructions").fill(words);
+      await expect(form.getByRole("button", { name: "Create routine" })).toBeEnabled();
+      await picture(form, `bot-team-chat-schedule-${theme}-${size.name}.png`);
+      expect(await sent(page, "createTeamRoutine")).toEqual([]);
+      // A file held over the form isn't for the chat behind it.
+      await form.evaluate((node) => {
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File(["Rooms"], "rooms.txt"));
+        node.dispatchEvent(new DragEvent("dragover", { bubbles: true, dataTransfer }));
+      });
+      await expect(page.getByTestId("file-drop")).toHaveCount(0);
+      await form.getByRole("button", { name: "Create routine" }).click();
+      await expect(form).toHaveCount(0);
+      expect(await sent(page, "createTeamRoutine")).toMatchObject([
+        { taskId: TASK, teamId: "team-homes", input: { botId: "otto", text: words } },
+      ]);
+      await expect(schedule(page)).toBeFocused();
+      await expect(draft).toHaveValue("Not sent yet");
+      await expect(page.getByTestId("transcript")).not.toContainText(words);
+    });
   });
 }
 
 test.describe("a bot team's chat", () => {
+  test("#6499: over a wallpaper the form keeps its own colours, and it stays with its words when the team is removed", async ({
+    page,
+  }) => {
+    await enableExtended(page);
+    await open(page, "stopped");
+    await expect(page.locator(".chat-landscape canvas")).toBeVisible();
+    await canSchedule(page);
+    await schedule(page).click();
+    const form = page.getByTestId("routine-editor");
+    const create = form.getByRole("button", { name: "Create routine" });
+    await expect(create).toBeEnabled();
+    const surface = (of: typeof create) =>
+      of.evaluate((node) => getComputedStyle(node).backgroundColor);
+    // The heading's buttons are all of one colour there.
+    expect(await surface(create)).not.toBe(
+      await surface(form.getByRole("button", { name: "Cancel" })),
+    );
+    expect(await surface(create)).not.toBe(await surface(schedule(page)));
+    await form.getByLabel("Instructions").fill("Not sent yet");
+    await page.evaluate((key) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        botTeams: [],
+        tasksByBot: {
+          ...state.tasksByBot,
+          otto: state.tasksByBot.otto!.map(({ teamChat, ...task }) =>
+            task.key === key || !teamChat ? task : { ...task, teamChat },
+          ),
+        },
+      }));
+    }, TASK);
+    await expect(form.getByTestId("editor-team")).toContainText("Its team was removed.");
+    await expect(form.getByLabel("Instructions")).toHaveValue("Not sent yet");
+    await expect(create).toBeDisabled();
+  });
+
+  for (const width of [320, 390, 900])
+    test(`#6499: at ${width} wide the team, who leads and Schedule are clear of the other buttons`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await open(page, "stopped");
+      await canSchedule(page);
+      for (const words of [NAME, "Otto leads"])
+        await expect(heading(page).getByText(words, { exact: true })).toBeVisible();
+      await expect(schedule(page)).toBeVisible();
+      const boxes = await page
+        .locator(".conversation-header button")
+        .filter({ visible: true })
+        .evaluateAll((all) => all.map((each) => each.getBoundingClientRect().toJSON() as DOMRect));
+      for (const [i, box] of boxes.slice(1).entries())
+        expect(box.left).toBeGreaterThanOrEqual(boxes[i]!.right);
+      expect(boxes.at(-1)!.right).toBeLessThanOrEqual(width);
+    });
+
   test.use(contextFor(WIDE));
 
   test("#5578: a held Enter or Space allows nothing a helper asks for in the team's chat, and a new press does", async ({
     page,
   }) => {
     await open(page, "approval");
-    await page.locator('[data-decision="allow-once"]').focus();
+    const allow = page.locator('[data-decision="allow-once"]');
+    // A new card takes no press at all for its first half second (STILL_MS).
+    await expect(allow).toBeEnabled();
+    await allow.focus();
     for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
     await settle(page);
     expect(await sent(page, "resolveApproval")).toEqual([]);

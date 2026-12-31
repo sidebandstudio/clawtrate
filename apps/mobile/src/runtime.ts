@@ -6,6 +6,7 @@ import {
   createStore,
   sha256Hex,
   utf8Bytes,
+  type BotDeleteOutcome,
   type BridgeCommand,
   type BridgeResultFor,
   type BridgeSession,
@@ -17,16 +18,19 @@ import {
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import { Settings } from "react-native";
 import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
+import { leavesHere } from "../../../packages/ui/src/gone-chat.ts";
 import { createArrangements, type Arrangements } from "./arrangements.ts";
 import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
 import { createOpenApps, type OpenApps } from "./open-apps.ts";
-import { engineClient, noEngine, type PhoneClient } from "./engine.ts";
+import { engineClient, noEngine, watchMachine, type PhoneClient } from "./engine.ts";
 import { engineCodes, forgetEngine, type EngineJoin, type SetupCodes } from "./engine-join.ts";
 import {
   DEVICE_SESSION_ENDED,
   ENGINE_ATTACHMENTS,
+  pairedDevicesHost,
+  type PairedDevicesHost,
   type EngineClient,
 } from "@clawtrate/engine-client";
 import { shownComputer } from "../../../packages/engine/src/computer-name.ts";
@@ -36,8 +40,8 @@ import { LAN_NAME, sessionScope, type EngineSession } from "./host/engine-sessio
 import { createInlinePictures } from "./inline-pictures.ts";
 import { documentThumbnails } from "./presentation/document-previews.ts";
 import { countedHolds } from "./holds.ts";
-import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
-import { createPush, type Push } from "./push.ts";
+import { followWidgets } from "./widgets.ts";
+import { canStartActivity, createPush, type Push } from "./push.ts";
 import type { MarkEngine } from "./own-mark.ts";
 import { answerApproval } from "./approval-answers.ts";
 import { createIosHost, type IosHost } from "./host/index.ts";
@@ -73,7 +77,7 @@ export type Runtime = {
   generation: number;
   /** The app runs on an engine (`engine.ts`); without one, only the welcome screens show. */
   engine?: true;
-  work?: Pick<EngineClient, "follow" | "unfollow" | "record" | "bot">;
+  work?: Pick<EngineClient, "follow" | "unfollow" | "loadEarlier" | "record" | "bot" | "onShell">;
   /**
    * The session this phone joined the engine by, with a code (`engine-join.ts`), and what the
    * computer is called until the engine says its name: its host.
@@ -114,6 +118,7 @@ export type Runtime = {
   prepareScan: IosHost["prepareScan"];
   /** Notifications tapped; absent where nothing can be tapped, such as a check's stand-in host. */
   taps?: IosHost["taps"];
+  shortcuts?: IosHost["shortcuts"];
   /** Files opened in Clawtrate from another app; absent where none can be, as for `taps`. */
   opened?: IosHost["opened"];
   /** Approvals answered from their notifications, where they can be (`host/push.ts`). */
@@ -129,8 +134,7 @@ export type Runtime = {
   attached: Attached;
   /** Core's store of files a command takes by id, such as Add Bot's bot file. */
   attachments: AttachmentStore;
-  /** Question cards' answers so far, kept while the app runs (`question-drafts.ts`). */
-  questions: QuestionDrafts;
+  questions: Drafts["questions"];
   /** This phone's own arrangement of Home, per gateway, where the gateway keeps none (`arrangements.ts`). */
   arrangements: Arrangements;
   /** Forgetting a gateway lets go of what this phone read on it, and its folded bots (`reads.ts`). */
@@ -144,6 +148,7 @@ export type Runtime = {
   push?: Push;
   /** This iPhone marked as the owner's own there, on an engine it joined (`own-mark.ts`). */
   ownMark?: MarkEngine;
+  pairedDevices?: Pick<PairedDevicesHost, "list" | "rename" | "remove">;
 };
 
 /**
@@ -161,6 +166,8 @@ export const OTHER_WAY_MS = 5_000;
 let runtime: Runtime | null = null;
 let generation = 0;
 const machines = createStore<readonly Runtime[]>([]);
+/** The computer whose ended session just left the list, until the app has said so. */
+export const lostMachine = createStore<Runtime | null>(null);
 let arrangements: Arrangements;
 const phoneReads = createReadsForget(READS_STORE);
 const shownListeners = new Set<() => void>();
@@ -196,6 +203,11 @@ export function startRuntime(): Runtime {
     .filter(({ host }) => savedEngineUrl(host, ios.simulator) !== null);
   // Kept files of sessions this phone no longer has, as after a restore from a backup, go.
   ios.pickers.keptFolders(sessions.map(keptFolder));
+  if (ios.widgets) {
+    const paired = new Set(sessions.map(({ engineId }) => engineId));
+    for (const id of ios.widgets.storedEngines())
+      if (!paired.has(id)) void ios.widgets.forget(id).catch(() => {});
+  }
   const saved = sessions.map((joined) => createRuntime(ios, { joined }));
   machines.set(saved);
   return (runtime = saved[0] ?? createRuntime(ios, null));
@@ -280,6 +292,7 @@ function createRuntime(
           ? { credential: devEngine.credential }
           : { device: { id: joined!.id, token: joined!.token }, engineId: joined!.engineId },
         attachments,
+        ios.widgets !== undefined,
       )
     : { ...noEngine(), engine: null, dials: null };
   // Unsent drafts are kept in the Keychain only for an engine session this phone joined, each under
@@ -300,7 +313,7 @@ function createRuntime(
           folder: keptFolder(joined),
           device: ios.deviceModel()?.startsWith("iPad") ? "iPad" : "iPhone",
         }
-      : undefined,
+      : { drafts },
   );
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
@@ -308,8 +321,9 @@ function createRuntime(
   // are kept by the engine's id. They go only after the session itself, and a saved value too
   // damaged to read never holds that up.
   const forgetKept = (engineId: string | null) => {
-    if (engineId === null) return;
+    if (engineId === null) return push?.stop();
     push?.forget(engineId);
+    void clearWidgets(engineId).catch(() => {});
     try {
       phoneReads.forget(engineId);
     } catch {
@@ -351,7 +365,10 @@ function createRuntime(
         .forget(joined)
         .then(() => {
           keepMachine(READS_STORE, scope!, null);
-          if (machines.get().length > 1) removeMachine(ios, shown);
+          if (machines.get().length > 1) {
+            removeMachine(ios, shown);
+            lostMachine.set(shown);
+          }
         })
         .catch(() => {
           // The list's own subscription below skips an ended machine.
@@ -410,6 +427,21 @@ function createRuntime(
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
   const push =
     engine && ios.push ? createPush(ios.push, engine, READS_STORE, joined?.engineId) : null;
+  const widgetWrites =
+    engine &&
+    ios.widgets &&
+    followWidgets(
+      engine,
+      ios.widgets,
+      () => ended,
+      (botId) =>
+        !push || canStartActivity(push.device.get(), push.choices.get(), botId, Date.now()),
+      ios.widgetSample,
+    );
+  async function clearWidgets(engineId: string) {
+    await widgetWrites?.();
+    await ios.widgets?.forget(engineId);
+  }
   if (push) {
     let connectedAt = client.state.connection.connectedAt;
     client.store.subscribe(() => {
@@ -428,14 +460,28 @@ function createRuntime(
     if (command.type === "readUsage" && current)
       return (await client.readUsage(command, command.stamp, current)) as BridgeResultFor<C>;
     const engineId = engine?.state.connection.gatewayId;
-    const result = await holds.apply(command);
+    const leaves =
+      command.type === "archiveTask" || command.type === "deleteTask"
+        ? command.key
+        : command.type === "deleteBot"
+          ? command.botId
+          : null;
+    const stays = leaves !== null && engineId ? leavesHere(engineId, [leaves]) : null;
+    const result = await holds.apply(command).catch((error: unknown) => {
+      stays?.();
+      throw error;
+    });
+    if (command.type === "deleteBot") {
+      const outcome = result as BotDeleteOutcome;
+      const listed = outcome.kind === "unconfirmed" && outcome.listed === true;
+      if (listed || ["not-sent", "unread", "changed"].includes(outcome.kind)) stays?.();
+    }
     if (command.type === "createTask" && engineId && !ended)
       drafts.started(engineId, command.botId);
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
     return result;
   };
   const openApps = createOpenApps(joined ? ios.keychain : NOTHING_KEPT, client, send, scope);
-  const questions = createQuestionDrafts(client.store);
 
   const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
   const inlinePictures = createInlinePictures();
@@ -457,6 +503,8 @@ function createRuntime(
   let leaving: (() => void) | null = null;
   const away = (background: boolean) => {
     if (!background) {
+      // iOS stops the timers with the app: a close that is due comes first, so what it cuts off
+      // goes again as any.
       leaving?.();
       // The Keychain refuses writes while the phone is locked; what it refused then goes again.
       void drafts.reload().catch(() => {});
@@ -485,8 +533,13 @@ function createRuntime(
     // A message sent just before leaving is answered first. iOS suspends the app shortly after
     // it goes to the background; what still waits then goes again once when it comes back.
     const timer = setTimeout(close, AWAY_MS);
-    leaving = stop;
-    void engine!.idle().then(close);
+    const since = Date.now();
+    leaving = () => (Date.now() - since < AWAY_MS ? stop() : close());
+    // The files of one just sent are read before anything of it goes.
+    void attached
+      .handedOver()
+      .then(() => engine!.idle())
+      .then(close);
   };
   const shown: Runtime = {
     generation: ++generation,
@@ -512,6 +565,9 @@ function createRuntime(
     ...(engine &&
       joined && {
         ownMark: engine,
+        pairedDevices: pairedDevicesHost(() =>
+          ended ? null : { client: engine, self: joined.id },
+        ),
         machines,
         engineSession: {
           ...(joined.engineId && { engineId: joined.engineId }),
@@ -540,6 +596,9 @@ function createRuntime(
               });
               // A late answer on the old connection must not overwrite the new session's work.
               await Promise.all([drafts.handOver(), openApps.handOver()]);
+              // A fresh pairing code can belong to another person on the same engine.
+              push?.forget(engineId);
+              await clearWidgets(engineId);
               return addMachine(ios, next, shown);
             }
             await letGo(() => ios.engineSessions.forget(joined));
@@ -549,6 +608,7 @@ function createRuntime(
             keepMachine(READS_STORE, scope!, null);
             forgetKept(engineId);
             documentThumbnails.clear();
+            if (machines.get().length === 1) await ios.forgetOpened();
             removeMachine(ios, shown);
           },
         },
@@ -566,6 +626,7 @@ function createRuntime(
     pickers,
     prepareScan,
     taps,
+    shortcuts: ios.shortcuts,
     opened,
     answers,
     // Codes join from the welcome screens and from Use another machine; the Simulator's own engine
@@ -573,7 +634,7 @@ function createRuntime(
     ...(!devEngine && { setupCodes: engineCodes(join) }),
     attached,
     attachments,
-    questions,
+    questions: drafts.questions,
     arrangements,
     reads: phoneReads,
   };
@@ -633,6 +694,7 @@ export function sampleRuntime(base: Runtime, close: () => void): Runtime {
     setupCodes: _setupCodes,
     engineSession: _engineSession,
     ownMark: _ownMark,
+    pairedDevices: _pairedDevices,
     ...shell
   } = base;
   return {
@@ -660,7 +722,7 @@ export function sampleRuntime(base: Runtime, close: () => void): Runtime {
     threadReads: createStore<readonly string[]>([]),
     profilePictures: createStore<readonly ProfilePictureSave[]>([]),
     saves: createSwitchSaves(send, base.redact),
-    questions: createQuestionDrafts(client.store),
+    questions: drafts.questions,
     arrangements: createArrangements(readsStore),
     reads: createReadsForget(readsStore),
   };
@@ -715,7 +777,7 @@ export function throttleSnapshots(
 export function useClawtrateState(): ClawtrateState {
   const { client } = useRuntime();
   const subscribe = useCallback(
-    (changed: () => void) => throttleSnapshots(client.store.subscribe, changed),
+    (changed: () => void) => throttleSnapshots(watchMachine(client.store), changed),
     [client],
   );
   return useSyncExternalStore(subscribe, client.store.get);

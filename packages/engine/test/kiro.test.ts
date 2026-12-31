@@ -627,9 +627,7 @@ describe("Kiro, offered", () => {
       failureChoice: "auto",
       failureMessage: signInNeededLine("kiro"),
     });
-    expect(signInNeededLine("kiro")).toBe(
-      "Kiro isn't signed in. Sign in to it in Settings, then try again.",
-    );
+    expect(signInNeededLine("kiro")).toBe("Kiro isn't signed in.");
   });
 
   it("a session it won't open for want of a sign-in says to run its own sign-in", async () => {

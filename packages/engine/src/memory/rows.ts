@@ -67,8 +67,8 @@ export interface MemoryRows {
    * for this version of the file alone.
    */
   entryIdOf(file: string, text: string, source: string): string | undefined;
-  /** Every lasting id in `file`, each of those that read the same among them. */
-  entryIds(file: string): string[];
+  /** The hash of each note's source by lasting id, including links that read the same. */
+  entrySources(file: string): Map<string, string>;
   /** Keeps which item the call saved. */
   keepRemembered(call: RememberCall, saved: RememberedItem): void;
   /** Which item the call saved; undefined for one from before ids, or whose item lost its own. */
@@ -133,7 +133,8 @@ function idOfOne({ entryId, apart }: Row, own: string): string {
   return apart?.[own] ?? (wasOne ? entryId : undefined) ?? randomUUID();
 }
 
-export function memoryRows(db: DatabaseSync): MemoryRows {
+/** `changed` is told the key of each file that no longer reads as it did when last looked at. */
+export function memoryRows(db: DatabaseSync, changed: (file: string) => void): MemoryRows {
   // A bot id can be reused. The sequence of its creation stays put even if the clock moves.
   const botSequence = (botId: string) =>
     db.prepare("SELECT bot_sequence FROM bots WHERE id = ?").get(botId)?.bot_sequence;
@@ -183,6 +184,7 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
         const last = db.prepare("SELECT hash FROM memory_files WHERE file = ?").get(file);
         // Those from before ids are told apart by their sources once, also in an unchanged file.
         if (!identify(file) && last?.hash === hash) return;
+        if (last !== undefined && last.hash !== hash) changed(file);
         const texts = new Map<string, string[]>();
         for (const item of memoryItems(content)) {
           const source = hashText(memoryItemSource(content, item));
@@ -259,6 +261,7 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
       db.prepare(
         "UPDATE memory_items SET source_json = ?, updated_at = ? WHERE file = ? AND text = ?",
       ).run(sourceJson(source, entryId, apart), Math.floor(at), file, text);
+      changed(file);
     },
     kept: (file) =>
       new Map([...items(file)].map(([text, { apart: _apart, ...kept }]) => [text, kept])),
@@ -266,11 +269,16 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
       const row = items(file).get(text);
       return row?.apart?.[hashText(source)] ?? row?.entryId;
     },
-    entryIds: (file) =>
-      [...items(file).values()].flatMap(({ entryId, apart }) => [
-        ...(entryId === undefined ? [] : [entryId]),
-        ...Object.values(apart ?? {}),
-      ]),
+    entrySources(file) {
+      const sources = new Map<string, string>();
+      for (const [text, { entryId, apart }] of items(file)) {
+        // A plain note has no separate source. A shared row also has a temporary id
+        // for copies that even their sources cannot tell apart.
+        if (entryId !== undefined) sources.set(entryId, hashText(text));
+        for (const [hash, id] of Object.entries(apart ?? {})) sources.set(id, hash);
+      }
+      return sources;
+    },
     identify: (file) => transaction(db, () => identify(file)),
     keepRemembered(call, { entryId, file, words }) {
       writeMeta(db, rememberedKey(call), JSON.stringify({ entryId, file, words }));
@@ -337,6 +345,7 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
         for (const table of ["memory_items", "memory_files"]) {
           db.prepare(`DELETE FROM ${table} WHERE ${match("file")}`).run(key);
         }
+        changed(key);
       });
     },
   };
