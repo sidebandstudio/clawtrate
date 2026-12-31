@@ -9,6 +9,8 @@ import { bot, engine, peer } from "../../engine-client/test/engine.ts";
 import { KnowledgePage } from "../src/bots/BotKnowledge.tsx";
 import { SkillPage } from "../src/bots/BotSkills.tsx";
 import {
+  fileGoneLine,
+  givenLine,
   MEMORY_NOT_REMOVED,
   MEMORY_REMOVED,
   OPTIONS,
@@ -185,6 +187,11 @@ it("#7332: remembering a file's words without adding the file leaves the memory 
   await e.press(REMOVE);
   expect(e.text()).toContain("Remove this memory?Ada stops getting this.");
   expect(e.button(REMOVE_MEMORY)).toBeDefined();
+});
+
+it("#7331 #7332: a page that gives no scope and no bot, as the iPhone's, keeps its sentences", () => {
+  expect(givenLine("memory", "Ada")).toBe("Saved to Ada's memory.");
+  expect(fileGoneLine("trip.txt")).toBe("trip.txt was removed. This stays until you remove it.");
 });
 
 describe("#6390: Remove on a memory in Knowledge", () => {

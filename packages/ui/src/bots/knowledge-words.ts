@@ -59,8 +59,11 @@ export const giveButton = (use: ReferenceUse, bot: string) =>
     : use === "memory"
       ? `Remember for ${bot}`
       : `Save steps for ${bot}`;
-/** What is said once it is given; a file goes with the next message. */
-export function givenLine(use: ReferenceUse, bot: string, personal: boolean): string {
+/**
+ * What is said once it is given; a file goes with the next message. `personal`: a memory kept in
+ * About you.
+ */
+export function givenLine(use: ReferenceUse, bot: string, personal = false): string {
   if (use === "file") return `Added to ${bot}'s files. ${bot} gets it with your next message.`;
   if (use === "steps") return `Saved as one of ${bot}'s skills.`;
   return personal
@@ -152,9 +155,14 @@ export const notRemovedLine = (name: string, bot: string, missing: boolean) =>
   `${name} changed, so it wasn't removed.${missing ? "" : ` It's still in ${bot}'s files.`}`;
 /** The same for a memory: something in its file changed, a link's address for one. */
 export const MEMORY_NOT_REMOVED = "Memory changed, so nothing was removed. Check it and try again.";
-/** Picking a file for a memory needn't have added the file itself. */
-export const fileGoneLine = (file: string, bot: string) =>
-  `${file} isn't in ${bot}'s files. The memory is still here.`;
+/**
+ * Picking a file for a memory needn't have added the file itself, so with `bot` it says only where
+ * the file isn't.
+ */
+export const fileGoneLine = (file: string, bot?: string) =>
+  bot === undefined
+    ? `${file} was removed. This stays until you remove it.`
+    : `${file} isn't in ${bot}'s files. The memory is still here.`;
 
 /** A read of a file that failed, and what the person can do. */
 export const fileGoneTitle = (file: string, bot: string) => `${file} isn't in ${bot}'s files now.`;
