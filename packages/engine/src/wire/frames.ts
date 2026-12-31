@@ -1853,6 +1853,12 @@ export interface TaskChange {
   outside?: true;
   /** False when it did not happen: only its file is named. */
   applied?: false;
+  /**
+   * On Windows, the check that its file is really in the bot's folder had no answer: which file was
+   * at its path then, by its numbers on the disk, or `none`. `task.files` names it only once a check
+   * finds that very file there. Not there when the check had an answer, nor from older engines.
+   */
+  unchecked?: string;
 }
 
 /** One entry of a folder in a bot's folder, as `bot.workspace` lists it. A link is never followed. */

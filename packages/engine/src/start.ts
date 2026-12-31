@@ -49,6 +49,7 @@ import {
   checkBots,
   createBotResolver,
   recheckFolder,
+  checkReportedFiles,
   taskFileReaders,
 } from "./bots/work.ts";
 import { PROFILE_FOLDER, watchMemory } from "./memory/index.ts";
@@ -1189,6 +1190,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       options.control?.platform === "linux" &&
       !tools.computer &&
       virtualScreen(env, record, names.own);
+    checkReportedFiles(record, botsRoot);
     server = await startEngineServer({
       skillSamples: env.CLAWTRATE_SKILL_SAMPLES === "1",
       lostFiles,
