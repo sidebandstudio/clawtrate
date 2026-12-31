@@ -26,7 +26,7 @@ import { createBot, linkBotSkills, readBotFile, removeBot, restoreBot } from "..
 import { learnedSkills, readSkills } from "../src/bots/learned.ts";
 import { NO_REMOVED_SKILL, skillBackTaken } from "../src/bots/skill-edits.ts";
 import * as skills from "../src/bots/skills.ts";
-import { botCallers } from "../src/bots/work.ts";
+import { botCallers, botEffectHandlers } from "../src/bots/work.ts";
 import { createTurnRunner, Live, startEngine } from "../src/index.ts";
 import {
   LIBRARY_COPY_CHANGING,
@@ -401,6 +401,46 @@ describe("a shared skill in the folder of each bot it is on for", () => {
     expect(await both()).toEqual([copy("Three."), copy("Three.")]);
     valueOf(call("library.delete", { skillId: tide.id }));
     expect(await both()).toEqual([{}, {}]);
+  });
+
+  /** The bot `botId` duplicated as Duplicate does, ready under the name's id. */
+  async function duplicate({ record, home }: ReturnType<typeof setUp>, botId: string) {
+    const worker = record.startWorker({ handlers: botEffectHandlers(record, join(home, "bots")) });
+    record.commit({
+      ...{ id: "dup", kind: "bot.duplicate", payload: { botId, name: "Copy" }, at: 1000 },
+    });
+    await worker.drain();
+    expect(record.view((state) => state.bot("copy")?.status)).toBe("ready");
+    return "copy";
+  }
+
+  it("#8904: a duplicated bot shares what its source shares: an edit reaches it, and off for it leaves its source's", async () => {
+    const at = setUp();
+    await at.run();
+    const id = await duplicate(at, "bot-2");
+    expect(at.on1()).toContain(id);
+    expect(at.skills(id)).toEqual(copy("One."));
+    at.edit("Two.");
+    for (const botId of ["bot-2", id]) await at.run(botId);
+    expect([at.skills("bot-2"), at.skills(id)]).toEqual([copy("Two."), copy("Two.")]);
+    valueOf(at.call("library.switch", { skillId: at.tide.id, botId: id, on: false }));
+    for (const botId of ["bot-2", id]) await at.run(botId);
+    expect([at.skills("bot-2"), at.skills(id)]).toEqual([copy("Two."), {}]);
+  });
+
+  it("#8904: a duplicated bot gets a shared skill its source waits for, and loses one that is off for it", async () => {
+    const waits = setUp();
+    const early = await duplicate(waits, "bot-2");
+    await waits.run(early);
+    expect(waits.skills(early)).toEqual(copy("One."));
+
+    const leaves = setUp();
+    await leaves.run();
+    leaves.off();
+    const late = await duplicate(leaves, "bot-2");
+    await leaves.run(late);
+    expect(leaves.skills(late)).toEqual({});
+    expect(leaves.archived(late)).toEqual({});
   });
 
   type At = ReturnType<typeof setUp>;

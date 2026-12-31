@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { fromHome, leftToAsk, ownSettingsOnly } from "@clawtrate/agents";
+import { agentCommands, fromHome, leftToAsk, ownSettingsOnly } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
 import { isFull } from "../record-copy.ts";
 import type { Caller } from "../devices/devices.ts";
@@ -59,6 +59,7 @@ import {
   ownSkillFiles,
   skillMade,
   ownSkills,
+  ownSkillsSince,
   purgeRemovedBot,
   readBot,
   readBotFile,
@@ -316,6 +317,9 @@ export function botEffectHandlers(
           throw new BotError("not-found", asMessage(BOT_REPLACED));
       };
       if (before === undefined) checkSource();
+      // Read in the same step as the source's skills are, so each row is of the files copied.
+      const library = record.libraryRows();
+      const shared = library.copyIds(copyOf).map((skillId) => library.copy(skillId, copyOf));
       // A copy gets the files the person gave the source, as the record has them, that the source
       // still has. They are given from when the copy was made: what its own folder holds, so its
       // list and its files always match, also for one made before the engine stopped, or whose
@@ -346,6 +350,7 @@ export function botEffectHandlers(
               return whole(made);
             })
           : await whole(before);
+      library.duplicated(bot.id, shared, bot.createdAt);
       const given = references.map((file) => ({ ...file, addedAt: bot.createdAt }));
       return { bot, filesFrom: copyOf, ...(given.length > 0 && { references: given }) };
     }),
@@ -1066,14 +1071,27 @@ export function botReaders(options: {
   const { record, botsRoot } = options;
   /** The looks for unused skills under way, by bot. */
   const looks = new Map<string, Promise<readonly string[]>>();
+  /** Only Claude Code takes a skill by "/", and a bot on another computer has its folder there. */
+  const unlistedSkills = (botId: string, at: number | null) => {
+    const bot = record.view((state) => state.bot(botId));
+    if (bot?.status !== "ready" || bot.agent !== "claude" || bot.worksOn !== null) return [];
+    try {
+      return ownSkillsSince(botsRoot, botId, at);
+    } catch {
+      return [];
+    }
+  };
   /**
    * The list the record keeps, each entry with where it lives, worked out from the bot's folder
    * as it is now: `bot` for a skill of the folder's own `skills/`, `agent` for anything else.
    */
-  const commands = (payload: Payload) => {
+  const commands = (payload: Payload, unlisted = false) => {
     const kept = record.readers()["bot.commands"]?.(payload) ?? { refused: BAD_READ };
     if (!("value" in kept)) return kept;
-    const { commands: listed, at } = kept.value as { commands: BotCommand[]; at: number | null };
+    const { commands: reported, at } = kept.value as { commands: BotCommand[]; at: number | null };
+    const listed = unlisted
+      ? agentCommands([...reported, ...unlistedSkills(String(payload.botId), at)])
+      : reported;
     const skills = listed.map((entry) => (entry.kind === "skill" ? entry.name : ""));
     const own = ownSkills(botsRoot, String(payload.botId), skills);
     const sourced = listed.map((entry, index): BotCommand => ({
@@ -1288,7 +1306,8 @@ export function botReaders(options: {
       };
       return { value };
     },
-    "bot.commands": commands,
+    // With the skills it got since its agent last listed any: the menu has them at once.
+    "bot.commands": (payload: Payload) => commands(payload, true),
     // Only a skill of the bot's own folder: the engine reads nothing inside the agent's home.
     "bot.skill": aboutReadyBot(record, (botId, payload) => {
       const name = payloadText(payload, "name");
