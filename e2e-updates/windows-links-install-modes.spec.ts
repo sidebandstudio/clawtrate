@@ -15,7 +15,7 @@
 
 import { expect, test } from "@playwright/test";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
   cpSync,
@@ -67,7 +67,10 @@ function put(folder: string, files: Record<string, string>) {
   }
 }
 
-/** Everything under `folder`: a file's text, a link's target, and "folder". Links aren't entered. */
+/**
+ * Everything under `folder`: a file's text, or the hash of a long one, a link's target, and
+ * "folder". Links aren't entered.
+ */
 function holds(folder: string, under = ""): Record<string, string> {
   return Object.fromEntries(
     readdirSync(join(folder, under), { withFileTypes: true }).flatMap((entry) => {
@@ -75,7 +78,9 @@ function holds(folder: string, under = ""): Record<string, string> {
       if (entry.isSymbolicLink()) return [[path, `link to ${readlinkSync(join(folder, path))}`]];
       if (entry.isDirectory())
         return [[path, "folder"], ...Object.entries(holds(folder, path))] as [string, string][];
-      return [[path, readFileSync(join(folder, path), "utf8")]];
+      const bytes = readFileSync(join(folder, path));
+      const long = bytes.length > 5000;
+      return [[path, long ? createHash("sha256").update(bytes).digest("hex") : `${bytes}`]];
     }),
   );
 }
@@ -399,13 +404,17 @@ if (refusal === null)
       };
     }
 
-    for (const [mode, hive, whose] of [
-      ["/currentuser", "HKCU", "this account"],
-      ["/allusers", "HKLM", "every user"],
+    for (const [mode, hive, whose, link] of [
+      ["/currentuser", "HKCU", "this account", false],
+      ["/allusers", "HKLM", "every user", false],
+      ["/currentuser", "HKCU", "this account, through a junction,", true],
     ] as const)
       test(`#8653: an update and an uninstall for ${whose} take only Clawtrate's files out of a folder with others`, async () => {
         const own = ownFolder();
-        setup(older, "/S", mode, `/D=${own.dir}`);
+        const way = join(dirname(own.dir), "Clawtrate link");
+        if (link) symlinkSync(own.dir, way, "junction");
+        const leads = link && readlinkSync(way);
+        setup(older, "/S", mode, `/D=${link ? way : own.dir}`);
         own.check(OLD);
         // Also inside Clawtrate's own folders.
         put(own.dir, { "locales/mine.txt": "mine", "resources/gone/mine.txt": "mine" });
@@ -425,6 +434,7 @@ if (refusal === null)
 
         await uninstall(hive);
         own.check({}, more);
+        if (link) expect(readlinkSync(way)).toBe(leads);
       });
 
     test("#8653: an uninstall removes the folder it was installed into when nothing else is in it", async () => {
@@ -434,42 +444,73 @@ if (refusal === null)
       expect(existsSync(user)).toBe(false);
     });
 
-    test("#8653: an uninstall leaves a link in the place of one of Clawtrate's folders, and what it leads to", async () => {
+    /** Puts a link of the person's in the place of one of Clawtrate's files. */
+    function linkFile(own: ReturnType<typeof ownFolder>) {
+      const file = join(own.dir, "locales", "en.pak");
+      rmSync(file);
+      symlinkSync(join(own.elsewhere, "photo.txt"), file, "file");
+      return { locales: "folder", "locales/en.pak": holds(own.dir)["locales/en.pak"]! };
+    }
+
+    test("#8653: an uninstall leaves links in the place of Clawtrate's files and folders, and what they lead to", async () => {
       const own = ownFolder();
       install("/S", "/currentuser", `/D=${own.dir}`);
+      const file = linkFile(own);
       rmSync(join(own.dir, "resources"), { recursive: true, maxRetries: 10, retryDelay: 200 });
       symlinkSync(own.elsewhere, join(own.dir, "resources"), "junction");
       const resources = holds(own.dir)["resources"]!;
       await uninstall("HKCU");
-      own.check({}, { resources });
+      own.check({}, { ...file, resources });
     });
 
-    for (const share of ["None", "Read"])
-      test(`#8653: with a file in use (shared: ${share}) the old version's removal for an update puts everything back`, async () => {
+    for (const [what, block] of [
+      ["a file no one else may open", (dir) => hold(join(dir, "resources/app.asar"), "None")],
+      ["a file others may read", (dir) => hold(join(dir, "resources/app.asar"), "Read")],
+      ["the uninstaller in use", (dir) => hold(join(dir, "Uninstall Clawtrate.exe"), "Read")],
+      ["a file Windows says nothing about", (dir) => hide(join(dir, "resources/gone/deep.txt"))],
+    ] as [string, (dir: string) => Promise<() => Promise<void>>][])
+      test(`#8653: with ${what}, the old version's removal for an update puts everything back`, async () => {
         const own = ownFolder();
         setup(older, "/S", "/currentuser", `/D=${own.dir}`);
+        const link = linkFile(own);
         // As the installer starts it for an update: from a copy, with the folder last and unquoted.
-        const copy = join(root, `old-uninstaller-${share}.exe`);
+        const copy = join(dirname(own.dir), "old-uninstaller.exe");
         cpSync(join(own.dir, "Uninstall Clawtrate.exe"), copy);
         const remove = () =>
           spawnSync(copy, ["/S", "/KEEP_APP_DATA", "/currentuser", "--updated", `_?=${own.dir}`], {
             windowsVerbatimArguments: true,
             timeout: 60_000,
           }).status;
+        const entries = () => [registered("HKCU"), entry("HKCU")].map(whole);
+        const before = { files: holds(own.dir), entries: entries() };
+        expect(before.entries).not.toContain(null);
 
-        const holder = await hold(join(own.dir, "resources", "app.asar"), share);
+        const release = await block(own.dir);
         try {
           expect(remove()).toBe(2);
         } finally {
-          await end(holder);
+          await release();
         }
-        own.check(OLD);
+        expect({ files: holds(own.dir), entries: entries() }).toEqual(before);
+        own.check({ ...OLD, "locales/en.pak": link["locales/en.pak"] });
 
         expect(remove()).toBe(0);
-        own.check({});
-        for (const key of [registered("HKCU"), entry("HKCU")])
-          spawnSync("reg", ["delete", key, "/f"]);
+        own.check({}, link);
       });
+
+    test("#8653: the wizard gives Clawtrate a folder of its own inside one that Windows doesn't list", async () => {
+      const locked = join(mkdtempSync(join(root, "locked-")), "Clawtrate locked");
+      put(locked, { "notes.txt": "notes" });
+      const list = await deny(locked, "RD");
+      try {
+        // The installer makes its folder before anything else.
+        await wizard(locked, () =>
+          expect.poll(() => existsSync(join(locked, "Clawtrate")), { timeout: 60_000 }).toBe(true),
+        );
+      } finally {
+        await list();
+      }
+    });
 
     test("#8653: the wizard gives Clawtrate a folder of its own inside one that holds other files", async () => {
       const own = ownFolder();
@@ -485,11 +526,15 @@ if (refusal === null)
           ),
         },
       );
-      // The folder Clawtrate is in already stays its folder, whatever else is there.
+      // The folder Clawtrate is in already stays its folder, whatever else is there. The installer
+      // also repairs a copy that lost files and its uninstaller.
+      const complete = holds(inside);
       put(inside, { "mine.txt": "mine" });
+      for (const file of ["Uninstall Clawtrate.exe", "Clawtrate.exe", "resources/app.asar"])
+        rmSync(join(inside, file));
       await wizard(inside);
       expect(value(registered("HKCU"), "InstallLocation")).toBe(inside);
-      expect(existsSync(join(inside, "Clawtrate"))).toBe(false);
+      expect(holds(inside)).toEqual({ ...complete, "mine.txt": "mine" });
       await uninstall("HKCU");
       own.check({}, { Clawtrate: "folder", "Clawtrate/mine.txt": "mine" });
 
@@ -500,9 +545,27 @@ if (refusal === null)
       expect(value(registered("HKCU"), "InstallLocation")).toBe(empty);
     });
 
-    /** Keeps `file` open with that sharing, until ended. */
-    async function hold(file: string, share: string): Promise<ChildProcess> {
-      const script = `$f = [IO.File]::Open($env:HELD, 'Open', 'Read', '${share}'); 'held'; Start-Sleep 300`;
+    /** Takes a right on `path` from everybody, until what it returns is called. */
+    async function deny(path: string, right: string) {
+      const icacls = (...args: string[]) =>
+        expect(spawnSync("icacls", [path, ...args]).status, `icacls ${args.join(" ")}`).toBe(0);
+      icacls("/deny", `*S-1-1-0:(${right})`);
+      return async () => icacls("/remove:d", "*S-1-1-0");
+    }
+
+    /** Windows gives a file's attributes to whoever may read them there or list its folder. */
+    async function hide(file: string) {
+      const read = await deny(file, "RA");
+      const list = await deny(dirname(file), "RD");
+      return async () => {
+        await list();
+        await read();
+      };
+    }
+
+    /** Keeps `file` open with that sharing, until what it returns is called. */
+    async function hold(file: string, share: string) {
+      const script = `$ErrorActionPreference = 'Stop'; $f = [IO.File]::Open($env:HELD, 'Open', 'Read', '${share}'); 'held'; Start-Sleep 300`;
       const child = spawn("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
         env: { ...process.env, HELD: file },
         stdio: ["ignore", "pipe", "inherit"],
@@ -512,7 +575,7 @@ if (refusal === null)
         once(child, "exit").then(() => ["the file couldn't be opened"]),
       ]);
       expect(String(said).trim()).toBe("held");
-      return child;
+      return () => end(child);
     }
 
     /** Ends a program this test started, by its own handle, and waits for it. */
@@ -523,16 +586,25 @@ if (refusal === null)
       await gone;
     }
 
-    /** Installs through the wizard's pages, with `dir` typed as the folder, up to the last page. */
-    async function wizard(dir: string) {
+    /**
+     * Installs through the wizard's pages, with `dir` typed as the folder, up to the last page, or
+     * only until `seen`.
+     */
+    async function wizard(dir: string, seen?: () => Promise<void>) {
       const child = spawn(installer, ["/currentuser"], { stdio: "ignore" });
       try {
         await once(child, "spawn");
         execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", WIZARD], {
-          env: { ...process.env, WIZARD_PID: String(child.pid), WIZARD_FOLDER: dir },
+          env: {
+            ...process.env,
+            WIZARD_PID: String(child.pid),
+            WIZARD_FOLDER: dir,
+            WIZARD_END: seen ? "" : "1",
+          },
           stdio: ["ignore", "inherit", "inherit"],
           timeout: 120_000,
         });
+        await seen?.();
       } finally {
         await end(child);
       }
@@ -542,7 +614,7 @@ if (refusal === null)
 /**
  * Types the folder on the wizard's folder page, presses Install, and waits for the last page. The
  * controls are NSIS's own: 1019 the folder, 1 the button that goes on. The last page is there once
- * that button can be pressed again and stays so.
+ * that button can be pressed again and stays so. Without WIZARD_END it ends once Install is pressed.
  */
 const WIZARD = `
 $ErrorActionPreference = 'Stop'
@@ -595,6 +667,7 @@ Wait-For 'its folder page' { [Wizard]::Control($id, 1019) -ne [IntPtr]::Zero }
 Wait-For 'a button for that folder' { [Wizard]::Control($id, 1) -ne [IntPtr]::Zero }
 [Wizard]::Press([Wizard]::Control($id, 1))
 Wait-For 'the installation' { [Wizard]::Control($id, 1019) -eq [IntPtr]::Zero }
+if (-not $env:WIZARD_END) { exit 0 }
 $script:steady = 0
 Wait-For 'its last page' {
   if ([Wizard]::Control($id, 1) -ne [IntPtr]::Zero) { $script:steady++ } else { $script:steady = 0 }

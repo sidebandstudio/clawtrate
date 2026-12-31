@@ -73,8 +73,8 @@
 ; folder with everything in it, which can be a folder of the person's own. The names come from the
 ; packaged app (packaging/installed-files.ts); the uninstaller adds itself. A file of the person's
 ; with one of these names counts as Clawtrate's, as the installer has already written over it.
-; Clawtrate installs no link, so a folder that is one is somebody else's: it stays, and nothing is
-; reached through it.
+; Clawtrate installs no link, so a file or folder that is one is somebody else's: it stays, and
+; nothing is reached through it. The install folder itself may be a link, or be behind one.
 !ifdef BUILD_UNINSTALLER
   !include "LogicLib.nsh"
   !include "$%CLAWTRATE_INSTALLED_FILES%"
@@ -82,9 +82,9 @@
   ; The first file an update couldn't move away.
   Var clawtrateBusy
 
-  ; A name in the install folder on the stack becomes its Windows attributes, or -1 when nothing is
-  ; there or a folder on the way isn't a plain one: 0x10 is a folder, 0x400 a link.
-  Function un.clawtrateAttributes
+  ; A name in the install folder on the stack becomes what is there: "file", "folder", "link" for a
+  ; link or anything behind one, "nothing", or "unknown" when Windows doesn't say.
+  Function un.clawtrateLook
     Exch $0
     Push $1
     Push $2
@@ -97,13 +97,32 @@
       ${orIf} $2 == ""
         StrCpy $4 $0 $1
         StrCpy $4 "$INSTDIR\$4"
-        System::Call 'kernel32::GetFileAttributesW(w r4) i.r3'
-        ${if} $2 == ""
+        System::Call 'kernel32::GetFileAttributesW(w r4) i.r3 ?e'
+        Pop $4
+        ${if} $3 = -1
+          StrCpy $3 "unknown"
+          ; No such file, no such path.
+          ${if} $4 = 2
+          ${orIf} $4 = 3
+            StrCpy $3 "nothing"
+          ${endIf}
           ${exitDo}
         ${endIf}
-        IntOp $4 $3 & 0x410
-        ${if} $4 <> 0x10
-          StrCpy $3 -1
+        IntOp $4 $3 & 0x400
+        ${if} $4 <> 0
+          StrCpy $3 "link"
+          ${exitDo}
+        ${endIf}
+        IntOp $4 $3 & 0x10
+        ${if} $2 == ""
+          StrCpy $3 "folder"
+          ${if} $4 = 0
+            StrCpy $3 "file"
+          ${endIf}
+          ${exitDo}
+        ${endIf}
+        ${if} $4 = 0
+          StrCpy $3 "nothing"
           ${exitDo}
         ${endIf}
       ${endIf}
@@ -117,31 +136,13 @@
     Exch $0
   FunctionEnd
 
-  ; 1 on the stack when the name there is a file of the install folder, else 0.
-  Function un.clawtrateIsFile
-    Exch $0
-    Push $0
-    Call un.clawtrateAttributes
-    Pop $0
-    ${if} $0 <> -1
-      IntOp $0 $0 & 0x10
-      ${if} $0 = 0
-        Pop $0
-        Push 1
-        Return
-      ${endIf}
-    ${endIf}
-    Pop $0
-    Push 0
-  FunctionEnd
-
   Function un.clawtrateDelete
     Exch $0
     Push $1
     Push $0
-    Call un.clawtrateIsFile
+    Call un.clawtrateLook
     Pop $1
-    ${if} $1 = 1
+    ${if} $1 == "file"
       Delete "$INSTDIR\$0"
     ${endIf}
     Pop $1
@@ -149,23 +150,23 @@
   FunctionEnd
 
   ; Moving to another drive can copy a file that is in use and leave it, without an error, so it
-  ; counts as moved only once it is gone. The uninstaller may be the program that runs.
+  ; counts as moved only once it is gone. A file Windows says nothing about counts as in use.
   Function un.clawtrateMoveAway
     Exch $0
     Push $1
     ${if} $clawtrateBusy == ""
       Push $0
-      Call un.clawtrateIsFile
+      Call un.clawtrateLook
       Pop $1
-      ${if} $1 = 1
+      ${if} $1 == "file"
         Rename "$INSTDIR\$0" "$PLUGINSDIR\old-install\$0"
         Push $0
-        Call un.clawtrateIsFile
+        Call un.clawtrateLook
         Pop $1
-        ${if} $1 = 1
-        ${andIf} $0 != "${CLAWTRATE_UNINSTALLER}"
-          StrCpy $clawtrateBusy $0
-        ${endIf}
+      ${endIf}
+      ${if} $1 == "file"
+      ${orIf} $1 == "unknown"
+        StrCpy $clawtrateBusy $0
       ${endIf}
     ${endIf}
     Pop $1
@@ -182,9 +183,9 @@
         ${exitFor}
       ${endIf}
       Push $0
-      Call un.clawtrateIsFile
+      Call un.clawtrateLook
       Pop $1
-      ${if} $1 = 1
+      ${if} $1 == "file"
         ${exitFor}
       ${endIf}
       ClearErrors
@@ -203,13 +204,10 @@
     Exch $0
     Push $1
     Push $0
-    Call un.clawtrateAttributes
+    Call un.clawtrateLook
     Pop $1
-    ${if} $1 <> -1
-      IntOp $1 $1 & 0x410
-      ${if} $1 = 0x10
-        RMDir "$INSTDIR\$0"
-      ${endIf}
+    ${if} $1 == "folder"
+      RMDir "$INSTDIR\$0"
     ${endIf}
     Pop $1
     Pop $0
@@ -250,6 +248,7 @@
     ${if} $clawtrateBusy != ""
       DetailPrint "File is busy, aborting: $clawtrateBusy"
       !insertmacro CLAWTRATE_FILES CLAWTRATE_PUT_BACK
+      !insertmacro CLAWTRATE_PUT_BACK "${CLAWTRATE_UNINSTALLER}"
       Abort `Can't move "$INSTDIR\$clawtrateBusy" to "$PLUGINSDIR\old-install".`
     ${endIf}
   ${else}
@@ -257,25 +256,29 @@
     !insertmacro CLAWTRATE_DELETE "${CLAWTRATE_UNINSTALLER}"
   ${endIf}
   !insertmacro CLAWTRATE_FOLDERS CLAWTRATE_REMOVE_FOLDER
-  ; The install folder itself, unless it is a link. A closing backslash would look behind a link.
-  StrCpy $0 $INSTDIR 1 -1
-  ${if} $0 == "\"
-    StrCpy $INSTDIR $INSTDIR -1
-  ${endIf}
+  ; The install folder itself, unless it is a link or a whole drive. A closing backslash would look
+  ; behind a link.
   StrCpy $0 $INSTDIR
-  System::Call 'kernel32::GetFileAttributesW(w r0) i.r0'
-  ${if} $0 <> -1
-    IntOp $0 $0 & 0x410
-    ${if} $0 = 0x10
-      RMDir $INSTDIR
+  StrCpy $1 $0 1 -1
+  ${if} $1 == "\"
+    StrCpy $0 $0 -1
+  ${endIf}
+  StrLen $1 $0
+  ${if} $1 > 2
+    System::Call 'kernel32::GetFileAttributesW(w r0) i.r1'
+    ${if} $1 <> -1
+      IntOp $1 $1 & 0x410
+      ${if} $1 = 0x10
+        RMDir $0
+      ${endIf}
     ${endIf}
   ${endIf}
 !macroend
 
-; After the folder page: a folder that already holds other files gets a folder of Clawtrate's own
-; inside it. The template does so only when the path nowhere says Clawtrate. An empty or missing
-; folder and one with Clawtrate in it are used as they are. A silent install and /D= keep the
-; folder they were given.
+; After the folder page. As in the template, a folder without Clawtrate in its path gets a Clawtrate
+; folder inside it. So does one that already holds other files, or that Windows doesn't list. The
+; folder of an install Windows knows of stays its folder, also when that install is damaged. A
+; silent install and /D= skip this.
 !macro customPageAfterChangeDir
   Page custom clawtrateOwnFolder
   Function clawtrateOwnFolder
@@ -286,22 +289,44 @@
       ${if} $0 == ""
         StrCpy $INSTDIR "$INSTDIR\${APP_FILENAME}"
       ${endIf}
+      ; How many folders gave no answer: a drive that can't be read never does.
+      StrCpy $R1 0
       ${do}
-        ${if} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
-        ${andIf} ${FileExists} "$INSTDIR\${UNINSTALL_FILENAME}"
+        ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+        ReadRegStr $1 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+        ${if} $INSTDIR == $0
+        ${orIf} $INSTDIR == $1
           ${exitDo}
         ${endIf}
+        ; Any folder that can be listed has "." in it.
         FindFirst $0 $1 "$INSTDIR\*.*"
-        ${do}
-          ${if} $1 != "."
-          ${andIf} $1 != ".."
+        ${if} $1 == ""
+          StrCpy $1 $INSTDIR
+          System::Call 'kernel32::GetFileAttributesW(w r1) i.r1 ?e'
+          Pop $0
+          ${if} $1 = -1
+            ; No such file, no such path.
+            ${if} $0 = 2
+            ${orIf} $0 = 3
+              ${exitDo}
+            ${endIf}
+          ${endIf}
+          IntOp $R1 $R1 + 1
+          ${if} $R1 > 3
             ${exitDo}
           ${endIf}
-          FindNext $0 $1
-        ${loop}
-        FindClose $0
-        ${if} $1 == ""
-          ${exitDo}
+        ${else}
+          ${do}
+            ${if} $1 != "."
+            ${andIf} $1 != ".."
+              ${exitDo}
+            ${endIf}
+            FindNext $0 $1
+          ${loop}
+          FindClose $0
+          ${if} $1 == ""
+            ${exitDo}
+          ${endIf}
         ${endIf}
         StrCpy $INSTDIR "$INSTDIR\${APP_FILENAME}"
       ${loop}

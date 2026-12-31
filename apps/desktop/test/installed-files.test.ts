@@ -90,17 +90,21 @@ it("#8653: the uninstaller removes files by name and folders only when empty, ne
   const remove = block("macro", "customRemoveFiles");
   // Every file is out of the way before one folder goes, and all go back when one is busy.
   expect(remove).toMatch(
-    /\$\{if\} \$\{isUpdated\}[\s\S]*CLAWTRATE_FILES CLAWTRATE_MOVE_AWAY[\s\S]*\$\{if\} \$clawtrateBusy != ""[\s\S]*CLAWTRATE_FILES CLAWTRATE_PUT_BACK\s+Abort[\s\S]*\$\{else\}\s+!insertmacro CLAWTRATE_FILES CLAWTRATE_DELETE[\s\S]*\$\{endIf\}\s+!insertmacro CLAWTRATE_FOLDERS CLAWTRATE_REMOVE_FOLDER/,
+    /\$\{if\} \$\{isUpdated\}[\s\S]*CLAWTRATE_FILES CLAWTRATE_MOVE_AWAY[\s\S]*\$\{if\} \$clawtrateBusy != ""[\s\S]*CLAWTRATE_FILES CLAWTRATE_PUT_BACK\s+!insertmacro CLAWTRATE_PUT_BACK "\$\{CLAWTRATE_UNINSTALLER\}"\s+Abort[\s\S]*\$\{else\}\s+!insertmacro CLAWTRATE_FILES CLAWTRATE_DELETE[\s\S]*\$\{endIf\}\s+!insertmacro CLAWTRATE_FOLDERS CLAWTRATE_REMOVE_FOLDER/,
   );
-  // A link is neither a folder of ours nor a way to one.
-  expect(block("Function", "un.clawtrateAttributes")).toMatch(
-    /IntOp \$4 \$3 & 0x410\s+\$\{if\} \$4 <> 0x10\s+StrCpy \$3 -1/,
+  // A link is neither ours nor a way to something of ours.
+  expect(block("Function", "un.clawtrateLook")).toMatch(
+    /IntOp \$4 \$3 & 0x400\s+\$\{if\} \$4 <> 0\s+StrCpy \$3 "link"\s+\$\{exitDo\}/,
   );
   expect(block("Function", "un.clawtrateRemoveFolder")).toMatch(
-    /IntOp \$1 \$1 & 0x410\s+\$\{if\} \$1 = 0x10\s+RMDir "\$INSTDIR\\\$0"/,
+    /\$\{if\} \$1 == "folder"\s+RMDir "\$INSTDIR\\\$0"/,
   );
   for (const name of ["un.clawtrateDelete", "un.clawtrateMoveAway"])
     expect(block("Function", name), name).toMatch(
-      /Call un\.clawtrateIsFile\s+Pop \$1\s+\$\{if\} \$1 = 1\s+(?:Delete|Rename) /,
+      /Call un\.clawtrateLook\s+Pop \$1\s+\$\{if\} \$1 == "file"\s+(?:Delete|Rename) /,
     );
+  // Without an answer from Windows, an update stops as it does for a file in use.
+  expect(block("Function", "un.clawtrateMoveAway")).toMatch(
+    /\$\{if\} \$1 == "file"\s+\$\{orIf\} \$1 == "unknown"\s+StrCpy \$clawtrateBusy \$0/,
+  );
 });
