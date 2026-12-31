@@ -153,7 +153,7 @@ export function LateQuestionCard({
                 </DecideButton>
               )}
             </header>
-            <ul className="options" role="radiogroup" aria-label={title}>
+            <ul className="options" role={several ? "radiogroup" : "group"} aria-label={title}>
               {item.options.map((label, index) => {
                 const checked =
                   chosen !== undefined && "option" in chosen && chosen.option === index;
@@ -162,8 +162,8 @@ export function LateQuestionCard({
                     <DecideButton
                       type="button"
                       className="option"
-                      role="radio"
-                      aria-checked={checked}
+                      role={several ? "radio" : undefined}
+                      aria-checked={several ? checked : undefined}
                       aria-disabled={sending || !writable || undefined}
                       onClick={() => give(number, { option: index })}
                     >

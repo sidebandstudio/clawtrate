@@ -146,7 +146,7 @@ export async function madeUpBox(dir: string) {
     [scriptCommand(CHECKED_UNINSTALL, [engine.engineId, "running"])]: "uninstall",
     [scriptCommand(CHECKED_REMOVE, [engine.engineId, "stopped"])]: "remove",
   };
-  const box = { removes: true };
+  const box = { removes: true, beforeUninstall: Promise.resolve() };
   let uninstalled = false;
   const installing = scriptCommand(INSTALL_SCRIPT, []);
   const transport: Transport = {
@@ -182,6 +182,7 @@ export async function madeUpBox(dir: string) {
         case "tunnel-off":
           return answer();
         case "uninstall":
+          await box.beforeUninstall;
           if (!box.removes) return answer({ code: 1 });
           uninstalled = true;
           return json({ installed: false });

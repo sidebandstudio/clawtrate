@@ -101,7 +101,7 @@ test("F-753: signed out, OpenCode's row has its own sign-in to run under Other w
     await engine.open(page);
     const row = page.getByTestId("first-run").locator('[data-agent="opencode"]');
     await expect(row).toHaveAttribute("data-state", "not-signed-in");
-    await expect(row.getByText("Couldn't load the free models.", { exact: true })).toBeVisible();
+    await expect(row.getByText("Couldn't load OpenCode's models.", { exact: true })).toBeVisible();
     await expect(row.locator("code")).toBeHidden();
     await picture(page, "first-run-no-free-models");
     await row.getByText("Other ways").click();
@@ -157,9 +157,9 @@ test("F-753: not on the computer, Set up installs OpenCode, and it is Ready only
     ).toBeVisible();
     await expect(row.getByRole("status")).toHaveCount(0);
     await picture(page, "agents-free-models");
-    await row.getByRole("button", { name: "Use free models" }).click();
+    await row.getByRole("button", { name: "Use OpenCode's models" }).click();
     await expect(row.getByRole("status")).toHaveText("Ready");
-    await expect(row.getByText("Uses OpenCode's free models")).toBeVisible();
+    await expect(row.getByText("Uses OpenCode's own models")).toBeVisible();
     await picture(page, "agents-free-models-ready");
   } finally {
     await engine.close();
@@ -169,8 +169,8 @@ test("F-753: not on the computer, Set up installs OpenCode, and it is Ready only
 async function freeModelsFromNewBot(page: Page) {
   const row = page.getByTestId("first-run").locator('[data-agent="opencode"]');
   await expect(row).toContainText("Don't send anything private.");
-  await expect(row).toContainText("Free models will be available to all bots on this Mac.");
-  const enable = row.getByRole("button", { name: "Enable free models", exact: true });
+  await expect(row).toContainText("These models will be available to all bots on this Mac.");
+  const enable = row.getByRole("button", { name: "Enable these models", exact: true });
   await expect(enable).toBeVisible();
   await expect(enable).toBeEnabled();
   return enable;
@@ -240,7 +240,7 @@ test("#6461: after the owner asks again, existing bots keep their chats and the 
     const row = page.getByTestId("first-run").locator('[data-agent="opencode"]');
     await row.getByRole("button", { name: "Set up" }).click();
     await expect(row).toContainText("Don't send anything private.");
-    await row.getByRole("button", { name: "Use free models" }).click();
+    await row.getByRole("button", { name: "Use OpenCode's models" }).click();
     await expect(row.getByRole("status")).toHaveText("Ready");
     await makeBot(page, "Wren", "opencode:opencode");
     const reply = page.getByTestId("transcript").getByText(REPLY, { exact: true });

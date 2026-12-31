@@ -69,6 +69,7 @@ import {
   keyByHand,
   MACHINE_WORDS,
   MACHINES_WORDS,
+  passphraseWords,
   sshProblem,
   stopWords,
   type LinePart,
@@ -458,17 +459,10 @@ export type UnreachedWords = {
   /** What that button says, in place of its own words. */
   button?: string;
   checkSsh?: string;
+  byCode?: true;
   others?: StopWords["others"];
   newKey?: StopWords["newKey"];
 };
-
-/** The same steps as when adding a computer with a passphrase on Windows. */
-export const passphraseWords = (name: string) => ({
-  title: MACHINE_WORDS.keyLocked(name),
-  line: [...MACHINE_WORDS.keyLockedLine],
-  code: MACHINE_WORDS.agentOn,
-  info: [...MACHINE_WORDS.keyLockedInfo],
-});
 
 /**
  * What the card says when the other machine in use is unreached: why the host stopped trying, by
@@ -502,7 +496,10 @@ export function unreachedWords(connection: ConnectionState): UnreachedWords | nu
     case "key-not-kept":
       return { title: MACHINE_WORDS.keyNotKept(name), line: [MACHINE_WORDS.keyNotKeptLine(host)] };
     case "sign-in-failed":
-      if (gaveUp.passphrase) return passphraseWords(name);
+      if (gaveUp.passphrase) {
+        const words = passphraseWords(name, here);
+        return { ...words, button: MACHINE_WORDS[words.button] };
+      }
       return sshProblem(MACHINE_WORDS.signInFailed(name), host);
     case "other-key": {
       // As a Connect again that stops at that key says it.
@@ -1187,13 +1184,16 @@ export const useOpenOtherComputer = () => useContext(SheetOpener);
 /** The window can reopen Add a computer with the saved SSH target filled in. */
 const CheckSsh = createContext<((target: string) => void) | undefined>(undefined);
 
-/** A code adds a connection of its own. An SSH entry is not a code session to renew. */
+/**
+ * A code adds a connection of its own. An SSH entry is not a code session to renew. Without a
+ * `target` there is no name to check, and the code is the first way on.
+ */
 export function SshChoices({
   target,
   onCheck,
   onConnected,
 }: {
-  target: string;
+  target?: string | undefined;
   onCheck?: ((target: string) => void) | undefined;
   onConnected?: (() => void) | undefined;
 }) {
@@ -1202,12 +1202,17 @@ export function SshChoices({
   const check = onCheck ?? add;
   return (
     <>
-      {check && (
+      {check && target !== undefined && (
         <button type="button" className="button" onClick={() => check(target)}>
           {MACHINE_WORDS.checkSsh}
         </button>
       )}
-      <button type="button" className="button" onClick={() => open("", onConnected)}>
+      <button
+        type="button"
+        className="button"
+        data-variant={target === undefined ? "primary" : undefined}
+        onClick={() => open("", onConnected)}
+      >
         {MACHINE_WORDS.connectByCode}
       </button>
     </>
@@ -1660,16 +1665,22 @@ export function ConnectOtherSheet({
     );
   };
   // Only a setup link comes back from the clipboard, through the host; anything else is refused.
+  // A newer paste or an edit supersedes the clipboard read, including its error.
+  const pasteTurn = useRef(0);
   const notALink = { line: OTHER_WORDS.problems.invalid };
   const paste = () => {
     if (!bridge.pasteSetupLink) return document.getElementById(fieldId)?.focus();
+    const turn = ++pasteTurn.current;
     bridge.pasteSetupLink().then(
       (link) => {
+        if (turn !== pasteTurn.current) return;
         if (link === null) return setProblem(notALink);
         setProblem(null);
         setText(link);
       },
-      () => setProblem(notALink),
+      () => {
+        if (turn === pasteTurn.current) setProblem(notALink);
+      },
     );
   };
   return (
@@ -1691,6 +1702,8 @@ export function ConnectOtherSheet({
           void bridge.invoke({ type: "otherComputerCancel" });
         }}
         onText={(changed) => {
+          if (busy) return;
+          pasteTurn.current++;
           setText(changed);
           setProblem(null);
         }}
@@ -1802,6 +1815,7 @@ export function ConnectOtherBody({
           spellCheck={false}
           autoComplete="off"
           value={text}
+          readOnly={busy}
           data-b-focus
           onChange={(event) => onText(event.target.value)}
           onKeyDown={(event) => {
@@ -1812,7 +1826,7 @@ export function ConnectOtherBody({
             if (!event.repeat) onConnect();
           }}
         />
-        {text === "" && (
+        {text === "" && !busy && (
           <button type="button" className="button" onClick={onPaste}>
             {OTHER_WORDS.paste}
           </button>
@@ -2028,17 +2042,19 @@ export function WaitCard({
   const stopped = stage === "stopped";
   const unreached = stage === "unreached" && checked === null ? unreachedWords(connection) : null;
   const infoId = useId();
-  const under = unreached?.settings || unreached?.code || unreached?.checkSsh;
+  const choices = unreached?.checkSsh || unreached?.byCode;
+  const under = unreached?.settings || unreached?.code || choices;
   const restart = restarting && checked === null && unreached === null && !stopped;
   const press = (checked !== null || !stopped) && !restart && (
     <button
       type="button"
       className="button"
-      data-variant="primary"
+      data-variant={unreached?.byCode ? undefined : "primary"}
       aria-disabled={(checked === null && trying) || undefined}
       onClick={checked?.press ?? tryNow}
     >
-      {checked?.label ?? (unreached ? OTHER_WORDS.tryAgain : OTHER_WORDS.tryNow)}
+      {checked?.label ??
+        (unreached ? (unreached.button ?? OTHER_WORDS.tryAgain) : OTHER_WORDS.tryNow)}
     </button>
   );
   return (
@@ -2081,7 +2097,7 @@ export function WaitCard({
       {under && (
         <div className="settings-card-row other-actions">
           {unreached?.settings && <LocalNetworkButton />}
-          {unreached?.checkSsh && <SshChoices target={unreached.checkSsh} />}
+          {choices && <SshChoices target={unreached?.checkSsh} />}
           {press}
         </div>
       )}
@@ -2355,13 +2371,13 @@ export function EndedCard({
               {KEY_WORDS.make}
             </button>
           )}
-          {failed?.checkSsh && <SshChoices target={failed.checkSsh} />}
+          {(failed?.checkSsh || failed?.byCode) && <SshChoices target={failed.checkSsh} />}
           {!waits && (
             <button
               key={label}
               type="button"
               className="button"
-              data-variant="primary"
+              data-variant={failed?.byCode ? undefined : "primary"}
               ref={main}
               onClick={press}
             >
@@ -2591,7 +2607,7 @@ export function OtherComputerCover({
             onInstall={onOpenMachine}
           />
         </div>
-      ) : unreached?.code || unreached?.checkSsh ? (
+      ) : unreached?.code || unreached?.checkSsh || unreached?.byCode ? (
         <div className="other-screen-card">
           <WaitCard connection={connection} check={ownCheck(connection)} />
         </div>

@@ -123,7 +123,7 @@ function page(
       children: createElement(MachinePage, {
         machine: shown,
         connection,
-        here: "this Mac",
+        here: connection.computer === "this PC" ? "this PC" : "this Mac",
         hereState: null,
         other: shown.kind === "here" ? null : (connection.otherComputer ?? null),
         onDetails: null,
@@ -678,7 +678,7 @@ describe("#3973: several computers over SSH", () => {
     expect(connected).toContain(">Remove Clawtrate from mini…<");
   });
 
-  it("#6053: Settings gives the Windows SSH agent steps only on the affected computer, in use or offline", () => {
+  it("#6053 #7501: Settings says a locked SSH key only on the affected computer, in use or offline, with its commands behind Other ways", () => {
     const wait = {
       since: 1,
       failed: 1,
@@ -691,18 +691,18 @@ describe("#3973: several computers over SSH", () => {
     const rows = machinesOf(base, [], "win32", homes);
     const away = rows.find((each) => each.homeId === "box")!;
     expect(stateOf(away, null)?.word).toBe("Passphrase needed");
-    for (const html of [current, page(base, away, homes)]) {
-      const text = html.replace(/<[^>]+>/g, "");
-      expect(text).toContain("Your SSH key for homelab needs its passphrase.");
-      expect(text).toContain("Run the command below in PowerShell as an administrator.");
-      expect(text).toContain("Then run ssh-add in a normal PowerShell window");
-      expect(text).toContain("Windows' SSH agent has to hold the key");
-      expect(text).toContain(
-        "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
-      );
-      expect(html).toContain('aria-label="Copy command"');
-      expect(html).toContain(">Try again<");
-      expect(html).not.toContain("Terminal");
+    for (const html of [current, page({ ...base, computer: "this PC" }, away, homes)]) {
+      const at = html.indexOf("<details");
+      const end = html.indexOf("</details>", at);
+      const ways = html.slice(at, end).replace(/<[^>]+>/g, "");
+      const main = html.slice(0, at) + html.slice(end);
+      const text = main.replace(/<[^>]+>/g, "");
+      expect(text).toContain("Your SSH key for homelab is locked");
+      expect(text).toContain("It needs its passphrase. Connect with a code instead");
+      expect(text).toMatch(/Connect with a code\s*Check again/);
+      expect(main).not.toMatch(/PowerShell|Terminal|ssh-add|Copy command/);
+      expect(ways).toContain("Then run ssh-add in a normal PowerShell window");
+      expect(ways).toContain("Start-Service ssh-agent");
     }
     const other = page(
       base,
@@ -1185,7 +1185,8 @@ describe("#4082: removing any computer", () => {
   });
 
   it("#7086: with a message typed there and not sent, Remove says it goes too, for each kind of computer, and never otherwise", () => {
-    const goes = "Messages you haven't sent there go too, with their files.";
+    const goes = (from: string) =>
+      `Unsent words or files in 1 chat will be deleted from ${from}. To keep any, go back and copy them first.`;
     const homes = ["e-studio", "e-other"].map((gatewayId) => ({ id: gatewayId, gatewayId }));
     const state = { botHomes: homes as unknown as NonNullable<ClawtrateState["botHomes"]> };
     const kinds: Partial<Machine>[] = [
@@ -1194,7 +1195,11 @@ describe("#4082: removing any computer", () => {
       { kind: "code", thisMac: true },
     ];
     const says = (home: string) =>
-      kinds.map((each) => sheet(null, { ...each, homeId: home }, state).includes(goes));
+      kinds.map((each) =>
+        sheet(null, { ...each, homeId: home }, state).includes(
+          goes(each.thisMac ? "this app" : "this Mac"),
+        ),
+      );
     expect(says("e-studio")).toEqual([false, false, false]);
     writeDraft("engine:e-studio|t1", "Water the beds");
     try {
@@ -1207,10 +1212,12 @@ describe("#4082: removing any computer", () => {
         state,
       );
       expect(failed).toContain("Only remove it from this Mac");
-      expect(failed).toContain(goes);
+      expect(failed).toContain(goes("this Mac"));
       // The same engine added twice: its other entry keeps them.
       const twice = [...homes, { id: "again", gatewayId: "e-studio" }] as unknown as BotHome[];
-      expect(sheet(null, { homeId: "e-studio" }, { botHomes: twice })).not.toContain(goes);
+      expect(sheet(null, { homeId: "e-studio" }, { botHomes: twice })).not.toContain(
+        goes("this Mac"),
+      );
     } finally {
       writeDraft("engine:e-studio|t1", "");
     }
@@ -1240,6 +1247,13 @@ describe("#4082: removing any computer", () => {
     );
     expect(old).toContain("Remove this old Mac from this app?");
     expect(old).toContain("this old Mac is still on it.");
+  });
+
+  it("#7443: a lost answer offers Try again without promising the program is there", () => {
+    const drawn = sheet({ state: "remove-failed", at: "no-answer" } as MachineResult);
+    expect(drawn).toContain("Couldn't confirm that homelab was removed.");
+    expect(drawn).toContain(">Try again<");
+    expect(drawn).not.toContain("Clawtrate stays on homelab");
   });
 
   it("#7862: only an unsettled record before removal offers a restart and local removal", () => {
@@ -1282,8 +1296,13 @@ describe("#4082: removing any computer", () => {
     expect(asked).toContain("Den · 3F9A");
     expect(asked).toContain(own);
     // Read out with the question.
-    expect(asked).toContain('aria-describedby="machine-remove-own machine-remove-line"');
+    const read = (drawn: string) => /aria-describedby="([^"]*)"/.exec(drawn)?.[1];
+    expect(read(asked)).toBe("machine-remove-own machine-remove-line machine-remove-run");
+    expect(asked).toContain('id="machine-remove-run"');
     const failed = sheet({ state: "save-failed" }, names);
+    // With no line about runs, none is named (#6469).
+    expect(read(failed)).toBe("machine-remove-own machine-remove-line");
+    expect(failed).not.toContain('id="machine-remove-run"');
     expect(failed).toContain("Den · 3F9A is still on it.");
     expect(failed).toContain(own);
     // Under its own name there is nothing more to say.

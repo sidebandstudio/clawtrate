@@ -96,8 +96,21 @@ export function bucketStarts(range: UsageRange, timeZone: string, now: number): 
   if (every === "hour") {
     return Array.from({ length: count + 1 }, (_, index) => current + (index - count + 1) * HOUR);
   }
+  const clock = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    timeStyle: "medium",
+    hourCycle: "h23",
+  });
   const starts = [current];
-  while (starts.length < count) starts.unshift(atOrBefore(starts[0]! - 1));
+  while (starts.length < count) {
+    const end = starts[0]!;
+    const previous = end - 24 * HOUR;
+    // A midnight can occur twice. Check the start of the same 26-hour search window too,
+    // leaving shifted or repeated midnights to the scheduler.
+    const ordinary =
+      clock.format(previous) === "00:00:00" && clock.format(end - 26 * HOUR) === "22:00:00";
+    starts.unshift(ordinary ? previous : atOrBefore(end - 1));
+  }
   return [...starts, next(current)];
 }
 

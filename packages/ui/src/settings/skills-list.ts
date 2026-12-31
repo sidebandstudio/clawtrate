@@ -1,7 +1,15 @@
 // Settings › Skills' list, from what the engine answered: the skills bots share, then each bot's
 // own, in order, and what each row says. Nothing here guesses: what the engine doesn't know isn't
 // said.
-import type { Bot, OwnSkill, SharedSkill, SkillLibrary } from "@clawtrate/core";
+import {
+  isSkillName,
+  type Bot,
+  type OwnSkill,
+  type SharedSkill,
+  type SkillLibrary,
+  type SkillStanding,
+} from "@clawtrate/core";
+import { SKILLS_WORDS as W } from "./skills-words.ts";
 import { joinNames } from "../format.ts";
 
 export type SkillRow =
@@ -27,6 +35,37 @@ export const sameName = (a: { name: string }, b: { name: string }) =>
 /** Alike in every file, and known to be. */
 export const sameSkill = (a: { hash: string | null }, b: { hash: string | null }) =>
   a.hash !== null && a.hash === b.hash;
+
+export const SKILL_NAME_MAX = 255;
+
+export function skillNameError(name: string, listed: readonly { name: string }[]) {
+  if (name && !isSkillName(name)) return W.badName;
+  return listed.some((each) => sameName(each, { name })) ? W.taken(name) : null;
+}
+
+export function skillStanding(
+  away: boolean,
+  standing: SkillStanding | undefined,
+  theirs: OwnSkill | undefined,
+  skill: SharedSkill | OwnSkill,
+) {
+  const on = standing?.on === true;
+  return away
+    ? W.away
+    : on && standing.changed === true
+      ? W.follows
+      : on && !standing.current
+        ? theirs
+          ? W.hasOwn(theirs.name)
+          : (standing.left ?? W.nextRun)
+        : standing && !on
+          ? (standing.left ?? W.offNextRun)
+          : !on && theirs
+            ? sameSkill(theirs, skill)
+              ? W.hasSame
+              : W.hasOwn(theirs.name)
+            : undefined;
+}
 
 export const onIds = (skill: SharedSkill) =>
   skill.bots.filter((each) => each.on).map((each) => each.botId);

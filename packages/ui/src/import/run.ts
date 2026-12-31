@@ -18,6 +18,7 @@ import {
   type ImportHome,
   type ImportProduct,
   type ImportResult,
+  type ImportRoutineWarning,
   type ImportStamp,
   type ReadStamp,
   type ReviewedStart,
@@ -58,6 +59,7 @@ export function listedPictures(sources: readonly string[]): Record<string, strin
 
 /** A home the engine found, with its bots once read; `bots` is null for one it couldn't read. */
 export type FoundHome = {
+  routineWarning?: ImportRoutineWarning;
   id: string;
   product: ImportProduct;
   /** Its folder's name, which names a home that isn't its product's default. */
@@ -340,7 +342,11 @@ async function previewed(
     const preview = await inTime(
       bridge.invoke({ type: "importPreview", home: id, ...(path === undefined ? {} : { path }) }),
     );
-    return { ...at, bots: preview.bots };
+    return {
+      ...at,
+      bots: preview.bots,
+      ...(preview.routineWarning && { routineWarning: preview.routineWarning }),
+    };
   } catch {
     unanswered?.(id);
     return { ...at, bots: null };
@@ -668,7 +674,7 @@ export function noticeOf(run: BringRun | null): { text: string; partway: boolean
   }
   if (results.some((bot) => bot.refused !== undefined))
     return { text: BRING_WORDS.noticeRefused(here, run.bots.length), partway: true };
-  const { total } = leftGroups(leftOf(results), run.product);
+  const { total } = leftGroups(leftOf(results), run.product, run.result.routineWarning);
   return { text: BRING_WORDS.noticeDone(here, run.product, total), partway: false };
 }
 
@@ -835,7 +841,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   /** Reads again of the run under way that the shell didn't show, and reads that failed in a row. */
   const rechecks = useRef(0);
   const failures = useRef(0);
-  const { connection } = bridge.getState();
+  const { connection, lastEndedImportId } = bridge.getState();
+  // A shell can look idle both before and after this import, even after our retries ran out.
+  const endedHere = run?.current != null && run.current === lastEndedImportId;
   const engine = engineOf(connection);
   const connectedAt = connection.connectedAt ?? null;
 
@@ -1148,8 +1156,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   }, [engine, connectedAt, payStops]);
 
   useEffect(() => {
-    if (run?.current != null && running?.id !== run.current && live(bound.current)) void check();
-  }, [running, run, check, live, engine, connectedAt]);
+    if (run?.current != null && (endedHere || running?.id !== run.current) && live(bound.current))
+      void check();
+  }, [running, endedHere, run, check, live, engine, connectedAt]);
 
   // Gone with the shell: nothing the run left waiting acts, an Undo under way included, and no
   // press acts later.

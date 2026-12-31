@@ -13,7 +13,7 @@ import {
 } from "@clawtrate/core";
 import { actionKey } from "../../../../packages/ui/src/actions/view-state.ts";
 import { clawtrateToolRow } from "../../../../packages/ui/src/live.ts";
-import { rememberedItem } from "../../../../packages/ui/src/memory/memory-groups.ts";
+import { NOTHING_SAVED, rememberedItem } from "../../../../packages/ui/src/memory/memory-groups.ts";
 import {
   differsLine,
   receiptLine,
@@ -23,7 +23,7 @@ import {
 
 export const MEMORY_WORDS = {
   title: "Memory",
-  nothing: "Nothing saved yet.",
+  nothing: NOTHING_SAVED,
   /** A task's notes whose task the app no longer lists, as the Mac names it. */
   aConversation: "A conversation",
   count: (n: number) => (n === 1 ? "1 memory" : `${n} memories`),
@@ -32,7 +32,7 @@ export const MEMORY_WORDS = {
   add: "Add",
   addAboutYou: "Add something about you",
   addRemembers: (bot: string) => `Add something ${bot} remembers`,
-  save: "Save",
+  save: "Save memory",
   cancel: "Cancel",
   forgot: "Forgot",
   undo: "Undo",

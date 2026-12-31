@@ -38,6 +38,7 @@ import {
   View,
 } from "react-native";
 import { ClockRow, ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
+import { useInFront } from "../components/motion.ts";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { NavBarScreen } from "../components/NavBar.tsx";
 import type { SearchBarCommands } from "react-native-screens";
@@ -47,6 +48,8 @@ import {
   SAY_AFTER_MS,
   SEARCH_WORDS,
 } from "../../../../packages/ui/src/search/rules.ts";
+import { findHistory } from "../../../../packages/ui/src/history-page.ts";
+import { useNewMessages } from "../../../../packages/ui/src/search/changed-chats.ts";
 import { stampOf } from "../../../../packages/ui/src/search/files.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { unreadKey, type SeenMap } from "../../../../packages/ui/src/unread.ts";
@@ -120,6 +123,7 @@ export function Search({
   const now_ = useSyncExternalStore(search.subscribe, search.get);
   const query = now_.text.trim();
   const { connection, routines } = state;
+  useNewMessages(state.transcripts, query, now_.generation, search.refreshMessages);
   const stamp = connection.engine && stampOf(connection);
   const [routineRead, retryRoutines] = useKeyedRead(
     stamp ? JSON.stringify(stamp) : null,
@@ -196,11 +200,23 @@ export function Search({
     letGo();
   };
 
+  const foreground = useInFront(true);
+  const cancelCovered = useEffectEvent(cancelOpening);
   useLayoutEffect(() => {
-    search.cover(covered);
+    if (covered && asked.current?.status === "loading") cancelCovered();
+    search.cover(covered || !foreground);
     search.roster(kept);
     search.connection(state.connection);
-  }, [search, state.connection, covered, kept, state.bots, state.tasksByBot, state.showGatewayBot]);
+  }, [
+    search,
+    state.connection,
+    covered,
+    foreground,
+    kept,
+    state.bots,
+    state.tasksByBot,
+    state.showGatewayBot,
+  ]);
   // A new query or connection: the result being read for the one before goes, and its task.
   useEffect(() => {
     asked.current = null;
@@ -332,6 +348,30 @@ export function Search({
     }
     const outcome = openingOutcome(current, botName, open.hit, drawnHere);
     if (outcome === null) return;
+    // A heavy run can leave even a recent hit above the first page. Times can tie.
+    const { key } = open.hit;
+    const page = current.transcripts[key];
+    if (
+      (outcome.status === "earlier" || outcome.status === "missing") &&
+      current.connection.engine &&
+      page &&
+      findHistory(key, page, current.connection.status === "connected") === "searching"
+    ) {
+      const reading = { ...open, reread: true };
+      showOpening(reading);
+      void send({ type: "loadEarlier", key }).then(
+        () => {
+          if (asked.current !== reading) return;
+          const next = client.store.get().transcripts[key];
+          if (next?.hasMore && next.items[0]?.id === page.items[0]?.id)
+            return failedOpen(reading, new Error("Couldn't load earlier messages."));
+          showOpening(open);
+          finishOpening(open);
+        },
+        (error: unknown) => failedOpen(reading, error),
+      );
+      return;
+    }
     if (outcome.status !== "open") {
       letGo();
       return showOpening({ ...open, status: outcome.status, line: outcome.line });
@@ -387,6 +427,7 @@ export function Search({
       open.kind === "routines" ||
       open.kind === "message" ||
       open.kind === "messages" ||
+      open.kind === "older" ||
       open.kind === "latest" ||
       open.kind === "retry-open";
     if (
@@ -459,6 +500,8 @@ export function Search({
         );
         return;
       }
+      case "older":
+        return search.older();
       case "messages": {
         const { action } = open;
         if (action.kind === "retry") return search.retry();

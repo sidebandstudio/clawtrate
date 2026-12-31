@@ -1340,9 +1340,10 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
     names.push(...agentSkillFiles(folder));
     const files: BotFileEntry[] = [];
     const add = (name: string, hash: string | null) => {
-      const entry = entryAt(join(folder, name));
+      // Match readPiece. A floating-point mtime can round up before truncation.
+      const entry = idAt(join(folder, name));
       if (entry !== undefined)
-        files.push({ name, size: entry.size, hash, changedAt: Math.trunc(entry.mtimeMs) });
+        files.push({ name, size: Number(entry.size), hash, changedAt: Number(entry.mtimeMs) });
     };
     for (const name of names) {
       try {

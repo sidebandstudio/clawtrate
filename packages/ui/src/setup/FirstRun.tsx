@@ -52,7 +52,11 @@ import {
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
   NO_PAID_PLAN,
+  openCodePrice,
   SIGN_IN_ACCOUNTS,
+  installs,
+  isOff,
+  startsSignIn,
   stepLine,
   toSetUp,
 } from "./first-run-words.ts";
@@ -93,7 +97,7 @@ interface Done {
     | { press: number; id: string | undefined; before: EngineAgent["lastSignInId"] }
     | undefined;
   command?: boolean;
-  /** Use free models was pressed and not answered yet, or why it was refused. */
+  /** The choice of OpenCode's models is pending, or why it was refused. */
   freeModels?: "pending" | { line: string | undefined } | undefined;
   /** Presses of Sign in on another computer: each starts the sign-in by code. */
   awayPress?: number;
@@ -296,25 +300,12 @@ type Held =
   | { way: "paste"; url: string; expiresAt: number; hello: number; opened: boolean; sent: boolean }
   | { way: "device"; url: string; code: string; expiresAt: number; hello: number };
 
-/** Whether the engine can start the sign-in of `row`'s agent, in any way. */
-const startsSignIn = (row: EngineAgent | undefined): boolean =>
-  row !== undefined && (row.canSignIn || row.signsInBy !== undefined);
-
-/**
- * An agent whose version there runs no bot, too old or not tried yet, or that doesn't start since
- * an update failed: nothing else of it counts.
- */
-const isOff = (row: EngineAgent): boolean =>
-  (row.programNeeds === "runs" || row.programUntried !== undefined || row.updateBroke === true) &&
-  row.state !== "not-found" &&
-  row.state !== "looking";
-
-/** An agent that needs nothing more here: signed in, or its free models are chosen. */
+/** An agent that needs nothing more here: signed in, or its own models are chosen. */
 export const isReady = (row: EngineAgent | undefined): boolean =>
   row !== undefined && !isOff(row) && (row.state === "ready" || row.freeModels === "chosen");
 
-/** The engine found free models or offers a way to install OpenCode. */
-const canOfferFree = (row: EngineAgent): boolean =>
+/** The engine found models that need no account or offers a way to install OpenCode. */
+const canOfferOwnModels = (row: EngineAgent): boolean =>
   row.agent === "opencode" &&
   (row.state === "not-found"
     ? row.canInstall || row.installCommand !== null
@@ -1233,9 +1224,6 @@ export function foldedAgents(
 /** A Set up the page pressed, as `Done` keeps it. */
 type SetUpPress = Pick<Done, "installerRan" | "command"> & { install?: string | undefined };
 
-/** The engine shows an install under way: its installer running, or its own step before or after. */
-const installs = (row: EngineAgent): boolean => row.installing || row.installStep !== undefined;
-
 /**
  * A press as the engine's row has it since: a pending one, once its installer runs, keeps that it
  * ran. One that found another install running, or was never answered, says no more once the row
@@ -1349,7 +1337,7 @@ export function FirstRun({
   repair,
   agents: given,
   accounts,
-  firstAccounts = null,
+  setupAccounts = null,
   limits,
   computer,
   away = false,
@@ -1371,8 +1359,8 @@ export function FirstRun({
   repair?: RunRepair;
   agents: readonly EngineAgent[];
   accounts: readonly GatewayAccount[];
-  /** The accounts and model list read on this connection, before opening New bot. */
-  firstAccounts?: AccountsState | null;
+  /** The accounts and model list read on this connection, for setup and its prices. */
+  setupAccounts?: AccountsState | null;
   limits?: ProviderLimits | undefined;
   /** Where the bots run, as the app says it: "this Mac", "this PC", or the computer's name. */
   computer: string;
@@ -1420,13 +1408,13 @@ export function FirstRun({
   const onStart = () => start(completed);
   const onClose = () => close(completed);
   // Offer account-free models first, then installed agents, then the rest. Keep a row in
-  // its first group so installing it or enabling free models doesn't move it under the pointer.
+  // its first group so installing it or enabling its own models doesn't move it under the pointer.
   const [placed, setPlaced] = useState<Partial<Record<EngineAgentKind, number>>>({});
   const seen = given.filter((each) => each.state !== "looking" && placed[each.agent] === undefined);
   const groups = { ...placed };
   for (const each of seen) {
     if (each.state === "not-found") groups[each.agent] = 1;
-    else if (open === null && each.freeModels === "offered" && canOfferFree(each))
+    else if (open === null && each.freeModels === "offered" && canOfferOwnModels(each))
       groups[each.agent] = -1;
     else groups[each.agent] = 0;
   }
@@ -1447,10 +1435,15 @@ export function FirstRun({
   const [settingUp, setSettingUp] = useState(false);
   if (none && !settingUp) setSettingUp(true);
   // Keep the last answer during a recheck, but never advertise a missing or unusable option.
-  const [offersFree, setOffersFree] = useState(false);
+  const [offersOwnModels, setOffersOwnModels] = useState(false);
   const openCode = given.find((each) => each.agent === "opencode");
-  const freeNow = openCode?.state === "looking" ? offersFree : given.some(canOfferFree);
-  if (freeNow !== offersFree) setOffersFree(freeNow);
+  const price = openCodePrice(setupAccounts?.models ?? []);
+  const free = price === "free";
+  const ownLine = free ? W.freeNoAccount : price === "paid" ? W.priced : W.priceUnknown;
+  const useModels = free ? W.useFreeModels : W.useOwnModels;
+  const offersOpenCode =
+    openCode?.state === "looking" ? offersOwnModels : given.some(canOfferOwnModels);
+  if (offersOpenCode !== offersOwnModels) setOffersOwnModels(offersOpenCode);
   // Opened at the row of an agent that isn't there: unfolded.
   const [more, setMore] = useState(() => opened !== null && folded.includes(opened));
   /** While the folded rows go, after More agents closed. */
@@ -1534,11 +1527,6 @@ export function FirstRun({
     setQueue(queue.filter((each) => each !== open));
   }
 
-  // An install goes on when the page is left: opened again, it shows that row at its step.
-  const left =
-    open === null ? agents.find((each) => each.state === "not-found" && installs(each)) : undefined;
-  if (left !== undefined) setOpen(left.agent);
-
   const install = (agent: EngineAgentKind) => {
     setOpen(agent);
     const row = find(agent);
@@ -1569,6 +1557,13 @@ export function FirstRun({
       (row.signingIn || was === "pending" || was === "started" || was === "running")
     );
   };
+  // Installs and local sign-ins keep going when the page is left.
+  if (open === null) {
+    const left =
+      agents.find((each) => each.state === "not-found" && installs(each)) ??
+      agents.find((each) => waitsHere(each) && !stops.of(each.agent));
+    if (left) setOpen(left.agent);
+  }
   /** The person's own Cancel ended the last one, and nothing has ended or waits since. */
   const cancelledHere = (row: EngineAgent) => {
     const own = done[row.agent]?.cancelled;
@@ -1676,7 +1671,7 @@ export function FirstRun({
   };
 
   // One that can run a bot: ready, or one set up by hand that is there with nothing said of its
-  // sign-in, which its row shows as Installed. One with only free models needs them chosen first.
+  // sign-in, which its row shows as Installed. OpenCode with only its own models needs them chosen first.
   const usable = agents.filter(
     (each) =>
       isReady(each) ||
@@ -1704,10 +1699,14 @@ export function FirstRun({
       .join(" ");
   // One is ready: a look at the others later says nothing of setting one up.
   if (ready && settingUp) setSettingUp(false);
-  /** The one white button before one is Ready: the open row's step, else the first row's. */
-  const lead = ready
-    ? null
-    : (open ?? listed.find((each) => each.state !== "looking" && !doneHere(each))?.agent);
+  // A choice beside a program in New bot goes straight to its steps. Keep the other
+  // programs available to the checks for plans and sign-ins, even when only one is shown.
+  const direct = fromNewBot && opened !== null ? find(opened) : undefined;
+  const lead = direct
+    ? direct.agent
+    : ready
+      ? null
+      : (open ?? listed.find((each) => each.state !== "looking" && !doneHere(each))?.agent);
 
   // Bring your bots over: shown when bots are found; also when OpenClaw there has none, on a
   // machine's ready page or with Choose folder on this Mac. It opens once one agent is ready.
@@ -1788,6 +1787,13 @@ export function FirstRun({
       </OtherWays>
     );
 
+  const awaitingInstall = (row: EngineAgent) =>
+    row.state === "not-found" &&
+    row.canInstall &&
+    !installs(row) &&
+    !row.installUnfinished &&
+    done[row.agent]?.install === undefined;
+
   const openSteps = (row: EngineAgent): ReactNode => {
     const { agent } = row;
     const facts = AGENT_FACTS[agent];
@@ -1807,7 +1813,25 @@ export function FirstRun({
           </OtherWays>
         );
       let first: ReactNode;
-      if (installing)
+      if (awaitingInstall(row))
+        first = (
+          <Step
+            n={1}
+            at="now"
+            title={W.install(facts.name)}
+            line={agent === "claude" ? W.notHere(computer) : toSetUp(agent, computer)}
+            action={
+              <Button
+                primary={primary}
+                label={W.install(facts.name)}
+                onClick={() => install(agent)}
+              >
+                Install
+              </Button>
+            }
+          />
+        );
+      else if (installing)
         first = (
           <Step
             n={1}
@@ -1886,7 +1910,7 @@ export function FirstRun({
           <Step
             n={2}
             at="later"
-            title={agent === "opencode" ? W.useFreeModels : W.signIn}
+            title={agent === "opencode" ? W.useOwnModels : W.signIn}
             line={installing && startsSignIn(row) ? W.signInLater(facts.account) : undefined}
           />
         </>
@@ -1907,9 +1931,12 @@ export function FirstRun({
     if (row.freeModels !== undefined) {
       const refused = typeof mine.freeModels === "object" && mine.freeModels.line;
       second = (
-        <Step n={2} at="now" title={W.useFreeModels} line={W.freeModelsLine}>
+        <Step n={2} at="now" title={useModels} line={free ? undefined : ownLine}>
+          <p className="fr-line">{W.freeModelsLine}</p>
           {fromNewBot && (
-            <p className="fr-line">Free models will be available to all bots on {computer}.</p>
+            <p className="fr-line">
+              {free ? "Free models" : "These models"} will be available to all bots on {computer}.
+            </p>
           )}
           {refused && (
             <p className="fr-line" role="alert">
@@ -1922,7 +1949,7 @@ export function FirstRun({
               disabled={mine.freeModels === "pending"}
               onClick={() => chooseFreeModels(agent)}
             >
-              {fromNewBot ? "Enable free models" : W.useFreeModels}
+              {fromNewBot ? (free ? "Enable free models" : "Enable these models") : useModels}
             </Button>
           </div>
           {ownSignIn(
@@ -2053,7 +2080,8 @@ export function FirstRun({
 
   /**
    * An agent set up by hand where the engine can't: not on the computer, or signed out, its row
-   * says what to run and shows that command, with Check again; there and usable, it is ready.
+   * says what to run and shows that command, with Check again; there and usable, it is ready. Any
+   * agent that no bot runs on there has this row too.
    */
   const byHandRow = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
@@ -2130,20 +2158,16 @@ export function FirstRun({
       (state === "not-found" && row.canInstall) ||
       (state === "not-signed-in" && startsSignIn(row)) ||
       row.freeModels !== undefined;
-    if (BY_HAND.includes(agent) && (!byEngine || isOff(row))) return byHandRow(row, fold);
+    if (isOff(row) || (BY_HAND.includes(agent) && !byEngine)) return byHandRow(row, fold);
     const facts = AGENT_FACTS[agent];
     const setUpLabel = `${W.setUp} ${facts.name}`;
-    const mine = done[agent] ?? {};
-    // A row with nothing under way and nothing to say shows its Set up again.
-    const idle =
-      state === "not-found" &&
-      row.canInstall &&
-      !installs(row) &&
-      !row.installUnfinished &&
-      mine.install === undefined;
-    // Keep the open row for a retry, but an unfinished check cannot confirm installation.
+    // In New bot, show the first step before Install is pressed. An unfinished
+    // check still needs Check again, and a missing plan is never a sign-in step.
     const isOpen =
-      open === agent && !isReady(row) && state !== "looking" && state !== "unchecked" && !idle;
+      (direct === row || (open === agent && !awaitingInstall(row))) &&
+      !doneHere(row) &&
+      state !== "looking" &&
+      state !== "unchecked";
     const step = row.state === "not-found" ? 1 : 2;
     const warning = warningFor(agent);
     let line: ReactNode;
@@ -2153,7 +2177,8 @@ export function FirstRun({
     else if (isReady(row) && warning) {
       line = <span role="status">{warning}</span>;
     } else if (isReady(row)) {
-      line = row.freeModels === "chosen" ? W.usesFreeModels : plan(agent);
+      line =
+        row.freeModels === "chosen" ? (free ? W.usesFreeModels : W.usesOwnModels) : plan(agent);
       end = (
         <span className="fr-state fr-ready" role="status">
           <i className="fr-dot" data-tone="ok" />
@@ -2184,8 +2209,8 @@ export function FirstRun({
           {W.signIn}
         </Button>
       );
-    } else if (row.freeModels === "offered" && canOfferFree(row)) {
-      line = W.freeNoAccount;
+    } else if (row.freeModels === "offered" && canOfferOwnModels(row)) {
+      line = ownLine;
       end = (
         <Button primary={lead === agent} label={setUpLabel} onClick={() => setOpen(agent)}>
           {W.setUp}
@@ -2324,6 +2349,29 @@ export function FirstRun({
     );
   }
 
+  if (direct)
+    return (
+      <Dialog kind="page" labelledBy="first-run-title" onClose={onClose} testId="first-run">
+        <div className="fr-page">
+          <div className="fr-part">
+            <h2 id="first-run-title" tabIndex={-1} className="wbl-part">
+              {W.setUp} {AGENT_FACTS[direct.agent].name}
+            </h2>
+            {away && <span className="fr-note">{W.on(computer)}</span>}
+          </div>
+          <ul className="fr-card" ref={rows}>
+            {rowOf(direct)}
+          </ul>
+          <div className="fr-foot">
+            <span className="fr-sp" />
+            <Button primary={isReady(direct)} onClick={onClose}>
+              {W.done}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    );
+
   return (
     <Dialog kind="page" labelledBy="first-run-title" onClose={onClose} testId="first-run">
       <div className="fr-page">
@@ -2358,14 +2406,14 @@ export function FirstRun({
             title={W.welcome}
             lead={
               none || (settingUp && !ready)
-                ? W.leadNone(freeNow, folded)
-                : freeNow
-                  ? W.leadFree
+                ? W.leadNone(offersOpenCode, folded)
+                : offersOpenCode
+                  ? W.leadOpenCode
                   : W.lead
             }
             answer={
               first && !fromNewBot && !agents.some((row) => row.state === "looking")
-                ? firstAnswer(usable, computer, firstAccounts, now, saved, warnings)
+                ? firstAnswer(usable, computer, setupAccounts, now, saved, warnings)
                 : null
             }
             gateway={gateway}

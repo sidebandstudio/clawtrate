@@ -114,15 +114,15 @@ public final class ClawtrateWidgetsModule: Module {
     }
 
     AsyncFunction("activity") { (engineId: String, botId: String, taskId: String, turnId: String, state: String, since: Double, mayStart: Bool) async throws -> Bool in
-      guard #available(iOS 17, *), let state = RunState(rawValue: state) else { return false }
+      guard #available(iOS 17, *), let shown = RunState(rawValue: state == "replaced" ? "stopped" : state) else { return false }
       let attributes = BotActivity(engineId: engineId, botId: botId, taskId: taskId, turnId: turnId)
-      let content = ActivityContent<BotActivity.ContentState>(state: .init(state: state, since: since), staleDate: Date().addingTimeInterval(3600))
+      let content = ActivityContent<BotActivity.ContentState>(state: .init(state: shown, since: since), staleDate: Date().addingTimeInterval(3600))
       // Older engines only identify a running task.
       let run = Run.activities.first {
         $0.attributes.engineId == engineId && $0.attributes.turnId == turnId &&
           (!turnId.isEmpty || $0.attributes.taskId == taskId)
       }
-      if state == .working || state == .needsYou {
+      if shown == .working || shown == .needsYou {
         if let run {
           await run.update(content)
         } else {
@@ -135,7 +135,7 @@ public final class ClawtrateWidgetsModule: Module {
           for run in old { await run.end(nil, dismissalPolicy: .immediate) }
         }
       } else {
-        await run?.end(content, dismissalPolicy: .after(Date().addingTimeInterval(30)))
+        await run?.end(content, dismissalPolicy: state == "replaced" ? .immediate : .after(Date().addingTimeInterval(30)))
       }
       return true
     }

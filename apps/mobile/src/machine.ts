@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { engineMachine } from "../../../packages/ui/src/format.ts";
+import { watchMachine } from "./engine.ts";
 import { phoneMachine } from "./presentation/gateway-state.ts";
 import { useRuntime, type Runtime } from "./runtime.ts";
 
@@ -11,7 +12,7 @@ const unchanging = () => () => {};
 export function useMachine(): string | undefined {
   const runtime = useRuntime();
   const { client, engine } = runtime;
-  const name = useSyncExternalStore(engine ? client.store.subscribe : unchanging, () =>
+  const name = useSyncExternalStore(engine ? watchMachine(client.store) : unchanging, () =>
     engine ? engineMachine(client.store.get().connection) : undefined,
   );
   return sharedMachineLabel(runtime) ?? name;

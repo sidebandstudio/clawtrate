@@ -203,12 +203,43 @@ it("#6980: on this Mac, an agent that isn't there has Set up, which opens its ow
   expect(at.rowText()).toContain("Not on this Mac");
   await at.press(at.setUp());
   expect(at.asked).toEqual([{ open: "opencode", from: "new-bot" }]);
-  // Its row is there without opening More agents, with the page's own Set up, and nothing is
-  // installed before that is pressed.
-  expect(at.rows()).toEqual(["codex", "opencode"]);
+  expect(at.rows()).toEqual(["opencode"]);
+  expect(at.button("Set up")).toBeUndefined();
   expect(at.sent).toEqual([]);
-  await at.press(at.button("Set up"));
+  await at.press(at.button("Install"));
   expect(at.sent).toEqual([{ type: "installAgent", agent: "opencode" }]);
+});
+
+it("#7491: Set up opens just the chosen program's steps and Done returns without installing", async () => {
+  typed();
+  const state = stateOf("not-found");
+  const at = await open({
+    ...state,
+    engineAgents: [...state.engineAgents!, agent("claude", "not-found")],
+    accounts: {
+      ...state.accounts,
+      accounts: [...state.accounts.accounts, account("claude:claude", { status: "not-found" })],
+    },
+  });
+  await at.press(at.all((props) => props["aria-label"] === "Set up Claude Code")[0]);
+  expect(at.rows()).toEqual(["claude"]);
+  expect(at.all((props) => props.className === "fr-steps", "ol")).toHaveLength(1);
+  expect(at.button("Set up")).toBeUndefined();
+  const row = () => at.all((props) => props["data-agent"] === "claude", "li")[0]!;
+  expect(words(row()).match(/Needs a paid Claude plan/g)).toHaveLength(1);
+  for (const [status, line] of [
+    ["unchecked", "Couldn't check Claude Code."],
+    ["needs-plan", "Needs a paid plan"],
+  ] as const) {
+    await at.now({ ...state, engineAgents: [...state.engineAgents!, agent("claude", status)] });
+    expect(words(row())).toContain(line);
+    expect(at.button("Check again")).toBeDefined();
+    expect(at.all((props) => props.className === "fr-steps", "ol")).toHaveLength(0);
+  }
+  await at.press(at.button("Done"));
+  expect(at.sent).toEqual([]);
+  expect(at.chosen()).toEqual([CODEX]);
+  expect(at.all((props) => props.value === "Plan a walk.", "textarea")).toHaveLength(1);
 });
 
 it("#6980: on another computer the row names that one, and Set up opens that computer's agents", async () => {
@@ -332,17 +363,34 @@ it("#8095: setup keeps the previous choice when the program needs an update to a
   expect(at.chosen()).toEqual([CODEX]);
 });
 
-it("#8095: setup returns the program made ready in another row", async () => {
+it("#8095: the full setup list returns the program made ready in another row", async () => {
   typed();
   const start = stateOf("not-found");
   const claude = "claude:claude";
-  start.engineAgents = [...start.engineAgents!, agent("claude", "not-signed-in")];
-  const at = await open(start);
-  await at.press(at.setUp());
+  // With no program ready, New bot offers the whole list as well as each program's own steps.
+  const at = await open({
+    ...start,
+    engineAgents: [
+      agent("codex", "not-found"),
+      agent("opencode", "not-found"),
+      agent("claude", "not-signed-in"),
+    ],
+    accounts: {
+      ...start.accounts,
+      accounts: start.accounts.accounts.map((each) => ({ ...each, status: "not-found" as const })),
+    },
+  });
+  await at.press(at.button("Set up an agent"));
+  expect(at.asked).toEqual([{ open: null, from: "new-bot" }]);
+  expect(at.rows()).toEqual(expect.arrayContaining(["codex", "claude"]));
   await at.press(at.button("Sign in"));
   await at.now({
     ...start,
-    engineAgents: [...start.engineAgents.slice(0, 2), agent("claude", "ready")],
+    engineAgents: [
+      agent("codex", "ready"),
+      agent("opencode", "not-found"),
+      agent("claude", "ready"),
+    ],
     accounts: {
       ...start.accounts,
       accounts: [...start.accounts.accounts, account(claude)],

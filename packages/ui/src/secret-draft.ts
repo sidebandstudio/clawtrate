@@ -3,6 +3,7 @@
 // it, and they are for this page alone (`isSecretDraft`), until the box is empty. A message begun
 // before the question came is none of it: it is set aside, kept as it stood, until nothing asks for
 // a secret any more or the box is cleared.
+import { trimTyped } from "@clawtrate/core";
 import {
   both,
   isSecretDraft,
@@ -107,7 +108,7 @@ export function writeWords(key: string, words: string, how: Written): void {
   // Where some of the message was changed and nothing says to what, it may still be there.
   const unsure = !sure && stood.slice(from, rest).includes(true);
   // Only where its place is told: else nothing says which of these words are the message.
-  if (message && sure) setAside(key, words.slice(from, until).trim(), true);
+  if (message && sure) setAside(key, trimTyped(words.slice(from, until)), true);
   // A message, or the answer to another question, holds the answer back.
   const other = message === true || (answers !== null && answers !== to);
   secrets.set(key, {
@@ -168,7 +169,7 @@ function wentOut(key: string, words: string): void {
 export function stillHolds(key: string, words: string): boolean {
   if (words === "") return true;
   const beside = `\n${earlierWords(key)}\n`;
-  if ([words, words.trim()].some((each) => beside.includes(`\n${each}\n`))) return true;
+  if ([words, trimTyped(words)].some((each) => beside.includes(`\n${each}\n`))) return true;
   return !secretAt(key) && readDraft(key).startsWith(words);
 }
 /** The box of `key` without the message `words` at its start. A secret answer there stays whole. */
@@ -179,7 +180,9 @@ export function withoutSent(key: string, words: string): string {
   const stood = secretAt(key)?.stood;
   // Beside one, only what is the message for certain is taken out.
   if (stood && (stood.slice(0, words.length).includes(false) || /^\S/.test(rest))) return box;
-  return rest.replace(/^\s+/, "");
+  const next = trimTyped(rest);
+  // Its last space stays: the person may be typing on.
+  return next && next + rest.slice(rest.trimEnd().length);
 }
 
 /** Whether the browser keeps this page's own words for `key`: not another window's, nor older ones. */

@@ -304,6 +304,8 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_TASK_NOTIFY_CHOICES` tasks' own settings, three ids of at most `MAX_NOTIFY_GATEWAY_ID_CHARS` and `MAX_NOTIFY_TASK_ID_CHARS` each; a new one beyond it is refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>shown":
     "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed, closed or its request no longer waits, but on Windows a closed one stays as it stays in Action Center; on macOS also at most `MAX_REQUESTS_KEPT` questions' and approvals', an earlier launch's included",
+  "apps/desktop/src/main/notifications.ts:startNotifications>early":
+    "at most `MAX_REQUESTS_KEPT` notices while the switches are unread, oldest dropped first, cleared on a successful read or quit",
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast; one whose request no longer waits is dropped",
   "apps/desktop/src/main/notifications.ts:startNotifications>ending":
@@ -423,6 +425,14 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/engine/login-path.ts:NAMES": "static, the four names read from a login shell",
   "apps/desktop/src/engine/login-path.ts:DEBUG_TRAP_SHELLS": "static, five shell names",
   "apps/desktop/src/engine/mode.ts:REAL_KINDS": "static, the two agent kinds a run may name",
+  "apps/desktop/src/main/update/computer-versions.ts:computerVersions>saved":
+    "last known version for offline homes, one per current home plus homes awaiting discovery from the 256 KiB file, removed when a known home goes away",
+  "apps/desktop/src/main/update/computer-versions.ts:computerVersions>previous":
+    "to tell a removed home from one still loading, only the home ids from the last observation",
+  "apps/desktop/src/main/update/computers.ts:startUpdateList>checks":
+    "to avoid repeat calls on reconnect, one entry per engine start asked since the last desktop feed read, cleared on the next read or close",
+  "apps/desktop/src/main/update/computers.ts:startUpdateList>seen":
+    "to join dropped routes and date disconnects, the last live start and version per current home, pruned at every observation",
   "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",
   "apps/desktop/src/main/update/windows-feed.ts:ROOT_FIELDS":
     "static, the fields a Windows feed has",
@@ -543,6 +553,8 @@ const ALLOWED: Record<string, string> = {
     "one time per pairing whose sidebar was written this launch",
   "apps/desktop/src/host/saved-view.ts:savedViews>from":
     "one per chat record written, until its task is no longer listed or its pairing goes",
+  "apps/desktop/src/host/saved-view.ts:savedViews>heard":
+    "one number or null per pairing whose engine said its chats changed, until the pairing is cleared or forgotten",
   "apps/desktop/src/host/this-mac.ts:UPDATES_OVER":
     "static, the five engine states an update shows over",
   "apps/desktop/src/host/this-mac.ts:NOT_LATER":

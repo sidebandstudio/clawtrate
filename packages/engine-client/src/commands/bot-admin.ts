@@ -365,12 +365,16 @@ export const BOT_ADMIN_COMMANDS = {
       heldTo(client, command.stamp);
       const picture = pictureOf(command.avatar);
       if (picture === null) throw new Error("That isn't a picture.");
-      // Saved only while the engine has the picture Edit picture opened on.
-      if (command.read !== undefined && (await pictureNow(client, botId)) !== command.read) {
+      // Take the revision before the read: a newer shell can arrive while its answer is on the way.
+      const was = command.read === undefined ? undefined : client.bot(botId)?.pictureRev;
+      if (
+        command.read !== undefined &&
+        (command.read !== command.expected || (await pictureNow(client, botId)) !== command.read)
+      ) {
         throw new Error(PICTURE_REFUSED["picture-changed"]);
       }
       const sent = pictureDigest(command.avatar);
-      await client.command("bot.picture", { botId, picture });
+      await client.command("bot.picture", { botId, picture, was });
       // Read back after each change the shell shows, until the file is the one sent or failed.
       for (;;) {
         if ((await pictureNow(client, botId)) === sent) return { confirmed: true };
