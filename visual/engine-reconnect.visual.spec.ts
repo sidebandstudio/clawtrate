@@ -258,7 +258,11 @@ test.describe("This Mac's own engine away", () => {
         );
         await expect(strip(page)).not.toHaveAttribute("data-scene");
         await expect(strip(page).getByRole("button")).toHaveText(["Try again"]);
+        // Over the message box.
+        const waits = page.locator(".saved-wait");
+        await expect(waits).toHaveText("This bot can't answer until the disk has room.");
         await expect(box).toHaveText("Not sent yet");
+        await expect(box).toBeEditable();
         await expect(page.getByTestId("transcript-turn")).not.toHaveCount(0);
         await picture(page, `engine-reconnect-disk-full-dark-${size.name}.png`);
 
@@ -293,6 +297,7 @@ test.describe("This Mac's own engine away", () => {
         // The host's own answer to it: it tries.
         await thisMac(page, { status: "reconnecting" });
         await expect(strip(page).locator("strong")).toHaveText("Connecting to this Mac…");
+        await expect(waits).toHaveText("Can't reach this bot's computer right now.");
         await page.evaluate(() =>
           (
             window as unknown as { clawtrateFixture: { release(): void } }

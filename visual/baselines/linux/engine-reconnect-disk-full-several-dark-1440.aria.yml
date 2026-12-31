@@ -124,7 +124,7 @@
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - status
-  - status: Can't reach this bot's computer right now.
+  - status: This bot can't answer until the disk has room.
   - button "Attach files"
   - textbox "Message Otto": Not sent yet
   - button "Send" [disabled]
