@@ -112,8 +112,10 @@ function useElsewhere(others: readonly Runtime[]): readonly Elsewhere[] {
       const { connection } = state;
       if (connection.status !== "connected") return [];
       const was = last.current.find((each) => each.generation === generation);
+      const on = machineLabel(machine);
       if (
         was &&
+        was.on === on &&
         was.state.bots === state.bots &&
         was.state.tasksByBot === state.tasksByBot &&
         was.state.discovery === state.discovery &&
@@ -123,7 +125,7 @@ function useElsewhere(others: readonly Runtime[]): readonly Elsewhere[] {
         return [was];
       const seen = readsOn(loadReads(READS_STORE), connection.gatewayId);
       const local = arrangements.get(connection.gatewayId);
-      return [{ generation, on: machineLabel(machine), state, seen, local, redact, redactExcerpt }];
+      return [{ generation, on, state, seen, local, redact, redactExcerpt }];
     });
     if (now.length !== last.current.length || now.some((each, i) => each !== last.current[i]))
       last.current = now;

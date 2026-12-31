@@ -215,7 +215,7 @@ function forge(task: Partial<Task>) {
     ...{ redact: (text: string) => text, redactExcerpt: (text: string) => text },
   } as unknown as Runtime;
   machines.set([other]);
-  return { store, other };
+  return { store, other, machines };
 }
 
 const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn(), measureInWindow: () => {} };
@@ -412,6 +412,17 @@ describe("the search screen on the engine", () => {
       store.set({ ...store.get(), discovery: { ...discovery, status: "ready", partial: false } }),
     );
     expect(textOf(one(renderer, "search-status"))).toContain("No results for “zebra”.");
+  });
+
+  it("#8911: another computer's results take its new name once one of the same name is forgotten", async () => {
+    const { other, machines } = forge({});
+    machines.set([{ ...other }, other]);
+    const { renderer } = await searchOn(undefined, undefined, [other]);
+    await type(renderer, "moss");
+    expect(options(renderer)).toEqual(["Bot Moss, on Forge 2"]);
+    machines.set([other]);
+    await type(renderer, "Moss");
+    expect(options(renderer)).toEqual(["Bot Moss, on Forge"]);
   });
 
   it("#8910: a settled chat that reopens after the words changed, or after Cancel, doesn't open", async () => {

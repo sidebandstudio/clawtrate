@@ -717,16 +717,16 @@ function Screens({
     if (!receiveTap || !tap || missing || !multiple || target !== runtime) return;
     const { connection } = state;
     const { status, retryAt, error } = connection;
+    const refused = status === "error" && error?.code !== DEVICE_SESSION_ENDED;
     if (tried.current?.tap !== tap) {
       tried.current = { tap, last: connection, said: false };
-      if (status === "reconnecting") void send({ type: "retry" }).catch(() => {});
+      if (refused || status === "reconnecting") void send({ type: "retry" }).catch(() => {});
     }
     const { last, said } = tried.current;
     tried.current.last = connection;
-    const failed =
-      status === "error"
-        ? error?.code !== DEVICE_SESSION_ENDED
-        : status === "reconnecting" && last.status !== "connected" && last.retryAt !== retryAt;
+    const failed = refused
+      ? last.error !== error
+      : status === "reconnecting" && last.status !== "connected" && last.retryAt !== retryAt;
     if (said || !failed || engineView !== "cant-reach") return;
     tried.current.said = true;
     Alert.alert(`Can’t reach ${machineInside(target)}.`, "The chat will open when it reconnects.");
@@ -738,7 +738,7 @@ function Screens({
       : null;
   /** A tap still waiting for its computer never moves a person who has gone on. */
   const goneOn = () => {
-    if (receiveTap && target === runtime && !tappedTo) setTap(null);
+    if (stackName !== "deleteBot" && (!target || target === runtime) && !tappedTo) setTap(null);
   };
   useEffect(() => {
     if (!tappedTo) return;
