@@ -2021,7 +2021,8 @@ function leaveOutOfNotes(db: DatabaseSync, turnId: string): void {
     .all(String(message.task_id));
   for (const { id, task_id: taskId, line_json: line } of lines) {
     const { ifStopped, ...note } = JSON.parse(String(line)) as ChatNote;
-    if (ifStopped?.id !== message.id) continue;
+    if (ifStopped === undefined) continue;
+    if (ifStopped.id !== message.id) continue;
     const read = note.read.filter((each) => each.id !== message.id);
     db.prepare("UPDATE messages SET line_json = ? WHERE id = ?").run(
       JSON.stringify({ ...note, read, said: ifStopped.said }),
