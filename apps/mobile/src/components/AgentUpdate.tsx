@@ -10,8 +10,8 @@ import {
   type Store,
 } from "@clawtrate/core";
 import { RNHostView } from "@expo/ui/swift-ui";
-import { useEffect, useRef, useSyncExternalStore } from "react";
-import { AccessibilityInfo, AppState, useWindowDimensions, View } from "react-native";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { AccessibilityInfo, AppState, Pressable, useWindowDimensions, View } from "react-native";
 import { updateToAsk } from "../../../../packages/ui/src/bots/words.ts";
 import { copiedWords } from "../../../../packages/ui/src/cards/raw-format.ts";
 import { machineName } from "../../../../packages/ui/src/format.ts";
@@ -28,9 +28,10 @@ import { useOpenedOn } from "../gateway-read.ts";
 import { shownCommand } from "../presentation/connect-words.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
 import { copyAndSay } from "../screens/SelectText.tsx";
-import { FONTS, S, stacked, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { ChevronIcon } from "./icons.tsx";
 import { SettingsDivider } from "./SettingsRows.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, Txt, foldState } from "./ui.tsx";
 
 type Programs = Pick<
   ClawtrateState,
@@ -65,15 +66,16 @@ export function AgentUpdate({
   state,
   row,
   subject,
+  grouped = false,
   busy = false,
 }: {
   state: Programs;
   row: EngineAgent;
   subject?: HelpSubject;
+  grouped?: boolean;
   busy?: boolean;
 }) {
   const { client, send, redact } = useRuntime();
-  const { c } = useTheme();
   const stack = stacked(useWindowDimensions().fontScale);
   const { agent } = row;
   const { name } = AGENT_FACTS[agent];
@@ -168,7 +170,7 @@ export function AgentUpdate({
   const body = (
     <View
       testID={`agent-update-${agent}`}
-      style={{ gap: S["space-2"], ...(!subject && { padding: S["space-4"] }) }}
+      style={{ gap: S["space-2"], ...(grouped && { padding: S["space-4"] }) }}
     >
       <Txt size={S["text-sm"]} color={allowed && failed ? "danger" : "text-muted"}>
         {words ?? first}
@@ -190,36 +192,14 @@ export function AgentUpdate({
       )}
       {allowed && byHand && (
         <>
-          <Txt size={S["text-sm"]} color="text-muted">
-            {byHand.line}
-          </Txt>
-          {command !== undefined && (
-            <View
-              style={{
-                // Beside Copy, a long command runs off Get help's native row instead of wrapping.
-                alignItems: stack ? "stretch" : "flex-start",
-                gap: S["space-2"],
-                padding: S["space-3"],
-                borderRadius: S["radius-sm"],
-                backgroundColor: c["bg-inset"],
-              }}
-            >
-              <Txt
-                size={S["text-sm"]}
-                accessibilityLabel={command}
-                style={{ fontFamily: FONTS.mono, alignSelf: "stretch" }}
-              >
-                {shownCommand(command)}
-              </Txt>
-              <Button
-                label={W.copy}
-                spoken={`${W.copy} ${command}`}
-                small
-                large={stack}
-                testID={`update-copy-${agent}`}
-                onPress={() => void copyAndSay(command, copiedWords("command"))}
-              />
-            </View>
+          {command === undefined ? (
+            <Txt size={S["text-sm"]} color="text-muted">
+              {byHand.line}
+            </Txt>
+          ) : (
+            <OtherWays testID={`update-other-ways-${agent}`} line={byHand.line}>
+              <AgentCommand command={command} testID={`update-copy-${agent}`} />
+            </OtherWays>
           )}
           {!subject && byHand.check && (
             <Button
@@ -237,10 +217,92 @@ export function AgentUpdate({
   );
   return subject ? (
     <RNHostView matchContents={{ vertical: true }}>{body}</RNHostView>
-  ) : (
+  ) : grouped ? (
     <>
       <SettingsDivider />
       {body}
     </>
+  ) : (
+    body
+  );
+}
+
+/** What only the person can do on that computer themselves, closed until it is pressed. */
+export function OtherWays({
+  line,
+  testID,
+  children,
+}: {
+  line: string;
+  testID: string;
+  children?: ReactNode;
+}) {
+  const { c } = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ gap: S["space-2"] }}>
+      <Pressable
+        testID={testID}
+        accessibilityRole="button"
+        accessibilityLabel={W.otherWays}
+        {...foldState(open)}
+        onPress={() => setOpen((was) => !was)}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          alignSelf: "flex-start",
+          gap: S["space-1"],
+          minHeight: TOUCH.taskRow,
+        }}
+      >
+        <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
+          <ChevronIcon color={c["text-muted"]} size={13} />
+        </View>
+        <Txt size={S["text-sm"]} color="text-muted">
+          {W.otherWays}
+        </Txt>
+      </Pressable>
+      {open && (
+        <>
+          <Txt size={S["text-sm"]} color="text-muted">
+            {line}
+          </Txt>
+          {children}
+        </>
+      )}
+    </View>
+  );
+}
+
+export function AgentCommand({ command, testID }: { command: string; testID: string }) {
+  const { c } = useTheme();
+  const stack = stacked(useWindowDimensions().fontScale);
+  return (
+    <View
+      style={{
+        // Beside Copy, a long command runs off Get help's native row instead of wrapping.
+        alignItems: stack ? "stretch" : "flex-start",
+        gap: S["space-2"],
+        padding: S["space-3"],
+        borderRadius: S["radius-sm"],
+        backgroundColor: c["bg-inset"],
+      }}
+    >
+      <Txt
+        size={S["text-sm"]}
+        accessibilityLabel={command}
+        style={{ fontFamily: FONTS.mono, alignSelf: "stretch" }}
+      >
+        {shownCommand(command)}
+      </Txt>
+      <Button
+        label={W.copy}
+        spoken={`${W.copy} ${command}`}
+        small
+        large={stack}
+        testID={testID}
+        onPress={() => void copyAndSay(command, copiedWords("command"))}
+      />
+    </View>
   );
 }

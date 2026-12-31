@@ -10,6 +10,8 @@ import { THREAD_STATE_WORDS } from "../packages/ui/src/thread-links.ts";
 import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
 import {
   BACKUP,
+  type Fixture,
+  TASK,
   LONG_TITLE,
   OPEN,
   onEngine,
@@ -20,6 +22,46 @@ import {
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`A thread link's chip on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
+
+    test("#8805: a Voice link from another app leaves the explanation and no key action", async ({
+      page,
+    }) => {
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await sentWithLinks(page);
+      await page.evaluate((task) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => {
+          const transcript = state.transcripts[task]!;
+          const last = transcript.items.findLast((item) => item.role === "assistant");
+          const text =
+            "Clawtrate on Studio needs a key for dictation. " +
+            `[Open speech key](clawtrate-setting:place/speech-key/${state.connection.gatewayId}/another/openai)`;
+          return {
+            ...state,
+            transcripts: {
+              ...state.transcripts,
+              [task]: {
+                ...transcript,
+                items: transcript.items.map((item) =>
+                  item === last ? { ...item, blocks: [{ kind: "text" as const, text }] } : item,
+                ),
+              },
+            },
+          };
+        });
+      }, TASK);
+      const transcript = page.getByTestId("transcript");
+      await expect(
+        transcript.getByText(
+          "Clawtrate on Studio needs a key for dictation. This link is unavailable in this app.",
+        ),
+      ).toBeVisible();
+      await expect(transcript.getByRole("button", { name: "Open speech key" })).toHaveCount(0);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-voice-elsewhere-dark-${size.name}.png`);
+    });
 
     test("a sent message says what became of the threads it linked", async ({ page }) => {
       await openFixture(page, OPEN);

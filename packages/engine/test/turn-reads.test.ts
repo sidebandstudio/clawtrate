@@ -12,7 +12,6 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { createBot } from "../src/bots/index.ts";
 import { readLine } from "../src/briefs/commands.ts";
 import { freezeBrief } from "../src/briefs/state.ts";
 import { googleAccounts } from "../src/connections/accounts.ts";
@@ -37,7 +36,15 @@ import {
   type From,
 } from "../src/turns/speaker.ts";
 import { googleServer } from "./google-server.ts";
-import { addDevice, addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  addDevice,
+  addPerson,
+  botFolders,
+  createTask,
+  recordPath,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { connect, markOwn, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 /**
@@ -76,7 +83,7 @@ const LEFT_OUT = " Say in your reply what you left out.";
 
 const unasked = (
   who: string,
-  then = "Tell the person both ways: they can ask you in that chat itself, or turn on Ask before changes in your settings.",
+  then = "The person can ask you in that chat or turn on Ask before changes.",
 ) => `This run changes things without asking, so it can't read a chat ${who} wrote in. ${then}`;
 
 /** What an engine leaves for the next one on its home. */
@@ -143,7 +150,7 @@ async function engine({
   else commit("turns.recover", {});
   remote.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
 
-  const home = before?.home ?? tempDir("turn-reads-");
+  const home = before?.home ?? botFolders([BOT, "bot-2"], tempDir("turn-reads-"));
   const endpoint = createToolEndpoint({
     record,
     botsRoot: home,
@@ -251,8 +258,6 @@ async function engine({
     const turnId = begin(send(taskId, from));
     return { taskId, turnId, ...(await session(taskId)) };
   };
-  /** The bot's own folder, for what is written there. */
-  const folder = () => expect(createBot(home, { name: BOT, agent: "codex" }).id).toBe(BOT);
   /** The files the engine keeps with `text` in them. */
   const files = (text: string) =>
     readdirSync(home, { recursive: true, withFileTypes: true })
@@ -314,7 +319,6 @@ async function engine({
     log,
     shown,
     question,
-    folder,
     endpoint,
     files,
     server,
@@ -411,7 +415,6 @@ it("#3617: whose words a turn read is said by name only for one known person", a
 
 it("#3617: a run that read a chat a Member wrote in changes no bot settings and no memory but its task's notes, and the next message can", async () => {
   const e = await engine();
-  e.folder();
   addPerson(e.db);
   const mine = await e.mine();
   expect(await mine.read(e.wrote(OWNERS))).toMatchObject(OK);
@@ -438,7 +441,6 @@ it("#3617: a run that read a chat a Member wrote in changes no bot settings and 
 
 it("#3617: a run that read a chat a Manager wrote in leaves the owner's profile as it is, and changes what a Manager may", async () => {
   const e = await engine();
-  e.folder();
   addPerson(e.db);
   addPerson(e.db, "kit", "manager");
   const mine = await e.mine();
@@ -542,7 +544,6 @@ it("#3617: with no team, a run that read any chat changes what the owner may ask
 
 it("#3617: with no team, a run that read any chat changes its bot's settings, its memory and the profile", async () => {
   const e = await engine();
-  e.folder();
   const mine = await e.mine();
   for (const from of [PHONES, SAMS]) expect(await mine.read(e.wrote(from))).toMatchObject(OK);
   for (const scope of ["personal", "bot", "task"])
@@ -2068,6 +2069,35 @@ describe("#3617: a phone nobody marked", () => {
     await says(false);
     expect(await next()).toEqual([{ ...line, works: "here" }]);
     expect(await e.lines(e.phone, taskId)).toEqual([line]);
+  });
+
+  it("#5913: a refresh cannot keep an old device name above a short opening page", async () => {
+    const e = await onPhone();
+    const mine = await e.mine();
+    const { taskId } = mine;
+    await e.words.message(mine);
+    e.commit("turn.end", { turnId: mine.turnId, status: "finished" });
+    await e.command(e.phone, "message.send", { taskId, text: "Next" });
+    const turnId = e.record.snapshot(taskId).turns.at(-1)!.id;
+    e.commit("turn.begin", { turnId, subscriptionId: "codex" });
+    e.commit("turn.item", {
+      turnId,
+      itemId: "check",
+      kind: "command",
+      title: "check",
+      status: "completed",
+      detail: "x".repeat(512 * 1024),
+    });
+    e.phone.send({ t: "follow", stream: "task", taskId });
+    const next = async () => {
+      for (;;) {
+        const frame = await e.phone.next();
+        if (frame.t === "task.snapshot") return frame;
+      }
+    };
+    expect(await next()).toMatchObject({ earlier: true, messages: [{ text: "Next" }] });
+    await e.ask("device.rename", { deviceId: e.unmarkedId(), name: "Pocket" });
+    expect(await next()).not.toHaveProperty("upToDate");
   });
 
   it("#3617: once it is removed, its line says someone else wrote there, as it can't be marked", async () => {

@@ -8,6 +8,7 @@ import {
   nextOrdinal,
   setAside,
   stopTurn,
+  stopWaiting,
   targetEnded,
 } from "../turns/commands.ts";
 import { stmt } from "../statements.ts";
@@ -171,6 +172,11 @@ export const ASKED_AT = `coalesce((SELECT created_at FROM messages WHERE id = h.
       (SELECT coalesce(started_at, ended_at) FROM items
         WHERE turn_id = h.source_turn_id AND started_task_id = h.task_id), 0)`;
 
+// SQLite trims only spaces by default. Match String.trim() in message_bot and replyWords.
+const REPLY_WHITESPACE =
+  "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007" +
+  "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+
 /** ?1 the chat, ?2 how many. A question left open by a run that ended is no run's wait. */
 export const ASKED_IN_CHAT = `WITH pending AS (
     SELECT old.rowid AS n FROM handoffs old
@@ -186,7 +192,7 @@ export const ASKED_IN_CHAT = `WITH pending AS (
     h.rowid IN pending AS waits,
     CASE WHEN h.tool = 'person' THEN ${HANDED_REPLY}
       ELSE EXISTS (SELECT 1 FROM messages m WHERE m.task_id = h.task_id AND m.turn_id = run.id
-        AND m.role = 'bot' AND (trim(m.text) <> '' OR m.file_json IS NOT NULL)) END AS answered,
+        AND m.role = 'bot' AND trim(m.text, '${REPLY_WHITESPACE}') <> '') END AS answered,
     (SELECT count(*) FROM items i WHERE i.turn_id = run.id AND i.kind <> 'thinking') AS actions
   FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
     LEFT JOIN turns run ON run.id = ${latestAttempt("h")}
@@ -503,11 +509,12 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
    * Stops everyone at work in the chat `taskId`: the lead's run, and each run in the tasks started
    * from it, however deep and from whichever run, one that waits for an approval too. What waits to
    * run is taken back, and so is a retry; an answer or a reply that waits is kept, and given to the
-   * next run there. A message the person has waiting still runs, as after `turn.stop`, and so does
-   * what they started by themselves in a helper's task, with all it led to (`ownWork`). With a team
-   * of people, the chat gets one line that says who stopped it, as after `turn.stop`.
+   * next run there. A run that had begun and waits to go again ends as stopped, and its message or
+   * request stays. A message the person has waiting that hasn't begun still runs, and so does what
+   * they started by themselves in a helper's task, with all it led to (`ownWork`). With a team of
+   * people, the chat gets one line that says who stopped it, as after `turn.stop`.
    */
-  "botTeam.stop"(state, { payload, from: sender }, newId) {
+  "botTeam.stop"(state, { payload, at: now, from: sender }, newId) {
     const chatId = typeof payload.taskId === "string" ? payload.taskId : "";
     const chat = state.botTeamChat(chatId);
     if (chat?.taskId !== chatId) return { refused: BOT_TEAM_CHAT_GONE };
@@ -522,9 +529,13 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
       const from = (event: NewEvent): NewEvent =>
         inChat ? event : { ...event, payload: { ...event.payload, stoppedFrom: chatId } };
       events.push(...retries.map((retry) => from(cancelled(retry, "stop"))));
-      for (const { turn, kept } of runs) {
-        const queued = turn.status === "queued";
-        const stopped = kept ? { events: [setAside(turn)], effects: [] } : stopTurn(turn);
+      for (const { turn, kept, again } of runs) {
+        const queued = turn.status === "queued" && !again;
+        const stopped = kept
+          ? { events: [setAside(turn)], effects: [] }
+          : again
+            ? stopWaiting(state, turn, now, newId)
+            : stopTurn(turn);
         if (!queued && stopped.events.length > 0) under ??= turn;
         events.push(...stopped.events.map(from));
         effects.push(...stopped.effects);
@@ -536,7 +547,8 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
         // What it did is told where the run was asked for.
         if (stopped.events.length === 0 || handoff?.turnId !== turn.id) continue;
         if (handoff.tool === "message_bot" && handoff.stop === null) {
-          events.push(handoffStop(handoff, queued ? "cancelled" : "pending"));
+          const stop = again ? "stopped" : queued ? "cancelled" : "pending";
+          events.push(handoffStop(handoff, stop));
         } else if (handoff.tool === "person" && queued) {
           events.push(...targetEnded(state, handoff, "stopped"));
         }

@@ -14,6 +14,7 @@ import {
   type MemoryItem,
 } from "@clawtrate/engine/memory-items";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { NOTHING_SAVED } from "./memory-groups.ts";
 import { useBridge } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { knowsHeading, remembersHeading } from "../bots/file-words.ts";
@@ -59,7 +60,7 @@ export const MEMORY_ITEM_CHARS = 300;
 
 export const memoryInfo = (name: string) =>
   `Changes reach ${name}'s new tasks. A task already open keeps what it had.`;
-export const NOTHING_SAVED = "Nothing saved yet.";
+export { NOTHING_SAVED };
 
 export type Item = { file: MemoryDocument; item: MemoryItem };
 export type Draft = {
@@ -136,20 +137,29 @@ export function MemoryText({
 
 /** A list whose rows past the first few wait behind Show all; the button stays where it was.
  * `facts`: rows that open something (`dl.facts`), not items. */
-export function MemoryList({ rows, facts = false }: { rows: ReactNode[]; facts?: boolean }) {
+export function MemoryList<T>(
+  props: { facts?: boolean } & (
+    | { rows: ReactNode[] }
+    | { items: T[]; row: (item: T) => ReactNode }
+  ),
+) {
   const [all, setAll] = useState(false);
-  const shown = all ? rows : rows.slice(0, MEMORY_SHOWN);
+  const { facts } = props;
+  const count = "rows" in props ? props.rows.length : props.items.length;
+  const end = all ? count : MEMORY_SHOWN;
+  const shown =
+    "rows" in props ? props.rows.slice(0, end) : props.items.slice(0, end).map(props.row);
   return (
     <>
       {facts ? <dl className="facts">{shown}</dl> : <ul className="memory-items">{shown}</ul>}
-      {rows.length > MEMORY_SHOWN && (
+      {count > MEMORY_SHOWN && (
         <button
           type="button"
           className="link-button"
           aria-expanded={all}
           onClick={() => setAll(!all)}
         >
-          {all ? "Show fewer" : `Show all ${rows.length}`}
+          {all ? "Show fewer" : `Show all ${count}`}
         </button>
       )}
     </>

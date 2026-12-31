@@ -60,8 +60,16 @@ import type {
 } from "@clawtrate/agents";
 import { BOT_FOLDER } from "./bots/bot.ts";
 import { partsInside, type DiskNames } from "./bots/index.ts";
+import type { LocalWorkHome } from "@clawtrate/core";
+import { shownComputer } from "./computer-name.ts";
 import { hashText, isDeviceName as isWindowsDevice, readSteadyBytes, walk } from "./bots/files.ts";
 import { RECEIVED_FOLDER, receiveFiles } from "./bots/received.ts";
+import {
+  areGivenReferences,
+  referenceFiles,
+  referencesText,
+  type GivenReference,
+} from "./bots/references.ts";
 import {
   type CarriedFile,
   carriedFilesOf,
@@ -113,7 +121,9 @@ export const WORK_FILE = "work.json";
  * its home, and it is removed only for the session it names.
  */
 export const JOINED_FILE = "joined.json";
-/** Held by the one process changing either file; `work`, `work join` and `work leave` can overlap. */
+/** Earlier app joins awaiting only a Leave acknowledgement. Never used to start work. */
+const DEPARTURES_FILE = "departures.json";
+/** Held by the one process changing these files; `work`, `work join` and `work leave` can overlap. */
 export const LOCK_FILE = "work.lock";
 /** A lock this old was left by a process that stopped while it held it. */
 const LOCK_STALE_MS = 10_000;
@@ -163,6 +173,8 @@ const PING = JSON.stringify({ t: "ping" });
 
 /** The home this computer joined, and its session there. */
 export interface Joined {
+  /** The local app accepted this invitation and keeps its link open. */
+  desktop?: true;
   address: string;
   /** The home's engine id, which every welcome must carry. */
   engineId: string;
@@ -512,6 +524,7 @@ function outwardFrom(given: readonly (string | undefined)[]): (event: AgentEvent
         options: event.options.map((option) => ({
           ...option,
           label: asked(option.label, ASK_LABEL_MAX_CHARS),
+          ...(option.description !== undefined && { description: without(option.description) }),
         })),
         ...(event.text !== undefined && { text: without(event.text) }),
       };
@@ -717,7 +730,7 @@ function withKey(given: string): { address: string; key?: string } {
 /** Whether an address is this computer's own, whose engine is known without its key. */
 const isOwn = (address: string): boolean => LOOPBACK.has(new URL(address).hostname);
 
-const isJoined = (kept: Record<string, unknown>): boolean => {
+const isJoined = (kept: Record<string, unknown>): kept is Joined & Record<string, unknown> => {
   const { address, engineId, pin, key, id, token, leaving } = kept;
   if (typeof address !== "string" || !isId(engineId) || !isId(id) || !isToken(token)) return false;
   if ((pin !== undefined && !isPin(pin)) || (key !== undefined && !isPin(key))) return false;
@@ -948,6 +961,8 @@ async function goesOn(
       return false;
     }
     locked(home, () => {
+      signal?.throwIfAborted();
+      if (!readSwitch(home).on) throw new Error(SWITCH_OFF);
       const kept = readJoined(home);
       if (kept === undefined || !sameJoin(kept, joined)) throw new Error(JOINED_MEANWHILE);
       const { pin: _pin, key: _key, ...session } = kept;
@@ -962,7 +977,8 @@ async function goesOn(
 /**
  * Joins the home with a work code its person made, once this computer's switch is on: both are
  * needed. The home must answer as the engine the code came from. A computer works for one home at a
- * time; one that joined already takes a code only from that home, and only with a new key of its.
+ * time. An active join takes a code only from that home, and only with a new key of its.
+ * The app may accept a fresh invitation while its previous Leave awaits confirmation.
  * Resolves with whether the home confirmed the session kept; unconfirmed, it stays kept, and `work`
  * links it, or forgets it once the home says it ended.
  */
@@ -972,6 +988,8 @@ export async function joinHome(
   code: string,
   name: string,
   signal?: AbortSignal,
+  /** Only a local confirmation may turn on work as part of a first join. */
+  desktop = false,
 ): Promise<boolean> {
   const { engineId, pin } = at;
   const { address, key } = withKey(at.address);
@@ -986,9 +1004,16 @@ export async function joinHome(
   };
   // This computer's own address keeps no key: it is checked for the code alone.
   const kept: Reached = isOwn(address) && pin === undefined ? { address } : reached;
+  // A fresh Off during a first join wins even when the switch was already off. Each
+  // switch write replaces the file, so remember which one the person consented over.
+  const switchVersion = () => statSync(join(home, WORK_FILE), { throwIfNoEntry: false })?.ino;
+  const before = desktop ? switchVersion() : undefined;
   const state = readWork(home);
-  if (!state.on) throw new Error(`${SWITCH_OFF} Turn it on first: clawtrate-engine work on`);
-  if (state.home !== undefined) {
+  const replacing = desktop && state.home?.desktop === true && state.home.leaving === true;
+  const fresh = desktop && (!state.home || replacing);
+  if (!state.on && !fresh)
+    throw new Error(`${SWITCH_OFF} Turn it on first: clawtrate-engine work on`);
+  if (state.home !== undefined && !replacing) {
     const known = knownKey(state.home);
     const given = knownKey(kept);
     const renewed = known !== undefined && given !== undefined && given !== known;
@@ -1015,6 +1040,7 @@ export async function joinHome(
     const host = (answer.computer as Record<string, unknown> | undefined)?.host;
     const joined: Joined = {
       ...kept,
+      ...(desktop && { desktop: true as const }),
       engineId,
       id: machine.id,
       token: machine.token,
@@ -1023,18 +1049,43 @@ export async function joinHome(
     try {
       prepareHome(home);
       // The home showed the new key and took the code: the session the code made isn't needed.
-      if (state.home !== undefined && (await goesOn(home, state.home, kept, signal))) {
+      if (
+        !replacing &&
+        state.home !== undefined &&
+        (await goesOn(home, state.home, kept, signal))
+      ) {
         await told(socket, LEAVE);
         return true;
       }
       // Checked again as it is kept: the switch may have turned off, or another join been kept.
       locked(home, () => {
         const now = readWork(home);
-        if (!now.on) throw new Error(`${SWITCH_OFF} Nothing was joined.`);
+        signal?.throwIfAborted();
+        const enable = fresh && !state.on && before === switchVersion();
+        if (!now.on && !enable) throw new Error(`${SWITCH_OFF} Nothing was joined.`);
         if (now.home !== undefined && !(state.home && sameJoin(now.home, state.home))) {
           throw new Error(JOINED_MEANWHILE);
         }
+        if (replacing && now.home) {
+          // Its Leave may already have arrived. Only set aside the exact departure still waiting.
+          if (!now.home.leaving || now.home.desktop !== true || !knownKey(now.home))
+            throw new Error(JOINED_MEANWHILE);
+          writeKept(join(home, DEPARTURES_FILE), {
+            ...departures(home),
+            [joinKey(now.home)]: now.home,
+          });
+        }
+        // Never turn on a previous join, even briefly. A refusal leaves the switch alone.
         writeKept(join(home, JOINED_FILE), joined);
+        if (!now.on) {
+          try {
+            writeKept(join(home, WORK_FILE), { on: true, limit: now.limit });
+          } catch (error) {
+            if (now.home) writeKept(join(home, JOINED_FILE), now.home);
+            else rmSync(join(home, JOINED_FILE));
+            throw error;
+          }
+        }
       });
     } catch (error) {
       // The session the home gave is kept nowhere here, so it is ended there.
@@ -1071,6 +1122,64 @@ async function toldLeft(joined: Joined, signal?: AbortSignal): Promise<boolean> 
   }
 }
 
+function departures(home: string): Record<string, Joined> {
+  return (
+    readKept<Record<string, Joined>>(join(home, DEPARTURES_FILE), (entries) =>
+      Object.entries(entries).every(
+        ([id, old]) =>
+          isObject(old) &&
+          isJoined(old) &&
+          old.desktop === true &&
+          old.leaving === true &&
+          (isPin(old.key) || isPin(old.pin)) &&
+          id === joinKey(old),
+      ),
+    ) ?? {}
+  );
+}
+
+/** A short, key-checked Leave exchange only. No work link, agents, or access to the new join. */
+export async function tellDepartures(home: string, signal: AbortSignal): Promise<void> {
+  for (const [id, old] of Object.entries(departures(home))) {
+    if (signal.aborted) return;
+    // A stop between saving the departure and replacing it leaves the original link responsible.
+    if (sameJoin(readJoined(home), old) || !(await toldLeft(old, signal))) continue;
+    locked(home, () => {
+      const pending = departures(home);
+      if (pending[id]?.token !== old.token) return;
+      delete pending[id];
+      if (Object.keys(pending).length) writeKept(join(home, DEPARTURES_FILE), pending);
+      else rmSync(join(home, DEPARTURES_FILE));
+    });
+  }
+}
+
+/** The join this Mac accepted, including one switched off since. A pending departure takes no work. */
+export function desktopHome(joined: Joined | undefined): LocalWorkHome | null {
+  if (joined?.desktop !== true || joined.leaving) return null;
+  return {
+    id: joinKey(joined),
+    name: shownComputer(joined.name ?? new URL(joined.address).hostname),
+  };
+}
+
+/** The app confirms the exact join under the same lock as a new invitation. Its existing link
+ * delivers the departure, including after a restart if the other computer is away. */
+export function markLeaving(home: string, expected?: LocalWorkHome): Joined {
+  return locked(home, () => {
+    const kept = readJoined(home);
+    if (kept === undefined) throw new Error(NOT_JOINED);
+    if (expected !== undefined) {
+      const current = desktopHome(kept);
+      if (!current || current.id !== expected.id || current.name !== expected.name)
+        throw new Error(JOINED_MEANWHILE);
+      writeKept(join(home, WORK_FILE), { ...readSwitch(home), on: false });
+    }
+    if (kept.leaving !== true) writeKept(join(home, JOINED_FILE), { ...kept, leaving: true });
+    return kept;
+  });
+}
+
 /**
  * Leaves the home: no session here takes work for it from now, and the home is told. The home is
  * forgotten once it confirms; until then it is kept, marked, so `work` can tell it later. Resolves
@@ -1078,12 +1187,7 @@ async function toldLeft(joined: Joined, signal?: AbortSignal): Promise<boolean> 
  */
 export async function leaveHome(home: string, signal?: AbortSignal): Promise<boolean> {
   if (readJoined(home) === undefined) throw new Error(NOT_JOINED);
-  const joined = locked(home, () => {
-    const kept = readJoined(home);
-    if (kept === undefined) throw new Error(NOT_JOINED);
-    if (kept.leaving !== true) writeKept(join(home, JOINED_FILE), { ...kept, leaving: true });
-    return kept;
-  });
+  const joined = markLeaving(home);
   const left = await toldLeft(joined, signal);
   if (left) forget(home, joined);
   return left;
@@ -1106,6 +1210,7 @@ export interface WorkSessionAsked {
   botId: string;
   agent: string;
   instructions: string;
+  references?: GivenReference[];
   /** The bot's own setting; none runs as the agent's program does by default. */
   permissionMode?: PermissionMode;
   /** Every change is asked about, whatever this computer's program is set to. */
@@ -1134,6 +1239,8 @@ export type WorkSessionOwn = Pick<
 >;
 
 export interface WorkOptions {
+  /** A link kept open by the app must never follow a later command-line join. */
+  desktopOnly?: boolean;
   home: string;
   /** This computer's own agents' programs. */
   agents: ReadonlyMap<string, AgentAdapter>;
@@ -1148,6 +1255,8 @@ export interface WorkOptions {
 }
 
 export interface Work {
+  /** Apply a local change immediately, even where file watching is unavailable. */
+  refresh(): void;
   /**
    * A session for one of the home's bots, by this computer's rules alone: refused unless it has
    * joined a home and its switch is on, in the bot's own folder here, with this computer's
@@ -1234,7 +1343,7 @@ export function startWork(options: WorkOptions): Work {
   const workFiles = [
     home,
     ...[
-      ...[WORK_FILE, JOINED_FILE, LOCK_FILE, HOLDER_FILE, LINK_LOCK_FILE],
+      ...[WORK_FILE, JOINED_FILE, DEPARTURES_FILE, LOCK_FILE, HOLDER_FILE, LINK_LOCK_FILE],
       ...[CONVERSATIONS_FILE, PLACED_FILE],
     ].map((name) => join(home, name)),
   ];
@@ -1287,7 +1396,9 @@ export function startWork(options: WorkOptions): Work {
     const toolCalls = new Map<string, { sid: string; resolve: (answer: ToolAnswer) => void }>();
     const moving = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
     /** The files of a message coming in now, for the session its turn starts in: one at a time. */
-    let incoming: { held: Serving; files: readonly CarriedFile[]; parts: Receiving } | undefined;
+    let incoming:
+      | { held: Serving; files: readonly CarriedFile[]; parts: Receiving; fromBot: boolean }
+      | undefined;
     /** Removes what has come of a message's files: `held`'s, or any. */
     const dropIncoming = (held = incoming?.held): void => {
       if (incoming === undefined || incoming.held !== held) return;
@@ -1405,6 +1516,10 @@ export function startWork(options: WorkOptions): Work {
         throw new Said(REFUSED);
       }
       const asked: WorkSessionAsked = { botId, agent, subscription, instructions };
+      if (body.references !== undefined) {
+        if (!areGivenReferences(body.references)) throw new Said(REFUSED);
+        asked.references = body.references;
+      }
       for (const key of ["resumeSessionId", "model", "effort"] as const) {
         const value = body[key];
         if (value === undefined) continue;
@@ -1599,7 +1714,7 @@ export function startWork(options: WorkOptions): Work {
      * this computer names them. Each is read back, and its hash goes to the home.
      */
     const place = (): { id: string; hash: string }[] => {
-      const { held, files, parts } = incoming!;
+      const { held, files, parts, fromBot } = incoming!;
       /** The file being placed or read back: the one it is about when that fails. */
       let about = files[0]!.id;
       try {
@@ -1626,7 +1741,12 @@ export function startWork(options: WorkOptions): Work {
         held.files = new Map(
           files.map(({ id, name, type }, n) => [
             id,
-            { path: at[n]!, name, mimeType: type, inBotFolder: true as const },
+            {
+              path: at[n]!,
+              name,
+              mimeType: type,
+              ...(fromBot ? { fromBot: true as const } : { inBotFolder: true as const }),
+            },
           ]),
         );
         return placed;
@@ -1647,7 +1767,7 @@ export function startWork(options: WorkOptions): Work {
         try {
           const folders = walk(home, [INCOMING_FOLDER, randomUUID()], true)!;
           const parts = receiveParts(folders, files);
-          incoming = { held, files, parts };
+          incoming = { held, files, parts, fromBot: said.fromBot === true };
         } catch (error) {
           throw writeFailed(error, "not-placed", files[0]!.id);
         }
@@ -1807,7 +1927,10 @@ export function startWork(options: WorkOptions): Work {
   };
   const now = (): WorkState | undefined => {
     try {
-      return readWork(home);
+      const state = readWork(home);
+      if (options.desktopOnly && state.home?.desktop !== true)
+        return { on: false, limit: state.limit };
+      return state;
     } catch {
       return undefined;
     }
@@ -1980,6 +2103,8 @@ export function startWork(options: WorkOptions): Work {
           },
           ...(typeof frame.version === "string" && { version: frame.version }),
         };
+        // Reconnecting to deliver a pending departure needs no agent or sign-in lookup.
+        if (refusal(joined) !== undefined) return check();
         // Read each time it is said: what a program can be held to goes by its last look.
         const offered = () =>
           Object.fromEntries(
@@ -1990,7 +2115,14 @@ export function startWork(options: WorkOptions): Work {
         // This computer tells its program to ask when the home's `open` says so (`asksEveryTime`).
         // It takes the files of a message (`takeFiles`), and offers a file its bot sends (`offerIn`).
         // It closes one link before it dials the next, whichever program here does (`holdLink`).
-        const does = { asksWhenTold: true, takesFiles: true, sendsFiles: true, oneLink: true };
+        const does = {
+          asksWhenTold: true,
+          takesFiles: true,
+          takesBotFiles: true,
+          sendsFiles: true,
+          checksReferences: true,
+          oneLink: true,
+        };
         /** Its programs, and whether its limit leaves out full access: said again once that changes. */
         const says = (more: object = {}) => {
           const fullNotAllowed = pastLimit("full-access", now()?.limit ?? null);
@@ -2095,6 +2227,7 @@ export function startWork(options: WorkOptions): Work {
 
   const work: Work = {
     done,
+    refresh: check,
     async move(botIds) {
       const { own, linked, parent, key, takes } = movingTo();
       const ask = (body: Payload) => linked.served.move(body);
@@ -2174,9 +2307,14 @@ export function startWork(options: WorkOptions): Work {
       let session: AgentSession;
       try {
         let timedOut = false;
+        const given =
+          asked.references === undefined
+            ? undefined
+            : referencesText(referenceFiles(cwd, asked.references), true, true);
         const pending = adapter.openSession({
           cwd,
-          instructions: asked.instructions,
+          instructions:
+            given === undefined ? asked.instructions : `${asked.instructions}\n\n${given}`,
           env: { ...env },
           ...(permissionMode && { permissionMode }),
           ...(asked.asksEveryTime === true && { asksEveryTime: true }),

@@ -4,7 +4,9 @@
 
 import {
   commandsSince,
+  endedCommandRuns,
   fileMarks,
+  finishedChanges,
   type Bot,
   type ClawtrateBridge,
   type FileMark,
@@ -14,6 +16,7 @@ import {
 } from "@clawtrate/core";
 import {
   Fragment,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -36,8 +39,10 @@ import {
   WarnIcon,
 } from "../icons.tsx";
 import { hostReadsSave } from "../BotFiles.tsx";
+import { Menu } from "../Menu.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
+import { shortcutKeys } from "../shortcut-keys.ts";
 import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
 import { folderOf, shownFolder, taskFileKey, uncheckedSentence } from "./files-format.ts";
 import { choose, type FileRequest, type StepRef } from "./links.tsx";
@@ -54,7 +59,8 @@ import {
   steppedRequest,
   type ReaderPlace,
 } from "./reader-steps.ts";
-import { comparisonKind } from "./artifact.ts";
+import { folded } from "../menu-rows.ts";
+import { comparisonKind, kindOf } from "./artifact.ts";
 import { isGone, useGoneChanges } from "./cited-place.ts";
 import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
 import {
@@ -205,6 +211,15 @@ export function taskListForm(
   return online ? "loading" : "away";
 }
 
+/** `press` as a function that stays the same, and does what `press` does when it is called. */
+function useSteady<Args extends unknown[]>(press: (...args: Args) => void) {
+  const latest = useRef(press);
+  useLayoutEffect(() => {
+    latest.current = press;
+  });
+  return useCallback((...args: Args) => latest.current(...args), []);
+}
+
 export function FilesTab({
   bridge,
   botId,
@@ -289,6 +304,8 @@ export function FilesTab({
     [rawStack, artifactRequest, reopened, connection, taskKey],
   );
   const scrolls = useRef<Record<string, number>>((known && places.get(taskKey)?.scroll) || {});
+  /** How many entries of each folder were on screen, by its path (`useWorkspaceFolder`). */
+  const loaded = useRef<Record<string, number>>({});
   const level = stack.at(-1)!;
   const rootRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -587,10 +604,56 @@ export function FilesTab({
     connectedAt,
     filesRev,
   });
-  const marks = useMemo(
-    () => (transcript ? fileMarks(transcript) : new Map<string, FileMark>()),
+  // The same marks stay the same map, so a word in the chat draws no list again.
+  const marked = useMemo(
+    () => JSON.stringify(transcript ? [...fileMarks(transcript)] : []),
     [transcript],
   );
+  const marks = useMemo(() => new Map(JSON.parse(marked) as Array<[string, FileMark]>), [marked]);
+  // What the Library is given, the same from one word of a reply to the next.
+  const { list, loading, error } = files;
+  const refresh = useSteady(files.refresh);
+  const library = useMemo(
+    () => ({ list, loading, error, refresh }),
+    [list, loading, error, refresh],
+  );
+  const ranCommands =
+    list !== null && transcript !== undefined && commandsSince(transcript, list.checkedAt) === true;
+  const toTop = useSteady(() => {
+    const el = scroller();
+    if (el) el.scrollTop = 0;
+  });
+  const openSentRow = useSteady(openSent);
+  const openTaskFile = useSteady((file: TaskFile) =>
+    push(
+      {
+        kind: "file",
+        source: "task",
+        path: file.path,
+        ...(connection.engine
+          ? {
+              name: file.name,
+              folder: file.workspacePath === null ? null : folderOf(file.workspacePath),
+              ...(file.worksOn !== undefined && { worksOn: file.worksOn }),
+            }
+          : {}),
+        size: file.size,
+        open: null,
+        from: null,
+      },
+      taskFileKey(file),
+    ),
+  );
+  const openWorkspace = useSteady(() =>
+    push({ kind: "folder", path: "", from: null }, "workspace"),
+  );
+  // What may have changed the open file with no word of it here: a command, whose run is over; and
+  // for a file opened from the workspace, or a page and the files beside it, any change.
+  const mayHaveChanged = useMemo(() => {
+    if (!transcript || level.kind !== "file") return 0;
+    const any = level.source === "workspace" || kindOf(level.path, null) === "html";
+    return endedCommandRuns(transcript) + (any ? finishedChanges(transcript) : 0);
+  }, [transcript, level]);
   // The Library's search, kind and order: kept while the task's Library is open, a file opened
   // from it and closed again included.
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>(NO_FILTER);
@@ -658,11 +721,8 @@ export function FilesTab({
         <TaskLevel
           taskKey={taskKey}
           pins={pins}
-          onTop={() => {
-            const el = scroller();
-            if (el) el.scrollTop = 0;
-          }}
-          files={files}
+          onTop={toTop}
+          files={library}
           marks={marks}
           bot={bot}
           online={online}
@@ -672,32 +732,13 @@ export function FilesTab({
           onEarlier={setEarlierOpen}
           thumbFor={thumbFor}
           documentCover={documentCover}
-          transcript={transcript}
+          ranCommands={ranCommands}
           now={now}
           sent={sent}
           hostReads={hostReadsSave(bridge, connection.engine === true)}
-          onOpenSent={openSent}
-          onOpen={(file) =>
-            push(
-              {
-                kind: "file",
-                source: "task",
-                path: file.path,
-                ...(connection.engine
-                  ? {
-                      name: file.name,
-                      folder: file.workspacePath === null ? null : folderOf(file.workspacePath),
-                      ...(file.worksOn !== undefined && { worksOn: file.worksOn }),
-                    }
-                  : {}),
-                size: file.size,
-                open: null,
-                from: null,
-              },
-              taskFileKey(file),
-            )
-          }
-          onWorkspace={() => push({ kind: "folder", path: "", from: null }, "workspace")}
+          onOpenSent={openSentRow}
+          onOpen={openTaskFile}
+          onWorkspace={openWorkspace}
         />
       )}
       {level.kind === "folder" && (
@@ -707,6 +748,7 @@ export function FilesTab({
           botId={botId}
           bot={bot}
           path={level.path}
+          loaded={loaded}
           name={level.shown?.split("/").pop()}
           engine={connection.engine === true}
           online={online}
@@ -776,6 +818,7 @@ export function FilesTab({
             level.source === "task" && level.worksOn === undefined ? transcript : undefined
           }
           list={level.source === "task" ? files.list : null}
+          mayHaveChanged={mayHaveChanged}
           now={now}
           initialView={level.open?.view ?? null}
           focusStep={level.open?.step ?? null}
@@ -913,7 +956,11 @@ type PinnedRow =
       file?: undefined;
     };
 
-function TaskLevel({
+/**
+ * The Library. The chat can change behind it on every word, so it is drawn again only when what it
+ * lists changes: everything it is given stays the same until then.
+ */
+const TaskLevel = memo(function TaskLevel({
   taskKey,
   pins,
   onTop,
@@ -927,7 +974,7 @@ function TaskLevel({
   onEarlier,
   thumbFor,
   documentCover,
-  transcript,
+  ranCommands,
   now,
   sent,
   hostReads,
@@ -939,7 +986,7 @@ function TaskLevel({
   pins: LibraryPins;
   /** Scrolls the Library to its top. */
   onTop: () => void;
-  files: ReturnType<typeof useTaskFiles>;
+  files: ListState & { refresh: () => void };
   marks: Map<string, FileMark>;
   bot: string;
   online: boolean;
@@ -950,7 +997,8 @@ function TaskLevel({
   onEarlier: (open: boolean) => void;
   thumbFor: (file: TaskFile) => ((icon: ReactNode) => ReactNode) | undefined;
   documentCover: (document: SentDocument, icon: ReactNode) => ReactNode;
-  transcript: Transcript | undefined;
+  /** Whether the task ran a command since its files were listed. */
+  ranCommands: boolean;
   now: number;
   sent: SentList;
   /** The host saves a handed file by its ids, as the conversation's row does (`hostReadsSave`). */
@@ -1159,10 +1207,9 @@ function TaskLevel({
   );
   // Only unpinned rows use pinFor. A missing file can lose an existing pin but cannot gain one.
   const pinFor = (file: TaskFile) => (file.missing ? undefined : rowPin(taskPin(file)));
-  const commands =
-    list && transcript && commandsSince(transcript, list.checkedAt)
-      ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
-      : null;
+  const commands = ranCommands
+    ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
+    : null;
 
   // One row held at the Library's foot, the lists scrolling above it: the folder, "Workspace" and
   // the chevron. Its name says whose workspace it is and what it holds. Its key keeps it the same
@@ -1357,7 +1404,7 @@ function TaskLevel({
       {workspaceRow}
     </>
   );
-}
+});
 
 type TaskRowProps = {
   marks: Map<string, FileMark>;
@@ -1424,6 +1471,7 @@ function FolderLevel({
   botId,
   bot,
   path,
+  loaded,
   name,
   engine,
   online,
@@ -1439,6 +1487,7 @@ function FolderLevel({
   botId: string;
   bot: string;
   path: string;
+  loaded: React.RefObject<Record<string, number>>;
   /** On the engine, the folder's name as it gave it. */
   name: string | undefined;
   engine: boolean;
@@ -1452,7 +1501,7 @@ function FolderLevel({
   onBack: () => void;
   onOpen: (entry: WorkspaceEntry) => void;
 }) {
-  const folder = useWorkspaceFolder(bridge, botId, path, online);
+  const folder = useWorkspaceFolder(bridge, botId, path, online, loaded);
   const rowsAt = folder.checkedAt;
   useEffect(() => {
     if (rowsAt !== null) onRows();
@@ -1464,21 +1513,45 @@ function FolderLevel({
     setSortState(next);
     writePreference(`workspaceSort.${botId}`, next);
   };
-  const [menu, setMenu] = useState(false);
-  const menuRef = useRef<HTMLUListElement>(null);
-  useEffect(() => {
-    if (menu) menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
-  }, [menu]);
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
   const title = path ? (name ?? path.split("/").pop()!) : `${bot}'s workspace`;
   const [filter, setFilter] = useState("");
-  const query = filter.trim().toLowerCase();
-  const sorted = [...folder.entries].sort((a, b) => {
-    if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
-    if (sort === "modified")
-      return (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name);
-    return a.name.localeCompare(b.name);
-  });
-  const shown = query ? sorted.filter((entry) => entry.name.toLowerCase().includes(query)) : sorted;
+  const query = folded(filter.trim());
+  const sorted = useMemo(
+    () =>
+      [...folder.entries].sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
+        if (sort === "modified")
+          return (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name);
+        return a.name.localeCompare(b.name);
+      }),
+    [folder.entries, sort],
+  );
+  const shown = useMemo(
+    () => (query ? sorted.filter((entry) => folded(entry.name).includes(query)) : sorted),
+    [sorted, query],
+  );
+  // Drawn again only when they change, not on every word of the chat behind them.
+  const open = useSteady(onOpen);
+  const rows = useMemo(
+    () =>
+      shown.map((entry) => (
+        <FileRow
+          key={entry.path}
+          rowKey={`folder:${entry.path}`}
+          name={entry.name}
+          folder={null}
+          size={entry.size}
+          updatedAt={entry.updatedAt}
+          isFolder={entry.kind === "directory"}
+          mark={marks.get(entry.path)}
+          bot={bot}
+          now={now}
+          onOpen={() => open(entry)}
+        />
+      )),
+    [shown, marks, bot, now, open],
+  );
   const partial = folder.entries.length < folder.totalEntries;
   const moreRef = useRef<HTMLButtonElement>(null);
   return (
@@ -1489,7 +1562,7 @@ function FolderLevel({
           className="icon-button"
           data-variant="quiet"
           aria-label={backLabel}
-          title={`${backLabel} (⌘[)`}
+          title={`${backLabel} (${shortcutKeys("⌘[")})`}
           onClick={onBack}
         >
           <BackIcon />
@@ -1502,53 +1575,33 @@ function FolderLevel({
             type="button"
             className="sort-button"
             aria-haspopup="menu"
-            aria-expanded={menu}
+            aria-expanded={menu !== null}
             aria-label={`Sort: ${sort === "name" ? "Name" : "Modified, newest first"}`}
-            onClick={() => setMenu((open) => !open)}
+            onClick={(event) => setMenu(menu ? null : event.currentTarget)}
           >
             {sort === "name" ? "Name" : "Modified"}
             <SortIcon />
           </button>
           {menu && (
-            <ul
-              className="menu files-sort-menu"
-              role="menu"
-              aria-label="Sort"
-              ref={menuRef}
-              onKeyDown={(event) => {
-                const items = [
-                  ...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
-                ];
-                const at = items.indexOf(document.activeElement as HTMLElement);
-                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                  event.preventDefault();
-                  items[
-                    (at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length
-                  ]?.focus();
-                } else if (event.key === "Escape") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setMenu(false);
-                }
+            <Menu
+              label="Sort"
+              className="files-sort-menu"
+              trigger={menu}
+              entries={(["name", "modified"] as const).map((each) => ({
+                kind: "radio",
+                label: each === "name" ? "Name" : "Modified, newest first",
+                checked: sort === each,
+                onSelect: () => {
+                  setSort(each);
+                  menu.focus();
+                  setMenu(null);
+                },
+              }))}
+              onClose={(refocus) => {
+                if (refocus) menu.focus();
+                setMenu(null);
               }}
-            >
-              {(["name", "modified"] as const).map((each) => (
-                <li role="none" key={each}>
-                  <button
-                    type="button"
-                    className="menu-item"
-                    role="menuitemradio"
-                    aria-checked={sort === each}
-                    onClick={() => {
-                      setSort(each);
-                      setMenu(false);
-                    }}
-                  >
-                    {each === "name" ? "Name" : "Modified, newest first"}
-                  </button>
-                </li>
-              ))}
-            </ul>
+            />
           )}
         </div>
       </div>
@@ -1628,21 +1681,7 @@ function FolderLevel({
             <p className="files-note">This folder is empty.</p>
           ) : (
             <ul className="file-list" onKeyDown={onRowKeys} aria-label={title}>
-              {shown.map((entry) => (
-                <FileRow
-                  key={entry.path}
-                  rowKey={`folder:${entry.path}`}
-                  name={entry.name}
-                  folder={null}
-                  size={entry.size}
-                  updatedAt={entry.updatedAt}
-                  isFolder={entry.kind === "directory"}
-                  mark={marks.get(entry.path)}
-                  bot={bot}
-                  now={now}
-                  onOpen={() => onOpen(entry)}
-                />
-              ))}
+              {rows}
               {partial && (
                 <li>
                   <button

@@ -4,10 +4,10 @@
 // character maps, standard fonts, colour profiles or image decoders are given
 // an address, so none is loaded: a PDF that needs one draws without it. Its
 // scripts never run (pdf.js runs them only for a viewer that turns scripting
-// on, and this one draws pages only), no annotation layer is drawn, so its
-// links are only the text on the page, and no form or XFA is drawn. pdf.js 6
-// has no path that evaluates a string as code, and the app's content policy
-// (no 'unsafe-eval') would refuse one.
+// on). The default AnnotationMode.ENABLE paints visible appearances, including
+// form fields, into the canvas. No annotation layer, links, controls or XFA
+// are created. pdf.js 6 has no path that evaluates a string as code, and
+// the app's content policy (no 'unsafe-eval') would refuse one.
 
 import {
   MAX_CANVAS_PIXELS,
@@ -43,6 +43,7 @@ export const PDF_OPTIONS = {
 /** An open PDF: how many pages, one page, and closing it, which ends its worker. */
 export type PdfFile = {
   pages: number;
+  hasForm?: boolean;
   page: (number: number) => Promise<PDFPageProxy>;
   close: () => void;
 };
@@ -117,7 +118,14 @@ export async function openPdf(bytes: Uint8Array, signal?: AbortSignal): Promise<
   const opening = loadPdf(pdfjs, bytes, worker, signal);
   try {
     const { doc, close } = await Promise.race([opening, broken]);
-    return { pages: doc.numPages, page: (number) => doc.getPage(number), close };
+    // A field without a saved appearance can stay blank. Don't read every field to warn about it.
+    const hasForm = await doc.getMetadata().then(
+      ({ info }) =>
+        ("IsAcroFormPresent" in info && info.IsAcroFormPresent === true) ||
+        ("IsXFAPresent" in info && info.IsXFAPresent === true),
+      () => true,
+    );
+    return { pages: doc.numPages, hasForm, page: (number) => doc.getPage(number), close };
   } catch (error) {
     worker.terminate();
     void opening.then(
@@ -181,7 +189,7 @@ export function drawPage(
   canvas.width = size.width;
   canvas.height = size.height;
   canvas.style.aspectRatio = `${base.width} / ${base.height}`;
-  const task = page.render({ canvas, viewport, annotationMode: 0 });
+  const task = page.render({ canvas, viewport });
   return { done: task.promise, cancel: () => task.cancel() };
 }
 

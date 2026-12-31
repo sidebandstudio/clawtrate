@@ -51,8 +51,10 @@ import {
 import { DISCARD_WORDS, keepSheet, keptSheet, sheetKey } from "../kept-sheets.ts";
 import { addLinkWords } from "../link-words.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
-import { CoveredBot } from "../settings-close.ts";
+import { requestBotSettings } from "../bots/settings-request.ts";
+import { CloseSettings, CoveredBot, OpenNewBot } from "../settings-close.ts";
 import { sameShown, screenStamp, shownStamp } from "../stamp.ts";
+import { couldnt } from "../task-menu.ts";
 import { useOpenTeamChat } from "../team-chat/useOpenTeamChat.ts";
 import { startsChats } from "../whose.ts";
 import homes from "../assets/team-homes.webp";
@@ -76,11 +78,15 @@ import "./bot-teams.css";
 export const TEAM_PAGE_WORDS = {
   none: "No bot teams",
   noneLine: "Choose two or more bots and give each a part of the job.",
+  needsBots: "A team needs at least two bots.",
+  makeNew: "Make a new bot first.",
   permissions:
     "Each bot keeps its own permissions. Joining a team shares no logins or private chats.",
   leadHint: "The lead coordinates the work and replies to you.",
   pick: `Choose ${BOT_TEAM_MIN_BOTS} to ${BOT_TEAM_MAX_BOTS} bots`,
   removed: "Bot team removed",
+  /** Another team took its name meanwhile. */
+  backAs: (name: string, now: string) => `${name} is back as ${now}.`,
   unsaved: "Your changes to this bot team haven't been saved.",
   // Left open, for the person to finish: nothing is sent.
   describe: "Set up a bot team to ",
@@ -99,8 +105,7 @@ export const TEAM_PAGE_WORDS = {
   chatStays: "The chat you have stays as it began.",
   startsNew: "Open chat starts a new one.",
   botRemoved: (name: string) => `${name} was removed.`,
-  closed: (name: string, lead: string) =>
-    `${name} doesn't take messages from ${lead}. Allow them in ${name}'s settings first.`,
+  closed: (name: string, lead: string) => `${name} doesn't take messages from ${lead}.`,
   elsewhere: (name: string) =>
     `${name} works on another computer now, so this can't be handed over from here.`,
 };
@@ -343,15 +348,28 @@ export function BotTeamsSection({
     const keptAs = sheetKey(engineId, null, ...(of ? ["team", of.id] : ["new-team"]));
     setSheet({ team: teamToOpen(keptAs, of), step, keptAs });
   };
+  // Too few bots for a team: New bot is offered instead of a form that can't be finished, unless
+  // one was left with words in it.
+  const tooFew = bots.length < BOT_TEAM_MIN_BOTS;
+  const newTeamKept = keptSheet(sheetKey(connection.gatewayId ?? "", null, "new-team")) !== null;
+  const openNewBot = useContext(OpenNewBot);
   const [describing, setDescribing] = useState(false);
   const [changing, setChanging] = useState(false);
   const notices = useActionRunner(announce);
   const team = (chosen === null ? teams[0] : teams.find((each) => each.id === chosen)) ?? null;
+  // A create can return its id before the list includes it.
+  const [beforeCreate, setBeforeCreate] = useState<BotTeam[] | null>(null);
+  if (beforeCreate && (team || !chosen || beforeCreate !== botTeams)) setBeforeCreate(null);
   const { opening, cancelOpen, open } = useOpenTeamChat(state, team, onOpenTask);
   const busy = changing || opening;
   useLayoutEffect(() => cancelOpen, [cancelOpen, describing, sheet]);
   const rows = team === null ? [] : botTeamRows(team, bots);
   const lead = rows.find((row) => row.lead && row.bot !== null) ?? null;
+  // A removed bot still counts while it's on the team, so the team can be changed without another.
+  const canFinish =
+    bots.length + rows.filter((row) => row.bot === null).length >= BOT_TEAM_MIN_BOTS ||
+    (team !== null &&
+      keptSheet(sheetKey(connection.gatewayId ?? "", null, "team", team.id)) !== null);
 
   const stamp = () => screenStamp(bridge, shownStamp(connection));
   /** The title, which stays while what was pressed may go: the keyboard goes there, and the page. */
@@ -362,12 +380,13 @@ export function BotTeamsSection({
     let savedId: string;
     try {
       if (of === null) {
-        const { teamId } = await bridge.invoke({
+        const { teamId, unavailable } = await bridge.invoke({
           type: "createBotTeam",
           team: settings,
           stamp: at,
         });
         savedId = teamId;
+        setBeforeCreate(unavailable ? null : (bridge.getState().botTeams ?? null));
       } else {
         await bridge.invoke({
           type: "updateBotTeam",
@@ -416,18 +435,30 @@ export function BotTeamsSection({
       await bridge.invoke({ type: "removeBotTeam", teamId: gone.id, stamp: await stamp() });
       setChosen((id) => (id === gone.id ? null : id));
       toTitle();
-      notices.show({
-        text: TEAM_PAGE_WORDS.removed,
-        tone: "info",
-        action: { label: "Undo", undo: true, onSelect: () => restore(gone) },
-      });
+      notices.show({ text: TEAM_PAGE_WORDS.removed, tone: "info", action: undoOf(gone) });
     });
-  const restore = (gone: BotTeam) => {
+  const undoOf = (gone: BotTeam) => ({
+    label: "Undo",
+    undo: true,
+    onSelect: () => void restore(gone),
+  });
+  const restore = async (gone: BotTeam) => {
+    if (busy) return;
     const before = choices.current;
-    void once("put this team back", async () => {
+    setChanging(true);
+    try {
       await bridge.invoke({ type: "restoreBotTeam", teamId: gone.id, stamp: await stamp() });
       if (choices.current === before) setChosen(gone.id);
-    });
+      const now = bridge.getState().botTeams?.find((each) => each.id === gone.id)?.name;
+      if (now !== undefined && now !== gone.name)
+        notices.show({ text: TEAM_PAGE_WORDS.backAs(gone.name, now), tone: "info" });
+    } catch (failure) {
+      // It is kept for an hour, and only this notice brings it back: Undo stays to press again.
+      const text = couldnt("put this team back", failure);
+      notices.tell({ text, tone: "danger", stays: true, action: undoOf(gone) });
+    } finally {
+      setChanging(false);
+    }
   };
   const openChat = (words?: string) => {
     if (busy || fresh.opening) return;
@@ -435,6 +466,7 @@ export function BotTeamsSection({
   };
 
   const { canManage, gatewayId } = connection;
+  const makesBot = canManage ? openNewBot : null;
   const asked = botToAsk(bots, tasksByBot, useContext(CoveredBot));
   const proposals =
     canManage &&
@@ -486,6 +518,12 @@ export function BotTeamsSection({
       Remove team
     </button>
   );
+  const newBot = makesBot && (
+    <button type="button" className="button" data-testid="teams-new-bot" onClick={() => makesBot()}>
+      <PlusIcon />
+      New bot
+    </button>
+  );
   return (
     <SettingsPage>
       {canManage && botTeams && (
@@ -503,15 +541,17 @@ export function BotTeamsSection({
               {DESCRIBE_TEAM_WORDS.title}
             </button>
           )}
-          <button
-            type="button"
-            className="button"
-            data-testid="new-team"
-            onClick={() => openSheet(null, "bots")}
-          >
-            <PlusIcon />
-            New team
-          </button>
+          {(!tooFew || newTeamKept) && (
+            <button
+              type="button"
+              className="button"
+              data-testid="new-team"
+              onClick={() => openSheet(null, "bots")}
+            >
+              <PlusIcon />
+              New team
+            </button>
+          )}
         </PageAction>
       )}
       <div className="sp-teams" data-testid="bot-teams">
@@ -519,8 +559,10 @@ export function BotTeamsSection({
           <RailNoticeLine notice={notices.notice} dismiss={notices.dismiss} onHold={notices.hold} />
         )}
         {team === null && chosen !== null && (
-          <div className="sp-teams-none" role="status">
-            <h4>{botTeams ? "That team is unavailable." : "Waiting for the team…"}</h4>
+          <div className="sp-teams-none" role={beforeCreate ? undefined : "status"}>
+            <h4>
+              {botTeams && !beforeCreate ? "That team is unavailable." : "Waiting for the team…"}
+            </h4>
             {teams.length > 0 && (
               <button type="button" className="button" onClick={() => choose(null)}>
                 Show other teams
@@ -534,7 +576,11 @@ export function BotTeamsSection({
               <ChatsIcon />
             </span>
             <h4>{TEAM_PAGE_WORDS.none}</h4>
-            <p>{TEAM_PAGE_WORDS.noneLine}</p>
+            <p>
+              {tooFew ? TEAM_PAGE_WORDS.needsBots : TEAM_PAGE_WORDS.noneLine}
+              {tooFew && makesBot && ` ${TEAM_PAGE_WORDS.makeNew}`}
+            </p>
+            {tooFew && newBot}
           </div>
         )}
         {team !== null && (
@@ -588,7 +634,8 @@ export function BotTeamsSection({
                         Open chat
                       </button>
                     )
-                  : canManage && (
+                  : canManage &&
+                    canFinish && (
                       <button
                         type="button"
                         className="button"
@@ -605,10 +652,23 @@ export function BotTeamsSection({
                     )}
               </div>
             </section>
+            {tooFew && canManage && (
+              <div className="sp-teams-few">
+                <SettingsCard>
+                  <SettingsRow
+                    title={TEAM_PAGE_WORDS.needsBots}
+                    line={makesBot && TEAM_PAGE_WORDS.makeNew}
+                  >
+                    {newBot}
+                  </SettingsRow>
+                </SettingsCard>
+              </div>
+            )}
             <SettingsGroup
               heading="How they work"
               action={
-                canManage && (
+                canManage &&
+                canFinish && (
                   <button
                     type="button"
                     className="link-button sp-team-link"
@@ -751,6 +811,31 @@ export function BotTeamsSection({
 }
 
 function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
+  const close = useContext(CloseSettings);
+  const bridge = useBridge();
+  const connection = useClawtrateSelector((state) => state.connection);
+  const canOpen =
+    row.unreachable === "closed" &&
+    lead?.bot &&
+    close &&
+    connection.engine &&
+    connection.status === "connected" &&
+    connection.canManage &&
+    !connection.onlyReads;
+  const open = () => {
+    const now = bridge.getState();
+    if (
+      !close ||
+      !sameShown(connection, now.connection) ||
+      !now.connection.canManage ||
+      now.connection.status !== "connected" ||
+      now.connection.onlyReads ||
+      !now.bots.some((bot) => bot.id === row.botId && bot.createdAt === row.bot?.createdAt)
+    )
+      return;
+    close();
+    requestBotSettings(row.botId, "messages");
+  };
   if (row.bot === null)
     return (
       <SettingsRow
@@ -773,6 +858,19 @@ function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
           {row.lead && " "}
           {row.lead && <small className="sp-team-tag">Lead</small>}
         </>
+      }
+      beside={
+        canOpen && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            aria-label={`Message permissions for ${row.name}`}
+            onClick={open}
+          >
+            Message permissions
+          </button>
+        )
       }
       line={
         row.role || why ? (

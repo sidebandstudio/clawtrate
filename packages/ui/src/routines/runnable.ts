@@ -16,6 +16,33 @@ export function canManage(connection: ConnectionState): boolean {
   return connection.status === "connected" && connection.canManage;
 }
 
+/**
+ * What this computer's routines need to run, on the page and in a new one's form: an engine inside
+ * this app runs them only while the app is open. Null for any other engine, and until they are read.
+ */
+export function localRunsLine({
+  connection,
+  routines,
+  engineCopied,
+}: Pick<ClawtrateState, "connection" | "routines" | "engineCopied">): string | null {
+  if (
+    engineCopied?.state !== undefined ||
+    !connection.scopes.includes("owner") ||
+    routines.status !== "loaded"
+  )
+    return null;
+  const here = connection.computer ?? "this computer";
+  return `Routines on ${here} run only while Clawtrate is open and ${here} is awake.`;
+}
+
+/**
+ * Whether Delete goes at once, said with Undo: only on an engine that said, as it welcomed this
+ * connection, that it keeps a deleted routine to put back. Anywhere else Delete asks first.
+ */
+export function deletesAtOnce(connection: Pick<ConnectionState, "routineRestore">): boolean {
+  return connection.routineRestore === true;
+}
+
 export function skipCommand({ connection, routines: store }: ClawtrateState, row: Routine) {
   const skip = row.skipAction === "skip";
   const slot = skip ? row.nextRunAt : row.skipAt;

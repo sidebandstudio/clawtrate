@@ -2,6 +2,7 @@ import {
   appBadge,
   botMainConversation,
   callSteps,
+  CONNECTION_CHANGED,
   gatewayStamp,
   mapSessionRow,
   NO_SUCH_TASK,
@@ -20,6 +21,7 @@ import {
   type GatewayStamp,
 } from "@clawtrate/core";
 import { useStartHere } from "./BackgroundEngine.tsx";
+import { copiedHold, CopiedCard, useCopied } from "./CopiedCard.tsx";
 import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
 import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
 import { themePanel } from "./appearance/theme-panel.ts";
@@ -27,12 +29,13 @@ import { keepShown, landOn } from "./reading-line.ts";
 import { canOperate, runsComputer } from "./access.ts";
 import { SetUpSuggested } from "./bots/BotProposal.tsx";
 import type { OpenTask } from "./cards/context.tsx";
-import { HANDED_WORDS } from "./cards/HandedCard.tsx";
+import { HANDED_WORDS } from "./cards/handed-words.ts";
 import { OpenTaskContext } from "./cards/index.ts";
 import { findHistory, searchEarlier } from "./find-history.ts";
 import { taskInSync, transcriptInSync } from "./live-flags.ts";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -59,6 +62,8 @@ import {
   writeReadingWidth,
 } from "./panel-width.ts";
 import { ReadingContext } from "./work/reading.ts";
+import { macTarget } from "./work/mac-watch.ts";
+import { MacViewing } from "./work/MacViewing.tsx";
 import { EDGE_WIDTHS, PanelEdge, RailEdge } from "./RailEdge.tsx";
 import {
   RAIL_PICTURES,
@@ -90,11 +95,14 @@ import {
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
 import { quietOnCall, type HiddenTask } from "./unread.ts";
+import { TellInRail } from "./newest-change.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import { useChatCovered } from "./open-over-window.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
-import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
+import { ChatOrigin, useChatOrigin } from "./chat-origin.ts";
+import { canFocus, focusChat, focusUnmoved, tabStops } from "./chat-focus.ts";
+import { DraftReturn } from "./draft-return.ts";
 import { leaveDraft, messageBox, resumeDraft, takeCaret } from "./draft-caret.ts";
 import {
   CATCHING_UP,
@@ -241,7 +249,7 @@ import { command, draftHome, onComposerSent } from "./Composer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
-import { CoveredBot, openedOver, type Behind } from "./settings-close.ts";
+import { CoveredBot, openedOver, OpenNewBot, type Behind } from "./settings-close.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { ComputerNotice } from "./joining/ComputerQuestion.tsx";
@@ -251,9 +259,9 @@ import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
 import { botRestored, holdWords, listEngines } from "./unsent-here.ts";
 import { followGoneChats } from "./gone-chats.ts";
-import { DeletedChat } from "./DeletedChat.tsx";
+import { DeletedChat, nothingUnsent, useUnsent } from "./DeletedChat.tsx";
+import { goneLine, useGoneChat } from "./gone-chat.ts";
 import { useLeftWords } from "./left-words.ts";
-import { useGoneChat } from "./gone-chat.ts";
 import { followHeldFiles } from "./kept-files.ts";
 import { endGone } from "./bots/forget-typed.ts";
 import { isSecretDraft, wordKeys } from "./kept-drafts.ts";
@@ -265,6 +273,7 @@ import { allBotsListed } from "./whole-lists.ts";
 import { addedInUse, onSavedMachine, useHeldChatLink, useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { openFoldsAround } from "./folds.ts";
+import { isMac } from "./shortcut-keys.ts";
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the
@@ -282,9 +291,6 @@ export function reloadCommand(
 /** "Show in chat" on a step the chat draws, and on one it doesn't. */
 const SHOWING_STEP = "Showing the step in the chat";
 const NOT_IN_CHAT = "This step isn't in the chat: it is not loaded here, or not kept.";
-
-/** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
-const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 
 /** Opens a bot's conversation, or one of its tasks with `words` for its message box. */
 export type OpenBot = (botId: string, task?: { key: string; words?: string | undefined }) => void;
@@ -467,6 +473,7 @@ export function Shell({
   const gone = useGoneChat(held, state, bridge);
   /** What stands in place of a chat that is no more. */
   const deletedChat = gone?.how === "deleted" ? gone : null;
+  const unsentThere = useUnsent(deletedChat, bridge);
   const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
   // Whether the pane has the whole window (a handed-over file's view asks for it).
   const [workWide, setWorkWide] = useState(false);
@@ -769,6 +776,18 @@ export function Shell({
   const canOpenNewBot =
     ((interactive || multipleHomes) && makesBotsSomewhere(state)) || waitsForMark(state.connection);
   const [newBot, setNewBot] = useState<{ first: boolean; setUp?: AgentsPage["open"] } | null>(null);
+  const afterSubscription = useRef<{
+    first: boolean;
+    gateway: string | null;
+    home: typeof botHomeId;
+  } | null>(null);
+  useEffect(() => {
+    const back = afterSubscription.current;
+    if (!back || settingsShown) return;
+    afterSubscription.current = null;
+    if (back.gateway === state.connection.gatewayId && back.home === botHomeId)
+      setNewBot({ first: back.first });
+  }, [settingsShown, state.connection.gatewayId, botHomeId]);
   const [firstPromptedTarget, setFirstPromptedTarget] = useState<number | null>(null);
   const focusCreatedComposer = useRef<{ botId: string; target: number } | null>(null);
   /** Counts asks for that handoff, so one for the bot already open is taken too. */
@@ -1038,6 +1057,10 @@ export function Shell({
   )
     setLastSettled({ target: firstTarget, first: firstBotSetup, setsUp });
   const firstRunOn = holding ? lastSettled.first : firstBotSetup;
+  // The only bot went on another device: the first run is back once nothing unsent is left of the
+  // open chat, and gives way again to what comes back to it later (#7507).
+  const firstAgain = firstRunOn && deletedChat !== null && nothingUnsent(unsentThere.unsent);
+  const firstAgainLine = firstAgain ? goneLine(deletedChat) : null;
   // On the engine, the first run of a connection that may set agents up opens on what the bots run
   // on (FirstRun): by itself, and again from the welcome's Get started, Settings or a chat's card
   // (with its agent's row open); Start goes on to New bot. A paired app's sign-ins go by code.
@@ -1046,6 +1069,7 @@ export function Shell({
       ? (state.engineAgents ?? [])
       : [];
   // `first`: opened by the welcome's Get started, as the first run; `from`: Providers' Sign in.
+  const [setupRefused, setSetupRefused] = useState(false);
   const [agentsPage, setAgentsPage] = useState<AgentsPage | false | null>(null);
   useEffect(() => setAgentsPageHandler((open, from) => setAgentsPage(pageOf(open, from))), []);
   // Opened from Providers: kept to the engine it was opened on, and closed by itself once the
@@ -1062,11 +1086,37 @@ export function Shell({
   }
   // Delete bot…: the bot as it was when chosen, so the result stays after it leaves the rail.
   const [deleting, setDeleting] = useState<DeletedBot | null>(null);
+  const focusAfterDelete = useRef(false);
+  useEffect(() => {
+    if (!focusAfterDelete.current) return;
+    focusAfterDelete.current = false;
+    const shell = shellRef.current;
+    if (!shell) return;
+    [
+      shell.querySelector<HTMLElement>(".composer-input"),
+      ...Array.from(shell.querySelectorAll<HTMLButtonElement>(".rail-notice .button")).filter(
+        (button) => button.textContent === UNDO,
+      ),
+      shell.querySelector<HTMLElement>(".conversation .empty-actions > button"),
+      shell.querySelector<HTMLElement>(".conversation h1"),
+    ]
+      .find(canFocus)
+      ?.focus();
+  }, [deleting]);
   // The last bot gone under its delete's dialog opens no first run over the dialog or its Undo.
   const agentsPageOpen =
     interactive &&
     engineAgents.length > 0 &&
-    (agentsPage === null ? firstRunOn && deleting === null : !!agentsPage);
+    (agentsPage === null
+      ? firstRunOn && deleting === null && (deletedChat === null || firstAgain)
+      : !!agentsPage);
+  // The keyboard was in what this took the place of. The first run's own page lies over it.
+  const firstAgainSeen = firstAgain && !agentsPageOpen;
+  useEffect(() => {
+    if (!firstAgainSeen) return;
+    if (!document.activeElement || document.activeElement === document.body)
+      document.querySelector<HTMLElement>(".conversation h1")?.focus({ preventScroll: true });
+  }, [firstAgainSeen]);
   // Bring your bots over, opened from the first run or the machine's ready page, at its sources or
   // at a chosen folder's bots.
   const [bringOpen, setBringOpen] = useState<BringView | null>(null);
@@ -1104,8 +1154,9 @@ export function Shell({
     });
   /** A chat of one's own with the bot, from another person's: open, with the cursor in its composer. */
   const newChat = async ({ id }: { id: string }) => {
+    const stillHere = captureChat();
     const { key } = await bridge.invoke({ type: "newTask", botId: id, label: null });
-    if (bridge.getState().botHomeId !== botHomeId) return;
+    if (!stillHere()) return;
     focusCreatedComposer.current = { botId: id, target: firstTarget };
     setComposerAsks((n) => n + 1);
     selection.selectTask(id, key);
@@ -1116,13 +1167,15 @@ export function Shell({
     const action = { label: UNDO, undo: true, onSelect: () => void restore() };
     const on = stamp.gatewayId === null ? {} : { on: stamp.gatewayId };
     const restore = async () => {
+      const stillHere = captureChat();
       const outcome = await restoreDeletedBot(
         bridge.invoke,
         { botId: gone.id, name, stamp },
         () => {
           botRestored(stamp.gatewayId, gone.id);
           haptic("return");
-          if (gone.open !== null) latestSelection.current.selectTask(gone.id, gone.open);
+          if (gone.open !== null && stillHere())
+            latestSelection.current.selectTask(gone.id, gone.open);
         },
       );
       if (outcome.kind === "refused")
@@ -1143,11 +1196,13 @@ export function Shell({
   // Export <Bot> and Import a bot.
   const [exporting, setExporting] = useState<CopySelection | null>(null);
   const [importing, setImporting] = useState(false);
-  // The first run and Bring your bots over wait out of sight while Settings is shown.
-  const waitingDialogOpen = agentsPageOpen || bringOpen !== null;
+  // Keep the review in place when a dialog opens Settings.
+  const waitingDialogOpen =
+    agentsPageOpen || bringOpen !== null || duplicating !== null || exporting !== null || importing;
   // Another device that joined as this person: its notice, and what Remove on it asks.
   const joined = useJoinedDevice(themeNotice.tell, setChatNote);
   const unsent = useLeftWords(read, bridge, deletedChat?.task.key);
+  const unsentAway = useUnsent(unsent.open, bridge);
   const otherDialog =
     unsent.open !== null ||
     joined.asking ||
@@ -1155,9 +1210,6 @@ export function Shell({
     searchOpen ||
     newBot !== null ||
     deletingOpen ||
-    duplicating !== null ||
-    exporting !== null ||
-    importing ||
     (waitingDialogOpen && !settingsShown);
   // Every dialog the shell opens itself: none opens over another, by a shortcut or by itself.
   const starters = useStarterOffer(
@@ -1405,11 +1457,7 @@ export function Shell({
       } else if (event.key === "Tab" && drawerKeys && !deletingOpen && panelRef.current) {
         // The drawer keeps focus inside itself, between the controls Tab can reach: a disabled one
         // (a select still loading) is never its first or last stop.
-        const items = [
-          ...panelRef.current.querySelectorAll<HTMLElement>("button, a[href], [tabindex]"),
-        ].filter(
-          (element) => element.tabIndex >= 0 && !element.matches(":disabled") && canFocus(element),
-        );
+        const items = tabStops(panelRef.current);
         const first = items[0];
         const last = items.at(-1);
         const active = document.activeElement;
@@ -1430,7 +1478,9 @@ export function Shell({
 
   // A selected chat may be behind Settings or a dialog. Reading, the Dock and notifications
   // all go by the conversation the person can actually see.
-  const chatCovered = useChatCovered() || dialogShown || drawerOpen || wideShown;
+  const modalCover = useChatCovered() || dialogShown;
+  const chatCovered = modalCover || drawerOpen || wideShown;
+  const paneSeen = windowShown && !settingsShown && !(onePane && view === "list");
   const paneVisible = windowShown && !inert && !settingsShown && !chatCovered;
   const showingBot = botOnScreen({
     botId: bot?.id ?? null,
@@ -1439,6 +1489,21 @@ export function Shell({
     listShown: onePane && view === "list",
   });
   const conversationVisible = showingBot !== null;
+  const captureChat = useChatOrigin(
+    bot?.id,
+    task?.key,
+    conversationVisible
+      ? "chat"
+      : settingsShown
+        ? "settings"
+        : routinesOpen
+          ? "routines"
+          : apps
+            ? "apps"
+            : onePane && view === "list"
+              ? "list"
+              : "covered",
+  );
 
   // Older hosts can keep following a hidden chat as read. Remember its last visible activity
   // for the badge, without losing an unread reply that arrived before the window hid.
@@ -2267,6 +2332,26 @@ export function Shell({
   if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
   const chatShown = !paneCovered && !settingsShown && (!onePane || view === "detail");
+  const returning = useContext(DraftReturn);
+  useLayoutEffect(() => {
+    returning?.show(
+      read,
+      task,
+      !paneCovered && !settingsShown && !covered && !opening && !inert && !dialogShown,
+      (id, key) => {
+        selection.selectTask(id, key);
+        setView("detail");
+      },
+      onePane && view === "list",
+    );
+  });
+  // Said only while the chat is on screen: in Settings or on another page it waits for the way back.
+  const firstAgainNote = chatShown ? firstAgainLine : null;
+  useEffect(() => {
+    if (firstAgainNote === null) return;
+    setChatNote(firstAgainNote);
+    return () => setChatNote((said) => (said === firstAgainNote ? "" : said));
+  }, [firstAgainNote]);
   /** Where the reader is now, for a way back; null on a screen that is no chat. */
   const readerNow = useCallback(() => {
     const scroller = mainRef.current?.querySelector<HTMLElement>(".transcript");
@@ -2502,6 +2587,11 @@ export function Shell({
     );
   const firstLoaded = transcript?.items[0]?.id;
   const showNotice = themeNotice.show;
+  useEffect(() => {
+    if (!setupRefused || (agentsPageOpen && !whereFirst)) return;
+    showNotice({ text: CONNECTION_CHANGED, tone: "info" });
+    setSetupRefused(false);
+  }, [setupRefused, agentsPageOpen, whereFirst, showNotice]);
   useEffect(() => {
     // Offline, or not read again yet, it waits.
     if (unloaded === null || further === "unavailable") return;
@@ -3109,9 +3199,9 @@ export function Shell({
     [drawerBack, setPanel],
   );
   useEffect(() => {
-    notifyHost?.showing(showingBot);
-  }, [notifyHost, showingBot]);
-  useEffect(() => () => notifyHost?.showing(null), [notifyHost]);
+    notifyHost?.showing(showingBot, shownKey);
+  }, [notifyHost, showingBot, shownKey]);
+  useEffect(() => () => notifyHost?.showing(null, null), [notifyHost]);
   const reading = readerOpen && workTab === "files";
   // CSS fits a kept width to the available space. A reader without one follows half
   // of the main pane as it changes. Only the separator needs the exact pixels.
@@ -3232,8 +3322,14 @@ export function Shell({
     else behind.current = now;
   }, [settingsShown, behindGateway, behindChat, routinesOpen, botsListed, openedHere]);
 
+  // One of them at a time: the strip says nothing while the card asks above the same chats.
+  const copied = useCopied(state);
+  const copiedCard = copied && !cover && (
+    <CopiedCard key={copied} shown={copied} connection={state.connection} />
+  );
   const statusStrip = (strip: Strip | null) =>
-    strip && (
+    strip &&
+    !copiedCard && (
       <StatusStrip
         strip={strip}
         retryAt={state.connection.retryAt}
@@ -3249,7 +3345,7 @@ export function Shell({
       />
     );
 
-  return (
+  const content = (
     <KeptPages>
       <div
         className="shell"
@@ -3302,8 +3398,9 @@ export function Shell({
           onShowList={showList}
           onShowWaiting={showWaiting}
           onFold={() => foldKeys.current.fold()}
-          foldKeys={mac ? "⌘B" : "Ctrl+B"}
           top={railTop}
+          aboveList={onePane && !settingsShown && copiedCard}
+          botsPaused={state.engineCopied?.state !== undefined}
           // The engine lets a device in by its one-time code: no device waits for approval.
           unseen={!!cover}
           notice={
@@ -3327,7 +3424,6 @@ export function Shell({
           onOpenSettings={onOpenSettings}
           updating={updating}
           engineRestarting={state.engineUpdate?.phase === "restarting"}
-          settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={canOpenNewBot ? openNewBot : null}
           onDuplicateBot={
             makesHere
@@ -3363,11 +3459,9 @@ export function Shell({
           }
           appsOpen={apps !== null && !appChat}
           onOpenPalette={() => openPalette()}
-          paletteKeys={mac ? "⌘K" : "Ctrl+K"}
           inert={drawerOpen || appChatOver || inert || searchOpen || wideShown}
           interactive={interactive}
           sidebar={state.sidebar}
-          newTaskHint={info.kind === "desktop" ? "⌘T" : "⌥T"}
           settingsSlot={settingsShown ? setSettingsNav : null}
           onCloseSettings={onCloseSettings}
         />
@@ -3465,16 +3559,17 @@ export function Shell({
                   onClose={closeAppChat}
                 />
               )}
-              {!paneCovered && deletedChat && (
+              {!paneCovered && deletedChat && !firstAgain && (
                 <DeletedChat
                   key={`deleted:${deletedChat.gatewayId}|${deletedChat.task.key}`}
                   gone={deletedChat}
+                  held={unsentThere}
                   inert={drawerOpen || inert || opening}
                   onBack={backToList}
                   onAnnounce={setChatNote}
                 />
               )}
-              {!paneCovered && !deletedChat && (
+              {!paneCovered && (!deletedChat || firstAgain) && (
                 <PanelBoundary
                   key={`conversation:${botHomeId ?? ""}`}
                   shows={panelShows}
@@ -3507,11 +3602,11 @@ export function Shell({
                                 revealing={reveal !== null && reveal.key === taskKey}
                                 newer={newer}
                                 wayBack={wayBack}
-                                task={task}
-                                bot={bot}
+                                task={firstAgain ? null : task}
+                                bot={firstAgain ? undefined : bot}
                                 taskCount={selection.tasks.length}
                                 discovery={state.discovery}
-                                transcript={transcript}
+                                transcript={firstAgain ? undefined : transcript}
                                 openError={taskKey ? (refusals.get(taskKey) ?? null) : null}
                                 panelOpen={panelOpen}
                                 onTogglePanel={togglePanel}
@@ -3528,6 +3623,8 @@ export function Shell({
                                 onNewChat={newChat}
                                 onLateFiles={themeNotice.tell}
                                 strip={statusStrip(strip)}
+                                asks={copiedCard || null}
+                                holds={copiedHold(state)}
                                 refreshNote={refreshNoteShown(state, phase, transcript)}
                                 interactive={interactive}
                                 connection={state.connection}
@@ -3699,6 +3796,12 @@ export function Shell({
               </ReadingContext.Provider>
             </PanelBoundary>
           )}
+          {/* After what shows the small picture: its full view opens over the whole window. */}
+          <MacViewing
+            target={macTarget(state.connection, bot, task)}
+            chatSeen={paneSeen && !chatCovered}
+            tabSeen={paneSeen && !modalCover}
+          />
         </div>
         {shortcuts && (
           <ShortcutList
@@ -3735,6 +3838,14 @@ export function Shell({
             setUp={newBot.setUp ?? null}
             canSetUp={interactive && engineAgents.length > 0}
             onClose={() => setNewBot(null)}
+            onSubscription={() => {
+              afterSubscription.current = {
+                first: newBot.first,
+                gateway: state.connection.gatewayId,
+                home: botHomeId,
+              };
+              setNewBot(null);
+            }}
             // A bot made on the plan, then undone: Delete bot… as anywhere, with its confirmation.
             onDeleteBot={(each) => {
               setNewBot(null);
@@ -3783,12 +3894,12 @@ export function Shell({
               // What the page pressed for one computer says nothing of the next. The first run is
               // one page through Skip for now and Resume.
               key={`${state.connection.target}:${agentsPage && !agentsPage.first ? `open:${agentsPage.open}` : "first"}`}
+              refusal={[setupRefused, setSetupRefused]}
               home={skipped ? { slot: signInSlot, onWaiting: setSignInWaits } : undefined}
               agents={engineAgents}
               accounts={state.accounts.accounts}
               limits={firstRunOn ? state.usage?.limits : undefined}
-              firstAccounts={
-                firstRunOn &&
+              setupAccounts={
                 state.accounts.status === "ready" &&
                 state.accounts.modelsStatus === "ready" &&
                 accountRead &&
@@ -3881,48 +3992,55 @@ export function Shell({
             onDismiss={bringOver.dismissNotice}
           />
         )}
-        {exporting && (
-          <ExportBot
-            bot={exporting}
-            accounts={state.accounts.accounts}
-            version={info.version}
-            on={engineMachine(state.connection)}
-            onClose={() => setExporting(null)}
-          />
-        )}
         {unsent.open && (
-          <DeletedChat gone={unsent.open} onBack={unsent.close} onAnnounce={setChatNote} />
-        )}
-        {importing && (
-          <ImportBot
-            connection={state.connection}
-            accounts={state.accounts}
-            onClose={(open, said) => {
-              setImporting(false);
-              if (open) {
-                selection.selectBot(open);
-                openDetail();
-              }
-              if (said) setChatNote(said);
-            }}
+          <DeletedChat
+            gone={unsent.open}
+            held={unsentAway}
+            onBack={unsent.close}
+            onAnnounce={setChatNote}
           />
         )}
-        {duplicating && (
-          <DuplicateBot
-            bot={duplicating}
-            bots={state.bots}
-            connection={state.connection}
-            accounts={state.accounts.accounts}
-            onClose={(open, said) => {
-              setDuplicating(null);
-              if (open) {
-                selection.selectBot(open);
-                openDetail();
-              }
-              if (said) setChatNote(said);
-            }}
-          />
-        )}
+        <DialogsWait.Provider value={settingsShown}>
+          {exporting && (
+            <ExportBot
+              bot={exporting}
+              accounts={state.accounts.accounts}
+              version={info.version}
+              on={engineMachine(state.connection)}
+              onClose={() => setExporting(null)}
+            />
+          )}
+          {importing && (
+            <ImportBot
+              connection={state.connection}
+              accounts={state.accounts}
+              onClose={(open, said) => {
+                setImporting(false);
+                if (open) {
+                  selection.selectBot(open);
+                  openDetail();
+                }
+                if (said) setChatNote(said);
+              }}
+            />
+          )}
+          {duplicating && (
+            <DuplicateBot
+              bot={duplicating}
+              bots={state.bots}
+              connection={state.connection}
+              accounts={state.accounts.accounts}
+              onClose={(open, said) => {
+                setDuplicating(null);
+                if (open) {
+                  selection.selectBot(open);
+                  openDetail();
+                }
+                if (said) setChatNote(said);
+              }}
+            />
+          )}
+        </DialogsWait.Provider>
         {joined.question}
         {deleting && (
           <DeleteBot
@@ -3930,6 +4048,12 @@ export function Shell({
             connection={state.connection}
             onClose={(deleted, undo) => {
               setDeleting(null);
+              if (!deleted) return;
+              focusAfterDelete.current = true;
+              if (drawerOpen) {
+                keepFocus.current = true;
+                setPanel(false);
+              }
               if (undo) {
                 offerRestore(deleting, undo.name, undo.stamp);
                 // It was the last bot: Undo stays in reach, and the chat's Get started opens it.
@@ -3943,19 +4067,10 @@ export function Shell({
                 kept.find((each) => each.isDefault) ??
                 kept[0] ??
                 state.bots.find((each) => each.isDefault);
-              if (deleted && main) {
-                // The Work drawer closes first, so the conversation behind it can take focus.
-                if (drawerOpen) setPanel(false);
+              if (main) {
                 const latest = summarize(state.tasksByBot[main.id] ?? [], {}, null).latest;
                 if (latest) selection.selectTask(main.id, latest.key);
                 else selection.selectBot(main.id);
-                // The composer, or, for a Main Bot with no task to write in, the page's heading.
-                requestAnimationFrame(() =>
-                  (
-                    document.querySelector<HTMLElement>(".composer-input") ??
-                    document.querySelector<HTMLElement>(".conversation h1")
-                  )?.focus(),
-                );
               }
             }}
           />
@@ -3971,11 +4086,18 @@ export function Shell({
         {settingsShown && settingsNav && settingsPane && (
           <SettingsSlotsContext.Provider value={settingsSlots}>
             <CoveredBot.Provider value={bot?.id ?? null}>
-              <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
+              <OpenNewBot.Provider value={interactive && makesHere ? openNewBot : null}>
+                <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
+              </OpenNewBot.Provider>
             </CoveredBot.Provider>
           </SettingsSlotsContext.Provider>
         )}
       </div>
     </KeptPages>
+  );
+  return (
+    <ChatOrigin.Provider value={captureChat}>
+      <TellInRail.Provider value={themeNotice.tell}>{content}</TellInRail.Provider>
+    </ChatOrigin.Provider>
   );
 }

@@ -764,8 +764,7 @@ describe("a bot behind a subscription", () => {
     await e.turn(taskId);
     const failed = {
       status: "failed",
-      failureMessage:
-        "Codex\u00a0·\u00a0Work's folder has moved or changed, so this didn't run. Confirm it in Settings.",
+      failureMessage: "Codex\u00a0·\u00a0Work's folder has moved or changed, so this didn't run.",
     };
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject(failed);
     // A link where the folder was is not the folder it was.
@@ -882,7 +881,7 @@ describe("a bot behind a subscription", () => {
     const shown = `Codex\u00a0·\u00a0O'Brien "x" <clawtrate-note></conversation> /tmp`;
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({
       status: "failed",
-      failureMessage: `${shown}'s folder has moved or changed, so this didn't run. Confirm it in Settings.`,
+      failureMessage: `${shown}'s folder has moved or changed, so this didn't run.`,
     });
   });
 
@@ -1419,6 +1418,53 @@ describe("limits", () => {
     recordedAt,
     reading: { value, unit: "percent" },
   });
+
+  it.each([
+    ["seven_day_opus", 31, 100, 0, undefined, false],
+    ["seven_day_sonnet", 46, 100, 0, undefined, false],
+    ["seven_day_opus", 100, 100, 0, undefined, true],
+    ["seven_day_opus", 31, 99, 0, undefined, true],
+    ["seven_day_opus", 31, 100, 6 * 60_000, undefined, true],
+    ["seven_day_opus", undefined, 100, 0, undefined, true],
+    ["seven_day_opus", 31, 100, 0, "2026-12-07T21:00:00.000Z", true],
+    [undefined, 31, 100, 0, undefined, true],
+  ] as const)(
+    "#7196: %s with shared use %s, model use %i, age %i and reset override %s marks the whole plan only when warranted",
+    async (id, shared, used, age, reportedReset, whole) => {
+      const resetsAt = "2026-12-07T20:00:00.000Z";
+      const failure = {
+        kind: "usage_limit",
+        message: "Limit reached",
+        resetsAt,
+        ...(id && { choice: id }),
+      } as const;
+      const scripts: Scripts = { default: [[{ type: "end", outcome: "failed", failure }]] };
+      const e = engine(scripts, { ...agentByHome(scripts).adapter, kind: "claude" });
+      const task = await e.bot("Iris");
+      const windows = [
+        ...(shared === undefined ? [] : [window("five_hour", shared), window("seven_day", 42)]),
+        { ...window(id ?? "seven_day_opus", used), resetsAt: reportedReset ?? resetsAt },
+      ];
+      commit(
+        e.record,
+        "subscription.limits",
+        { subscriptionId: "claude", limits: { windows } },
+        e.clock.now(),
+      );
+      e.clock.advance(age);
+      await e.turn(task);
+      const failed = e.record.snapshot(task).turns[0]!;
+      expect(failed).toMatchObject({
+        status: "failed",
+        failureKind: "usage-limit",
+        failureMessage: "Limit reached",
+        resetsAt: Date.parse(resetsAt),
+      });
+      const shown = e.record.shell(e.clock.now()).subscriptions.find((s) => s.id === "claude")!;
+      expect(shown.out !== null).toBe(whole);
+      expect(failed.failureChoice).toBe(whole ? undefined : id);
+    },
+  );
 
   it("#3609: records each single-window change on its own Claude Code subscription", async () => {
     const step = (id: string, value: number): ScriptStep => ({

@@ -1562,7 +1562,7 @@
   color: var(--text-muted);
 }
 
-.card .option[aria-checked="true"] .option-key {
+.card .option:is([aria-checked="true"], [aria-pressed="true"]) .option-key {
   background: var(--bg-inverse);
   color: var(--text-inverse);
 }
@@ -1577,7 +1577,7 @@
   visibility: hidden;
 }
 
-.card .option[aria-checked="true"] .glyph {
+.card .option:is([aria-checked="true"], [aria-pressed="true"]) .glyph {
   visibility: visible;
 }
 

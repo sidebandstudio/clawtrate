@@ -171,6 +171,15 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Pip, Studio/);
     });
 
+    test("#8929: Routines names the computer whose routines it lists", async ({ page }) => {
+      await homes(page, "&routines=on");
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+      const title = page.getByTestId("routines-view").getByRole("heading", { level: 1 });
+      await expect(title).toHaveText("Routines on this Mac");
+      // The name is whole beside the page's title.
+      expect(await title.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+    });
+
     test("#3721: Settings removes just the selected code pairing", async ({ page }) => {
       await homes(page);
       await page.keyboard.press("ControlOrMeta+,");
@@ -289,7 +298,7 @@ for (const from of ["Search", "the sidebar"]) {
       .getByRole("button", { name: "Restart", exact: true })
       .click();
     const ask = page.getByRole("alertdialog", { name: "Restart to update?" });
-    await expect(ask).toContainText("Restarting may discard changes in an app or on a page.");
+    await expect(ask).toContainText("Restarting discards changes on 1 page.");
     await ask.getByRole("button", { name: "Cancel" }).click();
     await back();
     await expect(field).toHaveValue("Green beans");

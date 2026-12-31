@@ -22,6 +22,7 @@ import {
   type AppSetting,
   type AppSettingName,
 } from "../app-settings.ts";
+import { settingRefusal } from "../setting-refusal.ts";
 import { sameName } from "../bots/record.ts";
 import { whileAsked } from "./computers.ts";
 import { botNamed } from "./message-bot.ts";
@@ -31,39 +32,33 @@ const NOTHING = "Nothing was changed.";
 const at = (device: string | undefined) => device ?? "their device";
 const on = (device: string | undefined) => `Clawtrate on ${at(device)}`;
 
-const elsewhere = (device: string | undefined) =>
-  `The person can change it in Settings on ${at(device)}, or ask in a new chat with you.`;
-
 /** Where the person has updates download and install by themselves: only a Mac's app does that. */
 const installs =
   "installs by itself once that Mac is idle. The person can also restart sooner in " +
   `${APP_UPDATES_PLACE} there.`;
+
+const manualRestart = `The person can check ${APP_UPDATES_PLACE} there and restart if offered.`;
 
 /** Every sentence of these tools. A name in them is the app's, as the engine checked it. */
 export const APP_SETTINGS_TOOL_WORDS = {
   notAsked: `You can change this only when the person asks you to in the chat. ${NOTHING}`,
   /** The person did ask, and what someone else wrote is in what the bot goes by. */
   others: (device: string | undefined) =>
-    `Someone else has written in this chat, so nothing was changed. ${elsewhere(device)}`,
+    `Someone else has written in this chat, so nothing changed in ${on(device)}.`,
   othersRead: (device: string | undefined) =>
-    `This run read what someone else wrote, so nothing was changed. ${elsewhere(device)}`,
+    `This run read what someone else wrote, so nothing changed in ${on(device)}.`,
   /** Its words came from two of the person's devices, or from before the engine last started. */
-  whichDevice:
-    `It isn't clear which of their devices they mean. ${NOTHING} ` +
-    "Ask them to say it again from the one they mean.",
+  whichDevice: "Clawtrate could not identify one device for this request. Nothing was changed.",
   stopped: "This run was stopped. Nothing was asked.",
   ended: "This run ended before the app answered.",
   closed: (device: string | undefined) =>
     `${on(device)} isn't open any more. ${NOTHING.slice(0, -1)}, and nothing will change later.`,
-  phone:
-    "This can't be changed on their iPhone from the chat. They can look in Settings in the app there.",
-  older: (device: string | undefined, place: string) =>
-    `${on(device)} is too old to change this from the chat. They can change it there in ${place}, ` +
-    "or update the app.",
+  phone: "Clawtrate on their iPhone can't do this from the chat.",
+  older: (device: string | undefined) =>
+    `This version of ${on(device)} can't do this from the chat.`,
   gone: (device: string | undefined) =>
-    `${on(device)} closed before it answered, so it isn't known whether that happened. ` +
-    "Call read_app_settings before you try again.",
-  readGone: (device: string | undefined) => `${on(device)} closed before it answered. Try again.`,
+    `${on(device)} closed before it answered, so it isn't known whether that happened.`,
+  readGone: (device: string | undefined) => `${on(device)} closed before it answered.`,
   busy: (device: string | undefined) =>
     `The person is editing a theme on ${at(device)}, and has to finish that first. ${NOTHING}`,
   notificationsOff: (device: string | undefined) =>
@@ -110,36 +105,33 @@ export const APP_SETTINGS_TOOL_WORDS = {
     `Clawtrate ${version} is out, but ${on(device)} can't download it itself. ` +
     `${APP_UPDATES_PLACE} there says more.`,
   started: (said: string, byItself = false) =>
-    `${said} The task shows a line saying so. Once it is downloaded, ` +
-    (byItself
-      ? `it ${installs}`
-      : `only the person can restart to update: the button is in ${APP_UPDATES_PLACE} there.`) +
+    `${said} The task shows a line saying so. ` +
+    (byItself ? `Once it is downloaded, it ${installs}` : manualRestart) +
     " Nothing tells you when it is ready.",
   downloading: (version: string | undefined, device: string | undefined) =>
     `Clawtrate ${version} is being downloaded on ${at(device)} already.`,
+  // A manual download may already be with the installer, even when the handoff is unconfirmed.
   ready: (version: string | undefined, device: string | undefined, byItself = false) =>
-    `Clawtrate ${version} is ready on ${at(device)}. ` +
-    (byItself
-      ? `It ${installs}`
-      : `Only the person can restart to update: the button is in ${APP_UPDATES_PLACE} there.`),
+    byItself
+      ? `Clawtrate ${version} is ready on ${at(device)}. It ${installs}`
+      : `Clawtrate ${version} was downloaded on ${at(device)}. ` + manualRestart,
   updateFailed: (device: string | undefined) =>
     `That didn't work on ${at(device)}. ${APP_UPDATES_PLACE} there says why.`,
   updateBusy: (device: string | undefined) =>
     `${on(device)} is busy with its updates. Try again in a moment.`,
   updateGone: (device: string | undefined) =>
-    `${on(device)} closed before it answered, so it isn't known what it did. ` +
-    "Call check_app_update again.",
+    `${on(device)} closed before it answered, so it isn't known what it did.`,
 } as const;
 const W = APP_SETTINGS_TOOL_WORDS;
 
-const NO_KEY_YET = "No key was added yet. You can add one any time in Settings › Voice.";
+const NO_KEY_YET = "No key was added yet.";
 /**
  * What a person is told of a key for `name`, a speech service (#5132): the words of its own page in
  * Settings › Voice wherever that says it too.
  */
 export const SPEECH_KEY_WORDS = {
   works: (name: string) => `Your ${name} key works. Dictation uses it now.`,
-  refused: (name: string) => `${name} refused the key. Paste another one on the same page.`,
+  refused: (name: string) => `${name} refused the key.`,
   unchecked: (name: string) => `The key is saved, but Clawtrate couldn't check it with ${name}.`,
   "no-credit": (name: string) =>
     `Your ${name} account is out of credit or over its limit. Check it with ${name}.`,
@@ -148,25 +140,23 @@ export const SPEECH_KEY_WORDS = {
   /** One kept from before, which isn't tried again: nothing here sounds as if it was. */
   kept: (name: string) => `Dictation uses the ${name} key you saved earlier.`,
   /** The same, where no page was opened. */
-  "in-use": (name: string) =>
-    `Dictation uses the ${name} key you saved earlier. To replace it, open Settings › Voice.`,
+  "in-use": (name: string) => `Dictation uses the ${name} key you saved earlier.`,
   closed: () => "The page was closed before a key was added.",
   later: () => NO_KEY_YET,
 } as const satisfies Record<AppKey["result"], (name: string) => string>;
 /** The same, where no key was taken. */
 export const NO_SPEECH_KEY_WORDS = {
-  late: NO_KEY_YET,
-  cant: "Clawtrate can't use a speech service on this computer.",
+  late: "Clawtrate did not confirm a new key before the wait ended.",
+  cant: "Speech services are unavailable.",
   /** To a person on an iPhone. No other system's app has a speech service (`macSpeech`), so Mac. */
-  phone: "Clawtrate keeps that key only on a Mac. Ask again in Clawtrate there.",
+  phone: "Clawtrate keeps that key only on a Mac.",
 } as const;
-const showMicrophone = (where: string) =>
-  `To get the Dictate button beside Send, turn on Show microphone ${where}.`;
+const showMicrophone = "The Dictate button is hidden because Show microphone is off.";
 /** After a key Dictate can work with, where its button is off: turning it on is the person's. */
 export const SHOW_MICROPHONE: Partial<Record<AppKey["result"], string>> = {
-  works: showMicrophone("on the same page"),
-  kept: showMicrophone("on the same page"),
-  "in-use": showMicrophone("in Settings › Voice"),
+  works: showMicrophone,
+  kept: showMicrophone,
+  "in-use": showMicrophone,
 };
 /** What only the bot is told around them. */
 export const OPEN_VOICE_WORDS = {
@@ -217,14 +207,14 @@ export function appAsked(
 /** The app's answer, or the tool's refusal for every other end. */
 function answerOf(
   outcome: AppOutcome,
-  device: string | undefined,
-  { place, gone }: { place: string; gone: string },
+  { app, device: { name: device } }: Asked,
+  gone: string,
 ): AppAnswer {
   switch (outcome.kind) {
     case "closed":
       return refuse(W.closed(device));
     case "older":
-      return refuse(W.older(device, place));
+      return refuse(settingRefusal(W.older(device), { place: "updates", app }));
     case "gone":
       return refuse(gone);
     case "ended":
@@ -243,7 +233,7 @@ function answerOf(
     case "no-answer":
       return refuse(gone);
     case "not-allowed":
-      return refuse(W.older(device, place));
+      return refuse(settingRefusal(W.older(device), { place: "updates", app }));
     case "busy":
       return refuse(W.busy(device));
     case "notifications-off":
@@ -280,7 +270,7 @@ export const readAppSettings = defineTool({
     try {
       const outcome = await requests.ask(app, { do: "read", of: context.taskId }, signal);
       const gone = W.readGone(device.name);
-      const answer = answerOf(outcome, device.name, { place: "Settings", gone });
+      const answer = answerOf(outcome, may, gone);
       if (!("settings" in answer)) return refuse(W.readGone(device.name));
       return [
         W.read(device.name),
@@ -366,7 +356,7 @@ export const changeAppSetting = defineTool({
   async run({ setting, value: given, until, bot: named }, context) {
     const may = appAsked(context);
     if ("refused" in may) return refuse(may.refused);
-    const { place, of: kind } = settings[setting];
+    const { of: kind } = settings[setting];
     const plain = appValueOf(setting, given);
     if (plain === undefined) return refuse(W.badValue(setting, valuesOf(setting)));
     const value =
@@ -380,7 +370,7 @@ export const changeAppSetting = defineTool({
     const outcome = await context.waitsFor(
       requests.ask(app, { do: "set", setting, value, ...what }),
     );
-    const answer = answerOf(outcome, device.name, { place, gone: W.gone(device.name) });
+    const answer = answerOf(outcome, may, W.gone(device.name));
     if ("refused" in answer)
       return refuse(
         kind === undefined
@@ -441,7 +431,7 @@ export const checkAppUpdate = defineTool({
         ? await context.waitsFor(requests.ask(app, { do: "download" }))
         : await requests.ask(app, { do: "check" }, signal);
       const gone = W.updateGone(device.name);
-      const answer = answerOf(outcome, device.name, { place: APP_UPDATES_PLACE, gone });
+      const answer = answerOf(outcome, may, gone);
       if (!("update" in answer)) return refuse(gone);
       const { state, version, started, byItself } = answer.update;
       switch (state) {
@@ -480,20 +470,22 @@ const services = Object.keys(SPEECH_SERVICES) as [
 export const openVoiceSettings = defineTool({
   name: "open_voice_settings",
   description:
-    "For a person who wants dictation to use their own OpenAI or ElevenLabs account. Shows a line " +
-    "in this chat that says what to do, with a button that opens the page for that service's API " +
-    "key in Settings › Voice of the Clawtrate app they are writing from, and waits until they have " +
-    "added a key there. Call it only when the person asks for that in this chat. Never ask for a " +
-    "key in the chat, and don't repeat the line. They add the key themselves: you are never told " +
-    "it, only what came of it, in words to tell them.",
+    "For a person who wants dictation to use their own OpenAI or ElevenLabs account. If the " +
+    "app already uses that service, it returns a link to replace the key. Otherwise the app " +
+    "they are writing from shows a line in this chat with a button to add that service's API " +
+    "key. The tool waits for them to add it. Call it only when the person asks for that in " +
+    "this chat. Never ask for a key in the chat, and don't repeat the line. They add the key " +
+    "themselves. You are only told what came of it, never the key.",
   input: {
     service: z.enum(services).describe("The service the person asked for."),
   },
   async run({ service }, context) {
     const { tell } = OPEN_VOICE_WORDS;
     const may = appAsked(context, tell(NO_SPEECH_KEY_WORDS.phone));
-    if ("refused" in may) return refuse(may.refused);
+    if ("refused" in may) return refuse(may);
     const { app, device, requests } = may;
+    const setting = { place: "speech-key", app, id: service } as const;
+    const onDevice = (text: string) => tell(`${text} This is for ${on(device.name)}.`);
     const { taskId } = context;
     const { signal, release } = whileAsked(context);
     // Whatever the person writes next here comes before a key they may not have.
@@ -512,21 +504,25 @@ export const openVoiceSettings = defineTool({
           AbortSignal.any([signal, wrote.signal]),
         ),
       );
-      if (outcome.kind === "late") return refuse(tell(NO_SPEECH_KEY_WORDS.late));
+      if (outcome.kind === "late")
+        return refuse(settingRefusal(onDevice(NO_SPEECH_KEY_WORDS.late), setting));
       if (outcome.kind === "ended" && wrote.signal.aborted) return refuse(OPEN_VOICE_WORDS.wrote);
       if (outcome.kind === "answered" && "refused" in outcome.answer) {
         const { refused } = outcome.answer;
-        if (refused === "not-here") return refuse(tell(NO_SPEECH_KEY_WORDS.cant));
+        if (refused === "not-here") return refuse(onDevice(NO_SPEECH_KEY_WORDS.cant));
         if (refused === "not-found") return refuse(W.notListed("chat", device.name));
       }
       const gone = OPEN_VOICE_WORDS.gone(device.name);
-      const answer = answerOf(outcome, device.name, { place: "Settings › Voice", gone });
+      const answer = answerOf(outcome, may, gone);
       if (!("key" in answer)) return refuse(gone);
       const { result, microphone } = answer.key;
       const words = SPEECH_KEY_WORDS[result](SPEECH_SERVICES[service]);
       const more = microphone ? undefined : SHOW_MICROPHONE[result];
-      const said = tell(more ? `${words} ${more}` : words);
-      return result === "refused" ? `${said} ${OPEN_VOICE_WORDS.again}` : said;
+      const text = more ? `${words} ${more}` : words;
+      const said = onDevice(text);
+      if (result === "in-use" || result === "closed" || result === "later")
+        return { text: said, setting };
+      return result === "refused" ? { text: `${said} ${OPEN_VOICE_WORDS.again}`, setting } : said;
     } finally {
       release();
     }

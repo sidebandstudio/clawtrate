@@ -48,7 +48,7 @@ import { FastModeRow } from "./FastModeRow.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ClockRow, ScreenFrame, useScreenInsets } from "./ScreenFrame.tsx";
 import { HoldStackBack } from "./SwipeBack.tsx";
-import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
+import { Button, SHEET_TURNS, Txt, useSpoken } from "./ui.tsx";
 
 type Phase =
   | { at: "reading" }
@@ -171,6 +171,11 @@ export function DeleteBotSheet({
   };
   const read = phase.at === "confirm" || phase.at === "deleting" ? phase.read : null;
   const view = phase.at === "result" ? resultView(name, phase.outcome, on) : null;
+  const unread =
+    phase.at === "read-failed" &&
+    `Couldn't read what ${name} has. ${phase.message} Clawtrate doesn't delete a bot without saying what goes.`;
+  // A result in a sheet of its own is read as that sheet opens.
+  useSpoken(unread, phase.at === "confirm" && phase.note, onStack && view?.title);
   const offer = deleteOffer(bot, state.connection);
   const offered = read !== null && read.listed && (busy || offer === "ready");
   const option = read && folderOption(name, read, on);
@@ -285,12 +290,7 @@ export function DeleteBotSheet({
                 Reading what {name} has on {on}…
               </Txt>
             )}
-            {phase.at === "read-failed" &&
-              note(
-                `Couldn't read what ${name} has. ${phase.message} Clawtrate doesn't delete a bot without saying what goes.`,
-                "danger",
-                "bot-delete-read-failed",
-              )}
+            {unread && note(unread, "danger", "bot-delete-read-failed")}
             {read && (
               <Txt testID="bot-delete-lead">
                 {undoLine(name, undo && "while-gone", read.arriving)}

@@ -10,7 +10,6 @@
 // with that card's one write. What shows as answered, and the count, come from the question's
 // record. A card with nothing to answer opens its task.
 import {
-  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -58,17 +57,10 @@ import { quotedAs, sentBy } from "../whose.ts";
 import { AT_ATTRIBUTE, indexBrief, keepStoredWords } from "./quote.ts";
 import { RepeatBrief } from "./Repeat.tsx";
 import { readLine } from "./words.ts";
+import { BriefShellContext } from "./shell.ts";
 import "./brief.css";
 
-/**
- * What the shell gives a brief: opening a routine in Routines, and closing a task no quote needs
- * any more, unless the shell still does.
- */
-export type BriefShell = {
-  openRoutine: (routine: { id: string; botId: string }) => void;
-  closeTask: (key: string) => void;
-};
-export const BriefShellContext = createContext<BriefShell | null>(null);
+export { BriefShellContext, type BriefShell } from "./shell.ts";
 
 /** How long a closing quote stays drawn while it fades: the `--dur-quick` it fades over. */
 const LEAVE_MS = 120;
@@ -508,7 +500,7 @@ function resolveRow(state: ClawtrateState, row: BriefRow) {
 
 /**
  * The question under its card, as its own task draws it: read through the task's shared hold, and
- * answered with that card's own write to that task. There is no × here: a brief only answers.
+ * answered with that card's own write to that task. `answerOnly` says when it has a ×.
  */
 function BriefQuestion({
   answer,

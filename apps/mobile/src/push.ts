@@ -24,8 +24,13 @@
 import {
   createStore,
   inQuietHours,
+  noticeTaskOver,
+  openServiceWaits,
   QUIET_HOURS_DEFAULT,
+  requestSettled,
+  rowsReadOn,
   stillOff,
+  type ClawtrateState,
   type OffForAWhile,
   type QuietHours,
   type Store,
@@ -33,7 +38,13 @@ import {
 import { EngineRefusal, type EngineClient } from "@clawtrate/engine-client";
 import { CryptoDigestAlgorithm, CryptoEncoding, digestStringAsync } from "expo-crypto";
 import { viewerZone } from "../../../packages/ui/src/routines/schedule.ts";
-import type { Permission, PushHost, Tap } from "./host/push.ts";
+import {
+  tapOf,
+  type DeliveredAlert,
+  type Permission,
+  type PushHost,
+  type Tap,
+} from "./host/push.ts";
 import type { ReadsStore } from "./reads.ts";
 
 const SHOW_WORDS = "clawtrate.push.words";
@@ -73,6 +84,36 @@ export function canStartActivity(
 }
 
 const NONE_OFF: PushChoices = { offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT };
+
+function alertOver(payload: unknown, state: ClawtrateState): boolean {
+  const tap = tapOf(payload);
+  if (!tap || tap.engineId !== rowsReadOn(state)) return false;
+  // The sender may replace the bot's id with a code. Task ids are unique on an engine.
+  const task = Object.values(state.tasksByBot)
+    .flat()
+    .find((row) => row.key === tap.taskId);
+  if (!task?.sessionId) return false;
+  const { kind, turnId, requestId } = payload as Record<string, unknown>;
+  if (kind === "finished" || kind === "routine") return task.unread === false;
+  if (kind !== "approval" && kind !== "question") return false;
+  const target = {
+    gatewayId: tap.engineId,
+    botId: task.botId,
+    taskKey: task.key,
+    sessionId: task.sessionId,
+  };
+  if (
+    kind === "approval" &&
+    typeof turnId === "string" &&
+    turnId &&
+    typeof requestId === "string" &&
+    requestId
+  )
+    return requestSettled({ ...target, requestId: `${turnId}:${requestId}` }, state);
+  // A post to Slack or Discord also comes as an approval, even in a finished chat.
+  if (kind === "approval" && openServiceWaits(task).length) return false;
+  return task.openRequests ? task.openRequests.length === 0 : noticeTaskOver(target, state);
+}
 
 /** The bot's code in a notification, as the engine's `botCodeOf` makes it from the key's `auth`. */
 const botCodeOf = async (auth: string, engineId: string, botId: string) =>
@@ -164,7 +205,7 @@ const phones = new WeakMap<
 
 export function createPush(
   host: PushHost,
-  engine: Pick<EngineClient, "call" | "store" | "onShell">,
+  engine: Pick<EngineClient, "bot" | "call" | "store" | "onShell">,
   kept: Pick<ReadsStore, "get" | "set">,
   engineId?: string,
 ): Push {
@@ -251,12 +292,20 @@ export function createPush(
       update.sending = false;
     }
   };
+  // Whether the computer may hold this phone's address for alerts. An earlier launch can have left it.
+  let alerting = true;
   const tell = async (answer: Permission) => {
     const on = device.get();
     const connection = engine.store.get().connection;
     const { pushKinds: kinds, pushOffUntil, pushBotCode, gatewayId } = connection;
     const screens = widgets && connection.pushWidgets;
     const activities = widgets && connection.pushActivities;
+    // First: nothing about the widgets may keep an alert going that was switched off.
+    if (alerting && (answer === "denied" || on === false)) {
+      if (forgotten || permission.get() !== answer) return;
+      await engine.call("device.push.clear", {});
+      alerting = false;
+    }
     // Switched off here, the phone gets no alert and no new Live Activity; its widgets go on.
     const address = answer === "granted" && on !== false ? await addressNow() : undefined;
     const key = briefs && words.get() && (address || screens) ? await briefs.key() : null;
@@ -277,6 +326,7 @@ export function createPush(
       const end = typeof on === "number" && stillOff(on, now) ? on : null;
       const active = bots.filter(({ until }) => stillOff(until, now));
       zoneSent = quiet.on && kinds ? viewerZone() : null;
+      if (address) alerting = true;
       await engine.call("device.push.set", {
         ...(address && { address }),
         ...(display && { key }),
@@ -295,7 +345,7 @@ export function createPush(
         kept.set(waitingKey, "");
       }
       writeNames();
-    } else if (answer === "denied" || on === false) await engine.call("device.push.clear", {});
+    }
     if (widgets && gatewayId && !forgotten) {
       quietly(
         widgets.widgetPush(gatewayId, shown ? JSON.stringify({ sender, address: shown }) : null),
@@ -394,12 +444,34 @@ export function createPush(
     if (canTell() && engine.store.get().connection.status === "connected")
       quietly(told(permission.get()!));
   });
-  // A shell lists every bot the engine has: a bot switched off and since deleted is let go.
+  let listedAt: number | null = null;
+  let alerts: DeliveredAlert[] = [];
+  const withdraw = async (refresh = false) => {
+    const before = engine.store.get();
+    const { connectedAt } = before.connection;
+    if (!system.delivered || connectedAt === null || !rowsReadOn(before)) return;
+    if (refresh || listedAt !== connectedAt) {
+      const delivered = await system.delivered();
+      if (forgotten || engine.store.get().connection.connectedAt !== connectedAt) return;
+      // Both times are the phone's. Only an alert delivered before the welcome is sure
+      // to precede the task list requested on this connection.
+      alerts = delivered.filter(({ date }) => date > 0 && date < connectedAt);
+      listedAt = connectedAt;
+    }
+    const state = engine.store.get();
+    alerts = alerts.filter(({ payload, dismiss }) => {
+      if (!alertOver(payload, state)) return true;
+      quietly(dismiss());
+      return false;
+    });
+  };
+  // A shell lists every bot the engine has, a deleted one too while Undo can put it back: a bot
+  // switched off and since gone for good is let go.
   const unshell = engine.onShell(() => {
+    quietly(withdraw());
     const { off, bots: ends = [] } = choices.get();
-    const bots = new Set(engine.store.get().bots.map(({ id }) => id));
-    const left = off.filter((id) => bots.has(id));
-    const active = ends.filter(({ id, until }) => bots.has(id) && stillOff(until, Date.now()));
+    const left = off.filter((id) => engine.bot(id));
+    const active = ends.filter(({ id, until }) => engine.bot(id) && stillOff(until, Date.now()));
     if (left.length < off.length || active.length < ends.length)
       keep({ ...choices.get(), off: left, bots: active });
   });
@@ -494,7 +566,10 @@ export function createPush(
     sent: () =>
       quietly((looked ??= now().then((answer) => (answer === "undetermined" ? ask() : undefined)))),
     foreground: (open) => {
-      if (open) syncWords();
+      if (open) {
+        syncWords();
+        quietly(withdraw(true));
+      }
       const before = permission.get();
       const moved = zoneSent !== null && zoneSent !== viewerZone();
       quietly(
@@ -516,9 +591,12 @@ export function createPush(
       quietly(
         keychain.delete(ADDRESS).then(async () => {
           phone.address = null;
-          // Register without the old addresses even when this was the last computer.
-          if (widgets) {
-            await Promise.allSettled(
+          // Register without the old addresses even when this was the last computer. Alerts move
+          // at once: a forgotten computer could send them for as long as the widgets take.
+          const alerts = permission.get() === "granted" ? addressNow() : undefined;
+          const others =
+            widgets &&
+            Promise.allSettled(
               (["widgets", "activity-start"] as const).map(async (purpose) => {
                 const old = phone.tokens.get(purpose);
                 await old?.address.catch(() => {});
@@ -531,8 +609,7 @@ export function createPush(
                 if (token) await tokenAddress(purpose, token);
               }),
             );
-          }
-          if (permission.get() === "granted") await addressNow();
+          await Promise.all([alerts, others]);
           phone.moved.update((value) => value + 1);
         }),
       ),

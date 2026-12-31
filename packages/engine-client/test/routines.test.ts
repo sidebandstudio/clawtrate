@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { ScriptStep } from "@clawtrate/agents";
 import {
   AttachmentStore,
+  ENGINE_AWAY,
   fieldsOf,
   parseBridgeCommand,
   reviewOf,
@@ -19,7 +20,9 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { openRecord } from "../../engine/src/record.ts";
 import { createEngineSession, EngineRefusal, NotAvailable, RETRY_FIRST_MS } from "../src/index.ts";
-import { canRepeat } from "../src/requests.ts";
+import type { EngineClient } from "../src/client.ts";
+import { ROUTINE_COMMANDS } from "../src/commands/routines.ts";
+import { canRepeat, createRequests } from "../src/requests.ts";
 import { runOutcome } from "../../ui/src/routines/schedule.ts";
 import { deleteGuard } from "../../ui/src/routines/words.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
@@ -71,6 +74,8 @@ const routine = (botId: string): NewRoutine => ({
   target: "isolated",
   delivery: "none",
 });
+
+const PLAN = "Plan for the garden.pdf";
 
 const listed = (me: Peer) => me.client.state.routines.routines;
 const listedOn = (me: Peer) => me.client.state.routines.listedOn;
@@ -943,6 +948,78 @@ describe("routines on the engine", () => {
     ).toEqual(["First", "Renamed"]);
   });
 
+  it("#6346: says the list couldn't be read when only the look at a running routine fails, until the next read, and nothing once the connection changed", async () => {
+    const { address } = await engine([[{ type: "pause", ms: 1 }]], {
+      agent: { clock: { sleep: () => new Promise(() => {}) } },
+    });
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-1",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    await me.apply({ type: "runRoutineNow", id, listedOn: listedOn(me), stamp: stamp(me.client) });
+    const running = () => listed(me)[0]?.lastTurn === "running";
+    await until(me.client, running);
+    const reload = () => me.apply({ type: "refreshRoutines" });
+    const read = me.client.read.bind(me.client);
+    const kinds: string[] = [];
+    let look: (() => Promise<never>) | null = null;
+    vi.spyOn(me.client, "read").mockImplementation((kind, payload) => {
+      kinds.push(kind);
+      return kind === "checkin.get" && look ? look() : read(kind, payload);
+    });
+    // Once a read of its own is all that goes on, the list reads the same from then on: only the
+    // running routine is looked at again.
+    await vi.waitFor(async () => {
+      kinds.length = 0;
+      await reload();
+      expect(kinds).toEqual(["checkins.list", "checkin.get", "checkin.runs"]);
+    });
+    kinds.length = 0;
+    look = () => Promise.reject(new Error("The connection failed."));
+    await reload();
+    expect(kinds).toEqual(["checkins.list", "checkin.get"]);
+    expect(me.client.state.routines).toMatchObject({
+      ...{ status: "error", error: "The connection failed." },
+      routines: [{ id, lastTurn: "running" }],
+    });
+    look = null;
+    await reload();
+    expect(me.client.state.routines).toMatchObject({ status: "loaded", error: null });
+    expect(running()).toBe(true);
+
+    // One that fails only once the app is connected anew says nothing of the new connection.
+    const asked = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<never>();
+    look = () => {
+      asked.resolve();
+      return answer.promise;
+    };
+    const late = reload();
+    await asked.promise;
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status !== "connected");
+    me.clock.advance(RETRY_FIRST_MS);
+    await connected(me.client);
+    const said: unknown[] = [];
+    me.client.store.subscribe(() => said.push(me.client.state.routines.error));
+    look = null;
+    answer.reject(new Error("The connection failed."));
+    await late;
+    await until(
+      me.client,
+      ({ routines }) => routines.listedOn === me.client.state.connection.hello,
+    );
+    expect(said.filter(Boolean)).toEqual([]);
+    expect(running()).toBe(true);
+  });
+
   it("shows a routine brought over as paused, and turns it on", async () => {
     const first = await engine([]);
     const maker = await peer(first.address);
@@ -1175,7 +1252,7 @@ describe("routines on the engine", () => {
       stamp: stampHere,
     };
     expect(await me.apply({ ...check, reuseKey: true })).toEqual({ status: "missing" });
-    await expect(me.apply(check)).rejects.toThrow(/Routines/);
+    await expect(me.apply(check)).rejects.toThrow(/couldn’t confirm this save/);
     const old = await peer(address, {
       reshape(frame) {
         if (frame.t === "welcome") delete frame.routineGuards;
@@ -1183,7 +1260,7 @@ describe("routines on the engine", () => {
     });
     await connected(old.client);
     await expect(old.apply({ ...check, reuseKey: true, stamp: stamp(old.client) })).rejects.toThrow(
-      /Routines/,
+      /couldn’t confirm this save/,
     );
     expect(writes(old)).toEqual([]);
   });
@@ -1254,6 +1331,267 @@ describe("routines on the engine", () => {
     expect(await save(swapped, { files: [] })).not.toHaveProperty("files");
   });
 
+  it("#6698: a routine's files are read one routine at a time, by id, also after a restart", async () => {
+    const first = await engine([]);
+    const store = new HostStore();
+    const me = await peer(first.address, { policy: { attachments: store } });
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Stock" });
+    const add = (text: string) =>
+      me.apply({
+        type: "addRoutineFile",
+        ...{ key, stamp: stamp(me.client) },
+        attachmentId: store.add({ fileName: PLAN, mimeType: "text/plain" }, text.length, () =>
+          Buffer.from(text).toString("base64"),
+        ).id,
+      });
+    const files = [await add("first"), await add("other")];
+    const create = (input: NewRoutine, draft: string) =>
+      me.apply({ type: "createRoutine", input, key: draft, stamp: stamp(me.client) });
+    const made = await create({ ...routine(botId), files }, "draft-two");
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+
+    // The state, which every window's snapshot carries, has their ids and no name.
+    expect(listed(me)[0]?.fileIds).toHaveLength(2);
+    expect(listed(me)[0]).not.toHaveProperty("files");
+    const shared = JSON.stringify(me.client.state);
+    for (const said of [PLAN, ...files.map((file) => file.id)]) expect(shared).not.toContain(said);
+    const read = (from: Peer) => from.apply({ type: "readRoutine", id, stamp: stamp(from.client) });
+    const rows = (await read(me))?.files ?? [];
+    expect(rows).toMatchObject(files.map((file) => ({ from: file.id, name: PLAN, size: 5 })));
+    expect(new Set(rows.map((file) => file.id)).size).toBe(2);
+    expect(listed(me)).toMatchObject([{ id, fileIds: rows.map((file) => file.id) }]);
+    const bots = await me.apply({ type: "readBotRoutines", botId });
+    expect(JSON.stringify(bots)).not.toContain(PLAN);
+
+    // One of the two is taken out, by its id: opening it again shows what it has now.
+    const { files: _, ...said } = fieldsOf(made.routine);
+    const saved = await me.apply({
+      type: "updateRoutine",
+      ...{ id, original: { ...said, files: rows }, edit: { ...said, files: [rows[1]!] } },
+      ...{ expected: { ...said, files: rows, updatedAt: null }, stamp: stamp(me.client) },
+    });
+    expect(saved.status).toBe("saved");
+    expect((await read(me))?.files).toEqual([rows[1]]);
+    expect(listed(me)).toMatchObject([{ id, fileIds: [rows[1]!.id] }]);
+
+    // Another start of the same engine names the same file.
+    await first.close();
+    const again = await engine([], { home: first.home });
+    const after = await peer(again.address);
+    await until(after.client, (state) => state.routines.status === "loaded");
+    expect(listed(after)).toMatchObject([{ id, fileIds: [rows[1]!.id] }]);
+    expect((await read(after))?.files).toEqual([rows[1]]);
+  });
+
+  it("#6698: a routine that couldn't be read is said so as a read, never as a change to check", async () => {
+    const reading = () => {
+      const requests = createRequests("app");
+      const read = vi.fn((kind: string, payload: Record<string, unknown>) =>
+        requests.add("read", kind, payload, () => true),
+      );
+      const client = { read } as unknown as EngineClient;
+      const command = { type: "readRoutine", id: "stock" } as const;
+      const said = ROUTINE_COMMANDS.readRoutine(command, { client } as never).then(
+        () => null,
+        (error: Error) => error.message,
+      );
+      return { requests, read, said };
+    };
+    // Its connection ends before the routine comes, or before its last run does.
+    const first = reading();
+    first.requests.fail();
+    expect(await first.said).toBe(ENGINE_AWAY);
+    const second = reading();
+    const value = { id: "stock", lastStatus: "sent" };
+    second.requests.settle({ t: "answer", id: "app:1", ok: true, value } as never);
+    await vi.waitFor(() => expect(second.read).toHaveBeenCalledTimes(2));
+    second.requests.fail();
+    expect(await second.said).toBe(ENGINE_AWAY);
+    // The engine's own fault keeps its words.
+    const third = reading();
+    third.requests.settle({ t: "answer", id: "app:1", ok: false, reason: "failed" } as never);
+    expect(await third.said).toBe("Clawtrate couldn't do this. Try again.");
+  });
+
+  it("#6698: an app that read only the ids of a routine's files never drops or doubts them", async () => {
+    const { address } = await engine([]);
+    const store = new HostStore();
+    const me = await peer(address, { policy: { attachments: store } });
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Stock" });
+    const file = await me.apply({
+      type: "addRoutineFile",
+      ...{ key, stamp: stamp(me.client) },
+      attachmentId: store.add({ fileName: PLAN, mimeType: "text/plain" }, 5, () =>
+        Buffer.from("first").toString("base64"),
+      ).id,
+    });
+    const send = (input: NewRoutine) =>
+      me.apply({ type: "createRoutine", input, key: randomUUID(), stamp: stamp(me.client) });
+    const made = await send({ ...routine(botId), files: [file] });
+    if (made.status !== "saved") throw new Error("not saved");
+    // As an editor that opens from the list and shows no files saves it.
+    const original = fieldsOf(listed(me)[0]!);
+    const edit = { ...original, name: "Stock" };
+    const expected = { ...original, updatedAt: null };
+    const about = { id: made.routine.id, original, edit, expected, stamp: stamp(me.client) };
+    const saved = await me.apply({ type: "updateRoutine", ...about });
+    if (saved.status !== "saved") throw new Error(saved.status);
+    expect(saved.routine).toMatchObject({ name: "Stock", files: made.routine.files });
+    // Its answer lost, the same save is found as it was sent.
+    expect(await me.apply({ type: "checkRoutineUpdate", ...about })).toMatchObject({
+      status: "matches",
+    });
+  });
+
+  it("#6698: an app that doesn't read a routine's files as it opens has them in its list, and no ids beside them", async () => {
+    const { address } = await engine([]);
+    const store = new HostStore();
+    const me = await peer(address, { policy: { attachments: store }, readsRoutineFiles: false });
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Stock" });
+    const file = await me.apply({
+      type: "addRoutineFile",
+      ...{ key, stamp: stamp(me.client) },
+      attachmentId: store.add({ fileName: PLAN, mimeType: "text/plain" }, 5, () =>
+        Buffer.from("first").toString("base64"),
+      ).id,
+    });
+    const send = { key: randomUUID(), stamp: stamp(me.client) };
+    const input = { ...routine(botId), files: [file] };
+    const made = await me.apply({ type: "createRoutine", input, ...send });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    const files = [expect.objectContaining({ from: file.id, name: PLAN, size: 5 })];
+    const read = await me.apply({ type: "readRoutine", id, stamp: stamp(me.client) });
+    const { routines } = await me.apply({ type: "readBotRoutines", botId });
+    // An editor that takes `files` out of any of these is left with nothing of them.
+    for (const each of [listed(me)[0], made.routine, read, routines[0]]) {
+      expect(each).toMatchObject({ id, files });
+      expect(each).not.toHaveProperty("fileIds");
+      expect(each).not.toHaveProperty("lostFiles");
+    }
+    // A deleted one is made again from what the list had.
+    const { change: _, ...fields } = fieldsOf(listed(me)[0]!);
+    expect(fields).toMatchObject({ files });
+    const listedNow = { listedOn: listedOn(me), stamp: stamp(me.client) };
+    await me.apply({ type: "removeRoutine", id, ...listedNow });
+    const again = { input: { ...fields, botId }, key: randomUUID(), stamp: stamp(me.client) };
+    expect(await me.apply({ type: "createRoutine", ...again })).toMatchObject({
+      ...{
+        status: "saved",
+        routine: { files: [{ from: made.routine.files![0]!.id, name: PLAN }] },
+      },
+    });
+  });
+
+  async function deletedWithFiles() {
+    const { address } = await engine([]);
+    const store = new HostStore();
+    const me = await peer(address, { policy: { attachments: store } });
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Stock" });
+    const add = (text: string) =>
+      me.apply({
+        type: "addRoutineFile",
+        ...{ key, stamp: stamp(me.client) },
+        attachmentId: store.add({ fileName: PLAN, mimeType: "text/plain" }, text.length, () =>
+          Buffer.from(text).toString("base64"),
+        ).id,
+      });
+    const files = [await add("first"), await add("other")];
+    const create = (input: NewRoutine, draft: string) =>
+      me.apply({ type: "createRoutine", input, key: draft, stamp: stamp(me.client) });
+    const made = await create({ ...routine(botId), files }, "draft-first");
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    // What an editor that read no files opened with, before the routine was deleted elsewhere.
+    const { fileIds } = listed(me)[0]!;
+    const { change: _, ...fields } = fieldsOf(listed(me)[0]!);
+    expect(fileIds).toHaveLength(2);
+    expect(fields).toMatchObject({ fileIds });
+    expect(fields).not.toHaveProperty("files");
+    const listedNow = { listedOn: listedOn(me), stamp: stamp(me.client) };
+    await me.apply({ type: "removeRoutine", id, ...listedNow });
+    expect(listed(me)).toEqual([]);
+    return { me, id, create, fields, botId, fileIds };
+  }
+
+  it("#6698: an editor that shows no files saves a deleted routine as a new one with its files, by their ids", async () => {
+    const { me, id, create, fields, botId, fileIds } = await deletedWithFiles();
+    const input = { ...fields, botId };
+    const again = await create(input, "draft-again");
+    if (again.status !== "saved") throw new Error(again.status);
+    expect(again.routine.id).not.toBe(id);
+    expect(again.routine.files).toMatchObject(
+      fileIds!.map((from) => ({ from, name: PLAN, size: 5 })),
+    );
+    // Its answer lost, that save is found, though its copies have ids of their own.
+    const check = (asked: NewRoutine) =>
+      me.apply({
+        type: "checkRoutineCreate",
+        ...{ input: asked, key: "draft-again", stamp: stamp(me.client) },
+      });
+    expect(await check(input)).toMatchObject({
+      ...{ status: "matches", routine: { id: again.routine.id } },
+    });
+    // The receipt identifies the replacement even when the two same-name files are in another order.
+    const other = { ...input, fileIds: fileIds!.toReversed() };
+    expect(await check(other)).toMatchObject({
+      status: "changed",
+      routine: { id: again.routine.id, files: again.routine.files },
+    });
+    // An edit of the deleted original still finds it missing, even with an identical copy.
+    expect(
+      await me.apply({
+        type: "checkRoutineUpdate",
+        id,
+        original: fields,
+        edit: { ...fields, name: "Stock" },
+        expected: fields,
+        stamp: stamp(me.client),
+      }),
+    ).toEqual({ status: "missing" });
+
+    // One the engine no longer has is refused, and nothing is made without it.
+    const gone = await create({ ...input, fileIds: [fileIds![0]!, randomUUID()] }, "draft-gone");
+    expect(gone).toMatchObject({ status: "refused" });
+    expect(listed(me)).toHaveLength(1);
+  });
+
+  it("#6698 #7172: retrying a deleted routine's replacement keeps one copy and a later change to its files", async () => {
+    const { me, fields, botId, fileIds } = await deletedWithFiles();
+    const form = {
+      input: { ...fields, botId },
+      key: randomUUID(),
+      reuseKey: true as const,
+      stamp: stamp(me.client),
+    };
+    const check = () => me.apply({ type: "checkRoutineCreate", ...form });
+    const create = () => me.apply({ type: "createRoutine", ...form });
+    // Check now ran before the first save reached the engine.
+    expect(await check()).toEqual({ status: "missing" });
+    const first = await create();
+    if (first.status !== "saved") throw new Error(first.status);
+    const { id, files = [] } = first.routine;
+    expect(files.map((file) => file.from)).toEqual(fileIds);
+    // Another editor reverses the two same-name files before Save again arrives.
+    const reversed = files.toReversed();
+    await me.client.command("checkin.update", {
+      checkInId: id,
+      files: reversed.map((file) => file.id),
+    });
+    expect(await create()).toMatchObject({ status: "saved", routine: { id, files: reversed } });
+    expect(listed(me).map((each) => each.id)).toEqual([id]);
+    expect(await check()).toMatchObject({ status: "changed", routine: { id, files: reversed } });
+  });
+
   it("#6571: an engine that keeps no files is sent none, and no routine is made without them", async () => {
     const { address } = await engine([]);
     const me = await peer(address, {
@@ -1287,6 +1625,62 @@ describe("routines on the engine", () => {
     expect(canRepeat({ frame: { kind: "checkin.create", payload: { files: ["f-1"] } } }, {})).toBe(
       false,
     );
+  });
+
+  it("#5913: the earlier run of a shared routine opens above a heavy run", async () => {
+    const { address, clock } = await engine([
+      [{ type: "say", pieces: ["First reply."] }],
+      [
+        {
+          type: "work",
+          id: "check",
+          kind: "command",
+          title: "check",
+          detail: "x".repeat(512 * 1024),
+          status: "completed",
+        },
+        { type: "say", pieces: ["Second reply."] },
+      ],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: { ...routine(botId), target: "other" },
+      key: "shared",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    const run = async () => {
+      await me.apply({
+        type: "runRoutineNow",
+        id,
+        listedOn: listedOn(me),
+        stamp: stamp(me.client),
+      });
+      await until(me.client, () => listed(me)[0]?.lastTurn === "done");
+      return (await me.apply({ type: "readRoutineRuns", id, offset: 0 })).runs[0]!;
+    };
+    const { runId, runAt, sessionKey } = await run();
+    clock.advance(1000);
+    expect((await run()).sessionKey).toBe(sessionKey);
+    const reader = await peer(address);
+    await connected(reader.client);
+    const result = await reader.apply({
+      type: "readRunConversation",
+      id,
+      runId,
+      runAt,
+      sessionKey,
+    });
+    expect(result).toMatchObject({
+      status: "kept",
+      items: [{ blocks: [{ text: "First reply." }] }],
+    });
+    expect(result).not.toHaveProperty("readThrough");
+    expect(reader.client.state.transcripts[sessionKey!]).toBeUndefined();
   });
 
   it("F-190: older files and pictures at a shared tick need evidence of which run sent them", async () => {

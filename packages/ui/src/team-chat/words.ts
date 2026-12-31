@@ -3,6 +3,7 @@
 import type { TeamAtWork, TeamChat, TeamMember, TeamMemberState, TeamPart } from "@clawtrate/core";
 import { joinNames } from "../format.ts";
 import { HANDED_WORDS } from "../cards/handed-words.ts";
+import { unsure } from "../task-model.ts";
 
 /** The most faces one line shows before it counts the rest. */
 export const TEAM_FACES = 5;
@@ -41,7 +42,8 @@ export const TEAM_CHAT_WORDS = {
   stop: (team: string) => `Stop everyone in ${team}`,
   stopping: "Stopping everyone…",
   stoppingSaid: (team: string) => `Stopping everyone in ${team}`,
-  notStopped: (team: string) => `Couldn't stop everyone in ${team}.`,
+  notStopped: (team: string, failure: unknown) =>
+    unsure(failure) ? `${team} may still be working.` : `Couldn't stop everyone in ${team}.`,
 } as const;
 
 export const OPEN_CHAT_WORDS = {

@@ -94,10 +94,10 @@ describe("the words of the engine's lines", () => {
     expect(said({ ...moved, limited: true })).toBe(`${why} Choose another agent for Ada.`);
     const others = { ...moved, others: true } as const;
     expect(said(others)).toBe(
-      `${why} Ask a Manager or the owner to choose another agent for Ada, or to give Ada full access.`,
+      `${why} A Manager or the owner can choose another agent for Ada or give Ada full access.`,
     );
     expect(said({ ...others, limited: true })).toBe(
-      `${why} Ask a Manager or the owner to choose another agent for Ada.`,
+      `${why} A Manager or the owner can choose another agent for Ada.`,
     );
   });
 
@@ -121,12 +121,10 @@ describe("the words of the engine's lines", () => {
 
   it("#3190: says the bot can't use Clawtrate's tools, naming the program and what to change", () => {
     expect(said({ kind: "tools-shadowed", agent: "claude" })).toBe(
-      "Ada can't use Clawtrate's tools: Claude Code has another tool server named “clawtrate”. " +
-        "Rename or remove that server in Claude Code's settings.",
+      "Ada can't use Clawtrate's tools. Rename the other tool server called “clawtrate” in Claude Code.",
     );
     expect(said({ kind: "tools-shadowed", agent: "codex" })).toBe(
-      "Ada can't use Clawtrate's tools: Codex has another tool server named “clawtrate”. " +
-        "Rename or remove that server in Codex's settings.",
+      "Ada can't use Clawtrate's tools. Rename the other tool server called “clawtrate” in Codex.",
     );
     // A program it can't name gives no line.
     expect(said({ kind: "tools-shadowed", agent: "kiro" } as unknown as EngineLine)).toBeNull();

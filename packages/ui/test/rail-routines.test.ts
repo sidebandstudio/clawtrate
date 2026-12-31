@@ -2,6 +2,7 @@
 // the task just left still in view. The real Rail and useSelection over a real in-process engine.
 import type { Routine, Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { botRowLabel, summarize } from "../src/selection.ts";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
 import {
   act,
@@ -77,7 +78,13 @@ async function list(tasks: Task[], routines: Routine[] = [routine()]) {
   const { address } = await engine([]);
   const me = await peer(address);
   const id = await bot(me, "Ada");
-  const own = (each: Task) => ({ ...each, botId: id });
+  const own = (each: Task) => ({
+    ...each,
+    botId: id,
+    get title() {
+      return each.title;
+    },
+  });
   const main = await until(me.client, (state) => state.tasksByBot[id]?.find((each) => each.isMain));
   const props = (tasks: Task[]) => {
     const tasksByBot = { [id]: [main, ...tasks.map(own)] };
@@ -364,6 +371,57 @@ describe("#3011: an open routine", () => {
       await press(routineRow(tree));
       expect(under(tree)).toEqual(["well", "run-1", "run-2", "run-3", "more:water"]);
     }
+  });
+
+  it("#7499: counting a routine on the bot's row never sorts its runs", () => {
+    let dates = 0;
+    const runs = Array.from({ length: 100 }, (_, i) =>
+      run(String(i), i, {
+        routine: {
+          id: "water",
+          name: "Morning watering",
+          get at() {
+            dates++;
+            return NOW - i;
+          },
+        },
+      }),
+    );
+    const bot = { name: "Ada" } as Parameters<typeof botRowLabel>[0];
+    const summary = summarize(runs, {}, null);
+    dates = 0;
+    expect(botRowLabel(bot, runs, summary)).toBe("Ada, 1 routine");
+    expect(dates).toBe(0);
+  });
+
+  it("#7499: showing all named runs checks titles in one pass, including hidden duplicates", async () => {
+    const runs = Array.from({ length: 100 }, (_, i) =>
+      run(`named-${i}`, i * HOUR, {
+        title: i === 99 ? "Bed 0" : `Bed ${i}`,
+        routine: { id: "water", name: "Morning watering", at: NOW - i * HOUR, named: true },
+      }),
+    );
+    let titles = 0;
+    const { tree } = await list(
+      runs.map((task) => ({
+        ...task,
+        get title() {
+          titles++;
+          return task.title;
+        },
+      })),
+    );
+    await press(routineRow(tree));
+    expect(taskRow(tree, "named-0").props["aria-label"]).toMatch(/^Morning watering,/);
+    titles = 0;
+    const [more] = taskBlock(tree)!.findAll(
+      (node) => node.type === "button" && textOf(node).includes("Show 96 more"),
+    );
+    await press(more!);
+    expect(taskRow(tree, "named-98").props["aria-label"]).toBe("Bed 98");
+    expect(taskRow(tree, "named-99").props["aria-label"]).toMatch(/^Morning watering,/);
+    expect(titles).toBeGreaterThan(0);
+    expect(titles).toBeLessThan(20 * runs.length);
   });
 
   it("#3011: tells runs of the same title apart by when they ran", async () => {

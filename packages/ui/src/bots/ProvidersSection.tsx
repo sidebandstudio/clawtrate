@@ -6,6 +6,7 @@
 // page's title, Add account opens a page that adds a named one of Claude Code or Codex, in a new
 // folder the engine makes, offered only where the engine can start that agent's sign-in.
 
+import { helloStamp } from "@clawtrate/core";
 import type {
   AccountsState,
   Bot,
@@ -273,7 +274,11 @@ export function useProvidersSection({
     setConfirming((was) => new Set(was).add(id));
     setRefused(({ [id]: _, ...rest }) => rest);
     try {
-      await bridge.invoke({ type: "confirmAccountHome", profileId: id });
+      await bridge.invoke({
+        type: "confirmAccountHome",
+        profileId: id,
+        stamp: helloStamp(connection),
+      });
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : String(failure);
       setRefused((was) => ({ ...was, [id]: message }));
@@ -443,6 +448,7 @@ export function useProvidersSection({
       type="button"
       className="button providers-add"
       data-page="add-subscription"
+      data-testid="add-subscription-button"
       disabled={!here}
       onClick={openAdd}
     >
@@ -719,7 +725,11 @@ export function useProvidersSection({
       setBusy(true);
       setError(null);
       try {
-        await bridge.invoke({ type: "setNewBotsStart", profileId: account.id });
+        await bridge.invoke({
+          type: "setNewBotsStart",
+          profileId: account.id,
+          stamp: helloStamp(connection),
+        });
       } catch (failure) {
         failed(failure);
       } finally {

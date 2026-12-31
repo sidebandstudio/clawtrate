@@ -40,9 +40,10 @@
           - paragraph: Installed
         - listitem:
           - paragraph: Sign-in didn't finish.
-          - paragraph: Try again, or sign in inside GitHub Copilot itself, then press Check again.
+          - paragraph: Try again to start a new sign-in with GitHub Copilot.
           - button "Try again"
           - button "Check again"
+          - button "Get help"
           - group:
             - text: Other ways
             - paragraph: Run GitHub's command in Terminal, then press Check again.

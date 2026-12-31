@@ -12,7 +12,7 @@ import {
   notesLine,
   noteTime,
   ownNotes,
-  readingStops,
+  readingTurns,
   rememberedItem,
 } from "../src/memory/memory-groups.ts";
 
@@ -52,21 +52,32 @@ describe("a bot's memory groups", () => {
     expect(memoryGroups(ITEMS, false).personal).toBeNull();
   });
 
-  it("#5363: the bot's reading stops before the first memory left out, and a conversation's notes only say so when all its own fits", () => {
-    const stops = (out: string[], usesProfile = true) => {
-      const items = ITEMS.map((item) =>
+  it("#8802: says where the bot's reading starts and stops in each group, when some of it is left out", () => {
+    const turns = (out: string[], usesProfile = true) => {
+      const bot = ["mondays", "tea", "ferry"].map((id) => entry(id, {}));
+      const items = [...ITEMS.filter((item) => item.scope !== "bot"), ...bot].map((item) =>
         out.includes(item.id) ? { ...item, leftOut: true as const } : item,
       );
-      return [...readingStops(memoryGroups(items, usesProfile))].map((item) => item.id);
+      return [...readingTurns(memoryGroups(items, usesProfile))].map(([{ id }, turn]) => [
+        id,
+        turn,
+      ]);
     };
-    expect(stops([])).toEqual([]);
-    expect(stops(["internship"])).toEqual(["internship"]);
-    expect(stops(["internship"], false)).toEqual([]);
-    expect(stops(["short", "trains"])).toEqual(["short"]);
-    expect(stops(["trains", "coast"])).toEqual(["trains", "coast"]);
-    expect(stops(["internship", "mondays", "short", "trains", "coast"])).toEqual([
-      "internship",
-      "mondays",
+    expect(turns([])).toEqual([]);
+    // The oldest left out, then the end, then the middle.
+    expect(turns(["mondays"])).toEqual([["tea", "starts"]]);
+    expect(turns(["tea", "ferry"])).toEqual([["tea", "stops"]]);
+    expect(turns(["tea"])).toEqual([
+      ["tea", "stops"],
+      ["ferry", "starts"],
+    ]);
+    // Nothing of a group is given, or it isn't shown.
+    expect(turns(["internship"])).toEqual([["internship", "stops"]]);
+    expect(turns(["internship"], false)).toEqual([]);
+    expect(turns(["mondays", "short", "coast"])).toEqual([
+      ["tea", "starts"],
+      ["trains", "starts"],
+      ["coast", "stops"],
     ]);
   });
 

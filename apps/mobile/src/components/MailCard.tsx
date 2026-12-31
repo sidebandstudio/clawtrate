@@ -24,7 +24,7 @@ import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH } from "../theme/index.ts";
 import { RequestFrame } from "./QuestionCard.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, Txt, useSpoken } from "./ui.tsx";
 
 /** Who an email is from and to, its subject and its text: the card of one to send and of a draft. */
 export function MailLetter({ mail }: { mail: ApprovalDraft & { bcc?: string[] } }) {
@@ -72,6 +72,7 @@ export function MailCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const shown = mailShown(card, mail);
+  useSpoken(shown === "waiting" && error);
   // This phone offers no Send, so it takes the engine's words only where they name somebody else:
   // the line that says to mark this device as yours wouldn't help here.
   const who = card.canAnswer?.[0];

@@ -1,6 +1,11 @@
 import { OFF_FOR_A_WHILE as W, offUntil, stillOff, untilFirst, type OffFor } from "@clawtrate/core";
 import { Button, DatePicker, HStack, Menu, Section, Text } from "@expo/ui/swift-ui";
-import { buttonStyle, listRowBackground, tint } from "@expo/ui/swift-ui/modifiers";
+import {
+  accessibilityLabel,
+  buttonStyle,
+  listRowBackground,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import type { Push } from "../push.ts";
@@ -42,12 +47,15 @@ export function NotificationsRow({
   supported,
   botId,
   update,
+  updates = [],
   waiting,
 }: {
   push: Push;
   supported: boolean;
   botId?: string;
   update?: string;
+  /** Update for each computer `update` names that this phone may update. */
+  updates?: { id: string; label: string; spoken: string; open: () => void }[];
   waiting?: string;
 }) {
   const { c } = useTheme();
@@ -93,6 +101,15 @@ export function NotificationsRow({
         held={held}
         onSwitch={change}
       />
+      {updates.map(({ id, label, spoken, open }) => (
+        <Button
+          key={id}
+          testID={id}
+          label={label}
+          modifiers={[...buttons, accessibilityLabel(spoken)]}
+          onPress={open}
+        />
+      ))}
       {(canPause || (!held && end !== null)) && (
         <HStack>
           {canPause && (

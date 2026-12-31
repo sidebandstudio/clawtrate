@@ -382,7 +382,7 @@ test.describe("on an agent that can steer", () => {
     await expect(said(page, CORRECTION)).toHaveCount(0);
     await expect(card).toHaveAttribute("data-state", "pending");
 
-    await card.getByRole("radio", { name: "North bed" }).click();
+    await card.getByRole("button", { name: "North bed" }).click();
     await expect(said(page, "Watered the bed you chose.")).toHaveCount(1);
     await expect(row).toHaveCount(0);
     await expect(said(page, CORRECTION)).toHaveCount(1);

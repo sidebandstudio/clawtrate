@@ -49,6 +49,18 @@ const as = (scopes: string[]): ClawtrateState => ({
 });
 
 describe("the owner's Google accounts in the state", () => {
+  it("#6762: an empty list carries the read policy, including an older shared engine", () => {
+    const shell = { ...shellWith([]), you: { owner: true as const, you: true as const } };
+    const state = as(["owner"]);
+    const held = connectionsOf(state, shell, [])!;
+    expect(held.readsAsk).toBe(true);
+    expect(connectionsOf(state, { ...shell, connectionReadsAsk: true }, [])?.readsAsk).toBe(true);
+    expect(
+      connectionsOf({ ...state, connections: held }, { ...shell, connectionReadsAsk: false }, [])
+        ?.readsAsk,
+    ).toBeUndefined();
+  });
+
   it("are the owner's alone, with Ask and a stale Allow as off, and only what the sign-in holds", () => {
     const shell = shellWith([
       account({
@@ -103,6 +115,20 @@ describe("the owner's Google accounts in the state", () => {
       bots,
     )!;
     expect(gone.accounts[0]!.offered).toEqual([]);
+  });
+
+  it("#8823: a bot's access is paused while the engine can't open its settings file, and stays as it was set", () => {
+    const grants = ["a", "b"].map((botId) => ({
+      botId,
+      capability: "read" as const,
+      mode: "allow" as const,
+    }));
+    const access = (more: Partial<ShellConnection>) =>
+      connectionsOf(as(["owner"]), shellWith([account({ grants, ...more })]), listed("a", "b"))!
+        .accounts[0]!.bots;
+    const [a, b] = access({});
+    expect(access({ heldBots: ["a"] })).toEqual([{ ...a, paused: true }, b]);
+    expect(a).toEqual({ botId: "a", allowed: ["read"], renew: [], stored: true });
   });
 
   it("#3881 review: an account from an engine that sends no confirmed is never called confirmed, and its grants aren't known", () => {

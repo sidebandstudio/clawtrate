@@ -463,7 +463,7 @@ describe("Model and permissions", () => {
 
   it("#7034: while a bot asks, the switch says that it changes entries in its apps unasked, only where that is so", () => {
     const line =
-      "It can change entries in its apps without asking. You can undo that under What changed.";
+      "It can change entries in its apps without asking. In a saved app, you can undo that under What changed.";
     const says = (bot: Partial<Bot> = {}, access: Partial<ConnectionState> = {}) =>
       draw(true, "ready", bound(), {
         bot: { ...BOT, permissions: "ask", ...bot },
@@ -568,7 +568,12 @@ describe("Model and permissions", () => {
     };
     const engineAgents = [row as EngineAgent];
     const html = draw(true, "ready", { ...more, accounts: old }, { bot: BOT, engineAgents });
-    for (const each of ["now it doesn", "Try again", "Other ways", "Run this command in Terminal"])
+    for (const each of [
+      "now it doesn",
+      "Try again",
+      "Other ways",
+      "After the update, press Check again.",
+    ])
       expect(html).toContain(each);
   });
 

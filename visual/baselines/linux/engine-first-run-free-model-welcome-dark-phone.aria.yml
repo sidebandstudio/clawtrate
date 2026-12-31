@@ -6,7 +6,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Use your Claude or ChatGPT plan, or choose a free model under More agents.
+  - paragraph: Use your Claude or ChatGPT plan, or choose OpenCode under More agents.
   - heading "What your bots run on" [level=3]
   - button "Set up Claude Code and Codex"
   - list:

@@ -382,6 +382,8 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
       runId: "run-r",
     });
     expect(viewOf(named, {}, { listed: () => false }).open).toEqual({ line: NOT_LISTED_LINE });
+    // Its task may still be on its way.
+    expect(viewOf(named, {}, { listed: () => null }).open).toBeNull();
     expect(NOT_LISTED_LINE).toBe(
       "This task is not in the task list here, so it can't be opened from this card.",
     );
@@ -1051,6 +1053,37 @@ async function exchangeChat(read: (command: ReadExchange) => Promise<ExchangeRea
     );
   return { client, task, drawn, toggle, open, screen, back, messages, signal };
 }
+
+it("#8489: an exchange an older computer can't list offers Update there beside its line, only to who may update it", async () => {
+  let answer: ExchangeRead = { status: "unsupported" };
+  const { client, drawn, toggle, open, screen, signal } = await exchangeChat(async () => answer);
+  const may = (canManage: boolean) =>
+    act(async () =>
+      client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, canManage },
+      })),
+    );
+  await may(false);
+  await toggle();
+  await settle(() => shownWords(drawn).includes("Update Clawtrate on Garden Mac"));
+  expect(all(drawn, "engine-update-here")).toHaveLength(0);
+  await may(true);
+  await press(card(drawn, "Messaged Marlow"));
+  await press(card(drawn, "Messaged Marlow"));
+  await settle(() => all(drawn, "engine-update-here").length === 1);
+  await press(one(drawn, "engine-update-here"));
+  expect(all(drawn, "engine-update-sheet")).toHaveLength(1);
+  await press(one(drawn, "engine-update-close"));
+  expect(all(drawn, "engine-update-sheet")).toHaveLength(0);
+  answer = page("ab");
+  await signal();
+  await settle(() => all(drawn, "open-exchange").length === 1);
+  await open();
+  answer = { status: "unsupported" };
+  await signal();
+  await settle(() => all(drawn, "engine-update-here", screen()).length === 1);
+});
 
 it("#8197: selectable exchange text, writer labels, notes and file names hide encoded credentials", async () => {
   const hidden = encoded(SECRET);

@@ -13,12 +13,15 @@ import { requestCameraPermissionsAsync } from "expo-image-picker";
 import {
   addNotificationResponseReceivedListener,
   clearLastNotificationResponse,
+  dismissNotificationAsync,
   getDevicePushTokenAsync,
   getLastNotificationResponse,
   getPermissionsAsync,
+  getPresentedNotificationsAsync,
   requestPermissionsAsync,
   scheduleNotificationAsync,
   setNotificationCategoryAsync,
+  type NotificationRequest,
   type NotificationResponse,
 } from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
@@ -84,6 +87,8 @@ export type IosHost = {
   secrets: Secrets;
   /** Offer a file a bot handed over in the share sheet (F-115). */
   shareFile: ShareFile;
+  /** iOS has adding to Photos off for the app. Asks nothing. */
+  photosOff: () => boolean;
   previews: DocumentPreviews;
   /** Photos, Camera and Files for "+" (F-284). */
   pickers: Pickers;
@@ -97,6 +102,7 @@ export type IosHost = {
   shortcuts: Shortcuts;
   /** Files opened in Clawtrate from another app, such as a shared bot file. */
   opened: Opened;
+  forgetOpened(): Promise<void>;
   /** Approvals answered from their notifications' actions (`host/push.ts`). */
   answers: NoticeAnswers;
 };
@@ -106,7 +112,9 @@ const SHARE_FOLDER = "clawtrate-share";
 
 /** What modules/clawtrate-share gives JavaScript: the sheet for one file, settled exactly once. */
 type NativeShare = {
-  takeOpenedFiles(): Promise<string[]>;
+  /** `keep`: also readies the folder they wait in, outside backups, or fails. */
+  openedFiles(keep: boolean): Promise<{ id: string; uri: string }[]>;
+  finishOpenedFile(id: string): Promise<void>;
   canPresentFile(): Promise<boolean>;
   share(id: string, uri: string): Promise<{ end: SheetEnd["end"]; activityType: string }>;
   cancel(id: string): Promise<void>;
@@ -163,20 +171,24 @@ const iosPushSystem = (device: SimulatorCheck): PushSystem => ({
     const apnsToken = token ?? String((await getDevicePushTokenAsync()).data);
     return { apnsToken, environment: apnsEnvironment(entitlement, device) };
   },
+  delivered: async () =>
+    (await getPresentedNotificationsAsync()).map(({ date, request }) => ({
+      date,
+      payload: payloadIn(request),
+      dismiss: () => dismissNotificationAsync(request.identifier),
+    })),
 });
 
 // A remote notification's own keys are in its trigger's payload, where `data` holds only a `body`
 // key; those of a note the app posted itself are its `data`.
-const payloadIn = (response: NotificationResponse | null) => {
-  const trigger = response?.notification.request.trigger;
-  return trigger && "payload" in trigger
-    ? trigger.payload
-    : response?.notification.request.content.data;
+const payloadIn = (request: NotificationRequest | undefined) => {
+  const trigger = request?.trigger;
+  return trigger && "payload" in trigger ? trigger.payload : request?.content.data;
 };
 const answerIn = (response: NotificationResponse | null) =>
-  response && noticeAnswerOf(response.actionIdentifier, payloadIn(response));
+  response && noticeAnswerOf(response.actionIdentifier, payloadIn(response.notification.request));
 const tapIn = (response: NotificationResponse | null) =>
-  answerIn(response) ? null : tapOf(payloadIn(response));
+  answerIn(response) ? null : tapOf(payloadIn(response?.notification.request));
 
 const widgetsEnabled =
   process.env.EXPO_PUBLIC_CLAWTRATE_BRIEFS === "1" &&
@@ -225,21 +237,53 @@ const iosTaps: Taps = {
   },
 };
 
-/** Each file opened in the app: the one that launched it, to the first listener only, then each. */
+/** Each file opened in the app, once per launch until its copy is released. */
 export type Opened = (listener: (file: PickedFile) => void) => () => void;
 
 // The scene keeps the URLs. Linking can repeat them or miss the launch, so it only signals a read.
-function iosOpened(native: NativeShare, listener: (file: PickedFile) => void) {
-  const take = async () => {
-    for (const url of await native.takeOpenedFiles()) {
-      if (!url.startsWith("file:")) continue;
-      const file = openedFile(url);
-      if (file) listener(file);
+function iosOpened(
+  native: NativeShare,
+  pickers: Pickers,
+): Pick<IosHost, "opened" | "forgetOpened"> {
+  const offered = new Map<string, PickedFile>();
+  let generation = 0;
+  const take = async (listener?: (file: PickedFile) => void) => {
+    const at = generation;
+    let files;
+    try {
+      files = await native.openedFiles(!!listener);
+    } catch {
+      // Keep the queue intact if iOS could not protect its folder.
+      return;
+    }
+    if (listener && at !== generation) return;
+    for (const { id, uri } of files) {
+      const known = offered.get(id);
+      if (known && listener) continue;
+      const finish = () => void native.finishOpenedFile(id).then(() => offered.delete(id));
+      const file = known ?? openedFile(uri, id, finish);
+      if (!file) finish();
+      else if (!listener) pickers.remove(file.uri);
+      else {
+        offered.set(id, file);
+        listener(file);
+      }
     }
   };
-  const subscription = Linking.addEventListener("url", () => void take());
-  void take();
-  return () => subscription.remove();
+  return {
+    opened(listener) {
+      const subscription = Linking.addEventListener("url", () => void take(listener));
+      void take(listener);
+      return () => {
+        generation++;
+        subscription.remove();
+      };
+    },
+    forgetOpened() {
+      generation++;
+      return take();
+    },
+  };
 }
 
 export const openedJson = (file: PickedFile) => new File(file.uri).text();
@@ -338,7 +382,7 @@ export function createIosHost(): IosHost {
     }),
     taps: iosTaps,
     shortcuts: requireNativeModule<Shortcuts>("ClawtrateShortcuts"),
-    opened: (listener) => iosOpened(share, listener),
+    ...iosOpened(share, pickers),
     answers: iosAnswers,
     createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor, {
       native: fetch,
@@ -352,6 +396,7 @@ export function createIosHost(): IosHost {
     simulator: fetch.isSimulator(),
     secrets,
     shareFile: sharing.share,
+    photosOff: () => share.photosOff(),
     previews,
     pickers,
     prepareScan: (canInspect, current) =>

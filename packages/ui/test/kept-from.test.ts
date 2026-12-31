@@ -282,7 +282,7 @@ it("#6561: beside T3 Code a Member isn't sent to a bot's chat they can't write i
 });
 
 const ASK_OWNER = (bot: string) =>
-  `Ask the owner to connect an account, such as Gmail, and choose what ${bot} can do with it.`;
+  `Only the owner can connect an account and choose what ${bot} can do with it.`;
 
 it("#6561: a Member finds in Settings and on a bot's page who connects an account, with nothing to turn on", async () => {
   const look = { lookT3Code: { found: false } };

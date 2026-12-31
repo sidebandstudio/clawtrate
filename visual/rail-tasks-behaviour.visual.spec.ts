@@ -1132,6 +1132,7 @@ test("F-056: double-click or F2 renames in place; Enter renames, Escape keeps th
       type: "renameTask",
       key: "agent:otto:router-firmware",
       label: "Router update",
+      seen: "Router firmware",
       stamp: expect.any(Object),
     },
   ]);

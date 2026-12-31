@@ -230,7 +230,7 @@ export function RoutineEditor({
   onSaved: (routine: Routine, created: boolean) => void;
 }) {
   const { c, scheme } = useTheme();
-  const { client, send, redact, drafts } = useRuntime();
+  const { client, send, redact, drafts, engine } = useRuntime();
   use(drafts.ready);
   const loaded = useSyncExternalStore(drafts.subscribe, drafts.loaded);
   const [waiting, setWaiting] = useState(!loaded);
@@ -295,14 +295,24 @@ export function RoutineEditor({
   const animation = useSheetAnimation();
   // On the folded Duo the stack stops drawing its bar once the keyboard has been up, and never draws
   // it again. A new stack once the keyboard is gone has its bar; no one is typing by then. Elsewhere
-  // the bar is fine, and a new stack would only scroll the form back to the top.
+  // the bar is fine, and a new stack would only scroll the form back to the top. Return in Name hides
+  // the keyboard on the way to Instruction, and a new stack then would take Instruction's focus.
   const shape = useContext(VerticalBarHost)?.shape;
   const folded = shape?.hasHinge === true && shape.sizeClass === "compact";
   const [stackKey, setStackKey] = useState(0);
+  const toInstruction = useRef(false);
   useEffect(() => {
     if (!folded) return;
-    const hidden = Keyboard.addListener("keyboardDidHide", () => setStackKey((key) => key + 1));
-    return () => hidden.remove();
+    const shown = Keyboard.addListener("keyboardDidShow", () => {
+      toInstruction.current = false;
+    });
+    const hidden = Keyboard.addListener("keyboardDidHide", () => {
+      if (!toInstruction.current) setStackKey((key) => key + 1);
+    });
+    return () => {
+      shown.remove();
+      hidden.remove();
+    };
   }, [folded]);
   const formBottom = useRef(0);
   const [covered, setCovered] = useState(0);
@@ -657,7 +667,9 @@ export function RoutineEditor({
       : null;
   const preview =
     skip?.next ??
-    (!draft.locked && !errors.when && !errors.cron ? schedulePreview(draft, now, on).text : null);
+    (!draft.locked && !errors.when && !errors.cron
+      ? schedulePreview(draft, now, on, engine, edit).text
+      : null);
   const autoZone = `Auto-detect (${zoneCity(viewerZone())})`;
   const zoneWords = (zone: string) => `${zoneCity(zone)} (${zone})`;
 
@@ -1176,7 +1188,9 @@ export function RoutineEditor({
                       modifiers={[
                         submitLabel(mode.mode === "edit" ? "done" : "next"),
                         onSubmit(() => {
-                          if (mode.mode === "new") void textRef.current?.focus();
+                          if (mode.mode !== "new") return;
+                          toInstruction.current = true;
+                          void textRef.current?.focus();
                         }),
                         disabled(busy || !!theirs),
                         ...onlyRead,

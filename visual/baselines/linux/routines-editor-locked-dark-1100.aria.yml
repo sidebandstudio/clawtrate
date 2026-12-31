@@ -27,7 +27,7 @@
             - listitem:
               - button "Disk space watch, routine run": Disk space watch
             - listitem:
-              - button "Show 13 more"
+              - button "Show 13 more, unread": Show 13 more
             - listitem:
               - button "Settled"
         - listitem:
@@ -106,7 +106,7 @@
       - text: ", New York This schedule can't be changed in this editor. You can rename the routine and change its instruction here. To run it at other times, make a new routine and delete this one."
       - group: More
     - paragraph:
-      - text: The next answer will be in a new task under Otto. The run may wait for approval.
+      - text: The run may wait for approval.
       - button "Bot settings"
     - button "Cancel"
     - button "Save changes"

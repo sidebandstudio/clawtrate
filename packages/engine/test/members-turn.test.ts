@@ -19,6 +19,7 @@ import {
 } from "@clawtrate/agents";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -323,7 +324,7 @@ describe("#3617: a Member's turn asks before every change", () => {
     const unasked = "This run changes things without asking, so it can't read a chat sam wrote in.";
     expect(await reads(claude.opened[1]!, e.taskId)).toEqual({
       refused: true,
-      text: `${unasked} Tell the person both ways: they can ask you in that chat itself, or turn on Ask before changes in your settings.`,
+      text: `${unasked} The person can ask you in that chat or turn on Ask before changes.`,
     });
     expect(await set("ask")).toMatchObject({ ok: true });
     expect(await reads(claude.opened[1]!, e.taskId)).toEqual({
@@ -922,6 +923,70 @@ describe("#3617: who changed a bot, from whole turns", () => {
       by: { owner: true, you: true },
     });
   });
+
+  it.each(["", ", after a restart"])(
+    "#8819: what a run wrote is shown after the owner's save also when a run whose message was sent before began later%s",
+    async (how) => {
+      const restarts = how !== "";
+      const gate = () => {
+        let open = () => {};
+        const opened = new Promise<void>((resolve) => (open = resolve));
+        return { open, opened };
+      };
+      const [opening, closed, looks, looked] = [gate(), gate(), gate(), gate()];
+      const runs = [[[question("writes")]], [[question("waited")]]];
+      const { agent, opened } = playing(restarts ? [[], [], ...runs] : runs, {}, async () => {
+        if (!restarts || opened.length > 2) return;
+        if (opened.length === 2) opening.open();
+        await closed.opened;
+      });
+      // A Member's run begins only once its program was asked whether it can be held to ask.
+      let answers = restarts;
+      agent.asksEveryTimeNow = async () => {
+        if (!answers) {
+          looks.open();
+          await looked.opened;
+        }
+        return true;
+      };
+      let e = await shared({ claude: { agent } });
+      const says = async (peer: Peer) => {
+        const taskId = made(await command(e.me, "task.create", { botId: e.botId }));
+        e.theirs(peer, taskId);
+        const sent = await command(peer, "message.send", { taskId, text: "Hello" });
+        expect(sent).toMatchObject({ ok: true });
+        return taskId;
+      };
+      const sams = await says(e.sam);
+      if (!restarts) await looks.opened;
+      const kits = await says(e.kit);
+      if (restarts) {
+        await opening.opened;
+        const ends = e.engine.close();
+        closed.open();
+        await ends;
+        answers = false;
+        e = { ...e, ...(await e.enterAll()) };
+        await looks.opened;
+      }
+      const writes = await e.asked("writes", kits);
+      const file = (name: string) => join(opened[0]!.cwd, name);
+      writeFileSync(file("CLAUDE.md"), "By the run.\n");
+      looked.open();
+      await e.asked("waited", sams);
+      const hash = createHash("sha256")
+        .update(readFileSync(file("AGENTS.md")))
+        .digest("hex");
+      const given = { botId: e.botId, name: "AGENTS.md", text: "By the owner.\n", hash };
+      expect(await request(e.me, "call", "bot.file.write", given)).toMatchObject({ ok: true });
+      await e.answer(e.kit, writes, { text: "Friday" });
+      await e.when(ended(1), kits);
+      // The last change of its instructions, and either run may have made it.
+      expect(await changes(e.me, e.botId)).toEqual([
+        { what: "instructions", at: expect.any(Number), run: {} },
+      ]);
+    },
+  );
 
   it("#3617: a shared skill's new version, put in the bot's folder as the owner's turn starts, stays the change of the Manager who made it", async () => {
     const claude = playing([[[say("Done.")]]]);

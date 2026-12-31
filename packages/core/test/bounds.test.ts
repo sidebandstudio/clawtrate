@@ -52,18 +52,28 @@ describe("the totals", () => {
   });
 });
 
-it("#6571: all 200 routines keep ten files with full names and both ids", () => {
-  const routines = Array.from({ length: 200 }, (_, r) => ({
-    files: Array.from({ length: 10 }, (_, f) => ({
+it("#6698: ten files on each of 200 routines add only their ids to the state", () => {
+  const plain = Array.from({ length: 200 }, (_, r) => ({ id: `routine-${r}`, name: "Stock" }));
+  const files = (r: number) =>
+    Array.from({ length: 10 }, (_, f) => ({
       id: "00000000-0000-4000-8000-" + String(r * 10 + f).padStart(12, "0"),
       from: "00000000-0000-4000-9000-" + String(r * 10 + f).padStart(12, "0"),
       name: '"'.repeat(255),
       type: "application/vnd.clawtrate.page",
       size: 25 * 1024 * 1024,
       lost: true,
-    })),
+    }));
+  const held = plain.map((each, r) => ({
+    ...each,
+    ...{ fileIds: files(r).map((file) => file.id), lostFiles: 10 },
   }));
-  expect(enforce(ROUTINES, { routines })).toEqual({ routines });
+  const read = held.map((each, r) => ({ ...each, files: files(r) }));
+  const kept = enforce(ROUTINES, { routines: read });
+  expect(kept).toEqual({ routines: held });
+  // What is left is the same for any names: under 425 characters for each routine.
+  const size = (routines: unknown) => JSON.stringify({ routines }).length;
+  expect(size(read) - size(plain)).toBeGreaterThan(1_300_000);
+  expect(JSON.stringify(kept).length - size(plain)).toBeLessThanOrEqual(200 * 425);
 });
 
 describe("a model's row", () => {
@@ -432,6 +442,12 @@ it("#6661: when a chat with that yes was made is kept", () => {
   const chat = { mayUseMac: true, createdAt: 1_766_900_000_000 };
   const state = { tasksByBot: { ada: [chat] } } as unknown as ClawtrateState;
   expect(enforceState(state).tasksByBot.ada?.[0]).toEqual(chat);
+});
+
+it("#6469: which computer a chat's run is on is kept whole, the engine's own as null", () => {
+  const chats = [{ runningOn: "0b7c1d52-6f3e-4a8e-9a41-2f6d3c9e7b10" }, { runningOn: null }, {}];
+  const state = { tasksByBot: { ada: chats } } as unknown as ClawtrateState;
+  expect(enforceState(state).tasksByBot.ada).toEqual(chats);
 });
 
 it("#4657: a chat's own yes to the Mac is kept", () => {

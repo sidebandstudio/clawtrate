@@ -150,7 +150,7 @@
       - text: Ask before changes Otto asks before it changes anything or runs a command that changes something, unless that was already allowed. A change here applies from the next run. To end a run, open its chat and press Stop.
       - switch "Ask before changes" [checked] [disabled]
       - button "Rules None"
-      - text: Connections Ask the owner to connect an account, such as Gmail, and choose what Otto can do with it.
+      - text: Connections Only the owner can connect an account and choose what Otto can do with it.
     - region "Where it works":
       - heading "Where it works" [level=3]
       - term: Works on

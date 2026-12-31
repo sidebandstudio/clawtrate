@@ -7,6 +7,7 @@ import type {
   AppValue,
   AppValues,
   PageValues,
+  RemovedApp,
 } from "@clawtrate/core";
 import { clockTime, clockWithSeconds, listDay } from "../format.ts";
 
@@ -81,6 +82,22 @@ export const deleteBody = (entries: number | "page" | null) =>
             ? "Its 1 entry goes"
             : `Its ${entries.toLocaleString("en-US")} entries go`
   } for good after 30 days.`;
+
+export function purgeBody({ page, recordCount }: RemovedApp, pending: number | null) {
+  // Older engines give a saved page a record count of zero, with no page flag.
+  const saved = page
+    ? "The page and everything saved on it"
+    : recordCount === 0
+      ? "The app and everything saved in it"
+      : `The app and its ${recordCount.toLocaleString()} ${recordCount === 1 ? "entry" : "entries"}`;
+  const waiting =
+    pending === 0
+      ? ""
+      : pending === 1
+        ? "1 unsaved change on this device will also be lost. "
+        : `${pending ?? "Any"} unsaved changes on this device will also be lost. `;
+  return `${saved} will be lost. ${waiting}This can’t be undone.`;
+}
 
 export const who = (actor: AppActor) =>
   actor.kind === "bot" ? actor.name : actor.you ? "You" : (actor.name ?? "Someone");

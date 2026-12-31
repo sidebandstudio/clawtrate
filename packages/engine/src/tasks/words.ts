@@ -16,7 +16,7 @@ const HOLDS_BLOCKS = new Set<Nodes["type"]>([
 const NOT_SHOWN = /^(?:<br\s*\/?>|<!--[^]*?-->)\s*$/i;
 
 /** A run of characters as long as a device's token, 43 characters, or longer. */
-const LONG_RUN = /[\w-]{43,}/g;
+export const LONG_RUN = /[\w-]{43,}/g;
 const bare = (text: string) => text.replaceAll("_", "");
 
 const times = (text: string, run: string) => text.split(run).length - 1;
@@ -36,9 +36,10 @@ function lostUnderscores(markdown: string, words: string): boolean {
  * A message's words as the chat draws them, read from its Markdown as the chat reads it: code as
  * it is written, and no Markdown marks, list bullets, link addresses or name of a code block's
  * language. Null when the parser can't read it, or read emphasis into a long token. `typed`: a
- * person's own message, which the chat draws with every tag they typed.
+ * person's own message, which the chat draws with every tag they typed. `cell`: what stands before a
+ * table's cell.
  */
-export function drawnWords(markdown: string, typed = false): string | null {
+export function drawnWords(markdown: string, typed = false, cell = " "): string | null {
   const stack: Nodes[] = [];
   try {
     const tree: Root = fromMarkdown(markdown, {
@@ -54,7 +55,7 @@ export function drawnWords(markdown: string, typed = false): string | null {
   let words = "";
   while (stack.length) {
     const node = stack.pop()!;
-    if (APART.has(node.type)) words += " ";
+    if (APART.has(node.type)) words += node.type === "tableCell" ? cell : " ";
     if (node.type === "text" || node.type === "inlineCode" || node.type === "code")
       words += node.value;
     else if (node.type === "html" && typed) words += node.value;

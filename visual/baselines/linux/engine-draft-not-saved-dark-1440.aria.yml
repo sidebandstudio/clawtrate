@@ -69,7 +69,7 @@
       - button "More for your message"
     - group:
       - img "Clawtrate"
-      - text: Couldn't save a draft Google could not be reached for desk@example.com. Try again later.
+      - text: Couldn't save a draft Google could not be reached for desk@example.com.
     - group "Otto":
       - paragraph: The draft isn't in Gmail yet. Ask me again in a while.
     - toolbar "Actions for Otto's message":

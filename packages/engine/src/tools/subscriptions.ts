@@ -3,17 +3,27 @@
 // models again, and adds a named subscription. Each goes through the one engine command or call the
 // app's own button sends (`agents.look`, `bot.update`, `subscription.add`), changes only what it
 // names, and reads the result back. No tool takes a key, or a folder.
+import { settingRefusal } from "../setting-refusal.ts";
 import { z } from "zod";
+import type { Payload } from "../types.ts";
 import type { BotRow } from "../bots/record.ts";
 import { botNamed } from "./message-bot.ts";
 import { signInOpens } from "./sign-in.ts";
-import { defineTool, refuse, type Tool, type ToolContext, type ToolPrograms } from "./tool.ts";
+import {
+  defineTool,
+  refuse,
+  receiptRefusal,
+  type Tool,
+  type ToolContext,
+  type ToolPrograms,
+} from "./tool.ts";
 import { runsWithoutModel } from "../turns/commands.ts";
 import type { SubscriptionLook } from "../agents/setup.ts";
 import {
   AGENT_NAMES,
   isOffered,
   type BotAgent,
+  type PlaceTarget,
   type ShellAgent,
   type ShellModel,
   type ShellSubscription,
@@ -63,7 +73,7 @@ export const ADD_TOOL_REFUSALS = {
 /** Why a bot that asks first isn't moved to an agent the engine can't hold to it. */
 export const asksFirstRefusal = (bot: string) =>
   `${bot} asks before changes, and that agent can't be held to it. ` +
-  `Only the person can make this move, in ${bot}'s settings. Nothing was changed.`;
+  `Only the person can make this move. Nothing was changed.`;
 
 const need = (context: ToolContext): ToolPrograms =>
   context.programs ?? refuse(SUBSCRIPTION_REFUSALS.noPrograms);
@@ -74,11 +84,14 @@ export async function called(
   kind: string,
   payload: Record<string, unknown>,
   signal: AbortSignal,
+  refusedAt?: () => PlaceTarget | undefined,
 ): Promise<unknown> {
   const call = programs.callers[kind];
   if (call === undefined) return refuse(SUBSCRIPTION_REFUSALS.noPrograms);
   const answered = await call(payload, signal);
-  return "refused" in answered ? refuse(answered.refused) : answered.value;
+  if (!("refused" in answered)) return answered.value;
+  const target = refusedAt?.();
+  return refuse(target ? settingRefusal(answered.refused, target) : answered.refused);
 }
 
 export const agentRow = (programs: ToolPrograms, agent: BotAgent): ShellAgent | undefined =>
@@ -101,15 +114,23 @@ export const opensSignIn = (
   );
 };
 
-/**
- * Where the person signs a subscription of `agent` in: from Settings, on the bot's computer where
- * an app on another one can't sign it in (a Windows engine's), as the shell shows that app.
- */
-export const signInPlace = (programs: ToolPrograms, agent: BotAgent): string =>
+/** A missing program is shared by its subscriptions. A named sign-in belongs to just one. */
+function repair(subscription: Subscription, state?: string): PlaceTarget {
+  return subscription.isDefault || state === "not-found"
+    ? { place: "agent", id: subscription.agent }
+    : { place: "subscription", id: subscription.id };
+}
+
+/** Name the bot's computer only when another device can't start this sign-in. */
+export const signInPlace = (
+  programs: ToolPrograms,
+  agent: BotAgent,
+  otherwise = "the person signs it in",
+): string =>
   agentRow(programs, agent)?.canSignIn === true &&
   programs.list(true).find((each) => each.agent === agent)?.canSignIn !== true
-    ? "the person signs it in from Settings on the bot's computer"
-    : "the person signs it in from Settings";
+    ? "the person signs it in on the bot's computer"
+    : otherwise;
 
 /** The models the agent's own subscription's last look listed; null where it listed none. */
 function agentListed(programs: ToolPrograms, agent: BotAgent): readonly ShellModel[] | null {
@@ -175,7 +196,8 @@ function heldWords({ homeChanged, out }: Pick<ShellSubscription, "homeChanged" |
  * Each subscription the bots can run on, with its sign-in, its usage limit while it is at it, its
  * models and the bots on it.
  */
-function listed(context: ToolContext, programs: ToolPrograms): string {
+function listed(context: ToolContext, programs: ToolPrograms) {
+  const problems: PlaceTarget[] = [];
   const now = new Map(
     context.record.shell((context.now ?? Date.now)()).subscriptions.map((each) => [each.id, each]),
   );
@@ -192,6 +214,9 @@ function listed(context: ToolContext, programs: ToolPrograms): string {
     const held = now.get(subscription.id);
     const row = agentRow(programs, subscription.agent);
     const state = subscription.isDefault ? row?.state : signIn?.state;
+    if (held?.homeChanged) problems.push({ place: "confirm-folder", id: subscription.id });
+    else if (state === "not-found" || state === "not-signed-in")
+      problems.push(repair(subscription, state));
     const plan = subscription.isDefault ? row?.plan : signIn?.plan;
     const models = modelsOf(context, programs, subscription);
     const on = bots
@@ -212,15 +237,17 @@ function listed(context: ToolContext, programs: ToolPrograms): string {
       `Bots on it: ${on.length === 0 ? "none" : on.join(", ")}.`
     );
   });
-  return lines.join("\n");
+  const text = lines.join("\n");
+  if (!problems.length) return text;
+  const setting: PlaceTarget = problems.length === 1 ? problems[0]! : { place: "subscriptions" };
+  return { text, setting };
 }
 
 export const listSubscriptions = defineTool({
   name: "list_subscriptions",
   description:
-    "Lists the subscriptions the bots can run on, as Settings › Providers (called " +
-    "Subscriptions in the iPhone app and older apps) shows them, after " +
-    "the same look at the agents' programs: each one's agent, name and id, whether it is signed " +
+    "Checks the agents' programs and lists the subscriptions the bots can run on. " +
+    "For each one it gives the agent, name and id, whether it is signed " +
     "in, whether it is at its usage limit, the models it offers (each model's id, then its name " +
     "and, for some, what the person should know before it is chosen: say so when you suggest it) " +
     "and the bots on it with their models. Use its ids with set_bot_model and refresh_models.",
@@ -233,13 +260,40 @@ export const listSubscriptions = defineTool({
 });
 
 /**
+ * That the calling task, one of `bot`'s, keeps a model or effort of its own over the bot's
+ * (`choiceFor` in `turns/runner.ts`), or nothing.
+ */
+function keptHere(context: ToolContext, programs: ToolPrograms, bot: BotRow): string {
+  const { task, subscription } = context.record.view((state) => ({
+    task: state.task(context.taskId),
+    subscription: state.subscription(bot.subscription),
+  }));
+  if (task?.botId !== bot.id) return "";
+  const { model, effort } = task;
+  const listed = subscription ? modelsOf(context, programs, subscription) : [];
+  const own = [
+    ...(model === null
+      ? []
+      : [
+          `its own model, ${modelWords(listed.find((each) => each.id === model) ?? { id: model, name: model })}`,
+        ]),
+    ...(effort === null ? [] : [`its own effort, ${effort}`]),
+  ];
+  if (own.length === 0) return "";
+  return ` This task has ${own.join(", and ")}, which it keeps: ${bot.name}'s holds in its other tasks and new ones.`;
+}
+
+/**
  * The write `set_bot_model` makes and the bot it moves; that it would change nothing; or why it is
  * refused. It only reads.
  */
 function moveOf(
   input: { bot?: string | undefined; subscription: string; model: string },
   context: ToolContext,
-): { refused: string } | { unchanged: string } | { row: BotRow; payload: Record<string, unknown> } {
+):
+  | { refused: string; refusedDetail?: Payload }
+  | { unchanged: string }
+  | { row: BotRow; payload: Record<string, unknown> } {
   if (context.programs === undefined) return { refused: SUBSCRIPTION_REFUSALS.noPrograms };
   const programs = context.programs;
   const refusals = context.elsewhere ? ELSEWHERE_REFUSALS : SUBSCRIPTION_REFUSALS;
@@ -261,7 +315,8 @@ function moveOf(
   // A bot that asks first stays on an agent the engine can hold to it (`canAskFirst` in
   // `agents/setup.ts`, as its row says): giving a bot more access is the person's press alone.
   const holds = to.agent === row.agent || agentRow(programs, to.agent)?.canAskFirst === true;
-  if (row.permissions === "ask" && !holds) return { refused: asksFirstRefusal(row.name) };
+  if (row.permissions === "ask" && !holds)
+    return settingRefusal(asksFirstRefusal(row.name), { part: "runs-on", botId: row.id });
   // The agent's own choice only where a turn runs with no model chosen, as a turn checks it.
   if (input.model === OWN_CHOICE && !runsWithoutModel(to.agent))
     return { refused: refusals.noModel };
@@ -277,7 +332,9 @@ function moveOf(
   const counts = model === null || row.modelSubscription === row.subscription;
   // It takes no effort: one that would change alone is no change asked for.
   if (!moving && model === row.model && counts) {
-    return { unchanged: `${row.name} already runs on that: nothing changed.` };
+    return {
+      unchanged: `${row.name} already runs on that: nothing changed.${keptHere(context, programs, row)}`,
+    };
   }
   return {
     row,
@@ -303,6 +360,7 @@ export const setBotModel = defineTool({
     "to an agent that can't be held to it: only the person can do that. The task shows a line " +
     "saying what changed, and the person can undo it. Choosing again what the bot is set to " +
     "already, where that choice no longer counted, adds no line. " +
+    "A task that has its own model or effort keeps it, unless the agent changes. " +
     "Then it reads the bot back and returns what it runs on now, and whether that subscription " +
     "is signed in, or why it was refused.",
   input: {
@@ -317,7 +375,7 @@ export const setBotModel = defineTool({
   },
   refusal(input, context) {
     const move = moveOf(input, context);
-    if ("refused" in move) return move.refused;
+    if ("refused" in move) return move.refusedDetail ? refuse(move) : move.refused;
     return "payload" in move ? context.refusal("bot.update", move.payload) : undefined;
   },
   // Another model on the same subscription goes at once, with Undo.
@@ -330,13 +388,13 @@ export const setBotModel = defineTool({
     const programs = need(context);
     const refusals = context.elsewhere ? ELSEWHERE_REFUSALS : SUBSCRIPTION_REFUSALS;
     const move = moveOf(input, context);
-    if ("refused" in move) return refuse(move.refused);
+    if ("refused" in move) return refuse(move);
     if ("unchanged" in move) return move.unchanged;
     // The one write the bot's settings send: a move names the agent and subscription with it.
     const { row } = move;
     const own = context.record.view((state) => state.tasksOnTheirOwn(row.id).length);
     const result = context.commit("bot.update", move.payload);
-    if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    if (result.receipt.status === "refused") throw receiptRefusal(result.receipt);
     context.checks?.repaired(context, (bot) => bot.id === row.id);
     // Read back from the record, and the subscription's sign-in as its last look found it.
     const now = context.record.view((state) => {
@@ -357,13 +415,19 @@ export const setBotModel = defineTool({
       own === 0 || bot.agent === row.agent
         ? ""
         : ` ${own === 1 ? "1 chat" : `${own} chats`} had a model or effort of ${own === 1 ? "its" : "their"} own and now ${own === 1 ? "uses" : "use"} ${bot.name}'s.`;
-    const runsOn = `${bot.name} now runs on ${subscriptionName(subscription)}, ${runs}${effortWords}.${back}`;
+    const kept = keptHere(context, programs, bot);
+    const runsOn = `${bot.name} now runs on ${subscriptionName(subscription)}, ${runs}${effortWords}.${back}${kept}`;
     // There the machine's own sign-in runs the bot, never this engine's.
     if (context.elsewhere) return runsOn;
     const signIn = subscription.isDefault
       ? agentRow(programs, subscription.agent)?.state
       : programs.signInOf(subscription)?.state;
     const name = subscriptionName(subscription);
+    if (signIn === "not-found")
+      return {
+        text: `${runsOn} ${bot.name} can't answer because ${AGENT_NAMES[subscription.agent]} isn't installed on the bot's computer.`,
+        setting: repair(subscription, signIn),
+      };
     if (signIn === "needs-plan") return `${runsOn} ${name} is ${signInWords(signIn, undefined)}.`;
     const ready =
       signIn === "ready"
@@ -372,7 +436,8 @@ export const setBotModel = defineTool({
           (opensSignIn(context, programs, subscription)
             ? "it is signed in: open its sign-in page with sign_in_agent."
             : `${signInPlace(programs, subscription.agent)}.`);
-    return `${runsOn} ${ready}`;
+    const text = `${runsOn} ${ready}`;
+    return signIn === "ready" ? text : { text, setting: repair(subscription) };
   },
 });
 
@@ -424,6 +489,10 @@ export const refreshModels = defineTool({
       "agents.look",
       subscription.isDefault ? { fresh: true } : { subscription: subscription.id, fresh: true },
       context.signal,
+      () =>
+        context.record.view((state) => state.subscription(subscription.id)?.homeChanged)
+          ? { place: "confirm-folder", id: subscription.id }
+          : undefined,
     )) as { agents: readonly ShellAgent[] } | SubscriptionLook;
     // Only what this look found: its own row, never one an earlier look left.
     const found =
@@ -431,8 +500,16 @@ export const refreshModels = defineTool({
     if (found === undefined || found.checkFailed !== undefined)
       return refuse(SUBSCRIPTION_REFUSALS.lookFailed);
     const name = subscriptionName(subscription);
+    if (found.state === "not-found")
+      return {
+        text: `${AGENT_NAMES[subscription.agent]} isn't installed on the bot's computer. Nothing changed.`,
+        setting: repair(subscription, found.state),
+      };
     if (found.state !== "ready" && found.state !== "needs-plan") {
-      return `${name} is ${signInWords(found.state, undefined)}, so it lists no models. Nothing changed.`;
+      return {
+        text: `${name} is ${signInWords(found.state, undefined)}, so it lists no models. Nothing changed.`,
+        setting: repair(subscription),
+      };
     }
     // Signed in, but its program gave no list this time, which is not an empty one.
     if (!found.modelsListed) {
@@ -462,12 +539,11 @@ export const addSubscription = defineTool({
   name: "add_subscription",
   description:
     "Adds a named subscription of claude (Claude Code) or codex (Codex), such as a work account " +
-    "beside the person's own, as Add a subscription in Settings › Providers (called " +
-    "Subscriptions in the iPhone app and older apps) does: Clawtrate " +
+    "beside the person's own. Clawtrate " +
     "makes a new, empty folder for its sign-in. Use it only when the person asks for one, once a " +
     "turn, in a turn their own message started. It isn't signed in yet: its answer says whether " +
-    "to open its sign-in page with sign_in_agent in the same turn, where the person signs in, or " +
-    "where the person signs it in. It moves no bot and doesn't change where new bots " +
+    "to open its sign-in page with sign_in_agent in the same turn or leave it to the person. " +
+    "It moves no bot and doesn't change where new bots " +
     "start; once it is signed in, set_bot_model " +
     "moves a bot onto it. The task shows a line saying you added it, and the person can undo it " +
     "until it is signed in or a bot runs on it. Returns its name and id once it is added, or why " +
@@ -488,10 +564,14 @@ export const addSubscription = defineTool({
     // Only what no look changes: one not on this computer may be there by the look `run` makes.
     const row = agentRow(programs, agent);
     const seen = row !== undefined && row.state !== "unchecked" && row.state !== "not-found";
-    if (seen && !row.canSignIn) return ADD_TOOL_REFUSALS.noSignIn(agent);
-    return context.record.view((state) =>
+    if (seen && !row.canSignIn)
+      return refuse(
+        settingRefusal(ADD_TOOL_REFUSALS.noSignIn(agent), { place: "agent", id: row.agent }),
+      );
+    const reason = context.record.view((state) =>
       botAddRefusal(state, { botId, taskId, turnId, agent, name }),
     );
+    return typeof reason === "object" ? refuse(reason) : reason;
   },
   async run(input, context) {
     if (context.elsewhere) return refuse(ADD_TOOL_REFUSALS.elsewhere);
@@ -501,9 +581,14 @@ export const addSubscription = defineTool({
     await called(programs, "agents.look", {}, context.signal);
     const row = agentRow(programs, agent);
     if (row === undefined || row.state === "not-found")
-      return refuse(ADD_TOOL_REFUSALS.notHere(agent));
+      return refuse(
+        settingRefusal(ADD_TOOL_REFUSALS.notHere(agent), { place: "agent", id: agent }),
+      );
     // Never one that would end at signed out with no way on: as Settings offers it.
-    if (!row.canSignIn) return refuse(ADD_TOOL_REFUSALS.noSignIn(agent));
+    if (!row.canSignIn)
+      return refuse(
+        settingRefusal(ADD_TOOL_REFUSALS.noSignIn(agent), { place: "agent", id: row.agent }),
+      );
     const result = context.commit("subscription.add.bot", {
       botId: context.botId,
       taskId: context.taskId,
@@ -511,7 +596,7 @@ export const addSubscription = defineTool({
       agent,
       name: input.name,
     });
-    if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    if (result.receipt.status === "refused") throw receiptRefusal(result.receipt);
     const made = result.events.find((event) => event.kind === "subscription.added")?.payload
       .subscription as { id: string } | undefined;
     // Read back from the record.
@@ -520,11 +605,13 @@ export const addSubscription = defineTool({
     if (added === undefined) return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
     const signIn = opensSignIn(context, programs, added)
       ? `open its sign-in page now with sign_in_agent, agent ${added.agent} and subscription ${added.id}`
-      : signInPlace(programs, added.agent);
-    return (
-      `Added ${subscriptionName(added)}, id ${added.id}, in a new, empty folder Clawtrate made ` +
-      `for it. It isn't signed in yet: ${signIn}. No bot runs on it.`
-    );
+      : signInPlace(programs, added.agent, "the person can press Sign in beside it if shown");
+    return {
+      setting: repair(added),
+      text:
+        `Added ${subscriptionName(added)}, id ${added.id}, in a new, empty folder Clawtrate made ` +
+        `for it. It isn't signed in yet: ${signIn}. No bot runs on it.`,
+    };
   },
 });
 

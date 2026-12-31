@@ -91,14 +91,21 @@ export class ChatFiles {
 
   /**
    * Brings the person's files into the task, in order, and no more than `room` bytes of them;
-   * `missing` names those that didn't come.
+   * `missing` names those that didn't come. `holds` is asked before each, and once it says no, no
+   * other is asked for.
    */
   async take(
-    from: { linkId: string; service: ChatService; taskId: string; room: number },
+    from: {
+      linkId: string;
+      service: ChatService;
+      taskId: string;
+      room: number;
+      holds: () => boolean;
+    },
     files: readonly ChatServiceFile[],
     closing: AbortSignal,
   ): Promise<{ ids: string[]; missing: string[] }> {
-    const { linkId, service, taskId } = from;
+    const { holds, linkId, service, taskId } = from;
     let { room } = from;
     const { clock, reach } = this.#options;
     const until = clock.now() + CHAT_FILES_MS;
@@ -114,7 +121,9 @@ export class ChatFiles {
         room -= file.size;
         for (let tries = 0; id === undefined && tries < 2 && !signal.aborted; tries++) {
           if (tries > 0) await this.#pause(AGAIN_MS);
-          if (await reach(until - clock.now()))
+          const reached = await reach(until - clock.now());
+          if (!holds()) over.abort();
+          else if (reached)
             id = await this.#one(linkId, taskId, { ...file, name }, signal).catch(() => undefined);
         }
       }

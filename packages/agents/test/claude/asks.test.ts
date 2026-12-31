@@ -147,6 +147,27 @@ it("#7415: declining one question keeps the other answer in Claude Code's reply"
   }
 });
 
+it("#6256: a question that takes several answers says so, and Claude Code gets them as one text", async () => {
+  const questions = ["Which beds?", "Which tool?"].map((question, at) => ({
+    ...{ question, multiSelect: at === 0 },
+    options: [{ label: "North" }, { label: "South" }, { label: "East" }],
+  }));
+  const events: AgentEvent[] = [];
+  const asks = new Asks((event) => events.push(event), true);
+  const result = asks.decide("turn-1", "AskUserQuestion", { questions }, options(1));
+  const raised = events.filter((event) => event.type === "request");
+  expect(raised.map(({ prompt, several }) => [prompt, several])).toEqual([
+    ["Which beds?", true],
+    ["Which tool?", undefined],
+  ]);
+  asks.answer(raised[0]!.id, { text: "North, East" });
+  asks.answer(raised[1]!.id, { optionId: "2" });
+  expect(await result).toMatchObject({
+    behavior: "allow",
+    updatedInput: { questions, answers: { "Which beds?": "North, East", "Which tool?": "South" } },
+  });
+});
+
 describe("a file sent with a message", () => {
   for (const asking of [true, false]) {
     it(`is read without a request ${asking ? "in the asking mode" : "with full access"}`, async () => {
@@ -2310,6 +2331,36 @@ it("#7444: both of Claude Code's questions reach it even when their words repeat
       },
     });
   }
+});
+
+it("#8339: a question's choices keep what Claude Code says of each", async () => {
+  const events: AgentEvent[] = [];
+  const asks = new Asks((event) => events.push(event), true);
+  const questions = [
+    {
+      header: "Route",
+      question: "Which route?",
+      options: [
+        { label: "East", description: "Arrives at 6 pm.\nOne change." },
+        { label: "West", description: "" },
+      ],
+      multiSelect: false,
+    },
+  ];
+  const reply = asks.decide("turn-1", "AskUserQuestion", { questions }, options(1));
+  expect(events).toMatchObject([
+    {
+      options: [
+        { id: "1", label: "East", description: "Arrives at 6 pm. One change." },
+        { id: "2", label: "West" },
+        { id: "decline" },
+      ],
+    },
+  ]);
+  asks.answer("tool-1", { optionId: "1" });
+  expect(await reply).toMatchObject({
+    updatedInput: { questions, answers: { "Which route?": "East" } },
+  });
 });
 
 describe("a delete Claude Code itself stops at", () => {

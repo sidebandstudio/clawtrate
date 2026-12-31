@@ -2,10 +2,8 @@ import {
   gatewayBotHidden,
   listedBots,
   botMainConversation,
-  tasksUnderBot,
   mapSessionRow,
   pastFailures,
-  routinesUnder,
   underRoutine,
   waitsForPerson,
   type Bot,
@@ -201,9 +199,14 @@ export function botRowLabel(
   summary: BotSummary,
   extra: Parameters<typeof botLabel>[3] = {},
 ): string {
-  const listed = tasksUnderBot(all);
-  const tasks = listed.filter((task) => !underRoutine(task));
-  return botLabel(bot, tasks.length, summary, { ...extra, routines: routinesUnder(listed).length });
+  const routines = new Set<string>();
+  let tasks = 0;
+  for (const task of all) {
+    if (task.isMain) continue;
+    if (underRoutine(task)) routines.add(task.routine!.id);
+    else tasks++;
+  }
+  return botLabel(bot, tasks, summary, { ...extra, routines: routines.size });
 }
 
 /**

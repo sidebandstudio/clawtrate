@@ -5,9 +5,12 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { expect, it, onTestFinished } from "vitest";
 import { clockTime } from "../src/checkins/commands.ts";
-import { CHECK_BOT_WORDS, checkBot } from "../src/tools/check-bot.ts";
+import { settingLink } from "../src/tools/setting-link.ts";
+import { CHECK_BOT_WORDS, CHECK_FIRST, checkBot, MAYBE_GIVEN } from "../src/tools/check-bot.ts";
 import { createRunChecks, type RunChecks } from "../src/tools/run-checks.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
+import { NOT_SAVED_LINE, stoppedUnsaidLine } from "../src/turns/commands.ts";
+import { rulesNotHeldLine } from "../src/turns/runner.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
 import { connect, SECRET, serve } from "./socket.ts";
@@ -71,8 +74,14 @@ function bench({ team = false, bots = "", help = {} as Said, computerName = "" }
       help: () => help,
       computerName: () => computerName || undefined,
     }) as unknown as ToolContext;
-  const look = async (turnId: string, bot = "Kit") =>
-    String(await checkBot.run({ bot } as never, context(turnId)));
+  const look = async (turnId: string, bot = "Kit") => {
+    const result = await checkBot.run({ bot } as never, context(turnId));
+    if (typeof result === "string") return result;
+    return (
+      result.text +
+      (result.setting ? "\n" + settingLink(record.engineId, "ada", result.setting) : "")
+    );
+  };
   return { record, db, clock, commit, main, runs, fails, program, checks, context, look };
 }
 
@@ -166,6 +175,115 @@ it("#7340: a time limit counts ahead of an older failure and a manual stop does 
   expect(await other.look(other.runs("ada"))).toContain(CHECK_BOT_WORDS.well);
 });
 
+/** Kit's newest failed run, whose card says to check first what Kit did, and what is said of it. */
+const CHECKED_FIRST: [string, (e: ReturnType<typeof bench>) => void, string?][] = [
+  [
+    "the program ended before it showed that it had the message",
+    (e) => {
+      const turnId = e.runs("kit");
+      e.commit("turn.hand", { turnId, told: [] });
+      const line = stoppedUnsaidLine("Codex", "Kit");
+      const said = { failureMessage: line, failureDetail: line };
+      e.fails(turnId, { failureKind: "process-ended", ...said });
+    },
+  ],
+  [
+    "the rest of a run couldn't be saved",
+    (e) => {
+      const turnId = e.runs("kit");
+      e.commit("turn.hand", { turnId, told: [] });
+      e.fails(turnId, { failureKind: "other", failureMessage: NOT_SAVED_LINE });
+    },
+    // It surely had the message.
+    `reason. ${CHECK_FIRST}`,
+  ],
+  ...([{ silent: true }, { stopped: true }, {}] as const).map(
+    (why): [string, (e: ReturnType<typeof bench>) => void] => [
+      `a message said into the run got no answer: ${Object.keys(why)[0] ?? "the engine ended"}`,
+      (e) => {
+        const turnId = e.runs("kit", { canSteer: true });
+        e.commit("turn.hand", { turnId, told: [] });
+        e.commit("message.send", { taskId: e.main("kit"), text: "And this." });
+        const messageId = e.record.snapshot(e.main("kit")).messages.at(-1)!.id;
+        e.commit("message.hand", { messageId });
+        e.commit("message.requeue", { messageId, ...why });
+      },
+    ],
+  ),
+];
+
+it.each(CHECKED_FIRST)(
+  "#6186: when %s, it passes on to check first what the bot did, whatever it finds",
+  async (_, fails, told = `${MAYBE_GIVEN} ${CHECK_FIRST}`) => {
+    const e = bench();
+    fails(e);
+    const turnId = e.runs("ada");
+    const { state } = e.program;
+    const says = async (next: string) => {
+      const said = await e.look(turnId);
+      expect(said).toContain(next);
+      expect(said.replace(/\n/gu, " ")).toContain(told);
+      expect(said).not.toMatch(/Try again/u);
+    };
+    await says("Tell the person what you found.");
+    e.program.state = "not-found";
+    await says(CHECK_BOT_WORDS.repair);
+    e.checks.repaired(turnId, () => true);
+    await says(CHECK_BOT_WORDS.stop);
+    e.checks.repaired(turnId, () => true);
+    e.program.state = state;
+    await says("The repair worked.");
+  },
+);
+
+it("#6290: when its computer disconnected during the run, it passes on to check first what the bot did", async () => {
+  const e = bench();
+  const kit = e.runs("kit");
+  e.commit("turn.hand", { turnId: kit, told: [] });
+  e.fails(kit, { failureKind: "machine-away" });
+  const said = (await e.look(e.runs("ada"))).replace(/\n/gu, " ");
+  expect(said).toContain(`: the computer it ran on disconnected. ${CHECK_FIRST}`);
+  // It may have worked for a while, so whether it had the message isn't what is in doubt.
+  expect(said).not.toContain(MAYBE_GIVEN);
+  expect(said).not.toMatch(/Try again/u);
+});
+
+it("#6186: any other failure still leaves Try again to the person", async () => {
+  const line = "This conversation is too long. Start a new task.";
+  for (const failure of [
+    { failureKind: "process-ended" },
+    { failureKind: "busy", failureDetail: "Overloaded" },
+    { failureKind: "other", failureMessage: line, failureDetail: line },
+  ]) {
+    const e = bench();
+    const turnId = e.runs("kit");
+    e.commit("turn.hand", { turnId, told: [] });
+    e.fails(turnId, failure);
+    const said = await e.look(e.runs("ada"));
+    expect(said).toContain(CHECK_BOT_WORDS.unclear);
+    expect(said).not.toContain(CHECK_FIRST);
+  }
+});
+
+it.each([
+  ["a rule its program can't hold", rulesNotHeldLine("codex", ["using Write"])],
+  [
+    "a Google account it may have seen",
+    "Kit may have seen your calendar, so it can't run on Codex. Choose another agent.",
+  ],
+])("#6186: a run that %s stopped before it began leaves Try again too", async (_, line) => {
+  const e = bench();
+  e.commit("message.send", { taskId: e.main("kit"), text: "Go on." });
+  const turnId = e.record.snapshot(e.main("kit")).turns.at(-1)!.id;
+  e.fails(turnId, { failureKind: "other", failureMessage: line, failureDetail: line });
+  expect(e.record.view((state) => state.turn(turnId))).toMatchObject({
+    ...{ status: "failed", startedAt: null, handed: false, failureDetail: line },
+  });
+  const said = await e.look(e.runs("ada"));
+  expect(said).toContain(CHECK_BOT_WORDS.unclear);
+  expect(said).not.toContain(CHECK_FIRST);
+});
+
 it("#1649: a bot that can't start a run at all is told as wrong, by its reason, with no run that failed", async () => {
   const told = async (bots: string) => {
     const e = bench({ bots: `UPDATE bots SET ${bots} WHERE id = 'kit';` });
@@ -175,10 +293,7 @@ it("#1649: a bot that can't start a run at all is told as wrong, by its reason, 
     return said;
   };
   const none = await told("subscription_chosen = 0");
-  expect(none).toContain(
-    "- The bot has no subscription chosen here, so it can't start. Only the person can choose " +
-      "one, under Runs on in the bot's settings.",
-  );
+  expect(none).toContain("- The bot can't start until the person chooses a subscription.");
   // Nothing is said of the one it would start on.
   expect(none).not.toMatch(/usage limit|signed in|id codex/u);
   // Its model was chosen on another subscription, which doesn't count.
@@ -195,6 +310,41 @@ it("#1649: a bot that can't start a run at all is told as wrong, by its reason, 
   expect(await told("source = 'machine:one:kit', arrived = 0")).toContain(
     "- The bot's move to this computer hasn't finished. Only the person can finish it, or delete",
   );
+});
+
+it("#8570: a check links to the missing or signed-out program only on the bot's own computer", async () => {
+  const e = bench();
+  const turn = e.runs("ada");
+  for (const state of ["not-found", "not-signed-in"]) {
+    e.program.state = state;
+    expect(await e.look(turn)).toContain(
+      `[Open agent setup](clawtrate-setting:place/agent/${e.record.engineId}/codex)`,
+    );
+  }
+  const away = bench({ bots: AWAY });
+  expect(await away.look(away.runs("ada"))).not.toContain("clawtrate-setting:");
+});
+
+it("#8570: a missing subscription links to Runs on for the checked bot until a choice is made", async () => {
+  const e = bench({ bots: "UPDATE bots SET subscription_chosen = 0 WHERE id = 'kit';" });
+  const turn = e.runs("ada");
+  expect(await e.look(turn)).toContain(
+    `End your reply with [Open Runs on](clawtrate-setting:runs-on/${e.record.engineId}/kit)`,
+  );
+  e.db.exec("UPDATE bots SET subscription_chosen = 1 WHERE id = 'kit';");
+  expect(await e.look(turn)).not.toContain("clawtrate-setting:");
+});
+
+it("#8570: a bot with a missing folder or an unfinished move gets no subscription link", async () => {
+  for (const fields of [
+    "status = 'failed', failure = 'missing'",
+    "source = 'machine:one:kit', arrived = 0",
+  ]) {
+    const e = bench({ bots: `UPDATE bots SET ${fields} WHERE id = 'kit';` });
+    const said = await e.look(e.runs("ada"));
+    expect(said).not.toContain("clawtrate-setting:");
+    expect(said).not.toContain("chooses a subscription");
+  }
 });
 
 it("#1649: a refused model is wrong while the bot is set to it, and not while a later run is on it", async () => {

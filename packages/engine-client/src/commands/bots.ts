@@ -4,6 +4,9 @@ import {
   cleanJob,
   CHANGE_NOT_SAVED,
   COPY_REPLACED,
+  COPY_NEEDS_CHECK,
+  SKILL_NEEDS_CHECK,
+  REFERENCE_NEEDS_CHECK,
   type CopyOrigin,
   CHANGED_WHILE_CHOOSING,
   EFFORT_CHANGED_ELSEWHERE,
@@ -13,12 +16,13 @@ import {
   utf8Bytes,
   EDIT_PERSONALITY,
   jobDigest,
+  jobProblem,
   randomId,
   MADE_THEN_REMOVED,
-  NEEDS_A_JOB,
   renamedElsewhere,
   gatewayStamp,
   sameStamp,
+  sameHello,
   type GatewayStamp,
   type HelloStamp,
   type InstructionFile,
@@ -35,6 +39,7 @@ import {
   type ReferenceNow,
   type SharedSkill,
   type DeletedSkill,
+  MEMORY_FORMAT_UPDATE,
   type MemoryEntry,
   type MemoryItems,
   type MemoryItemSource,
@@ -90,9 +95,7 @@ const asBefore =
     const [line = ""] = lines;
     const plain = line === line.replace(/\s+/g, " ") && memoryItems(`- ${line}`)[0]?.text === line;
     if (lines.length > 1 || (line !== "" && !plain)) {
-      throw new Error(
-        "Update Clawtrate on your bots' machine to keep line breaks, spacing, links and formatting.",
-      );
+      throw new Error(MEMORY_FORMAT_UPDATE);
     }
     return add();
   };
@@ -105,9 +108,7 @@ const asChanged = (error: unknown): never => {
 /** Never retry a checked removal by name on an engine that cannot check it. */
 export const skillRemovalRefused = (error: unknown): never => {
   if (error instanceof NotAvailable) {
-    throw new Error(
-      "Update Clawtrate on your bots' machine to check this skill before removing it.",
-    );
+    throw new Error(SKILL_NEEDS_CHECK);
   }
   return asChanged(error);
 };
@@ -152,9 +153,12 @@ export function heldTo(client: EngineClient, stamp: GatewayStamp): void {
  * client's: the same engine, target and hello. Another engine at the same address, or the same
  * engine welcomed again, refuses it.
  */
-export function heldToHello(client: EngineClient, stamp: HelloStamp): void {
-  heldTo(client, stamp);
-  if (client.state.connection.hello !== stamp.hello) throw new Error(CHANGED_WHILE_CHOOSING);
+export function heldToHello(
+  client: EngineClient,
+  stamp: HelloStamp,
+  why = CHANGED_WHILE_CHOOSING,
+): void {
+  if (!sameHello(stamp, client.state.connection)) throw new Error(why);
 }
 
 /** The agent kind `provider` names: one this app knows; the engine refuses one it doesn't offer. */
@@ -263,8 +267,7 @@ export async function made(
 /** Hold every part of a copy to the original engine and bot, including reads after a wait. */
 export function copyOrigin(client: EngineClient, botId: string, source?: CopyOrigin): CopyOrigin {
   const { gatewayId, copySource } = client.state.connection;
-  if (!copySource)
-    throw new Error("Update Clawtrate on this computer before duplicating or exporting a bot.");
+  if (!copySource) throw new Error(COPY_NEEDS_CHECK);
   const bot = client.bot(botId);
   if (source && source.gatewayId !== gatewayId) throw new Error(CHANGED_WHILE_CHOOSING);
   if (
@@ -736,7 +739,7 @@ export const BOT_COMMANDS = {
     } catch (error) {
       if (error instanceof ReadCutOff) throw new Error(NOT_CONNECTED, { cause: error });
       if (error instanceof NotAvailable)
-        throw new Error("Update Clawtrate on your bots' machine before adding a file.", {
+        throw new Error(REFERENCE_NEEDS_CHECK, {
           cause: error,
         });
       throw error;
@@ -788,17 +791,17 @@ export const BOT_COMMANDS = {
       client.read("bot.files", { botId }),
       client.read("bot.commands", { botId }),
       // Beside the list, which is shown without them when they can't be read.
-      library ? sharedSkills(client, botId).catch(() => []) : [],
+      library ? sharedSkills(client, botId).catch(() => null) : null,
       library ? deletedSkills(client, botId).catch(() => []) : [],
       library ? ownSkills(client, botId).catch(() => null) : null,
     ])) as [
       { files: FileEntry[] },
       BotCommands,
-      SharedSkill[],
+      SharedSkill[] | null,
       DeletedSkill[],
       Awaited<ReturnType<typeof ownSkills>> | null,
     ];
-    const left = [...shared, ...deleted].flatMap(({ name, bots }) => {
+    const left = [...(shared ?? []), ...deleted].flatMap(({ name, bots }) => {
       const bot = bots?.find((each) => each.botId === botId);
       return bot?.left === undefined ? [] : [{ name: bot.copyName ?? name, why: bot.left }];
     });
@@ -815,12 +818,19 @@ export const BOT_COMMANDS = {
             .map(({ name, description }) => ({ name, description: description ?? null }));
     // Its copy of a shared skill is in its folder too, and none of its own.
     const isCopy = (name: string) => its?.own.every((each) => each.name !== name) === true;
+    const descriptions = new Map(
+      commands.filter((each) => each.kind === "skill").map((each) => [each.name, each.description]),
+    );
     const found = [...own].map(([name, editable]) => ({
       ...{ name, editable },
+      ...(descriptions.get(name) && { description: descriptions.get(name)! }),
       ...(isCopy(name) && { shared: true as const }),
     }));
     return {
       ...{ own: found, agent },
+      ...(shared && {
+        standings: shared.flatMap(({ id, bots }) => bots.map((each) => ({ ...each, skillId: id }))),
+      }),
       ...(left.length > 0 && { left }),
       ...(its?.waiting && { waiting: its.waiting }),
     };
@@ -917,8 +927,9 @@ export const BOT_COMMANDS = {
   },
   async setBotJob(command, { client }) {
     heldTo(client, command.stamp);
+    const problem = jobProblem(command.job);
+    if (problem !== null) throw new Error(problem);
     const job = cleanJob(command.job);
-    if (job === "") throw new Error(NEEDS_A_JOB);
     const file = await readFile(client, command.botId, JOB);
     const current = jobOf(file);
     // `expected` is the digest of what the job's field opened with.

@@ -196,6 +196,21 @@ describe("Ask about this", () => {
     expect(composedText([skill], [], "Shorter")).toBe("/skill summarize Shorter");
   });
 
+  it("#8470: quoted code keeps its indent after a command and on recall, while a chip shares the first line", () => {
+    const quote = passage("Example");
+    const skill = { kind: "skill", name: "check", insert: "/skill check" } as MenuRow;
+    const code = "\tif ready:\n\t\trun()";
+    const sent = composedText([], [quote], `  /skill check\n \n${code}\n`);
+    expect(splitQuotes(sent).words).toBe(code);
+    expect(recalled(sent).words).toBe(`/skill check\n${code}`);
+    expect(composedText([skill], [], code)).toBe("/skill check if ready:\n\t\trun()");
+    expect(composedText([], [], "  /status\n  now")).toBe("/status\n  now");
+    expect(composedText([], [], " \n  one line \n ")).toBe("one line");
+    expect(composedText([], [], "\n    // when ready\n    run()")).toBe(
+      "    // when ready\n    run()",
+    );
+  });
+
   it("refuses quotes behind one of the gateway's own commands, which reads only its first line", () => {
     const command = { kind: "command", name: "status", insert: "/status" } as MenuRow;
     const skill = { kind: "skill", name: "summarize", insert: "/skill summarize" } as MenuRow;

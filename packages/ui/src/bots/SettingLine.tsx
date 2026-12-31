@@ -7,6 +7,7 @@
 // Undo. The words are the shared ones (`engine-lines.ts`), the phone's too.
 import {
   gatewayStamp,
+  refusedRulesFull,
   refusedUndoUnfinished,
   type EngineLine,
   type LimitLowered,
@@ -42,8 +43,9 @@ import {
   undoRefusedWords,
   type LineUndo,
 } from "./line-words.ts";
-import { needsYes } from "./decides-itself.ts";
+import { decidesThere, needsYes } from "./decides-itself.ts";
 import { DecidesItselfConfirm } from "./DecidesItself.tsx";
+import { SettingLinkButton } from "./SettingLink.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
 import { botsOn, programNames } from "./runs-on-words.ts";
 
@@ -181,6 +183,18 @@ export function AddedLine({
         {words}
         {shows.refused !== null && <span>{` ${UNDO_REFUSED} ${shows.refused}`}</span>}
       </p>
+      {account &&
+        !line.undone &&
+        (account.homeChanged || (shows.refused !== null && !shows.signIn)) &&
+        state.connection.gatewayId && (
+          <SettingLinkButton
+            link={{
+              engine: state.connection.gatewayId,
+              place: account.homeChanged ? "confirm-folder" : "subscription",
+              id: line.subscriptionId,
+            }}
+          />
+        )}
       {(undoes || shows.signIn) && (
         <div className="name-line-actions">
           {shows.signIn && (
@@ -361,24 +375,43 @@ export function SettingChangeLine({
   text: string;
 }) {
   const bridge = useBridge();
-  const { connection } = useClawtrateState();
+  const { connection, engineAgents } = useClawtrateState();
+  const install =
+    change.installAgent && engineAgents?.find((each) => each.agent === change.installAgent);
   const whole = aboutItsMac(change) ? macAsk(said, allowedOn(connection)) : said;
   // What a change still lacks to hold is on a line of its own (#5129).
   const [text = "", more] = whole.split("\n");
-  const [pressed, setPressed] = useState<(LineUndo & { changeId: string }) | null>(null);
+  type Pressed = LineUndo & {
+    changeId: string;
+    rules?: { engine: string; botId: string; target: number };
+  };
+  const [pressed, setPressed] = useState<Pressed | null>(null);
   const shows = settingChangeShows(
     change,
     pressed?.changeId === change.changeId ? pressed : null,
     connection,
   );
   const undo = () => {
-    const { changeId } = change;
+    const { changeId, rulesBotId } = change;
+    const stamp = gatewayStamp(connection);
     setPressed({ changeId, refused: null });
-    bridge.invoke({ type: "undoSetting", changeId, stamp: gatewayStamp(connection) }).then(
+    bridge.invoke({ type: "undoSetting", changeId, stamp }).then(
       () => setPressed(null),
-      (error: unknown) => setPressed({ changeId, ...settingUndoRefusal(error) }),
+      (error: unknown) => {
+        const refusal = settingUndoRefusal(error);
+        const rules =
+          change.setting === "asks-again" &&
+          rulesBotId &&
+          stamp.gatewayId &&
+          refusedRulesFull(error) &&
+          !refusal.whole
+            ? { engine: stamp.gatewayId, botId: rulesBotId, target: stamp.target }
+            : undefined;
+        setPressed({ changeId, ...refusal, ...(rules && { rules, again: true }) });
+      },
     );
   };
+  const rules = pressed?.rules;
   return (
     <section
       className="c-composer-note name-line engine-note"
@@ -390,7 +423,25 @@ export function SettingChangeLine({
         {text}
         {more !== undefined && <span className="name-line-more">{more}</span>}
         {shows.refused !== null && ` ${undoRefusedWords(shows.refused, pressed?.whole)}`}
+        {shows.undo &&
+          shows.refused !== null &&
+          rules &&
+          !connection.onlyReads &&
+          rules.engine === connection.gatewayId &&
+          rules.target === connection.target && (
+            <>
+              {" "}
+              <SettingLinkButton
+                link={{ engine: rules.engine, botId: rules.botId, part: "rules" }}
+              />
+            </>
+          )}
       </p>
+      {install && install.state !== "ready" && connection.gatewayId && (
+        <SettingLinkButton
+          link={{ engine: connection.gatewayId, place: "agent", id: install.agent }}
+        />
+      )}
       {shows.undo && (
         <div className="name-line-actions">
           <button
@@ -416,7 +467,9 @@ export function AskingOffLine({
   line: Extract<EngineLine, { kind: "asking-turned-off" }>;
   bot: string;
 }) {
-  const { connection } = useClawtrateState();
+  const state = useClawtrateState();
+  const { connection } = state;
+  const current = canChangeBots(connection) && state.bots.find((each) => each.id === line.botId);
   return (
     <section
       className="c-composer-note name-line engine-note"
@@ -427,6 +480,16 @@ export function AskingOffLine({
       <p className="name-line-words" role="status">
         {askingTurnedOffWords(line, bot, connection.scopes.includes("owner"))}
       </p>
+      {current &&
+        !decidesThere(state, current) &&
+        !connection.onlyReads &&
+        connection.gatewayId && (
+          <div className="name-line-actions">
+            <SettingLinkButton
+              link={{ engine: connection.gatewayId, botId: current.id, part: "ask-first" }}
+            />
+          </div>
+        )}
     </section>
   );
 }

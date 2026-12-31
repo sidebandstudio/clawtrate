@@ -51,6 +51,8 @@ interface Page {
   edited: boolean;
   /** Null: more than can be told. */
   typed: readonly TypedField[] | null;
+  /** Those a new start of the page wouldn't fill in, as the page says. */
+  unstored: readonly TypedField[] | null;
   /** What the page had stored when nothing in it was unfinished. */
   stored: PageValues;
   listeners: Set<() => void>;
@@ -151,24 +153,38 @@ const SWITCHED: Record<string, readonly string[]> = {
   Off: ["off", "false", "0"],
 };
 
-/** Every field, unless the page surely stored them all since: its next start fills those in. */
-function onlyTyped(page: Page): readonly TypedField[] {
-  const since = storedBy(page).filter(
-    ([key, value]) => !page.stored.some((was) => was[0] === key && was[1] === value),
+/** For recovery keep the whole form if anything is missing. For Refresh name the fields at risk. */
+export function onlyTyped(
+  all: readonly TypedField[],
+  before: PageValues,
+  now: PageValues,
+  refresh?: PageValues,
+): readonly TypedField[] {
+  const since = now.filter(
+    ([key, value]) => !before.some((was) => was[0] === key && was[1] === value),
   );
   // Whole values only: "20" is no part of "1200". A stored choice answers for one field.
-  const has = ([, words, picked]: TypedField) => {
-    const at = since.findIndex(([, value]) =>
+  const next = refresh && new Map(refresh);
+  const has = ([label, words, picked]: TypedField) => {
+    const matches = (value: string) =>
       picked
         ? value === words || SWITCHED[words]?.includes(value)
-        : value === words || value.includes(JSON.stringify(words)),
-    );
-    if (at >= 0 && picked) since.splice(at, 1);
-    return at >= 0;
+        : value === words || value.includes(JSON.stringify(words));
+    // Two fields can hold the same words. Prefer the field's own name when the page uses it.
+    const named = next ? since.findIndex(([key]) => key.toLowerCase() === label.toLowerCase()) : -1;
+    if (named >= 0 && !matches(since[named]![1])) return false;
+    const at = named >= 0 ? named : since.findIndex(([, value]) => matches(value));
+    if (at < 0) return false;
+    const [key] = since[at]!;
+    if (picked) since.splice(at, 1);
+    // Only a key this frame wrote can stand for a field. The same words elsewhere don't count.
+    if (!next) return true;
+    const value = next.get(key);
+    return value !== undefined && matches(value);
   };
-  const all = page.typed ?? [];
-  return all.every(has) ? [] : all;
+  return next ? all.filter((field) => !has(field)) : all.every(has) ? [] : all;
 }
+const typedOnly = (page: Page) => onlyTyped(page.typed ?? [], page.stored, storedBy(page));
 
 export function createKeptPages(lot: () => HTMLElement | null) {
   let pages: readonly Page[] = [];
@@ -259,7 +275,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
     const words = (page: Page) => {
       if (page.typed === null) return true;
       // The engine has what a page kept as an app stored.
-      const fields = page.view.props.app?.keepsValues ? onlyTyped(page) : page.typed;
+      const fields = page.view.props.app?.keepsValues ? typedOnly(page) : page.typed;
       return unlisted(place, fields).some(([, , picked]) => !picked);
     };
     const holds = left.has(place) || pages.some((page) => page.place === place && words(page));
@@ -275,7 +291,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
   /** The page goes, and what was typed in it stays. */
   function leave(page: Page) {
     const { place } = page;
-    const fields = place === null ? [] : unlisted(place, onlyTyped(page));
+    const fields = place === null ? [] : unlisted(place, typedOnly(page));
     if (place !== null && fields.length > 0) {
       const before = left.get(place);
       const hold = before?.hold ?? pageEditsHere();
@@ -309,6 +325,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
     left: (place: string | null) => (place === null ? undefined : left.get(place)?.fields),
     entry,
     full: (app: string) => limited.has(app),
+    unlisted,
     refused: (app: string | null) => (app ? entries.get(app) : undefined),
     dismiss,
     attach(
@@ -335,6 +352,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
         if (back.version === version && move(back.host, slot)) {
           back.host.removeAttribute("style");
           show(back, { props, drawn: true });
+          props.onTyped?.(back.typed, back.unstored);
           return back;
         }
         leave(back);
@@ -348,6 +366,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
           view: { props, drawn: true },
           edited: false,
           typed: [],
+          unstored: [],
           stored: [],
           listeners: new Set(),
         },
@@ -384,8 +403,10 @@ export function createKeptPages(lot: () => HTMLElement | null) {
       // Saved in the meantime, or it stopped.
       else if (!value) leave(page);
     },
-    typed(page: Page, typed: Page["typed"]) {
+    typed(page: Page, typed: Page["typed"], unstored: Page["unstored"] = []) {
       page.typed = typed;
+      page.unstored = unstored;
+      if (page.view.drawn) page.view.props.onTyped?.(typed, unstored);
       if (typed?.length === 0) page.stored = storedBy(page);
       count(page.place);
     },
@@ -461,7 +482,7 @@ function Drawn({ page, store }: { page: Page; store: ReturnType<typeof createKep
       {...(app && { resting: !drawn })}
       putAway={!drawn}
       onEdited={(value) => store.edited(page, value)}
-      onTyped={(typed) => store.typed(page, typed)}
+      onTyped={(typed, unstored) => store.typed(page, typed, unstored)}
     />
   );
 }
@@ -506,6 +527,19 @@ export function KeptPage({
   }, [store, at, version]);
   if (!store) return <PageSurface {...props} />;
   return <div ref={slot} className="kept-page" />;
+}
+
+/** Null when nothing is lost, empty when the page couldn't name the fields. Never show values. */
+export function useDroppedFields(app: string | null, fields: readonly TypedField[] | null) {
+  const store = useContext(Pages);
+  const read = () => {
+    if (!fields) return "";
+    const lost = store && app ? store.unlisted(app, fields) : fields;
+    if (!lost.length) return null;
+    const labels = new Set(lost.map(([label]) => label).filter(Boolean));
+    return [...labels].map((label) => `“${label}”`).join(", ");
+  };
+  return useSyncExternalStore(store?.subscribe ?? NEVER, read, read);
 }
 
 /** What was typed in a page that had to start over. */

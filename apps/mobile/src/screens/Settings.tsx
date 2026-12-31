@@ -2,8 +2,12 @@ import { barAction } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import {
   OFF_FOR_A_WHILE,
+  CONNECTION_CHANGED,
   gatewayStamp,
   listedBots,
+  sameStamp,
+  WHILE_OPEN,
+  type GatewayStamp,
   type ClawtrateState,
   type ConnectionState,
   type UsagePeriod,
@@ -107,6 +111,17 @@ import {
 } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import MARK from "../../assets/logo-mark.png";
+import { memoryEditor, MemoryList } from "../components/MemoryList.tsx";
+import { memoryEdits } from "../../../../packages/ui/src/memory/memory-edits.ts";
+import {
+  ABOUT_YOU,
+  ABOUT_YOU_ROW_LINE,
+  factsWord,
+} from "../../../../packages/ui/src/memory/memory-groups.ts";
+import { useMemoryChanges } from "../../../../packages/ui/src/memory/memory-changes.ts";
+import { useKeptRead, useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
+import { sameShown, shownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { refusalWords } from "../presentation/composer.ts";
 import { Access } from "../components/Access.tsx";
 import { settingsColumn } from "../components/SettingsRows.tsx";
 import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-licenses.ts";
@@ -121,15 +136,22 @@ import {
 } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import type { Permission } from "../host/push.ts";
-import { machineLabel, sharedMachineLabel, useMachines } from "../machine.ts";
-import { mainRoute, type Route } from "../navigation.ts";
+import {
+  computerName,
+  machineInside,
+  machineLabel,
+  sharedMachineInside,
+  sharedMachineLabel,
+  useMachines,
+} from "../machine.ts";
+import { conversationRoute, mainRoute, type Route } from "../navigation.ts";
 import { profileWords } from "../profile-read.ts";
 import { RuntimeContext, useRuntime, type Runtime } from "../runtime.ts";
 import { NotificationsRow, useDeviceNotifications } from "../components/NotificationsRow.tsx";
 import type { Push, PushKind } from "../push.ts";
 import { NOT_YET } from "../not-available.ts";
 import { Providers, PROVIDERS_TITLE, type Rename } from "./Providers.tsx";
-import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
+import { EngineUpdate, EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
 import { usePairedDevices } from "../paired-devices.ts";
 import {
   deviceActions,
@@ -146,7 +168,10 @@ import {
   type OwnMarkModel,
 } from "../own-mark.ts";
 import {
+  appUpdatesIt,
+  mayUpdateEngine,
   updateOn,
+  updatesWithApp,
   updateAsked,
   updateEnded,
   updateView,
@@ -155,14 +180,17 @@ import {
 } from "../presentation/engine-update.ts";
 import { TURN_LIMIT } from "../../../../packages/ui/src/settings/turn-limit.ts";
 import { Uncovered } from "../components/FormWords.tsx";
+import { FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { minutesText, TurnLimit } from "./Limits.tsx";
-import { Bar, Usage, USAGE_TITLE } from "./Usage.tsx";
-import { OWNER_UPDATES, runsComputer } from "../../../../packages/ui/src/access.ts";
+import { Bar, Usage, USAGE_TITLE, useUsageHistory, type UsageSnapshot } from "./Usage.tsx";
+import { OWNER_UPDATES } from "../../../../packages/ui/src/access.ts";
 import { BOT_SETTINGS_SECTIONS } from "../../../../packages/ui/src/bots/settings-sections.ts";
 import { computersWords } from "../../../../packages/ui/src/settings/computers-words.ts";
 import { NOTIFICATIONS_PAGE_WORDS as N } from "../../../../packages/ui/src/settings/notifications-words.ts";
 import { noPlanLimits, planCard, PLAN_SECTION } from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
+import { namedStamp } from "../gateway-read.ts";
+import { usageBotKey } from "../usage-read.ts";
 import { listNames, toldPlans } from "../presentation/usage.ts";
 import { useSheetAnimation } from "../components/motion.ts";
 import { FONTS, S, stacked, type Appearance, useTheme } from "../theme/index.ts";
@@ -565,7 +593,10 @@ function NotificationSwitches({
 }: {
   push: Push;
   pushKinds: boolean;
-  pause: { supported: boolean; update: string; waiting: string };
+  pause: Pick<
+    ComponentProps<typeof NotificationsRow>,
+    "supported" | "update" | "updates" | "waiting"
+  >;
   results?: {
     device: boolean;
     kinds: typeof NOTIFICATION_KINDS;
@@ -879,6 +910,18 @@ function PairedDevices({
   );
 }
 
+/** An engine that the Clawtrate app there updates: nothing to press. */
+function UpdatedByApp({ title }: { title: string }) {
+  return (
+    <RowContent
+      icon="arrow.triangle.2.circlepath"
+      label="Software update"
+      line={title}
+      lineID="engine-update-row-line"
+    />
+  );
+}
+
 function GatewayDetails({
   paired,
   connection,
@@ -895,12 +938,19 @@ function GatewayDetails({
   const { send, redact, engine, engineSession } = runtime;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   const machine = engine
-    ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
+    ? (sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession)))
     : undefined;
+  const label = sharedMachineLabel(runtime);
   const mark = useOwnMark(runtime.ownMark);
   const marking = mark && machine !== undefined ? ownMarkView(mark.state, machine) : null;
   const press = (which: MarkButton["press"]) => void mark?.model[which]();
   const problem = gatewayProblem(connection, machine);
+  // It needs no connection and no permission, so this row is there without them too.
+  const byApp =
+    connection.cantRunComputer === true
+      ? null
+      : appUpdatesIt(runtime, () => computerName(runtime), undefined);
+  const software = updateRow || (byApp && <UpdatedByApp title={byApp.title} />);
   const actions = gatewayActions(connection);
   const server = serverWords(connection);
   const stamp = gatewayStamp(connection);
@@ -913,6 +963,12 @@ function GatewayDetails({
 
   return (
     <Form testID="gateway-details" modifiers={look}>
+      {/* The bar cuts a long title at its end, where it says which of a Mac's two engines this is. */}
+      {label?.endsWith(WHILE_OPEN) && (
+        <Group>
+          <Words testID="machine-full-name">{label}</Words>
+        </Group>
+      )}
       {actions.reconnect && (
         <Group>
           <UIButton
@@ -934,7 +990,7 @@ function GatewayDetails({
         title="Connection"
         footer={
           engine &&
-          !updateRow && (
+          !software && (
             <Words style="footnote" color="text-muted" testID="engine-update-access">
               {connection.cantRunComputer === true
                 ? OWNER_UPDATES
@@ -980,7 +1036,7 @@ function GatewayDetails({
             </Words>
           </LabeledContent>
         ) : null}
-        {updateRow}
+        {software}
       </Group>
       {isCleartext(connection.gatewayUrl) && (
         <Hosted>
@@ -1072,6 +1128,8 @@ function PageStack({
     const shown = held.path.includes(value) && held.drawn.get(value)?.[0];
     held.drawn.set(value, [shown || ++held.pushes, draw(value)]);
   }
+  // A popped profile must release its editor and any outstanding source read immediately.
+  if (!path.includes("aboutYou")) held.drawn.delete("aboutYou");
   held.path = path;
   return (
     <NavigationStack {...props} path={path}>
@@ -1091,6 +1149,7 @@ function PageStack({
 }
 
 type Page =
+  | "aboutYou"
   | "bots"
   | "gateway"
   | "gateways"
@@ -1176,8 +1235,27 @@ export function Settings({
   const [usage, setUsage] = useState<{
     botId: string | null;
     botName?: string;
+    botKey?: string | undefined;
+    overview?: UsageSnapshot;
+    stamp: GatewayStamp;
     period: UsagePeriod;
   } | null>(null);
+  const onUsageComputer = sameStamp(usage?.stamp, gatewayStamp(connection));
+  const selectedBot =
+    onUsageComputer && usage?.botId && engine
+      ? state.bots.find((bot) => bot.id === usage.botId)
+      : undefined;
+  if (usage) {
+    const stamp = namedStamp(usage.stamp, connection);
+    if (stamp !== usage.stamp) setUsage({ ...usage, stamp });
+    if (
+      usage.botId &&
+      engine &&
+      onUsageComputer &&
+      usage.botKey !== (selectedBot && usageBotKey(selectedBot))
+    )
+      setUsage({ ...usage, botId: null });
+  }
   const [rename, setRename] = useState<Rename | null>(null);
   const sheet = useSheetAnimation();
   const vertical = useVerticalBar();
@@ -1196,11 +1274,11 @@ export function Settings({
   const update = state.engineUpdate;
   const phase = update?.phase;
   // Updates are an Owner's: no Check for updates, and no check as Settings opens, for the rest.
-  const manage = engine === true && !sample && connection.canManage && runsComputer(connection);
+  const manage = mayUpdateEngine(runtime, connection);
   const asked = updateAsked(update);
   const result = updateEnded(update);
   const machine = engine
-    ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
+    ? (sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession)))
     : undefined;
   // A popped page stays drawn for the slide out. Its alerts stop taking presses as soon as it goes.
   const paired = usePairedDevices(
@@ -1210,7 +1288,40 @@ export function Settings({
     redact,
   );
   const connected = connection.status === "connected";
+  const profileKey = JSON.stringify([runtime.generation, gatewayStamp(connection)]);
+  // Folding the Duo moves the page between stacks while its draft or a save may still be open.
+  const [openedProfile, setOpenedProfile] = useState<{
+    key: string;
+    editor: ReturnType<typeof memoryEditor>;
+  } | null>(null);
+  const aboutYou = page === "aboutYou";
+  const profileCurrent = () => {
+    const now = runtime.client.store.get().connection;
+    return now.status === "connected" && sameShown(shownStamp(now), shownStamp(connection));
+  };
+  if (aboutYou && openedProfile?.key !== profileKey) goBack();
+  if (!aboutYou && openedProfile) setOpenedProfile(null);
+  const changes = useMemoryChanges(runtime);
+  const profileScope =
+    visible && engine && !sample && connected && connection.engine && connection.gatewayId !== null
+      ? JSON.stringify([profileKey, connection.connectedAt, connection.canManage, aboutYou])
+      : null;
+  const [profileAnswer, retryProfile] = useKeyedRead(
+    profileScope && JSON.stringify([profileScope, changes, connection.profileRev]),
+    () => send({ type: "listProfileItems" }),
+    runtime,
+  );
+  const profileRead = useKeptRead(profileAnswer, profileScope);
+  const facts = profileRead.status === "ready" ? profileRead.value : null;
+  const problem = !connected
+    ? `Connect to ${machine} to read memory.`
+    : profileRead.status === "error"
+      ? `Couldn't read this. ${refusalWords(profileRead.error, runtime.redactExcerpt)}`
+      : facts && facts.unread.length > 0
+        ? `Couldn't read this. ${[...new Set(facts.unread.map((file) => redact(file.reason)))].join(" ")}`
+        : null;
   const canUpdate = manage && (connected || asked);
+  const byApp = canUpdate ? appUpdatesIt(runtime, () => computerName(runtime), update) : null;
   const updateWords =
     canUpdate && machine !== undefined && update
       ? updateView(update, {
@@ -1221,19 +1332,26 @@ export function Settings({
       : null;
   const [updateFor, setUpdateFor] = useState<Runtime | null>(null);
   if (updateFor && (!visible || !updateWords || updateFor !== runtime)) setUpdateFor(null);
+  /** The computer an alerts row said is too old, whichever one Settings is about. */
+  const [updatingForAlerts, setUpdatingForAlerts] = useState<Runtime | null>(null);
+  if (updatingForAlerts && (!visible || !machines.includes(updatingForAlerts)))
+    setUpdatingForAlerts(null);
   const checked = useRef(new Set<number>());
+  const withApp = updatesWithApp(runtime);
   useEffect(() => {
     if (!visible) checked.current.clear();
-    else if (manage && connected && !checked.current.has(runtime.generation)) {
+    else if (manage && connected && !withApp && !checked.current.has(runtime.generation)) {
       checked.current.add(runtime.generation);
       if (!asked && phase !== "checking") void send({ type: "checkEngineUpdate" }).catch(() => {});
     }
-  }, [visible, manage, connected, runtime, phase, asked, send]);
+  }, [visible, manage, connected, withApp, runtime, phase, asked, send]);
   const pressUpdate = (press: UpdatePress) => void send(press).catch(() => {});
   const updateRow =
     canUpdate &&
     machine &&
-    (update && updateWords ? (
+    (byApp ? (
+      <UpdatedByApp title={byApp.title} />
+    ) : update && updateWords ? (
       <ButtonRow
         icon="arrow.triangle.2.circlepath"
         label={update.phase === "available" || asked ? updateOn(machine) : "Software update"}
@@ -1281,10 +1399,16 @@ export function Settings({
     onClose();
   };
   const follow = (next: string[]) => {
+    if (next.includes("aboutYou") && !aboutYou)
+      setOpenedProfile({ key: profileKey, editor: memoryEditor(runtime.client, profileKey) });
     setRoute(next.filter((value) => value !== "usage" && value !== "usage-bot"));
     if (!next.includes("usage")) setUsage(null);
     else if (!next.includes("usage-bot"))
-      setUsage((held) => (held ? { ...held, botId: null } : USAGE_START));
+      setUsage((held) =>
+        held
+          ? { ...held, botId: null }
+          : { botId: null, period: "week", stamp: gatewayStamp(connection) },
+      );
   };
   // On the rail the frame already keeps Settings clear of the bar; the list's own inset would
   // narrow it again. Each Form reads the safe area itself, so the stack's modifier misses it.
@@ -1344,14 +1468,17 @@ export function Settings({
   const searching = query.trim() !== "";
   const terms = query.trim().toLowerCase().split(/\s+/);
   const matches = (words: string) => terms.every((term) => words.toLowerCase().includes(term));
-  // On the engine, Usage is the plans: its title, and a row a plan on top of Settings.
-  const usageTitle = engine ? PLAN_SECTION : USAGE_TITLE;
+  const history = useUsageHistory(runtime, state, visible && onUsageComputer);
+  const usageTitle = engine && !history?.reading ? PLAN_SECTION : USAGE_TITLE;
   const plans = engine && !sample ? toldPlans(state.accounts.accounts, state.usage?.limits) : [];
   const planRows = plans.filter(({ name }) => matches(`${redact(name)} plan usage limits reset`));
   const weekly = engine && !sample && state.bots.length > 0;
   const showUsage =
     (plans.length === 0 && matches(`${usageTitle} usage limits`)) ||
-    (weekly && planRows.length === 0 && matches("usage weekly limits by bot tokens"));
+    (engine &&
+      !sample &&
+      planRows.length === 0 &&
+      matches(`usage over time history by bot providers tokens ${weekly ? "weekly limits" : ""}`));
   const turnLimit =
     engine &&
     !sample &&
@@ -1398,9 +1525,20 @@ export function Settings({
     supported:
       connection.pushOffUntil === true ||
       machines.some((each) => each.client.state.connection.pushOffUntil),
-    update: older.length ? `${updateOn(listNames(older.map(machineLabel)))} to pause alerts.` : "",
+    update: older.length ? `${updateOn(listNames(older.map(machineInside)))} to pause alerts.` : "",
+    updates: older.flatMap((each) => {
+      const link = each.client.state.connection;
+      if (link.status !== "connected" || !mayUpdateEngine(each, link)) return [];
+      const spoken = updateOn(machineInside(each));
+      return {
+        id: `alerts-update-${each.generation}`,
+        label: older.length > 1 ? spoken : FIRST_RUN_WORDS.update,
+        spoken,
+        open: () => setUpdatingForAlerts(each),
+      };
+    }),
     waiting: waiting.length
-      ? `${listNames(waiting.map(machineLabel))} will pause alerts when ${waiting.length === 1 ? "it reconnects" : "they reconnect"}.`
+      ? `${listNames(waiting.map(machineInside))} will pause alerts when ${waiting.length === 1 ? "it reconnects" : "they reconnect"}.`
       : "",
   };
   const alertTerms = `${NOTIFICATIONS} alerts`;
@@ -1505,7 +1643,10 @@ export function Settings({
               {...(machine !== undefined
                 ? {
                     label: M.machines,
-                    line: M.line(machine, connection.status === "connected"),
+                    line: M.line(
+                      sharedMachineLabel(runtime) ?? machine,
+                      connection.status === "connected",
+                    ),
                     lineID: "settings-machine-line",
                   }
                 : {
@@ -1533,6 +1674,21 @@ export function Settings({
         <LinkRow to="usage" label={USAGE_TITLE} testID="usage-open" />
       </Group>
     ),
+    facts &&
+      matches(
+        `${ABOUT_YOU} ${ABOUT_YOU_ROW_LINE} profile memory memories facts personalization`,
+      ) && (
+        <Group key="aboutYou">
+          <LinkRow
+            to="aboutYou"
+            testID="about-you-open"
+            icon="person.crop.circle"
+            label={ABOUT_YOU}
+            line={ABOUT_YOU_ROW_LINE}
+            value={facts.unread.length ? undefined : factsWord(facts.items.length)}
+          />
+        </Group>
+      ),
     botRows.length > 0 && (
       <Group key="bots" title={searching || bots.length === 1 ? BOT_SETTINGS : undefined}>
         {searching || bots.length === 1 ? (
@@ -1735,16 +1891,31 @@ export function Settings({
     hosted(
       <Usage
         key={runtime.generation}
+        history={history}
+        {...(engine &&
+          selection.botId &&
+          botId === null &&
+          selection.overview && { preview: selection.overview })}
         state={state}
         now={now}
         botId={botId}
-        botName={selection.botName}
+        botName={selectedBot ? redact(selectedBot.name) : selection.botName}
         period={selection.period}
         onPeriod={(period) => setUsage({ ...selection, period })}
-        onBot={(next, botName) => setUsage({ ...selection, botId: next, botName })}
+        onBot={(next, botName, overview) => {
+          const bot = state.bots.find((each) => each.id === next);
+          setUsage({
+            ...selection,
+            botId: next,
+            botName,
+            overview,
+            botKey: bot && usageBotKey(bot),
+          });
+        }}
       />,
     );
   const titles = {
+    aboutYou: ABOUT_YOU,
     bots: BOT_SETTINGS,
     gateways: M.machines,
     gateway: machine ?? W.gateway,
@@ -1756,6 +1927,40 @@ export function Settings({
     usage: usageTitle,
   };
   const pages: Record<string, (value: string) => ReactNode> = {
+    aboutYou: () =>
+      titled(
+        ABOUT_YOU,
+        <MemoryList
+          key={profileKey}
+          held={openedProfile?.editor}
+          items={facts?.items ?? null}
+          visible={visible && aboutYou}
+          current={profileCurrent}
+          onChat={({ botId, key, messageId, said }) => {
+            const route = {
+              ...conversationRoute(runtime.client.store.get(), { botId, key }),
+              at: messageId === null ? null : { key, messageId, said },
+            };
+            close();
+            onOpen(runtime, route);
+          }}
+          canEdit={connection.canManage && connected}
+          inRail={vertical}
+          state={state}
+          runtime={runtime}
+          problem={problem}
+          retry={connected ? retryProfile : undefined}
+          edits={memoryEdits(
+            (command) => {
+              if (!profileCurrent() || !runtime.client.store.get().connection.canManage)
+                throw new Error(CONNECTION_CHANGED);
+              return send(command);
+            },
+            null,
+            connection,
+          )}
+        />,
+      ),
     bots: () =>
       titled(
         titles.bots,
@@ -2066,6 +2271,9 @@ export function Settings({
             }}
           />
         )}
+        {updatingForAlerts && (
+          <EngineUpdate runtime={updatingForAlerts} onClose={() => setUpdatingForAlerts(null)} />
+        )}
       </View>
     </RuntimeContext.Provider>
   );
@@ -2084,5 +2292,3 @@ export function Settings({
     </Modal>
   );
 }
-
-const USAGE_START = { botId: null, period: "week" } as const;

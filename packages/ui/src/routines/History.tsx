@@ -2,6 +2,7 @@
 // day, a page at a time. A run shows how it went and, once its bot replied, the opening of that
 // reply; it opens on its routine's page. The first page is read again as routines run.
 
+import { SignInButton } from "../setup/SignInButton.tsx";
 import {
   withOlderRuns,
   type Bot,
@@ -194,6 +195,7 @@ export function History({
                     <time dateTime={new Date(at).toISOString()}>{time}</time>
                     <ChevronIcon className="icon r-chevron" />
                   </button>
+                  {run.signIn && <SignInButton subscription={run.signIn} />}
                 </li>
               );
             })}

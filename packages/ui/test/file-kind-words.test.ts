@@ -342,7 +342,7 @@ function openedBefore(name: string, mimeType: string | null, bytes: Uint8Array):
   const svgName = type === "image/svg+xml" || ext === "svg";
   if (svgName && (type === "image/svg+xml" || !type?.startsWith("image/"))) {
     const text = textOf(bytes);
-    if (text !== null && looksLikeSvg(text)) return "svg";
+    if (text !== null && looksLikeSvg(text.text)) return "svg";
   }
   if (type?.startsWith("image/")) return isDrawnPicture(type, bytes) ? "picture" : "none";
   if (type?.startsWith("audio/")) return "audio";
