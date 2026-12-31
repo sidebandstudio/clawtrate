@@ -76,5 +76,6 @@ export function keyboardController() {
     KeyboardProvider: "KeyboardProvider",
     KeyboardStickyView: "KeyboardStickyView",
     KeyboardAvoidingView: "KeyboardAvoidingView",
+    KeyboardAwareScrollView: "KeyboardAwareScrollView",
   };
 }

@@ -1,8 +1,9 @@
 // What a bot team's open chat says (#4322), in words: who asked whom, who is at work, and what a
 // screen reader hears as that changes. Each from the engine's record, a bot by its own name.
-import type { TeamAtWork, TeamMember, TeamMemberState } from "@clawtrate/core";
+import type { TeamAtWork, TeamChat, TeamMember, TeamMemberState, TeamPart } from "@clawtrate/core";
 import { joinNames } from "../format.ts";
-import { HANDED_WORDS } from "../cards/HandedCard.tsx";
+import { HANDED_WORDS } from "../cards/handed-words.ts";
+import { unsure } from "../task-model.ts";
 
 /** The most faces one line shows before it counts the rest. */
 export const TEAM_FACES = 5;
@@ -21,6 +22,30 @@ export function fewNames(names: readonly string[]): string {
 
 export const actionsWord = (count: number) => `${count} ${count === 1 ? "action" : "actions"}`;
 
+export const TEAM_CHAT_WORDS = {
+  who: "Who can see this?",
+  leads: (lead: string) => `${lead} leads`,
+  /**
+   * Who reads what a person writes. In a chat through the lead, what the other bots see is true for
+   * every bot in it, one asked by another helper too. `who` may see an open one (`whoMaySee`).
+   */
+  sees: (lead: string, goal: boolean, route: TeamChat["route"], who = "Any bot on the team") =>
+    [
+      `Your messages go to ${lead}, or to the bot you name with @.`,
+      route === "lead"
+        ? `Each other bot sees only what it's asked${goal ? ", the goal" : ""} and its own part.`
+        : `${who} may see messages here, including details from your accounts. Helpers may get only part of the chat.`,
+      "Joining shares no logins, accounts, memory or other chats.",
+    ]
+      .filter(Boolean)
+      .join(" "),
+  stop: (team: string) => `Stop everyone in ${team}`,
+  stopping: "Stopping everyone…",
+  stoppingSaid: (team: string) => `Stopping everyone in ${team}`,
+  notStopped: (team: string, failure: unknown) =>
+    unsure(failure) ? `${team} may still be working.` : `Couldn't stop everyone in ${team}.`,
+} as const;
+
 export const OPEN_CHAT_WORDS = {
   /** `by` null: what a person asked, by naming the bot. */
   asked: (by: string, names: readonly string[]) => `${by} asked ${fewNames(names)}`,
@@ -35,11 +60,12 @@ export const OPEN_CHAT_WORDS = {
   later: "Answered later",
   out: (names: readonly string[]) => `${joinNames(names)} didn't answer.`,
   goTo: (bot: string) => `Go to ${bot}'s answer`,
+  finished: (bot: string) => `${bot} finished.`,
   noAnswer: (bot: string) => `${bot} finished without an answer.`,
   notAnswered: (bot: string) => `${bot} couldn't answer.`,
   /** As the card of any message to a bot says it. */
   halted: HANDED_WORDS.stopped,
-  stoppedTitle: "The team was stopped",
+  stoppedTitle: "Asked the team to stop",
   notUndone: "Completed actions are not undone.",
   lastSeen: "Last seen: ",
   show: "Show the team.",
@@ -103,12 +129,53 @@ export function memberWord(
   }
 }
 
+type StopRows = Extract<TeamPart, { kind: "stopped" }>["rows"];
+
+/** A request alone says nothing about how a run ended, even when it disappeared from the chat. */
+export function stopResult({ was, run }: StopRows[number]) {
+  if (was === "answered" || was === "queued") return was;
+  if (
+    !run?.outcomeKnown ||
+    run.endedAt === null ||
+    run.recovery?.outcome === "unknown" ||
+    run.restarted
+  )
+    return "asked";
+  if (run.state === "completed") return "finished";
+  if (run.state === "stopped" && !run.stopUnconfirmed) return "stopped";
+  if (run.state === "failed" && run.error?.kind !== "machine-away") return "failed";
+  return "asked";
+}
+
+/** The latest Stop, including a result that arrived after the request. */
+export function stopSaid(rows: StopRows, name: Name): string {
+  const lines = rows.flatMap((row) => {
+    const bot = name(row.botId);
+    switch (stopResult(row)) {
+      case "asked":
+        return [`Asked ${bot} to stop.`];
+      case "finished":
+        return [`${bot} finished.`];
+      case "stopped":
+        return [`${bot} stopped.`];
+      case "failed":
+        return [`${bot} couldn't finish.`];
+      case "queued":
+        return [`Cancelled ${bot}'s run before it started.`];
+      case "answered":
+        return [];
+    }
+  });
+  return lines.join(" ") || `${OPEN_CHAT_WORDS.stoppedTitle}.`;
+}
+
 /** What a chat was, for what its next change says. */
 export type TeamHeard = {
   atWork: TeamAtWork | null;
   lastAnswer: string | null;
   /** How many Stops, answers, and runs that ended with none, the chat has a row for. */
   stops: number;
+  stop?: StopRows;
   answers: number;
   ends: number;
   /** The bots stopped in their own tasks, by task: each has its row, and is in no other count. */
@@ -120,8 +187,11 @@ export type TeamHeard = {
  * everyone again. Null for a change that is no news.
  */
 export function teamSaid(before: TeamHeard, now: TeamHeard, name: Name): string | null {
-  if (now.stops > before.stops && now.atWork === null)
-    return "Stopped. Nobody on the team is working.";
+  const changed = now.stop?.some((row, i) => {
+    const prior = before.stop?.[i];
+    return prior?.runId === row.runId && stopResult(prior) !== stopResult(row);
+  });
+  if (now.stops > before.stops || changed) return stopSaid(now.stop ?? [], name);
   const was = new Map(before.atWork?.members.map((each) => [each.botId, each]));
   const lead = now.atWork?.alone === false ? now.atWork.members[0]?.botId : undefined;
   const others = (now.atWork?.members ?? []).filter(({ botId }) => botId !== lead);

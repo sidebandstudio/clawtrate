@@ -14,9 +14,10 @@
 // it is asked for its state, and paints and listens only once `start` is called.
 
 import { useSyncExternalStore } from "react";
-import { paletteFrom, type Mode, type Palette } from "./colour.ts";
+import { contrastOf, paletteFrom, type Mode, type Palette } from "./colour.ts";
 import {
   disabledLabel,
+  over,
   primaryHover,
   themeColors,
   readOverrides,
@@ -30,6 +31,7 @@ import {
   cleanName,
   colourOf,
   deletedOverrides,
+  listed,
   newThemeId,
   NAME_LIMIT,
   readSavedThemes,
@@ -181,6 +183,10 @@ export type AppearanceHost = {
 /** The root's class while a switch fades the colours it paints, and for how long. */
 export const SWITCHING_CLASS = "ts-switching";
 export const SWITCHING_MS = 245;
+
+/** A selected fill with less contrast than this on a menu can't be seen. Built-in themes have 1.19
+ *  or more. */
+const SEEN_FILL = 1.1;
 
 const MODES: readonly ModeChoice[] = ["dark", "light", "system"];
 const SIDES = ["light", "dark"] as const;
@@ -479,6 +485,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     // Also protect a session-only change and a newer write from another window.
     void collectPictures(() => {
       const used = savedPictureIds(host.read("saved-themes"), host.read("theme-settings"));
+      if (!used) return null;
       for (const theme of read().saved)
         for (const id of [theme.wallpaper, theme.wallpaperMotion]) if (id) used.add(id);
       return used;
@@ -624,6 +631,10 @@ export function createAppearanceStore(host: AppearanceHost) {
     root.dataset.theme = preview ? side : at.mode;
     root.dataset.palette = preview ? "preview" : theme.id;
     root.dataset.sidebarPictures = at.sidebarPictures;
+    const { "--bg-selected": selected, "--bg-raised": menu } = tokens;
+    if (selected && menu && contrastOf(over(selected, menu), menu) < SEEN_FILL)
+      root.dataset.selectedFill = "unseen";
+    else delete root.dataset.selectedFill;
     paintLook(root, theme, side);
     if (at.bubbles === "neutral") root.dataset.bubbles = "neutral";
     else delete root.dataset.bubbles;
@@ -667,7 +678,10 @@ export function createAppearanceStore(host: AppearanceHost) {
     const dark = firstFrame(tokensFor(at, "dark"));
     const plain = !Object.keys(light).length && !Object.keys(dark).length;
     const previous = host.read("saved-themes");
-    const saved = savedThemesText(at.saved, previous, false, restored);
+    // With the last theme deleted the list is there and empty: one that is missing was lost, and
+    // one that can't be read stays as it is until there is a theme to keep.
+    const none = listed(previous) ? "[]" : previous;
+    const saved = savedThemesText(at.saved, previous, false, restored) ?? none;
     const settings = settingsBackup(at.saved);
     const values: Array<[string, string | null]> = [
       ["saved-themes", saved],
@@ -691,7 +705,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     // Until the backup is replaced, explicitly mask settings removed by Undo.
     // Finish with the exact original record, without the temporary nulls.
     if (saved !== previous && settings !== host.read("theme-settings")) {
-      const masked = savedThemesText(at.saved, previous, true, restored);
+      const masked = savedThemesText(at.saved, previous, true, restored) ?? none;
       if (masked !== saved) {
         values[0] = ["saved-themes", masked];
         values.splice(2, 0, ["saved-themes", saved]);

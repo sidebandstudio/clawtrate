@@ -1,0 +1,22 @@
+/* The crossed bell of a bot or a chat with its notifications off (quiet-menu.tsx): as pale as the
+   other marks of its row, a chat's going with them while the row's "…" shows. */
+.rail .bot .bot-quiet,
+.task-list .task .task-pin.task-quiet {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-faint);
+}
+
+/* In the sidebar of pictures it is on the picture, away from the bot's state and its unread dot. */
+.rail[data-width="pictures"] .rail-quiet {
+  position: absolute;
+  bottom: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  padding: 1px;
+  border-radius: 50%;
+  background: var(--bg-rail);
+  color: var(--text-muted);
+}

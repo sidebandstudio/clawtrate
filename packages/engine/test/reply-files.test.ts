@@ -16,7 +16,7 @@ import {
 } from "../src/index.ts";
 import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createReplyFiles, insideBot, MAX_LINKED_FILES } from "../src/tools/reply-files.ts";
-import { MAX_SENT_FILE_BYTES } from "../src/wire/frames.ts";
+import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
@@ -128,6 +128,64 @@ describe("files a bot's reply links in its own folder", () => {
     expect(messages[2]?.status).toBe("whole");
   });
 
+  it("#7320: examples stay as typed and only a real link beside them hands over its file", async () => {
+    const sample = "[Proposal](drafts/essay.pdf)";
+    const examples = [
+      "```md",
+      sample,
+      "```",
+      "",
+      "    " + sample,
+      "",
+      "Use `" + sample + "`.",
+      "\\" + sample,
+      "unmatched](drafts/essay.pdf)",
+    ].join("\n");
+    const e = await engine(
+      () => examples + "\n\n[Read `" + sample + '`](<drafts/essay.docx> "open")',
+    );
+    const { messages } = await e.run();
+    expect(messages.flatMap(({ file }) => (file ? [file.name] : []))).toEqual(["essay.docx"]);
+    const url = link(e.record.engineId, e.taskId, messages[2]?.file?.id);
+    expect(messages[1]?.text).toBe(examples + "\n\n[Read `" + sample + "`](" + url + ' "open")');
+  });
+
+  async function staysAsWritten(source: string) {
+    const e = await engine(() => source);
+    const { messages } = await e.run();
+    expect(messages.some((message) => message.file)).toBe(false);
+    expect(messages[1]?.text).toBe(source);
+  }
+
+  it("#7320: a complete HTML example stays intact and hands over no file", async () => {
+    await staysAsWritten("<!doctype html>\n<html>\n\n[Proposal](drafts/essay.pdf)\n\n</html>");
+  });
+
+  it("#7320: a link in a picture description stays text and hands over no file", async () => {
+    await staysAsWritten("![See [Proposal](drafts/essay.pdf)](https://example.com/view.png)");
+  });
+
+  it("#7322: a relative or sandbox link decodes the name once before handing over the file", async () => {
+    const e = await engine((folder) => {
+      for (const name of ["R&D.txt", "R%26D.txt", "fig#2.txt"])
+        writeFileSync(join(folder, name), name);
+      return "[a](R%26D.txt#notes) [b](sandbox:/R%2526D.txt) [c](fig%232.txt?view=1)";
+    });
+    const { messages } = await e.run();
+    expect(messages.flatMap(({ file }) => (file ? [file.name] : []))).toEqual([
+      "R&D.txt",
+      "R%26D.txt",
+      "fig#2.txt",
+    ]);
+    for (const href of [
+      "drafts%2Fessay.pdf",
+      "drafts%5cessay.pdf",
+      "%2e%2e/drafts/essay.pdf",
+      "bad%xy",
+    ])
+      expect(insideBot(href, e.folder, e.folder)).toBeUndefined();
+  });
+
   it("marks a changed file as an update of the same path and leaves the original intact", async () => {
     const e = await engine((folder) => {
       writeFileSync(join(folder, "drafts", "essay.pdf"), "%PDF-1.7 revised");
@@ -211,6 +269,37 @@ describe("files a bot's reply links in its own folder", () => {
     });
     expect(opened).toEqual([OLD, NEW, NEW]);
     expect(e.reopened().messages).toEqual(messages);
+  });
+
+  it("#7025: a full chat says once, after the reply, which linked files it didn't take", async () => {
+    const both = "[PDF](drafts/essay.pdf) · [Word](drafts/essay.docx) · [Gone](drafts/none.pdf)";
+    const e = await engine(() => both);
+    const { taskId } = e;
+    // Made-up files fill the chat, all but its last byte.
+    const file = { taskId, name: "big.bin", type: "application/octet-stream" };
+    const size = MAX_TASK_FILE_BYTES - 1;
+    expect(e.commit("file.send", { ...file, size, hash: "a".repeat(64) }).receipt.error).toBeNull();
+    const last = (messages: Awaited<ReturnType<typeof e.run>>["messages"]) =>
+      messages.slice(-2).map(({ role, text }) => [role, text]);
+    const line =
+      "essay.pdf and essay.docx weren't added. This chat can't take more files. " +
+      "Ask for them in a new task.";
+    expect(last((await e.run()).messages)).toEqual([
+      ["bot", both],
+      ["system", line],
+    ]);
+    // The same reply stored again, as when its turn runs again after a restart, says nothing more.
+    const names = ["essay.pdf", "essay.docx"];
+    expect(e.commit("files.unhanded", { taskId, names }).events).toEqual([]);
+    expect(e.reopened().messages.filter(({ role }) => role === "system")).toHaveLength(1);
+    // A later reply says it of its own.
+    expect(last((await e.run("[PDF](drafts/essay.pdf)")).messages)).toEqual([
+      ["bot", "[PDF](drafts/essay.pdf)"],
+      [
+        "system",
+        "essay.pdf wasn't added. This chat can't take more files. Ask for it in a new task.",
+      ],
+    ]);
   });
 
   it("#6737: files with one name and the same bytes in two folders are two files, each its own", async () => {

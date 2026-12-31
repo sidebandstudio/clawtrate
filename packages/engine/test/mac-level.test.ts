@@ -355,8 +355,7 @@ describe("#4657: the engine's rules for View only", () => {
     host.close.mockClear();
     expect(await use(CLICK)).toEqual({ said: viewOnly, error: true });
     expect(viewOnly).toBe(
-      "You can only look at studio. To click or type, ask the person to choose View and control " +
-        "for you in Settings, under Computer use. Don't try another way.",
+      "You can only look at studio. Clicking and typing need the person's permission. Don't try another way.",
     );
     expect(await e.cards(taskId)).toEqual([]);
     for (const touched of [inspect, host.perform, host.activity, host.prepareCapture, host.close])
@@ -387,6 +386,63 @@ describe("#4657: the engine's rules for View only", () => {
     expect(await use(CLICK)).toEqual({ said: viewOnly, error: true });
     expect(stand.landed).toHaveLength(typed);
     expect(await e.cards(taskId)).toEqual([]);
+  });
+
+  it("#7296: the bot is told in plain words that an app isn't in front, and that nobody can say where a press went", async () => {
+    const stand = standInMac("iVBORw0KGgoB");
+    stand.mac.focus = "TextEdit";
+    const e = await engineOn(stand.host);
+    await e.set(true);
+    const { use } = await e.working();
+    expect(await use(LOOK)).toMatchObject({ error: false });
+    // Clawtrate's own window, where the pointer only moves to.
+    expect(await use({ action: "move", x: 40, y: 40 })).toEqual({
+      said:
+        "The app there isn't the one in front on studio, so this wasn't sent. Bring it to the " +
+        "front with cmd+tab or cmd+space, then take a fresh screenshot.",
+      error: true,
+    });
+    expect(stand.landed).toEqual([]);
+    stand.mac.over = { id: 9, x: 100 };
+    expect(await use(LOOK)).toMatchObject({ error: false });
+    stand.mac.pressing = () => delete stand.mac.over;
+    expect(await use(CLICK)).toEqual({
+      said:
+        "This was sent, but Clawtrate couldn't tell where it landed on studio. The window may have " +
+        "moved, closed or been covered. Take a fresh screenshot, and don't repeat the action " +
+        "before you have looked.",
+      error: true,
+    });
+    const typing = await use({ action: "type", text: "hello" });
+    expect(typing.said).toContain("so this wasn't sent");
+    expect(stand.landed).toHaveLength(1);
+  });
+
+  it("#3348: the bot hears that System Settings was slow, not that access is missing, and goes on", async () => {
+    const stand = standInMac("iVBORw0KGgoB");
+    stand.mac.focus = "TextEdit";
+    const e = await engineOn(stand.host);
+    await e.set(true);
+    const { use } = await e.working();
+    expect(await use(LOOK)).toMatchObject({ error: false });
+    const perform = vi.spyOn(stand.host, "perform");
+    const again = "Wait a moment, take a fresh screenshot and try again.";
+    perform.mockResolvedValueOnce({ status: "slow" });
+    expect(await use(CLICK)).toEqual({
+      said: `System Settings didn't answer in time, so nothing was sent. ${again}`,
+      error: true,
+    });
+    perform.mockResolvedValueOnce({ status: "slow", typed: { count: 16 } });
+    const typing = await use({ action: "type", text: LONG });
+    expect(typing.error).toBe(true);
+    expect(typing.said).toMatch(/^Typed the first 16 of /);
+    expect(typing.said).toContain(
+      `System Settings didn't answer in time, so the rest wasn't sent. ${again}`,
+    );
+    expect(typing.said).not.toMatch(/nothing was sent|Accessibility/);
+    // The turn keeps the Mac.
+    expect(await use(LOOK)).toMatchObject({ error: false });
+    expect(await use(CLICK)).toMatchObject({ error: false });
   });
 
   it("#4657: to View and control clears the standing yes and every Allow for this task, so the next use asks once", async () => {
@@ -947,7 +1003,7 @@ describe("#4657: a bot changes its own level", () => {
     expect(await e.now()).toEqual([false, "view"]);
   });
 
-  it("#4657: in a run another bot's message started it can't ask, and is told where the choice is", async () => {
+  it("#4657: a run another bot started cannot ask for control", async () => {
     const e = await engineOn(mac());
     await e.level("view");
     const bo = await e.working(String((await e.bot("Bo")).id));

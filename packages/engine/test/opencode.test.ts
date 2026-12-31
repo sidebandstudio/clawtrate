@@ -857,9 +857,7 @@ describe("OpenCode, offered", () => {
       failureChoice: "bravo/large",
       failureMessage: signInNeededLine("opencode"),
     });
-    expect(signInNeededLine("opencode")).toBe(
-      "OpenCode isn't signed in. Sign in to it in Settings, then try again.",
-    );
+    expect(signInNeededLine("opencode")).toBe("OpenCode isn't signed in.");
   });
 
   it.each([

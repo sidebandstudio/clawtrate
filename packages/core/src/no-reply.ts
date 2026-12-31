@@ -7,6 +7,7 @@
 
 import { handsBack } from "./actions.ts";
 import { compactionItem } from "./mapping.ts";
+import { rowAt } from "./row-places.ts";
 import type { Run } from "./runs.ts";
 import { MAX_STEERS_PER_RUN } from "./state-bounds.ts";
 import type { Transcript, TranscriptItem } from "./types.ts";
@@ -29,6 +30,21 @@ function rowKey(item: TranscriptItem): string | null {
   const key = item.idempotencyKey;
   if (key === undefined) return null;
   return key.endsWith(":user") ? key.slice(0, -":user".length) : key;
+}
+
+type Names = { ids: ReadonlySet<string>; steers: ReadonlySet<string> };
+/** The ids of each version of a chat's runs, and of the steers they took: every run asks both. */
+const namesHeld = new WeakMap<Transcript["runs"], Names>();
+
+function namesOf(runs: Transcript["runs"]): Names {
+  const held = namesHeld.get(runs);
+  if (held) return held;
+  const names = {
+    ids: new Set(runs.map(({ id }) => id)),
+    steers: new Set(runs.flatMap(({ steers }) => steers ?? [])),
+  };
+  namesHeld.set(runs, names);
+  return names;
 }
 
 /** A run's id as the task holds it now: through a rename to its send's id (`queueAliases`). */
@@ -55,7 +71,7 @@ function keyedElsewhere(run: Run, item: TranscriptItem, scope: Scope): boolean {
   const key = rowKey(item);
   if (key === null) return false;
   const named = canonical(scope, key);
-  return named !== run.id && scope.runs.some((other) => other.id === named);
+  return named !== run.id && namesOf(scope.runs).ids.has(named);
 }
 
 /**
@@ -86,8 +102,7 @@ function spanOf(
   scope: Scope,
 ): { start: number; steers: TranscriptItem[]; end: number; endsTurn: boolean } | null {
   const items = scope.items;
-  const start =
-    run.anchorItemId === null ? -1 : items.findIndex((item) => item.id === run.anchorItemId);
+  const start = rowAt(items, run.anchorItemId);
   if (start < 0) return null;
   const full = (run.steers?.length ?? 0) >= MAX_STEERS_PER_RUN;
   // Whether a recorded steer stands later in the run's rows, before anything that ends them.
@@ -238,14 +253,11 @@ export function unansweredMessage(
   if (run.state !== "completed" || !run.outcomeKnown || run.finishedBeforeStop) return null;
   if (!run.endReadWhole || run.endUnread) return null;
   if (run.pendingCards.length > 0 || run.gaveBack) return null;
-  if (
-    Object.hasOwn(transcript.steerAliases, run.id) ||
-    transcript.runs.some((other) => other.steers?.includes(run.id) === true)
-  )
+  if (Object.hasOwn(transcript.steerAliases, run.id) || namesOf(transcript.runs).steers.has(run.id))
     return null;
   if (!run.anchorKeyed || run.anchorItemId === null) return null;
   const items = transcript.items;
-  const anchor = items.find((item) => item.id === run.anchorItemId);
+  const anchor = items[rowAt(items, run.anchorItemId)];
   if (
     !anchor ||
     anchor.role !== "user" ||
@@ -285,7 +297,7 @@ export function unansweredMessage(
     return null;
   }
   const last = steers.at(-1) ?? anchor;
-  for (const item of items.slice(items.indexOf(last) + 1, span.end)) {
+  for (const item of items.slice(items.indexOf(last, span.start) + 1, span.end)) {
     if (item.role === "system") continue;
     if (givesBack(item)) return null;
   }

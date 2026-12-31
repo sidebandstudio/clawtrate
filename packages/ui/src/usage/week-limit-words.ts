@@ -8,6 +8,7 @@ import {
   type BotWeek,
   type UsageHistory,
   type WeekLimit,
+  type WeekLimitAsked,
   type WeekLimitRefused,
 } from "@clawtrate/core";
 import { clockTime } from "../format.ts";
@@ -20,6 +21,7 @@ export const WEEK_LIMIT_WORDS = {
   remove: "Remove limit",
   save: "Save changes",
   cancel: "Cancel",
+  weekly: "Weekly limit",
   title: (bot: string) => `Limit ${bot}`,
   week: "Current week",
   /** What the week and the limit count, whichever subscription Usage shows. */
@@ -45,6 +47,8 @@ export const WEEK_LIMIT_WORDS = {
   pausedAlready: "New work is paused.",
   dailyLimit: "daily run limit",
   changed: "Its limit was changed since.",
+  /** In place of Undo's work, once the week of a limit for this week only is over. */
+  weekOver: "That limit was for one week only, and that week is over.",
   /** Before a message goes again at its plan's reset, `at`, with the pause still on then. */
   outlasts: (bot: string, until: number, at: string): string =>
     `${bot} has reached its weekly limit ${WEEK_LIMIT_WORDS.across} and is paused until ${weekEnds(until)}, so it can't try again at ${at} unless that limit changes.`,
@@ -53,6 +57,18 @@ export const WEEK_LIMIT_WORDS = {
     `${bot} has used its ${fullCount(tokens)} tokens this week ${WEEK_LIMIT_WORDS.across}. New work can start on ${weekEnds(until)}.`,
   hadReached: (bot: string) => `${bot} had reached its weekly limit`,
 } as const;
+
+/** A limit as a person would set it again; null for none. */
+export const askedOf = (limit: WeekLimit | null): WeekLimitAsked | null =>
+  limit && { tokens: limit.tokens, pause: limit.pause, once: limit.until !== undefined };
+
+export const sameLimit = (a: WeekLimitAsked | null, b: WeekLimitAsked | null) =>
+  a === b ||
+  (a !== null && b !== null && a.tokens === b.tokens && a.pause === b.pause && a.once === b.once);
+
+/** The same limit as the engine keeps it: one week's is another once set again in the next. */
+export const sameKeptLimit = (a: WeekLimit | null, b: WeekLimit | null) =>
+  sameLimit(askedOf(a), askedOf(b)) && a?.until === b?.until;
 
 /** Where no number is set or typed yet. */
 const choose = (name: string) =>
@@ -178,7 +194,7 @@ export function limitRow(name: string, limit: WeekLimit | null, week: BotWeek | 
         ? "Limit reached"
         : limit.until !== undefined
           ? WEEK_LIMIT_WORDS.once
-          : "Weekly limit",
+          : WEEK_LIMIT_WORDS.weekly,
     line: `${week ? `${atLeast(week)}${shortCount(week.used)} of ${tokens}` : `Up to ${tokens}`} tokens ${WEEK_LIMIT_WORDS.across} · ${does}`,
     paused,
   };

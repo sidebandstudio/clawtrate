@@ -4,7 +4,9 @@
 
 import {
   commandsSince,
+  endedCommandRuns,
   fileMarks,
+  finishedChanges,
   type Bot,
   type ClawtrateBridge,
   type FileMark,
@@ -25,6 +27,7 @@ import {
   type ReactNode,
 } from "react";
 import { clockTime } from "../format.ts";
+import { menuHasKeyboard } from "../window-keys.ts";
 import {
   BackIcon,
   FileIcon,
@@ -36,8 +39,10 @@ import {
   WarnIcon,
 } from "../icons.tsx";
 import { hostReadsSave } from "../BotFiles.tsx";
+import { Menu } from "../Menu.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
+import { shortcutKeys } from "../shortcut-keys.ts";
 import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
 import { folderOf, shownFolder, taskFileKey, uncheckedSentence } from "./files-format.ts";
 import { choose, type FileRequest, type StepRef } from "./links.tsx";
@@ -54,7 +59,8 @@ import {
   steppedRequest,
   type ReaderPlace,
 } from "./reader-steps.ts";
-import { comparisonKind } from "./artifact.ts";
+import { folded } from "../menu-rows.ts";
+import { comparisonKind, kindOf } from "./artifact.ts";
 import { isGone, useGoneChanges } from "./cited-place.ts";
 import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
 import {
@@ -298,6 +304,8 @@ export function FilesTab({
     [rawStack, artifactRequest, reopened, connection, taskKey],
   );
   const scrolls = useRef<Record<string, number>>((known && places.get(taskKey)?.scroll) || {});
+  /** How many entries of each folder were on screen, by its path (`useWorkspaceFolder`). */
+  const loaded = useRef<Record<string, number>>({});
   const level = stack.at(-1)!;
   const rootRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -574,6 +582,7 @@ export function FilesTab({
 
   // Escape goes Back while docked; ⌘[ goes Back anywhere in Files.
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (menuHasKeyboard()) return;
     if ((event.metaKey || event.ctrlKey) && event.key === "[") {
       event.preventDefault();
       back();
@@ -638,6 +647,13 @@ export function FilesTab({
   const openWorkspace = useSteady(() =>
     push({ kind: "folder", path: "", from: null }, "workspace"),
   );
+  // What may have changed the open file with no word of it here: a command, whose run is over; and
+  // for a file opened from the workspace, or a page and the files beside it, any change.
+  const mayHaveChanged = useMemo(() => {
+    if (!transcript || level.kind !== "file") return 0;
+    const any = level.source === "workspace" || kindOf(level.path, null) === "html";
+    return endedCommandRuns(transcript) + (any ? finishedChanges(transcript) : 0);
+  }, [transcript, level]);
   // The Library's search, kind and order: kept while the task's Library is open, a file opened
   // from it and closed again included.
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>(NO_FILTER);
@@ -732,6 +748,7 @@ export function FilesTab({
           botId={botId}
           bot={bot}
           path={level.path}
+          loaded={loaded}
           name={level.shown?.split("/").pop()}
           engine={connection.engine === true}
           online={online}
@@ -801,6 +818,7 @@ export function FilesTab({
             level.source === "task" && level.worksOn === undefined ? transcript : undefined
           }
           list={level.source === "task" ? files.list : null}
+          mayHaveChanged={mayHaveChanged}
           now={now}
           initialView={level.open?.view ?? null}
           focusStep={level.open?.step ?? null}
@@ -1453,6 +1471,7 @@ function FolderLevel({
   botId,
   bot,
   path,
+  loaded,
   name,
   engine,
   online,
@@ -1468,6 +1487,7 @@ function FolderLevel({
   botId: string;
   bot: string;
   path: string;
+  loaded: React.RefObject<Record<string, number>>;
   /** On the engine, the folder's name as it gave it. */
   name: string | undefined;
   engine: boolean;
@@ -1481,7 +1501,7 @@ function FolderLevel({
   onBack: () => void;
   onOpen: (entry: WorkspaceEntry) => void;
 }) {
-  const folder = useWorkspaceFolder(bridge, botId, path, online);
+  const folder = useWorkspaceFolder(bridge, botId, path, online, loaded);
   const rowsAt = folder.checkedAt;
   useEffect(() => {
     if (rowsAt !== null) onRows();
@@ -1493,14 +1513,10 @@ function FolderLevel({
     setSortState(next);
     writePreference(`workspaceSort.${botId}`, next);
   };
-  const [menu, setMenu] = useState(false);
-  const menuRef = useRef<HTMLUListElement>(null);
-  useEffect(() => {
-    if (menu) menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
-  }, [menu]);
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
   const title = path ? (name ?? path.split("/").pop()!) : `${bot}'s workspace`;
   const [filter, setFilter] = useState("");
-  const query = filter.trim().toLowerCase();
+  const query = folded(filter.trim());
   const sorted = useMemo(
     () =>
       [...folder.entries].sort((a, b) => {
@@ -1512,7 +1528,7 @@ function FolderLevel({
     [folder.entries, sort],
   );
   const shown = useMemo(
-    () => (query ? sorted.filter((entry) => entry.name.toLowerCase().includes(query)) : sorted),
+    () => (query ? sorted.filter((entry) => folded(entry.name).includes(query)) : sorted),
     [sorted, query],
   );
   // Drawn again only when they change, not on every word of the chat behind them.
@@ -1546,7 +1562,7 @@ function FolderLevel({
           className="icon-button"
           data-variant="quiet"
           aria-label={backLabel}
-          title={`${backLabel} (⌘[)`}
+          title={`${backLabel} (${shortcutKeys("⌘[")})`}
           onClick={onBack}
         >
           <BackIcon />
@@ -1559,53 +1575,33 @@ function FolderLevel({
             type="button"
             className="sort-button"
             aria-haspopup="menu"
-            aria-expanded={menu}
+            aria-expanded={menu !== null}
             aria-label={`Sort: ${sort === "name" ? "Name" : "Modified, newest first"}`}
-            onClick={() => setMenu((open) => !open)}
+            onClick={(event) => setMenu(menu ? null : event.currentTarget)}
           >
             {sort === "name" ? "Name" : "Modified"}
             <SortIcon />
           </button>
           {menu && (
-            <ul
-              className="menu files-sort-menu"
-              role="menu"
-              aria-label="Sort"
-              ref={menuRef}
-              onKeyDown={(event) => {
-                const items = [
-                  ...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
-                ];
-                const at = items.indexOf(document.activeElement as HTMLElement);
-                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                  event.preventDefault();
-                  items[
-                    (at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length
-                  ]?.focus();
-                } else if (event.key === "Escape") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setMenu(false);
-                }
+            <Menu
+              label="Sort"
+              className="files-sort-menu"
+              trigger={menu}
+              entries={(["name", "modified"] as const).map((each) => ({
+                kind: "radio",
+                label: each === "name" ? "Name" : "Modified, newest first",
+                checked: sort === each,
+                onSelect: () => {
+                  setSort(each);
+                  menu.focus();
+                  setMenu(null);
+                },
+              }))}
+              onClose={(refocus) => {
+                if (refocus) menu.focus();
+                setMenu(null);
               }}
-            >
-              {(["name", "modified"] as const).map((each) => (
-                <li role="none" key={each}>
-                  <button
-                    type="button"
-                    className="menu-item"
-                    role="menuitemradio"
-                    aria-checked={sort === each}
-                    onClick={() => {
-                      setSort(each);
-                      setMenu(false);
-                    }}
-                  >
-                    {each === "name" ? "Name" : "Modified, newest first"}
-                  </button>
-                </li>
-              ))}
-            </ul>
+            />
           )}
         </div>
       </div>

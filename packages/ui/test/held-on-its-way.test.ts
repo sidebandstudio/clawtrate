@@ -24,12 +24,13 @@ const held = (extra: Partial<OutgoingMessage>): OutgoingMessage => ({
   ...extra,
 });
 
-const row = (message: OutgoingMessage) =>
+const row = (message: OutgoingMessage, runsHeld = false) =>
   renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge: {} as ClawtrateBridge,
       children: createElement(ShelfRow, {
         message,
+        runsHeld,
         taskKey: "agent:otto:disk-space",
         stopping: false,
         asking: true,
@@ -70,6 +71,13 @@ describe("a held message on the engine", () => {
   });
 });
 
+it("#6441: a message sent just after an engine's update says it waits for the update, not for a run", () => {
+  const html = row(held({ status: "queued" }), true);
+  expect(html).toContain("Sends after the update");
+  expect(html).not.toContain("Sends when it");
+  expect(buttons(html)).toEqual(["Edit", "Cancel"]);
+});
+
 /** The same message as a bubble in the chat. */
 const bubble = (message: OutgoingMessage) =>
   renderToStaticMarkup(
@@ -80,6 +88,15 @@ const bubble = (message: OutgoingMessage) =>
   );
 
 describe("a message on its way that the person takes back", () => {
+  it("#6470: a message that went out before the disconnect has unconfirmed delivery in both rows", () => {
+    const going = held({ id: "sending:1", onItsWay: true, carried: "waiting" });
+    for (const html of [row(going), bubble({ ...going, mode: "new", status: "sending" })]) {
+      expect(html).toContain("Send unconfirmed");
+      expect(html).not.toContain("Sends when reconnected");
+      expect(buttons(html)).toEqual(["Take back"]);
+    }
+  });
+
   it("#5864: its row says Taking it back, with nothing to press, until the engine has said", () => {
     const going = held({ id: "sending:1", onItsWay: true, carried: "waiting" });
     const both = (more: Partial<OutgoingMessage>) => [

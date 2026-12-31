@@ -176,6 +176,8 @@ export type Routine = {
   delivery: "none" | "announce" | "webhook" | "other";
   deliveryChannel: string | null;
   nextRunAt: number | null;
+  skipAt?: number;
+  skipAction?: "skip" | "undo";
   lastRunAt: number | null;
   /**
    * When the last run ended: its start plus its duration, when the gateway gives both. On the
@@ -297,6 +299,8 @@ export const initialRoutinesState: RoutinesState = {
 };
 
 export type RoutineRun = {
+  /** The local subscription the engine says could not sign in. */
+  signIn?: string;
   jobId: string;
   runId: string | null;
   runAt: number;

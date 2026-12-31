@@ -9,6 +9,7 @@ import { readMeta, writeMeta } from "../schema.ts";
 import type { Payload, Projector, StoredEvent } from "../types.ts";
 import type { BotCheckIns, PersonShown, RoutineFile } from "../wire/frames.ts";
 import { filesOf, forgetFiles, keepFiles, routineFileView, type RoutineFileView } from "./files.ts";
+import { fireCommandId } from "./scheduler.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
 import { countFrom, forgetCount } from "./unread.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
@@ -25,8 +26,11 @@ export type CheckInTarget = "new-task" | "one-task";
 
 /** How long a routine the person deleted is kept, with its runs, so Undo can put it back. */
 export const REMOVED_KEEP_MS = 60 * 60 * 1000;
-/** A bot holds at most this many check-ins it scheduled itself. */
+/** A bot holds at most this many check-ins it scheduled itself, not counting those over (`isOver`). */
 export const MAX_BOT_CHECKINS = 10;
+export const BOT_CHECKINS_FULL =
+  `You already have ${MAX_BOT_CHECKINS} check-ins you scheduled, the most a bot may. ` +
+  "The person can remove one.";
 export type PauseReason = "person" | "imported" | "bot-removed" | "team" | "team-lost";
 /**
  * `skipped-no-subscription`: its bot came here from a machine with no subscription chosen here.
@@ -74,6 +78,12 @@ export interface CheckIn {
   unconfirmedTeam?: true;
   /** Null while it is off or has no run left. */
   nextRunAt: number | null;
+  /** The time left out of this schedule. Undo is available only until then. */
+  skipAt?: number;
+  /** Scheduled decisions since a skip elapsed, carried on a move without the local receipts. */
+  skipThrough?: number;
+  /** The last decision on a previous computer, whose receipts aren't here. */
+  movedThrough?: number;
   lastRunAt: number | null;
   lastStatus: RunStatus | null;
   lastError: string | null;
@@ -129,6 +139,8 @@ export interface RunTurn {
   /** The failure's kind and its sentence, as the turn keeps them, when it has one. */
   failureKind?: string;
   failureMessage?: string;
+  /** The subscription that failed here. A different computer has its own sign-in. */
+  signIn?: string;
   startedAt: number | null;
   endedAt: number | null;
   /** It finished, was handed the routine's brief and stored none. Absent where that isn't known. */
@@ -217,6 +229,9 @@ export const toCheckIn = (row: Row): CheckIn => ({
     row.team_hold === null &&
     row.team_target === "unconfirmed" && { unconfirmedTeam: true as const }),
   nextRunAt: orNull(row.next_run_at, Number),
+  ...(row.skip_at == null ? {} : { skipAt: Number(row.skip_at) }),
+  ...(row.skip_through == null ? {} : { skipThrough: Number(row.skip_through) }),
+  ...(row.moved_through == null ? {} : { movedThrough: Number(row.moved_through) }),
   lastRunAt: orNull(row.last_run_at, Number),
   lastStatus: orNull(row.last_status, String) as RunStatus | null,
   lastError: orNull(row.last_error, String),
@@ -252,6 +267,8 @@ export const routineMark = (routine: CheckIn): string => {
       ...[botId, name, text, schedule, target, taskId, enabled],
       ...[purpose, reads, deliver],
       ...(files === undefined ? [] : [files.map((file) => file.id)]),
+      ...(routine.skipAt === undefined ? [] : [routine.skipAt]),
+      ...(routine.movedThrough === undefined ? [] : [{ movedThrough: routine.movedThrough }]),
     ]),
   );
 };
@@ -267,9 +284,13 @@ export const toRun = (row: Row): CheckInRun => ({
   reason: orNull(row.reason, String),
 });
 
+type Scheduled = Pick<CheckIn, "id" | "schedule" | "skipAt" | "movedThrough">;
+
 export interface CheckInView extends RoutineFileView {
   /** Engine-only. Undefined for an ordinary chat, null for one detached from its team. */
   teamDestination(taskId: string): string | null | undefined;
+  /** Only the root of this team's own chat can be selected. */
+  teamChatRevision(taskId: string, teamId: string): number | undefined;
   /** The chat's team as it is, also where it no longer matches the chat. Engine-only too. */
   destinationNow(taskId: string): string | undefined;
   /** What was scheduled. Never included in the check-in sent to a client. */
@@ -279,6 +300,7 @@ export interface CheckInView extends RoutineFileView {
   /** A removed team still has a row until the next cleanup, even after Undo expires. */
   teamRemovedAt(taskId: string): number | undefined;
   checkIn(id: string): CheckIn | undefined;
+  nextCheckInRun(checkIn: Scheduled, after: number): number | null;
   /** Who made or last changed the routine, as recorded; nulls where nothing was (`turns/speaker.ts`). */
   checkInSpeaker(id: string): Speaker;
   /**
@@ -305,7 +327,7 @@ export interface CheckInView extends RoutineFileView {
   lastRunWithTask(checkInId: string): CheckInRun | undefined;
   /** Whether the check-in has a run for that slot. */
   ranAt(checkInId: string, slot: number): boolean;
-  /** How many check-ins the bot has that it made itself. */
+  /** How many check-ins the bot has that it made itself, not counting those over (`isOver`). */
   botMadeCheckIns(botId: string): number;
   /** How many check-ins the bot has on. */
   checkInsOn(botId: string): number;
@@ -449,6 +471,30 @@ export const BY_HAND = `(check_in_runs.slot = check_in_runs.fired_at AND coalesc
     AND kind = 'checkin.fire'
   ORDER BY command_id DESC LIMIT 1), 1))`;
 
+export function skippedThrough({ skipAt, skipThrough, movedThrough }: CheckIn): number | undefined {
+  if (skipAt === undefined && skipThrough === undefined && movedThrough === undefined) return;
+  return Math.max(skipAt ?? 0, skipThrough ?? 0, movedThrough ?? 0);
+}
+
+function nextCheckInRun(db: DatabaseSync, checkIn: Scheduled, after: number): number | null {
+  const { schedule, skipAt, movedThrough } = checkIn;
+  let next = nextRun(schedule, Math.max(after, movedThrough ?? after));
+  // Undo clears the pending skip, but a clock change can still bring back a decided slot.
+  const receipt = db.prepare("SELECT kind, accepted_at FROM receipts WHERE command_id = ?");
+  while (next !== null) {
+    if (next === skipAt) {
+      next = nextRun(schedule, next);
+      continue;
+    }
+    const decided = receipt.get(fireCommandId(checkIn.id, next));
+    if (!decided) break;
+    // A tick covers the time it caught up through. A skip covers only its own slot.
+    const through = decided.kind === "checkin.fire" ? Number(decided.accepted_at) : next;
+    next = nextRun(schedule, Math.max(next, through));
+  }
+  return next;
+}
+
 export function checkInView(db: DatabaseSync): CheckInView {
   const whole = wholeCheckIn(db);
   const one = <T>(as: (row: Row) => T, sql: string, value: string): T | undefined => {
@@ -482,6 +528,15 @@ export function checkInView(db: DatabaseSync): CheckInView {
         "SELECT * FROM team_routine_chats WHERE task_id = ?",
         taskId,
       ),
+    teamChatRevision(taskId, teamId) {
+      const row = db
+        .prepare(
+          `SELECT t.revision FROM bot_team_chats c JOIN bot_teams t ON c.team_id = t.id
+           WHERE c.task_id = ? AND t.id = ? AND t.removed_at IS NULL`,
+        )
+        .get(taskId, teamId);
+      return row && Number(row.revision);
+    },
     destinationNow: (taskId) =>
       one(
         (row) => String(row.destination),
@@ -520,6 +575,7 @@ export function checkInView(db: DatabaseSync): CheckInView {
         taskId,
       ),
     checkInSpeaker: speaker,
+    nextCheckInRun: (checkIn, after) => nextCheckInRun(db, checkIn, after),
     checkInFrom(id) {
       const { person, of } = speaker(id);
       return person === SEVERAL ? (of ?? null) : person;
@@ -581,7 +637,10 @@ export function checkInView(db: DatabaseSync): CheckInView {
         db
           .prepare(
             `SELECT COUNT(*) AS made FROM check_ins
-             WHERE bot_id = ? AND made_by = 'bot' AND removed_at IS NULL`,
+             WHERE bot_id = ? AND made_by = 'bot' AND removed_at IS NULL
+               AND NOT (enabled = 0 AND EXISTS (SELECT 1 FROM check_in_runs
+                 WHERE check_in_id = check_ins.id
+                   AND slot = json_extract(check_ins.schedule_json, '$.at')))`,
           )
           .get(botId)?.made ?? 0,
       ),
@@ -596,6 +655,12 @@ export function checkInView(db: DatabaseSync): CheckInView {
       ),
   };
 }
+
+/** Whether it is a one-time check-in whose time came: it is off for good, and nobody paused it. */
+export const isOver = (
+  state: CheckInView,
+  { id, enabled, schedule }: Pick<CheckIn, "id" | "enabled" | "schedule">,
+): boolean => !enabled && schedule.kind === "once" && state.ranAt(id, schedule.at);
 
 /** Each bot with its count of check-ins on and the time of its next one. */
 export function withCheckIns<T extends { id: string }>(
@@ -621,10 +686,29 @@ export function withCheckIns<T extends { id: string }>(
   });
 }
 
+/** Once Undo expires, keep the source with the local bot that lost the routine until
+ * that landing either arrives or gives up its source. */
+const purgedOnLanding = (botId: string) => `purged-landing-routine:${botId}:`;
+
+export function endRoutineLanding(db: DatabaseSync, botId: string, abandonedSource?: string): void {
+  const prefix = purgedOnLanding(botId);
+  if (abandonedSource !== undefined) {
+    // A previous, completed move can have exactly the same source. A deletion without
+    // a row or a purge record tying it to this copy must stand.
+    db.prepare(
+      `DELETE FROM removed_check_in_sources WHERE instr(source_id, ?) = 1 AND source_id IN (
+         SELECT source_id FROM check_ins WHERE bot_id = ? AND removed_at IS NOT NULL
+         UNION ALL SELECT value FROM meta WHERE instr(key, ?) = 1
+       )`,
+    ).run(`${abandonedSource}:routine:`, botId, prefix);
+  }
+  db.prepare("DELETE FROM meta WHERE instr(key, ?) = 1").run(prefix);
+}
+
 /**
  * What a bot's change does to its check-ins, inside the change's transaction, at `at`. Removed,
  * the ones on are turned off with no next run; restored, those come back with their next run
- * from `at` (a `once` whose time has gone stays off, and the app shows it as Paused); purged,
+ * from `at` (a `once` whose time has gone stays off, and the app says nothing is scheduled); purged,
  * they and their runs are deleted.
  */
 export function botChanged(
@@ -647,7 +731,7 @@ export function botChanged(
       .all(botId)
       .map(toCheckIn);
     for (const checkIn of paused) {
-      const next = nextRun(checkIn.schedule, at);
+      const next = nextCheckInRun(db, checkIn, at);
       db.prepare(
         "UPDATE check_ins SET enabled = ?, paused_reason = NULL, next_run_at = ? WHERE id = ?",
       ).run(next === null ? 0 : 1, next, checkIn.id);
@@ -676,6 +760,9 @@ const COLUMNS: Record<string, { column: string; json?: boolean; flag?: boolean }
   pausedReason: { column: "paused_reason" },
   teamHold: { column: "team_hold" },
   nextRunAt: { column: "next_run_at" },
+  skipAt: { column: "skip_at" },
+  skipThrough: { column: "skip_through" },
+  movedThrough: { column: "moved_through" },
   lastRunAt: { column: "last_run_at" },
   lastStatus: { column: "last_status" },
   lastError: { column: "last_error" },
@@ -688,7 +775,33 @@ const COLUMNS: Record<string, { column: string; json?: boolean; flag?: boolean }
   askedFor: { column: "asked_for", flag: true },
 };
 
-function setFields(db: DatabaseSync, checkInId: string, fields: Payload): void {
+function decideSlot(db: DatabaseSync, event: StoredEvent, slot: number, runId?: string): void {
+  const id = fireCommandId(idOf(event), slot);
+  if (id === event.commandId) return;
+  // BY_HAND reads the latest decision for this slot, including a catch-up exactly on time.
+  const kind = runId === undefined ? "checkin.skip" : "checkin.fire";
+  db.prepare(
+    `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status, made_json)
+     VALUES (?, ?, ?, ?, 'accepted', ?) ON CONFLICT (command_id) DO NOTHING`,
+  ).run(
+    id,
+    kind,
+    event.occurredAt,
+    event.sequence,
+    JSON.stringify(runId === undefined ? [] : [runId]),
+  );
+}
+
+function setFields(db: DatabaseSync, event: StoredEvent, fields: Payload): void {
+  const checkInId = idOf(event);
+  if ("skipAt" in fields) {
+    // When the exception leaves the schedule, a clock rollback must still find its slot decided.
+    // Undo and rescheduling before the slot leave it available.
+    const skipped = db
+      .prepare("SELECT skip_at FROM check_ins WHERE id = ?")
+      .get(checkInId)?.skip_at;
+    if (typeof skipped === "number" && skipped <= event.occurredAt) decideSlot(db, event, skipped);
+  }
   const sets: string[] = [];
   const values: (string | number | null)[] = [];
   for (const [key, value] of Object.entries(fields)) {
@@ -725,8 +838,8 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       `INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, enabled,
          paused_reason, next_run_at, made_by, source_id, created_at, task_id, started_by_task,
          chain_depth, purpose, reads_json, deliver_json, change_id, chain_json, person_id, allowed,
-         unproven, asked_for, kept_for)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         unproven, asked_for, kept_for, moved_through)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       made.id,
       made.botId,
@@ -756,6 +869,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       ...speakerColumns(db, event.payload.speaker),
       made.askedFor === false ? 0 : 1,
       keptFor(event.payload.speaker),
+      made.movedThrough ?? null,
     );
     keepFiles(db, made.id, event.payload, event.occurredAt);
     if (made.target === "one-task" && made.taskId != null) {
@@ -776,7 +890,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
         SELECT destination FROM team_routine_chats WHERE task_id = check_ins.task_id
       ) WHERE id = ?`).run(idOf(event));
     }
-    setFields(db, idOf(event), fields);
+    setFields(db, event, fields);
     keepFiles(db, idOf(event), event.payload, event.occurredAt);
     // Turned on again, or with something else to do or another time, it is to be judged anew.
     if (fields.enabled === true || "text" in fields || "schedule" in fields)
@@ -844,17 +958,25 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     if (typeof sourceId === "string")
       db.prepare("DELETE FROM removed_check_in_sources WHERE source_id = ?").run(sourceId);
     db.prepare("UPDATE check_ins SET removed_at = NULL WHERE id = ?").run(id);
-    setFields(db, id, event.payload.fields as Payload);
+    setFields(db, event, event.payload.fields as Payload);
   },
   /** Gone for good, with its runs: deleted more than an hour before. */
   "checkin.purged"(db, event) {
     const id = idOf(event);
     const row = db
       .prepare(
-        `SELECT team_target, task_id, started_by_task FROM check_ins
+        `SELECT team_target, task_id, started_by_task, bot_id, source_id FROM check_ins
          WHERE id = ? AND removed_at IS NOT NULL`,
       )
       .get(id);
+    if (typeof row?.source_id === "string") {
+      const botId = String(row.bot_id);
+      const source = db
+        .prepare("SELECT source FROM bots WHERE id = ? AND arrived IS NOT 1")
+        .get(botId)?.source;
+      if (typeof source === "string" && row.source_id.startsWith(`${source}:routine:`))
+        writeMeta(db, purgedOnLanding(botId) + id, row.source_id);
+    }
     if (row?.task_id != null) {
       const taskId = String(row.task_id);
       if (
@@ -901,6 +1023,8 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       if (first?.started_by_task != null && wasTeamChat(db, String(first.started_by_task)))
         writeMeta(db, FIRST_TASK + run.checkInId, run.taskId);
     }
-    setFields(db, run.checkInId, { ...last, ...fields });
+    // A late cron tick has a receipt for the original due time, even when it ran a later slot.
+    if ("nextRunAt" in fields) decideSlot(db, event, run.slot, run.id);
+    setFields(db, event, { ...last, ...fields });
   },
 };

@@ -30,5 +30,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: "Otto: Cleared 41 GB of old build caches. The backup ran again and finished."
+  - status: "Otto: The build server's data disk has 18 GB left of 300 GB. The backup needs about 25 GB, so it stops partway. Otto: Cleared 41 GB of old build caches. The backup ran again and finished."
 - status

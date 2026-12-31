@@ -14,6 +14,7 @@ import {
   MAX_BRIDGE_FRAME_BYTES,
   BridgeFrameTooLargeError,
 } from "../src/remote-bridge.ts";
+import { MAX_PAGE_VALUE_BYTES } from "../src/apps.ts";
 import { KEY } from "./client-harness.ts";
 
 describe("bridge frames", () => {
@@ -110,4 +111,36 @@ it("allows only the preview bytes above the ordinary web command limit", () => {
     });
   expect(frame("Colors").length).toBeGreaterThan(300_000);
   expect(() => frame("x".repeat(MAX_BRIDGE_FRAME_BYTES))).toThrow(BridgeFrameTooLargeError);
+});
+
+it("#7032: a saved page edit can send both the original and replacement at the storage limit", () => {
+  const text = "x".repeat(MAX_PAGE_VALUE_BYTES - 1);
+  const frame = encodeBridgeFrame({
+    type: "command",
+    id: "1",
+    command: {
+      type: "setAppValues",
+      appId: "pack",
+      writeId: "change",
+      stamp: { gatewayId: "eng", target: 1 },
+      was: [["k", text]],
+      set: [["k", text.toUpperCase()]],
+    },
+  });
+  expect(frame.length).toBeGreaterThan(MAX_BRIDGE_FRAME_BYTES);
+});
+
+it("#7032: Save as app can send a full page of quotation marks on the web", () => {
+  const frame = encodeBridgeFrame({
+    type: "command",
+    id: "1",
+    command: {
+      type: "savePageAsApp",
+      key: KEY,
+      artifactId: "v1",
+      stamp: { gatewayId: "eng", target: 1 },
+      values: [["k", '"'.repeat(MAX_PAGE_VALUE_BYTES - 1)]],
+    },
+  });
+  expect(frame.length).toBeGreaterThan(MAX_BRIDGE_FRAME_BYTES);
 });

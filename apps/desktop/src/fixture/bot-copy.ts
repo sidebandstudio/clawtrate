@@ -98,7 +98,7 @@ const idOf = (name: string) =>
 
 const OFFLINE: BotCopyOutcome = {
   kind: "not-sent",
-  message: "Not connected to the engine.",
+  message: "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
   why: "offline",
 };
 
@@ -309,6 +309,15 @@ export function botCopyCommands(params: BotCopyParams) {
               ? "offered"
               : "refused",
         defaultModel: "openai/gpt-5.5",
+        // The engine names the agent an imported bot would run on.
+        ...(get().connection.engine === true && {
+          runsOn: {
+            agent: "codex",
+            ...(command.model?.startsWith("openai/")
+              ? { model: command.model.slice("openai/".length), effort: command.effort }
+              : { model: null, effort: null }),
+          },
+        }),
       });
     if (command.type === "importBot") {
       const state = get();

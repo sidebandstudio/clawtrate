@@ -1,7 +1,18 @@
 // The composer menus' rules the desktop and the iPhone share (`menu-rows.ts`).
 import type { MenuRow } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { chipTag, chosenText, matches, menuAt, sentText, shown, TAG } from "../src/menu-rows.ts";
+import {
+  chipTag,
+  chosenText,
+  DESKTOP_AT_WORDS,
+  DESKTOP_TAG,
+  matches,
+  MENU_WORDS,
+  menuAt,
+  sentText,
+  shown,
+  TAG,
+} from "../src/menu-rows.ts";
 
 const weather: MenuRow = {
   kind: "command",
@@ -73,6 +84,12 @@ describe("the composer menus' rules (F-071, F-070)", () => {
     expect(shown(weather)).toBe("/weather");
   });
 
+  it("#8860: matches a name whose accents a Mac wrote apart", () => {
+    const file: MenuRow = { ...otto, kind: "file", name: "re\u0301sume\u0301.md" };
+    expect(matches(file, "R\u00c9sum\u00e9")).toBe(true);
+    expect(matches({ ...file, name: "r\u00e9sum\u00e9.md" }, "re\u0301s")).toBe(true);
+  });
+
   it("leaves a mention where it was typed with the caret after it, and takes a chip's trigger out", () => {
     expect(chosenText("ask @ot  later", menuAt("ask @ot", false)!, 7, otto)).toEqual({
       text: "ask @Otto later",
@@ -107,6 +124,20 @@ describe("the composer menus' rules (F-071, F-070)", () => {
       caret: 8,
     });
     expect(chosenText("@tri", menuAt("@tri", false)!, 4, trip)).toEqual({ text: "", caret: 0 });
+  });
+
+  it("#7262: the desktop's @ menu calls a chat a chat, and the iPhone's words stay", () => {
+    expect([DESKTOP_TAG.thread, DESKTOP_AT_WORDS.label, DESKTOP_AT_WORDS.loading]).toEqual([
+      "Chat",
+      "Mention a bot, routine or chat",
+      "Loading bots, routines and chats…",
+    ]);
+    expect([TAG.thread, MENU_WORDS.label["@"], MENU_WORDS.loading["@"]]).toEqual([
+      "Task",
+      "Mention a bot, routine or task",
+      "Loading bots, routines and tasks…",
+    ]);
+    expect({ ...DESKTOP_TAG, thread: TAG.thread }).toEqual(TAG);
   });
 
   it("shows a file by its name, its folder as the detail, and leaves its path where it was typed", () => {

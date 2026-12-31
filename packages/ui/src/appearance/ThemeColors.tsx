@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { composing } from "../held-keys.ts";
 import type { Mode } from "./colour.ts";
 import { editorColors, paintColor } from "./editor-colors.ts";
 import { PAINT_GROUPS, PAINT_TOKENS, paintToken, type PaintToken } from "./paint-tokens.ts";
@@ -144,6 +145,7 @@ export function ThemeColors({
               scrollToStart();
             }}
             onKeyDown={(event) => {
+              if (composing(event)) return;
               if (event.key === "Enter") event.preventDefault();
               if (event.key === "Escape" && filter) {
                 event.preventDefault();

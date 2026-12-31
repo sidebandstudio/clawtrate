@@ -91,6 +91,16 @@ export const isPlainName = (value: unknown): value is string =>
 export const nameTaken = (bots: readonly Pick<Bot, "id" | "name">[], botId: string, name: string) =>
   bots.some((each) => each.id !== botId && folded(each.name) === folded(name));
 
+/** What an empty name says, instead of being sent. */
+export const NEEDS_A_NAME = "A bot needs a name.";
+
+/** Why a new bot can't have `name`, before it is sent: in the engine's words where one has it. */
+export function newNameProblem(bots: readonly Pick<Bot, "name">[], name: string): string | null {
+  if (folded(name) === "") return NEEDS_A_NAME;
+  const other = bots.find((each) => folded(each.name) === folded(name));
+  return other === undefined ? null : `Another bot is already called ${other.name}.`;
+}
+
 /** The record's tag for a run, or for a file's text: the first 16 hex digits of its SHA-256. */
 export const runTag = (runId: string) => sha256Hex(utf8Bytes(runId)).slice(0, 16);
 

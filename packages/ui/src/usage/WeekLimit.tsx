@@ -7,7 +7,6 @@ import {
   type Bot,
   type BotWeek,
   type UsageHistory,
-  type WeekLimit,
   type WeekLimitAsked,
 } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -24,6 +23,9 @@ import { fullCount, shortCount } from "../settings/usage-chart.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "./parts.tsx";
 import {
+  askedOf,
+  sameKeptLimit as sameKept,
+  sameLimit as same,
   lastWeek,
   lastWeekWords,
   limitEnds,
@@ -96,20 +98,17 @@ export function useBotWeeks(bots: readonly Bot[], shown: boolean): ReadonlyMap<s
 }
 const NO_WEEKS: ReadonlyMap<string, BotWeek> = new Map();
 
-/** A limit as a person would set it again; null for none. */
-const askedOf = (limit: WeekLimit | null): WeekLimitAsked | null =>
-  limit && { tokens: limit.tokens, pause: limit.pause, once: limit.until !== undefined };
-
-const same = (a: WeekLimitAsked | null, b: WeekLimitAsked | null) =>
-  a === b ||
-  (a !== null && b !== null && a.tokens === b.tokens && a.pause === b.pause && a.once === b.once);
-
-/** The same limit as the engine keeps it: one week's is another once set again in the next. */
-const sameKept = (a: WeekLimit | null, b: WeekLimit | null) =>
-  same(askedOf(a), askedOf(b)) && a?.until === b?.until;
-
-/** The change just made: what it was, what it is, for the notice and its Undo. */
-type Changed = { bot: Bot; was: WeekLimitAsked | null; to: WeekLimitAsked | null; words: string };
+/**
+ * The change just made: what it was, what it is, for the notice and its Undo. `until`: when what it was
+ * would have ended, for one week only.
+ */
+type Changed = {
+  bot: Bot;
+  was: WeekLimitAsked | null;
+  until: number | undefined;
+  to: WeekLimitAsked | null;
+  words: string;
+};
 
 /**
  * The dialog that limits a bot, and the notice after a change with its Undo. `open` shows the
@@ -131,20 +130,33 @@ export function useWeekLimit(
   const [botId, setBotId] = useState<string | null>(null);
   const notices = useActionRunner(announce);
   const bot = state.bots.find((each) => each.id === botId && each.weekLimit !== undefined);
-  const write = async (id: string, limit: WeekLimitAsked | null) =>
+  const stamped = () => screenStamp(bridge, shownStamp(state.connection));
+  const write = async (id: string, limit: WeekLimitAsked | null, until?: number) =>
     void (await bridge.invoke({
       type: "setBotWeekLimit",
       botId: id,
       limit,
-      stamp: await screenStamp(bridge, shownStamp(state.connection)),
+      ...(until !== undefined && { until }),
+      stamp: await stamped(),
     }));
-  const undo = ({ bot, was, to }: Changed) =>
+  /**
+   * Whether the week that ended at `until` is over, by the engine's own week as `limitNow` has it. The
+   * engine decides again as it writes; one from before `until` would limit the new week.
+   */
+  const isOver = async (botId: string, until: number) => {
+    const week = await bridge
+      .invoke({ type: "readBotWeek", botId, stamp: await stamped() })
+      .catch(() => null);
+    return until <= (week?.from ?? Date.now());
+  };
+  const undo = ({ bot, was, until, to }: Changed) =>
     void notices.run("put the limit back", async () => {
       // Someone changed it since: that change stays.
       const now = bridge.getState().bots.find((each) => each.id === bot.id)?.weekLimit;
       const is = askedOf(now ?? null);
       if (now === undefined || !(same(is, to) || same(is, was))) throw new Error(W.changed);
-      await write(bot.id, was);
+      if (until !== undefined && (await isOver(bot.id, until))) throw new Error(W.weekOver);
+      await write(bot.id, was, until);
       announce(was === null ? `${bot.name}'s limit removed` : `${bot.name}'s limit put back`);
     });
   const told = (changed: Changed) => {
@@ -260,7 +272,8 @@ function WeekLimitDialog({
         held: true,
         ...(to.once && { until: week?.resetsAt ?? 0 }),
       };
-      onChanged({ bot, was: askedOf(was), to, words: limitSaved(bot.name, limit, week) });
+      const words = limitSaved(bot.name, limit, week);
+      onChanged({ bot, was: askedOf(was), until: was?.until, to, words });
     } catch (failure) {
       setBusy(false);
       setError({ at: "save", text: failure instanceof Error ? failure.message : String(failure) });
@@ -361,6 +374,7 @@ function WeekLimitDialog({
                 inputMode="numeric"
                 autoComplete="off"
                 value={typed}
+                readOnly={busy}
                 aria-invalid={error?.at === "tokens" || undefined}
                 aria-describedby={
                   [error?.at === "tokens" && `${id}-tokens-error`, last && `${id}-last`]
@@ -385,6 +399,7 @@ function WeekLimitDialog({
             <span>{W.atLimit}</span>
             <Select
               label={W.atLimit}
+              disabled={busy}
               labelShown={false}
               value={pause ? "pause" : "warn"}
               choices={[
@@ -398,6 +413,7 @@ function WeekLimitDialog({
             <span>{W.duration}</span>
             <Select
               label={W.duration}
+              disabled={busy}
               labelShown={false}
               value={once ? "once" : "every"}
               choices={[

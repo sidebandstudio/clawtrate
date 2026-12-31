@@ -4,7 +4,7 @@
   - heading "trip-costs" [level=3]
   - alertdialog "Delete trip-costs?":
     - heading "Delete trip-costs?" [level=2]
-    - paragraph: Juniper and Marlow stop using it from their next run. You can undo this. Marlow's own changes go to its archive.
+    - paragraph: Juniper and Marlow each stop using it from the next run that starts on its own. You can undo this. Marlow's own changes go to its archive.
     - button "Cancel"
     - button "Delete"
   - text: Marlow changed this for itself
