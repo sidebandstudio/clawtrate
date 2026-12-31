@@ -967,6 +967,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(setUp === undefined ? {} : { setUp }),
     });
     const names = computerNames(record.deviceRows(), options.computer?.host);
+    // Every engine but the desktop app's own is started with the program.
+    const inApp = options.update === undefined;
     // The process that waited for them has ended: no app tells this one how those end.
     if (record.view((state) => state.computersGoingOn().length > 0))
       record.commit({
@@ -984,8 +986,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...{ record, updates, version, computer: names.own, clock },
       ...(options.program !== undefined && { program: options.program }),
       runs: () => options.programRoot !== undefined && updateRuns(options.programRoot),
-      // Every engine but the desktop app's own is started with the program.
-      inApp: options.update === undefined,
+      inApp,
     });
     const t3Code: T3CodeReach | undefined =
       options.t3Code ??
@@ -1175,6 +1176,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
+      withApp: inApp,
       ...(screen && { virtualScreen: true as const }),
       ...(options.calls === undefined ? {} : { calls: options.calls }),
       ...(options.people === undefined ? {} : { people: options.people }),

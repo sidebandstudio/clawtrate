@@ -25,7 +25,9 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { engineCard, engineCheckDue, workingBots } from "../src/engine-update.ts";
 import { botsElsewhere } from "../src/format.ts";
 import { footWords } from "../src/OtherComputer.tsx";
+import { ComputerDetails } from "../src/settings/ComputerDetails.tsx";
 import { engineRestart, stripFor } from "../src/StatusStrip.tsx";
+import type { Machine } from "../src/setup/MachinesSection.tsx";
 import { UpdateAnnouncer, UpdateButton } from "../src/TitleBar.tsx";
 import { updateEntry } from "../src/update-entry.ts";
 import { EngineUpdate, EngineUpdatedNotice, useEngineResult } from "../src/Updates.tsx";
@@ -371,6 +373,62 @@ describe("F-790: the engine's update card", () => {
       title: "Couldn't update Clawtrate on Devbox.",
       actions: [{ label: "Try again", send: "update" }],
     });
+  });
+
+  it("#6416: a check of the engine that the Clawtrate app on another Mac runs says that the app updates it", () => {
+    const studio = { computer: "Studio", serverVersion: "0.1.0", canManage: true };
+    const refused = { phase: "failed", reason: "not-packaged" } as const;
+    const card = (
+      change: Partial<ClawtrateState["connection"]>,
+      update: EngineUpdateState = refused,
+      known: typeof behind | null = null,
+    ) => engineCard(known, at(update, 0, "done", { ...studio, ...change }));
+    const byApp = {
+      title: "The Clawtrate app on Studio updates it.",
+      line: "Update the app there.",
+      actions: [],
+    };
+    expect(card({ withApp: true })).toEqual(byApp);
+    // Also where it is older than this app.
+    expect(card({ withApp: true }, refused, behind)).toEqual(byApp);
+    // One that runs in the background and wasn't installed from a release, or is too old to say.
+    expect(card({})).toEqual({
+      title: "Couldn't check for updates on Studio.",
+      line: "Clawtrate on Studio wasn't installed from a release, so update it the way it was installed.",
+      actions: [],
+    });
+    // A check that ended another way did fail.
+    expect(card({ withApp: true }, { phase: "failed", reason: "no-feed" })).toMatchObject({
+      title: "Couldn't check for updates on Studio.",
+      line: "Couldn't reach the update server.",
+    });
+  });
+
+  it("#6416: the computer's page says that too, and that a check failed only of an engine whose check did", () => {
+    const page = (change: Partial<ClawtrateState["connection"]>, reason = "not-packaged") => {
+      const state = at({ phase: "failed", reason } as EngineUpdateState, 0, "done", {
+        ...{ computer: "Studio", serverVersion: "0.1.0", canManage: true },
+        ...change,
+      });
+      const bridge = { getState: () => state, subscribe: () => () => {} };
+      return renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: bridge as unknown as ClawtrateBridge,
+          children: createElement(ComputerDetails, {
+            machine: { kind: "ssh", name: "Studio", current: true } as Machine,
+            ...{ live: true, pages: undefined, onDetails: null },
+          }),
+        }),
+      );
+    };
+    const byApp = "The Clawtrate app on Studio updates it. Update the app there.";
+    const failed = "Couldn&#x27;t check for updates.";
+    expect(page({ withApp: true })).toContain(`<small role="status">${byApp}</small>`);
+    expect(page({ withApp: true })).not.toContain(failed);
+    for (const other of [page({}), page({ withApp: true }, "no-feed")]) {
+      expect(other).toContain(failed);
+      expect(other).not.toContain(byApp);
+    }
   });
 
   it("#5144: says an update was cut off only when it was, with Try again beside it", () => {

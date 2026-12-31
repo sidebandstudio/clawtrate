@@ -333,6 +333,11 @@ export type ConnectionState = {
   /** The host started this engine from its own build. A separately installed service has no mark. */
   bundledEngine?: true;
   /**
+   * The engine said that the Clawtrate app on its computer runs it, and so updates it. Absent from
+   * one that runs in the background, and from one too old to say.
+   */
+  withApp?: true;
+  /**
    * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
    * the engine's owner there, the computer's name to a paired app or to an owner's on another
    * device (the iPhone), "this computer" when not told. The desktop app on this Mac's background

@@ -1,8 +1,9 @@
 // The connection: catching up after a drop, a command sent again with its id, and refusals.
-import type { ClawtrateState } from "@clawtrate/core";
+import { initialState, type ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { freePort } from "../../engine/test/ports.ts";
+import { welcomed } from "../src/fold/connection.ts";
 import {
   createEngineClient,
   NOT_CONNECTED,
@@ -429,6 +430,35 @@ describe("the connection to the engine", () => {
       computer: "studio",
       gatewayName: "studio.local",
     });
+  });
+
+  it("#6416: a paired app knows an engine that the Clawtrate app runs from one that runs in the background", async () => {
+    const computer = { host: "studio.local", os: "macOS 26.1", arch: "arm64" };
+    const knows = async (more: Parameters<typeof engine>[1]) => {
+      const e = await engine([], more);
+      const me = await peer(e.address);
+      await connected(me.client);
+      const { code } = (await me.client.call("device.code.create", {})) as { code: string };
+      const { client } = await peer(e.address, { pair: { code, name: "Ada's" } });
+      await connected(client);
+      return client.state.connection.withApp;
+    };
+    expect(await knows({ computer })).toBe(true);
+    const update = () => Promise.reject(new Error("Not in this test."));
+    expect(await knows({ computer, update })).toBeUndefined();
+    // An engine that says nothing of its computer, as one from before this.
+    expect(await knows({})).toBeUndefined();
+  });
+
+  it("#6416: a welcome that doesn't say the app runs the engine leaves nothing of one that did", () => {
+    const frame = {
+      ...{ t: "welcome", protocol: 1, engineId: "e", startId: "s", version: "0.1.0" },
+      ...{ scopes: ["read"], computer: { host: "studio", os: "macOS 26.1", arch: "arm64" } },
+    } as unknown as Parameters<typeof welcomed>[1];
+    const own = { ...frame, computer: { ...frame.computer!, withApp: true as const } };
+    const first = welcomed(initialState.connection, own, 1);
+    expect(first.withApp).toBe(true);
+    expect(welcomed(first, frame, 2)).not.toHaveProperty("withApp");
   });
 
   it("#4568: a computer's name in the connection, a task and a subscription's line follows what is shown beside it", async () => {
