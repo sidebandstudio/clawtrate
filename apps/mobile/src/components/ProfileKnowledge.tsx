@@ -38,7 +38,7 @@ import {
   type PickedText,
 } from "../../../../packages/ui/src/bots/knowledge.ts";
 import * as W from "../../../../packages/ui/src/bots/knowledge-words.ts";
-import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
+import { useKeptRead, useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import {
   botListStamp,
   editStamp,
@@ -61,6 +61,8 @@ type Props = {
   name: string;
   canManage: boolean;
   editingSkill: (name: string) => boolean;
+  /** Another once what the bot has changed, here or elsewhere: the list is read again. */
+  revision: string;
   changed: (use: W.ReferenceUse) => void;
 };
 
@@ -118,6 +120,7 @@ function Knowledge({
   active,
   canManage,
   editingSkill,
+  revision,
   changed,
   giving,
   setGiving,
@@ -183,7 +186,12 @@ function Knowledge({
       throw new Error(problem(error, redactExcerpt), { cause: error });
     }
   };
-  const [read, retry] = useKeyedRead(active ? String(answered) : null, list, edit);
+  const [answer, retry] = useKeyedRead(
+    active ? JSON.stringify([answered, revision]) : null,
+    list,
+    edit,
+  );
+  const read = useKeptRead(answer, active ? "" : null);
   const listError = read.status === "error" ? read.error : undefined;
   const data = read.status === "ready" ? read.value : null;
   const { files, memory, steps, present, memoryRow, rememberedFrom } = knowledgeItems(

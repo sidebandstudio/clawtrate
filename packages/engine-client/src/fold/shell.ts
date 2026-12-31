@@ -98,6 +98,7 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
     ...(bot.usesProfile !== undefined && { usesProfile: bot.usesProfile }),
     commandsRev: bot.commandsRev,
     ...(bot.instructionsRev !== undefined && { instructionsRev: bot.instructionsRev }),
+    ...(bot.filesRev !== undefined && { filesRev: bot.filesRev }),
     ...(bot.rules !== undefined &&
       bot.ruleStatus !== undefined && {
         rules: {
@@ -684,6 +685,7 @@ export function foldShell(
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   const ownersDevice = shell.ownersDevice === true;
   const savedAnswers = typeof shell.savedAnswers === "number" ? shell.savedAnswers : undefined;
+  const { profileRev } = shell;
   const makesNone = shell.cantMakeBots === true;
   const runsHeld = shell.runsHeld === true;
   const reviews = shell.reviewsStarts === true;
@@ -699,6 +701,7 @@ export function foldShell(
   const sameOwner =
     ownersDevice === (state.connection.ownersDevice === true) &&
     savedAnswers === state.connection.savedAnswers &&
+    profileRev === state.connection.profileRev &&
     cantSetTurnLimit === (state.connection.cantSetTurnLimit === true) &&
     cantRunComputer === (state.connection.cantRunComputer === true) &&
     ownersAlone === (state.connection.ownersAlone === true) &&
@@ -773,6 +776,7 @@ export function foldShell(
     tunnel: _tunnel,
     ownersDevice: _was,
     savedAnswers: _saved,
+    profileRev: _profile,
     cantSetTurnLimit: _limit,
     cantRunComputer: _runs,
     ownersAlone: _alone,
@@ -815,6 +819,7 @@ export function foldShell(
             ...(tunnel && { tunnel }),
             ...(ownersDevice && { ownersDevice }),
             ...(savedAnswers !== undefined && { savedAnswers }),
+            ...(profileRev !== undefined && { profileRev }),
             ...(cantSetTurnLimit && { cantSetTurnLimit }),
             ...(cantRunComputer && { cantRunComputer }),
             ...(ownersAlone && { ownersAlone }),

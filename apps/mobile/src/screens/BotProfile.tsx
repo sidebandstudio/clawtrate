@@ -62,7 +62,7 @@ import {
   decidesThere,
 } from "../../../../packages/ui/src/bots/decides-itself.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
-import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
+import { useKeptRead, useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import { botListStamp, editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { nestingOf } from "../../../../packages/ui/src/work/markdown-nesting.ts";
 import { Markdown } from "../components/Markdown.tsx";
@@ -581,16 +581,19 @@ export function BotProfile({
     ),
   );
   const instructionsKey = scope === null ? null : JSON.stringify([scope, bot.instructionsRev ?? 0]);
-  const [agents, retryAgents] = useKeyedRead(instructionsKey, () =>
+  const [readAgents, retryAgents] = useKeyedRead(instructionsKey, () =>
     ask(
       "agents",
       () => client.readProfileInstruction(bot.id, stamp, "AGENTS.md"),
       instructionsKey!,
     ),
   );
-  const [soul, retrySoul] = useKeyedRead(instructionsKey, () =>
+  const [readSoul, retrySoul] = useKeyedRead(instructionsKey, () =>
     ask("soul", () => client.readProfileInstruction(bot.id, stamp, "SOUL.md"), instructionsKey!),
   );
+  // An open file keeps its place while it is read again.
+  const agents = useKeptRead(readAgents, scope);
+  const soul = useKeptRead(readSoul, scope);
   const [memory, retryMemory] = useKeyedRead(scope, () =>
     ask("memory", () => send({ type: "listMemory", botId: bot.id })),
   );
@@ -628,7 +631,9 @@ export function BotProfile({
     ask("skill-library", () => send({ type: "listSharedSkills" }), libraryKey!),
   );
   const folderKey =
-    libraryKey === null ? skillsKey : JSON.stringify([libraryKey, bot.commandsRev, runs.ended]);
+    libraryKey === null
+      ? skillsKey
+      : JSON.stringify([libraryKey, bot.commandsRev, bot.filesRev, runs.ended]);
   const [readSkills, retryFolder] = useKeyedRead(folderKey, () =>
     ask(
       "skills",
@@ -688,8 +693,13 @@ export function BotProfile({
     asksFirst && unusedSeen.scope === scope && unusedSeen.read.status === "ready"
       ? unusedSeen.read.value.names
       : [];
-  // Read again after each change made here, so the page shows the engine's items and sources.
-  const memorySaves = useMemoryChanges(runtime);
+  // Read again after each change, made here, by a run or on another device, so the page shows the
+  // engine's items and sources.
+  const memorySaves = JSON.stringify([
+    useMemoryChanges(runtime),
+    bot.filesRev,
+    state.connection.profileRev,
+  ]);
   const itemsKey = engine && scope !== null ? JSON.stringify([scope, memorySaves]) : null;
   const [memoryItems, retryMemoryItems] = useKeyedRead(itemsKey, () =>
     ask(
@@ -1720,6 +1730,8 @@ export function BotProfile({
                         away={at === null ? notConnected(machine) : null}
                         canManage={connection.canManage}
                         editingSkill={(name) => skillChanges.drafts.has(name)}
+                        // A run can change a given file too, or make a skill, which only its end says.
+                        revision={JSON.stringify([memorySaves, runs.ended])}
                         changed={(use) => {
                           if (use === "memory") noteMemoryChanged(runtime);
                           if (use === "steps" && current()) setSkillSaves((n) => n + 1);

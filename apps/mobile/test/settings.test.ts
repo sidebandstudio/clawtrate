@@ -1908,6 +1908,28 @@ describe("#8257: About you on iPhone", () => {
     }
   });
 
+  it("#8482: the open About you follows a fact another device adds, and the words being typed stay in place", async () => {
+    let items = [fact];
+    const page = await profile((command) => {
+      if (command.type === "listProfileItems") return { items, unread: [] };
+      if (command.type === "readMemoryItemSource") return { text: source, revision: fact.revision };
+    });
+    await page.open();
+    await page.tap("Edit");
+    page.type("Prefers mint.");
+    const field = page.field();
+    items = [fact, { ...fact, id: "jazz", entryId: "jazz", text: "Likes jazz." }];
+    await act(async () =>
+      page.second.update((state) => ({
+        ...state,
+        connection: { ...state.connection, profileRev: 1 },
+      })),
+    );
+    expect(page.words()).toContain("Likes jazz.");
+    expect(page.field()).toBe(field);
+    expect(field.props.text.value).toBe("Prefers mint.");
+  });
+
   it("#8257: Forget and Undo use the listed revision and the engine's exact removal receipt on the open Duo", async () => {
     let items = [fact];
     const page = await profile(

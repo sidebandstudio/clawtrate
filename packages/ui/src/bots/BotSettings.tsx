@@ -509,6 +509,7 @@ export function BotSettings({
           activity={tasks
             .map((task) => `${task.key}:${task.status}:${task.updatedAt ?? ""}`)
             .join("\n")}
+          filesRev={bot.filesRev}
           admin={admin}
           connection={connection}
           announce={announce}
@@ -722,6 +723,7 @@ export function BotSettings({
       agent={agentName}
       unused={unusedSkills}
       commandsRev={bot.commandsRev ?? 0}
+      filesRev={bot.filesRev}
       runs={running}
       admin={admin}
       connection={connection}

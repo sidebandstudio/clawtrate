@@ -14,6 +14,8 @@ import {
   type Bot,
   type BridgeCommand,
   gatewayStamp,
+  type MemoryEntry,
+  type MemoryItems,
 } from "@clawtrate/core";
 import { act, createElement, Fragment, useState, useSyncExternalStore } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
@@ -27,7 +29,13 @@ import {
   type Clock,
   type PermissionMode,
 } from "../../../packages/agents/src/index.ts";
-import { engine, peer, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
+import {
+  engine,
+  peer,
+  SECRET,
+  until,
+  type Peer,
+} from "../../../packages/engine-client/test/engine.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { DeleteBotSheet } from "../src/components/DeleteBotSheet.tsx";
 import { engineClient } from "../src/engine.ts";
@@ -232,7 +240,7 @@ async function pip(
     frames.filter((frame) => frame.t === "read" && frame.kind === kind).map((f) => f.payload);
   return {
     ...{ client, session, engine: engineOf, botId, stamp, sent, reads },
-    ...{ address: started.address, home: started.home },
+    ...{ address: started.address, home: started.home, clock: started.clock },
   };
 }
 
@@ -701,6 +709,71 @@ describe("a bot's profile on the engine", () => {
     expect(tree(view)).not.toContain("Water at dawn.");
     await pressButton(view, "profile-memories");
     await waitFor(() => tree(view).includes("Water at dawn."));
+  });
+
+  /** The phone's `page`, open on Pip, and a Mac on the same engine. */
+  async function besideMac(page: string, before: (mac: Peer, botId: string) => Promise<unknown>) {
+    const chosen = await pip();
+    const mac = await peer(chosen.address);
+    await until(mac.client, () => mac.client.bot(chosen.botId));
+    await before(mac, chosen.botId);
+    chosen.clock.advance(1_000);
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes(page));
+    await pressButton(view, page);
+    return { ...chosen, mac, view, at: () => gatewayStamp(mac.client.state.connection) };
+  }
+  const water = (mac: Peer, botId: string, text = "Water at dawn.") =>
+    mac.apply({
+      type: "addMemoryItem",
+      ...{ botId, text, scope: "bot", stamp: gatewayStamp(mac.client.state.connection) },
+    });
+
+  it("#8482: the open Memory page follows what a Mac adds and forgets, and keeps the words being typed and its place", async () => {
+    const { mac, view, botId, clock, at } = await besideMac("profile-memories", water);
+    await waitFor(() => tree(view).includes("Water at dawn."));
+    await pressButton(view, "memory-add-bot");
+    const field = () => view.root.findByProps({ testID: "memory-text" });
+    await act(async () => field().props.onTextChange("Feed on Friday."));
+    const typing = field();
+    const list = view.root.find((node) => node.type === ("List" as never));
+    await act(() => water(mac, botId, "Never in rain."));
+    await waitFor(() => tree(view).includes("Never in rain."));
+    const { items } = (await mac.apply({ type: "listMemoryItems", botId })) as MemoryItems;
+    const [{ id, revision, entryId }] = items as [Required<MemoryEntry>];
+    const item = { id, revision, entryId };
+    await act(() => mac.apply({ type: "removeMemoryItem", botId, ...item, stamp: at() }));
+    clock.advance(1_000);
+    await waitFor(() => !tree(view).includes("Water at dawn."));
+    expect(tree(view)).toContain("Never in rain.");
+    expect(field()).toBe(typing);
+    expect(view.root.find((node) => node.type === ("List" as never))).toBe(list);
+    await pressButton(view, "memory-save");
+    await waitFor(() => tree(view).includes("Feed on Friday."));
+  });
+
+  it("#8482: the open Knowledge page follows a file a Mac gives or takes away, with the open file left open", async () => {
+    const add = (mac: Peer, botId: string, name: string, text: string) =>
+      mac.apply({
+        type: "addBotReference",
+        ...{ botId, name, text, stamp: gatewayStamp(mac.client.state.connection) },
+      });
+    const { mac, view, botId, clock, at } = await besideMac("profile-knowledge", (mac, botId) =>
+      add(mac, botId, "prices.md", "Tea is three."),
+    );
+    await waitFor(() => ids(view).includes("knowledge-view-prices.md"));
+    await pressButton(view, "knowledge-view-prices.md");
+    await waitFor(() => tree(view).includes("Tea is three."));
+    const words = view.root.findByProps({ testID: "knowledge-file" });
+    await act(() => add(mac, botId, "hours.md", "Nine to five."));
+    await waitFor(() => ids(view).includes("knowledge-view-hours.md"));
+    expect(view.root.findByProps({ testID: "knowledge-file" })).toBe(words);
+    await act(() =>
+      mac.apply({ type: "removeBotReference", botId, name: "prices.md", stamp: at() }),
+    );
+    clock.advance(1_000);
+    await waitFor(() => !ids(view).includes("knowledge-view-prices.md"));
+    expect(tree(view)).not.toContain("Tea is three.");
   });
 
   it("#1649: a note opened from the bot's Notes shows formatted, with its source a switch away", async () => {

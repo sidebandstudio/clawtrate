@@ -82,7 +82,7 @@ import { afterFolderRequests } from "./hold-windows.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
 import { keepChanges, lookOutside } from "./changes.ts";
 import { isKeptAlwaysFile, keptAlways, removeKeptAlways } from "./kept-always.ts";
-import { undoSetting, UndoUnfinished } from "./own-settings.ts";
+import { SETTING_FILES, undoSetting, UndoUnfinished } from "./own-settings.ts";
 import {
   addSkill,
   archiveKeys,
@@ -1580,7 +1580,11 @@ export function botCallers(options: {
       // A bot a bot made can no longer be undone once a client has written to it.
       const id = `bot-file-written:${randomUUID()}`;
       if (skill !== undefined) options.skillMoved?.(botId, skill, text);
-      const about = { botId, ...(skill !== undefined && { skill }) };
+      const instructions = name === SETTING_FILES.job || name === SETTING_FILES.instructions;
+      const about = {
+        ...{ botId, ...(skill !== undefined && { skill }) },
+        ...(instructions && { instructions }),
+      };
       record.commit({ id, kind: "bot.file.written", payload: about, at: Date.now() });
       return { hash: written };
     }),
@@ -1864,6 +1868,7 @@ export function botCallers(options: {
           ...rest,
         );
         const { value } = answered as { value?: { name?: unknown } };
+        if (value && typeof botId === "string") record.filesChanged(botId);
         // Put back by Undo, it may stand under another name: the answer says which.
         const put = value?.name;
         const skill = typeof put === "string" ? { name: put, path: `skills/${put}` } : about;
