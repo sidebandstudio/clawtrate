@@ -9,6 +9,7 @@ import type * as FsPromises from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import type { Caller } from "../src/devices/devices.ts";
 import { NothingKept } from "../src/nothing-kept.ts";
 import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createUploads, UPLOAD_LEAST_MINUTES } from "../src/tools/uploads.ts";
@@ -118,7 +119,8 @@ async function uploads() {
     kind: string,
     payload: Record<string, unknown>,
     owner: AbortSignal = connection.signal,
-  ) => made.callers[kind]!(payload, owner);
+    caller?: Caller,
+  ) => made.callers[kind]!(payload, owner, caller);
   /** A file of four bytes, all of it come: its upload's id, or the first refusal on the way. */
   const come = async (
     name: string,
@@ -443,6 +445,24 @@ it.each(FULL)(
     expect(await begin()).toMatchObject({ value: {} });
   },
 );
+
+it("#8761: only the device that began an upload can say that it is lost", async () => {
+  const { call, connection, left, taskId } = await uploads();
+  const { signal } = connection;
+  const phone = { deviceId: "phone" };
+  const begun = await call("file.put.begin", { taskId, name: "beds.pdf", size: 4 }, signal, phone);
+  const { uploadId } = (begun as { value: { uploadId: string } }).value;
+  const lost = (caller?: Caller) =>
+    call("file.put.end", { uploadId, lost: true }, new AbortController().signal, caller);
+  for (const other of [{ deviceId: "tablet" }, undefined]) {
+    expect(await lost(other)).toEqual(NOT_OPEN);
+    expect(left()).toEqual([uploadId]);
+  }
+  const piece = { uploadId, offset: 0, bytes: "YmU=" };
+  expect(await call("file.put.piece", piece, signal, phone)).toEqual({ value: { received: 2 } });
+  expect(await lost(phone)).toEqual(NOT_OPEN);
+  expect(left()).toEqual([]);
+});
 
 it("#8761: an upload goes by the id its client gave it, unless that is no id or is taken", async () => {
   const { call, taskId, left } = await uploads();

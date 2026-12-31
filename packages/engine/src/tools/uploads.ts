@@ -91,6 +91,8 @@ interface Upload {
   readonly forRoutine: boolean;
   /** Its connection's: it aborts when that connection closes. */
   readonly owner: AbortSignal;
+  /** The device that began it: only that one can say that it is lost. */
+  readonly device: string | undefined;
   readonly path: string;
   readonly hash: Hash;
   received: number;
@@ -265,6 +267,7 @@ export function createUploads(options: UploadsOptions): Uploads {
       size,
       forRoutine: payload.routine === true,
       owner,
+      device: caller?.deviceId,
       path,
       hash: createHash("sha256"),
       received: 0,
@@ -339,7 +342,7 @@ export function createUploads(options: UploadsOptions): Uploads {
     if (payload.lost === true) {
       // Its client is on another connection by now, and sends no more of it: it takes no room.
       const left = open.get(String(payload.uploadId));
-      if (left !== undefined) remove(left);
+      if (left !== undefined && left.device === caller?.deviceId) remove(left);
       return { refused: NOT_OPEN };
     }
     const upload = uploadOf(payload, owner);
