@@ -8,6 +8,7 @@ import {
   type BridgeCommand,
   type ClawtrateBridge,
   type QuestionCard,
+  type Routine,
   type Run,
   type Transcript,
 } from "@clawtrate/core";
@@ -85,6 +86,12 @@ const transcript = (run: Run, progress = false, asked: object = {}) => {
   } as unknown as Transcript;
 };
 
+/** A paused routine of Otto's that this person may run once now. */
+const PAUSED = {
+  ...{ id: "r1", botId: OTTO.id, name: "Weekly tidy", enabled: false },
+  ...{ lastStatus: null, lastRunAt: null, runningAt: null },
+} as unknown as Routine;
+
 const retryOn = { subscription: "work", worksOn: null };
 /** What keeps this person from writing: the chat, its bot, the connection or an unmarked device. */
 type Kept = "chat" | "bot" | "connection" | "device";
@@ -106,6 +113,7 @@ async function mount(
     retryTargets,
     sendsRunAgain: true as const,
     canOperate: kept !== "connection",
+    canManage: true,
     ...(kept === "device" && { onlyReads: true as const }),
     ...(engine !== null && { gatewayId: engine }),
   };
@@ -120,6 +128,7 @@ async function mount(
     tasksByBot,
     ...(!hidden && { workMachines: [] }),
     accounts: { ...initialState.accounts, bindings },
+    routines: { ...initialState.routines, routines: [PAUSED] },
   };
   const bridge = {
     info: { kind: "desktop", version: "test", engine: true },
@@ -314,8 +323,17 @@ describe("a run stopped before its bot had the message", () => {
     expect(named).toEqual([]);
   });
 
+  it("#8692: a routine's has no Run once now either, which one a restart stopped has", async () => {
+    const asked = { sender: "check-in", routineId: PAUSED.id };
+    const restarted = await drawn(stopped(true), null, true, false, null, asked);
+    expect(restarted.named).toEqual(["Run once now"]);
+    const { said, named } = await drawn(early(), null, true, false, null, asked);
+    expect(said).toEqual([NEVER]);
+    expect(named).toEqual([]);
+  });
+
   it.each([
-    ["a routine's message", { sender: "check-in", routineId: "r1" }, [NEVER]],
+    ["a routine's message", { sender: "check-in", routineId: PAUSED.id }, [NEVER]],
     ["another bot's", { sender: "bot" }, [NEVER]],
     ["someone else's", { from: { name: "Sam" } }, [NEVER]],
     ["one from Slack", { via: "slack" }, [NEVER, "Ask again in Slack."]],
