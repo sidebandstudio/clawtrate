@@ -121,8 +121,9 @@ export class EnginePortTakenError extends Error {
 /**
  * The engine didn't start: it holds its record closed, as it was before this version changed it
  * (`failing`; as this version changed it where the copy is gone), or unchanged for want of a copy
- * (`no-copy`), or as it was found where it can't read or change a file it needs (`blocked`), or it had no room to change it or to put it back (`no-space`). Told apart from a
- * start still under way and from an engine that can't be reached by this code alone.
+ * (`no-copy`), or as it was found where it can't read or change a file it needs (`blocked`), or it
+ * had no room to change it or to put it back (`no-space`). Told apart from a start still under way
+ * and from an engine that can't be reached by this code alone.
  */
 export class EngineHeldError extends Error {
   readonly code = "HELD";

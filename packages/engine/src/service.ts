@@ -59,6 +59,8 @@ export const SERVICE_LOG = "service.log";
  * `CARRIED_ENV` are kept.
  */
 export const SERVICE_ENV = "CLAWTRATE_ENGINE_SERVICE";
+/** Starts within this many seconds of the first count together, and systemd gives up past the burst. */
+export const START_LIMIT_S = 300;
 /** Past this size, the log is moved aside when `serve` starts under the service. */
 export const SERVICE_LOG_LIMIT = 10 * 1024 * 1024;
 
@@ -434,7 +436,7 @@ function linuxSystem(folder: string): System {
         marker,
         "[Unit]",
         "Description=Clawtrate engine",
-        "StartLimitIntervalSec=300",
+        `StartLimitIntervalSec=${START_LIMIT_S}`,
         "StartLimitBurst=5",
         "",
         "[Service]",

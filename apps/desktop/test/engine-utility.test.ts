@@ -651,6 +651,7 @@ describe("the app's own engine after an app update that changes its record", () 
     await first.main.ready();
     first.main.emit("close");
     await first.closed;
+    fromBefore(where);
     const note = join(where, ATTEMPT_FILE);
     const { readFileSync } = fs;
     const free = () => {
@@ -673,7 +674,9 @@ describe("the app's own engine after an app update that changes its record", () 
     held.main.emit("message", { data: { type: "stop" } });
     await expect(held.closed).rejects.toMatchObject({ code: "ENGINE_HELD", why: "blocked" });
     free();
-    const again = serve({ home: where, secret: secret() });
+    const clock = handClock();
+    const again = serve({ home: where, secret: secret() }, () => ({ clock }));
+    expect(await movedUntilAnswered(again.main, clock)).toBeGreaterThanOrEqual(CLOSED_MS);
     await again.main.ready();
     again.main.emit("close");
     await again.closed;

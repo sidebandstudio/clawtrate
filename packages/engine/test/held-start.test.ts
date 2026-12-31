@@ -25,10 +25,11 @@ import { Writable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { askControl, type ControlAnswer } from "../src/control.ts";
+import { askControl, controlPath, type ControlAnswer } from "../src/control.ts";
 import { HomeInUseError } from "../src/home.ts";
 import {
   copyRecord,
+  copyWith,
   EXPIRED_LOOK_MS,
   isOwnCopy,
   KEPT_MS,
@@ -43,6 +44,7 @@ import {
 } from "../src/record-copy.ts";
 import {
   ATTEMPT_FILE,
+  BACK_FILE,
   backFromNewer,
   CLOSED_MS,
   EARLIER_ANSWERS_FOUND,
@@ -59,13 +61,14 @@ import {
   retireAtCommit,
   takeHomeLock,
   writeAttempt,
+  writeBack,
   writeSwitch,
   type Attempt,
   type Opened,
   type StartOpen,
 } from "../src/record-switch.ts";
 import { openDatabase, RecordTooNewError, SCHEMA_VERSION } from "../src/schema.ts";
-import { runStatus } from "../src/serve.ts";
+import { closedLine, runStatus } from "../src/serve.ts";
 import {
   EngineHeldError,
   PortTakenError,
@@ -942,7 +945,7 @@ describe("an engine held closed past its copy's date", () => {
       };
       syncBuiltinESMExports();
       onTestFinished(back);
-      return { why: "no-copy", copy: [name, link] };
+      return { why: "blocked", copy: [name, link] };
     },
   };
   for (const [way, make] of Object.entries(ways)) {
@@ -1352,6 +1355,39 @@ function holdFile(...helds: Held[]): () => void {
   return free;
 }
 
+/**
+ * Has the system refuse one single look at a file: the `nth` at one named `name`, of its content or of
+ * what it is. Gives whether it came to that.
+ */
+function failOnce(name: RegExp, nth: number): () => boolean {
+  const { readFileSync, lstatSync } = fs;
+  let looks = 0;
+  const look = (path: unknown) => {
+    if (!name.test(basename(String(path))) || (looks += 1) !== nth) return;
+    throw Object.assign(new Error("EBUSY: open"), { code: "EBUSY", syscall: "open", path });
+  };
+  const free = () => {
+    Object.assign(fs, { readFileSync, lstatSync });
+    syncBuiltinESMExports();
+  };
+  Object.assign(fs, {
+    readFileSync: (...args: Parameters<typeof readFileSync>) => {
+      look(args[0]);
+      return readFileSync(...args);
+    },
+    lstatSync: (...args: Parameters<typeof lstatSync>) => {
+      look(args[0]);
+      return lstatSync(...args);
+    },
+  });
+  syncBuiltinESMExports();
+  onTestFinished(free);
+  return () => {
+    free();
+    return looks >= nth;
+  };
+}
+
 const NOTE = /^engine-start\.json$/;
 const COPY = /^record\.before-schema-/;
 const LIST = /^record-copies\.json$/;
@@ -1385,7 +1421,7 @@ describe("a start after an update while another program holds a file it needs", 
       expect(engine.held).toEqual({ why: "blocked" });
       const { words, json } = await statusSaid(home);
       expect(words).toBe(
-        `The engine 2.0.0 is not open to apps. ${inUse(home, name)} Your record is safe, and the engine is staying closed until it can go on. It tries again by itself every two minutes.\n`,
+        `The engine 2.0.0 is not open to apps. ${inUse(home, name)} Your record is safe, and the engine is staying closed until it can go on. It tries again by itself every five minutes.\n`,
       );
       expect(json.held).toMatchObject({ why: "blocked", service: true });
       await engine.close();
@@ -1397,6 +1433,211 @@ describe("a start after an update while another program holds a file it needs", 
       expect(next.why).toBe(times === 1 ? undefined : "failing");
     });
   }
+
+  for (const [what, file] of [
+    ["start", ATTEMPT_FILE],
+    ["switch", SWITCH_FILE],
+    ["way back", BACK_FILE],
+  ] as const) {
+    it(`#5672: a finished update opens although the note of its ${what} can't be read, and one not finished waits`, () => {
+      const { home, record } = oldHome();
+      const made = endedStarts(home, 1);
+      const pending = { from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE };
+      if (file === SWITCH_FILE) writeSwitch(pending);
+      if (file === BACK_FILE) writeBack(pending);
+      const only = new RegExp(`^${file.replaceAll(".", "\\.")}$`);
+      const free = holdFile(["read", only], ["remove", only]);
+      for (const now of [2, 3])
+        expect(heldAt(home, { version: "2.0.0", now })).toMatchObject({
+          why: "blocked",
+          detail: inUse(home, file),
+        });
+      expect(undecided(record)).toEqual([SCHEMA_VERSION, BEFORE]);
+      const db = new DatabaseSync(record);
+      markOpened(db, SCHEMA_VERSION);
+      db.close();
+      for (const now of [4, 5]) expect(heldAt(home, { version: "2.0.0", now }).mode).toBe("open");
+      free();
+      if (file === ATTEMPT_FILE) expect(readAttempt(home)).toEqual(made);
+      expect(heldAt(home, { version: "2.0.0", now: 6 }).mode).toBe("open");
+      expect(readAttempt(home)).toBeUndefined();
+    });
+  }
+
+  for (const [who, times, start] of [
+    ["a first start", 0, { version: "2.0.0", now: 9 }],
+    ["the same version again", 1, { version: "2.0.0", now: 9 }],
+    ["the version that failed three times", 3, { version: "2.0.0", now: 9 }],
+    ["another version", 1, { version: "2.0.1", now: 9 }],
+    ["the version before", 1, OLDER],
+  ] as const) {
+    it(`#5672: one look that fails, whichever it is, never opens an unfinished update or loses its way back: ${who}`, () => {
+      const looks: Record<string, number> = {};
+      const { record: older, before } = oldHome();
+      for (const [what, name] of [
+        ["note", NOTE],
+        ["switch", /^update-switch\.json$/],
+        ["back", /^update-back\.json$/],
+        ["list", LIST],
+        ["copy", COPY],
+        ["link", /^\.record-copy-id-/],
+        ["temporary file", /^\.record-copy-[0-9a-f]{12}$/],
+      ] as const) {
+        for (let nth = 1; ; nth += 1) {
+          const home = join(tempDir("held-"), "h");
+          mkdirSync(home, { mode: 0o700 });
+          const record = join(home, "record.sqlite");
+          copyFileSync(older, record);
+          if (times > 0) endedStarts(home, times);
+          const switched = (to: string) =>
+            writeSwitch({ from: "1.0.0", to, kept: undefined, home, schema: BEFORE });
+          switched(start === OLDER ? "2.0.0" : start.version);
+          const free = failOnce(name, nth);
+          const said = heldAt(home, start);
+          if (!free()) break;
+          looks[what] = nth;
+          const at = `${what}, look ${nth}: ${said.mode} ${said.why ?? ""}`;
+          expect(said, at).not.toHaveProperty("copyGone");
+          // Open only as it was before the update, and never as the update left it.
+          expect(markAt(record), at).toBe(BEFORE);
+          if (said.mode === "open") expect(schemaAt(record), at).toBe(BEFORE);
+          // The version before still has every row, or puts it back now.
+          switched(readAttempt(home)?.version ?? "2.0.0");
+          if (schemaAt(record) === SCHEMA_VERSION) expect(backAt(home, OLDER), at).toBe("restored");
+          expect(rowsAt(record), at).toEqual(before);
+        }
+      }
+      // Each note is read once for one decision; the version before decides again on what it put back.
+      const once = start === OLDER ? 2 : 1;
+      expect([looks.note, looks.back]).toEqual([once, once]);
+      if (start !== OLDER) expect(looks.switch).toBe(1);
+      // The same version goes on from the changed record, and looks at no copy.
+      const again = times === 1 && start.version === "2.0.0";
+      for (const what of ["list", "copy", "link"])
+        if (again) expect(looks[what], what).toBeUndefined();
+        else expect(looks[what], what).toBeGreaterThan(1);
+    }, 120_000);
+  }
+
+  it("#5672: doesn't write over a list of copies it couldn't read", () => {
+    const { home } = oldHome();
+    const made = endedStarts(home, 1);
+    const list = readFileSync(join(home, WRITTEN_FILE), "utf8");
+    // Read by nobody, and free to be written over.
+    const free = holdFile(["read", LIST]);
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    expect(() => copyWith(db, home, 5)).toThrow("EBUSY");
+    db.close();
+    free();
+    expect(readFileSync(join(home, WRITTEN_FILE), "utf8")).toBe(list);
+    expect(isOwnCopy(home, made.copy)).toBe(true);
+  });
+
+  it("#5672: the app and `status` of a version before are told it is busy, not that the data was put back", async () => {
+    const { home } = oldHome();
+    endedStarts(home, 1);
+    const raw = () =>
+      new Promise<Record<string, unknown>>((resolve, reject) => {
+        const socket = connectTcp(controlPath(home));
+        let said = "";
+        socket.on("data", (chunk: Buffer) => void (said += chunk.toString("utf8")));
+        socket.on("error", reject);
+        socket.on("end", () => resolve(JSON.parse(said) as Record<string, unknown>));
+        socket.write('{"request":"status"}\n');
+      });
+    // As 0.2.99 reads it: `closedAs` in the app's host, and in the engine `closedLine` and `ask`.
+    const olderApp = (said: Record<string, unknown>) => {
+      switch (said.reason) {
+        case "starting":
+        case "settling":
+          return "starting";
+        case "held":
+          return "held, and offers Go back";
+        case "malformed":
+        case "unknown request":
+          return "too-old";
+        default:
+          return "no-answer";
+      }
+    };
+    const olderStatus = (said: Record<string, unknown>) =>
+      said.reason === "settling" || said.reason === "held"
+        ? "It says what it takes this for, and how to go back."
+        : said.reason === "busy"
+          ? "The engine is busy; try again in a moment."
+          : `The engine refused: ${String(said.reason)}.`;
+    const free = holdFile(["read", NOTE]);
+    const engine = await startEngine(options(home, { clock: manualClock(), runsOnItsOwn: true }));
+    onTestFinished(() => engine.close());
+    const said = await raw();
+    expect(said).toMatchObject({ ok: false, version: "2.0.0", why: "blocked", service: true });
+    expect(olderApp(said)).toBe("no-answer");
+    expect(olderStatus(said)).toBe("The engine is busy; try again in a moment.");
+    // This version's own readers get all of it.
+    expect(await status(home)).toMatchObject({
+      reason: "held",
+      why: "blocked",
+      detail: inUse(home, ATTEMPT_FILE),
+    });
+    await engine.close();
+    free();
+    // A reason they know is sent as it always was.
+    for (let now = 2; now <= MAX_FAILED_STARTS; now += 1) heldAt(home, { version: "2.0.0", now });
+    const failing = await startEngine(options(home, { clock: manualClock() }));
+    onTestFinished(() => failing.close());
+    const known = await raw();
+    expect(known).toMatchObject({ reason: "held", why: "failing" });
+    expect(olderApp(known)).toBe("held, and offers Go back");
+  });
+
+  it("#5672: says in whole sentences what an error without a code kept it from, and tells a note from a copy", async () => {
+    const plain = (call: "renameSync" | "linkSync") => {
+      const real = fs[call];
+      const free = () => {
+        Object.assign(fs, { [call]: real });
+        syncBuiltinESMExports();
+      };
+      Object.assign(fs, {
+        [call]: (from: string, to: string) => {
+          if (NOTE.test(basename(to)) || COPY.test(basename(to))) throw new Error("No.");
+          real(from, to);
+        },
+      });
+      syncBuiltinESMExports();
+      onTestFinished(free);
+      return free;
+    };
+    for (const [call, why, detail, words] of [
+      [
+        "renameSync",
+        "blocked",
+        "The engine's note of this start couldn't be written.",
+        "The engine 2.0.0 is not open to apps. The engine's note of this start couldn't be written. Your record is safe, and the engine is staying closed until it can go on. Once that is fixed, start it again.\n",
+      ],
+      [
+        "linkSync",
+        "no-copy",
+        "The copy couldn't be written.",
+        "The engine 2.0.0 is not open to apps. It could not keep a copy of its record before changing it, so it is staying closed and the update wasn't installed. The copy couldn't be written. To go back to the version before, run `clawtrate-engine update --back`.\n",
+      ],
+    ] as const) {
+      const { home, record } = oldHome();
+      const free = plain(call);
+      const held = await startEngine(options(home, { clock: manualClock() }));
+      onTestFinished(() => held.close());
+      expect(await status(home)).toMatchObject({ why, detail });
+      expect((await statusSaid(home)).words).toBe(words);
+      await held.close();
+      free();
+      expect(schemaAt(record)).toBe(BEFORE);
+    }
+    // An engine from before says a code, or a part of a sentence: it stands in brackets, as it did.
+    const older = { ok: false, reason: "held", why: "no-copy", version: "1.9.0" } as const;
+    for (const detail of ["EACCES", "the copy could not be written"])
+      expect(closedLine({ ...older, detail })).toContain(
+        `before changing it (${detail}), so it is staying closed and the update wasn't installed. To go`,
+      );
+  });
 
   it("#5672: tells a file it isn't allowed to use from one another program has", () => {
     const { home } = oldHome();

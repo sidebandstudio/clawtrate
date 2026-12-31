@@ -26,6 +26,7 @@ import { UnreadableAnswerError } from "../src/control-client.ts";
 import { macUnitEnv } from "../src/mac-unit.ts";
 import { CLOSED_MS } from "../src/record-switch.ts";
 import { Refusal, refusalOf } from "../src/refusal.ts";
+import { BLOCKED_MS } from "../src/serve.ts";
 import { PortTakenError } from "../src/start.ts";
 import {
   rotateServiceLog,
@@ -1449,6 +1450,29 @@ describe("a service whose engine stays closed to apps", () => {
       },
     );
   }
+});
+
+describe("a service whose engine a file keeps closed", () => {
+  it("#5672: is started again each time it ends to look again, however many starts failed just before", async () => {
+    const s = stand("linux");
+    await runService(s.options(["install", "--home", s.home]));
+    const written = readFileSync(s.file, "utf8");
+    const set = (name: string) => Number(new RegExp(`^${name}=(\\d+)$`, "m").exec(written)![1]);
+    const [within, most] = [set("StartLimitIntervalSec"), set("StartLimitBurst")];
+    // As systemd counts: from the first start on, until that long has passed since it.
+    for (let failed = 0; failed < most; failed += 1) {
+      let now = 0;
+      let first = 0;
+      let counted = 0;
+      for (let start = 0; start < failed + 3 * most; start += 1) {
+        if (counted === 0 || now > first + within) [first, counted] = [now, 0];
+        counted += 1;
+        expect(counted, `start ${start} after ${failed} that failed`).toBeLessThanOrEqual(most);
+        // Those that failed ended at once; from then on each is kept closed by the file.
+        now += (start < failed ? 0 : BLOCKED_MS / 1000) + set("RestartSec");
+      }
+    }
+  });
 });
 
 describe("a service whose port is taken", () => {

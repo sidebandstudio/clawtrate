@@ -33,6 +33,7 @@ import {
   rootRefused,
   rotateServiceLog,
   SERVICE_ENV,
+  START_LIMIT_S,
   typedProgram,
   type ServiceState,
 } from "./service.ts";
@@ -305,9 +306,10 @@ export function servedProgram(
 
 /**
  * How long an engine its service runs stays up with its record blocked (`HeldWhy`) before it ends for
- * the service to start it again: past the five starts in five minutes systemd gives up after.
+ * the service to start it again. Longer than all the time systemd counts starts over, so that its next
+ * start is the first of a new count, however many failed just before this one.
  */
-const BLOCKED_MS = 2 * 60_000;
+export const BLOCKED_MS = (START_LIMIT_S + 10) * 1000;
 const BLOCKED_AGAIN = "The engine ends to look again at what kept it closed.";
 
 /** Starts the engine in its home and keeps it running until `stop` aborts. */
@@ -1186,7 +1188,8 @@ export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRA
   }
   const named = typeof detail === "string" && detail !== "";
   const told = named ? detail : "it ended before it said why";
-  const why = /[.!?]$/.test(told) ? told : `${told}.`;
+  const whole = /[.!?]$/.test(told);
+  const why = whole ? told : `${told}.`;
   // A start after a hold tries again: for an engine its service runs, `service install` restarts
   // it. One started any other way has no command that does, so none is said.
   const again =
@@ -1198,12 +1201,14 @@ export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRA
     // Nothing is decided yet, and the version before would meet the same: no way back is named.
     const next =
       service === true
-        ? " It tries again by itself every two minutes."
+        ? " It tries again by itself every five minutes."
         : " Once that is fixed, start it again.";
     return `The engine ${String(version)} is not open to apps. ${why} Your record is safe, and the engine is staying closed until it can go on.${next}\n`;
   }
   if (said.why === "no-copy") {
-    return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it, so it is staying closed and the update wasn't installed.${named ? ` ${why}` : ""}${again}${back}\n`;
+    // An engine from before said an error's code alone, or a part of a sentence.
+    const [inside, after] = !named ? ["", ""] : whole ? ["", ` ${told}`] : [` (${told})`, ""];
+    return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it${inside}, so it is staying closed and the update wasn't installed.${after}${again}${back}\n`;
   }
   if (copyGone === true) {
     // The version before can't read the record as it is, so `update --back` is refused, and `update`

@@ -292,7 +292,7 @@ const STATES: {
     name: "held-blocked",
     foot: "Not connected",
     title: "Your bots on this Mac couldn't finish updating",
-    line: "A file the update needs is in use by another program, or can't be changed. Your data is safe. Restart this Mac, then press Try again.",
+    line: "Another program is using ~/.clawtrate-engine/engine-start.json. Your data is safe. The update tries again by itself every five minutes. If this keeps happening, restart this Mac.",
     buttons: ["Try again", "Open without them"],
   },
   {

@@ -112,7 +112,13 @@ export function backgroundEngineOf(background: string): BackgroundEngine | null 
   if (name === "held-by-hand") return held;
   if (name === "held-no-copy") return { ...goesBack, why: "no-copy" };
   if (name === "held-copy-gone") return { state: "held", version: "1.5.0", app };
-  if (name === "held-blocked") return { ...held, why: "blocked" };
+  if (name === "held-blocked")
+    return {
+      ...held,
+      why: "blocked",
+      retries: true,
+      reason: "Another program is using ~/.clawtrate-engine/engine-start.json.",
+    };
   if (name === "going-back") return { ...goesBack, update: { state: "running", back: true } };
   if (name === "back-failed")
     return { ...goesBack, update: { state: "failed", back: true, why: "rolled-back" } };

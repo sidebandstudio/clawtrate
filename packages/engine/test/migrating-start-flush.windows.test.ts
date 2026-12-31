@@ -5,7 +5,7 @@
 // after the copy and before the migration: the app said it couldn't start, every time. The calls
 // are recorded as they happen, each still made, so the check fails on every system, and Windows'
 // refusal is played on every system too. A flush that fails, of the copy or of the note, holds the
-// record as it was before the migration (`no-copy`), and the next start that can write both finishes.
+// record as it was before the migration (`no-copy`, `blocked`), and the next start that can write both finishes.
 import { mkdirSync, readdirSync } from "node:fs";
 import type * as NodeFs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
@@ -239,13 +239,13 @@ describe("a start that migrates its record, as the app's engine starts", () => {
     let failing = true;
     recordCalls((name) => (failing && name.startsWith(`${ATTEMPT_FILE}.`) ? "EIO" : undefined));
     const notes = () => readdirSync(home).filter((name) => name.startsWith(ATTEMPT_FILE));
-    // Each start, the note refused again: held, as one whose copy can't be made, never migrated.
+    // Each start, the note refused again: held and never migrated. Its copy was made.
     for (const now of [1, 2]) {
       const held = openForStart(home, { version: "2.0.0", now });
       try {
         expect(held).toMatchObject({
           mode: "held",
-          why: "no-copy",
+          why: "blocked",
           detail: UNREAD(home),
           schema: BEFORE,
         });

@@ -251,11 +251,11 @@ describe("#312: a start of the app's engine that migrates an older record", () =
     for (const at of [1, 2]) {
       const clock = manualClock();
       clock.jump(at);
-      // Held, as a start whose copy can't be made: never migrated, and nothing counted.
+      // Held, and not for want of a copy: never migrated, and nothing counted.
       const held = await start(home, clock).catch((error: unknown) => error);
       expect(held).toBeInstanceOf(EngineHeldError);
       expect(held).toMatchObject({
-        why: "no-copy",
+        why: "blocked",
         detail: expect.stringContaining(join(home, ATTEMPT_FILE)),
       });
       expect(schemaOf(record)).toEqual({ schema: BEFORE, opened: BEFORE });

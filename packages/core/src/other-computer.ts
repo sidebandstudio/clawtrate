@@ -44,6 +44,10 @@ export type BackgroundEngine = {
    * can't read or change a file it needs.
    */
   why?: "failing" | "no-copy" | "blocked";
+  /** Held as `blocked`: which file, in a sentence of the engine's. */
+  reason?: string;
+  /** The same: it tries again by itself, every few minutes. */
+  retries?: true;
   /** Open: whether it lets devices in. */
   sharing?: boolean;
   /**

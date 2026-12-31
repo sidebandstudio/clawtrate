@@ -1918,6 +1918,8 @@ const connection = object<ConnectionState>()({
     state: ENUM,
     version: NAME,
     why: ENUM,
+    reason: text(MAX_MESSAGE_LINE_CHARS),
+    retries: FLAG,
     sharing: FLAG,
     service: FLAG,
     launcher: FLAG,

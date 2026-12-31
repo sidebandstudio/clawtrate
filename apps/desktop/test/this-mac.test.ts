@@ -2406,6 +2406,17 @@ describe("each state the background engine can be in", () => {
       { state: "held", version: "2.0.0", why: "blocked", stays: true },
     ],
     [
+      "held closed by a file it names, with a service that tries again",
+      {
+        ...{ ok: false, reason: "busy", closed: "held", why: "blocked", version: "2.0.0" },
+        ...{ service: true, detail: `Another program is using ${"a".repeat(600)}.` },
+      },
+      {
+        ...{ state: "held", version: "2.0.0", why: "blocked", stays: true, retries: true },
+        reason: `Another program is using ${"a".repeat(475)}`,
+      },
+    ],
+    [
       "too old to say which it is",
       { ok: true, port: 1, version: "0.1.0" },
       { state: "too-old", version: "0.1.0" },
@@ -3193,7 +3204,12 @@ describe("starting and updating this Mac's background engine", () => {
 
   it.each([
     ["#5673", "its copy is gone", { why: "failing", copyGone: true }, {}],
-    ["#5672", "a file is in the way", { why: "blocked" }, { why: "blocked" }],
+    [
+      "#5672",
+      "a file is in the way",
+      { why: "blocked", service: true },
+      { why: "blocked", reason: "Words of its own.", retries: true },
+    ],
   ] as const)(
     "%s: Go back isn't offered while %s, and one from a page already open runs nothing",
     async (_issue, _when, said, why) => {

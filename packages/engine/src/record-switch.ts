@@ -25,7 +25,6 @@ import {
   fsyncSync,
   lstatSync,
   openSync,
-  readFileSync,
   renameSync,
   rmSync,
   statSync,
@@ -44,12 +43,12 @@ import {
 import { openHomeRecord } from "./home.ts";
 import {
   blockedBy,
-  checkReadable,
   CopyGoneError,
   copyWith,
   isCopyOf,
   isOwnCopy,
   nameAgain,
+  readSaid,
   RECORD,
   isFull,
   type Needed,
@@ -60,7 +59,6 @@ import {
   roomFor,
   schemaOf,
   SWITCH_FILE,
-  WRITTEN_FILE,
 } from "./record-copy.ts";
 import { HomeInUseError } from "./home.ts";
 import {
@@ -154,12 +152,18 @@ function writeWhole(path: string, value: object): void {
   }
 }
 
-function readJson(path: string): Record<string, unknown> | undefined {
+/** The fields of the note at `path`; undefined for none. Throws when it can't be read now. */
+function readNote(path: string): Record<string, unknown> | undefined {
+  const said = readSaid(path);
+  return typeof said === "object" && said !== null && !Array.isArray(said)
+    ? (said as Record<string, unknown>)
+    : undefined;
+}
+
+/** What `read` gives, or undefined when the note can't be read: for what no decision rests on. */
+function ifReadable<T>(read: () => T | undefined): T | undefined {
   try {
-    const said: unknown = JSON.parse(readFileSync(path, "utf8"));
-    return typeof said === "object" && said !== null && !Array.isArray(said)
-      ? (said as Record<string, unknown>)
-      : undefined;
+    return read();
   } catch {
     return undefined;
   }
@@ -169,8 +173,11 @@ const isVersion = (value: unknown): value is string =>
   typeof value === "string" &&
   /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(value);
 
-export function readAttempt(home: string): Attempt | undefined {
-  const said = readJson(join(home, ATTEMPT_FILE));
+export const readAttempt = (home: string): Attempt | undefined => ifReadable(() => attemptIn(home));
+
+/** `readAttempt`, which throws when the note is there and can't be read now. */
+function attemptIn(home: string): Attempt | undefined {
+  const said = readNote(join(home, ATTEMPT_FILE));
   if (said === undefined) return undefined;
   const { version, from, to, failures, copy, copyLink, reason, held } = said;
   // Any engine's own version word, a build from source's (`source`) included.
@@ -224,8 +231,9 @@ export interface PendingSwitch {
  */
 export const BACK_FILE = "update-back.json";
 
-const readPending = (path: string): PendingSwitch | undefined => {
-  const said = readJson(path);
+/** The switch noted at `path`; undefined for none. Throws when it can't be read now. */
+const pendingIn = (path: string): PendingSwitch | undefined => {
+  const said = readNote(path);
   if (said === undefined) return undefined;
   const { from, to, kept, home: switched, schema, migrates } = said;
   if (!isVersion(from) || !isVersion(to) || (kept !== undefined && !isVersion(kept))) {
@@ -243,13 +251,27 @@ const readPending = (path: string): PendingSwitch | undefined => {
 };
 
 export const readSwitch = (home: string): PendingSwitch | undefined =>
-  readPending(join(home, SWITCH_FILE));
+  ifReadable(() => pendingIn(join(home, SWITCH_FILE)));
 export const writeSwitch = (pending: PendingSwitch): void =>
   writeWhole(join(pending.home, SWITCH_FILE), pending);
 export const readBack = (home: string): PendingSwitch | undefined =>
-  readPending(join(home, BACK_FILE));
+  ifReadable(() => pendingIn(join(home, BACK_FILE)));
 export const writeBack = (pending: PendingSwitch): void =>
   writeWhole(join(pending.home, BACK_FILE), pending);
+
+/** The notes of an update a start decides by, each as it was in the one read of it. */
+interface Notes {
+  found?: Attempt | undefined;
+  pending?: PendingSwitch | undefined;
+  back?: PendingSwitch | undefined;
+}
+
+/** Reads them, once each. Throws when one that is there can't be read: that is never "none". */
+const readNotes = (home: string): Notes => ({
+  found: attemptIn(home),
+  pending: pendingIn(join(home, SWITCH_FILE)),
+  back: pendingIn(join(home, BACK_FILE)),
+});
 
 /** When the switch in `home`, or its being sent back, was written; undefined for neither. */
 export function switchedAt(home: string): number | undefined {
@@ -478,8 +500,6 @@ export function linksAgree(root: string | undefined, version: string): boolean {
  * apps, both looked at again under the record's own lock as it moves.
  */
 export function restoreOwn(home: string, attempt: Attempt, schema: number, now: number): void {
-  // A list that can't be read names no copy, which is not a copy that is gone.
-  checkReadable(home, WRITTEN_FILE);
   restoreRecord(
     home,
     attempt.copy,
@@ -631,7 +651,6 @@ function openOrBlocked(home: string, options: StartOpen, lock: HomeLock): Decide
  */
 function ownCopy(home: string, { copy, copyLink }: Attempt): boolean {
   if (copyLink === undefined) return false;
-  checkReadable(home, WRITTEN_FILE);
   nameAgain(home, copy, copyLink);
   return isOwnCopy(home, copy) && isCopyOf(home, copy, copyLink);
 }
@@ -640,24 +659,26 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const { version, now } = options;
   const reads = options.reads ?? SCHEMA_VERSION;
   const recordPath = join(home, RECORD);
-  // A note that is there and can't be read could name this very record and its copy.
-  unlessBlocked(home, () => {
-    for (const note of [ATTEMPT_FILE, SWITCH_FILE, BACK_FILE]) checkReadable(home, note);
-  });
+  const peek = peekRecord(recordPath);
+  // A record at this version's schema and open to apps has nothing left to decide: a note that can't
+  // be read is then one of an update that is over. Any other could name this very record and its copy.
+  const over = peek !== undefined && peek.schema === reads && peek.opened >= peek.schema;
+  const notes = over
+    ? { found: readAttempt(home), pending: readSwitch(home), back: readBack(home) }
+    : unlessBlocked(home, () => readNotes(home));
+  const { found, pending } = notes;
   // A service start launched through the previous current link can arrive just after the
   // updater lets go of the home. It must not migrate the record we just put back.
-  const back = options.root === undefined ? undefined : readBack(home);
+  const back = options.root === undefined ? undefined : notes.back;
   if (back?.to === version && back.migrates !== false && linksAgree(options.root, back.from))
     throw new Error("The engine has returned to its previous version.");
-  const found = readAttempt(home);
   let mine = found?.version === version && found.to === reads ? found : undefined;
   // A start after one that held the record closed is a deliberate restart: it tries again. Its note
   // says so once it is written again, before anything migrates.
   if (mine?.held === true) mine = { ...mine, failures: 0, held: false };
-  const peek = peekRecord(recordPath);
   if (peek !== undefined && peek.schema > reads) {
     try {
-      backFromNewer(home, options, lock);
+      backFromNewer(home, options, lock, undefined, notes);
     } catch (error) {
       throw blocked(error, home);
     }
@@ -729,7 +750,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       try {
         clearEarlierAnswers(record, recordPath, notAnew);
       } catch (error) {
-        throw noCopy(error, home, "the record could not be made ready to copy");
+        throw noCopy(error, home, "The record couldn't be made ready to copy.");
       }
       // A start that repeats reuses the copy from before the first migration, never a newer one.
       const own = mine !== undefined && unlessBlocked(home, () => ownCopy(home, mine!));
@@ -742,7 +763,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
           copyLink = made.link;
           removalSeam.after?.("copied");
         } catch (error) {
-          throw noCopy(error, home, "the copy could not be written");
+          throw noCopy(error, home, "The copy couldn't be written.");
         }
       }
       attempt = {
@@ -757,15 +778,15 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       };
       // Nothing migrates without its note: a start that failed after it could neither count the
       // failure nor put this copy back. One whose note can't be written holds the record as it is,
-      // as one whose copy can't be, and a restart tries again. A note there already that can't be
-      // replaced blocks the version before too, so then it is not said to have no copy.
+      // and the next start tries again. It has its copy, so it is not said to have none, but where
+      // the disk is full: room is what both need.
       try {
         writeAttempt(home, attempt);
       } catch (error) {
+        const unwritten = "The engine's note of this start couldn't be written.";
+        if (isFull(error)) throw noCopy(error, home, unwritten);
         const problem = blocked(error, home);
-        throw found !== undefined && problem instanceof HeldStart
-          ? problem
-          : noCopy(error, home, "the note of the start could not be written");
+        throw problem instanceof HeldStart ? problem : new HeldStart("blocked", unwritten);
       }
       // Persist the result before migration. An interrupted attempt may already have blanked the
       // rows, so count its durable change mark too, even when this pass found nothing more to do.
@@ -793,7 +814,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   try {
     // An earlier start had no room for it, or it failed there: once at each start, before any app.
     // Not at the restart of an update that doesn't migrate, which waits a minute at most for it.
-    if (readSwitch(home)?.migrates !== false) finishEarlierAnswers(db, recordPath, notAnew);
+    if (pending?.migrates !== false) finishEarlierAnswers(db, recordPath, notAnew);
     const schema = schemaOf(db);
     if (mine !== undefined && openedFor(db) < schema && mine.to === schema) {
       // An earlier start of this version migrated it and ended before it committed.
@@ -822,7 +843,6 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
     if (found !== undefined) endIfCan(() => clearAttempt(home));
     // A switch that named this version and is over, its links agreeing: it came back to it with the
     // record its own, or it opened it already.
-    const pending = readSwitch(home);
     if (
       pending !== undefined &&
       (pending.from === version || (pending.to === version && pending.migrates !== false)) &&
@@ -871,6 +891,8 @@ export function backFromNewer(
   _lock: HomeLock,
   // An update puts the copy back before the links move. Keep its switch through that step.
   returning?: PendingSwitch,
+  // As the start that found the record too new read them. One that can't be read stops this.
+  notes = readNotes(home),
 ): "restored" {
   const { version, now } = options;
   const reads = options.reads ?? SCHEMA_VERSION;
@@ -884,8 +906,8 @@ export function backFromNewer(
   } finally {
     db.close();
   }
-  const pending = returning ?? readSwitch(home);
-  const made = readAttempt(home);
+  const pending = returning ?? notes.pending;
+  const made = notes.found;
   const switched =
     pending === undefined || (pending.from === version && pending.to === made?.version);
   if (
@@ -904,7 +926,7 @@ export function backFromNewer(
     return "restored";
   }
   // The switch, or, retired by `to` at its commit, the update's own note of sending it back.
-  const named = pending ?? readBack(home);
+  const named = pending ?? notes.back;
   if (schema > reads && marked && named?.from === version && options.root !== undefined) {
     pointLink(options.root, "previous", version);
     pointLink(options.root, "current", named.to);
