@@ -29,7 +29,7 @@ import { useNowUntil } from "./bots/UsedUp.tsx";
 import { BriefProposal } from "./brief/Proposal.tsx";
 import { useContext } from "react";
 import { googleBotRow, OpenSettings } from "./settings-close.ts";
-import { useBridge, useClawtrateSelector } from "./bridge.tsx";
+import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import { useCardEnv, useMinuteClock } from "./cards/context.tsx";
 import { machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
@@ -218,7 +218,8 @@ function GoogleAccess({
       ((now.google?.groups.length ?? 0) > 0 || (state.connections?.accounts.length ?? 0) > 0)
     );
   };
-  const choose = useClawtrateSelector(available);
+  // Read whole: what the card holds can change after the state did.
+  const choose = available(useClawtrateState());
   return (
     <section className="card request" data-testid="google-access" aria-label="Google access">
       <p className="request-summary">{bot} can't use a Google account yet.</p>
