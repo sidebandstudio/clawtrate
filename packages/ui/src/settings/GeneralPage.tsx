@@ -16,6 +16,7 @@ import { machineName } from "../format.ts";
 import { ABOUT_YOU, ABOUT_YOU_ROW_LINE, factsWord } from "../memory/memory-groups.ts";
 import { useNewestChange } from "../newest-change.ts";
 import { unmarkedChangeWords } from "../others-chat-words.ts";
+import { shortcutKeys } from "../shortcut-keys.ts";
 import { AboutYouIcon } from "./page-icons.tsx";
 import {
   SettingsCard,
@@ -99,7 +100,7 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
   const fixed = onlyReads === true || state.connection.cantSetTurnLimit === true;
   const title = T.title;
   const changedTo = () =>
-    `The reply limit changed to ${minutes} ${minutes === 1 ? "minute" : "minutes"}. Press Return to apply your number or Escape to cancel.`;
+    `The reply limit changed to ${minutes} ${minutes === 1 ? "minute" : "minutes"}. ${shortcutKeys("Press Return to apply your number or Escape to cancel.")}`;
   const commit = (explicit: boolean) => {
     if (draft === null || saving.current === draft || error === CONNECTION_CHANGED) return;
     // A reconnect may refresh only the hello, and only while the original limit still stands.
