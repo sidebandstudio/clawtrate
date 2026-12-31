@@ -1454,6 +1454,8 @@ export function moveLander(options: {
         // A task's notes are named by its task, which has another id here; others keep their name.
         const note = /^memory\/tasks\/([^/]+)\.md$/.exec(sent)?.[1];
         const taskId = note === undefined ? undefined : taskOf(note);
+        // Deleted here once the time had run out, before a person allowed more.
+        if (taskId === undefined && arriving.get(source)?.has(note!)) break;
         const name = taskId === undefined ? sent : `memory/tasks/${taskId}.md`;
         const read = Buffer.from(bytes, "base64");
         if (read.length > BOT_FILE_MAX_BYTES) break;
@@ -1578,7 +1580,6 @@ export function moveLander(options: {
         // moved on here by its owner since: nothing changes.
         if (back(row) || (body.dropped === true && row.arrived)) return said;
         taken("move.arrived", { botId: landing(row), machineId });
-        arriving.delete(source);
         // No more of its chats comes, nor of one deleted before its bot arrived.
         record.view((state) => {
           for (const taskId of carries.keys()) {

@@ -191,7 +191,7 @@ export interface MachineHub {
    * stops, and with this engine.
    */
   bringing(machineId: string): boolean;
-  /** Whether a machine's open link still brings messages of the task. */
+  /** Whether a machine's open link still brings messages of the task, while it is allowed to. */
   chatArriving(taskId: string): boolean;
   /** `listener` is called when an allowance or `bringing` may have changed. */
   subscribe(listener: () => void): () => void;
@@ -1078,8 +1078,9 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     const { id } = body;
     if (!isText(id)) return;
     const answer = (reply: { value: Payload } | { reason: string }): void => {
-      // A refused part ends its move, also while the link stays up.
-      if ("reason" in reply) link.arriving.clear();
+      // A refused part ends its move, also while the link stays up. Once the time ran out nothing
+      // is held, and the list stays: if a person allows more, the rest comes only held again.
+      if ("reason" in reply && reply.reason !== MOVE_NOT_ALLOWED) link.arriving.clear();
       if (!link.closed) link.send({ kind: "move.answer", id, ok: "value" in reply, ...reply });
     };
     const { land } = options;
@@ -1879,6 +1880,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     chatArriving: (taskId) =>
       [...sockets.values()]
         .flatMap((open) => [...open])
+        .filter(({ moves }) => moves !== undefined && moves.until >= Date.now())
         .flatMap(({ arriving }) => [...arriving.values()])
         .some((chats) => [...chats.values()].includes(taskId)),
     subscribe(listener) {

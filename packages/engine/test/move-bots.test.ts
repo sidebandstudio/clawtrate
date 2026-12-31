@@ -3751,9 +3751,14 @@ describe("moving this computer's bots to the engine it joined", () => {
     const remove = (chat: string) => {
       const taskId = record.view((state) => state.taskOfSource(`machine:machine-1:pip:1:${chat}`));
       const payload = { taskId };
-      return record.commit({ id: randomUUID(), kind: "task.delete", payload, at: 2 }).receipt.error;
+      const id = randomUUID();
+      const { receipt } = record.commit({ id, kind: "task.delete", payload, at: 2 });
+      return receipt.error ?? undefined;
     };
-    return { link, remove };
+    /** The name of every file a bot here has. */
+    const files = () =>
+      readdirSync(botsRoot, { recursive: true }).map((path) => basename(String(path)));
+    return { link, remove, files };
   }
 
   it("#6377: with nothing sent after it, a bot's last chat can be deleted once the bot has arrived, also after its move was allowed again", async () => {
@@ -3780,6 +3785,56 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(await part({ part: "file", name: "../one.md", bytes: "" })).toBe(MOVE_NOT_TAKEN);
     expect(remove("one")).toBeUndefined();
   });
+
+  it("#6377: once a bot has arrived over one link, its chats can be deleted while another link that brought them stays open, before and after that one is told so", async () => {
+    const { link, remove } = homeWithLinks();
+    const [first, second] = [link(), link()];
+    await first.brings("one", "two", "three");
+    await first.says("one");
+    await second.brings("one", "two", "three");
+    for (const chat of ["one", "two", "three"]) await second.says(chat);
+    for (const chat of ["two", "three"]) expect(remove(chat)).toBe(CHAT_ARRIVING);
+    expect(await second.part({ part: "arrived", on: [] })).toBe("taken");
+    expect(remove("two")).toBeUndefined();
+    second.close();
+    expect(await first.part({ part: "arrived", on: [] })).toBe("taken");
+    expect(remove("three")).toBeUndefined();
+  });
+
+  it.each([
+    ["notes", { part: "file", name: "memory/tasks/one.md", bytes: "SGku" }],
+    [
+      "messages",
+      {
+        ...{ part: "messages", task: "one", first: true },
+        entries: [{ type: "message", source: "one-1", role: "person", text: "Hi.", at: 1 }],
+      },
+    ],
+  ])(
+    "#6377: once a move's time ran out its chats can be deleted while the link stays open, and if it is allowed again the others are held and the deleted one's %s are refused",
+    async (_what, late) => {
+      const now = Date.now;
+      let ahead = 0;
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => now() + ahead);
+      onTestFinished(() => clock.mockRestore());
+      const { link, remove, files } = homeWithLinks();
+      const { allow, brings, part } = link();
+      await brings("one", "two", "three");
+      expect(remove("one")).toBe(CHAT_ARRIVING);
+      ahead = MOVE_ALLOW_MS - 60_000;
+      expect(remove("one")).toBe(CHAT_ARRIVING);
+      ahead = MOVE_ALLOW_MS + 60_000;
+      expect(remove("one")).toBeUndefined();
+      expect(await part(late)).toBe(MOVE_NOT_ALLOWED);
+      expect(remove("two")).toBeUndefined();
+      allow();
+      expect(remove("three")).toBe(CHAT_ARRIVING);
+      expect(await part(late)).toBe(MOVE_NOT_TAKEN);
+      expect(files()).not.toContain("one.md");
+      // That refusal ended the move.
+      expect(remove("three")).toBeUndefined();
+    },
+  );
 
   it("#6377: another link that brings the same bot without a chat doesn't let that chat go while the first still brings it", async () => {
     const { link, remove } = homeWithLinks();
