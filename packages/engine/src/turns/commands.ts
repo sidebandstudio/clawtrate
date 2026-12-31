@@ -3735,6 +3735,11 @@ export const unsaidLine = (program: string, bot: string): string =>
 export const stoppedUnsaidLine = (program: string, bot: string): string =>
   `${program} stopped before Clawtrate could tell whether ${bot} got this. Check what ${bot} did before you send it again.`;
 
+/** Said of a run with more to save than `UNSAVED_MAX_BYTES`: it is ended, or its last words are lost. */
+export const NOT_SAVED_LINE =
+  "The rest of this run couldn't be saved, so it's missing here. " +
+  "Check what the bot did before you send it again.";
+
 /** Why the steered `message` ends failed: its program is `silent` or `stopped`, or the engine ended. */
 function unsaid(state: StateView, message: Message, why: "silent" | "stopped" | undefined) {
   const turn = state.turn(message.turnId!)!;

@@ -5,10 +5,11 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { expect, it, onTestFinished } from "vitest";
 import { clockTime } from "../src/checkins/commands.ts";
-import { CHECK_BOT_WORDS, CHECK_FIRST, checkBot } from "../src/tools/check-bot.ts";
+import { CHECK_BOT_WORDS, CHECK_FIRST, checkBot, MAYBE_GIVEN } from "../src/tools/check-bot.ts";
 import { createRunChecks, type RunChecks } from "../src/tools/run-checks.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
-import { stoppedUnsaidLine } from "../src/turns/commands.ts";
+import { NOT_SAVED_LINE, stoppedUnsaidLine } from "../src/turns/commands.ts";
+import { rulesNotHeldLine } from "../src/turns/runner.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
 import { connect, SECRET, serve } from "./socket.ts";
@@ -167,8 +168,8 @@ it("#7340: a time limit counts ahead of an older failure and a manual stop does 
   expect(await other.look(other.runs("ada"))).toContain(CHECK_BOT_WORDS.well);
 });
 
-/** Kit's newest failed run, whose card says to check first what Kit did. */
-const CHECKED_FIRST: [string, (e: ReturnType<typeof bench>) => void][] = [
+/** Kit's newest failed run, whose card says to check first what Kit did, and what is said of it. */
+const CHECKED_FIRST: [string, (e: ReturnType<typeof bench>) => void, string?][] = [
   [
     "the program ended before it showed that it had the message",
     (e) => {
@@ -178,6 +179,16 @@ const CHECKED_FIRST: [string, (e: ReturnType<typeof bench>) => void][] = [
       const said = { failureMessage: line, failureDetail: line };
       e.fails(turnId, { failureKind: "process-ended", ...said });
     },
+  ],
+  [
+    "the rest of a run couldn't be saved",
+    (e) => {
+      const turnId = e.runs("kit");
+      e.commit("turn.hand", { turnId, told: [] });
+      e.fails(turnId, { failureKind: "other", failureMessage: NOT_SAVED_LINE });
+    },
+    // It surely had the message.
+    `reason. ${CHECK_FIRST}`,
   ],
   ...([{ silent: true }, { stopped: true }, {}] as const).map(
     (why): [string, (e: ReturnType<typeof bench>) => void] => [
@@ -196,7 +207,7 @@ const CHECKED_FIRST: [string, (e: ReturnType<typeof bench>) => void][] = [
 
 it.each(CHECKED_FIRST)(
   "#6186: when %s, it passes on to check first what the bot did, whatever it finds",
-  async (_, fails) => {
+  async (_, fails, told = `${MAYBE_GIVEN} ${CHECK_FIRST}`) => {
     const e = bench();
     fails(e);
     const turnId = e.runs("ada");
@@ -204,7 +215,7 @@ it.each(CHECKED_FIRST)(
     const says = async (next: string) => {
       const said = await e.look(turnId);
       expect(said).toContain(next);
-      expect(said).toContain(CHECK_FIRST);
+      expect(said.replace(/\n/gu, " ")).toContain(told);
       expect(said).not.toMatch(/Try again/u);
     };
     await says("Tell the person what you found.");
@@ -233,6 +244,25 @@ it("#6186: any other failure still leaves Try again to the person", async () => 
     expect(said).toContain(CHECK_BOT_WORDS.unclear);
     expect(said).not.toContain(CHECK_FIRST);
   }
+});
+
+it.each([
+  ["a rule its program can't hold", rulesNotHeldLine("codex", ["using Write"])],
+  [
+    "a Google account it may have seen",
+    "Kit may have seen your calendar, so it can't run on Codex. Choose another agent.",
+  ],
+])("#6186: a run that %s stopped before it began leaves Try again too", async (_, line) => {
+  const e = bench();
+  e.commit("message.send", { taskId: e.main("kit"), text: "Go on." });
+  const turnId = e.record.snapshot(e.main("kit")).turns.at(-1)!.id;
+  e.fails(turnId, { failureKind: "other", failureMessage: line, failureDetail: line });
+  expect(e.record.view((state) => state.turn(turnId))).toMatchObject({
+    ...{ status: "failed", startedAt: null, handed: false, failureDetail: line },
+  });
+  const said = await e.look(e.runs("ada"));
+  expect(said).toContain(CHECK_BOT_WORDS.unclear);
+  expect(said).not.toContain(CHECK_FIRST);
 });
 
 it("#1649: a bot that can't start a run at all is told as wrong, by its reason, with no run that failed", async () => {

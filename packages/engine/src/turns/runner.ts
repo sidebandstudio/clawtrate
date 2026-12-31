@@ -150,6 +150,7 @@ import { notYetLine, notYetThere } from "../bots/ask-words.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
 import {
   NOT_AS_IT_RAN,
+  NOT_SAVED_LINE,
   personCanSendAgain,
   runsWithoutModel,
   saysNo,
@@ -223,10 +224,6 @@ export const WRITE_AGAIN_MS = 1000;
 export const SAVED_AT_ONCE = 50;
 /** What waits for the record to take it, of all runs together, is at most this long, in bytes. */
 export const UNSAVED_MAX_BYTES = 16 * 1024 * 1024;
-/** Said of a run that had more to save than that: it is ended, or its last words are lost. */
-export const NOT_SAVED_LINE =
-  "The rest of this run couldn't be saved, so it's missing here. " +
-  "Check what the bot did before you send it again.";
 /** A handoff is already committed. Give the program this long to identify its completed call. */
 const HANDOFF_RECEIPT_MS = 2000;
 /** How a program names a tool of the engine's own server, before the tool's own name. */
