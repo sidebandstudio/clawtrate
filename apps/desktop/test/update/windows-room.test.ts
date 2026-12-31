@@ -1,13 +1,12 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, win32 } from "node:path";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as tree from "../../src/main/update-tree-fs.ts";
 import {
   installerSizes,
   noRoomWords,
   updateShortfall,
-  windowsShortfall,
   type Drive,
 } from "../../src/main/update/windows-room.ts";
 
@@ -74,7 +73,6 @@ beforeEach(() => {
   sized(1);
 });
 afterEach(() => {
-  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -160,19 +158,6 @@ it("#8655: this computer's drives can be read", async () => {
   const free = vi.fn<Drive>(async () => ({ id: 1, free: 0 }));
   const { drive } = (await look(free))!;
   expect(drive).toMatch(process.platform === "win32" ? /^[a-z]:$/i : /^\/$/);
-});
-
-it("#8655: the running app's folder is looked at, and TMP before TEMP as the installer does", async () => {
-  const read = vi.fn<Drive>(async () => ({ id: 1, free: Number.MAX_SAFE_INTEGER }));
-  vi.stubEnv("TEMP", "second");
-  vi.stubEnv("TMP", "first");
-  await windowsShortfall(installer, read);
-  vi.stubEnv("TMP", "");
-  await windowsShortfall(installer, read);
-  const running = win32.dirname(process.execPath);
-  expect(read.mock.calls).toEqual([["first"], [running], ["second"], [running]]);
-  vi.stubEnv("TEMP", "");
-  expect(await windowsShortfall(installer, async () => ({ id: 1, free: 0 }))).toBeNull();
 });
 
 it.each([

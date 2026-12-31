@@ -145,17 +145,6 @@ export async function updateShortfall(
   }
 }
 
-/** For the running app. The installer takes its temporary folder as Windows gives it: TMP first. */
-export async function windowsShortfall(
-  installer: string,
-  read: Drive = drive,
-): Promise<Shortfall | null> {
-  const temporary = process.env.TMP || process.env.TEMP;
-  return temporary
-    ? updateShortfall(installer, win32.dirname(process.execPath), temporary, read)
-    : null;
-}
-
 /** Rounded up to 50 MB, which also holds the installer's own small files. */
 const STEP = 50 * 1024 * 1024;
 

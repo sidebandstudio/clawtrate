@@ -12,7 +12,7 @@ import type { MenuItemConstructorOptions, MessageBoxOptions, Rectangle } from "e
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { duplexPair } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
@@ -3381,16 +3381,26 @@ describe("leaving Clawtrate on Windows", () => {
 
   it("#8655: Restart to Update says how much to free when the update doesn't fit, and holds nothing", async () => {
     const room = await import("../src/main/update/windows-room.ts");
-    const look = vi.spyOn(room, "windowsShortfall").mockResolvedValue(null);
-    onTestFinished(() => look.mockRestore());
+    const look = vi.spyOn(room, "updateShortfall").mockResolvedValue(null);
+    onTestFinished(() => {
+      look.mockRestore();
+      vi.unstubAllEnvs();
+    });
     const { window, options } = await onWindows();
+    vi.stubEnv("TEMP", "second");
+    vi.stubEnv("TMP", "first");
     const file = { path: "setup.exe" } as Parameters<NonNullable<typeof options.hasRoom>>[0];
     expect(await options.hasRoom!(file)).toBe(true);
     expect(recorded.sheet).not.toHaveBeenCalled();
     look.mockResolvedValue({ drive: "C:", bytes: 120 * 1024 * 1024 });
     // Answered while its words still show.
     expect(await options.hasRoom!(file)).toBe(false);
-    expect(look).toHaveBeenLastCalledWith("setup.exe");
+    const running = dirname(process.execPath);
+    expect(look).toHaveBeenLastCalledWith("setup.exe", running, "first");
+    vi.stubEnv("TMP", "");
+    look.mockResolvedValue(null);
+    await options.hasRoom!(file);
+    expect(look).toHaveBeenLastCalledWith("setup.exe", running, "second");
     expect(recorded.sheet).toHaveBeenCalledExactlyOnceWith(
       window,
       expect.objectContaining({
