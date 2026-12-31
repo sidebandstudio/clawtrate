@@ -211,7 +211,10 @@ export function page(
     .all(taskId, before, limit + 1);
   const messages = toMessages(db, rows.slice(0, limit).reverse());
   const ids = JSON.stringify(messages.map((message) => message.id));
-  const turnIds = JSON.stringify(messages.map((message) => message.turnId));
+  // A plan's card says which of its steps were stopped, which the run that showed it keeps.
+  const turnIds = JSON.stringify(
+    messages.map(({ line, turnId }) => (line?.kind === "team-plan" ? line.turnId : turnId)),
+  );
   const turns = stmt(
     db,
     `${TURNS} WHERE task_id = ? AND (message_id IN (SELECT value FROM json_each(?))

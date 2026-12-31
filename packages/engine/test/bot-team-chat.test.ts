@@ -1728,6 +1728,27 @@ describe("reviewing a team's plan", () => {
     expect(e.atWork()).toEqual([]);
   });
 
+  it("#8116: the plan's run says which step Stop cancelled after a restart, also when the chat opens at the plan", () => {
+    const e = planned();
+    const lead = e.says(e.chat);
+    const plan = e.show(lead);
+    e.ends(lead, "finished");
+    const [june, otto] = e
+      .commit("botTeam.plan.start", plan)
+      .events.flatMap(({ kind, taskId }) => (kind === "task.created" ? [taskId!] : []));
+    e.answers(e.begin("june", june!), "Three flats");
+    e.commit("turn.stop", { turnId: e.begin("pip", e.chat).turnId });
+    e.restart();
+    expect(e.atWork()).toEqual([]);
+    const all = e.messages(e.chat);
+    const limit = all.length - all.findIndex(({ id }) => id === plan.messageId);
+    const opened = e.record().snapshot(e.chat, limit);
+    expect(opened.messages[0]?.id).toBe(plan.messageId);
+    expect(opened.turns.find(({ id }) => id === lead.turnId)?.handoffs).toEqual([
+      { taskId: otto, botId: "otto", stop: "cancelled" },
+    ]);
+  });
+
   it("#8116: a closed or unavailable helper or a new rule refuses the whole plan and leaves it usable", () => {
     const e = planned();
     const lead = e.says(e.chat);

@@ -205,7 +205,7 @@ type More = {
   team?: "led-by-removed-marlow" | null;
   /** What a Member's connection may do. */
   member?: true;
-  plan?: true;
+  plan?: true | "stopped";
 };
 
 async function open(page: Page, scene: Scene, theme: "dark" | "light" = "dark", more: More = {}) {
@@ -349,6 +349,29 @@ async function open(page: Page, scene: Scene, theme: "dark" | "light" = "dark", 
               },
             ],
             [2, "turn.ended", { turnId: "u1", status: "finished" }],
+            ...(more.plan === "stopped"
+              ? ([
+                  [
+                    3,
+                    "botTeam.plan.receipt",
+                    {
+                      messageId: "p1",
+                      receipt: {
+                        steps: [
+                          { id: "price", botId: "marlow", name: "Marlow", taskId: MARLOW_TASK },
+                          { id: "tour", botId: "pip", name: "Pip", taskId: PIP_TASK },
+                        ],
+                        leftOut: [],
+                      },
+                    },
+                  ],
+                  [
+                    4,
+                    "handoff.stop",
+                    { turnId: "u1", taskId: PIP_TASK, botId: "pip", stop: "cancelled" },
+                  ],
+                ] as Told[])
+              : []),
           ])
         : chat(scene),
       theirs: waits && marlow(waits),
@@ -493,6 +516,30 @@ for (const [size, theme] of [
       await shot(page, "plan-removed");
       await card.getByRole("button", { name: "Take out step 1" }).press("Enter");
       await expect(start).toBeDisabled();
+    });
+
+    test("#8116: a started plan says Stopped on the step that Stop cancelled and on no other", async ({
+      page,
+    }) => {
+      await open(page, "stopped", theme, { plan: "stopped" });
+      const steps = page.getByTestId("team-plan").getByRole("listitem");
+      const stopped = (step: number) => steps.nth(step).getByText("Stopped", { exact: true });
+      await expect(stopped(1)).toBeVisible();
+      await expect(stopped(0)).toHaveCount(0);
+      // An older plan, whose steps the chat no longer holds, says it on its one line.
+      await page.evaluate((key) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => {
+          const chat = state.transcripts[key]!;
+          const items = chat.items.map((item) =>
+            item.engineLine?.kind === "team-plan"
+              ? { ...item, engineLine: { ...item.engineLine, steps: [] } }
+              : item,
+          );
+          return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, items } } };
+        });
+      }, TASK);
+      await expect(page.getByText("Plan started with 2 steps. 1 stopped.")).toBeVisible();
     });
 
     test("#4322: the heading names the team and who leads, and its press says who can see the chat", async ({

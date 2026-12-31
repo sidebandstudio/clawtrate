@@ -28,13 +28,24 @@ export function TeamPlan({ line, messageId }: { line: Plan; messageId: string | 
   )?.engineLine;
   if (!receipt && newer?.kind === "team-plan" && newer.planId !== line.planId)
     return <p className="team-card-earlier">There’s a newer plan below.</p>;
+  // Only what the engine kept of a confirmed Stop, on the run that showed the plan.
+  const stopped = new Set(
+    env
+      .runOf(line.turnId)
+      ?.handoffs?.flatMap(({ taskId, stop }) =>
+        stop === "cancelled" || stop === "stopped" ? [taskId] : [],
+      ),
+  );
   // An older plan may no longer have all its steps in the page of history.
-  if (receipt && line.steps.length < receipt.steps.length + receipt.leftOut.length)
+  if (receipt && line.steps.length < receipt.steps.length + receipt.leftOut.length) {
+    const ended = receipt.steps.filter((step) => stopped.has(step.taskId)).length;
     return (
       <p className="team-card-earlier">
         Plan started with {receipt.steps.length} {receipt.steps.length === 1 ? "step" : "steps"}.
+        {ended > 0 && ` ${ended} stopped.`}
       </p>
     );
+  }
   const task = state.tasksByBot[line.botId]?.find((each) => each.key === taskKey);
   const team = state.botTeams?.find((each) => each.id === line.teamId);
   const ids = task?.teamChat?.botIds.slice(1) ?? [];
@@ -111,6 +122,9 @@ export function TeamPlan({ line, messageId }: { line: Plan; messageId: string | 
                     />
                   ) : (
                     <span className="team-step-name">{receipt && !kept ? "Taken out" : name}</span>
+                  )}
+                  {sent && stopped.has(sent.taskId) && (
+                    <span className="team-card-role">Stopped</span>
                   )}
                   {editable && (
                     <button
