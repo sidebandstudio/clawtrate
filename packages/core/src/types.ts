@@ -490,6 +490,14 @@ export type PhoneStamp = GatewayStamp & { hello: number };
  * wait, so nothing a window asked of one engine, or of one connection, reaches another.
  */
 export type HelloStamp = GatewayStamp & { hello: number };
+export const helloStamp = ({ gatewayId, target, hello }: HelloStamp): HelloStamp => ({
+  gatewayId,
+  target,
+  hello,
+});
+
+export const sameHello = (a: HelloStamp, b: HelloStamp) => sameStamp(a, b) && a.hello === b.hello;
+
 export type ImportStamp = HelloStamp & { clientId: string };
 
 /**
@@ -1498,6 +1506,8 @@ export type TranscriptItem = {
    */
   settingChange?: {
     changeId: string;
+    /** The bot whose own Always allow list this Ask again line changed. */
+    rulesBotId?: string;
     /** The program on an install line. Its result can arrive after the bot stopped. */
     installAgent?: string;
     setting?: string;
@@ -1779,6 +1789,8 @@ export type EngineAgent = {
   homebrewAhead?: true;
   /** Only the person can update it, the way they installed it: the version it needs. */
   updateTo?: string;
+  /** The same, where any later one will do too. */
+  updateFrom?: string;
   /** The first number of the program's version, when that is a later one no bot runs on yet. */
   programUntried?: number;
   signingIn: boolean;
@@ -3257,6 +3269,8 @@ export interface GoogleBotAccess {
 }
 
 export interface ConnectionsState {
+  /** Even before connecting the first account, a read would ask for approval. */
+  readsAsk?: true;
   /** The engine's sequence these were read at: a choice made on them is sent with it. */
   reviewed: number;
   accounts: GoogleAccount[];

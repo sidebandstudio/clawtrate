@@ -11,7 +11,7 @@ import { S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ChatRow } from "../transcript.ts";
 import { RawPanel, type ActionCards } from "./ActionCard.tsx";
 import { ChevronIcon } from "./icons.tsx";
-import { Txt } from "./ui.tsx";
+import { Txt, foldState } from "./ui.tsx";
 
 function ThoughtRaw({
   thought,
@@ -71,7 +71,7 @@ function Disclosure({
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ expanded: open }}
+      {...foldState(open)}
       onPress={() => onPress()}
       style={{
         flexDirection: "row",

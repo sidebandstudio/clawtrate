@@ -116,6 +116,39 @@ const answers = (background: NonNullable<Background>) =>
 const hasBots = (background: Background): boolean =>
   !!background?.joined && (!answers(background) || background.client.state.bots.length > 0);
 
+type Computers = Partial<
+  Pick<ClawtrateState, "botHomes" | "botHomeId" | "connection" | "engineUpdate">
+>;
+
+/**
+ * This app retries when the other computer reports busy bots. Until it answers, it can
+ * still ask us to wait. A wait the other computer took over survives this app closing.
+ */
+export function waitingUpdates(state?: Computers | null) {
+  if (!state) return [];
+  const homes = state.botHomes?.filter((home) => !home.ended && !home.replaced) ?? [
+    {
+      id: state.botHomeId ?? state.connection?.gatewayId ?? "",
+      name: state.connection?.computer ?? "",
+      engineUpdate: state.engineUpdate,
+    },
+  ];
+  return homes.flatMap((home) => {
+    const update = home.engineUpdate;
+    if (
+      update?.phase !== "waiting" &&
+      !(update?.phase === "updating" && !update.waitsForBots && !update.stopsBots)
+    )
+      return [];
+    const name = noticeName(home.name) ?? "another computer";
+    const warning =
+      update.phase === "waiting"
+        ? `Quitting cancels the update waiting for ${name}.`
+        : `The update on ${name} isn't confirmed yet. If you quit, Clawtrate won't retry it.`;
+    return [{ id: home.id, warning }];
+  });
+}
+
 /** A quit's question as its dialog shows it: the default button first, and the quit next. */
 export type QuitDialog = { message: string; detail?: string; buttons: string[] };
 
@@ -276,6 +309,7 @@ export function quitAsker(app: {
     lost?: LostWords;
     entries?: number;
     edits?: PageEdits;
+    computers?: Computers | null;
   };
   show(dialog: QuitDialog, update: boolean): number | Promise<number>;
   caughtUp(): Promise<unknown>;
@@ -310,11 +344,11 @@ export function quitAsker(app: {
     agreed = true;
     app.quit();
   };
-  const current = (update: boolean | "move", added?: PageEdits) => {
-    const { own, background, lost, entries, edits } = app.now();
+  const current = (update: boolean | "move", added?: PageEdits): QuitAsk | null => {
+    const { own, background, lost, entries, edits, computers } = app.now();
     // Restart and Move already asked in the window. Only new work needs another answer.
     // Move asks about a waiting recording here. Restart already named it in the window.
-    return quitAsk(
+    const ask = quitAsk(
       own,
       update === "move" ? null : background,
       update === true,
@@ -322,6 +356,20 @@ export function quitAsker(app: {
       entries,
       update ? added : edits,
     );
+    const updates = waitingUpdates(computers);
+    if (!updates.length) return ask;
+    const loses = updates.map(({ id }) => `update ${id}`);
+    const warning = updates.map(({ warning }) => warning).join(" ");
+    if (!ask)
+      return {
+        dialog: { message: `${warning} Quit anyway?`, buttons: ["Cancel", "Quit anyway"] },
+        stops: [],
+        keeps: "",
+        loses,
+      };
+    ask.loses.push(...loses);
+    ask.dialog.detail = [ask.dialog.detail, warning].filter(Boolean).join(" ");
+    return ask;
   };
   const choose = (
     update: boolean | "move" = false,

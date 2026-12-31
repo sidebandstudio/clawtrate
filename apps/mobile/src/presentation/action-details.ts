@@ -45,7 +45,6 @@ export const ACTION_DETAIL_WORDS = {
   /** What a copy of a result the gateway cut says it copied. */
   received: "what was received",
   /** VoiceOver's word for a card or row that is closed. */
-  collapsed: "collapsed",
   /** Raw, while the connection is on another gateway than the one the chat was opened on. */
   elsewhere: "This chat was opened on another gateway. What it sent is read only from that one.",
   elsewhereHere: "This chat was opened on another computer. What it sent can only be read there.",

@@ -6,6 +6,10 @@
 
 import type { BotAgent } from "../wire/frames.ts";
 
+/** Shared with the approval that opens this bot's Rules when the list is full. */
+export const allowedFull = (name: string) =>
+  `${name}'s list of what it does without asking is full.`;
+
 export interface OwnTool {
   readonly tools: readonly string[];
   readonly title: string;
