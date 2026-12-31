@@ -27,7 +27,14 @@ import {
   type ClawtrateState,
   type EngineAgent,
 } from "@clawtrate/core";
-import { LOOK_AGAIN_MS, type AwayChild, type SetUpChild, type SetUpEnd } from "@clawtrate/engine";
+import {
+  LOOK_AGAIN_MS,
+  SIGN_IN_SLOW_MS,
+  type AwayChild,
+  type SetUpChild,
+  type SetUpEnd,
+  type SignInReads,
+} from "@clawtrate/engine";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -35,6 +42,7 @@ import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { BridgeProvider } from "../../ui/src/bridge.tsx";
 import { RunEnding } from "../../ui/src/LiveTurn.tsx";
+import { helpReport } from "../../ui/src/help-report.ts";
 import { FirstRun, SubscriptionSignIn } from "../../ui/src/setup/FirstRun.tsx";
 import {
   createEngineClient,
@@ -114,7 +122,7 @@ async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[]; kiro?: 
           : {}),
       },
     );
-  /** What was written to Claude Code's sign-in by code. */
+  /** What was written to Claude Code's sign-in, by code or on this computer. */
   const written: string[] = [];
   const startAway = (
     _launch: ProgramLaunch,
@@ -130,7 +138,7 @@ async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[]; kiro?: 
     };
   };
   const launches: (ProgramLaunch & { exit(code: number | null): void; ends: number })[] = [];
-  const start = (launch: ProgramLaunch): SetUpChild => {
+  const start = (launch: ProgramLaunch, output?: number | SignInReads): SetUpChild => {
     let ended!: (end: SetUpEnd) => void;
     const exited = new Promise<SetUpEnd>((resolve) => (ended = resolve));
     const child = {
@@ -145,6 +153,11 @@ async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[]; kiro?: 
         child.ends += 1;
         ended({ code: null, signal: "SIGTERM", started: true });
       },
+      // Claude Code's sign-in here prints its page's address too.
+      ...(typeof output === "object" && {
+        address: Promise.resolve(output.pick(ADDRESS)),
+        ...(output.input && { write: (text: string) => (written.push(text), true) }),
+      }),
     };
   };
   const { kiro } = options;
@@ -460,6 +473,8 @@ describe("the first-run page on the engine", () => {
     expect(await run.apply({ type: "signInAgent", agent: "claude" })).toEqual({
       result: "started",
       id: expect.any(String),
+      link: ADDRESS,
+      takesCode: true,
     });
     expect(await run.apply({ type: "signInAgent", agent: "codex" })).toEqual({
       result: "started",
@@ -475,6 +490,33 @@ describe("the first-run page on the engine", () => {
     expect(row(run.client.state, "codex")?.signingIn).toBe(true);
     expect(run.signIns("claude").map((each) => each.ends)).toEqual([1]);
     expect(run.signIns("codex").map((each) => each.ends)).toEqual([0]);
+  });
+
+  it("#8994: the link of a sign-in here and the code its page shows are in no state, no other window's and no part of Get help", async () => {
+    const run = await setUp();
+    run.place("claude");
+    run.opened();
+    await until(run.client, (state) => row(state, "claude")?.state === "not-signed-in");
+    const other = await peer(run.address);
+    expect(await run.apply({ type: "signInAgent", agent: "claude" })).toMatchObject({
+      link: ADDRESS,
+    });
+    run.engineClock.advance(SIGN_IN_SLOW_MS);
+    await until(other.client, (state) => row(state, "claude")?.signInSlow);
+    await run.apply({ type: "sendAgentSignInCode", agent: "claude", code: PASTED });
+    expect(run.written).toEqual([`${PASTED}\n`]);
+    const refused = run.apply({ type: "sendAgentSignInCode", agent: "claude", code: PASTED });
+    await expect(refused).rejects.toThrow("No sign-in of yours is waiting for a code.");
+    run.signIns("claude")[0]!.exit(1);
+    await until(run.client, (state) => row(state, "claude")?.lastSignIn === "code-refused");
+    await run.apply({ type: "helpCheck" });
+    await until(run.client, (state) => state.help?.checks.length);
+    const report = helpReport(run.client.state.help!, { version: "0.2.5", engine: true }, "source");
+    for (const kept of [report, ...[run, other].map((each) => JSON.stringify(each.client.state))]) {
+      expect(kept).not.toContain(PASTED);
+      expect(kept).not.toContain("made-up-address");
+      expect(kept).not.toContain("oauth/authorize");
+    }
   });
 
   it("#6650: skipped, resumed and cancelled from home, one sign-in program runs at a time, and a retry starts one more", async () => {

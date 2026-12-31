@@ -2435,6 +2435,7 @@ const account = object<GatewayAccount>()({
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
   ownSigningInId: ID,
+  ownSignInSlow: FLAG,
   ownLookedAt: NUMBER,
   subscription: ID,
   models: list(MAX_ACCOUNT_MODELS, catalogModel),

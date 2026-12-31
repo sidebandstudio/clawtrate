@@ -364,6 +364,29 @@ describe("accounts' words on the engine", () => {
     expect(seen({ canSignIn: false })).toMatchObject({ signInCommand: "codex login" });
   });
 
+  it("#8994: a named subscription's own sign-in that has waited a while says so on its account alone", () => {
+    const accounts = (more: Partial<ShellSubscription>) =>
+      foldAccounts(
+        welcomedOn(MAC),
+        shellOf(
+          [
+            subscription("codex"),
+            subscription("codex", {
+              ...{ id: "w", name: "Work", isDefault: false, state: "not-signed-in" },
+              ...{ signingIn: true, lastSignIn: null, lastSignInId: null, signingInId: "one" },
+              ...more,
+            }),
+          ],
+          [agentRow("codex")],
+        ),
+        READ,
+      ).accounts.accounts;
+    const [own, work] = accounts({ signInSlow: true });
+    expect(own).not.toHaveProperty("ownSignInSlow");
+    expect(work).toMatchObject({ ownSigningIn: true, ownSignInSlow: true });
+    expect(accounts({})[1]).not.toHaveProperty("ownSignInSlow");
+  });
+
   it("places a program on the computer only once a look has found it there", () => {
     const defaults = [subscription("codex"), subscription("claude")];
     const lines = (state: ClawtrateState) =>

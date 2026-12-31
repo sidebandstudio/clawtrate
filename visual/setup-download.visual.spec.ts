@@ -1,5 +1,6 @@
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, SIZES } from "./fixture.ts";
+import type { EngineAgent } from "../packages/core/src/index.ts";
+import { contextFor, expect, NOW, SIZES } from "./fixture.ts";
 import { agentRow, agents, answers, calls, firstRun, picture, row } from "./first-run-helpers.ts";
 
 const stamp = expect.objectContaining({ target: expect.any(Number), hello: expect.any(Number) });
@@ -18,11 +19,8 @@ async function copies(page: Page) {
   return () => page.evaluate(() => (window as unknown as { copied: string[] }).copied);
 }
 
-test("#8546: Get Claude Code opens only the maker's page and checks once on return", async ({
-  page,
-}) => {
-  const missing = row("claude", "not-found", { canInstall: false, installCommand: null });
-  await firstRun(page, [missing], "this PC");
+/** Stands in for the browser. Returns what reads the pages opened in it, in order. */
+async function opens(page: Page) {
   await page.evaluate(() => {
     const opened: string[] = [];
     Object.assign(window, { opened });
@@ -31,12 +29,47 @@ test("#8546: Get Claude Code opens only the maker's page and checks once on retu
       return null;
     };
   });
+  return () => page.evaluate(() => (window as unknown as { opened: string[] }).opened);
+}
+
+/** Made up, and never opened. */
+const LINK = "https://auth.example.invalid/oauth/authorize?state=synthetic";
+
+/** `agent`'s sign-in, pressed on this Mac beside `others` and started with `answer`, once it has waited. */
+async function waited(
+  page: Page,
+  agent: "claude" | "codex",
+  answer: { link?: string; takesCode?: true },
+  others: EngineAgent[],
+) {
+  const ids = { signingInId: null, lastSignInId: null };
+  await firstRun(page, [...others, row(agent, "not-signed-in", ids)]);
+  await answers(page, {
+    signInAgent: { result: "started", id: "one", ...answer },
+    sendAgentSignInCode: undefined,
+  });
+  const shown = agentRow(page, agent);
+  await shown.getByRole("button", { name: "Sign in", exact: true }).click();
+  const waits = { ...ids, signingIn: true, signingInId: "one" };
+  await agents(page, [...others, row(agent, "not-signed-in", waits)]);
+  await expect(shown.getByRole("button")).toHaveText(["Cancel"]);
+  const signInCommand = agent === "claude" ? "claude auth login" : "codex login";
+  const slow = { ...waits, signInSlow: true as const, signInCommand };
+  await agents(page, [...others, row(agent, "not-signed-in", slow)]);
+  return shown;
+}
+
+test("#8546: Get Claude Code opens only the maker's page and checks once on return", async ({
+  page,
+}) => {
+  const missing = row("claude", "not-found", { canInstall: false, installCommand: null });
+  await firstRun(page, [missing], "this PC");
+  const opened = await opens(page);
   const claude = agentRow(page, "claude");
   const get = claude.getByRole("button", { name: "Get Claude Code" });
   await get.click();
   await get.click();
-  const opened = await page.evaluate(() => (window as unknown as { opened: string[] }).opened);
-  expect(opened).toEqual(Array(2).fill("https://code.claude.com/docs/en/setup"));
+  expect(await opened()).toEqual(Array(2).fill("https://code.claude.com/docs/en/setup"));
   expect(await calls(page)).toEqual([]);
   const back = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await back();
@@ -100,37 +133,30 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`a sign-in that waits at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("#8994: a sign-in whose page may not have opened shows the command to run in PowerShell, and Copy copies it", async ({
+    test("#8994: once Codex's page may not have opened, it opens again or its link is copied, a code or another start takes its place, and its command waits under Other ways", async ({
       page,
     }) => {
-      const command = String.raw`& "$env:USERPROFILE\.local\bin\claude.exe" auth login`;
-      const install = { installCommand: "irm https://example.invalid/install.ps1 | iex" };
-      const waits = { ...install, signingIn: true, signingInId: "one" };
-      const codex = row("codex", "not-signed-in", install);
-      await firstRun(page, [row("claude", "not-signed-in", waits), codex], "this PC");
-      const claude = agentRow(page, "claude");
-      await expect(claude).toContainText("Waiting for Claude Code");
-      const line = claude.getByText("No page opened? Run this in PowerShell instead.");
-      await expect(line).toHaveCount(0);
-      const slow = { ...waits, signInSlow: true as const, signInCommand: command };
-      await agents(page, [row("claude", "not-signed-in", slow), codex], "this PC");
-      await expect(line).toBeVisible();
-      const copied = await copies(page);
-      await claude.getByRole("button", { name: "Copy" }).click();
-      expect(await copied()).toEqual([command]);
-      await expect(claude.getByRole("button", { name: "Copy" })).toBeVisible();
-      await picture(page, "no-page-opened", size.name);
-    });
-
-    test("#8994: once Codex's command was shown, its sign-in's end says to finish there, and Check again leads", async ({
-      page,
-    }) => {
-      const slow = { signInSlow: true as const, signInCommand: "codex login" };
-      const waits = { signingIn: true, signingInId: "one", ...slow };
       const claude = row("claude", "not-found");
-      await firstRun(page, [claude, row("codex", "not-signed-in", waits)]);
-      const codex = agentRow(page, "codex");
-      await expect(codex).toContainText("No page opened? Run this in Terminal instead.");
+      const codex = await waited(page, "codex", { link: LINK }, [claude]);
+      await expect(codex.getByRole("button")).toHaveText([
+        ...["Open the page again", "Copy link"],
+        ...["Start again", "Sign in with a code", "Cancel"],
+      ]);
+      await expect(codex).toContainText("The link works only in a browser on this computer.");
+      await expect(codex.locator("code")).toBeHidden();
+      await picture(page, "no-page-opened", size.name);
+      const [opened, copied] = [await opens(page), await copies(page)];
+      await codex.getByRole("button", { name: "Open the page again" }).click();
+      await codex.getByRole("button", { name: "Copy link" }).click();
+      expect([await opened(), await copied()]).toEqual([[LINK], [LINK]]);
+      await expect(codex).not.toContainText(LINK);
+      await codex.getByText("Other ways").click();
+      await expect(codex).toContainText("Run this in Terminal instead.");
+      await expect(codex.locator("code")).toHaveText("codex login");
+      await expect(codex.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+      await picture(page, "sign-in-other-ways", size.name);
+
+      // Run by hand, Codex's own sign-in ends the one that waited: the look leads.
       const over = { signingInId: null, lastSignIn: "not-finished", lastSignInId: "one" } as const;
       await agents(page, [claude, row("codex", "not-signed-in", over)]);
       await expect(codex).toContainText(
@@ -140,6 +166,62 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(buttons).toHaveText(["Check again", "Try again", "Get help"]);
       await expect(buttons.first()).toHaveAttribute("data-variant", "primary");
       await picture(page, "signing-in-by-hand", size.name);
+    });
+
+    test("#8994: Claude Code's page, opened again, asks for the code it may show, and the keyboard stays on the wait", async ({
+      page,
+    }) => {
+      const claude = await waited(page, "claude", { link: LINK, takesCode: true }, []);
+      await expect(claude.getByRole("button")).toHaveText([
+        ...["Open the page again", "Copy link", "Start again", "Cancel"],
+      ]);
+      await opens(page);
+      const field = claude.getByRole("textbox", { name: "Paste the code" });
+      await expect(field).toHaveCount(0);
+      await claude.getByRole("button", { name: "Open the page again" }).click();
+      await expect(claude).toContainText("If the page shows a code, paste it here.");
+      await expect(field).toBeVisible();
+      await picture(page, "sign-in-page-code", size.name);
+      await field.fill("made-up-code");
+      await field.press("Enter");
+      await expect(field).toHaveCount(0);
+      await expect(claude.getByText("Waiting for Claude Code")).toBeFocused();
+      expect((await calls(page)).at(-1)).toEqual({
+        ...{ type: "sendAgentSignInCode", agent: "claude", code: "made-up-code" },
+      });
+    });
+
+    test("#8994: Codex's sign-in with a code takes the place of its page, and Cancel goes back", async ({
+      page,
+    }) => {
+      const claude = row("claude", "not-found");
+      const codex = await waited(page, "codex", {}, [claude]);
+      // Its program printed no link.
+      await expect(codex).not.toContainText("No page opened?");
+      await expect(codex.getByRole("button")).toHaveText([
+        ...["Start again", "Sign in with a code", "Cancel"],
+      ]);
+      await picture(page, "sign-in-no-link", size.name);
+      await answers(page, {
+        signInAgent: {
+          ...{ result: "started", id: "two", way: "device", url: "https://example.invalid/device" },
+          ...{ code: "MADE-UPC", expiresAt: NOW.getTime() + 900_000 },
+        },
+        stopAgentSignIn: undefined,
+      });
+      await codex.getByRole("button", { name: "Sign in with a code" }).click();
+      await expect(codex).toContainText("Stopping the sign-in…");
+      const over = { signingInId: null, lastSignIn: "not-finished", lastSignInId: "one" } as const;
+      await agents(page, [claude, row("codex", "not-signed-in", over)]);
+      await expect(codex).toContainText("Enter this code on OpenAI's page.");
+      await expect(codex.locator("code")).toHaveText("MADE-UPC");
+      const runs = { ...over, signingIn: true, signingInId: "two" };
+      await agents(page, [claude, row("codex", "not-signed-in", runs)]);
+      await picture(page, "sign-in-with-code", size.name);
+      await codex.getByRole("button", { name: "Cancel" }).click();
+      await agents(page, [claude, row("codex", "not-signed-in", { ...over, lastSignInId: "two" })]);
+      await expect(codex).toContainText("You cancelled it.");
+      await expect(codex.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
     });
   });
 

@@ -257,8 +257,19 @@ export const FIRST_RUN_WORDS = {
   signingInFor: (subscription: string) =>
     `${subscription} is already signing in. Finish that first.`,
   waitingFor: (name: string) => `Waiting for ${name}`,
-  /** Under that once it has waited a while, before the agent's own command. */
-  noPageOpened: (shell: string) => `No page opened? Run this in ${shell} instead.`,
+  /** Under that once it has waited a while: the page again, where its link is known. */
+  noPageOpened: "No page opened?",
+  openPageAgain: "Open the page again",
+  copyLink: "Copy link",
+  /** The system couldn't open it: said as it is pressed. */
+  browserDidntOpen: "Couldn't open your browser. Copy the link and open it yourself.",
+  /** A link that leads back to the program on this computer, as Codex's. */
+  linkHereOnly: "The link works only in a browser on this computer.",
+  /** Once the page was opened or its link copied, where it can end on a code. */
+  codeFromPage: "If the page shows a code, paste it here.",
+  startAgain: "Start again",
+  signInWithCode: "Sign in with a code",
+  runInstead: (shell: string) => `Run this in ${shell} instead.`,
   /** After Cancel on this computer, until the engine answers; then where no answer came. */
   stoppingSignIn: "Stopping the sign-in…",
   stopUnconfirmed: "Sign-in may still be running.",

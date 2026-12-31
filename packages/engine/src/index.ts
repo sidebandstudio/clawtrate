@@ -232,6 +232,7 @@ export {
   type AwayChild,
   type InstallAnswer,
   type SetUpChild,
+  type SignInReads,
   type SetUpEnd,
   type SignInAnswer,
   type StartAwayProgram,
