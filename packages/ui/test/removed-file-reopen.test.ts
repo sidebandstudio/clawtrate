@@ -1337,7 +1337,7 @@ it("#8608: a file taken off in one window doesn't go with another's message unti
   expect(second.lost()).toEqual([CHECK]);
   expect(second.held()).toEqual({ off: true, why: CHECK });
   await second.keepThese();
-  expect(named().map(({ fileName }) => fileName).toSorted()).toEqual(["beds.txt", "plan.txt"]);
+  expect(named().map(({ fileName }) => fileName)).toEqual(["plan.txt", "beds.txt"]);
   await second.press();
   expect(second.sent[0]!.files.toSorted()).toEqual(["Beds first.", "The old plan."]);
   await second.exit();
