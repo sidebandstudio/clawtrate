@@ -714,21 +714,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     test("where the engine can't install, Other ways has the maker's command", async ({ page }) => {
-      const line = "irm https://claude.ai/install.ps1 | iex";
-      await firstRun(
-        page,
-        [row("claude", "not-found", { canInstall: false, installCommand: line })],
-        "this PC",
-      );
+      const line = COMMANDS.claude;
+      await firstRun(page, [row("claude", "not-found", { canInstall: false })]);
       const claude = agentRow(page, "claude");
-      await expect(claude).toContainText("Clawtrate can't install it on this PC.");
+      await expect(claude).toContainText("Clawtrate can't install it on this Mac.");
       await expect(claude.getByRole("button")).toHaveText(["Get Claude Code", "Check again"]);
       await expect(claude.locator("code")).toBeHidden();
       await picture(page, "by-hand", size.name);
       await otherWays(page, "claude").locator("summary").click();
       await expect(claude.locator("code")).toHaveText(line);
       await expect(claude).toContainText(
-        "Run Anthropic's command in PowerShell, then press Check again.",
+        "Run Anthropic's command in Terminal, then press Check again.",
       );
       expect(await calls(page)).toEqual([]);
     });

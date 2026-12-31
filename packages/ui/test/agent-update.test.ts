@@ -283,6 +283,28 @@ describe("Update under the line of an old OpenCode", () => {
     expect(shown.buttons()).toEqual(["Get Claude Code", "Check again"]);
   });
 
+  it("#8992: on Windows the command that updates this copy stands open, with no Get and nothing folded", async () => {
+    const claude = {
+      ...{ ...byHand, agent: "claude" as const, canInstall: false },
+      installCommand: "irm https://claude.ai/install.ps1 | iex",
+    };
+    const line = "Run this in PowerShell to update it, then press Check again.";
+    const bots = await drawn(claude, createElement(AgentUpdate, { agent: "claude" }));
+    expect(bots.lines()).toEqual([line]);
+    expect(bots.commands()).toEqual([COMMAND]);
+    expect(bots.buttons()).toEqual(["Copy", "Check again"]);
+    const setup = await drawn(claude, page(claude));
+    expect(setup.lines()).toContain(line);
+    expect(setup.commands()).toEqual([COMMAND]);
+    expect(setup.buttons()).not.toContain("Get Claude Code");
+    expect(setup.buttons()).not.toContain("Other ways");
+    // How it came can't be told: Get and Check again, and no command.
+    const { updateCommand: _command, ...told } = claude;
+    const without = await drawn(told, createElement(AgentUpdate, { agent: "claude" }));
+    expect(without.commands()).toEqual([]);
+    expect(without.buttons()).toEqual(["Get Claude Code", "Check again"]);
+  });
+
   it("#5741: an agent no bot runs on says so on the first-run page, whichever it is", async () => {
     const { programNeeds: _needs, ...current } = old;
     for (const [row, line, button] of [

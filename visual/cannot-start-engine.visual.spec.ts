@@ -67,19 +67,20 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`A launcher Clawtrate can't start, at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("#5684: setup says a copy was found that can't be started, with Get, Check again and the maker's command", async ({
+    test("#5684: setup says a copy was found that can't be started, above the command that installs one and Check again", async ({
       page,
     }) => {
       await firstRun(page, [there("claude"), there("codex")], PC);
-      for (const [agent, name, maker] of [
-        ["claude", "Claude Code", "Anthropic"],
-        ["codex", "Codex", "OpenAI"],
+      for (const [agent, name] of [
+        ["claude", "Claude Code"],
+        ["codex", "Codex"],
       ] as const) {
         const shown = agentRow(page, agent);
         await expect(shown.locator(".fr-line").first()).toHaveText(
-          `Clawtrate found ${name} on this PC but can't start this copy. Install ${name} from ${maker}, then press Check again.`,
+          `Clawtrate found ${name} on this PC but can't start this copy.`,
         );
-        await expect(shown.getByRole("button")).toHaveText([`Get ${name}`, "Check again"]);
+        await expect(shown.getByRole("button")).toHaveText(["Copy", "Check again"]);
+        await expect(shown.locator("code")).toBeVisible();
         await expect(shown.locator("code")).toHaveText(LINES[agent]);
       }
       await picture(page, `cannot-start-setup-dark-${size.name}.png`);

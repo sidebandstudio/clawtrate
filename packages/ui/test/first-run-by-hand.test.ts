@@ -361,15 +361,16 @@ describe("OpenCode too old for any bot", () => {
 
 describe("#8657: an install by npm's command, on a Windows computer", () => {
   const shown = (
-    agent: "opencode" | "copilot" | "kiro",
+    agent: "claude" | "codex" | "opencode" | "copilot" | "kiro",
     installCommand: string,
     computer: string,
+    more: Partial<EngineAgent> = {},
   ) => {
     const html = renderToStaticMarkup(
       createElement(BridgeProvider, {
         bridge,
         children: createElement(FirstRun, {
-          agents: [{ ...row(agent, "not-found"), canInstall: false, installCommand }],
+          agents: [{ ...row(agent, "not-found"), canInstall: false, installCommand, ...more }],
           accounts: [],
           computer,
           machine: null,
@@ -407,6 +408,31 @@ describe("#8657: an install by npm's command, on a Windows computer", () => {
         expect(says).not.toContain("Get OpenCode");
         expect(folded).toBe("");
       }
+  });
+
+  it("#8988: Claude Code's and Codex's rows lead with the command and say which program it is, with no Get", () => {
+    for (const [agent, name, app, command] of [
+      ["claude", "Claude Code", "Claude", "irm https://claude.ai/install.ps1 | iex"],
+      ["codex", "Codex", "ChatGPT", "irm https://chatgpt.com/codex/install.ps1 | iex"],
+    ] as const) {
+      const what = `Clawtrate uses ${name}, not the ${app} desktop app. Run this in PowerShell, then press Check again.${command}CopyCheck again`;
+      for (const computer of ["this PC", "studio"]) {
+        const { row: own, says, folded } = shown(agent, command, computer);
+        expect(own).toContain(`<p class="fr-name">Install ${name}</p>`);
+        expect(says).toContain(`Clawtrate can't install it on ${computer}.${what}`);
+        expect(says).not.toContain(`Get ${name}`);
+        expect(folded).toBe("");
+        // One that can't be started: its short sentence, as the command stands right below.
+        const refused = shown(agent, command, computer, { launcherRefused: true });
+        expect(refused.says).toContain(
+          `Clawtrate found ${name} on ${computer} but can't start this copy.${what}`,
+        );
+      }
+      const mac = shown(agent, "curl -fsSL https://example.com/install.sh | bash", "this Mac");
+      expect(mac.says).toContain(`Get ${name}`);
+      expect(mac.row).not.toMatch(/desktop app|PowerShell/u);
+      expect(mac.folded).toContain("command in Terminal, then press Check again.");
+    }
   });
 
   it("#8657: GitHub Copilot's says to install Node.js first too, under Other ways, and keeps Get", () => {

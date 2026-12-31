@@ -2253,6 +2253,28 @@ describe("Setting up an agent in New bot", () => {
     expect(without.text()).toContain("Clawtrate can't install it on Garden Mac.");
   });
 
+  it("#8988: a PC's missing Claude Code and Codex lead with the command on iPhone, and say which program it is", async () => {
+    for (const [agent, name, app, command] of [
+      ["claude", "Claude Code", "Claude", "irm https://claude.ai/install.ps1 | iex"],
+      ["codex", "Codex", "ChatGPT", "irm https://chatgpt.com/codex/install.ps1 | iex"],
+    ] as const) {
+      const row = { ...missing, agent, canInstall: false, installCommand: command } as EngineAgent;
+      const ui = await open([row]);
+      expect(ui.text()).toContain(`Install ${name}`);
+      expect(ui.text()).toContain("Clawtrate can't install it on Garden Mac.");
+      expect(ui.text()).toContain(
+        `Clawtrate uses ${name}, not the ${app} desktop app. Run this in PowerShell, then press Check again.`,
+      );
+      expect(ui.host(`setup-copy-${agent}`).props.accessibilityLabel).toBe(`Copy ${command}`);
+      expect(ui.text()).not.toContain(`setup-other-ways-${agent}`);
+      const refused = await open([{ ...row, launcherRefused: true }]);
+      expect(refused.text()).toContain(
+        `Clawtrate found ${name} on Garden Mac but can't start this copy.`,
+      );
+      expect(refused.text()).not.toContain(`Install ${name} from`);
+    }
+  });
+
   it("#8714: setting up an agent on iPhone leads with its button, and a command stands only under Other ways, closed", async () => {
     const ui = await open([
       { ...missing, installUnfinished: true },
@@ -2303,13 +2325,18 @@ describe("Setting up an agent in New bot", () => {
       const ui = await open([
         { ...missing, state, canInstall: false, installCommand, signInCommand: "codex login" },
       ] as EngineAgent[]);
-      await ui.press("setup-other-ways-codex");
+      // On Windows a missing Codex leads with its command: nothing to open first.
+      if (ui.text().includes("setup-other-ways-codex")) await ui.press("setup-other-ways-codex");
       return ui.text();
     };
-    for (const state of ["not-found", "not-signed-in"]) {
-      expect(await says("irm https://chatgpt.com/codex/install.ps1 | iex", state)).toContain(
-        "Run OpenAI's command in PowerShell, then press Check again.",
-      );
+    for (const [state, line] of [
+      [
+        "not-found",
+        "Clawtrate uses Codex, not the ChatGPT desktop app. Run this in PowerShell, then press Check again.",
+      ],
+      ["not-signed-in", "Run OpenAI's command in PowerShell, then press Check again."],
+    ] as const) {
+      expect(await says("irm https://chatgpt.com/codex/install.ps1 | iex", state)).toContain(line);
       expect(await says("curl -fsSL https://chatgpt.com/codex/install.sh | sh", state)).toContain(
         "Run OpenAI's command in Terminal, then press Check again.",
       );

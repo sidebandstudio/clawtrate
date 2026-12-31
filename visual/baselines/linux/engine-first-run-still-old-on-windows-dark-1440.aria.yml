@@ -1,0 +1,43 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: No bots
+  - status
+  - button "Routines"
+  - button "This PC, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on an agent on your computer.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Claude Code on this PC needs an update.
+      - paragraph: Run this in PowerShell to update it, then press Check again.
+      - code: winget upgrade Anthropic.ClaudeCode
+      - button "Copy"
+      - button "Check again"
+      - status: Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Codex on this PC needs an update.
+      - button "Get Codex"
+      - button "Check again"
+      - status: Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.
+  - button "Skip for now"
+  - button "Set up your first bot" [disabled]
+- status

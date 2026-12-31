@@ -87,9 +87,9 @@ async function firstStart(page: Page, is: Partial<EngineAgent>): Promise<Locator
 }
 
 /** Otto on OpenCode, asking first, beside Codex, both signed in; OpenCode's row as `is` says. */
-async function openCodeThat(page: Page, is: Partial<EngineAgent>) {
+async function openCodeThat(page: Page, is: Partial<EngineAgent>, computer = "this Mac") {
   await page.evaluate(
-    ({ is, engineAgents }) => {
+    ({ is, engineAgents, computer }) => {
       const agents = [
         ["codex", "Codex", {}],
         ["opencode", "OpenCode", is],
@@ -99,12 +99,12 @@ async function openCodeThat(page: Page, is: Partial<EngineAgent>) {
           ...{ id: `${provider}:${provider}`, provider, label: "Default", type: null },
           ...{ status: "ok", expiresAt: null, kind: "subscription", made: null, keptBy: null },
           ...{ logoutSupported: false, subscription: provider },
-          ...{ title, detail: `Through ${title} on this Mac.` },
+          ...{ title, detail: `Through ${title} on ${computer}.` },
           ...(needs.programNeeds && { programNeeds: needs.programNeeds }),
         }) as GatewayAccount;
       (window as unknown as Host).clawtrateFixture.setState((state) => ({
         ...state,
-        connection: { ...state.connection, engine: true, computer: "this Mac" },
+        connection: { ...state.connection, engine: true, computer },
         engineAgents,
         bots: state.bots.map((each) =>
           each.id === "otto" ? { ...each, permissions: "ask" as const } : each,
@@ -137,7 +137,7 @@ async function openCodeThat(page: Page, is: Partial<EngineAgent>) {
         },
       }));
     },
-    { is, engineAgents: rows(is) },
+    { is, engineAgents: rows(is), computer },
   );
 }
 
@@ -401,6 +401,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(update.locator("code")).toHaveCount(0);
       await update.scrollIntoViewIfNeeded();
       await picture(page, `agent-update-settings-yourself-dark-${size.name}.png`);
+    });
+
+    test("#8992: on Windows a bot's settings show the command that updates this copy, open, with no Get", async ({
+      page,
+    }) => {
+      await openFixture(page, PANE, "dark");
+      const command = "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1";
+      const npm = { updateCommand: command, installCommand: command };
+      await openCodeThat(page, { programNeeds: "asks", ...npm }, "this PC");
+      const update = page.getByTestId("bot-settings").getByTestId("agent-update");
+      await expect(update.locator("p")).toHaveText(
+        "Run this in PowerShell to update it, then press Check again.",
+      );
+      expect(await underCard(update)).toBe(10);
+      await expect(update.locator("code")).toBeVisible();
+      await expect(update.locator("code")).toHaveText(command);
+      await expect(update.getByRole("button")).toHaveText(["Copy", "Check again"]);
+      await update.scrollIntoViewIfNeeded();
+      await picture(page, `agent-update-settings-windows-dark-${size.name}.png`);
     });
 
     test("#5658: the last run it couldn't start has Update on its card, until it is done", async ({
