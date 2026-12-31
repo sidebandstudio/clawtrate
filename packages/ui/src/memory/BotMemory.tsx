@@ -137,9 +137,19 @@ export function MemoryText({
 
 /** A list whose rows past the first few wait behind Show all; the button stays where it was.
  * `facts`: rows that open something (`dl.facts`), not items. */
-export function MemoryList({ rows, facts = false }: { rows: ReactNode[]; facts?: boolean }) {
+export function MemoryList({
+  rows,
+  facts = false,
+  editing = -1,
+}: {
+  rows: ReactNode[];
+  facts?: boolean;
+  editing?: number;
+}) {
   const [all, setAll] = useState(false);
   const shown = all ? rows : rows.slice(0, MEMORY_SHOWN);
+  // Edit from a chat and a returning draft can both start below Show all.
+  if (!all && editing >= MEMORY_SHOWN) shown.push(rows[editing]);
   return (
     <>
       {facts ? <dl className="facts">{shown}</dl> : <ul className="memory-items">{shown}</ul>}

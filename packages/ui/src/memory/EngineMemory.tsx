@@ -217,7 +217,7 @@ export function useMemoryItems({
     setTrip(line === null || aborted ? null : { item, line });
   }
 
-  const editing = draft && slotOf(draft);
+  const editing = items && draft && slotOf(draft);
   useEffect(() => {
     editor.current?.focus();
     // Its buttons too, as it opens at the edge of what one sees.
@@ -455,6 +455,8 @@ export function useMemoryItems({
       </>
     );
   };
+  const editingIndex = (list: MemoryEntry[]) =>
+    draft && "item" in draft ? list.findIndex((item) => sameItem(item, draft.item)) : -1;
   const row = (item: MemoryEntry) =>
     draft && "item" in draft && sameItem(draft.item, item) ? (
       <li key={keyOf(item)}>{form(draft, item.revision !== undefined && !canSave(draft))}</li>
@@ -577,7 +579,7 @@ export function useMemoryItems({
         {couldnt(failed)}
         {kept(list, (item) => item.scope === key)}
         {list.length > 0 ? (
-          <MemoryList rows={list.map(rowOf)} />
+          <MemoryList rows={list.map(rowOf)} editing={editingIndex(list)} />
         ) : (
           !adding &&
           failed.length === 0 && (
@@ -623,7 +625,7 @@ export function useMemoryItems({
   );
   const refusal = actionError ?? (unopenedAt ? null : unopened?.error);
   const foot = refusal && !draft && <p role="alert">{refusal}</p>;
-  return { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit };
+  return { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit, editingIndex };
 }
 
 export function EngineMemory({
@@ -675,7 +677,8 @@ export function EngineMemory({
     slotOf: (draft) => (isAboutYou(draft) ? changeYourDraft : changeBotDraft),
     changedLine: `${name}'s memory changed while you were editing. Your text is kept here.`,
   });
-  const { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit } = listed;
+  const { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit, editingIndex } =
+    listed;
   // Once for what was asked, on the first list read.
   const askedShown = useRef<string | null>(null);
   useEffect(() => {
@@ -790,7 +793,7 @@ export function EngineMemory({
                   <h5 className="b-group">{names.task(taskId) ?? "A conversation"}</h5>
                   {couldnt(unread.filter((file) => file.taskId === taskId))}
                   {kept(notes, (item) => item.taskId === taskId)}
-                  <MemoryList rows={notes.map(rowOf)} />
+                  <MemoryList rows={notes.map(rowOf)} editing={editingIndex(notes)} />
                 </section>
               ))}
             </section>

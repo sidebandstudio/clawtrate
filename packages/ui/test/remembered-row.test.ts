@@ -177,6 +177,12 @@ async function setUp(calls: ScriptStep[], { own = "", yours = "" } = {}) {
       rows: () => lines().length,
       /** What the Memory page's open editor holds. */
       editing: async () => (await shown(editor)).props.value,
+      settled: () => shown(() => !editor()),
+      toggleList: async (name: string) => press(await shown(() => buttons(page(), name)[0])),
+      type: async (text: string) => {
+        const change = editor()!.props.onChange as (event: unknown) => void;
+        await act(async () => change({ target: { value: text } }));
+      },
       typeAndSave: async (text: string) => {
         const change = editor()!.props.onChange as (event: unknown) => void;
         await act(async () => change({ target: { value: text } }));
@@ -361,6 +367,27 @@ describe("#6687: a Remembered row is of the one entry its call saved", () => {
     expect(opened).toEqual([e.botId]);
     expect(chat.row(0).has("Forget") || chat.row(0).has("Edit")).toBe(false);
     expect(e.sent).toEqual(["readRememberedEntry"]);
+  });
+
+  it("#7552: an edit past the first ten memories stays in view after folding and returning", async () => {
+    const own = Array.from({ length: 11 }, (_, i) => "- Bed " + i + ".\n").join("");
+    const e = await setUp([saves("amber", AMBER)], { own });
+    const entries = (await e.items()).filter((entry) => entry.scope === "bot");
+    const last = entries.at(-1)!;
+    expect(entries).toHaveLength(12);
+    expect(last.entryId).toBeDefined();
+    const page = await e.draw({ asked: last.entryId! });
+    expect(await page.editing()).toBe(last.text);
+    await page.type(BLUE);
+    await page.toggleList("Show all 12");
+    await page.toggleList("Show fewer");
+    expect(await page.editing()).toBe(BLUE);
+    await page.leave();
+    const back = await e.draw();
+    expect(await back.editing()).toBe(BLUE);
+    await back.typeAndSave(BLUE);
+    await back.settled();
+    expect((await e.entry(BLUE)).entryId).toBe(last.entryId);
   });
 
   it("#6687: Edit opens the editor of that very entry, though another reads the same", async () => {
