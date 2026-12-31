@@ -105,6 +105,8 @@ vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
 const { EventEmitter: Emitter } = await vi.hoisted(() => import("node:events"));
 const appEvents = new Emitter();
 vi.mock("electron", () => {
+  // Electron's own, which Node lacks: the start asks how long the app took to be ready.
+  process.getCreationTime = () => null;
   const app = {
     setName() {},
     enableSandbox() {},

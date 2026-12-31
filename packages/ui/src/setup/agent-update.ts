@@ -24,8 +24,12 @@ export function updateForRun(
 
 export function updateByHand(row: EngineAgent, words: typeof UPDATE_WITH_GET = W) {
   if (row.homebrewAhead) return { line: words.homebrewAhead, check: false };
-  if (row.updateTo !== undefined)
-    return { line: words.updateYourself(AGENT_FACTS[row.agent].name, row.updateTo), check: true };
+  const version = row.updateTo ?? row.updateFrom;
+  if (version !== undefined)
+    return {
+      line: words.updateYourself(AGENT_FACTS[row.agent].name, version, row.updateTo === undefined),
+      check: true,
+    };
   if (row.updateCommand !== undefined)
     return { line: words.updateByHand, command: row.updateCommand, check: true };
   return null;

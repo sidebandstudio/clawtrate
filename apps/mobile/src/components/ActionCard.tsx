@@ -96,7 +96,7 @@ import { useRuntime } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { ChevronIcon, KindIcon } from "./icons.tsx";
 import { HOLD_MS, type MessageEnv } from "./MessageActions.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, Txt, foldState } from "./ui.tsx";
 
 type ActionRow = Extract<ShownRow, { kind: "action" }>;
 
@@ -634,8 +634,7 @@ export function ActionCard({
               ? line.spoken
               : row.spoken
         }
-        accessibilityState={{ expanded: open }}
-        accessibilityValue={open ? undefined : { text: W.collapsed }}
+        {...foldState(open)}
         accessibilityActions={copyChoices.map(({ name, label }) => ({ name, label }))}
         onAccessibilityAction={({ nativeEvent }: AccessibilityActionEvent) => {
           copyChoices.find((each) => each.name === nativeEvent.actionName)?.act();
@@ -719,8 +718,7 @@ function FoldRow({
         testID="action-row"
         accessibilityRole="button"
         accessibilityLabel={open && line.uncut !== undefined ? undefined : line.spoken}
-        accessibilityState={{ expanded: open }}
-        accessibilityValue={open ? undefined : { text: W.collapsed }}
+        {...foldState(open)}
         accessibilityActions={choices.map(({ name, label }) => ({ name, label }))}
         onAccessibilityAction={({ nativeEvent }: AccessibilityActionEvent) => {
           choices.find((each) => each.name === nativeEvent.actionName)?.act();

@@ -172,5 +172,5 @@ it("#8256: removing an About you memory warns that every bot using the profile l
   });
   await page.press("Options for Likes tea.");
   await page.press("Remove");
-  expect(page.text()).toContain("This removes the memory for every bot that uses your profile.");
+  expect(page.text()).toContain("Remove this from About you for every bot that uses your profile?");
 });
