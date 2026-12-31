@@ -1194,8 +1194,9 @@ export function Shell({
   // Export <Bot> and Import a bot.
   const [exporting, setExporting] = useState<CopySelection | null>(null);
   const [importing, setImporting] = useState(false);
-  // The first run and Bring your bots over wait out of sight while Settings is shown.
-  const waitingDialogOpen = agentsPageOpen || bringOpen !== null;
+  // Keep the review in place when a dialog opens Settings.
+  const waitingDialogOpen =
+    agentsPageOpen || bringOpen !== null || duplicating !== null || exporting !== null || importing;
   // Another device that joined as this person: its notice, and what Remove on it asks.
   const joined = useJoinedDevice(themeNotice.tell, setChatNote);
   const unsent = useLeftWords(read, bridge, deletedChat?.task.key);
@@ -1207,9 +1208,6 @@ export function Shell({
     searchOpen ||
     newBot !== null ||
     deletingOpen ||
-    duplicating !== null ||
-    exporting !== null ||
-    importing ||
     (waitingDialogOpen && !settingsShown);
   // Every dialog the shell opens itself: none opens over another, by a shortcut or by itself.
   const starters = useStarterOffer(
@@ -3986,15 +3984,6 @@ export function Shell({
             onDismiss={bringOver.dismissNotice}
           />
         )}
-        {exporting && (
-          <ExportBot
-            bot={exporting}
-            accounts={state.accounts.accounts}
-            version={info.version}
-            on={engineMachine(state.connection)}
-            onClose={() => setExporting(null)}
-          />
-        )}
         {unsent.open && (
           <DeletedChat
             gone={unsent.open}
@@ -4003,36 +3992,47 @@ export function Shell({
             onAnnounce={setChatNote}
           />
         )}
-        {importing && (
-          <ImportBot
-            connection={state.connection}
-            accounts={state.accounts}
-            onClose={(open, said) => {
-              setImporting(false);
-              if (open) {
-                selection.selectBot(open);
-                openDetail();
-              }
-              if (said) setChatNote(said);
-            }}
-          />
-        )}
-        {duplicating && (
-          <DuplicateBot
-            bot={duplicating}
-            bots={state.bots}
-            connection={state.connection}
-            accounts={state.accounts.accounts}
-            onClose={(open, said) => {
-              setDuplicating(null);
-              if (open) {
-                selection.selectBot(open);
-                openDetail();
-              }
-              if (said) setChatNote(said);
-            }}
-          />
-        )}
+        <DialogsWait.Provider value={settingsShown}>
+          {exporting && (
+            <ExportBot
+              bot={exporting}
+              accounts={state.accounts.accounts}
+              version={info.version}
+              on={engineMachine(state.connection)}
+              onClose={() => setExporting(null)}
+            />
+          )}
+          {importing && (
+            <ImportBot
+              connection={state.connection}
+              accounts={state.accounts}
+              onClose={(open, said) => {
+                setImporting(false);
+                if (open) {
+                  selection.selectBot(open);
+                  openDetail();
+                }
+                if (said) setChatNote(said);
+              }}
+            />
+          )}
+          {duplicating && (
+            <DuplicateBot
+              bot={duplicating}
+              bots={state.bots}
+              connection={state.connection}
+              accounts={state.accounts.accounts}
+              onClose={(open, said) => {
+                setDuplicating(null);
+                if (open) {
+                  selection.selectBot(open);
+                  openDetail();
+                }
+                if (said) setChatNote(said);
+              }}
+            />
+          )}
+        </DialogsWait.Provider>
         {joined.question}
         {deleting && (
           <DeleteBot

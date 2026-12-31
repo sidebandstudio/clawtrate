@@ -140,3 +140,20 @@ describe("a bot's change to one of the person's settings, in an open task", () =
     expect(sent).toHaveLength(1);
   });
 });
+
+it("#8625: only a matching Ask again record carries the bot for Rules, live and on reload", () => {
+  const msg = line("c1", "Another name", { setting: "asks-again:ada:0123456789abcdef" });
+  const { id: messageId, ...payload } = msg;
+  expect(drawn(snapshot(msg))[0]?.rulesBotId).toBe("ada");
+  expect(
+    drawn(applyEvents(snapshot(), [event(11, "message.sent", "c1", { ...payload, messageId })]))[0]
+      ?.rulesBotId,
+  ).toBe("ada");
+  for (const setting of [
+    "asks-again:bo:0123456789abcdef",
+    "asks-again:ada:",
+    "asks-first:ada:web",
+  ]) {
+    expect(drawn(snapshot(line("c1", "Ada", { setting })))[0]?.rulesBotId).toBeUndefined();
+  }
+});

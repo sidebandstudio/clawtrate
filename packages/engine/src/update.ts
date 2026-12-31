@@ -64,6 +64,7 @@ import {
   retireSwitch,
   switchedAt,
   takeHomeLock,
+  type HomeLock,
   unfinishedIn,
   writeBack,
   writeSwitch,
@@ -1235,6 +1236,8 @@ interface Switch {
   home?: string | undefined;
   /** `to` migrates the record: it copies it itself, and stays closed until it commits. */
   migrates?: boolean;
+  /** Lets starts in again, once `current` is at `to` and before the restart (`goBack`). */
+  letStart?: (() => void) | undefined;
 }
 
 /** The service of this layout that runs `home`, or any home with none given; undefined for none. */
@@ -1279,7 +1282,7 @@ async function switchTo(
   from: string,
   to: string,
   waits: typeof UPDATE_WAITS,
-  { back = false, home, migrates = false }: Switch = {},
+  { back = false, home, migrates = false, letStart }: Switch = {},
 ): Promise<{ running: boolean }> {
   const service = serviceFor(options, root, home);
   const kept = previousOf(root);
@@ -1308,7 +1311,7 @@ async function switchTo(
       from,
       to,
       waits,
-      { back, migrates },
+      { back, migrates, letStart },
       service,
       kept,
       pending,
@@ -1327,7 +1330,7 @@ async function switchWith(
   from: string,
   to: string,
   waits: typeof UPDATE_WAITS,
-  { back, migrates }: { back: boolean; migrates: boolean },
+  { back, migrates, letStart }: Switch & { back: boolean },
   service: PackagedService | undefined,
   kept: string | undefined,
   pending: PendingSwitch | undefined,
@@ -1351,6 +1354,7 @@ async function switchWith(
     if (pending !== undefined) endSwitch(pending);
     throw refusalFor(error);
   }
+  letStart?.();
   if (service === undefined || pending === undefined) return { running: false };
   if (!migrates) {
     return {
@@ -2103,21 +2107,21 @@ function copyKept(home: string, open: boolean, now: number): string {
 const RECORD_UNKNOWN =
   "The engine's record couldn't be checked, so nothing is changed. Try again in a minute.";
 
+/** Whether nothing is at `path`. Throws when that can't be told now. */
+const gone = (path: string): boolean => unlessGone(() => lstatSync(path)) === undefined;
+
 /**
  * The schema of the record in `home`, where no engine runs: 0 with no record, which any version
- * starts on; undefined when that can't be told now.
+ * starts on; undefined when that can't be told now. The home's lock, taken for it, goes to `locks`.
  */
-function stoppedSchema(home: string): number | undefined {
+function stoppedSchema(home: string, locks: HomeLock[]): number | undefined {
   try {
-    if (unlessGone(() => lstatSync(join(home, RECORD))) === undefined) return 0;
-    const lock = takeHomeLock(home);
-    try {
-      // One that says no schema, or none there can be, can't be told either.
-      const schema = recordSchema(home);
-      return Number.isSafeInteger(schema) && schema! >= 0 ? schema : undefined;
-    } finally {
-      lock.release();
-    }
+    if (gone(home)) return 0;
+    locks.push(takeHomeLock(home));
+    if (gone(join(home, RECORD))) return 0;
+    // One that says no schema, or none there can be, can't be told either.
+    const schema = recordSchema(home);
+    return Number.isSafeInteger(schema) && schema! >= 0 ? schema : undefined;
   } catch {
     return undefined;
   }
@@ -2148,36 +2152,59 @@ async function goBack(
   const service = serviceFor(options, root, undefined);
   let held: ControlAnswer | undefined;
   let schema = options.schema;
-  if (service !== undefined) {
-    try {
-      held = await options.ask(service.home);
-    } catch (error) {
-      if (reads < schema) {
-        const stopped = error instanceof NoEngineError ? stoppedSchema(service.home) : undefined;
-        if (stopped === undefined) throw refuse("failed", RECORD_UNKNOWN);
-        schema = stopped;
+  // Then no start may change the record from before the look that decides until `current` is at
+  // `to`: each takes the home's lock first, then looks at `RETURN_LOCK`. Both are the system's, so
+  // they end with this process however that ends.
+  const locks: HomeLock[] = [];
+  const letStart = (): void => {
+    for (const lock of locks.splice(0)) lock.release();
+  };
+  try {
+    if (service !== undefined) {
+      const decides = reads < schema;
+      try {
+        held = await options.ask(service.home);
+        // One that holds the record closed has the home's lock: with the other taken, asked again.
+        if (decides && !held.ok) {
+          locks.push(takeHomeLock(service.home, RETURN_LOCK));
+          held = await options.ask(service.home);
+          // Any other word, as from one too busy to answer, says nothing of the record.
+          if (!held.ok && held.reason !== "held" && held.reason !== "settling")
+            throw refuse("failed", RECORD_UNKNOWN);
+        }
+      } catch (error) {
+        // What it said before it ended no longer counts.
+        held = undefined;
+        if (decides) {
+          const none = error instanceof NoEngineError;
+          const stopped = none ? stoppedSchema(service.home, locks) : undefined;
+          if (stopped === undefined) throw refuse("failed", RECORD_UNKNOWN);
+          schema = stopped;
+        }
       }
+      if (held?.ok === false && held.reason === "held" && Number.isSafeInteger(held.schema))
+        schema = held.schema as number;
     }
-    if (held?.ok === false && held.reason === "held" && Number.isSafeInteger(held.schema))
-      schema = held.schema as number;
-  }
-  if (reads < schema) {
-    const kept =
-      service === undefined
-        ? ""
-        : copyKept(service.home, held?.ok === true, (options.clock ?? SYSTEM_CLOCK).now());
-    throw refuse(
-      "record-newer",
-      `Can't go back to ${to}: the update changed the engine's record, and ${to} can't read it now. Nothing is changed; the engine stays on ${from}. To move off ${from}, update when a newer version is out.${kept}`,
+    if (reads < schema) {
+      const kept =
+        service === undefined
+          ? ""
+          : copyKept(service.home, held?.ok === true, (options.clock ?? SYSTEM_CLOCK).now());
+      throw refuse(
+        "record-newer",
+        `Can't go back to ${to}: the update changed the engine's record, and ${to} can't read it now. Nothing is changed; the engine stays on ${from}. To move off ${from}, update when a newer version is out.${kept}`,
+      );
+    }
+    note.goesBack(to);
+    const { running } = await switchTo(options, root, from, to, waits, { back: true, letStart });
+    note.ended(running ? "updated" : "installed");
+    say(
+      running
+        ? `Now running ${to}, the version kept from before.`
+        : `${to}, the version kept from before, is now in use; an engine running now stays on ${from} until it starts again.`,
     );
+    answer({ back: true, from, to });
+  } finally {
+    letStart();
   }
-  note.goesBack(to);
-  const { running } = await switchTo(options, root, from, to, waits, { back: true });
-  note.ended(running ? "updated" : "installed");
-  say(
-    running
-      ? `Now running ${to}, the version kept from before.`
-      : `${to}, the version kept from before, is now in use; an engine running now stays on ${from} until it starts again.`,
-  );
-  answer({ back: true, from, to });
 }

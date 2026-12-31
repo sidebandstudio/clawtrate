@@ -159,6 +159,7 @@ export class CodexSession implements AgentSession {
   readonly #used: ConversationUsed = {};
   #state: SessionEvent = { type: "session", status: "starting" };
   #threadId: string | null = null;
+  #provider: string | undefined;
   /** The conversation went on from the one it was asked to resume, not a new one. */
   #resumed = false;
   #turn: Turn | null = null;
@@ -284,8 +285,9 @@ export class CodexSession implements AgentSession {
         const line = notHeldLine("Codex", unheld.map(deniedWords));
         throw (this.#notHeld = new RulesNotHeldError(line, unheld));
       }
-      const { threadId, gone, ran } = await openConversation(this.#rpc, this.#input);
+      const { threadId, gone, ran, provider } = await openConversation(this.#rpc, this.#input);
       this.#threadId = threadId;
+      this.#provider = provider;
       if (this.#unread.size > 0 && !this.#notHeld)
         await Promise.race([
           this.#allRead.promise,
@@ -928,6 +930,7 @@ export class CodexSession implements AgentSession {
                   error ?? turn.lastError,
                   [...this.#limits.values()],
                   turn.acted,
+                  this.#provider,
                 ),
               };
       turn.over = ending;

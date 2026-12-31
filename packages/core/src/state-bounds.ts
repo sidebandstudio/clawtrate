@@ -1592,6 +1592,7 @@ const item = flagged<TranscriptItem>()({
   unfinishedIn: BRIEF_ID,
   settingChange: object<NonNullable<TranscriptItem["settingChange"]>>()({
     changeId: ID,
+    rulesBotId: ID,
     setting: ENUM,
     installAgent: ENUM,
     undone: FLAG,

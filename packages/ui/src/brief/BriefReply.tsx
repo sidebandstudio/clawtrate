@@ -508,7 +508,7 @@ function resolveRow(state: ClawtrateState, row: BriefRow) {
 
 /**
  * The question under its card, as its own task draws it: read through the task's shared hold, and
- * answered with that card's own write to that task. There is no × here: a brief only answers.
+ * answered with that card's own write to that task. `answerOnly` says when it has a ×.
  */
 function BriefQuestion({
   answer,
