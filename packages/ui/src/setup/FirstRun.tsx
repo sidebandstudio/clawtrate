@@ -214,10 +214,7 @@ function OtherWays({
   children: ReactNode;
 }) {
   return (
-    <details
-      className="b-disclosure fr-other"
-      onToggle={onOpen && ((event) => event.currentTarget.open && onOpen())}
-    >
+    <details className="b-disclosure fr-other" onToggle={onOpen}>
       <summary>
         <ChevronIcon aria-hidden="true" />
         {W.otherWays}
@@ -637,7 +634,6 @@ function SigningIn({
   const { name } = AGENT_FACTS[agent];
   const slow = row.signInSlow === true;
   const status = useRef<HTMLSpanElement>(null);
-  const own = link !== undefined && link.id === attempt ? link : undefined;
   return (
     <Step {...(n !== undefined && { n })} at="now" title={W.signingIn(name)} line={line}>
       {instead}
@@ -646,11 +642,11 @@ function SigningIn({
           <i className="fr-dot" data-tone="wait" />
           {W.waitingFor(name)}
         </span>
-        {slow && own ? (
+        {slow && link ? (
           <PageAgain
-            key={`page-${own.id}`}
+            key={`page-${link.id}`}
             agent={agent}
-            link={own}
+            link={link}
             profileId={profileId}
             // The field goes with the code: the keyboard stays on what became of it.
             onSent={() => status.current?.focus()}
@@ -768,7 +764,7 @@ function PageAgain({
       {!link.takesCode && <p className="fr-line">{W.linkHereOnly}</p>}
       {notTaken && (
         <p className="fr-line" role="alert">
-          {W.codeRefused}
+          {W.codeRefusedHere}
         </p>
       )}
       {link.takesCode && used && !sent && (

@@ -27,12 +27,17 @@ it("#8994: anything but an https page, or asked by anything but the app's own pa
 it("#8994: a link the system couldn't open leaves no failure behind, which would hold its address", async () => {
   const stray = vi.fn();
   process.on("unhandledRejection", stray);
-  const open = vi.fn(async (url: string) => Promise.reject(new Error(`Failed to open ${url}`)));
+  // Not a mock of Vitest's: that one handles what it returned.
+  const asked: string[] = [];
+  const open = (url: string) => {
+    asked.push(url);
+    return Promise.reject(new Error(`Failed to open ${url}`));
+  };
   openExternally(LINK, open);
   openExternally("http://example.invalid/", open);
   for (const raw of ["file:///etc/hosts", "javascript:alert(1)", "x"]) openExternally(raw, open);
   await new Promise((resolve) => setImmediate(resolve));
   process.off("unhandledRejection", stray);
-  expect(open.mock.calls).toEqual([[LINK], ["http://example.invalid/"]]);
+  expect(asked).toEqual([LINK, "http://example.invalid/"]);
   expect(stray).not.toHaveBeenCalled();
 });

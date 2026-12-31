@@ -1195,7 +1195,8 @@ describe("a sign-in here whose page may not have opened", () => {
     await page.press(W.openPageAgain);
     page.refuseCodes();
     await page.paste("made-up-code");
-    expect(page.alerts()).toEqual([W.codeRefused]);
+    expect(page.alerts()).toEqual([W.codeRefusedHere]);
+    expect(W.codeRefusedHere).toContain(W.openPageAgain);
     await page.paste("made-up-code");
     expect(page.codes).toHaveLength(2);
   });
@@ -1288,15 +1289,17 @@ describe("a sign-in here whose page may not have opened", () => {
     expect(opened).toEqual([`${LINK}2`]);
   });
 
-  it("#8994: Start again starts nothing where the stop isn't confirmed, the account is signed in or another sign-in runs", async () => {
-    const lost = await pressed();
-    await lost.give(slow());
-    lost.holdStops();
-    await lost.press(W.startAgain);
-    await lost.loseStop(0);
-    expect(lost.status()).toBe(W.stopUnconfirmed);
-    await lost.give(over());
-    expect(count(lost.calls, "signInAgent")).toBe(1);
+  it("#8994: Start again and Sign in with a code start nothing where the stop isn't confirmed, the account is signed in or another sign-in runs", async () => {
+    for (const next of [W.startAgain, W.signInWithCode]) {
+      const lost = await pressed();
+      await lost.give(slow());
+      lost.holdStops();
+      await lost.press(next);
+      await lost.loseStop(0);
+      expect(lost.status()).toBe(W.stopUnconfirmed);
+      await lost.give(over());
+      expect(count(lost.calls, "signInAgent")).toBe(1);
+    }
     for (const then of [
       row({ state: "ready", signingInId: null, lastSignIn: "finished", lastSignInId: "attempt-1" }),
       waits({ signingInId: "attempt-2", lastSignIn: "not-finished", lastSignInId: "attempt-1" }),

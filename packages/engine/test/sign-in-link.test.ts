@@ -73,6 +73,7 @@ it("#8994: Claude Code's link is also taken after its own words on that line, an
     undefined,
   );
   expect(pick(`Please visit: ${CLAUDE}`)).toBeUndefined();
+  expect(pick(`Note: If the browser didn't open, visit: ${CLAUDE}`)).toBeUndefined();
 });
 
 it("#8994: Codex's link is only one that leads back to its own server on this computer", () => {

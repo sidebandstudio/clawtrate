@@ -303,6 +303,8 @@ export const FIRST_RUN_WORDS = {
   pasteCode: "Paste the code",
   waitingForCode: "Waiting for the code",
   codeRefused: "That code didn't work. Open the sign-in page again for a new one.",
+  /** The same where the page is opened with `openPageAgain`. */
+  codeRefusedHere: "That code didn't work. Open the page again for a new one.",
   deviceStart: "Sign in with a code on OpenAI's page.",
   deviceLine: "Enter this code on OpenAI's page.",
   /** Before another sign-in takes the place of one whose page or code shows. */
