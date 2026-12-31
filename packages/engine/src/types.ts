@@ -441,6 +441,8 @@ export interface StateView
   >;
   /** The message that sent `messageId` again, while it is there. */
   sentAgain(messageId: string): string | undefined;
+  /** The message a command that names none sends again, by its own id (`turns/again-kept.ts`). */
+  againById(taskId: string, commandId: string): string | undefined;
   /** Those of these messages that a person sent again and that repeat an answer (`turns/repeats-answer.ts`). */
   repeatsAnswer(messageIds: readonly string[]): ReadonlySet<string>;
   /**

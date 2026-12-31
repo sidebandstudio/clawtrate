@@ -307,6 +307,7 @@ import {
 import { foldCalls } from "./calls.ts";
 import { CallRow, type OpenedCalls } from "./CallRow.tsx";
 import { CallLayer, CallProvider } from "./Call.tsx";
+import { shortcutKeys } from "./shortcut-keys.ts";
 
 /** No task confirmed: a conversation drawn without the shell's confirmations. */
 const NO_CONFIRMATIONS: Confirmations = new Map();
@@ -4114,7 +4115,7 @@ export function Conversation({
                 className="icon-button"
                 aria-pressed={panelOpen}
                 aria-label={panelOpen ? "Hide work panel" : "Show work panel"}
-                title={`${panelOpen ? "Hide" : "Show"} work panel (⌘\\)`}
+                title={`${panelOpen ? "Hide" : "Show"} work panel (${shortcutKeys("⌘\\")})`}
                 onClick={onTogglePanel}
               >
                 <PanelIcon />

@@ -1947,10 +1947,10 @@ export function turnErrorOf(
         : notRun.reason
     : ending.kind === "turn-limit"
       ? engine
-        ? `Clawtrate stopped it at the time limit set in Settings › ${limitPage}. Send a message to pick up where it left off.`
-        : "Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. Send a message to pick up where it left off."
+        ? `Clawtrate stopped it at the time limit set in Settings › ${limitPage}. ${GO_ON}`
+        : `Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. ${GO_ON}`
       : ending.kind === "gateway-timeout"
-        ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
+        ? `The gateway ended the turn so it would not hang. ${GO_ON}`
         : ending.kind === "failed"
           ? failedTurnReason(run, ending.reason, connection)
           : null;
@@ -2119,6 +2119,9 @@ function joinedWithAnd(words: readonly string[]): string {
   return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
+/** How a run that ended part way goes on: with the person's next message. */
+export const GO_ON = "Send a message to pick up where it left off.";
+
 /** What a run's restart note says, from its recovery alone: its lines, and what it offers. */
 export type RestartNote = {
   kind: "not-resumed" | "unknown" | "waiting" | "resumed";
@@ -2130,6 +2133,8 @@ export type RestartNote = {
   sendAgain: boolean;
   /** Review work, which takes the person to the last affected action or partial answer. */
   review: boolean;
+  /** `GO_ON` stands under it for whoever can write there: it began, and nothing sends it again. */
+  goesOn?: true;
 };
 
 /**
@@ -2172,6 +2177,7 @@ export function restartNoteOf(run: Run, bot: string): RestartNote | undefined {
         ],
         sendAgain: false,
         review: recovery.target !== undefined,
+        goesOn: true,
       };
     }
   }
