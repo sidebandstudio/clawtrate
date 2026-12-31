@@ -1563,6 +1563,7 @@ async function usageSettings(
       engineAgents?: EngineAgent[];
       accounts?: ClawtrateState["accounts"];
       usage?: ClawtrateState["usage"];
+      engineUpdate?: EngineUpdateState | undefined;
     }) {
       if (next.layout) layout = next.layout;
       if (next.shape) shape = next.shape;
@@ -1577,7 +1578,8 @@ async function usageSettings(
         ...(next.engineAgents && { engineAgents: next.engineAgents }),
         ...(next.accounts && { accounts: next.accounts }),
         ...(next.usage && { usage: next.usage }),
-      };
+        ...("engineUpdate" in next && { engineUpdate: next.engineUpdate }),
+      } as ClawtrateState;
       await act(async () => renderer.update(tree()));
     },
     dispose: () => act(() => renderer.unmount()),
@@ -2899,6 +2901,7 @@ describe("Limits on iPhone", () => {
           case "readUsageHistory":
             return null;
           case "checkEngineUpdate":
+          case "dismissEngineUpdate":
             return;
           default:
             throw new Error(command.type);
@@ -2992,6 +2995,29 @@ describe("Limits on iPhone", () => {
     expect(screen.text()).toMatch(
       /Weekly limit\s*Update Clawtrate on Orchard to change this limit\./,
     );
+  });
+
+  it("#8875: Cancel on an update that waits for a bot looks again, so the open sheet offers it again", async () => {
+    const screen = await open();
+    const title = () => screen.byId("engine-update-title").props.children;
+    const checks = () =>
+      screen.send.mock.calls.filter(([c]) => c.type === "checkEngineUpdate").length;
+    await screen.button("turn-limit-open");
+    screen.send.mockClear();
+    await screen.button("engine-update-here");
+    await screen.render({ engineUpdate: { phase: "checking" } });
+    await screen.render({ engineUpdate: { phase: "waiting" } });
+    expect(checks()).toBe(1);
+    await screen.button("engine-update-cancel");
+    expect(screen.send).toHaveBeenLastCalledWith({ type: "dismissEngineUpdate" });
+    await screen.render({ engineUpdate: undefined });
+    expect(title()).toBe("Checking for updates on Orchard…");
+    expect(checks()).toBe(2);
+    await screen.render({
+      engineUpdate: { phase: "available", current: "1.0.0", newest: "1.2.0" },
+    });
+    expect(title()).toBe("Clawtrate 1.2.0 is available for Orchard");
+    expect(checks()).toBe(2);
   });
 
   it("#8203: a finished run leaves the same weekly field focused and blocks Save until the new count arrives", async () => {
@@ -6260,7 +6286,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "updating, the bots finishing first",
       update: { phase: "updating", waitsForBots: true },
       title: "Updating Clawtrate on Garden Mac…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: "Waiting up to 10 minutes for runs to finish. The restart stops any runs still in progress. Update now stops them immediately.",
       buttons: [now],
     },
     {
@@ -6268,7 +6294,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       update: { phase: "updating", waitsForBots: true },
       state: { connection: { ...managing, status: "reconnecting" } },
       title: "Updating Clawtrate on Garden Mac…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: "Waiting up to 10 minutes for runs to finish. The restart stops any runs still in progress.",
       buttons: [],
     },
     {

@@ -130,6 +130,8 @@ import { menuMaxHeight, scrubbedRow, shownRows } from "../presentation/composer-
 import { NOTICE_WORDS, stopNotices, type Notice } from "../presentation/endings.ts";
 import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
+import { tasksToCome } from "../presentation/access.ts";
+import { TASK_WORDS } from "../presentation/summary.ts";
 import {
   MODE_WORD_MAX,
   SEND_MENU_WORDS as M,
@@ -1110,7 +1112,9 @@ export function Composer({
     if (gone > 0)
       throw new Error(
         rowsReadOn(client.store.get()) === null
-          ? TASK_LINKS_OFFLINE
+          ? tasksToCome(client.store.get())
+            ? TASK_WORDS.stillLoading
+            : TASK_LINKS_OFFLINE
           : goneLinksNote(Array(gone).fill(undefined))!,
       );
     const body = withThreadLinks(plain, linked);

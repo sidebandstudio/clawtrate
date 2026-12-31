@@ -26,8 +26,11 @@ export type CheckInTarget = "new-task" | "one-task";
 
 /** How long a routine the person deleted is kept, with its runs, so Undo can put it back. */
 export const REMOVED_KEEP_MS = 60 * 60 * 1000;
-/** A bot holds at most this many check-ins it scheduled itself. */
+/** A bot holds at most this many check-ins it scheduled itself, not counting those over (`isOver`). */
 export const MAX_BOT_CHECKINS = 10;
+export const BOT_CHECKINS_FULL =
+  `You already have ${MAX_BOT_CHECKINS} check-ins you scheduled, the most a bot may. ` +
+  "The person can remove one.";
 export type PauseReason = "person" | "imported" | "bot-removed" | "team" | "team-lost";
 /**
  * `skipped-no-subscription`: its bot came here from a machine with no subscription chosen here.
@@ -324,7 +327,7 @@ export interface CheckInView extends RoutineFileView {
   lastRunWithTask(checkInId: string): CheckInRun | undefined;
   /** Whether the check-in has a run for that slot. */
   ranAt(checkInId: string, slot: number): boolean;
-  /** How many check-ins the bot has that it made itself. */
+  /** How many check-ins the bot has that it made itself, not counting those over (`isOver`). */
   botMadeCheckIns(botId: string): number;
   /** How many check-ins the bot has on. */
   checkInsOn(botId: string): number;
@@ -634,7 +637,10 @@ export function checkInView(db: DatabaseSync): CheckInView {
         db
           .prepare(
             `SELECT COUNT(*) AS made FROM check_ins
-             WHERE bot_id = ? AND made_by = 'bot' AND removed_at IS NULL`,
+             WHERE bot_id = ? AND made_by = 'bot' AND removed_at IS NULL
+               AND NOT (enabled = 0 AND EXISTS (SELECT 1 FROM check_in_runs
+                 WHERE check_in_id = check_ins.id
+                   AND slot = json_extract(check_ins.schedule_json, '$.at')))`,
           )
           .get(botId)?.made ?? 0,
       ),
@@ -649,6 +655,12 @@ export function checkInView(db: DatabaseSync): CheckInView {
       ),
   };
 }
+
+/** Whether it is a one-time check-in whose time came: it is off for good, and nobody paused it. */
+export const isOver = (
+  state: CheckInView,
+  { id, enabled, schedule }: Pick<CheckIn, "id" | "enabled" | "schedule">,
+): boolean => !enabled && schedule.kind === "once" && state.ranAt(id, schedule.at);
 
 /** Each bot with its count of check-ins on and the time of its next one. */
 export function withCheckIns<T extends { id: string }>(

@@ -270,6 +270,16 @@ describe("the engine's process, from the main process", () => {
     ]);
   });
 
+  it("#8652: an update that is handed over has the engine hold answers as well", async () => {
+    const { engine, children, channels } = supervised();
+    children[0]!.listening(4100);
+    await engine.ready;
+    const pause = engine.pauseRuns(true, false, true);
+    channels[0]!.port2.postMessage({ type: "runs-paused" });
+    expect(await pause).toBe(true);
+    expect(channels[0]!.port1.sent).toEqual([{ type: "pause-runs", on: true, holdsAnswers: true }]);
+  });
+
   it("#6079: letting the runs go says so to the engine and waits for nothing", async () => {
     const { engine, children, channels } = supervised();
     children[0]!.listening(4100);
@@ -1230,6 +1240,50 @@ describe("the desktop app on its engine", () => {
       );
       await rounds();
       expect(agent.started.map((turn) => turn.text)).toEqual(["Hello"]);
+    },
+  );
+
+  it.each(["the update goes no further", "the engine itself starts again"])(
+    "#8652: an answer while the installer is being started says to try again, and works once %s",
+    async (end) => {
+      const agent = new ScriptedAgent({
+        turns: [
+          [
+            {
+              type: "ask",
+              id: "q",
+              kind: "question",
+              prompt: "Which day?",
+              options: [
+                { id: "mon", label: "Monday" },
+                { id: "tue", label: "Tuesday" },
+              ],
+            },
+          ],
+        ],
+      });
+      const engine = inProcessEngine(join(tempDir("engine-process-"), "home"), undefined, agent);
+      const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
+      onTestFinished(() => desktop.stop());
+      const runtime = await desktop.started;
+      const { window, botId } = await newBot(runtime);
+      const { key } = await window.apply({ type: "createTask", botId, text: "Hello", label: null });
+      await window.apply({ type: "openSession", key });
+      const card = () => runtime.client.state.transcripts[key]?.questions[0];
+      await until(runtime, () => card() !== undefined);
+      const questionId = card()!.id;
+      const answers = { answer: [{ option: 0 }] };
+      const answer = () => window.apply({ type: "answerQuestion", key, questionId, answers });
+      await desktop.pauseRuns(true, false, true);
+      await expect(answer()).rejects.toThrow("Clawtrate is updating. Try again in a moment.");
+      expect(card()).toMatchObject({ id: questionId, status: "pending" });
+      if (end === "the update goes no further") await desktop.pauseRuns(false);
+      else {
+        engine.ports[0]!.emit("close");
+        await until(runtime, (state) => state.connection.status === "reconnecting");
+        await until(runtime, (state) => state.connection.status === "connected");
+      }
+      await answer();
     },
   );
 

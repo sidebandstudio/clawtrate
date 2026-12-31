@@ -6,7 +6,8 @@ import { settingRefusal } from "../setting-refusal.ts";
 import { z } from "zod";
 import { modelOf, ONLY_LOWER, weekLimitText } from "../bots/run-settings.ts";
 import { effortOn } from "../agents/models.ts";
-import { dayOf, ownZone } from "../turns/run-limit.ts";
+import { ownZone } from "../situation.ts";
+import { dayOf } from "../turns/run-limit.ts";
 import { tokensText } from "../turns/week-limit.ts";
 import {
   isOffered,
