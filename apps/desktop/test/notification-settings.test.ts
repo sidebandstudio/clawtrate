@@ -29,7 +29,7 @@ function shows(gatewayId: string, chatKey: string): NoticeState & { botHomeId: s
   } as never;
 }
 
-async function app(file: object | null = null, { failing = false } = {}) {
+async function app(file: object | null = null, { failing = false, unread = false } = {}) {
   const [here, there] = [shows("g-here", "t-1"), shows("g-there", "t-2")];
   const clients = new Map(
     [here, there].map((state) => [state.botHomeId, { state, handlingEvent: () => true }]),
@@ -39,7 +39,10 @@ async function app(file: object | null = null, { failing = false } = {}) {
   const notifications = startNotifications({
     system: { show: () => null },
     file: {
-      read: async () => kept,
+      read: async () => {
+        if (unread) throw new Error("EBUSY");
+        return kept;
+      },
       async write(text) {
         if (failing) throw new Error("disk full");
         kept = text;
@@ -76,6 +79,12 @@ const ON = { value: "on", name: "On" };
 const OFF = { value: "off", name: "Off" };
 
 describe("#3873: a bot changes the notifications of the device it was asked from", () => {
+  it("#7235: a bot never reports or changes guesses while the settings are unreadable", async () => {
+    const { ask } = await app(null, { unread: true });
+    expect(await ask({ do: "read" })).toEqual({ refused: "not-here" });
+    expect(await ask(set("notifications", "on"))).toEqual({ refused: "not-here" });
+  });
+
   it("#3873: every one of them is one the engine's tools name", () => {
     expect(Object.keys(APP_SETTINGS)).toEqual(expect.arrayContaining([...NOTIFICATION_SETTINGS]));
   });

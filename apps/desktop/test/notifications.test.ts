@@ -1005,7 +1005,7 @@ describe("the desktop host's notifications", () => {
     }
   });
 
-  it("F-202 nothing is compared until the switches are read: a bot switched off stays off from the start", async () => {
+  it("F-202 a bot switched off stays off from the start", async () => {
     let answer: (text: string) => void = () => {};
     const shown: string[] = [];
     const notifications = startNotifications({
@@ -1104,15 +1104,15 @@ describe("the desktop host's notifications", () => {
     expect(shown).toEqual([]);
   });
 
-  it("F-202 a damaged or oversized file switches nothing off, and refuses what isn't a bot id", async () => {
-    expect(readOff("{not json")).toEqual([]);
+  it("F-202 a damaged or oversized file is unreadable, and invalid bot ids are left out", async () => {
+    expect(() => readOff("{not json")).toThrow();
     expect(readOff(JSON.stringify({ off: "pip" }))).toEqual([]);
     expect(
       readOff(JSON.stringify({ off: ["pip", "pip", 7, "", "x".repeat(300), "a/b", "é"] })),
     ).toEqual(["pip"]);
     const many = Array.from({ length: MAX_NOTIFICATIONS_OFF + 5 }, (_, at) => `bot-${at}`);
     expect(readOff(JSON.stringify({ off: many }))).toHaveLength(MAX_NOTIFICATIONS_OFF);
-    expect(readOff(`{"off":["pip"]}${" ".repeat(MAX_NOTIFICATION_FILE_BYTES)}`)).toEqual([]);
+    expect(() => readOff(`{"off":["pip"]}${" ".repeat(MAX_NOTIFICATION_FILE_BYTES)}`)).toThrow();
     const { notifications } = await host();
     await expect(notifications.setBot("", false)).rejects.toThrow();
     await expect(notifications.setBot("pip", "no")).rejects.toThrow();
@@ -1451,7 +1451,7 @@ describe("the desktop host's notifications", () => {
     expect(await file.read()).toBe('{"off":["pip"]}');
     await expect(lstat(`${path}.partial`)).rejects.toThrow();
     await writeFile(path, " ".repeat(MAX_NOTIFICATION_FILE_BYTES + 1));
-    expect(await file.read()).toBeNull();
+    await expect(file.read()).rejects.toThrow();
   });
 
   it("F-202 the file is written nowhere but its own place: a link at the staging place isn't followed", async () => {
@@ -1626,21 +1626,21 @@ describe("the desktop host's notifications", () => {
     }
   });
 
-  it("F-202 the saved switches are read only from an ordinary file: a link or a folder is as none", async () => {
+  it("F-202 the saved switches are read only from an ordinary file: a link or a folder is unreadable", async () => {
     const dir = tempDir("clawtrate-notify-");
     const path = join(dir, "notifications.json");
     const elsewhere = join(dir, "elsewhere.json");
     await writeFile(elsewhere, '{"off":["pip"]}');
     await symlink(elsewhere, path);
-    expect(await notificationFileAt(path).read()).toBeNull();
+    await expect(notificationFileAt(path).read()).rejects.toThrow();
     const folder = join(dir, "folder.json");
     await mkdir(folder);
-    expect(await notificationFileAt(folder).read()).toBeNull();
+    await expect(notificationFileAt(folder).read()).rejects.toThrow();
     await writeFile(join(dir, "plain.json"), '{"off":["pip"]}');
     expect(await notificationFileAt(join(dir, "plain.json")).read()).toBe('{"off":["pip"]}');
   });
 
-  it("F-202 a read of the switches that doesn't end within MAX_NOTIFICATION_READ_MS leaves every bot on, and reads of them still answer", async () => {
+  it("F-202 past MAX_NOTIFICATION_READ_MS reads still answer and notifications stay silent", async () => {
     const timers: { run: () => void; ms: number; cleared: boolean }[] = [];
     const shown: string[] = [];
     const writes: string[] = [];
@@ -1670,8 +1670,8 @@ describe("the desktop host's notifications", () => {
     void notifications.setBot("pip", false).then(() => (pressed = true));
     expect(timers.map((each) => each.ms)).toEqual([MAX_NOTIFICATION_READ_MS]);
     timers[0]!.run();
-    expect((await read).off).toEqual([]);
-    expect((await notifications.get()).off).toEqual([]);
+    expect(await read).toMatchObject({ enabled: false, unread: true });
+    expect(await notifications.get()).toMatchObject({ enabled: false, unread: true });
     // A press waits for the read itself: it never writes over switches it hasn't read.
     await Promise.resolve();
     expect(pressed).toBe(false);
@@ -1680,10 +1680,149 @@ describe("the desktop host's notifications", () => {
     notifications.update(now, true);
     now = state([asking("agent:marlow:a")]);
     notifications.update(now, true);
-    expect(shown).toEqual(["Marlow"]);
+    expect(shown).toEqual([]);
   });
 
-  it("F-204 a state that comes while the switches load is the one the first after them is compared with", async () => {
+  it("#7235: a late read checks the device, quiet hours, bot and chat before showing anything", async () => {
+    const night = { ...QUIET_HOURS_DEFAULT, on: true };
+    for (const file of [
+      fileOf([], { enabled: false }),
+      fileOf([], { quiet: night, quietSaid: at(23) }),
+      fileOf(["marlow"]),
+      fileOf([], { tasks: [{ ...TARGET_A, on: false }] }),
+      null,
+    ]) {
+      const read = Promise.withResolvers<string | null>();
+      const run = await host({ read: () => read.promise, late: true, at: at(23) });
+      run.notifications.update(state([task(TARGET_A.taskKey)]), false);
+      run.notifications.update(state([askingFor(TARGET_A.taskKey, "q")]), true);
+      expect(run.shown).toEqual([]);
+      read.resolve(file);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(await run.notifications.get()).not.toHaveProperty("unread");
+      expect(run.shown.map((each) => each.text.title)).toEqual(file === null ? ["Marlow"] : []);
+      expect(run.written).toEqual([]);
+    }
+  });
+
+  it("#7235: a failed read waits for Try again, then sends one notice for what still waits", async () => {
+    let fails = true;
+    const run = await host({
+      read: async () => {
+        if (fails) throw new Error("EBUSY");
+        return fileOf(["pip"]);
+      },
+    });
+    const keys = ["agent:marlow:a", "agent:marlow:b", "agent:marlow:c", "agent:pip:d"];
+    run.notifications.update(state(keys.map((key) => task(key))), false);
+    const asks = keys.map((key) => askingFor(key, key));
+    run.notifications.update(state(asks), true);
+    run.notifications.update(state([task(keys[0]!, { status: "done" }), ...asks.slice(1)]), false);
+    expect(await run.notifications.get(true)).toMatchObject({ enabled: false, unread: true });
+    expect(run.shown).toEqual([]);
+    fails = false;
+    expect(await run.notifications.get(true)).toMatchObject({ enabled: true, off: ["pip"] });
+    expect(run.shown.map((each) => each.text.body)).toEqual(["2 things need you."]);
+    await run.notifications.get(true);
+    expect(run.shown).toHaveLength(1);
+    expect(run.written).toEqual([]);
+  });
+
+  it("#7235: several finishes and a failure make only the latest notice, then live events resume", async () => {
+    const read = Promise.withResolvers<string | null>();
+    const run = await host({ read: () => read.promise, late: true });
+    const [a, b, c] = ["agent:marlow:a", "agent:marlow:b", "agent:pip:c"] as const;
+    run.notifications.update(state([task(a), task(b), task(c)]), false);
+    const done = [task(a, { status: "done" }), task(b, { status: "done" })];
+    run.notifications.update(state([...done, task(c)]), true);
+    run.notifications.update(state([...done, task(c, { status: "failed" })]), true);
+    expect(run.shown).toEqual([]);
+    read.resolve(null);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(run.shown.map((each) => each.text.title)).toEqual(["Pip"]);
+    expect(run.armed()).toEqual([]);
+    run.notifications.update(state([task(a)]), true);
+    run.notifications.update(state([asking(a)]), true);
+    expect(run.shown.map((each) => each.text.title)).toEqual(["Pip", "Marlow"]);
+  });
+
+  it("#7235: a chat replaced during the read never shows the old chat's name", async () => {
+    const read = Promise.withResolvers<string | null>();
+    const run = await host({ read: () => read.promise, late: true });
+    const key = TARGET_A.taskKey;
+    run.notifications.update(state([task(key)]), false);
+    run.notifications.update(state([askingFor(key, "q")]), true);
+    run.notifications.update(state([{ ...askingFor(key, "q"), sessionId: "new" }]), false);
+    read.resolve(null);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(run.shown).toEqual([]);
+  });
+
+  it("#7235: a run the time limit stopped before the switches were read is still told of", async () => {
+    const read = Promise.withResolvers<string | null>();
+    const run = await host({ read: () => read.promise, late: true });
+    const key = TARGET_A.taskKey;
+    run.notifications.update(state([task(key, { status: "running" })]), false);
+    run.notifications.update(
+      state([task(key, { status: "stopped", endedAs: "time-limit" })]),
+      true,
+    );
+    read.resolve(null);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(run.shown.map((each) => each.text.body.split("\n").at(-1))).toEqual([
+      "Stopped at the time limit.",
+    ]);
+    // So it is while an earlier run's question keeps the chat waiting.
+    const later = Promise.withResolvers<string | null>();
+    const asked = await host({ read: () => later.promise, late: true });
+    const asking = { requestId: "q1", kind: "question", prompt: "Which?", createdAt: 1 } as const;
+    const waits = { status: "waiting", waitingFor: "question", asking } as const;
+    const lastRun = { id: "r2", status: "failed" } as const;
+    asked.notifications.update(state([task(key, waits)]), false);
+    asked.notifications.update(
+      state([task(key, { ...waits, lastRun, endedAs: "time-limit" })]),
+      true,
+    );
+    later.resolve(null);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(asked.shown.map((each) => each.text.body.split("\n").at(-1))).toEqual([
+      "Stopped at the time limit.",
+    ]);
+  });
+
+  it("#7235: damaged settings never enable notices or let a press replace the file", async () => {
+    for (const file of [
+      "{",
+      "null",
+      "[]",
+      '{"enabled":"no"}',
+      " ".repeat(MAX_NOTIFICATION_FILE_BYTES + 1),
+    ]) {
+      const run = await host({ file });
+      expect(await run.notifications.get()).toMatchObject({ unread: true, enabled: false });
+      run.notifications.update(state([task(TARGET_A.taskKey)]), false);
+      run.notifications.update(state([asking(TARGET_A.taskKey)]), true);
+      await expect(run.notifications.setEnabled(true)).rejects.toThrow();
+      expect(run.written).toEqual([]);
+      expect(run.shown).toEqual([]);
+    }
+  });
+
+  it("#7235: a computer request waits for the switches and can be withdrawn before the read ends", async () => {
+    for (const outcome of ["on", "off", "withdraw", "quit"] as const) {
+      const read = Promise.withResolvers<string | null>();
+      const run = await host({ read: () => read.promise, late: true });
+      const end = run.notifications.showOwn("A computer asks.", () => {});
+      expect(run.shown).toEqual([]);
+      if (outcome === "withdraw") end?.();
+      if (outcome === "quit") run.notifications.stop();
+      read.resolve(fileOf([], { enabled: outcome !== "off" }));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(run.shown).toHaveLength(outcome === "on" ? 1 : 0);
+    }
+  });
+
+  it("F-204 an event while the switches load notifies once after they are read", async () => {
     let answer: (text: string) => void = () => {};
     const shown: string[] = [];
     const notifications = startNotifications({
@@ -1702,12 +1841,11 @@ describe("the desktop host's notifications", () => {
     notifications.update(state([task("agent:marlow:a"), asking("agent:pip:b")]), true);
     answer("{}");
     await notifications.ready;
-    // Nothing from before the load notifies.
-    expect(shown).toEqual([]);
+    expect(shown).toEqual(["Tidy the notes\nNeeds your approval."]);
     // The first state after it is judged against the one that came meanwhile: Pip's approval
     // was already there, Marlow's is new.
     notifications.update(state([asking("agent:marlow:a"), asking("agent:pip:b")]), true);
-    expect(shown).toEqual(["Tidy the notes\nNeeds your approval."]);
+    expect(shown).toEqual(Array(2).fill("Tidy the notes\nNeeds your approval."));
   });
 
   it("F-202 a press after the deadline waits for the late read, up to its own limit, and never replaces switches it hasn't read", async () => {
@@ -1927,20 +2065,20 @@ describe("#1414: the saved notification choices after a read of them failed", ()
     },
   );
 
-  it("#1414: a bot the new read finds switched off goes quiet from then on, and nothing shown is replayed", async () => {
+  it("#1414: a bot the new read finds switched off stays quiet and the other notifies once", async () => {
     const { notifications, shown } = await afterFailedRead(fileOf(["marlow"]));
     const both = (a: string, b: string) =>
       notifications.update(state([asking(`agent:marlow:${a}`), asking(`agent:pip:${b}`)]), true);
     notifications.update(state([task("agent:marlow:a"), task("agent:pip:a")]), true);
     both("a", "a");
     const titles = () => shown.map((each) => each.text.title);
-    expect(titles()).toEqual(["Marlow", "Pip"]);
+    expect(titles()).toEqual([]);
     await notifications.setBot("robin", false);
     both("a", "a");
-    expect(titles()).toEqual(["Marlow", "Pip"]);
+    expect(titles()).toEqual(["Pip"]);
     notifications.update(state([task("agent:marlow:b"), task("agent:pip:b")]), true);
     both("b", "b");
-    expect(titles()).toEqual(["Marlow", "Pip", "Pip"]);
+    expect(titles()).toEqual(["Pip", "Pip"]);
   });
 
   it("#1414: a file that turns out to be missing is the defaults, and the press is kept on them", async () => {
@@ -1996,7 +2134,7 @@ describe("#1414: the saved notification choices after a read of them failed", ()
     void run.notifications.setBot("pip", false);
     await expect.poll(() => reads).toBe(2);
     expect(run.notifications.stop()).toEqual([]);
-    expect(run.shown.map((each) => each.closed)).toEqual([true]);
+    expect(run.shown).toEqual([]);
   });
 
   /** What the page sends for a press on the quiet hours switch: the value it shows, turned over. */
@@ -2399,12 +2537,11 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     });
   });
 
-  it("F-203 F-367 F-788 the file is read field by field: what is unknown, of the wrong kind or out of range is as its default, never the whole file", () => {
+  it("F-203 F-367 F-788 bot, task and quiet hours entries are read independently", () => {
     const good = { gateway: GATEWAY, key: "agent:marlow:a", session: "s-1", on: false };
     expect(
       readNotificationFile(
         JSON.stringify({
-          enabled: "no",
           off: ["pip", 7],
           colour: "blue",
           quiet: { on: true, from: { hour: 25, minute: 0 }, to: { hour: 7, minute: 30 }, extra: 1 },
@@ -3375,6 +3512,31 @@ describe("notifications across launches on macOS", () => {
       expect(app.chosen()).toBe(0);
     },
   );
+
+  it("#7278 #7235: what a computer asked before the switches were read is never told of once it is removed", async () => {
+    const read = Promise.withResolvers<string | null>();
+    const row = (task: Task, botHomeId: string) => ({ ...state([task]), botHomeId });
+    const clients = new Map(
+      ["here", "there"].map((id) => [
+        id,
+        { state: row(task(A), id), handlingEvent: (): boolean => true },
+      ]),
+    );
+    const homes = { homeClients: () => clients, useBotHome: () => true };
+    const app = await host({ homes, read: () => read.promise, late: true });
+    const now = () => app.notifications.update(clients.get("here")!.state, false);
+    now();
+    clients.get("there")!.state = row(askingFor(A, "a"), "there");
+    now();
+    clients.delete("there");
+    now();
+    // Added again before the read ends: its question is the first this app sees there.
+    clients.set("there", { state: row(askingFor(A, "a"), "there"), handlingEvent: () => false });
+    now();
+    read.resolve(null);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(app.shown).toEqual([]);
+  });
 
   it("#3938: a quit closes the notification of a computer the app has forgotten, and leaves one it can't reach now", async () => {
     const center = notificationCenter();

@@ -48,6 +48,7 @@ import {
 } from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { DraftReturn, draftReturn } from "../../../../packages/ui/src/draft-return.ts";
 import { AvatarSheet } from "./avatars.tsx";
 import { widgetsScene } from "./widgets.ts";
 import { appsScene, connected, isAppsScene } from "./apps.ts";
@@ -389,6 +390,28 @@ Object.assign(window, {
   windowFullScreen,
 });
 
+// Stand in for the one-use desktop note across a real page reload.
+const returning =
+  params.get("draftReturn") === "on"
+    ? draftReturn({
+        async take() {
+          const value = sessionStorage.getItem("draft-place");
+          sessionStorage.removeItem("draft-place");
+          return JSON.parse(value ?? "null");
+        },
+        async save(place) {
+          if (place) sessionStorage.setItem("draft-place", JSON.stringify(place));
+          else sessionStorage.removeItem("draft-place");
+          return true;
+        },
+      })
+    : null;
+if (returning)
+  bridge.setState((state) => ({
+    ...state,
+    botHomeId: "fixture",
+    connection: { ...state.connection, pairingId: "test" },
+  }));
 const appShown = bridge.getState().apps?.find(({ id }) => id === params.get("app"));
 // A sheet has no app around it to apply the theme from the address.
 if (params.has("sheet")) document.documentElement.dataset.theme = params.get("theme") ?? "dark";
@@ -409,11 +432,13 @@ createRoot(document.getElementById("root")!).render(
         </div>
       ) : (
         <SendAskOffered value={params.has("sendchoice")}>
-          <App
-            info={bridge.info}
-            onUnreadCount={(count) => (bridge.badge = count)}
-            windowMenu={onWindows ? windowMenu : undefined}
-          />
+          <DraftReturn.Provider value={returning}>
+            <App
+              info={bridge.info}
+              onUnreadCount={(count) => (bridge.badge = count)}
+              windowMenu={onWindows ? windowMenu : undefined}
+            />
+          </DraftReturn.Provider>
         </SendAskOffered>
       )}
     </BridgeProvider>

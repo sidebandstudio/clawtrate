@@ -433,6 +433,28 @@ describe("Rename on the engine (F-056)", () => {
     await settle(() => title() === "Disk check");
   });
 
+  it("#8481: a name of one's own that was refused after Rename opened doesn't stop the next one", async () => {
+    const { chat, renderer, title } = await listed();
+    const key = chat.key;
+    const answer = Promise.withResolvers<never>();
+    const apply = chat.session.apply;
+    const sent: unknown[] = [];
+    chat.session.apply = ((command: { type: string }) => {
+      if (command.type !== "renameTask") return apply(command as never);
+      sent.push(command);
+      return sent.length === 1 ? answer.promise : apply(command as never);
+    }) as typeof apply;
+    await rename(renderer, key);
+    await act(async () => one(renderer, "rename-field").props.onChangeText("Disk check"));
+    await press(one(renderer, "rename-save"));
+    await rename(renderer, key);
+    await act(async () => answer.reject(new Error("No.")));
+    await act(async () => one(renderer, "rename-field").props.onChangeText("Disk plan"));
+    await press(one(renderer, "rename-save"));
+    await settle(() => title() === "Disk plan");
+    expect(sent[1]).not.toHaveProperty("seen");
+  });
+
   it("F-678: on a folded Duo the field starts below the clock and connection mark, not under them", async () => {
     const { chat, renderer } = await listed({
       shape: {
