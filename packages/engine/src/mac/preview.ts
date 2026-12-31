@@ -67,9 +67,10 @@ export function macPipe(
         return new Promise((resolve) => {
           pending = resolve;
           clearTimeout(timer);
-          // Only a passive access probe can time out this way. A lost sharing
-          // session still calls Stop, and a capture is never tried again here.
-          const checking = role === "check" && (command === "?" || command === "i");
+          // Only ? checks access alone. The installed app's i also checks for a
+          // prompt, even between pieces of text. Silence there must stop input
+          // without suggesting that the bot try the action again.
+          const checking = role === "check" && command === "?";
           timer = setTimeout(checking ? () => stop("check-timeout") : lost, 4500);
           child.stdin.write(command);
         });

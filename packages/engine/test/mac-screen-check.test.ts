@@ -2,6 +2,7 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
+import type { ComputerAction } from "../src/computer.ts";
 import { appComputer, macPermissions, openPermission } from "../src/mac/host.ts";
 import { installedComputer } from "../src/mac/installed.ts";
 
@@ -88,19 +89,53 @@ it("#8694: Stop and a broken helper each end the check without a retry or a miss
   host.close();
 });
 
-it("#8694: when the installed app's passive check expires the request ends without a capture or another helper", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+function silentHelper() {
   const child = Object.assign(new EventEmitter(), {
     stdout: new PassThrough(),
     stdin: new PassThrough(),
     kill: vi.fn(),
   });
-  helper.spawn.mockReturnValue(child);
+  child.stdin.setEncoding("utf8");
+  helper.spawn.mockReturnValueOnce(child);
+  return child;
+}
+
+it("#8694: when the installed app's passive check expires the request ends without a capture or another helper", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const child = silentHelper();
   const host = installedComputer("test.app", "helpers", vi.fn());
   const pending = host.perform({ action: "screenshot" }, new AbortController().signal);
+  expect(child.stdin.read()).toBe("?");
   vi.advanceTimersToNextTimer();
   expect(await pending).toEqual({ status: "check-timeout" });
   expect(helper.spawn).toHaveBeenCalledOnce();
   expect(child.kill).toHaveBeenCalledOnce();
+  host.close();
+});
+
+it("#8694: silence about a prompt blocks every kind of bot input without a retry or driver start", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const at = { x: 1, y: 1 };
+  const actions: ComputerAction[] = [
+    { action: "click", ...at },
+    { action: "double_click", ...at },
+    { action: "right_click", ...at },
+    { action: "move", ...at },
+    { action: "drag", ...at, to: { x: 2, y: 2 } },
+    { action: "scroll", ...at, direction: "down", amount: 1 },
+    { action: "key", key: "enter", modifiers: [] },
+    { action: "type", text: "a line longer than one piece" },
+  ];
+  const host = installedComputer("test.app", "helpers", vi.fn());
+  const signal = new AbortController().signal;
+  for (const action of actions) {
+    const child = silentHelper();
+    const pending = host.perform(action, signal);
+    expect(child.stdin.read()).toBe("i");
+    vi.advanceTimersToNextTimer();
+    expect(await pending, action.action).toEqual({ status: "failed" });
+    expect(child.kill).toHaveBeenCalledOnce();
+  }
+  expect(helper.spawn).toHaveBeenCalledTimes(actions.length);
   host.close();
 });

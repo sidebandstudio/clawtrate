@@ -101,7 +101,10 @@
   min-width: 7em;
 }
 
-.cu-page .sp-group:has(.cu-checks) .sp-row[aria-disabled="true"] > * {
+.cu-page
+  .sp-group:has(.cu-checks)
+  .sp-row[aria-disabled="true"]
+  > :is(.sp-icon, .sp-words, .sp-value) {
   opacity: 1;
 }
 
