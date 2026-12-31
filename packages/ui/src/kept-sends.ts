@@ -50,6 +50,8 @@ export type KeptSend = {
    * `id` is the one it goes out under. It is "sent" while it stays in the chat.
    */
   edit?: string;
+  /** Stop and settle separates each returned message from the next with a blank line. */
+  paragraph?: true;
   app?: string;
   /**
    * Taken out by a Stop and settle that isn't over, from an engine that doesn't say when it was

@@ -2129,7 +2129,7 @@ it("#6649: Stop and settle keeps two waiting messages in order, each with its ow
   expect(sends(at.sent)).toMatchObject([
     { text: "Reserve the keys.", handTo: "juniper", attachmentIds: [] },
   ]);
-  expect([at.words(), at.goesTo()]).toEqual(["Count north\nCount south", null]);
+  expect([at.words(), at.goesTo()]).toEqual(["Count north\n\nCount south", null]);
   expect(keptFilesOf(`engine:${engine}`, "t1").map(({ info }) => info?.id)).toEqual([
     "north",
     "south",
@@ -2246,7 +2246,7 @@ it.each([
     await settle();
     expect(queue).toEqual([]);
     const whole = {
-      ...{ words: "Count north\nCount south\nStill typing", to: null },
+      ...{ words: "Count north\n\nCount south\n\nStill typing", to: null },
       files: ["north", "south", "mine"],
     };
     for (const each of [first, []]) {
@@ -2266,7 +2266,7 @@ it("#6649: with the answer for the one in the middle lost, three messages are in
   await settle();
   const at = await reopened(engine);
   expect(drafted(engine)).toEqual({
-    ...{ words: "Count north\nCount east\nCount south\n\nStill typing", to: null },
+    ...{ words: "Count north\n\nCount east\n\nCount south\n\nStill typing", to: null },
     files: ["north", "east", "south", "mine"],
   });
   expect([sends(at.sent), sendings()]).toEqual([[], []]);
@@ -2340,7 +2340,7 @@ it("#6649: in an open chat, a message taken back behind a lost answer is in the 
   await act(settle);
   await looked();
   expect(drafted(engine)).toEqual({
-    ...{ words: "Count north\nCount south\nStill typing", to: null },
+    ...{ words: "Count north\n\nCount south\n\nStill typing", to: null },
     files: ["north", "south", "mine"],
   });
   expect([sends(at.sent), sendings()]).toEqual([[], []]);
@@ -2376,19 +2376,19 @@ it("#6649: with no room for a copy, Stop and settle leaves a message in its chat
   await settle();
   const at = await reopened(engine);
   expect(drafted(engine)).toEqual({
-    ...{ words: "Count north\nCount south\nStill typing", to: null },
+    ...{ words: "Count north\n\nCount south\n\nStill typing", to: null },
     files: ["north", "south", "mine"],
   });
   await at.close();
 });
 
 it.each([
-  ["two messages", losing(1), SIDES, "Count north\nCount south\nStill typing"],
+  ["two messages", losing(1), SIDES, "Count north\n\nCount south\n\nStill typing"],
   [
     "three messages with the middle one lost",
     losing(2),
     ["north", "east", "south"],
-    "Count north\nCount east\nCount south\n\nStill typing",
+    "Count north\n\nCount east\n\nCount south\n\nStill typing",
   ],
 ])(
   "#6649: a restart after only the first of %s is confirmed keeps them in order",
@@ -2433,7 +2433,7 @@ it("#6649: an earlier message shows while the engine is asked for a later one, a
   await act(async () => later.resolve({ found: "taken-back", reason: "" }));
   await looked();
   expect(drafted(engine)).toEqual({
-    ...{ words: "Count north\nCount south\nStill typing", to: null },
+    ...{ words: "Count north\n\nCount south\n\nStill typing", to: null },
     files: ["north", "south", "mine"],
   });
   expect([rowsOf(engine), sendings(), sends(at.sent)]).toEqual([[], [], []]);
@@ -2452,7 +2452,7 @@ it("#6649: a later message that turns out to be in its chat still lets the earli
       : { found: "taken-back", reason: "" },
   );
   expect(drafted(engine)).toEqual({
-    ...{ words: "Count north\nStill typing", to: null },
+    ...{ words: "Count north\n\nStill typing", to: null },
     files: ["north", "mine"],
   });
   expect([rowsOf(engine), sendings()]).toEqual([[], []]);
@@ -2558,7 +2558,7 @@ it("#6649: a take-back asked for again while the first may still arrive never dr
   expect(sendings()).toMatchObject([{ edit: "m2", text: "Count north" }]);
   const at = await reopened(engine);
   expect(drafted(engine)).toEqual({
-    ...{ words: "Count north\nStill typing", to: null },
+    ...{ words: "Count north\n\nStill typing", to: null },
     files: ["north", "mine"],
   });
   await at.close();
@@ -2619,4 +2619,29 @@ it("#6649: a message that waits for a later one goes in once Edit has put that o
   expect(at.words()).toBe(`Count north\n${BACK.text}\n\nStill typing`);
   expect([sends(at.sent), sendings()]).toEqual([[], []]);
   await at.close();
+});
+
+it("#6455: Reopen keeps the blank lines and files of Stop and settle across two restarts and sends once on request", async () => {
+  const engine = engineId();
+  ordinary(engine);
+  writeDraft(`engine:${engine}|t1`, "Still typing\n\nOne more thought");
+  const { settle } = queueOf(engine, losing(1));
+  await expect(settle()).rejects.toThrow(lostReply().message);
+  await settle();
+
+  const words = "Count north\n\nCount south\n\nStill typing\n\nOne more thought";
+  const files = ["north", "south", "mine"];
+  const next = restarted(engine);
+  const first = await reopened(next);
+  expect(drafted(next)).toEqual({ words, files, to: null });
+  expect(sends(first.sent)).toEqual([]);
+  await first.close();
+
+  const last = restarted(next);
+  const again = await box(last, () => ({ messageId: "m9" }));
+  expect(drafted(last)).toEqual({ words, files, to: null });
+  expect(again.sent).toEqual([]);
+  await again.press();
+  expect(sends(again.sent)).toMatchObject([{ text: words, attachmentIds: files }]);
+  await again.close();
 });

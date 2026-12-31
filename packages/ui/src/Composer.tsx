@@ -657,7 +657,7 @@ export function keepEdit(
   message: Pick<OutgoingMessage, "id" | "quotes">,
   back: TakenBack,
   queueFor: string | null = null,
-  how: { id?: string; at?: number; left?: number } = {},
+  how: { id?: string; at?: number; left?: number; paragraph?: true } = {},
 ): KeptEdit | null {
   if (!keepsFilesAway(scope)) return null;
   const { words, quotes } = recalled(back.text);
@@ -675,6 +675,7 @@ export function keepEdit(
     ...(back.app && { app: back.app }),
     ...(queueFor !== null && { queueFor }),
     ...(left !== undefined && { left }),
+    ...(how.paragraph && { paragraph: true as const }),
     chips: [],
     tasks: back.links ?? [],
     files,
@@ -2024,14 +2025,14 @@ export function Composer({
   const storeDraft = useCallback(() => storeAgain(draftHome(draftNow.current), place), [place]);
   /** The words of a message that didn't go, back among those that did so before, as pressed. */
   const restoreSent = useCallback(
-    (at: number, words: string) => {
+    (at: number, words: string, paragraph = false) => {
       const home = draftHome(draftNow.current);
       // boxTaken has checked who these words are for. Keep another window's message too,
       // before setText replaces the shared draft.
       const others = othersWords(home);
       const box = joined(readDraft(home), others);
       if (others) takeOver(home);
-      const back = cameBack(home, { at, text: words }, box);
+      const back = cameBack(home, { at, text: words, paragraph }, box);
       // Words being dictated go on where they were.
       const moved = (place: number) =>
         place < back.from ? place : Math.min(place, box.length) + back.text.length - box.length;
@@ -2082,7 +2083,7 @@ export function Composer({
       if (!there && (behind || boxTaken(send.handTo, queuedOn))) return why;
       if (!there) {
         returnDraftApp(home, send.app);
-        if (send.text !== "") restoreSent(send.at, send.text);
+        if (send.text !== "") restoreSent(send.at, send.text, send.paragraph);
         setHandTo(send.handTo);
       }
       if (queuedOn !== null) queueAgain(queuedOn);
