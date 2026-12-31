@@ -760,10 +760,10 @@ export class DesktopUpdateService {
 
   /**
    * The check the app makes by itself. It reads the feed without showing Checking, and a
-   * failure changes nothing until checks have failed for a day. It changes the screen only when there was nothing to show yet or
-   * when the feed no longer offers the build shown: a different build then replaces it, or
-   * nothing newer does, and its download is dropped, so Restart only ever installs what the
-   * feed offers now. Nothing downloads unless background downloads are on.
+   * failure changes nothing until checks have failed for a day. It changes the screen only when
+   * there was nothing to show yet or when the feed no longer offers the build shown: a different
+   * build then replaces it, or nothing newer does, and its download is dropped, so Restart only
+   * ever installs what the feed offers now. Nothing downloads unless background downloads are on.
    */
   async checkQuietly(): Promise<void> {
     const before = this.snapshot;
@@ -824,7 +824,6 @@ export class DesktopUpdateService {
       // From then on nothing says that this copy is up to date.
       if (cause && row && (said || this.snapshot.checksFailing)) this.publish(failed(cause));
       else if (checkedAt || said) this.republish();
-      await counted;
       if (this.windowsRegistration) await this.checkWindows();
       // Registration can recover while the feed is down. Wait for the feed to confirm that offer.
       if (
@@ -837,6 +836,7 @@ export class DesktopUpdateService {
         this.engine === current
       )
         await this.download(state.offerId, true);
+      await counted;
       return;
     }
     this.retireFile();
