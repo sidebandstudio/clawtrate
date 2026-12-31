@@ -387,6 +387,16 @@ it("#6468: each chat counts once, whatever waits in it", async () => {
   expect(described()).toEqual([KEEPS, `Unsent words or files in 3 chats ${ENDS}`]);
 });
 
+it("#6945: a placeholder for a sent file alone does not count as an unsent draft", async () => {
+  const recalled = { message: "m1", index: 0 };
+  storage.set(
+    `clawtrate.draft-unread-files.${DRAFT}`,
+    JSON.stringify([{ ...file.info, recalled }]),
+  );
+  await ask();
+  expect(described()).toEqual([KEEPS]);
+});
+
 it("#6468: a chat that was deleted isn't counted, as nobody can go back to it", async () => {
   writeDraft(DRAFT, WORDS);
   taskDeleted("e1", "beds", "moss");

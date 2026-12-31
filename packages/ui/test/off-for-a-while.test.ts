@@ -150,6 +150,25 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("#7235: an unread file replaces the switches with Try again until the read succeeds", async () => {
+  const unread = snapshot({}, { enabled: false, unread: true });
+  const { host, tell, sent } = hostOf(unread);
+  const get = vi.fn(async (_retry?: boolean) => unread);
+  const shown = await draw({ ...host, get }, page());
+  expect(shown.switches()).toHaveLength(0);
+  expect(shown.text()).toContain(
+    "The notification settings saved on this device couldn't be read.",
+  );
+  const retry = shown.byId("retry-notifications")[0]!;
+  await act(() => retry.props.onClick());
+  expect(get).toHaveBeenLastCalledWith(true);
+  expect(sent).toEqual([]);
+  expect(shown.switches()).toHaveLength(0);
+  await tell(snapshot({}, { enabled: false }));
+  expect(shown.text()).not.toContain("Try again");
+  expect(shown.switches()[0]!.props["aria-checked"]).toBe(false);
+});
+
 describe("a switch that is off for a while", () => {
   it("#5081: Settings: a bot off for a while is off and says until when, and the choice stands beside what is off alone", async () => {
     const { host, sent } = hostOf(snapshot({ bots: [{ id: "otto", until: MORNING }] }));

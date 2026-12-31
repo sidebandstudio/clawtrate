@@ -1046,6 +1046,7 @@ export function BotSettings({
           {bot.runsADay !== undefined && (
             <RunLimit
               key={`run-limit-${bot.id}`}
+              botId={bot.id}
               name={name}
               runsADay={bot.runsADay}
               admin={admin}

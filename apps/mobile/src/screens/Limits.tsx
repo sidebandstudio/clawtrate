@@ -34,6 +34,7 @@ import {
   weekRow,
 } from "../../../../packages/ui/src/usage/week-limit-words.ts";
 import { deviceTimeZone } from "../../../../packages/ui/src/usage/words.ts";
+import { useEngineUpdate } from "../components/EngineUpdateSheet.tsx";
 import { Uncovered, useFormAlert } from "../components/FormWords.tsx";
 import { SettingsGroup, settingsColumn } from "../components/SettingsRows.tsx";
 import { Button, Choice, fieldStyle, Txt } from "../components/ui.tsx";
@@ -197,6 +198,7 @@ export function TurnLimit({
 }) {
   const { client } = useRuntime();
   const action = useLimitSave(connection, minutes);
+  const update = useEngineUpdate(connection);
   const [draft, setDraft] = useState<{ typed: string; seen: number } | null>(null);
   const why =
     action.reason ??
@@ -246,6 +248,7 @@ export function TurnLimit({
             <>
               {minutes !== undefined && <Txt>{minutesText(minutes)}</Txt>}
               <Txt color="text-muted">{why}</Txt>
+              {why === action.old && update.button}
             </>
           ) : (
             <>
@@ -280,6 +283,7 @@ export function TurnLimit({
           {T.note(action.machine)}
         </Txt>
       )}
+      {update.sheet}
     </ScrollView>
   );
 }
@@ -310,6 +314,7 @@ export function WeeklyLimit({
 }) {
   const { client, send, redact } = useRuntime();
   const action = useLimitSave(connection, bot.weekLimit ?? null, sameKeptLimit);
+  const update = useEngineUpdate(connection);
   const name = redact(bot.name);
   const why =
     action.reason ??
@@ -470,13 +475,18 @@ export function WeeklyLimit({
             </>
           )}
           {why ? (
-            <Txt color="text-muted">{why}</Txt>
+            <>
+              <Txt color="text-muted">{why}</Txt>
+              {why === action.old && update.button}
+            </>
           ) : read.status === "error" ? (
             <>
               <Txt accessibilityRole="alert" color="danger">
                 {action.problem(read.error)}
               </Txt>
-              {!isNotAvailable(read.error) && (
+              {isNotAvailable(read.error) ? (
+                update.button
+              ) : (
                 <Button label="Try again" onPress={retry} testID="week-retry" />
               )}
             </>
@@ -558,6 +568,7 @@ export function WeeklyLimit({
           {was && remove}
         </>
       )}
+      {update.sheet}
     </>
   );
 }

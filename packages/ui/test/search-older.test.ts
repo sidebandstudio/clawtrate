@@ -98,6 +98,7 @@ async function open(onOpen: (target: unknown) => void = () => {}) {
     query: string;
     readsOn?: true;
     after?: SearchedTo;
+    settledAfter?: SearchedTo;
     answer(reply: MessageSearch | Error): void;
   }[] = [];
   bridge = {
@@ -112,6 +113,7 @@ async function open(onOpen: (target: unknown) => void = () => {}) {
       query: string;
       readsOn?: true;
       after?: SearchedTo;
+      settledAfter?: SearchedTo;
     }) =>
       command.type === "listArchived"
         ? new Promise((resolve, reject) =>
@@ -136,6 +138,7 @@ async function open(onOpen: (target: unknown) => void = () => {}) {
                   query: command.query,
                   ...(command.readsOn && { readsOn: true }),
                   ...(command.after && { after: command.after }),
+                  ...(command.settledAfter && { settledAfter: command.settledAfter }),
                   answer: (reply) => (reply instanceof Error ? reject(reply) : resolve(reply)),
                 }),
               )
@@ -345,6 +348,71 @@ it("#8459: open Search adds complete messages in batches, keeping the chosen row
     hits: [...fresh.hits, ...part([...first, "Other plum"]).hits, ...part(["Older plum"]).hits],
   });
   expect(at.rows()).toEqual(["A new plum", ...first, "> Other plum", "Older plum"]);
+});
+
+it("#8485: a reply that lands above a waiting message refreshes Search; older history and a deletion don't", async () => {
+  const at = await open();
+  const [old, first, reply, waiting] = ["old", "first", "reply", "waiting"].map((id) => ({
+    ...person,
+    id,
+  }));
+  await news(at, [first!, waiting!]);
+  await at.type("plum");
+  await at.answer(part([]));
+  await news(at, [old!, first!, waiting!]);
+  await wait();
+  await news(at, [old!, waiting!]);
+  await wait();
+  expect(at.asked).toHaveLength(1);
+  await news(at, [old!, reply!, waiting!]);
+  await wait();
+  expect(at.asked).toHaveLength(2);
+});
+
+it("#8485: a refresh from before Try again leaves what it found in place", async () => {
+  const at = await open();
+  await news(at, []);
+  await at.type("plum");
+  await at.answer(new Error("busy"));
+  await news(at, [person]);
+  await wait();
+  await at.press("Try again");
+  const [added, kept] = part(["New", "Kept"]).hits;
+  await act(async () => at.asked[1]!.answer({ ...part([], NOVEMBER), hits: [kept!] }));
+  const rest = at.asked.slice(2);
+  await act(async () =>
+    rest.find(({ after }) => !after)!.answer({ ...part([]), hits: [added!, kept!] }),
+  );
+  await act(async () => rest.find(({ after }) => after)?.answer(part([])));
+  expect(at.rows()).toEqual(["> New", "Kept"]);
+});
+
+it("#8485: once a refresh takes the chosen message away, Return opens nothing until another is chosen", async () => {
+  const at = await open();
+  const tasksByBot = { ada: [{ key: "chat", botId: "ada", title: "Garden", sessionId: "chat" }] };
+  const say = async (...ids: string[]) => {
+    const items = ids.map((id) => ({ ...person, id }));
+    const chat = { ...emptyActivity, sessionKey: "chat", status: "ready", items };
+    await at.news({ tasksByBot, transcripts: { chat } });
+    await wait();
+  };
+  await say();
+  await at.type("plum");
+  const { hits } = part(["First", "Second", "Third"]);
+  await at.answer({ ...part([]), hits });
+  await say("one");
+  await at.answer({ ...part([]), hits: hits.slice(1) });
+  // Nobody chose the first row, so the next takes its place.
+  expect(at.rows()).toEqual(["> Second", "Third"]);
+  await at.key("ArrowDown");
+  await say("one", "two");
+  await at.answer({ ...part([]), hits: hits.slice(1, 2) });
+  expect(at.rows()).toEqual(["Second"]);
+  const before = at.sent.length;
+  await at.key("Enter");
+  expect(at.sent).toHaveLength(before);
+  await at.key("ArrowDown");
+  expect(at.rows()).toEqual(["> Second"]);
 });
 
 describe("a search that reads on by itself", () => {
@@ -950,4 +1018,68 @@ it("#6599: a task first by its name is selected again after its check, above no 
   await at.key("Enter");
   expect(at.reopened.map(({ key }) => key)).toEqual(["shed"]);
   expect(opened).toEqual([]);
+});
+
+it("#7162: Show more settled chats keeps earlier titles and reads past a filtered page", async () => {
+  const at = await open();
+  await at.type("Garden");
+  const first = { at: 3, id: "one" };
+  const second = { at: 2, id: "two" };
+  const more = "Show more settled chats";
+  await at.answer({ ...part([]), settled: [archivedGarden], settledNext: first });
+  expect(at.shown()).toContain(more);
+  await at.press(more);
+  expect(at.asked.at(-1)?.settledAfter).toEqual(first);
+  await at.answer({ ...part([]), settled: [], settledNext: second });
+  expect(at.asked.at(-1)?.settledAfter).toEqual(second);
+  await at.answer(new Error("Interrupted"));
+  expect(at.shown()).toContain("Garden, settled");
+  expect(at.shown()).toContain("Couldn't load more settled chats");
+  await at.press(more);
+  expect(at.asked.at(-1)?.settledAfter).toEqual(second);
+  await at.answer({ ...part([]), settled: [{ ...archivedShed, title: "Garden shed" }] });
+  expect(at.shown()).toContain("Garden, settled");
+  expect(at.shown()).toContain("Garden shed, settled");
+  expect(at.shown()).not.toContain(more);
+});
+
+it("#7162: Search reads past an inaccessible first page and drops the answer when the words change", async () => {
+  const at = await open();
+  await at.type("Garden");
+  const next = { at: 4, id: "first" };
+  await at.answer({
+    ...part([]),
+    settled: [{ ...archivedGarden, cantChange: true }],
+    settledNext: next,
+  });
+  expect(at.asked.at(-1)?.settledAfter).toEqual(next);
+  expect(at.shown()).not.toContain("No results");
+  await at.type("Pear");
+  await act(async () =>
+    at.asked[1]!.answer({
+      ...part([]),
+      settled: [archivedGarden],
+      settledNext: { at: 2, id: "last" },
+    }),
+  );
+  await at.answer(part([]));
+  expect(at.shown()).not.toContain("Garden, settled");
+  expect(at.shown()).not.toContain("Show more settled chats");
+});
+
+it("#7162: after three empty pages Search waits for a press before reading up to three more", async () => {
+  const at = await open();
+  await at.type("Garden");
+  for (let n = 1; n <= 6; n++) {
+    const next = { at: 10 - n, id: String(n) };
+    await at.answer({ ...part([]), settled: [], settledNext: next });
+    if (n % 3 === 0) {
+      expect(at.asked).toHaveLength(n);
+      expect(at.shown()).not.toContain("No results");
+      await at.press("Show more settled chats");
+    }
+    expect(at.asked.at(-1)?.settledAfter).toEqual(next);
+  }
+  await at.answer({ ...part([]), settled: [archivedGarden] });
+  expect(at.shown()).toContain("Garden, settled");
 });

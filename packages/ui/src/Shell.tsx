@@ -34,6 +34,7 @@ import { findHistory, searchEarlier } from "./find-history.ts";
 import { taskInSync, transcriptInSync } from "./live-flags.ts";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -93,12 +94,14 @@ import {
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
 import { quietOnCall, type HiddenTask } from "./unread.ts";
+import { TellInRail } from "./newest-change.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import { useChatCovered } from "./open-over-window.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
 import { ChatOrigin, useChatOrigin } from "./chat-origin.ts";
 import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
+import { DraftReturn } from "./draft-return.ts";
 import { leaveDraft, messageBox, resumeDraft, takeCaret } from "./draft-caret.ts";
 import {
   CATCHING_UP,
@@ -2323,6 +2326,19 @@ export function Shell({
   if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
   const chatShown = !paneCovered && !settingsShown && (!onePane || view === "detail");
+  const returning = useContext(DraftReturn);
+  useLayoutEffect(() => {
+    returning?.show(
+      read,
+      task,
+      !paneCovered && !settingsShown && !covered && !opening && !inert && !dialogShown,
+      (id, key) => {
+        selection.selectTask(id, key);
+        setView("detail");
+      },
+      onePane && view === "list",
+    );
+  });
   // Said only while the chat is on screen: in Settings or on another page it waits for the way back.
   const firstAgainNote = chatShown ? firstAgainLine : null;
   useEffect(() => {
@@ -4059,5 +4075,9 @@ export function Shell({
       </div>
     </KeptPages>
   );
-  return <ChatOrigin.Provider value={captureChat}>{content}</ChatOrigin.Provider>;
+  return (
+    <ChatOrigin.Provider value={captureChat}>
+      <TellInRail.Provider value={themeNotice.tell}>{content}</TellInRail.Provider>
+    </ChatOrigin.Provider>
+  );
 }

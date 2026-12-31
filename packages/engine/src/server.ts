@@ -5453,9 +5453,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { taskId } = event;
     const arrived =
       (event.kind === "bot.message" && event.payload.status === "whole") ||
+      // The files a branch starts with come along without anyone sending them.
+      (event.kind === "file.sent" &&
+        (event.payload.copiedFromTask === undefined || event.payload.fromTask !== undefined)) ||
       (typeof event.payload.fromTask === "string" &&
-        (event.kind === "file.sent" ||
-          (event.kind === "message.sent" && event.payload.role === "bot"))) ||
+        event.kind === "message.sent" &&
+        event.payload.role === "bot") ||
       (event.kind === "request.changed" && event.payload.status === "open") ||
       (event.kind === "turn.ended" && event.payload.stopReason === "limit") ||
       (event.kind === "turn.retry.cancelled" && NOT_TRIED.has(String(event.payload.why)));

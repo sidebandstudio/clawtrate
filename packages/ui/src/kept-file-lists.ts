@@ -34,6 +34,8 @@ export type Attached = {
   unkept?: "full" | "other" | undefined;
   /** Nothing is left of it to send: gone from where it was kept, or sent with another message. */
   missing?: "gone" | "sent";
+  /** Up left a place for this sent file. Only its own message can supply a private name again. */
+  recalled?: { message: string; index: number };
   /** It could not be read, so the host never got it: only the person can choose it again. */
   unreadable?: true;
   /** Why the host did not take it. The gateway's limits are checked as the chip is drawn. */
@@ -61,10 +63,18 @@ export const HELD = "clawtrate.draft-held-files.";
 export const UNREAD = "clawtrate.draft-unread-files.";
 
 /** What is kept of a file, with the time that tells it from another of its name (#6575). */
-export type StoredFile = SavedFile & Pick<Attached, "changed">;
+export type StoredFile = SavedFile & Pick<Attached, "changed" | "recalled">;
 function storedFileOf(value: unknown): StoredFile {
   const info = attachmentInfoOf(value);
   const { besideSecret, changed } = value as { besideSecret?: unknown; changed?: unknown };
+  const { recalled } = value as StoredFile;
+  if (
+    recalled &&
+    typeof recalled.message === "string" &&
+    Number.isSafeInteger(recalled.index) &&
+    recalled.index >= 0
+  )
+    return { ...info, recalled, ...(besideSecret === true && { besideSecret }) };
   if (besideSecret === true) return { ...info, besideSecret };
   return typeof changed === "number" && Number.isFinite(new Date(changed).getTime())
     ? { ...info, changed }
@@ -87,7 +97,7 @@ export const keysWithFiles = (start: string): string[] => [
   ),
   ...[ENGINE_FILES, HELD, UNREAD].flatMap((list) =>
     storedNames(list + start)
-      .filter((name) => storedAt(name).length > 0)
+      .filter((name) => storedAt(name).some((file) => !file.recalled))
       .map((name) => name.slice(list.length)),
   ),
 ];

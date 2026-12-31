@@ -137,6 +137,7 @@ const pickers = {
   read: vi.fn(async () => ""),
   remove: vi.fn(),
 };
+const attached = createAttached(new AttachmentStore({ newId: () => "file" }), pickers);
 
 vi.mock("@react-navigation/native", async () =>
   (await import("./navigation-native.ts")).navigationNative(),
@@ -211,6 +212,7 @@ vi.mock("react-native-safe-area-context", () => ({
   SafeAreaListener: "SafeAreaListener",
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardProvider: "KeyboardProvider" }));
 vi.mock("../src/reads-store.ts", () => ({ READS_STORE: {} }));
 // The stand-in runtimes here hold no engine to ask about a device that waits (`join-wait.test.ts`).
@@ -244,6 +246,7 @@ vi.mock("../src/runtime.ts", async () => ({
         : {
             client,
             drafts,
+            attached,
             ...(client.store.get().connection.engine && {
               engine: true,
               work,
@@ -442,6 +445,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     sidebar,
     onNewChat,
     onOwnMark,
+    gone,
   }: ComponentProps<typeof Chat>) => {
     const rail = useVerticalBar();
     const [place] = useState(() => ({}));
@@ -455,6 +459,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
         autoFocus,
         edit,
         name: task.key,
+        gone: gone?.how,
         engineId: current.store.get().connection.gatewayId,
         rail,
         task,
@@ -3014,6 +3019,133 @@ it("#3617: on the Duo, a chat opened beside has New chat and Mark as yours, whic
   expect(host(root, "Settings")).toHaveLength(0);
   await press(beside(), "onNewChat");
   expect(host(root, "NewTask")).toHaveLength(1);
+});
+
+describe("a chat that another device settled or deleted (#8479)", () => {
+  const WORDS = "A long message about the garden plan";
+  const key = "0b9c7a52-7f43-4a53-9f0e-3c8f7f2a11d4";
+  const long = { ...first, key };
+  const place = draftKey({ gatewayId: "garden", target: 0 }, key);
+
+  /** Home with the chat listed, words typed in it, and an engine that has it `settled` or not at all. */
+  async function typed(settled: boolean) {
+    native.send.mockImplementation(async (command) => {
+      const asked = command as { type: string; keys: string[] };
+      if (asked.type === "listArchived")
+        return { tasks: settled ? [{ key, archivedAt: 1 }] : [], more: false };
+      if (asked.type === "missingTasks") return settled ? [] : asked.keys;
+      return undefined;
+    });
+    onTestFinished(() => {
+      native.send.mockReset();
+      drafts.set(place, "");
+    });
+    drafts.set(place, WORDS);
+    const renderer = await engineHome();
+    const { root } = renderer;
+    const list = (tasks: Task[], bots = [bot]) =>
+      act(async () => {
+        const { connection, discovery, ...state } = client.store.get();
+        client.store.set({
+          ...{ ...state, connection, bots },
+          discovery: { ...discovery, tasksRead: { ...connection } as never },
+          tasksByBot: Object.fromEntries(bots.map(({ id }) => [id, tasks])),
+        });
+        renderer.update(createElement(App, {}));
+      });
+    await list([long, second]);
+    return {
+      root,
+      list,
+      open: () =>
+        act(async () =>
+          host(root, "Home")[0]!.props.onOpenChat({ key, botId: bot.id, runId: null }),
+        ),
+      chats: () => host(root, "Chat").map(({ props }) => [props.name, props.gone]),
+      texts: () => host(root, "Txt").map(({ props }) => props.children),
+      button: (id: string) => host(root, "Button").find(({ props }) => props.testID === id),
+    };
+  }
+
+  it("#8479: stays under the profile over it, and is that chat again once it is listed", async () => {
+    const { root, list, open, chats } = await typed(true);
+    await open();
+    await press(shown(root, "Chat"), "onProfile");
+    await list([second]);
+    expect(host(front(root), "BotProfile")).toHaveLength(1);
+    expect(chats()).toEqual([[key, "settled"]]);
+    await back(root);
+    expect(shown(root, "Chat").props.name).toBe(key);
+    await list([long, second]);
+    expect(chats()).toEqual([[key, undefined]]);
+    // Emptied, it closes as ever.
+    await act(async () => drafts.set(place, ""));
+    await list([second]);
+    expect(chats()).toEqual([]);
+  });
+
+  it("#8479: leaves the profile of a bot deleted elsewhere for the chat, which says so", async () => {
+    const { root, list, open, texts } = await typed(false);
+    await open();
+    await press(shown(root, "Chat"), "onProfile");
+    await list([], []);
+    expect(host(root, "BotProfile")).toHaveLength(0);
+    expect(host(root, "Chat")).toHaveLength(0);
+    expect(texts()).toContain("Spruce isn’t on this computer any more, nor is this chat.");
+    expect(texts()).toContain(WORDS);
+  });
+
+  it("#8479: stays in the open Duo's side pane, beside the chat on the right", async () => {
+    native.shape = duo;
+    const { root, list, chats } = await typed(true);
+    const home = () => host(root, "Home")[0]!.props;
+    await act(async () =>
+      home().work.open(home().work.all.find((row: Task) => row.key === second.key)),
+    );
+    await act(async () => home().onOpenBeside(long));
+    await list([second]);
+    expect(chats()).toEqual([
+      [key, "settled"],
+      [second.key, undefined],
+    ]);
+  });
+
+  it("#8479: Home says where the words of a deleted chat are, and Show opens them to discard", async () => {
+    const { root, list, texts, button } = await typed(false);
+    await list([second]);
+    const line = "You have an unsent message in a deleted chat.";
+    expect(texts()).toContain(line);
+    expect(button("task-notice-restore")!.props.label).toBe("Show");
+    await press(button("task-notice-restore")!);
+    expect(texts()).not.toContain(line);
+    expect(texts()).toContain("This chat was deleted.");
+    expect(texts()).toContain(WORDS);
+    await press(button("unsent-discard")!);
+    expect(drafts.get(place)).toBe("");
+    expect(shown(root, "Home")).toBeDefined();
+  });
+
+  it("#8479: on the open Duo the words of a deleted chat open beside Home, with Back in the bar", async () => {
+    native.shape = { ...duo, verticalBarEdge: "right", nativeBar: true };
+    const { root, list, texts, button } = await typed(false);
+    await list([second]);
+    await press(button("task-notice-restore")!);
+    expect(host(root, "Home")).toHaveLength(1);
+    expect(texts()).toContain(WORDS);
+    const items = host(root, "Bar").flatMap(({ props }) => props.items as { id: string }[]);
+    expect(items.map(({ id }) => id)).toContain("back");
+    // Undo on the Mac: the words are in the chat again.
+    await list([long, second]);
+    expect(texts()).not.toContain(WORDS);
+    expect(drafts.get(place)).toBe(WORDS);
+  });
+
+  it("#8479: Home says nothing of the words of a settled chat", async () => {
+    const { list, texts } = await typed(true);
+    await list([second]);
+    expect(native.send).toHaveBeenCalledWith(expect.objectContaining({ keys: [key] }));
+    expect(texts()).not.toContain("You have an unsent message in a deleted chat.");
+  });
 });
 
 it("F-696: archiving the open task from All tasks leaves the list beside the empty pane", async () => {

@@ -1,0 +1,319 @@
+// A chat open on iPhone that another device settles or deletes (#8479), rendered: the real chat
+// over a real engine in this process (fixtures/engine-chat.ts), and a second device on it. With
+// anything unsent it stays, and says what happened. Every name and text is invented.
+
+import { reviewOf, type ClawtrateState } from "@clawtrate/core";
+import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
+import { act, createElement } from "react";
+import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
+import { beforeEach, expect, it, vi } from "vitest";
+import { connected, peer, stamp } from "../../../packages/engine-client/test/engine.ts";
+import { quotesAt, bringBack } from "../../../packages/ui/src/quotes.ts";
+import type * as StripModule from "../src/components/Strip.tsx";
+import { createDrafts, draftKey } from "../src/drafts.ts";
+import { useHeldChats } from "../src/held-chats.ts";
+import { useLeftWords } from "../src/left-words.ts";
+import { questionKey } from "../src/question-drafts.ts";
+import { useRuntime } from "../src/runtime.ts";
+import { Chat } from "../src/screens/Chat.tsx";
+import { HeldChat } from "../src/screens/DeletedChat.tsx";
+import { drawOver, engineChat, type EngineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
+import { waitForScreen as wait } from "./fixtures/render.ts";
+import { memoryStorage, sleep } from "./fixtures/waits.ts";
+
+const native = vi.hoisted(() => ({ announced: [] as string[], copied: [] as string[] }));
+
+vi.mock("react-native", async () => {
+  const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./swipe-back-native.ts")).swipeBackNative();
+  return {
+    ...motion,
+    Alert: { alert: () => {} },
+    View: "View",
+    Text: "Text",
+    Image: "Image",
+    ScrollView: "ScrollView",
+    Pressable: "Pressable",
+    Switch: "Switch",
+    Modal: "Modal",
+    TextInput: forwardRef<unknown, object>((props, ref) =>
+      createElement("TextInput", { ...props, ref }),
+    ),
+    Keyboard: {
+      addListener: () => ({ remove: () => {} }),
+      metrics: () => undefined,
+      isVisible: () => false,
+      dismiss: () => {},
+    },
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
+      announceForAccessibilityWithOptions: (words: string) => void native.announced.push(words),
+      sendAccessibilityEvent: () => {},
+      addEventListener: () => ({ remove: () => {} }),
+      isReduceMotionEnabled: async () => false,
+    },
+  };
+});
+vi.mock("expo-clipboard", () => ({
+  setStringAsync: async (text: string) => {
+    native.copied.push(text);
+    return true;
+  },
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
+vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
+vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
+vi.mock("../src/components/Strip.tsx", async (load) => ({
+  ...(await load<typeof StripModule>()),
+  StatusStrip: "StatusStrip",
+}));
+vi.mock("../src/host/index.ts", () => ({
+  createIosHost: () => {
+    throw new Error("the unit tests start no iOS host");
+  },
+}));
+
+const WORDS = "A long message about the garden plan";
+
+beforeEach(() => {
+  native.announced = [];
+  native.copied = [];
+});
+
+type Seen = { shown: boolean; left: string | null; backs: number };
+
+/** The chat as the app keeps it on the screen, and Home once it isn't there. */
+function Phone({ state, chat, seen }: { state: ClawtrateState; chat: EngineChat; seen: Seen }) {
+  const runtime = useRuntime();
+  const { lists, held } = useHeldChats(runtime, state, () =>
+    seen.shown ? [{ botId: chat.botId, key: chat.key }] : [],
+  );
+  const bot = lists.bots.find((each) => each.id === chat.botId);
+  const task = lists.tasksByBot[chat.botId]?.find((each) => each.key === chat.key);
+  const shown = seen.shown && bot && task;
+  if (!shown) seen.shown = false;
+  seen.left = useLeftWords(runtime, state, !shown).place?.taskKey ?? null;
+  if (!shown) return null;
+  const screen = { state, onBack: () => void (seen.backs += 1), backLabel: "Back", covered: false };
+  return createElement(HeldChat, {
+    ...screen,
+    taskKey: task.key,
+    held: held.get(task.key) ?? null,
+    children: (gone) =>
+      createElement(Chat, { ...screen, bot, task, gone, now: 0, onRead: () => {} }),
+  });
+}
+
+/** The chat open on the phone, and a Mac on the same engine. */
+async function opened(turns: ScriptStep[][] = []) {
+  const chat = await engineChat(turns);
+  const mac = await peer(chat.address);
+  await connected(mac.client);
+  const gatewayId = chat.me.client.state.connection.gatewayId!;
+  const runtime = chat.runtime({ drafts: createDrafts(memoryStorage(), chat.me.client.store) });
+  const box = draftKey({ gatewayId, target: 0 }, chat.key);
+  const seen: Seen = { shown: true, left: null, backs: 0 };
+  const renderer = await drawOver(chat, (state) => createElement(Phone, { state, chat, seen }), {
+    runtime,
+  });
+  const send = (text: string) =>
+    chat.session.apply({
+      ...{ type: "sendMessage", key: chat.key, text, mode: "auto", attachmentIds: [] },
+    });
+  return {
+    ...{ chat, mac, gatewayId, runtime, box, seen, renderer, send },
+    settle: () =>
+      mac.apply({ type: "archiveTask", key: chat.key, stop: true, stamp: stamp(mac.client) }),
+    remove: () => mac.apply({ type: "deleteTask", key: chat.key, stamp: stamp(mac.client) }),
+    away: () =>
+      wait(() => !chat.me.client.state.tasksByBot[chat.botId]?.some(({ key }) => key === chat.key)),
+  };
+}
+
+const all = (renderer: ReactTestRenderer, id: string) =>
+  renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+const one = (renderer: ReactTestRenderer, id: string) => {
+  const found = all(renderer, id);
+  expect(found, id).toHaveLength(1);
+  return found[0]!;
+};
+const textOf = (node: ReactTestInstance | string): string =>
+  typeof node === "string" ? node : node.children.map(textOf).join("");
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
+const type = (renderer: ReactTestRenderer, text: string) =>
+  act(async () => one(renderer, "composer-field").props.onChangeText(text));
+
+it("#8479: a chat settled on the Mac keeps its words, and sends them once Reopen puts it back", async () => {
+  const { chat, renderer, settle } = await opened([[{ type: "say", pieces: ["Noted."] }]]);
+  await type(renderer, WORDS);
+  await settle();
+  await wait(() => all(renderer, "settled-elsewhere").length === 1);
+  const line = "This chat was settled on another device. Reopen this chat to send your message.";
+  expect(textOf(one(renderer, "settled-elsewhere"))).toContain(line);
+  expect(native.announced).toContain(line);
+  expect(one(renderer, "composer-field").props.value).toBe(WORDS);
+
+  await press(one(renderer, "send"));
+  await act(() => sleep(50));
+  expect(chat.sent("message.send")).toEqual([]);
+
+  const reopen = one(renderer, "settled-reopen");
+  expect(Object.assign({}, ...[reopen.props.style({ pressed: false })].flat(9)).minHeight).toBe(44);
+  await press(reopen);
+  await wait(() => all(renderer, "settled-elsewhere").length === 0);
+  expect(native.announced).toContain("Reopened Disk space.");
+  await wait(() => chat.sent("message.send").length === 1);
+});
+
+it("#8479: a chat deleted on the Mac says so and keeps what was typed, to copy or discard", async () => {
+  const { chat, renderer, remove, runtime, box, gatewayId, seen } = await opened();
+  await type(renderer, WORDS);
+  await act(async () => {
+    bringBack(
+      { gatewayId, taskKey: chat.key },
+      [],
+      [{ messageId: "m1", at: 0, text: "Two beds", comment: "Three?" } as never],
+    );
+    runtime.attached.add(box, [
+      { uri: "file:///notes.txt", name: "notes.txt", mimeType: "text/plain", bytes: 4 },
+    ]);
+  });
+  await remove();
+  await wait(() => all(renderer, "deleted-chat").length > 0);
+  const screen = textOf(renderer.root);
+  for (const words of [
+    "This chat was deleted on another device.",
+    "Your unsent message is still here.",
+    "Files you attached",
+    "notes.txt",
+  ])
+    expect(screen).toContain(words);
+  expect(native.announced).toContain("This chat was deleted on another device.");
+  expect(all(renderer, "composer-field")).toHaveLength(0);
+
+  await press(one(renderer, "unsent-copy"));
+  expect(native.copied).toEqual([`> Two beds\n\nThree?\n\n${WORDS}`]);
+  expect(runtime.drafts.get(box)).toBe(WORDS);
+
+  await press(one(renderer, "unsent-discard"));
+  expect(seen.backs).toBe(1);
+  expect(runtime.drafts.get(box)).toBe("");
+  expect(runtime.attached.get(box)).toEqual([]);
+  expect(quotesAt({ gatewayId, taskKey: chat.key })).toEqual([]);
+});
+
+it("#8479: a chat with nothing unsent closes as it is deleted on the Mac", async () => {
+  const { remove, seen } = await opened();
+  await remove();
+  await wait(() => !seen.shown);
+});
+
+it("#8479: a chat whose bot is deleted on the Mac names the bot, and is itself again once Undo brings it back", async () => {
+  const { chat, mac, renderer } = await opened();
+  await type(renderer, WORDS);
+  const read = await mac.apply({ type: "readBotDelete", botId: chat.botId });
+  await mac.apply({
+    ...{ type: "deleteBot", botId: chat.botId, stamp: read.stamp, reviewed: reviewOf(read) },
+    ...{ typed: read.confirm.text, deleteFiles: false },
+  });
+  await wait(() => all(renderer, "deleted-chat").length > 0);
+  expect(textOf(renderer.root)).toContain(
+    "Otto was deleted on another device, and this chat with it.",
+  );
+  expect(textOf(one(renderer, "unsent-words"))).toBe(WORDS);
+
+  await mac.apply({ type: "restoreBot", botId: chat.botId, stamp: read.stamp });
+  await wait(() => all(renderer, "deleted-chat").length === 0);
+  expect(one(renderer, "composer-field").props.value).toBe(WORDS);
+});
+
+it("#8479: a private answer in a deleted chat is let go, never shown or copied, and an ordinary one is kept", async () => {
+  for (const secret of [true, false]) {
+    const { chat, renderer, remove, runtime, box, send } = await opened([
+      [{ type: "ask", id: "q", kind: "question", prompt: "Which?", ...(secret && { secret }) }],
+    ] as never);
+    await act(() => send("Ask me"));
+    const card = () => chat.me.client.state.transcripts[chat.key]?.questions[0];
+    await wait(() => card()?.status === "pending");
+    expect(card()!.questions.some((item) => item.secret === true)).toBe(secret);
+    await act(async () => {
+      runtime.drafts.set(box, "blue heron", null, [], {
+        answer: card()!.id,
+        aside: WORDS,
+        ...(secret && { secret }),
+      });
+    });
+    await act(() => remove());
+    await wait(() => all(renderer, "deleted-chat").length > 0);
+    const words = textOf(one(renderer, "unsent-words"));
+    expect(words).toContain(WORDS);
+    expect(textOf(renderer.root).includes("blue heron")).toBe(!secret);
+    if (secret) expect(runtime.drafts.get(box)).toBe(WORDS);
+    await press(one(renderer, "unsent-copy"));
+    expect(native.copied.at(-1)).toBe(words);
+  }
+});
+
+it("#8479: a private answer typed in a question card keeps a settled chat open", async () => {
+  const { renderer, settle, runtime, box } = await opened();
+  await act(async () =>
+    runtime.drafts.questions.update(questionKey(box, "q"), (entry) => ({
+      ...entry,
+      choices: { q: { picked: [], own: "blue heron" } },
+    })),
+  );
+  await settle();
+  await wait(() => all(renderer, "settled-elsewhere").length === 1);
+  expect(textOf(renderer.root)).not.toContain("blue heron");
+});
+
+it("#8479: a chat settled while the phone was away keeps its words, and is never said to be deleted", async () => {
+  const { chat, renderer, settle } = await opened();
+  await type(renderer, WORDS);
+  const { store } = chat.me.client;
+  await act(async () => chat.me.sockets.at(-1)!.socket.terminate());
+  await wait(() => store.get().connection.status !== "connected");
+  await settle();
+  const said = () => {
+    const words = textOf(renderer.root);
+    expect(words).not.toContain("deleted");
+    expect(one(renderer, "composer-field").props.value).toBe(WORDS);
+    return words.includes("This chat was settled on another device.");
+  };
+  expect(said()).toBe(false);
+  await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
+  await wait(said);
+  expect(store.get().connection.status).toBe("connected");
+  await act(async () => chat.me.sockets.at(-1)!.socket.terminate());
+  await wait(() => store.get().connection.status !== "connected");
+  expect(said()).toBe(true);
+});
+
+it("#8479: words in a chat deleted while it wasn't open are offered, those of a settled one are not", async () => {
+  for (const how of ["settle", "remove"] as const) {
+    const { chat, renderer, runtime, box, seen, away, ...on } = await opened();
+    seen.shown = false;
+    await act(async () => runtime.drafts.set(box, WORDS));
+    await on[how]();
+    await away();
+    await act(() => sleep(100));
+    expect(renderer.toJSON()).toBeNull();
+    expect(chat.commands.filter(({ type }) => type === "missingTasks").length).toBeGreaterThan(0);
+    expect(seen.left).toBe(how === "remove" ? chat.key : null);
+    await act(async () => runtime.drafts.set(box, ""));
+    expect(seen.left).toBeNull();
+  }
+});

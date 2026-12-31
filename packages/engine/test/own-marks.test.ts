@@ -2,7 +2,7 @@
 // stand-in written into the record, and no agent runs.
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { UNREAD_FOR, UNREAD_RUNS } from "../src/checkins/unread.ts";
 import { unmarkedChanges } from "../src/devices/writes.ts";
 import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
@@ -157,6 +157,20 @@ async function engine() {
     ...{ peers, team, unreadFor, mark, unreadForAll },
   };
 }
+
+it("#8406: a reply that is only a file leaves the chat unread, and a branch's copy of it doesn't", async () => {
+  const e = await engine();
+  const taskId = e.chat(FROM.me);
+  const turnId = e.running(taskId, FROM.me);
+  const file = { name: "chart.png", type: "image/png", size: 10, hash: "a".repeat(64) };
+  e.done("file.send", { taskId, ...file, caption: "" });
+  e.end(turnId);
+  await vi.waitFor(async () => expect(await e.unreadFor(taskId)).toContain("me"));
+
+  const { messageId } = e.answered(FROM.me, taskId);
+  const branch = e.done("task.branch", { taskId, messageId }, FROM.me).events[0]!.taskId!;
+  expect(await e.unreadFor(branch)).toEqual([]);
+});
 
 it("#6512: saved answers exclude running, stopped and progress messages and bound large previews", async () => {
   const e = await engine();

@@ -15,6 +15,7 @@ import type {
   DesktopNotifications,
   CopiedTheme,
   DraftCopyHost,
+  DraftPlaceHost,
   HostInfo,
   OpenPictureResult,
   PageSetting,
@@ -28,6 +29,7 @@ import type { MenuShortcut } from "../main/application-menu.ts";
 import type { desktopCall } from "./call.ts";
 
 export type DesktopHostApi = {
+  draftPlace?: DraftPlaceHost;
   desktopUpdates: DesktopUpdates;
   platform: string;
   speech?: SpeechSource;
@@ -103,6 +105,7 @@ export type DesktopHostApi = {
   }): Promise<HandedFilesSaveResult>;
   /** Open a picture's bytes in the system's default app for its type; the main process checks them. */
   openPicture(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
+  showPicture(id: string): Promise<boolean>;
   /**
    * A setup link the clipboard holds, as the main process writes it again, or the start alone of
    * one for a newer Clawtrate; null for anything else.

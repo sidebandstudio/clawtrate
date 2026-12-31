@@ -73,6 +73,8 @@ export type MessageSearch = {
   searchedTo?: SearchedTo;
   /** On the engine, the settled chats with the query in their name, for a search that asks. */
   settled?: ArchivedTask[];
+  /** Where the next page of settled titles starts, independent of the message search. */
+  settledNext?: SearchedTo;
 };
 
 export type RoutineHit = {

@@ -620,6 +620,34 @@ describe("a routine's sheet", () => {
     expect((await schedule()).value("e-text")).toBe("");
   });
 
+  it("#7562: after a restart a draft stays reachable only in its own chat when its team changes", async () => {
+    await (await schedule()).type("e-text", WORDS);
+    await restart();
+    const changed = inTeam({ leadBotId: "june", revision: 2 });
+    const at = { key: "newest" };
+    const page = await show(
+      () =>
+        createElement(TeamSchedule, {
+          key: at.key,
+          botId: "pip",
+          taskId: at.key,
+          onSaved: () => {},
+        }),
+      changed,
+    );
+    const open = "Schedule a message…";
+    expect(page.button(open)).toBeUndefined();
+    at.key = "here";
+    await page.now(changed);
+    await page.press(open);
+    expect(page.value("e-text")).toBe(WORDS);
+    expect(page.button(CREATE)!.props.disabled).toBe(true);
+    expect(madeBy(page)).toEqual([]);
+    await page.escape();
+    await page.press("Discard");
+    expect(page.button(open)).toBeUndefined();
+  });
+
   it("#6499 #7036: a create for a team's chat still out as the app closes is never sent again after the restart", async () => {
     const page = await schedule({ from: { text: WORDS } });
     await page.press(CREATE);

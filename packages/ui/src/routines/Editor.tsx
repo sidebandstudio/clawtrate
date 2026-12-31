@@ -170,10 +170,16 @@ export const leftForTeam = (
   botId: string,
   taskId: string,
   pairing: string | null | undefined,
-) =>
-  engineId === null
-    ? null
-    : (keptSheet<Left>(teamSheet(engineId, botId, taskId, pairing ?? ""))?.mode ?? null);
+  canSchedule: boolean,
+) => {
+  if (engineId === null) return null;
+  const key = teamSheet(engineId, botId, taskId, pairing ?? "");
+  const left = keptSheet<Left>(key);
+  // An available form reads its own draft when opened. Otherwise the draft is the way in.
+  if (left || canSchedule) return left?.mode ?? null;
+  const saved = readRoutineDraft(engineId, key, { mode: "new", botId })?.mode;
+  return saved?.mode === "new" && saved.team?.taskId === taskId ? saved : null;
+};
 
 /** What the editor is kept under on the engine: its routine, or what a new one started from. */
 const keptAs = (engineId: string, target: EditorTarget, pairing: string): string => {

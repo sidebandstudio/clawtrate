@@ -4,13 +4,12 @@
 import type { ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { onDraftReturned } from "./Composer.tsx";
+import { GONE_WORDS, MADE_CHAT } from "./gone-chat.ts";
 import { listsRead } from "./whole-lists.ts";
 import { draftKeys, isSecretDraft, wordsNow } from "./kept-drafts.ts";
 import type { RailNotice } from "./RailActions.tsx";
 import { boxOf, type Place } from "./unsent-message.ts";
 
-// Never a stand-in for a chat that hasn't been made yet.
-const TASK = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const holdsWords = (home: string) => !isSecretDraft(home) && wordsNow(home).trim() !== "";
 
 export function useLeftWords(
@@ -34,7 +33,7 @@ export function useLeftWords(
         .filter(
           (home) =>
             home.startsWith(prefix) &&
-            TASK.test(home.slice(prefix.length)) &&
+            MADE_CHAT.test(home.slice(prefix.length)) &&
             !offered.current.has(home) &&
             holdsWords(home),
         )
@@ -86,10 +85,10 @@ export function useLeftWords(
   const notice: RailNotice | null =
     !open && next && on
       ? {
-          text: "You have an unsent message in a deleted chat.",
+          text: GONE_WORDS.left,
           tone: "info",
           action: {
-            label: "Show",
+            label: GONE_WORDS.show,
             keeps: true,
             onSelect: () => {
               if (holdsWords(boxOf(next))) setOpened({ on, chat: next });

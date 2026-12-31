@@ -319,7 +319,9 @@ describe("Rename on the engine (F-056)", () => {
     expect(one(renderer, `task-${key}`).props.accessibilityLabel).toBe(
       `Disk check, ${timeOf(renderer, key)}`,
     );
-    expect(chat.sent("task.rename")).toEqual([{ taskId: key, title: "Disk check" }]);
+    expect(chat.sent("task.rename")).toEqual([
+      { taskId: key, title: "Disk check", seen: "Disk space" },
+    ]);
     await act(() => chat.held.release());
     await settle(() => title() === "Disk check");
     expect(titleOf(renderer, key)).toBe("Disk check");
@@ -399,6 +401,36 @@ describe("Rename on the engine (F-056)", () => {
     await act(() => chat.held.release());
     await settle(() => title() === "Disk report");
     expect(titleOf(renderer, key)).toBe("Disk report");
+  });
+
+  it("#8481: a name changed on the Mac while Rename is open stays, and Save works once it was seen", async () => {
+    const { chat, renderer, title } = await listed();
+    const key = chat.key;
+    const mac = await peer(chat.address);
+    await connected(mac.client);
+    await rename(renderer, key);
+    await act(() =>
+      mac.apply({
+        type: "renameTask",
+        key,
+        label: "Disk space on the server",
+        stamp: stamp(mac.client),
+      }),
+    );
+    await settle(() => titleOf(renderer, key) === "Disk space on the server");
+    await act(async () => one(renderer, "rename-field").props.onChangeText("Disk check"));
+    await press(one(renderer, "rename-save"));
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    expect(notice(renderer)).toBe(
+      "Couldn't rename Disk space. The chat name changed elsewhere. Check the new name before renaming it.",
+    );
+    expect(title()).toBe("Disk space on the server");
+    expect(titleOf(renderer, key)).toBe("Disk space on the server");
+
+    await rename(renderer, key);
+    expect(one(renderer, "rename-field").props.value).toBe("Disk check");
+    await press(one(renderer, "rename-save"));
+    await settle(() => title() === "Disk check");
   });
 
   it("F-678: on a folded Duo the field starts below the clock and connection mark, not under them", async () => {

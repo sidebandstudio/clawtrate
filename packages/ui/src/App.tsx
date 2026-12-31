@@ -15,6 +15,7 @@ import {
 } from "./OtherComputer.tsx";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -23,6 +24,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { DraftReturn } from "./draft-return.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { modalOver } from "./bots/on-top.ts";
 import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
@@ -163,7 +165,11 @@ export function App({
 }) {
   const state = useClawtrateState();
   const bridge = useBridge();
-  const { desktopUpdates } = bridge;
+  const returning = useContext(DraftReturn);
+  const desktopUpdates = useMemo(
+    () => returning?.withRestart(bridge.desktopUpdates) ?? bridge.desktopUpdates,
+    [bridge.desktopUpdates, returning],
+  );
   // Only the window going away can interrupt Studio. Remember that fact once at next launch,
   // never the question, its pictures or any subscription details.
   useEffect(() => {
@@ -219,6 +225,7 @@ export function App({
   const settingsOpener = useRef<HTMLElement | null>(null);
   const openSettings = useCallback(
     (section?: SettingsSection, openClaw = false, row: string | null = null) => {
+      if (section === "updates") returning?.leaving();
       setOpenSection(section ?? null);
       setAtOpenClaw(openClaw);
       setOpenRow(row);
@@ -233,7 +240,7 @@ export function App({
       });
       setSettingsOpened((n) => n + 1);
     },
-    [],
+    [returning],
   );
   const openConnections = useCallback(
     (asked: AskedService) => {
