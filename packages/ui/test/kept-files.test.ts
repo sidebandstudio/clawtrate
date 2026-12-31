@@ -477,7 +477,7 @@ it("#8642: whatever writes and removals the storage refuses, in whichever order,
     seed = (seed * 1103515245 + 12345) % 2 ** 31;
     return Math.floor((seed / 2 ** 31) * count);
   };
-  for (let run = 0; run < 4000; run += 1) {
+  for (let run = 0; run < 6000; run += 1) {
     const [scope, task] = ["engine:walk", `t${run}`];
     const key = `${scope}|${task}`;
     const listed = (part: string): string[] =>
@@ -490,7 +490,7 @@ it("#8642: whatever writes and removals the storage refuses, in whichever order,
     refused = [];
     for (let step = 0; step < 8; step += 1) {
       const does = step < 2 ? 0 : pick(6);
-      if (step > 1 && pick(2) === 0) refused = parts.concat(parts).map(() => pick(3) === 0);
+      if (step > 1 && pick(2) === 0) refused = parts.concat(parts).map(() => pick(2) === 0);
       if (does === 0) {
         const file = attachedAs({ ...FILE.info!, id: `${step}`, fileName: `${step}.txt` });
         box = [...box, { ...file, ...(pick(2) ? { onEngine: true } : { onDisk: true }) }];
