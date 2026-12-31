@@ -161,6 +161,7 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
 afterEach(() => vi.unstubAllGlobals());
+afterEach(() => void vi.useRealTimers());
 const shown: ReactTestRenderer[] = [];
 const clients: PlainClient[] = [];
 afterEach(async () => {
@@ -489,6 +490,8 @@ it("#8288: one title scan per key, scrubbing 1,500 chats only when needed", asyn
   );
   client.store.update((state) => ({ ...state, tasksByBot: { otto: tasks } }));
   const { renderer, runtime, secrets } = await searchOn(client);
+  // The typing pause draws Search again, so a slow machine would count its scan with the key's.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const scrub = vi.spyOn(runtime, "redactExcerpt");
   const scan = vi.mocked(findIn);
   const key = async (text: string, scrubs: number) => {

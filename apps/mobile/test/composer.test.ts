@@ -4,6 +4,7 @@
 // avatars and the strip are left out. Every name and text is invented.
 
 import {
+  createStore,
   MAX_ERROR_JSON_CHARS,
   type Bot,
   type BridgeCommand,
@@ -29,6 +30,7 @@ import { connected, peer } from "../../../packages/engine-client/test/engine.ts"
 import { CANT_ASK_REFUSED } from "../../../packages/engine/src/devices/roles.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { Avatar } from "../src/components/Avatar.tsx";
+import { keepSheetMotion } from "../src/components/motion.ts";
 import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import {
   VerticalBarHost,
@@ -36,6 +38,7 @@ import {
   type BarProps,
 } from "../src/components/VerticalBar.tsx";
 import { Outgoing } from "../src/components/Outgoing.tsx";
+import { machineLabel } from "../src/machine.ts";
 import {
   draftExcerpt,
   draftPlace,
@@ -61,6 +64,7 @@ const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
   focused: [] as unknown[],
+  reduceMotion: false,
   /** Each value the field was drawn with, render by render. */
   values: [] as Array<string | undefined>,
 }));
@@ -88,6 +92,7 @@ vi.mock("react-native", async () => {
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
+      isReduceMotionEnabled: async () => native.reduceMotion,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: (node: unknown, event: string) => {
         if (event === "focus") native.focused.push(node);
@@ -164,6 +169,7 @@ beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
   native.focused = [];
+  native.reduceMotion = false;
   stubAnimationFrames();
 });
 
@@ -717,6 +723,48 @@ describe("sending on the engine (F-106)", () => {
     });
   }
 
+  it.each([
+    [true, false],
+    [false, true],
+  ])(
+    "#8956: with Reduce Motion %s, a send takes the chat to its end sweeping there %s",
+    async (reduce, animated) => {
+      native.reduceMotion = reduce;
+      // As the app does from its start.
+      const stop = keepSheetMotion();
+      const chat = await engineChat([[{ type: "say", pieces: ["It is 91% full."] }]]);
+      const drawn = await drawOn(chat);
+      scroll.scrollToEnd.mockClear();
+      await sendText(drawn, "Check the disk");
+      await settle(() => scroll.scrollToEnd.mock.calls.length > 0);
+      expect(scroll.scrollToEnd.mock.calls).toEqual([[{ animated }]]);
+      stop();
+    },
+  );
+
+  it("#8954: VoiceOver hears why a message didn't go each time, and nothing of it as the chat opens on it again", async () => {
+    const chat = await engineChat([]);
+    const refuse = (command: BridgeCommand) =>
+      command.type === "sendMessage" ? new Error("The disk is full.") : null;
+    const drawn = await drawOn(chat, { refuse });
+    await sendText(drawn, "Check the disk");
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    const why = "Couldn't send this message. The disk is full.";
+    expect(native.announced.filter((said) => said.includes("disk is full"))).toEqual([why]);
+    await sendText(drawn, "Check the disk again");
+    await settle(() => native.announced.filter((said) => said === why).length === 2);
+
+    drawn.drafts.setNotice(draftKey(chat.me.client.state.connection, chat.key), {
+      title: "Couldn't send this message.",
+      reason: "The disk is full.",
+    });
+    await act(async () => drawn.renderer.unmount());
+    native.announced = [];
+    const again = await drawOn(chat, {}, drawn.drafts);
+    expect(texts(again, "composer-notice")).toHaveLength(1);
+    expect(native.announced).toEqual([]);
+  });
+
   it("F-106: the message shows at once from core's outbox, then once as the engine's record holds it", async () => {
     const chat = await engineChat([[{ type: "say", pieces: ["It is 91% full."] }]]);
     const drawn = await drawOn(chat);
@@ -738,7 +786,7 @@ describe("sending on the engine (F-106)", () => {
     // F-068: once the engine has it, the chat goes to the end and the focus, VoiceOver's too, is
     // back in the field.
     await settle(() => native.focused.length === 1);
-    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: true });
+    expect(scroll.scrollToEnd).toHaveBeenCalled();
     expect(input.focus).toHaveBeenCalled();
     expect(native.focused).toEqual([input]);
     // The turn ends: the engine's record of it stands in its place.
@@ -1151,6 +1199,24 @@ describe("a new task on the engine (F-282)", () => {
     const picker = one(drawn, "new-task-bot");
     const height = S["avatar-pill"] + 2 * picker.props.style.paddingVertical;
     expect(height + 2 * picker.props.hitSlop).toBeGreaterThanOrEqual(44);
+  });
+
+  it("#8922: with several computers paired, the bot picker says whose bot gets the message", async () => {
+    const chat = await engineChat([]);
+    const drafts = createDrafts(memoryStorage(), chat.me.client.store);
+    const made = engineRuntimeOf(chat, drafts);
+    const engineSession = { host: "forge.example", computer: "Forge", named: true };
+    const machines = createStore<readonly Runtime[]>([]);
+    Object.assign(made.runtime, { machines, engineSession });
+    machines.set([made.runtime]);
+    const drawn = await draw(chat.me.client, { newTask: true }, drafts, made);
+    expect(texts(drawn, "new-task-bot")).toEqual(["Otto"]);
+    machines.set([made.runtime, { ...made.runtime }]);
+    await drawn.update({ newTask: true });
+    const named = machineLabel(made.runtime);
+    expect(named).toMatch(/ 1$/);
+    expect(texts(drawn, "new-task-bot")).toEqual([`Otto · ${named}`]);
+    expect(one(drawn, "new-task-bot").props.accessibilityLabel).toBe(`Choose bot, Otto, ${named}`);
   });
 
   it("keeps the bot picker's size in dark, its line drawn outside layout (#2817)", async () => {

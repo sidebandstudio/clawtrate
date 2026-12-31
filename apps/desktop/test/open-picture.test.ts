@@ -154,6 +154,15 @@ describe("a picture opened in the default app", () => {
     expect(lstatSync(opened[0]!).isSymbolicLink()).toBe(true);
   });
 
+  it("#8087: a failed copy points to the picture menu even when only a preview can be saved", async () => {
+    const { root, pictures } = setUp({ choose: async () => root });
+    rmSync(root, { recursive: true });
+    expect(await pictures.open({ name: "hill.png", data: buffer(PNG) })).toEqual({
+      status: "failed",
+      message: "Clawtrate couldn't save a copy. Use the picture menu to save it in another folder.",
+    });
+  });
+
   it("#7508: only unavailable Downloads asks for a folder and cancellation or failed saves open nothing", async () => {
     let chosen: string | null = null;
     let asked = 0;

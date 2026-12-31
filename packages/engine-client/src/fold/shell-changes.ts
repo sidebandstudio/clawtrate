@@ -7,6 +7,8 @@ type ShellFrame = Extract<ServerFrame, { t: "shell" }>;
 export interface Listed {
   tasks: readonly ShellTask[];
   nth: number;
+  /** The engine has tasks it hasn't sent yet. */
+  more?: boolean;
 }
 
 /** The engine's mark of each row it sent with one. */
@@ -25,21 +27,22 @@ export function holdsOf(held: Listed | undefined): string {
  */
 export function listAfter(
   held: Listed | undefined,
-  { tasks, changed, marks }: Pick<ShellFrame, "tasks" | "changed" | "marks">,
+  { tasks, changed, marks, more }: Pick<ShellFrame, "tasks" | "changed" | "marks" | "more">,
 ): Listed | undefined {
   if (marks?.length === tasks.length * MARK_CHARS)
     for (const [n, task] of tasks.entries())
       markOf.set(task, marks.slice(n * MARK_CHARS, (n + 1) * MARK_CHARS));
-  if (changed === undefined) return { tasks, nth: 0 };
+  if (changed === undefined) return { tasks, nth: 0, ...(more && { more }) };
   const { nth, at, gone, lost, of } = changed;
   if (held === undefined || nth !== held.nth + 1 || at.length !== tasks.length) return undefined;
   const out = new Set([...gone, ...tasks.map(({ id }) => id)]);
   const left = new Set(lost);
   const stay = held.tasks.filter(({ id }, place) => !left.has(place) && !out.has(id));
   if (stay.length + tasks.length !== of) return undefined;
-  if (tasks.length === 0) return { tasks: stay, nth };
+  const rest = (more ?? held.more) && { more: true };
+  if (tasks.length === 0) return { tasks: stay, nth, ...rest };
   const places = new Map(at.map((place, n) => [place, tasks[n]!]));
   const stays = stay.values();
   const all = Array.from({ length: of }, (_, place) => places.get(place) ?? stays.next().value);
-  return all.every((task) => task !== undefined) ? { tasks: all, nth } : undefined;
+  return all.every((task) => task !== undefined) ? { tasks: all, nth, ...rest } : undefined;
 }

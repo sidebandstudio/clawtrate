@@ -216,7 +216,8 @@ export type MessagedEnv = {
   /** The connection is lost: live work reads as last seen. */
   lost: boolean;
   /** Whether this phone's task list holds a task. */
-  listed: (botId: string, key: string) => boolean;
+  /** Null while the list can't say yet. */
+  listed: (botId: string, key: string) => boolean | null;
   mainKey?: (botId: string) => string | null;
   approvals: ApprovalCard[];
   questions: QuestionCard[];
@@ -245,7 +246,8 @@ function openIn(
 ): OpenIn | null {
   if (!target) return null;
   const main = env.mainKey?.(target.botId) === target.key;
-  if (!main && !env.listed(target.botId, target.key)) return { line: NOT_LISTED_LINE };
+  const listed = main || env.listed(target.botId, target.key);
+  if (!listed) return listed === null ? null : { line: NOT_LISTED_LINE };
   return {
     label: `Open in ${name}`,
     spoken: `Open this message in ${name}'s ${main ? "conversation" : "task"}`,

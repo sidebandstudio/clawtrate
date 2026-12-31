@@ -41,6 +41,7 @@ import {
   threadLinkMarkdown,
   THREAD_LINK_PREFIX,
   THREAD_LINK_WORDS,
+  WHILE_OPEN,
   type AvatarChoice,
   type Task,
 } from "@clawtrate/core";
@@ -89,6 +90,7 @@ import {
   tapDuo,
   waitForDuoGone,
   waitForDuoLabels,
+  type DuoTarget,
 } from "./duo-posture.ts";
 import { SAMPLE_REPLY } from "../src/sample-bots.ts";
 import { SAMPLE_ROW_PROOF_ARG } from "../src/sample-bot-data.ts";
@@ -204,6 +206,8 @@ import {
   KIRO_SIGN_IN,
   serveMachineEngine,
   serveSignedOutEngine,
+  serveTwoEngines,
+  TWO_ENGINES_COMPUTER,
   JOIN_COMMAND,
   ENGINE_MACHINE,
   MACHINE_SAYS,
@@ -487,6 +491,19 @@ const LARGEST_TEXT_SCROLL_MS = 180_000;
  * local pace. A scroll stops once its row is in view, so a passing check takes no longer.
  */
 const SETTINGS_SCROLL_MS = 120_000;
+
+/**
+ * Settings' Notifications row, brought to the middle: the list ends above the home indicator, so a
+ * row at the edge counts as wholly on screen while a tap on its middle misses it.
+ */
+const toNotifications: Step = {
+  scrollUntilVisible: {
+    element: { id: "notifications" },
+    direction: "DOWN",
+    timeout: SETTINGS_SCROLL_MS,
+    centerElement: true,
+  },
+};
 
 // At the largest text size a swipe can skip the only position where a whole plan fits.
 // Find part of the card, bring it to the middle, then check the full label without a read time.
@@ -904,7 +921,7 @@ describe("the iOS app", () => {
       await picturedSteps("free-models", [
         waitFor({ id: "first-bot-name" }, 120_000),
         { runFlow: { when: { visible: "Continue" }, commands: [tap("Continue")] } },
-        waitFor(use("first-bot-free-models-use"), 60_000),
+        waitFor(use("setup-free-models-use"), 60_000),
         see(line),
         still,
         capture("free-models-first-bot", "light"),
@@ -920,7 +937,7 @@ describe("the iOS app", () => {
       // New bot is on Home's list, which a first bot isn't: one bot, on an agent not there.
       await engineBots(free.url, free.credential, ["Pip"]);
       open(false);
-      const newBotUse = use("new-bot-free-models-opencode:opencode-use");
+      const newBotUse = use("setup-free-models-use");
       await picturedSteps("free-models-new-bot", [
         waitFor({ id: "new-bot-open" }, 120_000),
         tap({ id: "new-bot-open" }),
@@ -2487,7 +2504,10 @@ describe("the iOS app", () => {
       // A line the PDF holds, and nothing else the app keeps: where the shared file is.
       const inPdf = "Lake loop review";
       launch({ fresh: true, engine: true });
-      const pdf = { id: "bot-file-info", text: lit("reviews-draft.pdf, 1 KB") };
+      const pdf = {
+        id: "bot-file-info",
+        text: lit(`reviews-draft.pdf, ${reviewsDraftPdf().length} B`),
+      };
       const save = { id: "bot-file-save", text: lit("Save reviews-draft.pdf") };
       await steps("file-row", [
         waitFor({ id: "home" }, 120_000),
@@ -2496,9 +2516,9 @@ describe("the iOS app", () => {
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
         waitFor(lit(ENGINE_FILED), 60_000),
-        scrollTo({ id: "bot-file-info", text: lit("reviews.txt, 1 KB") }, "DOWN"),
+        scrollTo({ id: "bot-file-info", text: lit("reviews.txt, 55 B") }, "DOWN"),
         see(pdf),
-        see({ id: "bot-file-info", text: lit("reviews.txt, 1 KB") }),
+        see({ id: "bot-file-info", text: lit("reviews.txt, 55 B") }),
         see(save),
         see({ id: "bot-file-save", text: lit("Save reviews.txt") }),
         notSee({ id: "bot-file-note" }),
@@ -4778,7 +4798,7 @@ describe("the iOS app", () => {
         await steps(name, [
           waitFor({ id: "home" }, 120_000),
           ...openSettings,
-          scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+          toNotifications,
           see(lit("Turn on notifications")),
           tap({ id: "notifications" }),
           waitFor(ASKING, 30_000),
@@ -4818,7 +4838,7 @@ describe("the iOS app", () => {
       await steps("notifications-words-off", [
         waitFor({ id: "home" }, 120_000),
         ...openSettings,
-        scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+        toNotifications,
         tap({ id: "notifications" }),
         waitFor(ASKING, 30_000),
         tap({ text: "Allow" }),
@@ -4859,7 +4879,7 @@ describe("the iOS app", () => {
     await steps(name, [
       waitFor({ id: "home" }, 120_000),
       ...openSettings,
-      scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+      toNotifications,
       tap({ id: "notifications" }),
       waitFor(ASKING, 30_000),
       tap({ text: "Allow" }),
@@ -5123,6 +5143,228 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#4280: on the engine: on iPhone and iPhone Duo, a Mac's two engines with one long name are told apart beside a bot, in its chat's title, where a new bot lives, in Settings' computer menu and on each one's page",
+    { tags: ["engine"], timeout: 60 * 60_000 },
+    async () => {
+      const at = await serveTwoEngines();
+      onTestFinished(() => at.close());
+      const name = TWO_ENGINES_COMPUTER;
+      const open = `${name}, ${WHILE_OPEN}`;
+      const newBotTitle = "Where should the new bot live?";
+      const computers = { id: "gateway-details-open" };
+      const menu = { id: "settings-computer" };
+      const page = { id: "gateway-details" };
+      const fullName = { id: "machine-full-name" };
+      const forget = { id: "forget-computer" };
+      const forgetTitle = MACHINE_WORDS.forgetTitle(`${name} (${WHILE_OPEN})`);
+      const engines = [
+        { ...at.background, tag: "background", bot: "Fern", label: name },
+        { ...at.app, tag: "app", bot: "Moss", label: open },
+      ];
+      /** A computer's row: its name, then more, and never the other engine's. */
+      const row = (label: string) => ({
+        id: "machine-open-.*",
+        text: `[\\s\\S]*${lit(label)}(?!, ${lit(WHILE_OPEN)})[\\s\\S]*`,
+      });
+      const whole = (text: string) => new RegExp(`^(?:${text})$`);
+      const join = async (tag: string, { url, credential }: (typeof engines)[number]) => {
+        // The code is good for five minutes, so it's made once the screen for it is up.
+        await steps(`two-engines-paste-${tag}`, [
+          waitFor({ id: "paste-setup-code" }, 120_000),
+          tap({ id: "paste-setup-code" }),
+          waitFor({ id: "setup-code-field" }),
+        ]);
+        const link = await engineLink(url, credential);
+        await withSetupCode(`two-engines-join-${tag}`, link, () =>
+          steps(`two-engines-join-${tag}`, [
+            typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+            { pressKey: "Enter" },
+            waitFor({ id: "setup-code-review" }),
+            scrollTo({ id: "connect-setup-code" }, "DOWN"),
+            tap({ id: "connect-setup-code" }),
+            waitFor({ id: "home" }, 120_000),
+          ]),
+        );
+      };
+      const step = (what: string, posture: string = phonePosture) =>
+        `two-engines-${what}-${posture}`;
+      const postures = canUnfold ? (["upright", "wide"] as const) : [];
+      /** The screen in view, on the open Duo too, once `seen` is there, then folded again. */
+      const everywhere = async (what: string, ...seen: DuoTarget[]) => {
+        await shoot(step(what), "dark");
+        for (const posture of postures) {
+          await duoPosture(posture);
+          await waitForDuoLabels(...seen);
+          await shoot(step(what, posture), "dark");
+        }
+        if (postures.length > 0) await duoPosture("folded");
+      };
+      const home = [waitFor({ id: "home" }, 120_000), still];
+      const choices = [{ text: lit(name) }, { text: lit(open) }];
+      /** Presses the first of `targets` that the open Duo shows, where it is. */
+      const pressDuo = async (...targets: DuoTarget[]) => {
+        const { x, y, width, height } = await until("what to press on the open Duo", async () => {
+          const [entry] = targets.flatMap((target) => duoEntries(target).entries);
+          return entry?.frame ?? null;
+        });
+        tapDuo({ point: { x: Math.round(x + width / 2), y: Math.round(y + height / 2) } });
+      };
+
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: "joined" });
+        await join("background", engines[0]!);
+        await steps("two-engines-add", [
+          still,
+          ...openSettings,
+          scrollTo(computers, "DOWN", SETTINGS_SCROLL_MS),
+          tap(computers),
+          waitFor({ id: "add-machine" }, 20_000),
+          tap({ id: "add-machine" }),
+        ]);
+        await join("app", engines[1]!);
+
+        const bots = await Promise.all(
+          engines.map(async (engine) => {
+            const [id] = await engineBots(engine.url, engine.credential, [engine.bot]);
+            const [main] = await engineTasks(engine.url, engine.credential, id!);
+            return { ...engine, at: { id: `bot-${id}` }, key: main!.key };
+          }),
+        );
+        launch({ engine: "joined" });
+        await steps(step("home"), [...home, ...bots.map((bot) => homeRow(bot.at)), still]);
+        await everywhere("rows", ...bots.map((bot) => bot.at));
+
+        // The system's sheet: each engine is one of its buttons.
+        await steps(step("choose"), [
+          tap({ id: "new-bot-open" }),
+          waitFor(lit(newBotTitle), 20_000),
+          ...choices.map((choice) => see(choice)),
+          still,
+        ]);
+        await shoot(step("choose"), "dark");
+        await steps(step("choose-cancel"), [
+          tap("Cancel"),
+          waitGone(lit(newBotTitle), 10_000),
+          ...openSettings,
+          // Settings opens at its top, where the menu is.
+          waitFor(menu, 20_000),
+          still,
+          tap(menu),
+          ...choices.map((choice) => waitFor(choice, 10_000)),
+          still,
+        ]);
+        await shoot(step("menu"), "dark");
+        // On the open Duo each is opened there, and goes with the app: nothing there is put away.
+        for (const posture of postures) {
+          launch({ engine: "joined" });
+          await steps(step("choose-home", posture), home);
+          await duoPosture(posture);
+          await pressDuo({ id: "new-bot-open" }, /^New bot$/);
+          await waitForDuoLabels(
+            whole(lit(newBotTitle)),
+            ...choices.map(({ text }) => whole(text)),
+          );
+          await shoot(step("choose", posture), "dark");
+          await duoPosture("folded");
+          launch({ engine: "joined" });
+          await steps(step("menu-settings", posture), [
+            ...home,
+            ...openSettings,
+            waitFor(menu),
+            still,
+          ]);
+          await duoPosture(posture);
+          await pressDuo(menu, /^Settings for\b/);
+          await waitForDuoLabels(...choices.map(({ text }) => whole(text)));
+          await shoot(step("menu", posture), "dark");
+          await duoPosture("folded");
+        }
+
+        launch({ engine: "joined" });
+        await steps(step("computers"), [
+          ...home,
+          ...openSettings,
+          scrollTo(computers, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+          tap(computers),
+          ...engines.map(({ label }) => waitFor(row(label), 20_000)),
+          still,
+        ]);
+        await everywhere("computers", ...engines.map(({ label }) => whole(row(label).text)));
+        // The open Duo has the list beside the page: it goes back only once folded.
+        await steps(step("page-background"), [
+          still,
+          tap(row(name)),
+          waitFor(page, 20_000),
+          notSee(fullName),
+          still,
+        ]);
+        await everywhere("page-background", computers);
+        await steps(step("page-app"), [
+          still,
+          navBack(),
+          waitFor(row(open), 20_000),
+          still,
+          tap(row(open)),
+          waitFor(page, 20_000),
+          see({ id: fullName.id, text: lit(open) }),
+          still,
+        ]);
+        await everywhere("page-app", computers, fullName);
+        // Forget asks first, and says which engine. Cancel keeps it: its bot's chat opens below.
+        // The page can end with the button half under the screen's bottom edge, where Maestro counts it
+        // as wholly on screen but a tap misses it. One more swipe brings it up.
+        await steps(step("forget-row"), [
+          scrollTo(forget, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+          { swipe: { start: "50%,70%", end: "50%,40%", duration: 500 } },
+          still,
+        ]);
+        await shoot(step("forget-row"), "dark");
+        await steps(step("forget"), [
+          tap(forget),
+          waitFor(lit(forgetTitle), 20_000),
+          see({ text: "Cancel", enabled: true }),
+          still,
+        ]);
+        await shoot(step("forget"), "dark");
+        await steps(step("forget-cancel"), [
+          tap("Cancel"),
+          waitGone(lit(forgetTitle), 10_000),
+          see(forget),
+        ]);
+
+        for (const bot of bots) {
+          const title = lit(`${bot.bot}, ${bot.label}`);
+          launch({ engine: "joined" });
+          await steps(step(`title-${bot.tag}`), [
+            ...home,
+            homeRow(bot.at),
+            still,
+            tap(bot.at),
+            waitFor({ id: "title-pill", text: title }, 30_000),
+            still,
+          ]);
+          // A chat's title is tall only until its first message.
+          await everywhere(`title-${bot.tag}`, whole(title));
+          await engineSend(bot.url, bot.credential, bot.key, "Water the beds");
+          await steps(step(`title-compact-${bot.tag}`), [
+            waitFor(said(ENGINE_REPLY), 60_000),
+            still,
+          ]);
+          await everywhere(`title-compact-${bot.tag}`, whole(title));
+        }
+      } finally {
+        await reset(
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+          ...(canUnfold ? [() => duoPosture("folded"), stopDuoTouch] : []),
+        );
+      }
+    },
+  );
+
+  it(
     "on the engine: F-046: on iPhone, a bot moves to a machine from Where it works, its chat says while that machine is away and a run cut off there, and back from a removed machine it chooses a subscription here",
     { tags: ["engine"] },
     async () => {
@@ -5215,7 +5457,7 @@ describe("the iOS app", () => {
         ]);
         await at.drop();
         await picturedSteps("engine-works-on-away", [
-          waitFor({ id: "stop-note", text: lit(cutOffLine(ENGINE_MACHINE)) }, 120_000),
+          waitFor({ id: "stop-note", text: lit(cutOffLine("Pip", ENGINE_MACHINE)) }, 120_000),
           notSee({ id: "stop" }),
           waitFor(
             {
@@ -8885,7 +9127,7 @@ describe("the iOS app", () => {
           typeInto("composer-field", words),
           tap({ id: "send" }),
           waitFor({ id: "sent-picture", text: "Your picture: .*\\.png" }, 120_000),
-          see({ id: "sent-file", text: "roses\\.md.*" }),
+          see({ id: "bot-file-info", text: "roses\\.md, .*" }),
         ]);
         await shoot("engine-sent-files", "dark");
         // The message as the engine keeps it; which of the scripted replies answers it depends on
@@ -10691,6 +10933,15 @@ describe("the iOS app", () => {
               scrollUntilVisible: {
                 element: fast,
                 direction: "DOWN",
+                timeout: SETTINGS_SCROLL_MS,
+                centerElement: true,
+              },
+            },
+            // At the largest text size a swipe down can carry it past the middle, under the header.
+            {
+              scrollUntilVisible: {
+                element: fast,
+                direction: "UP",
                 timeout: SETTINGS_SCROLL_MS,
                 centerElement: true,
               },
@@ -14327,19 +14578,18 @@ describe("the iOS app", () => {
       await pictures("memory-groups", /^About you$/);
       await steps("memory-add", [
         tap({ id: "memory-add-bot" }),
-        waitFor("Add something Moss remembers"),
+        waitFor({ id: "memory-text" }),
         { inputText: added },
-        // Return saves: the prompt's preferred action, which also holds on the folded Duo.
-        { pressKey: "Enter" },
+        tap({ id: "memory-save" }),
         waitFor({ text: `${lit(added)}, You · .+` }, 30_000),
         notSee("Nothing saved yet."),
       ]);
       await steps("memory-edit", [
         tap({ text: `${lit(added)}, You · .+` }),
-        waitFor("Edit"),
+        waitFor({ id: "memory-text" }),
         { eraseText: 40 },
         { inputText: edited },
-        { pressKey: "Enter" },
+        tap({ id: "memory-save" }),
         waitFor({ text: `${lit(edited)}, You · .+` }, 30_000),
         notSee({ text: `${lit(added)}, .+` }),
       ]);

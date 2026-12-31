@@ -188,6 +188,12 @@ export function draftKeys(start: string): string[] {
   }
   return [...keys].filter((key) => key.startsWith(start));
 }
+/** A return interrupted in another window needs the old draft before this window writes. */
+let beforeWrite: ((key: string) => void) | undefined;
+export function beforeDraftWrite(check: (key: string) => void): void {
+  beforeWrite = check;
+}
+
 /** Two drafts for one box, one under the other. */
 export const both = (first: string, then: string): string =>
   first && then ? `${first}\n${then}` : first || then;
@@ -272,6 +278,7 @@ function write(
   const memoryOnly = secret || (unkept.get(key) ?? Infinity) < Infinity;
   let since = memoryOnly && text ? Date.now() : 0;
   try {
+    beforeWrite?.(key);
     keep(memoryOnly ? earlier : both(earlier, text));
   } catch {
     // Storage may be full or unavailable; the draft still lives for this page.

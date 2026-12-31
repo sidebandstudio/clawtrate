@@ -355,9 +355,11 @@ describe("archiving and deleting", () => {
     const { commandId } = record.snapshot(taskId).messages.find((m) => m.id === first)!;
     expect(read(first)).toMatchObject({ value: { message: { commandId } } });
     expect(run(record, "task.archive", { taskId, stop: true }).receipt.status).toBe("refused");
-    // Stop outside an archive still cancels the queued turn.
+    // Stopped, it waits no more, and stays in the chat (#6218).
     run(record, "turn.stop", { turnId: record.snapshot(taskId).turns[0]!.id });
-    expect(record.snapshot(taskId).messages).toEqual([]);
+    expect(read(first)).toMatchObject({ value: { count: 0, last: null } });
+    expect(record.snapshot(taskId).messages).toMatchObject([{ id: first, text: "First" }]);
+    expect(run(record, "task.archive", { taskId, stop: true }).receipt.status).toBe("accepted");
   });
 
   it("takes no message or answer once archived, and is never marked unread", async () => {
@@ -1151,6 +1153,18 @@ describe("text cut short", () => {
 
   it("#8460: Search reads emphasis beside a long id", () => {
     expect(found(`${"a".repeat(43)} Try _pear_ today.`, "Try pear today")).toBeDefined();
+  });
+
+  it("#8909: Search finds words by either kind of apostrophe, quote and hyphen", () => {
+    const message = "Don’t forget Ada’s “blue” **check\u2011up**, 2024–2025.";
+    for (const term of ["don't forget ada's", "DON’T", '"blue" check-up', "2024-2025"])
+      expect(found(message, term), term).toMatchObject({
+        excerpt: "Don’t forget Ada’s “blue” check\u2011up, 2024–2025.",
+      });
+    expect(found("Don't forget the check-up", "don’t forget the check\u2011up")?.excerpt).toBe(
+      "Don't forget the check-up",
+    );
+    expect(found("Dont forget", "don’t")).toBeUndefined();
   });
 
   it("#7024: Search accepts formatted phrases and keeps literal marks and file names searchable", () => {

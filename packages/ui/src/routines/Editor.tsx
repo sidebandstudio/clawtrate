@@ -21,6 +21,7 @@ import {
 } from "@clawtrate/core";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -42,7 +43,8 @@ import { useDraftsFull } from "../draft-copy.ts";
 import { readRoutineDraft, storeRoutine, endRoutineDraft } from "./kept.ts";
 import { haptic } from "../haptics.ts";
 import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
-import { Dialog, focusInside } from "../bots/Dialog.tsx";
+import { Dialog, DialogsWait, focusInside } from "../bots/Dialog.tsx";
+import { requestBotSettings } from "../bots/settings-request.ts";
 import { Note, Select } from "../bots/parts.tsx";
 import { RoutineModel } from "../bots/BotsModel.tsx";
 import { useNowUntil } from "../bots/UsedUp.tsx";
@@ -72,6 +74,8 @@ import {
   type Problems,
   type WhenKind,
 } from "./draft.ts";
+import { calendarFor, withCalendar } from "./calendar.ts";
+import { CalendarRow } from "./CalendarRow.tsx";
 import { TeamChatLine, TeamNote } from "../team-chat/ScheduleParts.tsx";
 import {
   madeHere,
@@ -84,7 +88,7 @@ import {
 import { changeWords } from "./recovery-words.ts";
 import { RoutineSummary } from "./RoutineSummary.tsx";
 import { useKeyedRead } from "./read.ts";
-import { inTeamChat } from "./runnable.ts";
+import { inTeamChat, localRunsLine } from "./runnable.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
 import { atStart, machineName } from "../format.ts";
@@ -92,6 +96,8 @@ import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
 import { draftFiles, Files, filesProblem, useNamedFiles, type Upload } from "./Files.tsx";
 import { ROUTINE_FILES } from "./words.ts";
+import { ChatCovered } from "../settings-close.ts";
+import type { RoutineTemplate } from "./templates.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
@@ -100,6 +106,7 @@ export type EditorTarget =
       botId: string | null;
       from?: Draft;
       source?: { chat: string } | { routine: string };
+      template?: RoutineTemplate;
       /** Its bot and where it runs are fixed: a bot team's own chat (#6499). */
       team?: TeamPlace;
     }
@@ -251,7 +258,7 @@ function Preview({
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
       <ClockIcon />
       <span>
-        {text}
+        {text.replace(/(\d:\d{2}) ([AP]M)\b/gu, "$1\u202f$2")}
         {skip && (
           <>
             <br />
@@ -292,7 +299,16 @@ const asCompared = (draft: Draft) => JSON.stringify({ ...draft, files: draft.fil
 /** A Save that waits for the look at the chat's files: the files and draft it was pressed on, and where. */
 type Pressed = { shown: string; draft: Draft; on: string };
 
-export function Editor({
+/** While Settings is open over it, the form waits out of sight and is there again as it was after. */
+export function Editor(props: Parameters<typeof Form>[0]) {
+  return (
+    <DialogsWait.Provider value={useContext(ChatCovered)}>
+      <Form {...props} />
+    </DialogsWait.Provider>
+  );
+}
+
+function Form({
   state,
   target,
   openChat = null,
@@ -322,6 +338,7 @@ export function Editor({
 }) {
   const bridge = useBridge();
   const { connection, bots, routines: store } = state;
+  const localRuns = localRunsLine(state);
   // The bots a new routine can be for: the ones the rail lists (F-562).
   const shown = listedBots(state);
   const admin = connection.status === "connected" && connection.canManage;
@@ -532,6 +549,13 @@ export function Editor({
   const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
   const saving = !deleted && save.status === "saving";
   const busy = saving || (!deleted && save.status === "unknown");
+  // A template's words follow whether its bot can read the calendar, while they are as it gave them.
+  const template = mode.mode === "new" && !left?.pending ? mode.template : undefined;
+  const calendar = template?.calendarText === undefined ? null : calendarFor(state, bot);
+  if (template && !busy && connection.status === "connected") {
+    const worded = withCalendar(draft, template, calendar === "read");
+    if (worded !== draft) setDraft(worded);
+  }
   // A new routine opened for a bot that leaves the gateway's list closes; one opened with no
   // fixed bot switches to another listed bot so the picker never holds a deleted id.
   const newBotMissing = mode.mode === "new" && !busy && !bot;
@@ -857,8 +881,9 @@ export function Editor({
   /** The field the keyboard was in as the question came. */
   const cameFrom = useRef("");
   // A file on its way is the person's choice too. One added and taken out again leaves no change.
-  const dirty =
-    missingFiles || mine !== null || adding || asCompared(draft) !== asCompared(opening);
+  // Nor do the template's own words for the calendar.
+  const plain = (each: Draft) => asCompared(template ? withCalendar(each, template, false) : each);
+  const dirty = missingFiles || mine !== null || adding || plain(draft) !== plain(opening);
   // Of a routine that was deleted, only what can be saved as a new one is.
   const unsaved = dirty && (!deleted || accepted?.canRecreate === true);
   // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
@@ -1154,7 +1179,9 @@ export function Editor({
   );
 
   const edit = !deleted && original && current ? { original, current } : undefined;
-  const preview = (
+  const chooseSubscription =
+    engine && admin && !connection.saved && !theirs && !deleted && bot?.needsSubscription;
+  const preview = !chooseSubscription && (
     <Preview
       draft={draft}
       now={checkedAt ?? now}
@@ -1539,6 +1566,18 @@ export function Editor({
                 {...described("text")}
                 {...asRead}
               />
+              {template && (
+                <CalendarRow
+                  botId={draft.botId}
+                  // Nothing is said of a calendar under words of the person's own.
+                  calendar={
+                    withCalendar(draft, template, true).text === template.calendarText
+                      ? calendar
+                      : null
+                  }
+                  disabled={busy}
+                />
+              )}
               {theirs && (
                 <p className="r-hint" id="e-theirs">
                   {othersRoutineWords(kept.whose, connection)}
@@ -1573,6 +1612,26 @@ export function Editor({
             )}
             <div className="r-timing">
               {when}
+              {chooseSubscription && (
+                <p className="r-preview r-subscription" aria-live="polite" data-testid="preview">
+                  <ClockIcon />
+                  <span>
+                    Can&apos;t run yet.{" "}
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() =>
+                        leave(() => {
+                          onClose();
+                          requestBotSettings(bot.id, "runs-on");
+                        })
+                      }
+                    >
+                      Choose a subscription
+                    </button>
+                  </span>
+                </p>
+              )}
               {!draft.locked && tzField}
               {more}
             </div>
@@ -1603,8 +1662,9 @@ export function Editor({
           )}
         </div>
         <footer className="b-foot r-editor-foot">
-          {connection.engine && bot && !theirs && !deleted && (
+          {connection.engine && bot && !theirs && !deleted && !chooseSubscription && (
             <RoutineSummary
+              inEditor
               state={state}
               bot={bot}
               hasOtherBot={bots.some((other) => other.id !== bot.id)}
@@ -1619,6 +1679,7 @@ export function Editor({
               close={onClose}
             />
           )}
+          {mode.mode === "new" && localRuns && <p className="r-hint r-local-runs">{localRuns}</p>}
           {mode.mode === "new" ? (
             <span className="r-foot-hint">
               {team ? "Nothing is sent now." : "Creating it doesn't run it."}

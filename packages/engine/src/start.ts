@@ -37,6 +37,7 @@ import {
   onceChosen,
   STARTS_ON_AGENT,
 } from "./bots/record.ts";
+import { folderHeldNow } from "./bots/look-at-folder.ts";
 import { asReviewed, type ReviewedAt } from "./bots/reviewed.ts";
 import { settingChangeBot } from "./setting-changes.ts";
 import type { TrashPlace } from "./bots/trash.ts";
@@ -48,6 +49,7 @@ import {
   checkBots,
   createBotResolver,
   recheckFolder,
+  checkReportedFiles,
   taskFileReaders,
 } from "./bots/work.ts";
 import { PROFILE_FOLDER, watchMemory } from "./memory/index.ts";
@@ -63,6 +65,8 @@ import { createServer as createNetServer, type Server as NetServer } from "node:
 import {
   clearAttempt,
   CLOSED_MS,
+  endIfCan,
+  HeldStart,
   EARLIER_ANSWERS_FOUND,
   markOpened,
   openForStart,
@@ -71,6 +75,7 @@ import {
   retireAtCommit,
   sentBackFrom,
   writeAttempt,
+  type HeldWhy,
   type HomeLock,
   type Opened,
 } from "./record-switch.ts";
@@ -230,7 +235,10 @@ export interface StartEngineOptions {
   agents: ReadonlyMap<string, AgentAdapter>;
   /** Only tests opt in while remote turns are off. */
   remoteTurns?: boolean;
-  /** The environment an agent's program is started with: nothing else reaches it. */
+  /**
+   * The environment an agent's program is started with: nothing else reaches it. Read at each start
+   * of one, so a change its owner makes in it holds for the next.
+   */
   env: Readonly<Record<string, string>>;
   /** Where other products' homes are looked for; without it, importing is not available. */
   importFrom?: ImportFrom;
@@ -289,10 +297,12 @@ export interface StartEngineOptions {
   /**
    * This computer's `work` home (`work.ts`), for an engine started for the person at this
    * computer: once it has joined another engine there, this engine moves its own bots there when a
-   * person asks, on a link it holds only while the move runs (`bots.move`, `keep-work.ts`). Without
+   * person asks, on the link it holds for work or the move (`bots.move`, `keep-work.ts`). Without
    * it, the shell has no `work` and `bots.move` is refused.
    */
   workHome?: string;
+  /** Accept and maintain work invitations from the local desktop process only. */
+  desktopWork?: boolean;
   /**
    * Starts `clawtrate-engine update` outside the engine's service, for `engine.update.check` and
    * `engine.update`: given by the program a release package runs. Without it, both answer
@@ -343,21 +353,25 @@ export interface Engine {
   /** The id of the engine it is a copy of (`copied.ts`), by which its own app kept things before. */
   copiedFrom?: string;
   /** Set for an engine that holds its record closed: it listens nowhere, and `status` says why. */
-  held?: { why: "failing" | "no-copy" };
+  held?: { why: HeldWhy };
   /**
    * Its bots as a move to the engine this computer joined takes them, for the `work` that holds
    * the link there (`startWork`'s `own`); none while it holds its record closed.
    */
   own?: OwnBots;
+  localWork?: KeptWork["localWork"];
+  joinWork?: KeptWork["join"];
   /**
    * With `true`, starts no run until `false` or for `RUNS_PAUSED_MS`: for what is about to end this
    * engine, an update or the end of the Windows session. A run going on goes on, one whose agent
    * program ends first is left for the next start to say so (`TurnRunner.leaveEnded`), and what
    * would start one waits in the record, as the next start finds it. The pause itself is this
    * engine's alone. While asking for consent, `startsOnly` keeps reporting real program exits.
+   * With `holdsAnswers`, for an installer about to end this engine, nor does it take an answer or a
+   * skip, as each could have a bot work on (`ANSWER_AFTER_UPDATE`).
    * None while it holds its record closed.
    */
-  pauseRuns?(on: boolean, startsOnly?: boolean): void;
+  pauseRuns?(on: boolean, startsOnly?: boolean, holdsAnswers?: boolean): void;
   /** Stops everything it started, the agents' sessions included. Safe to call again. */
   close(): Promise<void>;
 }
@@ -468,25 +482,30 @@ async function bindRefusing(host: string, port: number, kept: boolean): Promise<
  */
 export class EngineHeldError extends Error {
   readonly code = "ENGINE_HELD";
-  readonly why: "failing" | "no-copy";
+  readonly why: HeldWhy;
   readonly failures: number;
-  /** The last failure's reason (`failing`), or why the copy could not be made (`no-copy`). */
+  /** The last failure's reason (`failing`), why the copy could not be made (`no-copy`), or what blocks it. */
   readonly detail: string;
   /** For a copy the disk had no room for: the room it needed and the room there was, in bytes. */
   readonly room: { needed: number; free: number } | undefined;
   /** The record is as the migration left it: the copy to put back is gone (`failing`). */
   readonly copyGone: boolean;
+  /** Another program has the record itself (`blocked`): no update need be under way. */
+  readonly record: boolean;
   constructor(
-    why: "failing" | "no-copy",
+    why: HeldWhy,
     failures: number,
     detail: string,
     room?: { needed: number; free: number },
     copyGone = false,
+    record = false,
   ) {
     super(
       why === "failing"
         ? `The engine failed to start ${failures} times in a row after changing its record, and ${copyGone ? "could not put it back: the copy it made first is gone or can't be used" : "put it back"}.${detail === "" ? "" : ` The last failure: ${detail}`}`
-        : `The engine could not keep a copy of its record before changing it${detail === "" ? "" : ` (${detail})`}, so the update wasn't installed.`,
+        : why === "blocked"
+          ? `The engine is staying closed. ${detail}`
+          : `The engine could not keep a copy of its record before changing it, so the update wasn't installed.${detail === "" ? "" : ` ${detail}`}`,
     );
     this.name = "EngineHeldError";
     this.why = why;
@@ -494,6 +513,7 @@ export class EngineHeldError extends Error {
     this.detail = detail;
     this.room = room;
     this.copyGone = copyGone;
+    this.record = record;
   }
 }
 
@@ -601,6 +621,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let namer: Namer | undefined;
   let asker: Asker | undefined;
   let worker: Worker | undefined;
+  /** Whether answers wait for an update (`Engine.pauseRuns`). */
+  let answersHeld = false;
   let accounts: ReturnType<typeof googleAccounts> | undefined;
   let server: EngineServer | undefined;
   let tools: ToolEndpoint | undefined;
@@ -882,8 +904,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       }
       await closedControl?.close();
       await closeServer(probe);
-      clearAttempt(folder);
-      retireAtCommit(folder, version, options.programRoot);
+      // Opened for good: a note that can't go now ends nothing.
+      endIfCan(
+        () => clearAttempt(folder),
+        () => retireAtCommit(folder, version, options.programRoot),
+      );
     }
     // Retry after a stop at the mark, without shortening the life of a later migration's copy.
     if (readMeta(opened.db, EARLIER_ANSWERS_FOUND) !== "0")
@@ -922,7 +947,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const resolveBot = createBotResolver({ record, botsRoot, rules, elsewhereRules, profile });
     // Ends with the record: what a turn changed in its bot's memory files is that turn's.
     watchMemory({ record, botsRoot, profile }, clock.now, later);
-    namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
+    namer = createNamer({ record, agents, resolveBot, env, now: clock.now });
     const questionLog = log ?? logTo(process.stderr);
     if (copied() === undefined) await recoverQuestionFolders(folder, questionLog);
     else later(() => void recoverQuestionFolders(folder, questionLog));
@@ -932,7 +957,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...options.questionTimers,
       record,
       agents,
-      env: { ...env },
+      env,
       now: clock.now,
     });
     // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
@@ -961,12 +986,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       record,
       limitReads,
       agents,
-      env: { ...env },
+      env,
       cwd: folder,
       clock,
       ...(setUp === undefined ? {} : { setUp }),
     });
     const names = computerNames(record.deviceRows(), options.computer?.host);
+    // Every engine but the desktop app's own is started with the program.
+    const inApp = options.update === undefined;
     // The process that waited for them has ended: no app tells this one how those end.
     if (record.view((state) => state.computersGoingOn().length > 0))
       record.commit({
@@ -984,8 +1011,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...{ record, updates, version, computer: names.own, clock },
       ...(options.program !== undefined && { program: options.program }),
       runs: () => options.programRoot !== undefined && updateRuns(options.programRoot),
-      // Every engine but the desktop app's own is started with the program.
-      inApp: options.update === undefined,
+      inApp,
     });
     const t3Code: T3CodeReach | undefined =
       options.t3Code ??
@@ -993,7 +1019,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ? undefined
         : {
             find: () => findT3({ env, home: setUp.home, platform: process.platform }),
-            env: { ...env, HOME: setUp.home },
+            get env() {
+              return { ...env, HOME: setUp.home };
+            },
             cwd: setUp.home,
           });
     tools = createToolEndpoint({
@@ -1091,7 +1119,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         free: () => freeBytes(folder),
         land: moveLander({ record, botsRoot, machineName: names.machine, now: clock.now }),
       });
-    if (machines) record.modelsThere = machines.models;
+    if (machines) {
+      record.modelsThere = machines.models;
+      record.chatArriving = machines.chatArriving;
+    }
     own = ownBots({
       record,
       botsRoot,
@@ -1101,6 +1132,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     if (options.workHome !== undefined) {
       ownWork = keepWork({
         home: options.workHome,
+        ...(options.desktopWork && { desktopEngineId: record.engineId }),
         agents,
         env,
         own,
@@ -1163,6 +1195,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       options.control?.platform === "linux" &&
       !tools.computer &&
       virtualScreen(env, record, names.own);
+    checkReportedFiles(record, botsRoot);
     server = await startEngineServer({
       skillSamples: env.CLAWTRATE_SKILL_SAMPLES === "1",
       lostFiles,
@@ -1175,6 +1208,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
+      withApp: inApp,
       ...(screen && { virtualScreen: true as const }),
       ...(options.calls === undefined ? {} : { calls: options.calls }),
       ...(options.people === undefined ? {} : { people: options.people }),
@@ -1280,6 +1314,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           return { value: null };
         },
       },
+      answersHeld: () => answersHeld,
       copied: {
         state: copied,
         from: () => record?.copiedFrom(),
@@ -1432,6 +1467,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           isSignedIn: (id) => programs?.isSignedIn(id) ?? "unchecked",
           lookAt: async (id) => programs?.lookAt(id),
           lookAtUnpaid: async (id) => programs?.lookAtUnpaid(id),
+          ran: (id, run) => programs?.ran(id, run),
         },
         resolveBot,
         folderWait,
@@ -1439,7 +1475,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         loading,
         near,
         clock,
-        env: { ...env },
+        env,
         situation,
         tools,
         files: (taskFiles = createTaskFiles(folder, record, files, botsRoot)),
@@ -1555,6 +1591,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
               return can?.ownFolderOnly === true && (can.asksEveryTime ?? false);
             },
           }),
+          look: (botId) => void folderHeldNow(record, botsRoot, botId),
           uploads: uploads!,
           bytes: fileBytes,
           // A choice, an answer kept here or one that may not have arrived.
@@ -1623,6 +1660,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // No agent program is looked at until a client follows the shell.
   } catch (error) {
     await shutDown();
+    // What is blocked is the record itself, so nothing holds it: said all the same.
+    if (error instanceof HeldStart)
+      throw new EngineHeldError(error.why, 0, error.message, undefined, false, error.record);
     throw error;
   }
 
@@ -1634,8 +1674,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     engineId: record.engineId,
     ...(from !== undefined && { copiedFrom: from }),
     ...(own && { own }),
-    pauseRuns(on, startsOnly) {
+    ...(options.desktopWork && ownWork && { joinWork: ownWork.join, localWork: ownWork.localWork }),
+    pauseRuns(on, startsOnly, holdsAnswers) {
       const pause = (now: boolean) => {
+        answersHeld = now && holdsAnswers === true;
         worker?.pause(now ? ["turn.start"] : []);
         runner?.leaveEnded(now && !startsOnly);
       };

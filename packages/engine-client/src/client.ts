@@ -62,6 +62,7 @@ import {
 import {
   computerOf,
   DEVICE_NAME_ERROR,
+  DEVICE_SESSION_ENDED,
   refusal,
   welcomed,
   type Welcome,
@@ -321,6 +322,11 @@ export type EngineClientOptions = {
    * itself: without it what waits names the channel alone.
    */
   showsWorkspaces?: boolean;
+  /**
+   * It shows the newest chats while the others are still to come (`DiscoveryState.partial`), so a
+   * long list comes a part at a time. Without it the list comes whole.
+   */
+  showsPartList?: boolean;
   /** Whether the app has the people of a shared engine: `PEOPLE`, and only a test says otherwise. */
   people?: boolean;
   /**
@@ -402,6 +408,8 @@ export interface EngineClient extends HostClient {
   idle(): Promise<void>;
   retry(): void;
   disconnect(): void;
+  /** Settles once this client is stopped. */
+  readonly stopped: Promise<null>;
   /** `outgoing`, for a `message.send`: the row it sends, which the engine's message replaces. */
   command(kind: string, payload: Payload, outgoing?: Outgoing): Promise<Committed>;
   /**
@@ -562,6 +570,8 @@ export interface EngineClient extends HostClient {
   readonly engineKey: string | null;
   /** The local network as the welcome on this connection said it; undefined when it said none. */
   readonly lan: Welcome["lan"];
+  /** Whether that welcome said that the engine runs only while Clawtrate is open on its computer. */
+  readonly withApp: boolean;
   /** Whether that shell tells this person how much of each subscription is used (`toldLimits`). */
   toldLimits(): boolean;
   /**
@@ -688,6 +698,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsLimit = false,
     showsServiceWaits = false,
     showsWorkspaces = false,
+    showsPartList = false,
     people = PEOPLE,
     showsMarkCode = false,
     holdsQueued = false,
@@ -1234,8 +1245,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           ...(frame.shellChanges && { changes: true as const }),
           ...(marks && { holds: "" }),
         };
-        send({ ...shellFollow, ...(marks && { holds: holdsOf(listed) }) });
-        listed &&= { ...listed, nth: 0 };
+        // What changed in a list it had all of comes at once.
+        const pages = marks && frame.shellPages && showsPartList && (!listed || listed.more);
+        send({
+          ...shellFollow,
+          ...(marks && { holds: holdsOf(listed) }),
+          ...(pages && { pages: [...follows.keys()] }),
+        });
+        // Not asked for in parts, all of it comes now.
+        listed &&= { tasks: listed.tasks, nth: 0, ...(pages && { more: true }) };
         toldUnseen.clear();
         for (const taskId of follows.keys()) {
           send(followFrame(taskId));
@@ -1294,6 +1312,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             ...(nobody && { join: { expiresAt: clock.now(), ended: "nobody" as const } }),
           },
         }));
+        // A message that makes its own chat is in none that a later session could be asked about.
+        if (store.get().connection.error?.code === DEVICE_SESSION_ENDED)
+          for (const sent of sendingsNew) giveUp(sent, new OutcomeUnknownError());
         return failAll();
       }
       case "result":
@@ -1316,6 +1337,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           return;
         }
         listed = next;
+        // One part at a time, so what the person does meanwhile never waits behind the whole list.
+        if (frame.more) send({ t: "more" });
         bots = frame.bots;
         const previousSubscriptions = subscriptions;
         subscriptions = frame.subscriptions;
@@ -1365,6 +1388,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                     ...(changed && !changed.lost && { changed }),
                     bots: frame.bots.map(shownAllowed),
                     tasks: next.tasks.map(shownPreview),
+                    more: next.more === true,
                   },
                   read,
                   pictures.urlOf,
@@ -1919,9 +1943,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     };
     let cancel = () => {};
     let lastLook = false;
+    let cancelCheck: (() => void) | undefined;
+    const stop = () => {
+      cancel();
+      cancelCheck?.();
+    };
     const arm = (ms: number) => {
       cancel();
       cancel = clock.after(ms, () => sent.end(unsure()));
+    };
+    // A connection lost before sleep may still be down on wake. Check the wall clock
+    // while waiting too, keeping the original timer for ten minutes spent awake.
+    const check = () => {
+      cancelCheck = undefined;
+      sent.lost();
     };
     const sent: Sent = {
       went,
@@ -1930,15 +1965,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       over,
       ended: false,
       end(why) {
-        cancel();
+        stop();
         sent.ended = true;
         reject(why);
       },
-      settled: () => cancel(),
+      settled: stop,
       lost() {
+        if (went.times === 0 || lastLook) return;
+        if (clock.now() - sent.at < SENDS_ITSELF_MS) {
+          cancelCheck ??= clock.after(5_000, check);
+          return;
+        }
         // Once, however often the connection ends from then on.
-        if (went.times === 0 || lastLook || clock.now() - sent.at < SENDS_ITSELF_MS) return;
         lastLook = true;
+        cancelCheck?.();
         arm(LAST_LOOK_MS);
       },
     };
@@ -2116,6 +2156,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     get lan() {
       return ready ? said?.lan : undefined;
     },
+    get withApp() {
+      return ready && said?.computer?.withApp === true;
+    },
     async start() {},
     async savedSettings(): Promise<ConnectionSettings | null> {
       return address === null ? null : { url: address, token: null };
@@ -2137,6 +2180,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const fresh = url !== store.get().connection.gatewayUrl && !same;
       if (fresh) {
         clearRecords();
+        listed = undefined;
         // What waits for its answer keeps its row while it may still go to the same engine.
         if (reconnect) forgetSendings();
         bots = [];
@@ -2180,6 +2224,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       drop();
       connection({ status: "disconnected", retryAt: null });
     },
+    stopped,
     idle: () =>
       new Promise((resolve) => {
         idleWaiters.add(resolve);

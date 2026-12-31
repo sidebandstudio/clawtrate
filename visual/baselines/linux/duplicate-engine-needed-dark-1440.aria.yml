@@ -1,0 +1,9 @@
+- dialog "Duplicate Pip":
+  - banner:
+    - heading "Duplicate Pip" [level=2]
+    - button "Close"
+  - paragraph: Couldn't read Pip. The engine on this Mac needs an update to check the original bot before duplicating it.
+  - contentinfo:
+    - button "Cancel"
+    - button "View engine updates"
+  - status

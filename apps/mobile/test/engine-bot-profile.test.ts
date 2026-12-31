@@ -16,6 +16,7 @@ import {
   gatewayStamp,
   type MemoryEntry,
   type MemoryItems,
+  type Task,
 } from "@clawtrate/core";
 import { act, createElement, Fragment, useState, useSyncExternalStore } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
@@ -79,6 +80,7 @@ vi.mock("react-native", async () => ({
     announceForAccessibilityWithOptions: vi.fn(),
   },
 }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-svg", () => ({ default: "Svg", SvgAst: "SvgAst", parse: () => null }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
@@ -579,7 +581,7 @@ describe("a bot's profile on the engine", () => {
         },
       }));
     });
-    expect(tree(view)).toContain("Pip asks before it changes anything or runs a command.");
+    expect(tree(view)).toContain("Pip asks before it changes anything or runs a command. A change");
   });
 
   it("#6942: Ask before changes says what the bot does on, off, and off with a rule to ask", async () => {
@@ -588,14 +590,15 @@ describe("a bot's profile on the engine", () => {
     const says = (words: string) =>
       view.root.findAll((node) => node.children.some((child) => child === words)).length > 0;
     const on =
-      "Pip asks before it changes anything or runs a command that changes something, unless that was already allowed.";
+      "Pip asks before it changes anything or runs a command that changes something, unless that was already allowed. A change here applies from the next run.";
     const off = "Pip can change or delete files and run commands without checking with you.";
+    const next = " A change here applies from the next run.";
     expect(says(on)).toBe(true);
     await act(async () =>
       view.root.findByProps({ testID: "bot-ask-first" }).props.onIsOnChange(false),
     );
     await waitFor(() => chosen.client.state.bots[0]?.permissions === "full");
-    await waitFor(() => says(off));
+    await waitFor(() => says(off + next));
     expect(says(on)).toBe(false);
     act(() => {
       chosen.engine.store.update((state) => ({
@@ -603,7 +606,33 @@ describe("a bot's profile on the engine", () => {
         bots: state.bots.map((bot) => ({ ...bot, askFirst: ["shell"] })),
       }));
     });
-    expect(says(`${off} A rule can still make it ask.`)).toBe(true);
+    expect(says(`${off} A rule can still make it ask.${next}`)).toBe(true);
+  });
+
+  it("#8892: on iPhone, Ask before changes says it counts from the next run, and how to end one that goes on or waits", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    const line = () =>
+      view.root.findAll((node) =>
+        node.children.some((child) => String(child).startsWith("Pip asks before it changes")),
+      )[0]!.children[0];
+    const next = "A change here applies from the next run.";
+    const stop = "To end a run, open its chat and press Stop.";
+    expect(line()).toMatch(new RegExp(`${next}$`));
+    const task = { botId: "pip", key: "t-1", isMain: false, title: "Plan" } as Task;
+    for (const [at, ends] of [
+      [{ status: "running" }, true],
+      [{ status: "waiting", asking: { live: true } }, true],
+      [{ status: "waiting" }, false],
+    ] as [Partial<Task>, boolean][]) {
+      act(() => {
+        chosen.engine.store.update((state) => ({
+          ...state,
+          tasksByBot: { ...state.tasksByBot, [state.bots[0]!.id]: [{ ...task, ...at }] },
+        }));
+      });
+      expect(String(line()).endsWith(`${next} ${stop}`)).toBe(ends);
+    }
   });
 
   it("where the bot's agent can't ask yet, Ask before changes says why and can be turned off, and not on again", async () => {

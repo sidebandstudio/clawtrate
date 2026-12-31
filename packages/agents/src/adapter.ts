@@ -617,6 +617,11 @@ export interface SessionEvent {
   /** The conversation asked to resume no longer exists, so a new one was started in its place. */
   readonly conversationGone?: true;
   /**
+   * With the agent's session id: the program put a summary in place of the conversation's messages,
+   * and goes on from the instructions this session was opened with.
+   */
+  readonly compacted?: true;
+  /**
    * The program was ended on purpose, as its state could no longer be known (a setting it did not
    * answer). With `starting`, the same conversation is being opened again on a new process; with
    * `ready`, it was; with `closed`, it could not be.
@@ -821,6 +826,8 @@ export interface RequestEvent {
   readonly secret?: true;
   /** A question the program says takes one of its options alone, never words of the person's own. */
   readonly optionsOnly?: true;
+  /** A question the program says takes several of its options: answered with their labels as one text. */
+  readonly several?: true;
   /**
    * An approval its turn's end closed, so what it asked for never ran. None on one the program
    * took back itself: it may have settled that another way.

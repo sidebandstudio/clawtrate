@@ -4,6 +4,7 @@ import { pageCalls } from "./calls/record.ts";
 import { readMeta, writeMeta } from "./schema.ts";
 import { stmt } from "./statements.ts";
 import { fittingMessages, SIZED } from "./tasks/page-size.ts";
+import { ANYONES } from "./tasks/shown.ts";
 import { ownWords, stateView, toMessages } from "./state.ts";
 import {
   ITEMS,
@@ -15,7 +16,7 @@ import {
   TURNS,
   turnsOf,
 } from "./turns/state.ts";
-import type { FollowCursor, FollowResult, Message, Snapshot, StoredEvent } from "./types.ts";
+import type { FollowCursor, FollowResult, Message, Snapshot, StoredEvent, Turn } from "./types.ts";
 
 /** A follower this far behind gets a snapshot instead of the events. */
 export const FOLLOW_MAX_EVENTS = 128;
@@ -125,9 +126,9 @@ export function eventsAfter(
 
 type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlier" | "calls">;
 
-/** What a bot may read, the same for a page and a single message: never a line only the owner is sent. */
+/** What a bot may read, the same for a page and a single message: never a line only some are sent. */
 const GIVEN = `AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)
-  AND COALESCE(json_extract(line_json, '$.kind'), '') <> 'bot-changed'`;
+  AND ${ANYONES}`;
 
 /**
  * The parts of a task that holds a chat brought over (`StateView.broughtFrom`): what was said in it
@@ -240,6 +241,35 @@ export function page(
     // A bot's agent reads no calls: only what is served.
     calls: given ? [] : callsAmong(db, taskId, messages, { before, earlier, atWork }),
   };
+}
+
+/**
+ * The ids of the task's turns from those of a page to the one it was read before, whichever way, in
+ * their order: a message sent ahead leaves it other than the messages'. `before` is the message the
+ * page was read before, and its ordinal.
+ */
+export function orderOf(
+  db: DatabaseSync,
+  taskId: string,
+  turns: readonly Turn[],
+  before: { id: string; ordinal: number },
+): string[] {
+  return stmt(
+    db,
+    `WITH ends AS (
+       SELECT rowid AS place FROM turns WHERE id IN (SELECT value FROM json_each(?2))
+       UNION ALL
+       -- The app's messages can begin inside a run, with none after them that starts another.
+       SELECT rowid FROM turns WHERE id = (SELECT turn_id FROM messages WHERE id = ?3)
+       UNION ALL
+       SELECT * FROM (SELECT turns.rowid FROM turns JOIN messages ON messages.id = turns.message_id
+         WHERE turns.task_id = ?1 AND messages.ordinal >= ?4 ORDER BY messages.ordinal LIMIT 1))
+     SELECT id FROM turns WHERE task_id = ?1
+       AND rowid BETWEEN (SELECT MIN(place) FROM ends) AND (SELECT MAX(place) FROM ends)
+     ORDER BY rowid`,
+  )
+    .all(taskId, JSON.stringify(turns.map((turn) => turn.id)), before.id, before.ordinal)
+    .map((row) => String(row.id));
 }
 
 /**

@@ -177,6 +177,7 @@ async function sent(program: Program, kind = "scripted", { opening, there = fals
   const statuses = () => statusesOf(now.record, taskId);
   return {
     at,
+    path,
     clock,
     statuses,
     record: () => now.record,
@@ -276,6 +277,108 @@ describe("#6093: a message waiting behind a run whose agent program ended", () =
     e.clock.advance(PROGRAM_ENDED_WAIT_MS);
     await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "stopped", "finished"]));
     expect(e.at.given).toEqual(["First", "Third"]);
+  });
+
+  it("#6218: a Stop just after its program ended keeps it in the chat, never given, and the next one goes once", async () => {
+    const e = await sent("dies");
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
+    await settled();
+    e.at.program = "shuts";
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.at.opened).toBe(2));
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
+    const { id: turnId } = e.record().snapshot(e.taskId).turns[1]!;
+    // Two devices that still show it running.
+    for (const id of ["stop-1", "stop-2"])
+      e.record().commit({ id, kind: "turn.stop", payload: { turnId }, at: e.clock.now() });
+    expect(e.statuses()).toEqual(["process-ended", "stopped", "queued"]);
+    e.at.program = "works";
+    await settled();
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "stopped", "finished"]));
+    expect(e.at.given).toEqual(["First", "Third"]);
+    const { messages } = e.record().snapshot(e.taskId);
+    expect(messages.map(({ text }) => text)).toEqual(TEXTS);
+  });
+
+  it("#8693: Stop of a bot team's chat ends the lead's run and a helper's that wait again, and no program is ever given either", async () => {
+    const e = await sent("works", "scripted", { there: true });
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["finished", "finished", "finished"]));
+    const commit = (kind: string, payload: Record<string, unknown>) => {
+      const command = { id: randomUUID(), kind, payload, at: e.clock.now() };
+      const { receipt, events } = e.record().commit(command);
+      expect(receipt.status, `${kind}: ${receipt.error}`).toBe("accepted");
+      return { made: receipt.made[0]!, events };
+    };
+    const bots = ["bot-1", "bot-2"];
+    const db = new DatabaseSync(e.path);
+    db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status,
+        subscription, works_on)
+      SELECT 'bot-2', 'Bo', picture_json, agent, permissions, created_at, status, subscription,
+        works_on FROM bots WHERE id = 'bot-1'`);
+    db.close();
+    const members = bots.map((botId) => ({ botId, role: "" }));
+    const team = { name: "Homes", leadBotId: "bot-1", route: "open", members };
+    const { made: teamId } = commit("botTeam.create", team);
+    const { made: chat } = commit("botTeam.chat", { teamId });
+    const turnsOf = (taskId: string) => e.record().snapshot(taskId).turns;
+
+    // The lead asks the other bot, and is done. Then every program ends as it opens.
+    e.at.program = "stays";
+    commit("message.send", { taskId: chat, text: "Find a flat" });
+    await vi.waitFor(() => expect(e.at.given.at(-1)).toContain("Find a flat"));
+    e.at.program = "shuts";
+    e.at.cut = true;
+    const asked = { botId: "bot-1", taskId: chat, turnId: turnsOf(chat)[0]!.id };
+    const { made: helper } = commit("task.start", {
+      ...{ botId: "bot-2", text: "Read the listings", replyBack: true },
+      startedBy: { ...asked, tool: "message_bot" },
+    });
+    e.at.end("It ended.");
+    await vi.waitFor(() => expect(statusesOf(e.record(), chat)).toEqual(["process-ended"]));
+    // Both have begun: from here they only wait.
+    e.at.opening = () => {
+      const last = [chat, helper].map((taskId) => turnsOf(taskId).at(-1)!.id);
+      if (e.record().view((state) => last.every((id) => state.attempt(id)))) e.pause(true);
+    };
+    commit("message.send", { taskId: chat, text: "Near the park" });
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    const waits = () => [chat, helper].map((taskId) => statusesOf(e.record(), taskId).at(-1));
+    await vi.waitFor(() => {
+      expect(waits()).toEqual(["queued", "queued"]);
+      const last = [chat, helper].map((taskId) => turnsOf(taskId).at(-1)!.id);
+      const phases = e.record().view((state) => last.map((id) => state.attempt(id)?.phase));
+      expect(phases).toEqual(["ended", "ended"]);
+    });
+
+    // On two devices.
+    for (const _ of [1, 2]) commit("botTeam.stop", { taskId: chat });
+    expect(waits()).toEqual(["stopped", "stopped"]);
+    const { length: given } = e.at.given;
+    const { opened } = e.at;
+    e.at.program = "works";
+    e.at.cut = false;
+    e.at.opening = () => {};
+    e.pause(false);
+    for (const restarts of [false, true]) {
+      if (restarts) await e.restart();
+      await settled();
+      e.clock.advance(PROGRAM_STARTS_WITHIN_MS);
+      await settled();
+      expect(waits()).toEqual(["stopped", "stopped"]);
+      expect([e.at.given.length, e.at.opened]).toEqual([given, opened]);
+    }
+    const said = (taskId: string) =>
+      e
+        .record()
+        .snapshot(taskId)
+        .messages.map(({ text }) => text);
+    expect(said(chat)).toEqual(expect.arrayContaining(["Find a flat", "Near the park"]));
+    expect(said(helper)).toContain("Read the listings");
+    // What the person sends next goes as ever.
+    commit("message.send", { taskId: chat, text: "And the rent?" });
+    await vi.waitFor(() => expect(waits()).toEqual(["finished", "stopped"]));
+    expect(e.at.given.at(-1)).toContain("And the rent?");
   });
 
   it("#6093: waits behind a run whose program ended as it opened, too", async () => {

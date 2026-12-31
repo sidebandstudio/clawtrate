@@ -5,7 +5,8 @@ import { leaveTaskApps, unsavedOf } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import type { BotAgent } from "../bots/bot.ts";
 import { cancelTaskEffects } from "../effects.ts";
-import { FOLLOW_MAX_EVENTS, headSequence, page } from "../log.ts";
+import { fold } from "../fold.ts";
+import { FOLLOW_MAX_EVENTS, headSequence, orderOf, page } from "../log.ts";
 import { broughtMarks, keptWriter } from "../moved-writer.ts";
 import { stmt } from "../statements.ts";
 import type {
@@ -971,18 +972,6 @@ const optionalText = (payload: Payload, key: string): string | null | undefined 
 };
 
 /**
- * Lower case one character at a time, so the fold of a piece of text is the same wherever the
- * piece is, and a match in the fold is a match between whole characters of the text.
- */
-const fold = (text: string): string => {
-  // Whole-string lowercasing can turn Σ into ς at the end of a word. Keep σ in every position.
-  if (!text.includes("Σ")) return text.toLowerCase();
-  let folded = "";
-  for (const char of text) folded += char.toLowerCase();
-  return folded;
-};
-
-/**
  * A second chance for a phrase split by inline marks. Keep the scan cheap even with unfinished
  * markup: each pattern stops at its own delimiter. Only excerpts get a full Markdown parse.
  */
@@ -1065,9 +1054,6 @@ function matchingWords(text: string, phrase: string, literal: string): string | 
   return !literal.includes("\n") && folded.includes(literal) ? visible : null;
 }
 
-/** `fold` without accents, for a name, as an app matches the names of the chats it lists. */
-const foldName = (name: string): string => fold(name.normalize("NFD").replace(/\p{M}/gu, ""));
-
 /**
  * `EXCERPT_CHARS` characters of `text` around the first match of `folded` (already folded), cut
  * between whole characters; a match longer than that from its start.
@@ -1102,7 +1088,6 @@ function withFold(db: DatabaseSync): DatabaseSync {
     db.function("matches_phrase", { deterministic: true }, (text, phrase, literal) =>
       phrase && matchingWords(String(text), String(phrase), String(literal)) ? 1 : 0,
     );
-    db.function("fold_name", { deterministic: true }, (name) => foldName(String(name)));
     folding.add(db);
   }
   return db;
@@ -1154,11 +1139,11 @@ export const TASK_READERS: Record<string, Reader> = {
     if (botId === undefined || text === undefined || (botId ?? text) === null || !pages) {
       return { refused: "Bad read." };
     }
-    const named = text === null ? null : foldName(text);
+    const named = text === null ? null : fold(text);
     const rows = withFold(db)
       .prepare(
         `SELECT * FROM tasks WHERE archived_at IS NOT NULL
-           AND (? IS NULL OR bot_id = ?) AND (? IS NULL OR instr(fold_name(title), ?) > 0)
+           AND (? IS NULL OR bot_id = ?) AND (? IS NULL OR instr(fold(title), ?) > 0)
            AND (? IS NULL OR archived_at < ? OR (archived_at = ? AND id < ?))
          ORDER BY archived_at DESC, id DESC LIMIT ?`,
       )
@@ -1176,7 +1161,8 @@ export const TASK_READERS: Record<string, Reader> = {
     if (typeof text !== "string" || botId === undefined || pages === undefined) {
       return { refused: "Bad read." };
     }
-    const folded = fold(text);
+    // A lone accent folds to nothing, which every message holds: then it is looked for as typed.
+    const folded = fold(text) || text;
     const query = plainPhrase(folded);
     const phrase = query.includes("\n") ? "" : query;
     const line = oneLine(folded);
@@ -1305,7 +1291,9 @@ export const TASK_READERS: Record<string, Reader> = {
       place.limit = Math.floor(rows.length / 2);
       rows.length = place.limit;
     }
-    return { value: page(db, taskId, { ...place, steps }) };
+    const value = page(db, taskId, { ...place, steps });
+    const order = orderOf(db, taskId, value.turns, { id: before, ordinal: place.before });
+    return { value: { ...value, order } };
   },
 
   /**

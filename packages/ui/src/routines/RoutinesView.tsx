@@ -81,7 +81,14 @@ import { overWords } from "./over-words.ts";
 import { RECOVERY } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
 import { useRunReview } from "./RunReview.tsx";
-import { canManage, deletesAtOnce, failedRunOffer, skipCommand, skipLabel } from "./runnable.ts";
+import {
+  canManage,
+  deletesAtOnce,
+  failedRunOffer,
+  localRunsLine,
+  skipCommand,
+  skipLabel,
+} from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
@@ -127,6 +134,7 @@ import {
   waitingSince,
   zoneOf,
 } from "./words.ts";
+import { homeInside, namesHomes } from "../computer-title.ts";
 import { atStart, machineName } from "../format.ts";
 import { haptic } from "../haptics.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
@@ -814,7 +822,12 @@ function RunView({
                   )}
                   <GetHelpButton
                     quiet={false}
-                    subject={{ botId: routine.botId, routine: routine.id }}
+                    subject={{
+                      botId: routine.botId,
+                      routine: routine.id,
+                      ...(key !== null &&
+                        run.turnId !== undefined && { run: { key, runId: run.turnId } }),
+                    }}
                   />
                   {under}
                 </div>
@@ -962,6 +975,9 @@ export function RoutinesView({
   const { routines: store, bots } = state;
   // The machine the routines run on.
   const on = machineName(state.connection);
+  // The sidebar lists bots of every computer; these routines are of the one connected.
+  const homes = namesHomes(state.botHomes) ? state.botHomes! : [];
+  const shownHome = homes.length > 1 && homes.find((each) => each.current);
   const gateway = state.connection.gatewayUrl ?? "";
   const [announcer, announce] = useAnnouncer();
   // Kept fewer routines than the gateway has: one bot's are read from the gateway when chosen.
@@ -1106,8 +1122,8 @@ export function RoutinesView({
   }, [filteredBotMissing, nav, onNav]);
   // Every way into a write passes here: below admin nothing opens.
   const admin = canManage(state.connection);
-  const here = state.connection.computer ?? "this computer";
   const noneRun = copiedRoutines(state);
+  const localRuns = localRunsLine(state);
   // A pause, a resume or a delete is said in the view's notice, with Undo, as Settle is.
   const notices = useActionRunner(announce);
   const runsRef = useRef<HTMLHeadingElement>(null);
@@ -1400,6 +1416,7 @@ export function RoutinesView({
         mode: "new",
         botId,
         from: templateDraft(template, botId, store.routines, now, complete),
+        template,
       });
   };
   /** A copy, for the person to change and create: nothing is made until they press Create. */
@@ -1536,6 +1553,14 @@ export function RoutinesView({
         ) : (
           <h1 ref={headingRef} tabIndex={-1}>
             Routines
+            {shownHome && (
+              <>
+                {" "}
+                <span className="r-where">
+                  on <bdi>{homeInside(shownHome)}</bdi>
+                </span>
+              </>
+            )}
           </h1>
         )}
         <span className="spacer" />
@@ -1927,14 +1952,11 @@ export function RoutinesView({
                 {admin && <Templates first={firstEver} onUse={startFrom} />}
               </>
             )}
-            {/* An engine inside this app runs routines only while the app is open. */}
-            {state.connection.scopes.includes("owner") &&
-              store.status === "loaded" &&
-              noneRun === null && (
-                <p className="r-foot-note" data-testid="routines-local">
-                  Routines on {here} run only while Clawtrate is open and {here} is awake.
-                </p>
-              )}
+            {localRuns && (
+              <p className="r-foot-note" data-testid="routines-local">
+                {localRuns}
+              </p>
+            )}
           </>
         )}
       </div>

@@ -16,7 +16,7 @@ import {
 import type { Doing, useAgentSignIn } from "../agent-sign-in.ts";
 import { offersFreeModels, type botAccounts } from "../presentation/new-bot.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { AgentCommand, AgentUpdate } from "./AgentUpdate.tsx";
+import { AgentCommand, AgentUpdate, OtherWays } from "./AgentUpdate.tsx";
 import { FreeModels } from "./FreeModels.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -151,6 +151,11 @@ export function AgentSetup({ state, setup }: { state: ClawtrateState; setup: Set
     const command = missing ? row.installCommand : row.signInCommand;
     const failure = held?.step === "said" ? held.words : null;
     const label = missing ? W.install(name) : W.signIn;
+    const byHand = command
+      ? W.runCommand(maker, "Terminal")
+      : missing
+        ? `Install ${name} on ${computer}, then press Check again.`
+        : W.signInThere(name);
     return (
       <>
         {failure && <Txt color="danger">{failure}</Txt>}
@@ -169,19 +174,19 @@ export function AgentSetup({ state, setup }: { state: ClawtrateState; setup: Set
             />
           </>
         )}
-        {(!allowed || failure || (missing && row.installUnfinished)) && (
-          <>
-            <Txt color="text-muted" size={S["text-sm"]}>
-              {missing
-                ? command
-                  ? W.notYet(computer)
-                  : `Install ${name} on ${computer}, then press Check again.`
-                : command
-                  ? W.signInByHand
-                  : W.signInThere(name)}
-            </Txt>
+        {!allowed && (
+          <Txt color="text-muted" size={S["text-sm"]}>
+            {!command
+              ? byHand
+              : missing
+                ? W.cantInstall(computer, maker)
+                : W.notSignedInOn(name, computer)}
+          </Txt>
+        )}
+        {(allowed ? failure || (missing && row.installUnfinished) : command) && (
+          <OtherWays testID={`setup-other-ways-${agent}`} line={byHand}>
             {command && <AgentCommand command={command} testID={`setup-copy-${agent}`} />}
-          </>
+          </OtherWays>
         )}
       </>
     );

@@ -10,7 +10,7 @@ import { QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { CloseIcon } from "./icons.tsx";
-import { Button, lineHeight, Txt } from "./ui.tsx";
+import { Button, lineHeight, Txt, useSpoken } from "./ui.tsx";
 import { VerticalBarHost } from "./VerticalBar.tsx";
 
 /** The chat's jump to a sent quote's passage, and what it says under the quote it couldn't open. */
@@ -251,6 +251,7 @@ export function InlineQuoteBar({
   const tight = !!shape?.hasHinge && shape.sizeClass === "compact" && stacked(fontScale);
   const [comment, setComment] = useState("");
   const [note, setNote] = useState<string | null>(null);
+  useSpoken(note);
   const [sending, setSending] = useState(false);
   const mounted = useRef(false);
   useEffect(() => {

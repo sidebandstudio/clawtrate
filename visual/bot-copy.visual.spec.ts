@@ -6,6 +6,8 @@
 // at 1440 and phone width.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
+import { COPY_NEEDS_CHECK } from "../packages/core/src/index.ts";
+import { olderEngine } from "./feature-update-helpers.ts";
 import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, settle, showList, SIZES } from "./fixture.ts";
 
@@ -66,6 +68,31 @@ async function openCopy(page: Page, query: string) {
 for (const size of SHOWN) {
   test.describe(size.name, () => {
     test.use(contextFor(size, "dark"));
+
+    for (const action of ["Duplicate", "Export"] as const) {
+      test(`#8666: ${action} waits for the engine to check the original bot`, async ({ page }) => {
+        await openFixture(page, `${PIP}&access=admin`, "dark");
+        await onEngine(page);
+        await olderEngine(
+          page,
+          action === "Duplicate" ? "readBotCopy" : "readBotExport",
+          COPY_NEEDS_CHECK,
+        );
+        await page.getByRole("button", { name: `${action}…` }).click();
+        const dialog = page.getByTestId(`${action.toLowerCase()}-bot`);
+        const view = dialog.getByRole("button", { name: "View engine updates" });
+        await expect(view).toBeVisible();
+        await expect(dialog.getByRole("button", { name: /Read again|Try again/ })).toHaveCount(0);
+        await settle(page);
+        await expect(dialog).toHaveScreenshot(
+          `${action.toLowerCase()}-engine-needed-dark-${size.name}.png`,
+        );
+        await view.click();
+        await expect(dialog).toBeHidden();
+        await expect(page.getByTestId("updates-computers")).toContainText("9.1.0");
+        expect(await sentCopies(page)).toHaveLength(0);
+      });
+    }
 
     test("#6247: the copy names and keeps its computer, and moving the source cancels the offer", async ({
       page,

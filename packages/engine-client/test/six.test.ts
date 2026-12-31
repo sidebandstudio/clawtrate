@@ -146,7 +146,8 @@ describe("the turn time limit, on the engine", () => {
     );
     // Nothing on this side stops it: the run carries no limit while the record says nothing.
     expect(me.client.state.transcripts[key]?.runs[0]?.turnLimit).toBeUndefined();
-    e.clock.advance(61_000);
+    // In the steps the engine checks in: one long jump is a computer that slept (#8849).
+    for (let ms = 0; ms < 65_000; ms += 5000) e.clock.advance(5000);
     await until(me.client, () =>
       me.client
         .record(key)

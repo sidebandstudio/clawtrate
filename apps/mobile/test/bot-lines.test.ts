@@ -14,6 +14,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { createElement } from "react";
+import { AccessibilityInfo } from "react-native";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -27,6 +28,7 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { ThreadLinksContext, type ThreadLinks } from "../src/thread-links.ts";
 
+const native = vi.hoisted(() => ({ fontScale: 1 }));
 const alerts = vi.hoisted(() =>
   vi.fn<(title: string, text: string, buttons: { text: string; onPress?: () => void }[]) => void>(),
 );
@@ -42,7 +44,7 @@ vi.mock("react-native", async () => {
       createElement("Pressable", { ...props, ref }),
     ),
     ActivityIndicator: "ActivityIndicator",
-    useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
+    useWindowDimensions: () => ({ width: 402, height: 874, fontScale: native.fontScale, scale: 3 }),
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
       addEventListener: () => ({ remove: () => {} }),
@@ -203,29 +205,32 @@ async function draw(
   const links = {
     open: (link: { key: string }) => opened.push(link.key),
   } as unknown as ThreadLinks;
-  await act(async () => {
-    view = create(
+  const tree = (now: EngineLine) =>
+    createElement(
+      RuntimeContext.Provider,
+      { value: runtime },
       createElement(
-        RuntimeContext.Provider,
-        { value: runtime },
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
         createElement(
-          ThemeContext.Provider,
-          { value: themeFor("dark") },
-          createElement(
-            ThreadLinksContext.Provider,
-            { value: links },
-            createElement(BotLine, { line: line as never, maker: "Otto", makerId: "otto" }),
-          ),
+          ThreadLinksContext.Provider,
+          { value: links },
+          createElement(BotLine, { line: now as never, maker: "Otto", makerId: "otto" }),
         ),
       ),
     );
+  await act(async () => {
+    view = create(tree(line));
   });
   const find = (id: string) =>
     view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
   return {
     sent,
     opened,
+    /** The line as the engine says it now. */
+    now: (next: EngineLine) => act(async () => view!.update(tree(next))),
     words: () => find("bot-line-words")[0]!.props.children as string,
+    style: (id: string) => find(id)[0]!.props.style,
     job: () => (find("made-line-job")[0]?.props.children as string | undefined) ?? null,
     /** The buttons drawn, by their words. */
     buttons: () =>
@@ -241,6 +246,22 @@ async function draw(
       }),
   };
 }
+
+it("#8743: at the largest text sizes Undo stands under the line about a skill", async () => {
+  const learned = {
+    ...{ kind: "skill-learned", botId: "pip", changeId: "c1", name: "packing", change: "made" },
+    undone: false,
+  } as const;
+  const line = await draw(learned as never);
+  expect(line.buttons()).toHaveLength(1);
+  expect(line.style("skill-line").flexDirection).toBe("row");
+  native.fontScale = 3.12;
+  try {
+    expect((await draw(learned as never)).style("skill-line").flexDirection).toBe("column");
+  } finally {
+    native.fontScale = 1;
+  }
+});
 
 describe("the made line on iPhone", () => {
   it("says who made which bot, its job cut as the line has it, with Open and Undo", async () => {
@@ -267,6 +288,30 @@ describe("the made line on iPhone", () => {
     expect(line.words()).toBe("Otto made Pip. Undo didn't go through: Someone has written to Pip.");
     expect(line.job()).not.toBeNull();
     expect(line.buttons()).toEqual(["Open"]);
+  });
+
+  it("#8954: VoiceOver hears what Undo came to: that it is done, or why it didn't go through", async () => {
+    const said = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    said.mockClear();
+    const line = await draw(MADE, stateWith(), async () => {});
+    await line.press("made-line-undo");
+    // The command also ends when the bot failed or the connection went.
+    expect(said).not.toHaveBeenCalled();
+    await line.now({ ...MADE, undone: true });
+    expect(said.mock.calls).toEqual([["Undone", { queue: true }]]);
+    said.mockClear();
+    const elsewhere = await draw(MADE);
+    await elsewhere.now({ ...MADE, undone: true });
+    expect(said).not.toHaveBeenCalled();
+    said.mockClear();
+    const refused = await draw(MADE, stateWith(), async () => {
+      throw new Error("Someone has written to Pip.");
+    });
+    expect(said).not.toHaveBeenCalled();
+    await refused.press("made-line-undo");
+    expect(said.mock.calls).toEqual([
+      ["Undo didn't go through: Someone has written to Pip.", { queue: true }],
+    ]);
   });
 
   it("once undone, says Pip was removed and offers nothing", async () => {

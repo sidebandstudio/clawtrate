@@ -309,6 +309,7 @@ describe("a question from the Codex program", () => {
         "features.apply_patch_freeform=false",
         "features.view_image=false",
         'web_search="disabled"',
+        "features.image_generation=false",
       ]),
     );
     // Settings a released Codex rejects, which would end every question before it is asked.

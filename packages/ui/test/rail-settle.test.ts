@@ -4,7 +4,12 @@
 // Runs the real Rail and useSelection over a real in-process engine.
 import { createElement, useEffect } from "react";
 import { RailNoticeLine, useActionRunner } from "../src/RailActions.tsx";
-import { ACTIVE_RUN_MESSAGE, refusedActiveRun, type ClawtrateBridge } from "@clawtrate/core";
+import {
+  ACTIVE_RUN_MESSAGE,
+  refusedActiveRun,
+  type ClawtrateBridge,
+  type ClawtrateState,
+} from "@clawtrate/core";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { keptFilesOf } from "../src/kept-files.ts";
 import { quotesAt } from "../src/quotes.ts";
@@ -13,7 +18,7 @@ import { TEAM_CHAT_WORDS } from "../src/team-chat/words.ts";
 import { undoOnOffer } from "../src/undo-shortcut.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { OutcomeUnknownError } from "../../engine-client/src/errors.ts";
-import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
+import { bot, engine, peer, stamp, until, type Peer } from "../../engine-client/test/engine.ts";
 import {
   SETTLED_WORDS,
   SETTLE_BUSY,
@@ -28,6 +33,7 @@ import {
 import {
   act,
   byClass,
+  changingRail,
   create,
   drawRail,
   pressBot,
@@ -271,6 +277,52 @@ describe("F-769: Settle in the rail's task block", () => {
       tree.unmount();
     });
   });
+  it("#8882: Undo puts a settled chat back unread when it was, and read when it was read", async () => {
+    storage.clear();
+    const { address } = await engine([
+      [{ type: "say", pieces: ["Read."] }],
+      [{ type: "say", pieces: ["Checked."] }],
+    ]);
+    const me = await peer(address);
+    const ottoId = await bot(me, "Otto");
+    const task = (key: string) => me.client.state.tasksByBot[ottoId]?.find((t) => t.key === key);
+    const keys: string[] = [];
+    for (const label of ["Read the report", "Check the logs"]) {
+      const { key } = await me.apply({ type: "createTask", botId: ottoId, text: label, label });
+      keys.push(key);
+      await until(me.client, () => task(key)?.status === "done");
+    }
+    const [report, logs] = keys as [string, string];
+    await me.apply({
+      ...{ type: "markTask", key: logs, unread: true, opened: false },
+      stamp: stamp(me.client),
+    });
+    await until(me.client, () => task(logs)?.unread === true);
+
+    const tree = await drawRail(me);
+    await pressBot(tree, ottoId);
+    const unread = (key: string) => rowOf(tree, key)[0]?.props["data-unread"];
+    expect([unread(report), unread(logs)]).toEqual([false, true]);
+    for (const [key, title] of [
+      [report, "Read the report"],
+      [logs, "Check the logs"],
+    ] as const) {
+      await press(circleOf(tree, title)[0]!, { currentTarget: ROW });
+      await waitUntil(() => rowOf(tree, key).length === 0, "the settled row to leave");
+      const undo = notice(tree)!
+        .findAllByProps({ type: "button" })
+        .find((button) => textOf(button) === "Undo")!;
+      await press(undo);
+      await waitUntil(() => rowOf(tree, key).length === 1, "Undo to put the task back");
+    }
+    await waitUntil(() => unread(logs) === true, "the chat to be unread again");
+    expect(unread(report)).toBe(false);
+    expect(notice(tree)).toBeUndefined();
+
+    await act(async () => {
+      tree.unmount();
+    });
+  });
   it("#7169: settling keeps the chat chosen before the answer arrives and leaves focus there", async () => {
     storage.clear();
     const { address, clock } = await engine([
@@ -507,6 +559,65 @@ describe("F-769: Settle in the rail's task block", () => {
       tree.unmount();
     });
   });
+  it.each([
+    ["stays in front", "mac"],
+    ["is no longer in front", "studio"],
+  ])(
+    "#7111: a task settled on a computer that %s by the time it answers says so with Undo only where the task is",
+    async (_, then) => {
+      storage.clear();
+      const { address } = await engine([[{ type: "say", pieces: ["Checked."] }]]);
+      const me = await peer(address);
+      const ottoId = await bot(me, "Otto");
+      const label = "Check the logs";
+      const { key } = await me.apply({ type: "createTask", botId: ottoId, text: label, label });
+      const listed = () => me.client.state.tasksByBot[ottoId] ?? [];
+      await until(me.client, () =>
+        listed().some((task) => task.key === key && task.status === "done"),
+      );
+
+      // The app's own state says which computer is in front, and the settle's answer waits.
+      let home = "mac";
+      let shown: ClawtrateState | undefined;
+      const answered = Promise.withResolvers<void>();
+      const app = {
+        ...me,
+        client: {
+          store: me.client.store,
+          get state() {
+            const { state } = me.client;
+            if (shown?.botHomeId !== home || shown.tasksByBot !== state.tasksByBot)
+              shown = { ...state, botHomeId: home };
+            return shown;
+          },
+        },
+        async apply(command: { type: string }) {
+          const answer = await me.apply(command as never);
+          if (command.type === "archiveTask") await answered.promise;
+          return answer;
+        },
+      } as unknown as Peer;
+      const { tree, change } = await changingRail(app, { botHomeId: home });
+      await pressBot(tree, ottoId);
+      await press(circleOf(tree, label)[0]!, { currentTarget: ROW });
+      await until(me.client, () => !listed().some((task) => task.key === key));
+
+      home = then;
+      await change({ botHomeId: home });
+      await act(async () => answered.resolve());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      const said = notice(tree);
+      expect(said && textOf(said)).toEqual(
+        then === "mac" ? expect.stringContaining("Settled “Check the logs”") : undefined,
+      );
+      await act(async () => {
+        tree.unmount();
+      });
+    },
+  );
+
   it("#8366: Stop and settle whose answer is lost closes its question, so a second press can't stop later work", async () => {
     storage.clear();
     const ask = { type: "ask", id: "q", kind: "question", prompt: "Which log?" } as const;

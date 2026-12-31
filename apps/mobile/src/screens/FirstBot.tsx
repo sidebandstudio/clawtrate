@@ -29,7 +29,7 @@ import { FreeModels } from "../components/FreeModels.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { useNavBar } from "../components/NavBar.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { Button, Txt, useSpoken, foldState } from "../components/ui.tsx";
 import { FIRST_DRAFT, type FirstBotFlow } from "../presentation/first-bot.ts";
 import {
   noAccountsOn,
@@ -75,6 +75,8 @@ export function FirstBot({
     if (below > 0)
       scroll.current?.scrollTo({ y: Math.min(below, y + row.current), animated: false });
   };
+  const said = first.note || working ? (first.note ?? first.disabled) : null;
+  useSpoken(said);
   const toggle = () => {
     Keyboard.dismiss();
     setOpen(!open);
@@ -132,7 +134,7 @@ export function FirstBot({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Choose picture"
-              accessibilityState={{ expanded: open }}
+              {...foldState(open)}
               disabled={working}
               onPress={() => toggle()}
             >
@@ -208,7 +210,7 @@ export function FirstBot({
           <Pressable
             testID="first-bot-picture"
             accessibilityRole="button"
-            accessibilityState={{ expanded: open }}
+            {...foldState(open)}
             disabled={working}
             onPress={() => toggle()}
             style={({ pressed }) => ({
@@ -316,14 +318,14 @@ export function FirstBot({
       </ScrollView>
       {/* Under Home's navigation bar, the message box's room for the keyboard is measured in the window. */}
       <KeyboardPadding automaticOffset={navBar}>
-        {(first.note || working) && (
+        {said && (
           <Txt
             accessibilityLiveRegion="polite"
             color={first.note && !working ? "danger" : "text-muted"}
             size={S["text-sm"]}
             style={{ paddingHorizontal: S["space-5"], paddingBottom: S["space-2"] }}
           >
-            {first.note ?? first.disabled}
+            {said}
           </Txt>
         )}
         <Composer

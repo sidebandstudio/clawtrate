@@ -82,7 +82,7 @@ Also give jsx as a string
 ${jsx}
 
 Layout and controls
-- The host shows the title. No CSS needed. split stacks at 360 px and puts form and section side by side at 700. For logging start with today and last values. For mostly looking (subscriptions, chores) put section first with the figure and list, then form. Most urgent or newest first.
+- The host shows the title. No CSS needed. split stacks at 360 px and puts form and section side by side at 700. For logging start with today and last values. For mostly looking (subscriptions, chores) put section first with the figure and list, then form. Most urgent or newest first. Apps are used for months, so show about 50 rows and a Show more button.
 - import { useState, useRef, useEffect } from "react" is allowed. Use controlled inputs inside labels. No FormData, reset(), links, dialogs or external resources. Use type="date" for a day. Convert number inputs to Number.
 - Other buttons need type="button". Use className="plain" for text only. Name repeated actions with aria-label. For Edit above the form use const form = useRef(null), <form ref={form}> and form.current.scrollIntoView(). Put Delete in the edit form.
 - Stepper takes typed values between steps. It gives a number or "" when cleared. Defaults are step 1, min 0. Call today() each render for local YYYY-MM-DD, today(-1) for yesterday. Apps repaint on a new day. dayText(day) gives a short local date.
@@ -90,8 +90,8 @@ Layout and controls
 
 Data
 - A widget can show a saved app and follow its entries automatically. Call widget_guide.
-- items are live, oldest first, with id, fields, createdAt, updatedAt and by. Always pass the original entry to drinks.update(entry,{ml:300}) to protect newer edits. Only named fields change. On add, omit optional fields for defaults ("" also omits numbers and dates). null clears an optional field. add, update and remove(id) return promises that resolve when saved and reject on Discard. Offline entries are kept and sent on reconnect. Undo is under What changed in the app's menu, once open in Apps. Reset the form immediately when needed. Never disable a button waiting for a write.
-- For a draft that stays when the person leaves the app and comes back, import useDraft from "clawtrate/app". Quitting Clawtrate loses it, so never say it is saved. const [draft,setDraft] = useDraft("new",{}). Keep the original entry there too, not just its id. setDraft({}) clears it.
+- items are live, oldest first, with id, fields, createdAt, updatedAt and by. Always pass the original entry to drinks.update(entry,{ml:300}) to protect newer edits. Only named fields change. On add, omit optional fields for defaults ("" also omits numbers and dates). null clears an optional field. add, update and remove(id) return promises that resolve when saved and reject on Discard. Offline entries are kept and sent on reconnect. Undo is under What changed in the app's menu, once open in Apps. Reset the form in the same press that adds, never in then or after await: offline a write can wait for days. Never disable a button waiting for a write.
+- For a draft that stays when the person leaves the app and comes back, import useDraft from "clawtrate/app". Quitting Clawtrate loses it, so never say it is saved. const [draft,setDraft] = useDraft("new",{}). Keep the original entry there too, not just its id. setDraft({}) clears it. Do that as you add too, or the form comes back with an entry that already waits.
 - Short camelCase keys. Types are text, number, yesno (boolean), date, time (epoch ms), choice (give options, an array of strings). label, one (singular collection noun), required and default are optional.
 - icon choices are ${APP_ICONS.join(", ")}. Tints are ${APP_TINTS.join(", ")}.
 
