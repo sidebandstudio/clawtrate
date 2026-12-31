@@ -155,11 +155,26 @@ describe("the bounds", () => {
 });
 
 describe("an agent's install", () => {
+  const stamp = { gatewayId: "engine-a", target: 2, hello: 3 };
+  it("#7948: the window must name the computer and connection for every setup change", () => {
+    for (const request of [
+      { type: "installAgent", agent: "codex" },
+      { type: "updateAgent", agent: "codex" },
+      { type: "setNewBotsStart", profileId: "codex:codex" },
+      { type: "confirmAccountHome", profileId: "codex:work" },
+    ]) {
+      expect(() => parseBridgeCommand(request)).toThrow();
+      expect(() => parseBridgeCommand({ ...request, stamp: { ...stamp, hello: null } })).toThrow();
+      expect(parseBridgeCommand({ ...request, stamp })).toEqual({ ...request, stamp });
+    }
+  });
+
   it("#5467: is asked for each agent the engine installs, and for no other", () => {
     for (const agent of ["claude", "codex", "opencode", "kiro", "copilot"])
-      expect(parseBridgeCommand({ type: "installAgent", agent })).toEqual({
+      expect(parseBridgeCommand({ type: "installAgent", agent, stamp })).toEqual({
         type: "installAgent",
         agent,
+        stamp,
       });
     for (const agent of ["openclaw", "", 4])
       expect(() => parseBridgeCommand({ type: "installAgent", agent })).toThrow("invalid agent");

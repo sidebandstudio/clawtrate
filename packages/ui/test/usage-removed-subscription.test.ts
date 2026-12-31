@@ -51,6 +51,21 @@ it("#8131: Usage shows each subscription's own sign-in and remaining allowance",
   expect(signedIn.says("limit-silent")).toContain("Signed out of ChatGPT");
 });
 
+it("#5684: Usage says that a plan's program can't be started, where a launcher of it is there", async () => {
+  const says = async (more: object) =>
+    (
+      await openUsage({
+        accounts: [{ ...subscription("shop", "Shop"), status: "not-found", ...more }],
+        bots: { Wren: "codex:shop" },
+        rows: [used("Wren", "codex:shop")],
+      })
+    ).says("limit-silent");
+  expect(await says({ launcherRefused: true })).toMatch(
+    /Clawtrate can't start Codex on .+, so its limits can't be read\./u,
+  );
+  expect(await says({})).toMatch(/Codex isn't on .+, so its limits can't be read\./u);
+});
+
 it("#6724: a removed subscription is marked in the list, the filter, the chart and a bot's usage, and a new one of its name isn't", async () => {
   const page = await openUsage({
     accounts: ACCOUNTS,

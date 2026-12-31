@@ -78,9 +78,9 @@ const hashesOf = (given: string | undefined): string[] =>
 /**
  * The bot's instructions, job and memory as a conversation on Codex or Claude Code has them;
  * undefined for every other program, which takes the start text again each time its session opens.
- * These two take it only as a conversation begins, and Claude Code once it is compacted, so what
- * changed since goes with the next turn's note (`changedText`). So does the bot's `AGENTS.md` that
- * Codex loads itself. Claude Code reads that file again each time it starts. The engine gives the
+ * These two take it only as a conversation begins and once it is compacted, so what changed since
+ * goes with the next turn's note (`changedText`). So does the bot's `AGENTS.md` that Codex loads
+ * itself. Claude Code reads that file again each time it starts. The engine gives the
  * `AGENTS.md` on another machine, and here where its program runs with the person's own settings
  * alone (`ownSettingsOnly`); neither kind of conversation goes on as the other.
  */

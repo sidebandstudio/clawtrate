@@ -153,6 +153,128 @@ describe("a turn's words", () => {
     ]);
   });
 
+  /** The last of one call after each of `updates`, made as OpenCode 1.19 makes them. */
+  async function callAfter(...updates: Record<string, unknown>[]) {
+    const { session, heard, acp } = await open();
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    const prompt = await acp.next("session/prompt");
+    updates.forEach((update, n) =>
+      acp.update({
+        sessionUpdate: n === 0 ? "tool_call" : "tool_call_update",
+        toolCallId: "c1",
+        ...update,
+      }),
+    );
+    prompt.answer({ stopReason: "end_turn" });
+    await heard.ended("t1");
+    return heard.of("work_item").at(-1);
+  }
+
+  it.each([
+    ["grep", "search", { pattern: "TODO", path: "src" }, "TODO", "Grep", "TODO"],
+    ["glob", "search", { pattern: "**/*.md" }, "notes", "Glob", "**/*.md"],
+    ["webfetch", "fetch", { url: "https://a.example" }, "A page", "WebFetch", "https://a.example"],
+  ])(
+    "#8972: name a call of %s by what it did, never as a search of the web",
+    async (name, kind, rawInput, title, shown, detail) => {
+      const item = await callAfter(
+        { title: name, kind, status: "pending", rawInput: {} },
+        { title: name, kind, status: "in_progress", rawInput },
+        { title, status: "completed", rawOutput: { output: "Ok." } },
+      );
+      expect(item).toMatchObject({ kind: "tool_call", status: "completed", title: shown, detail });
+    },
+  );
+
+  it("#8972: keep a call that says what it asked the web as a search of the web", async () => {
+    const rawInput = { query: "tide tables" };
+    const search = { kind: "search", title: "tide tables" };
+    const begun = { title: "Web search", kind: "search", rawInput: {} };
+    expect(await callAfter({ ...begun, rawInput })).toMatchObject(search);
+    expect(await callAfter(begun, { rawInput }, { status: "completed" })).toMatchObject(search);
+  });
+
+  it("#8972: show OpenCode's own search of the web as one, though it gives it no kind", async () => {
+    const call = { title: "websearch", kind: "other" };
+    const rawInput = { query: "tide tables", numResults: 8 };
+    const updates = [
+      { ...call, status: "pending", locations: [], rawInput: {} },
+      { ...call, status: "in_progress", locations: [], rawInput },
+      { ...call, title: 'Exa Web Search "tide tables"', status: "in_progress", rawInput },
+      { title: "Exa Web Search: tide tables", status: "completed", rawOutput: { output: "Ok." } },
+    ];
+    for (const count of [2, 3, 4])
+      expect(await callAfter(...updates.slice(0, count))).toMatchObject({
+        kind: "search",
+        title: "tide tables",
+      });
+    // Any other tool can take a query too.
+    const notes = await callAfter({ title: "notes_find", kind: "other", rawInput });
+    expect(notes).toMatchObject({ kind: "tool_call", title: "notes_find" });
+  });
+
+  it("#8972: go by the kind reported last, with the files named before it, and keep it through a vaguer one", async () => {
+    const begun = { title: "Working", status: "pending", locations: [{ path: "/work/a.ts" }] };
+    const changes = [{ path: "/work/a.ts", kind: "changed" }];
+    const edit = { kind: "edit", status: "in_progress" };
+    expect(await callAfter(begun, edit, { status: "completed" })).toMatchObject({
+      kind: "file_change",
+      status: "completed",
+      changes,
+    });
+    expect(await callAfter(begun, edit, { kind: "other", status: "completed" })).toMatchObject({
+      kind: "file_change",
+      changes,
+    });
+    const ran = await callAfter(begun, { kind: "execute", title: "ls", status: "completed" });
+    expect(ran).toMatchObject({ kind: "command", title: "ls" });
+    expect(ran).not.toHaveProperty("changes");
+  });
+
+  it("#8973: say why a call failed, in the agent's words", async () => {
+    const said = (text: string) => [{ type: "content", content: { type: "text", text } }];
+    const failed = (kind: string, more: Record<string, unknown> = {}) =>
+      callAfter(
+        { title: kind, kind, status: "in_progress", locations: [{ path: "/work/a.ts" }] },
+        { kind, status: "failed", content: said("File not found: /work/a.ts"), ...more },
+      );
+    for (const kind of ["read", "edit", "execute", "other"])
+      expect(await failed(kind)).toMatchObject({
+        status: "failed",
+        detail: "File not found: /work/a.ts",
+      });
+    // A later report of its title alone leaves the reason.
+    const content = said("Not allowed.");
+    expect(
+      await callAfter(
+        { title: "Look", kind: "read", status: "failed", content },
+        { title: "a.ts" },
+      ),
+    ).toMatchObject({ status: "failed", detail: "Not allowed." });
+    // What a call that worked gave back is not shown.
+    const done = await failed("other", { status: "completed" });
+    expect(done).not.toHaveProperty("detail");
+    // The file of a read that failed without a word is no reason.
+    expect(await failed("read", { content: undefined })).not.toHaveProperty("detail");
+  });
+
+  it("#8972: show work handed to a helper as that, not as thinking", async () => {
+    const rawInput = { description: "Check the links", prompt: "Look.", subagent_type: "general" };
+    const helper = await callAfter(
+      { title: "task", kind: "think", status: "pending", rawInput: {} },
+      { title: "task", kind: "think", status: "in_progress", rawInput },
+      { title: "Check the links", status: "completed" },
+    );
+    expect(helper).toMatchObject({
+      kind: "tool_call",
+      status: "completed",
+      title: "Agent",
+      detail: "Check the links",
+    });
+    const thought = await callAfter({ title: "Plan", kind: "think", rawInput: { thought: "Hm" } });
+    expect(thought).toMatchObject({ kind: "thinking" });
+  });
+
   it("are nobody's when said outside a prompt", async () => {
     const { heard, acp } = await open();
     acp.say("unprompted");

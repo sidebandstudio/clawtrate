@@ -2,7 +2,14 @@
 // reads them, against a real engine in this process.
 import { realpathSync } from "node:fs";
 import { ScriptedAgent, type AgentLook, type AgentModel, type ScriptStep } from "@clawtrate/agents";
-import { CHANGED_WHILE_CHOOSING, type BotBinding, type ClawtrateState } from "@clawtrate/core";
+import {
+  CHANGED_WHILE_CHOOSING,
+  CONNECTION_CHANGED,
+  helloStamp,
+  parseBridgeCommand,
+  type BotBinding,
+  type ClawtrateState,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { accountIdOf, DEFAULT_MODEL } from "../src/index.ts";
@@ -302,6 +309,47 @@ describe("where new bots start, and a removal that moves its bots", () => {
   const startsHere = (state: ClawtrateState) =>
     state.accounts.accounts.filter((each) => each.startsHere).map((each) => each.id);
 
+  it("#7948: a shared default plan id cannot move new bots or confirm a folder on another computer", async () => {
+    const first = await peer((await engine([])).address);
+    const second = await peer((await engine([])).address);
+    const from = await workAccount(first);
+    const to = await workAccount(second);
+    for (const [app, profileId] of [
+      [first, from],
+      [second, to],
+    ] as const) {
+      expect(startsHere(app.client.state)).toContain("codex:codex");
+      await app.apply({
+        type: "setNewBotsStart",
+        profileId,
+        stamp: helloStamp(app.client.state.connection),
+      });
+      await until(app.client, (state) => startsHere(state).includes(profileId));
+    }
+    const here = helloStamp(second.client.state.connection);
+    for (const stale of [
+      helloStamp(first.client.state.connection),
+      { ...here, hello: here.hello + 1 },
+    ]) {
+      for (const command of [
+        { type: "setNewBotsStart", profileId: "codex:codex" },
+        { type: "confirmAccountHome", profileId: to },
+      ]) {
+        await expect(
+          second.apply(parseBridgeCommand({ ...command, stamp: stale })),
+        ).rejects.toThrow(CONNECTION_CHANGED);
+      }
+    }
+    for (const app of [first, second]) {
+      expect(kinds(app, "subscription.default.set")).toHaveLength(1);
+      expect(kinds(app, "subscription.home.confirm")).toHaveLength(0);
+    }
+    expect(startsHere(first.client.state)).toContain(from);
+    expect(startsHere(second.client.state)).toContain(to);
+    await second.apply({ type: "setNewBotsStart", profileId: "codex:codex", stamp: here });
+    await until(second.client, (state) => startsHere(state).includes("codex:codex"));
+  });
+
   it("marks the agent's own until another is chosen, chosen in one write", async () => {
     const { address } = await engine([]);
     const me = await peer(address);
@@ -312,7 +360,11 @@ describe("where new bots start, and a removal that moves its bots", () => {
       "opencode:opencode",
       "kiro:kiro",
     ]);
-    await me.apply({ type: "setNewBotsStart", profileId: work });
+    await me.apply({
+      type: "setNewBotsStart",
+      profileId: work,
+      stamp: helloStamp(me.client.state.connection),
+    });
     await until(me.client, (state) => startsHere(state).includes(work));
     expect(startsHere(me.client.state)).toEqual([
       "claude:claude",
@@ -329,7 +381,11 @@ describe("where new bots start, and a removal that moves its bots", () => {
     const { address } = await engine([]);
     const me = await peer(address);
     const work = await workAccount(me);
-    await me.apply({ type: "setNewBotsStart", profileId: work });
+    await me.apply({
+      type: "setNewBotsStart",
+      profileId: work,
+      stamp: helloStamp(me.client.state.connection),
+    });
     const botId = await bot(me);
     await bindingWhen(me, botId, (binding) => binding.account === work);
     await me.apply({
@@ -434,12 +490,20 @@ describe("a subscription's folder confirmed from Settings › Providers", () => 
     const { address } = await engine([]);
     const me = await peer(address);
     const work = await workAccount(me);
-    await me.apply({ type: "confirmAccountHome", profileId: work });
+    await me.apply({
+      type: "confirmAccountHome",
+      profileId: work,
+      stamp: helloStamp(me.client.state.connection),
+    });
     expect(kinds(me, "subscription.home.confirm")).toEqual([
       expect.objectContaining({ payload: { subscriptionId: work.slice(6) } }),
     ]);
     await expect(
-      me.apply({ type: "confirmAccountHome", profileId: "codex:codex" }),
+      me.apply({
+        type: "confirmAccountHome",
+        profileId: "codex:codex",
+        stamp: helloStamp(me.client.state.connection),
+      }),
     ).rejects.toThrow("The default subscription cannot be changed.");
   });
 });

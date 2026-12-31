@@ -4,6 +4,9 @@ import {
   cleanJob,
   CHANGE_NOT_SAVED,
   COPY_REPLACED,
+  COPY_NEEDS_CHECK,
+  SKILL_NEEDS_CHECK,
+  REFERENCE_NEEDS_CHECK,
   type CopyOrigin,
   CHANGED_WHILE_CHOOSING,
   EFFORT_CHANGED_ELSEWHERE,
@@ -19,6 +22,7 @@ import {
   renamedElsewhere,
   gatewayStamp,
   sameStamp,
+  sameHello,
   type GatewayStamp,
   type HelloStamp,
   type InstructionFile,
@@ -35,6 +39,7 @@ import {
   type ReferenceNow,
   type SharedSkill,
   type DeletedSkill,
+  MEMORY_FORMAT_UPDATE,
   type MemoryItems,
   type MemoryItemSource,
   type MemoryCut,
@@ -88,9 +93,7 @@ const asBefore =
     const [line = ""] = lines;
     const plain = line === line.replace(/\s+/g, " ") && memoryItems(`- ${line}`)[0]?.text === line;
     if (lines.length > 1 || (line !== "" && !plain)) {
-      throw new Error(
-        "Update Clawtrate on your bots' machine to keep line breaks, spacing, links and formatting.",
-      );
+      throw new Error(MEMORY_FORMAT_UPDATE);
     }
     return add();
   };
@@ -103,9 +106,7 @@ const asChanged = (error: unknown): never => {
 /** Never retry a checked removal by name on an engine that cannot check it. */
 export const skillRemovalRefused = (error: unknown): never => {
   if (error instanceof NotAvailable) {
-    throw new Error(
-      "Update Clawtrate on your bots' machine to check this skill before removing it.",
-    );
+    throw new Error(SKILL_NEEDS_CHECK);
   }
   return asChanged(error);
 };
@@ -150,9 +151,12 @@ export function heldTo(client: EngineClient, stamp: GatewayStamp): void {
  * client's: the same engine, target and hello. Another engine at the same address, or the same
  * engine welcomed again, refuses it.
  */
-export function heldToHello(client: EngineClient, stamp: HelloStamp): void {
-  heldTo(client, stamp);
-  if (client.state.connection.hello !== stamp.hello) throw new Error(CHANGED_WHILE_CHOOSING);
+export function heldToHello(
+  client: EngineClient,
+  stamp: HelloStamp,
+  why = CHANGED_WHILE_CHOOSING,
+): void {
+  if (!sameHello(stamp, client.state.connection)) throw new Error(why);
 }
 
 /** The agent kind `provider` names: one this app knows; the engine refuses one it doesn't offer. */
@@ -261,10 +265,7 @@ export async function made(
 /** Hold every part of a copy to the original engine and bot, including reads after a wait. */
 export function copyOrigin(client: EngineClient, botId: string, source?: CopyOrigin): CopyOrigin {
   const { gatewayId, copySource } = client.state.connection;
-  if (!copySource)
-    throw new Error(
-      "Update Clawtrate on your bots' machine before duplicating or exporting a bot.",
-    );
+  if (!copySource) throw new Error(COPY_NEEDS_CHECK);
   const bot = client.bot(botId);
   if (source && source.gatewayId !== gatewayId) throw new Error(CHANGED_WHILE_CHOOSING);
   if (
@@ -757,7 +758,7 @@ export const BOT_COMMANDS = {
     } catch (error) {
       if (error instanceof ReadCutOff) throw new Error(NOT_CONNECTED, { cause: error });
       if (error instanceof NotAvailable)
-        throw new Error("Update Clawtrate on your bots' machine before adding a file.", {
+        throw new Error(REFERENCE_NEEDS_CHECK, {
           cause: error,
         });
       throw error;

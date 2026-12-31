@@ -1,8 +1,21 @@
 import { test } from "@playwright/test";
-import { contextFor, expect, openFixture, picture, settle, showList, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settle,
+  showList,
+  SIZES,
+} from "./fixture.ts";
 
 const windowsOffer =
   "scene=main&engine=on&engineupdate=current&host=windows&platform=win32&updates=offered&tracks=one&";
+const OPENS_ITSELF = "Don't open Clawtrate yourself while the update installs. It opens by itself.";
+/** The same on a Mac. */
+const onMac = (query: string) =>
+  query.replace("host=windows&platform=win32", "host=mac&platform=darwin");
 
 for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
   test.describe(`Windows updates ${size.name}`, () => {
@@ -137,6 +150,53 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       await expect(settings.getByText("The update didn't fit on the disk.")).toBeVisible();
       await expect(settings.getByRole("button", { name: "Restart to Update" })).toBeVisible();
       await expect(settings.getByRole("link", { name: "Open download page" })).toBeVisible();
+    });
+
+    test("#8838: Restarting ends with not to open Clawtrate, on Windows alone", async ({
+      page,
+    }) => {
+      const restarting = windowsOffer.replace("offered", "preparing");
+      await openFixture(page, restarting, "dark");
+      const lines = page.getByTestId("restarting").locator("p");
+      await expect(lines.last()).toHaveText(OPENS_ITSELF);
+      const all = await lines.allTextContents();
+      await settle(page);
+      await picture(page, `windows-updates-restarting-${size.name}-dark.png`);
+      await openFixture(page, onMac(restarting), "dark");
+      await expect(lines).toHaveText(all.slice(0, -1));
+    });
+
+    test("#8838: both places that ask before a restart say not to open Clawtrate, on Windows alone", async ({
+      page,
+    }) => {
+      const waiting = `gateway=on&scene=stopped-not-sent&${OTTO_DISK}&host=windows&platform=win32&updates=ready`;
+      const ask = page.getByRole("alertdialog", { name: "Restart to update?" });
+      for (const [query, words] of [
+        [waiting, OPENS_ITSELF],
+        [onMac(waiting), "If that doesn't finish, it may install the next time you quit."],
+      ] as const) {
+        const said = `Clawtrate closes, installs version 0.2.0 and opens again. ${words}`;
+        await openFixture(page, query, "dark");
+        await showList(page);
+        await page
+          .getByRole("button", { name: /^Restart to Update/ })
+          .first()
+          .click();
+        await page
+          .locator(":popover-open")
+          .getByRole("button", { name: "Restart", exact: true })
+          .click();
+        await expect(ask.getByText(said, { exact: true })).toBeVisible();
+        if (query === waiting) {
+          await settle(page);
+          await picture(ask, `windows-updates-question-${size.name}-dark.png`);
+        }
+        await ask.getByRole("button", { name: "Cancel" }).click();
+        await page.keyboard.press("ControlOrMeta+,");
+        await page.getByRole("button", { name: "Updates", exact: true }).click();
+        await page.getByRole("button", { name: "Restart to Update", exact: true }).click();
+        await expect(ask.getByText(said, { exact: true })).toBeVisible();
+      }
     });
   });
 }

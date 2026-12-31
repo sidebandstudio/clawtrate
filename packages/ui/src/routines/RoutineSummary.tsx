@@ -136,6 +136,7 @@ function approval(state: ClawtrateState, bot: Bot, hasOtherBot: boolean) {
 }
 
 export function RoutineSummary({
+  inEditor = false,
   state,
   bot,
   hasOtherBot = true,
@@ -149,6 +150,7 @@ export function RoutineSummary({
   onKeep,
   close,
 }: {
+  inEditor?: boolean;
   state: ClawtrateState;
   bot: Bot;
   hasOtherBot?: boolean;
@@ -243,7 +245,7 @@ export function RoutineSummary({
         : `Runs use the same task under ${bot.name}, created on the first run.`;
   return (
     <p className="r-hint r-next-answer" data-testid="routine-summary">
-      {note ? `${destination} ${note}` : destination}
+      {note && inEditor && newTask ? note : note ? `${destination} ${note}` : destination}
       {openTask && task && !team && !newTask && (
         <>
           {" "}

@@ -8,6 +8,7 @@ import type { AccountsState, Bot, ConnectionState, GatewayAccount } from "@clawt
 import { useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { featureUpdate } from "../feature-update.tsx";
 import { runsComputer } from "../access.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { ChevronIcon, TrendIcon } from "../icons.tsx";
@@ -76,7 +77,7 @@ export function FreeModelChoice({ announce }: { announce: (text: string) => void
       setSaving(false);
     }
   };
-  const update = freeModelChoice === "legacy";
+  const update = freeModelChoice === "legacy" ? featureUpdate("provider", computer) : null;
   return (
     <SettingsGroup
       foot={failed && <span role="alert">Couldn't change this choice. Try again.</span>}
@@ -86,13 +87,12 @@ export function FreeModelChoice({ announce }: { announce: (text: string) => void
           agent="opencode"
           title="OpenCode's free models"
           line={
-            update
-              ? `Update Clawtrate on ${computer} to change this choice.`
-              : `New bots on ${computer} can use these models. Existing bots keep their settings.`
+            update?.line ??
+            `New bots on ${computer} can use these models. Existing bots keep their settings.`
           }
           testId="free-models-choice"
           beside={
-            !update && (
+            update?.button ?? (
               <button
                 type="button"
                 className="button"

@@ -25,7 +25,7 @@ import { forConversation } from "../context.ts";
 import { CantAskEveryTimeError, ProgramNeedsError, RulesNotTakenError } from "../find.ts";
 import { STOP_KILL_MS } from "../name.ts";
 import { OpenWork } from "../settle.ts";
-import { programEndedWords, type ProgramExit } from "../transport.ts";
+import { ProgramEndedError, programEndedWords, type ProgramExit } from "../transport.ts";
 import { UntriedVersionError } from "../tried.ts";
 import {
   allowedAbove,
@@ -159,6 +159,7 @@ export class CodexSession implements AgentSession {
   readonly #used: ConversationUsed = {};
   #state: SessionEvent = { type: "session", status: "starting" };
   #threadId: string | null = null;
+  #provider: string | undefined;
   /** The conversation went on from the one it was asked to resume, not a new one. */
   #resumed = false;
   #turn: Turn | null = null;
@@ -284,8 +285,9 @@ export class CodexSession implements AgentSession {
         const line = notHeldLine("Codex", unheld.map(deniedWords));
         throw (this.#notHeld = new RulesNotHeldError(line, unheld));
       }
-      const { threadId, gone, ran } = await openConversation(this.#rpc, this.#input);
+      const { threadId, gone, ran, provider } = await openConversation(this.#rpc, this.#input);
       this.#threadId = threadId;
+      this.#provider = provider;
       if (this.#unread.size > 0 && !this.#notHeld)
         await Promise.race([
           this.#allRead.promise,
@@ -298,6 +300,15 @@ export class CodexSession implements AgentSession {
       this.#emit({ type: "session", status: "ready", agentSessionId: threadId, ...said, ...ran });
     } catch (error) {
       await this.close();
+      // A pending request ends unanswered. One made after the exit fails before it goes out.
+      if (
+        !this.#notHeld &&
+        this.#endedItself &&
+        (error instanceof UnansweredError ||
+          error instanceof ProgramEndedError ||
+          error === this.#over)
+      )
+        throw new ProgramEndedError(this.#error(error).message);
       const kept =
         error instanceof AskPlanError ||
         error instanceof CantAskEveryTimeError ||
@@ -928,6 +939,7 @@ export class CodexSession implements AgentSession {
                   error ?? turn.lastError,
                   [...this.#limits.values()],
                   turn.acted,
+                  this.#provider,
                 ),
               };
       turn.over = ending;

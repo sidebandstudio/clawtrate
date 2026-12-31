@@ -1056,7 +1056,7 @@ test("#6634: an app's page lists its records as they change, and a write resolve
   await app.getByLabel("Remove 5").click();
   await expect
     .poll(async () => (await said(page)).at(-1).appWrite.ops)
-    .toEqual([{ op: "remove", id: "b" }]);
+    .toEqual([{ op: "remove", id: "b", collection: "sets" }]);
   await tellApp(page, { appRecords: { changed: [], removed: ["b"] } });
   await tellApp(page, { appReply: { n: 2, ids: [] } });
   await expect(app.locator("li")).toHaveText(["8 by You", "12 by You"]);
@@ -1064,6 +1064,33 @@ test("#6634: an app's page lists its records as they change, and a write resolve
   await app.getByText("Log").click();
   await tellApp(page, { appReply: { n: 3, error: "The entry was discarded." } });
   await expect(app.locator("output")).toHaveText("The entry was discarded.");
+});
+
+test("#7833: a form cleared as its entry is added comes back empty while the entry still waits", async ({
+  page,
+}) => {
+  const jsx = `import { useRecords, useDraft } from "clawtrate/app";
+    export default function App() {
+      const sets = useRecords("sets");
+      const [draft, setDraft] = useDraft("new", {});
+      return <main>
+        <input aria-label="Reps" value={draft.reps ?? ""} onChange={(event) => setDraft({ reps: event.target.value })}/>
+        <button onClick={() => { sets.add({ reps: Number(draft.reps) }); setDraft({}); }}>Log</button>
+      </main>;
+    }`;
+  const app = await mount(page, { jsx }, [], { app: { connected: false } });
+  await app.getByLabel("Reps").fill("12");
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-kept",
+    JSON.stringify([["draft:new", '{"reps":"12"}']]),
+  );
+  await app.getByText("Log").click();
+  // No reply yet: the entry waits, and the next start of the page is given nothing of it.
+  await expect
+    .poll(async () => (await said(page)).at(-1)?.appWrite.ops[0].values)
+    .toEqual({ reps: 12 });
+  await expect(app.getByLabel("Reps")).toHaveValue("");
+  await expect(page.locator("body")).toHaveAttribute("data-kept", "[]");
 });
 
 test("#6634: a draft sends just the fields seen on the original item and an id still works", async ({
@@ -1090,8 +1117,14 @@ test("#6634: a draft sends just the fields seen on the original item and an id s
       (await said(page)).map((msg: { appWrite: { ops: object[] } }) => msg.appWrite.ops[0]),
     )
     .toEqual([
-      { op: "update", id: "a", set: { reps: 7, note: "Run" }, seen: { reps: 4, note: null } },
-      { op: "update", id: "a", set: { reps: 9 } },
+      {
+        op: "update",
+        id: "a",
+        collection: "sets",
+        set: { reps: 7, note: "Run" },
+        seen: { reps: 4, note: null },
+      },
+      { op: "update", id: "a", collection: "sets", set: { reps: 9 } },
     ]);
 });
 

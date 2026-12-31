@@ -994,17 +994,23 @@ describe("previewing a task's next turn", () => {
       },
     );
 
-    it("#8798: a conversation on Claude Code compacted after its bot's own save is told it once, as it starts over from the text before it", async () => {
-      const [first, save] = saves as [ScriptStep[], ScriptStep[]];
-      const bot = await begun("claude", [
-        first,
-        [save[0]!, { type: "compacted" }, ...say("Noted.")],
-        first,
-      ]);
-      expect(await bot.next()).not.toMatch(TOLD);
-      expect(await bot.next()).toContain(`\n${MEMORY}\n`);
-      expect(await bot.next()).not.toMatch(TOLD);
-    });
+    it.each([
+      ["#8798", "Claude Code", "claude"],
+      ["#8971", "Codex", "codex"],
+    ])(
+      "%s: a conversation on %s compacted after its bot's own save is told it once, as it starts over from the text before it",
+      async (_issue, _name, agent) => {
+        const [first, save] = saves as [ScriptStep[], ScriptStep[]];
+        const bot = await begun(agent, [
+          first,
+          [save[0]!, { type: "compacted" }, ...say("Noted.")],
+          first,
+        ]);
+        expect(await bot.next()).not.toMatch(TOLD);
+        expect(await bot.next()).toContain(`\n${MEMORY}\n`);
+        expect(await bot.next()).not.toMatch(TOLD);
+      },
+    );
 
     it.each([
       ["", false],

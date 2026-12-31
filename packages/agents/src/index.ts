@@ -11,7 +11,7 @@ export {
 } from "./adapter.ts";
 export type { LateAnswer } from "./adapter.ts";
 export type { Clock } from "./clock.ts";
-export type { AgentTransport, ProgramExit } from "./transport.ts";
+export { ProgramEndedError, type AgentTransport, type ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";
 export { MODELS_READ_MS } from "./models.ts";
 export { cleanText, fromHome, graphemes } from "./text.ts";
@@ -75,6 +75,7 @@ export {
   RULES_NOT_TAKEN,
   RulesNotTakenError,
   isProgram,
+  isQualified,
   pathOf,
   PROGRAM_NEEDS,
   ProgramNeedsError,
@@ -136,6 +137,8 @@ export {
   type CodexAccount,
 } from "./codex/account.ts";
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
+export { ASKS_FIRST_FROM } from "./claude/version.ts";
+export { CODEX_ASKS_FROM } from "./codex/ask-plan.ts";
 export { START_ANSWER_MS } from "./claude/session.ts";
 export { AcpAdapter, type AcpAdapterOptions } from "./acp/adapter.ts";
 export { ASK_LABEL_MAX_CHARS, ASK_PROMPT_MAX_CHARS } from "./acp/asks.ts";

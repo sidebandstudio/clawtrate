@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   memoryGroups,
   memorySourceLine,
+  memoryWriter,
   noteName,
   noteOrigin,
   notesLine,
@@ -78,6 +79,18 @@ describe("a bot's memory groups", () => {
       ["trains", "starts"],
       ["coast", "stops"],
     ]);
+  });
+
+  it("#7154: the writer comes only from the person recorded on the note", () => {
+    const line = (source: Parameters<typeof memoryWriter>[0]) =>
+      memorySourceLine(entry("x", { source }), { ...NAMES, person: memoryWriter }, NOW);
+    expect(line({ by: "person", from: { kind: "file", name: "guide.txt" } })).toMatch(
+      /^A person · /,
+    );
+    expect(line({ by: "person", name: "Sam" })).toMatch(/^Sam · /);
+    expect(memoryWriter({ by: "person", name: "Sam" }, true)).toBe("Sam");
+    expect(line({ by: "person", owner: true })).toMatch(/^The owner · /);
+    expect(line({ by: "person", you: true })).toMatch(/^You · /);
   });
 
   it("#3546: says who saved an item and when it last changed", () => {

@@ -90,5 +90,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: "Otto: Release checklist · Package · Channel · Version · Bundle · Architecture · Signed · Notarized · Checksum · Released · Downloads · desktop · beta · v0.2.0beta.1 · Clawtrate.dmg · universal · yes · yes ·"
+  - status: "Otto: Release checklist · Package · Channel · Version · Bundle · Architecture · Signed · Notarized · Checksum · Released · Downloads · desktop · beta · v0.2.0_beta.1 · Clawtrate.dmg · universal · yes · yes"
 - status

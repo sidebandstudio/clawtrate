@@ -106,6 +106,7 @@ import {
 import { movingOptions, showMoving } from "./moving-window.ts";
 import { onSessionEnd } from "./session-end.ts";
 import { slowStart, startingOptions, type SlowStart } from "./starting-window.ts";
+import { FIRST_CONTENT, type Opening, openingWindow } from "./opening-window.ts";
 import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
@@ -164,6 +165,7 @@ import {
   restartQuestion,
   type PageEdits,
   type QuitDialog,
+  waitingUpdates,
   worksWithoutWindow,
 } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
@@ -339,8 +341,15 @@ let window: BrowserWindow | null = null;
 let askingToMove = false;
 /** Set once the IPC handlers are in place, so a window can be opened for a link. */
 let started = false;
-/** While Clawtrate starts, what says so when it takes long; Clawtrate's own window comes after. */
+/**
+ * While Clawtrate starts at login, what says so when it takes long to a person who opens it then;
+ * Clawtrate's own window comes after. Any other start has that window from the beginning.
+ */
 let slow: SlowStart | null = null;
+/** What Clawtrate's own window shows until its page is there. */
+let opening: Opening | null = null;
+/** How long the app itself took to be ready, which the person waited too. */
+let readyAfter = 0;
 /** The person opened Clawtrate, or a link, before it had started: a launch at login opens its window then. */
 let openAsked = false;
 /**
@@ -612,7 +621,8 @@ const invitation = process.platform === "darwin" ? computerInvitation(process.ar
 const background = invitation !== null;
 if (background) app.setActivationPolicy("accessory");
 
-function createWindow(hostReady?: Promise<void>): BrowserWindow {
+/** `first`: the window of a start, whose page waits for `ready`; `chats` when there are some to open. */
+function createWindow(first?: { ready: Promise<void>; chats: boolean }): BrowserWindow {
   const boundsPath = join(app.getPath("userData"), "window-bounds.json");
   // Match the saved ground before the page has supplied its title row colour.
   const backgroundColor = readWindowBackground(join(app.getPath("userData"), "window-background"));
@@ -739,9 +749,30 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   });
   // After a start at login the Dock icon comes with the first window, and stays (`menu-bar.ts`).
   if (process.platform === "darwin" && app.dock?.isVisible() === false) void app.dock.show();
+  const cover = openingWindow(win, {
+    waited: first ? readyAfter : 0,
+    logo: join(RESOURCES, "icon.png"),
+    background: backgroundColor,
+    platform: process.platform,
+    chats: () => !started && first?.chats === true,
+    show() {
+      if (quitting || endingSession || process.env.CLAWTRATE_SCREENSHOT) return;
+      if (win.isMinimized() || (putAway && window === win)) return;
+      if (isInFront()) win.show();
+      else win.showInactive();
+    },
+  });
+  opening = cover;
   win.once("ready-to-show", async () => {
-    if (hostReady) await hostReady;
+    if (first) await first.ready;
+    // The logo stands until the page has something in its place, so nothing in between is empty.
+    if (cover.up()) await win.webContents.executeJavaScript(FIRST_CONTENT).catch(() => {});
     if (quitting || win.isDestroyed() || process.env.CLAWTRATE_SCREENSHOT) return;
+    if (cover.over()) {
+      // In sight already, or put away since: it stays where the person has it.
+      if (!isInFront()) app.dock?.bounce("informational");
+      return;
+    }
     if (isInFront()) return win.show();
     // Who went on in another app meanwhile goes on typing there, and the Dock says it is ready.
     win.showInactive();
@@ -1297,8 +1328,10 @@ async function startOnEngine(): Promise<boolean> {
         return again;
       },
       // A restart that finds the engine holding its record closed asks too; Try again tries again.
-      held: (held) => {
-        const again = tryAgainWhenHeld(dialog, held);
+      held: async (held) => {
+        const again = await tryAgainWhenHeld(dialog, held, process.platform, (url) =>
+          shell.openExternal(url),
+        );
         if (!again) app.exit(1);
         return again;
       },
@@ -1307,9 +1340,18 @@ async function startOnEngine(): Promise<boolean> {
   };
   // A quit while it started stopped it: nothing to say.
   const started = await startSayingWhy(
-    () => slow!.during(start),
+    async () => {
+      opening?.again();
+      try {
+        return await slow!.during(start);
+      } catch (error) {
+        opening?.hold();
+        throw error;
+      }
+    },
     dialog,
     () => quitting,
+    (url) => shell.openExternal(url),
   );
   if (started === null) {
     if (!quitting) app.exit(1);
@@ -1387,8 +1429,9 @@ const pageHere = () =>
   window && !window.isDestroyed() && committedPage?.contents === window.webContents
     ? committedPage
     : null;
-/** What a restart would lose of the window, as its page last said (`IdleFacts.unsent`). */
-const unsentHere = () => pageHere()?.unsent ?? false;
+/** A retry this Mac still owes another computer, even with no window, or work in the window. */
+const updateWaiting = () => waitingUpdates(engine?.client.state).length > 0;
+const unsentHere = () => updateWaiting() || (pageHere()?.unsent ?? false);
 const pageEdits = () => pageHere()?.edits ?? { pages: 0, files: 0 };
 
 /** Quits with nothing more asked: what would end was asked about, or found free, before. */
@@ -1496,6 +1539,8 @@ async function afterMove(): Promise<void> {
 async function main(): Promise<void> {
   await app.whenReady();
   if (quitting) return;
+  const created = process.getCreationTime();
+  if (created !== null) readyAfter = Date.now() - created;
   if (process.platform === "darwin") {
     // Electron receives macOS's will-power-off notification for logout too.
     powerMonitor.on("shutdown", () => {
@@ -1734,11 +1779,12 @@ async function startInterface(): Promise<void> {
       ));
   });
   const ownHome = engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData"));
+  const chats = existsSync(join(ownHome, "record.sqlite"));
   slow = slowStart(
     () => new BrowserWindow(startingOptions(nativeTheme.shouldUseDarkColors)),
     join(RESOURCES, "icon.png"),
     () => quitting || endingSession,
-    existsSync(join(ownHome, "record.sqlite")),
+    chats,
     isInFront,
   );
   const starting = startOnEngine();
@@ -1750,9 +1796,9 @@ async function startInterface(): Promise<void> {
     realMac && (cameBack !== null || app.getLoginItemSettings().wasOpenedAtLogin),
   );
   if (atLogin && cameBack !== "dock") app.dock?.hide();
-  const firstWindow = atLogin ? null : createWindow(ready.promise);
-  // Opened by the person: they wait for it. At login only once they open Clawtrate meanwhile.
-  if ((firstWindow && !process.env.CLAWTRATE_SCREENSHOT) || openAsked) slow.opened();
+  const firstWindow = atLogin ? null : createWindow({ ready: ready.promise, chats });
+  // At login the person waits only once they open Clawtrate meanwhile.
+  if (!firstWindow && openAsked) slow.opened();
   if (!(await starting)) {
     if (atLogin) app.quit();
     return;
@@ -2774,7 +2820,9 @@ app.on("window-all-closed", () => {
 /** The person opened Clawtrate before it had started. */
 function askedToOpen(): void {
   openAsked = true;
-  slow?.opened();
+  // Its own window comes to the front once there is something in it. There is never a second one.
+  if (opening) opening.front();
+  else slow?.opened();
 }
 
 /** Open Clawtrate, from the menu bar: the window comes forward, or one opens. */
@@ -2818,6 +2866,7 @@ const askQuit = quitAsker({
     lost: lostWords(pageHere()?.lost ?? [], engine?.client.state ?? null),
     entries: pageHere()?.entries ?? 0,
     edits: pageEdits(),
+    computers: engine?.client.state ?? null,
   }),
   show: showQuit,
   caughtUp: async () => {

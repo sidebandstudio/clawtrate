@@ -110,6 +110,7 @@
     "readGoogleSendActivity",
     "readMemory",
     "readMemoryItemSource",
+    "readRoutine",
     "readServiceChannels",
     "readSharedSkill",
     "readSkillFiles",
