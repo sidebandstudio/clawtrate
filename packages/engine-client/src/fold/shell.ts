@@ -527,7 +527,7 @@ function jobsOf(tasks: readonly ShellTask[]): Map<string, JobsOn[]> {
 
 export function foldShell(
   state: ClawtrateState,
-  shell: Shell & { changed?: ShellChanges },
+  shell: Shell & { changed?: ShellChanges; more?: boolean },
   read: ReadStamp,
   pictureOf: (bot: ShellBot) => string | null = () => null,
   /** The app shows what waits from Slack and Discord (`EngineClientOptions.showsServiceWaits`). */
@@ -596,11 +596,12 @@ export function foldShell(
     Object.keys(tasksByBot).length === Object.keys(state.tasksByBot).length &&
     Object.entries(tasksByBot).every(([botId, tasks]) => state.tasksByBot[botId] === tasks);
   const discovery: DiscoveryState = {
-    status: "ready",
+    // Not read until all of it came: a chat that isn't listed yet is no chat that is gone.
+    status: shell.more ? "loading" : "ready",
     error: null,
     detail: null,
-    partial: false,
-    tasksRead: read,
+    partial: shell.more === true,
+    tasksRead: shell.more ? null : read,
     botsRead: read,
   };
   const held = state.discovery;

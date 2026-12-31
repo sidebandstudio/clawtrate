@@ -108,18 +108,18 @@ export const STATE_WORDS: Record<RunState, string> = {
 /**
  * A bot's accessible name: its name and state first, as assistive tools read a
  * busy bot ("Otto, working"), then its tasks and what else is true: "Otto,
- * working, 14 tasks, unread".
+ * working, 14 tasks, unread". `count` is null while not all of them are listed.
  */
 export function botLabel(
   bot: Bot,
-  count: number,
+  count: number | null,
   summary: BotSummary,
   extra: { primary?: boolean; label?: string | null } = {},
 ): string {
   return (
     bot.name +
     (summary.state ? `, ${STATE_WORDS[summary.state]}` : "") +
-    `, ${count} ${count === 1 ? "task" : "tasks"}` +
+    (count === null ? "" : `, ${count} ${count === 1 ? "task" : "tasks"}`) +
     (summary.unread ? ", unread" : "") +
     (extra.label ? `, ${extra.label}` : "") +
     (extra.primary ? ", primary bot" : "")
@@ -210,6 +210,7 @@ export const LIST_WORDS = {
 /** A bot's tasks, in words: while they load, with none, and the way back to the bots. */
 export const TASK_WORDS = {
   loading: "Loading tasks",
+  stillLoading: "This task is still loading. Try again in a moment.",
   none: "No tasks yet",
   back: "Back to bots",
 } as const;
