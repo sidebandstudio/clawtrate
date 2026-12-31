@@ -1,0 +1,31 @@
+- status
+- main "Routines":
+  - button "Back to routines"
+  - heading "Plan the week" [level=1]
+  - paragraph: Pip
+  - button "More"
+  - region "Paused routine":
+    - status:
+      - paragraph: Paused. Check the team before this runs again.
+      - paragraph: It posts in Garden plans, and Pip leads. The team may have changed since you scheduled it.
+    - button "Keep using this team"
+  - heading "Instruction" [level=3]
+  - paragraph: Plan next week's dinners from what is in the fridge and the calendar.
+  - heading "When to run" [level=3]
+  - term: Schedule
+  - definition: Sundays at 5:00 PM
+  - term: Time zone
+  - definition: London
+  - term: Next run
+  - definition: None while paused
+  - region "Runs":
+    - heading "Runs" [level=3]
+    - list "Runs":
+      - listitem:
+        - 'button "Nov 13 5:40 PM, Failed: That bot is not ready."': "Nov 13 5:40 PM Failed: That bot is not ready."
+      - listitem:
+        - button "Nov 6 5:40 PM, Done": Nov 6 5:40 PM Done
+      - listitem:
+        - button "Oct 30 6:40 PM, Done": Oct 30 6:40 PM Done
+  - status
+- status

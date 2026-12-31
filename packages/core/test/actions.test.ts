@@ -2102,3 +2102,39 @@ describe("an opened action says each thing once (#2428)", () => {
     expect(runLineOf({ ...base, endedAt: 1_000 }, calls)?.text).toBe("Worked for 1s · 1 action");
   });
 });
+
+describe("#6494: why a brief was refused", () => {
+  const ID = "task-37/task-37:message:84";
+  const refused = (text: string, fromHistory = false, engineTool = "publish_brief") =>
+    call("mcp__clawtrate__publish_brief", {}, { engineTool, isError: true, text, fromHistory });
+
+  it.each([
+    [`The message ${ID} was not handed to this run.`, "message it wasn't given for this brief"],
+    [`The routine ${ID} was not handed to this run.`, "routine it wasn't given for this brief"],
+    [`No file ${ID} is one this brief may read.`, "file this brief can't read"],
+    [
+      `The task ${ID} came from a list this brief no longer reads.`,
+      "task that came from a list this brief no longer reads",
+    ],
+    [
+      `The question ${ID} no longer waits on the person.`,
+      "question that no longer waits for an answer",
+    ],
+    [`The routine ${ID} is paused.`, "routine that is paused"],
+    [`The routine ${ID} is no longer due today.`, "routine that is no longer due today"],
+  ])("#6494: “%s” is said without its id, and the opened call keeps it", (text, said) => {
+    for (const fromHistory of [false, true]) {
+      const line = lineOf(refused(text, fromHistory));
+      expect(line.detail).toBe(`The bot used a ${said}.`);
+      expect(`${line.title} ${line.spoken}`).not.toContain("task-37");
+      expect(readableOf(refused(text, fromHistory)).block?.text).toBe(text);
+    }
+  });
+
+  it("#6494: any other reason, and another tool's, stays as it came", () => {
+    const rule = "Every row of a brief needs at least one source.";
+    expect(lineOf(refused(rule)).detail).toBe(rule);
+    const other = `The message ${ID} was not handed to this run.`;
+    expect(lineOf(refused(other, false, "start_brief")).detail).toBe(other);
+  });
+});

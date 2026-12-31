@@ -22,7 +22,11 @@ export function typedOnDisk(flush: () => void) {
       clearTimeout(timer);
       timer = setTimeout(now, Math.min(QUIET_MS, Math.max(0, since + TYPING_MS - Date.now())));
     },
-    /** The app is about to end: at once, also what the page hasn't said yet. */
+    /**
+     * At once: the app is about to end, also what the page hasn't said yet; or a message is about to
+     * leave its box, and until its engine has it the disk is all that keeps it. Chromium doesn't say
+     * when it is written.
+     */
     now,
   };
 }

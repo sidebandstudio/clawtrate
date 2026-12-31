@@ -140,10 +140,17 @@ describe("#4187: Slack and Discord in Connections", () => {
       const needs = groupNeeds(state({}), [link({ trouble })]);
       expect(needs && needsWords(needs)).toBe("Can't answer there");
       const ended = { step: "ended", service: "slack", why: made } as unknown as ServiceLinking;
-      expect(endedNote(ended, "slack")).toBe("Nothing was linked.");
+      expect(endedNote(ended, "slack")).toBe(SERVICE_WORDS.endedOther);
     }
     expect(stepKey({ step: "resting", service: "slack" } as unknown as ServiceLinking)).toBeNull();
     expect(stepKey({ step: "browser", service: "slack" })).toBe("browser:slack");
+  });
+
+  it("#7307: an end this app doesn't know never says that nothing was linked, and says where to look", () => {
+    const ended = { step: "ended", service: "discord", why: "resting" };
+    expect(endedNote(ended as unknown as ServiceLinking, "discord")).toBe(
+      "Clawtrate can't tell how this ended. Check whether the bot is listed here before you link it again.",
+    );
   });
 
   it("#5721: says that messages aren't saved or logged wherever it says how they travel", () => {
@@ -359,6 +366,8 @@ describe("#4187: Slack and Discord in Connections", () => {
     const fine = [link({})];
     expect(groupNeeds(state({}), fine)).toBeNull();
     expect(groupNeeds(state({ reachable: false }), fine)).toBe("unreachable");
+    const old = groupNeeds(state({ reachable: false, outdated: true }), fine);
+    expect(old && needsWords(old)).toBe("Needs an update");
     // Once every link there has ended nothing is left to reach, so the row says what ended it.
     const over = link({ trouble: "sign-in-ended" });
     expect(groupNeeds(state({ reachable: false }), [over])).toBe("sign-in-ended");

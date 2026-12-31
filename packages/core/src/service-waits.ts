@@ -19,6 +19,19 @@ export const openServiceWaits = ({
 export const lastRunFailed = (task: Pick<Task, "status" | "waitsForReset">): boolean =>
   task.status === "failed" || task.waitsForReset === true;
 
+/**
+ * A restart ends work, approvals and the chance to give a hidden answer. Ordinary questions
+ * stay open without their run.
+ */
+export const endsWithEngine = (
+  task: Pick<Task, "status" | "asking" | "liveHiddenQuestion" | "liveApproval">,
+): boolean =>
+  task.status === "running" ||
+  (task.status === "waiting" &&
+    (task.liveHiddenQuestion === true ||
+      task.liveApproval === true ||
+      (task.asking?.live === true && task.asking.kind === "approval")));
+
 /** Whether the task waits for the person: on a request of its run, or with one of these. */
 export const waitsForPerson = (task: Pick<Task, "status" | "serviceWaits">): boolean =>
   task.status === "waiting" || openServiceWaits(task).length > 0;

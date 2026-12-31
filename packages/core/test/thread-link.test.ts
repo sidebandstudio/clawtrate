@@ -206,6 +206,21 @@ describe("a thread link's chip", () => {
   });
 });
 
+it("#5884: Edit goes under the page's own id, and is asked for by it", () => {
+  const edit = { type: "takeBackMessage", key: KEY, messageId: "m2" };
+  const asked = { type: "findSent", key: KEY, sendId: "e1", edit: "m2" };
+  for (const command of [edit, { ...edit, look: true }, { ...edit, editId: "e1" }, asked])
+    expect(parseBridgeCommand(command)).toEqual(command);
+  for (const look of [false, "yes", 1, null])
+    expect(parseBridgeCommand({ ...edit, look })).toEqual(edit);
+  for (const command of [
+    { ...edit, editId: "" },
+    { ...edit, editId: 1 },
+    { ...asked, edit: 1 },
+  ])
+    expect(() => parseBridgeCommand(command)).toThrow("invalid");
+});
+
 describe("a thread linked from the composer", () => {
   it("names its chips' tasks on the send and the new task, and nothing else", () => {
     const send = { type: "sendMessage", key: KEY, text: "Hi", mode: "auto", attachmentIds: [] };
@@ -216,6 +231,12 @@ describe("a thread linked from the composer", () => {
       ...create,
       linkKeys: [KEY],
     });
+    // And that the page keeps its words, only where it says so itself (#5864).
+    for (const command of [send, create]) {
+      expect(parseBridgeCommand({ ...command, kept: true })).toEqual({ ...command, kept: true });
+      for (const kept of [false, "yes", 1, null])
+        expect(parseBridgeCommand({ ...command, kept })).toEqual(command);
+    }
     for (const linkKeys of ["x", [1], [""], Array.from({ length: 201 }, () => KEY)]) {
       expect(() => parseBridgeCommand({ ...send, linkKeys })).toThrow("invalid");
     }

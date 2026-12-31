@@ -5,8 +5,10 @@ import {
   playRecording,
   type AgentEvent,
   type MessageEvent,
+  type RecordingEntry,
 } from "../../src/index.ts";
 import type { CodexSession } from "../../src/codex/session.ts";
+import { loadRecording } from "../recordings.ts";
 import {
   closed,
   ended,
@@ -40,6 +42,51 @@ describe("the Codex adapter's turns", () => {
     ]);
     await play.events.until(closed);
     play.player.finish();
+  });
+
+  it.each([
+    ["the model it names", { toModel: "gpt-6-other" }, "gpt-6-other"],
+    ["none when it names none", {}, undefined],
+    ["none when it names an empty one", { toModel: " " }, undefined],
+  ])("#6629: a rerouted run says %s, and only that run", async (_name, to, model) => {
+    const recording = loadRecording("late_item/codex_transcript.ndjson");
+    type Ended = { params: { threadId: string; turn: { id: string } } };
+    const said = (method: string) => (entry: RecordingEntry) =>
+      entry.type === "emit_inbound" && entry.label === method;
+    const ends = recording.entries.findIndex(said("turn/completed"));
+    const starts = recording.entries.findLastIndex(said("turn/started"));
+    const { params } = (recording.entries[ends] as { frame: Ended }).frame;
+    const turnId = params.turn.id;
+    const rerouted = (threadId: string, named: object) => ({
+      type: "emit_inbound" as const,
+      label: "model/rerouted",
+      frame: {
+        method: "model/rerouted",
+        params: { threadId, turnId, fromModel: "gpt-6-luna", ...named },
+      },
+    });
+    const helper = rerouted("a-helper", { toModel: "gpt-6-helper" });
+    const entries = [
+      ...recording.entries.slice(0, ends),
+      rerouted(params.threadId, to),
+      helper,
+      ...recording.entries.slice(ends, starts + 1),
+      // Late, of the run before; and a helper's.
+      rerouted(params.threadId, { toModel: "gpt-6-late" }),
+      helper,
+      ...recording.entries.slice(starts + 1),
+    ];
+    const play = playCodex({ ...recording, entries });
+    const session = await play.open();
+    await session.startTurn(turn("List the files."));
+    await play.events.until(ended);
+    await session.startTurn(turn("Now say done.", "turn-2"));
+    await play.events.until((event) => ended(event) && event.turnId === "turn-2");
+    await play.events.until(closed);
+    play.player.finish();
+    expect(play.events.of("turn_settings")).toEqual([
+      { type: "turn_settings", turnId: "turn-1", ...(model !== undefined && { model }) },
+    ]);
   });
 
   it("fails open() with the step Codex did not answer", async () => {
@@ -266,6 +313,7 @@ describe("what the recordings' comparison leaves out", () => {
     const steer = steering.sent.find((frame) => frame.method === "turn/steer")?.params;
     expect(steer).toEqual({
       threadId: "01a0d5ed-65ea-7d42-b8e9-d06f045cfa86",
+      clientUserMessageId: expect.stringMatching(/^[0-9a-f-]{36}$/),
       input: [{ type: "text", text: steerText, text_elements: [] }],
       expectedTurnId: "01a0d5ed-670e-7032-9a87-707c736491a6",
     });

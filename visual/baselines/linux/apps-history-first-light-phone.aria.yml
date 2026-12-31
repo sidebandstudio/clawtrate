@@ -1,0 +1,15 @@
+- status
+- main "Trips":
+  - button "Back to apps"
+  - heading "Trips" [level=1]
+  - button "Edit with bot"
+  - button "More for Trips"
+  - iframe
+  - status
+  - dialog "Designs":
+    - heading "Designs" [level=2]
+    - button "Back"
+    - strong: Original design
+    - text: Otto · Nov 13, 5:40 PM Current
+    - paragraph: No other designs yet
+- status

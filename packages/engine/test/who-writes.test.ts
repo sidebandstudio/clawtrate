@@ -243,6 +243,7 @@ describe("#3617: each person writes only in their own chats", () => {
       e.done("message.send", { taskId, text: "Later" }, FROM.me).receipt.made[0]!;
     const writes: [kind: string, payload: Frame, t?: string][] = [
       ["message.send", { taskId, text: "Hi" }],
+      ["message.settle", { taskId, commandId: `message-send:${"a".repeat(32)}` }],
       ["task.handTo", { taskId, botId: "bo", text: "Hi" }],
       ["queued.send-now", { messageId: queued() }],
       ["queued.take-back", { messageId: queued() }],
@@ -278,6 +279,31 @@ describe("#3617: each person writes only in their own chats", () => {
       expect(await request(e.peers.kit, kind, payload), kind).toMatchObject({ ok: true });
       if (kind === "turn.stop") e.done("turn.end", { turnId, status: "stopped" });
     }
+  });
+
+  it("#6634: only the chat's writer can attach or clear a page's app", async () => {
+    const e = await engine();
+    e.team();
+    const taskId = e.chat(FROM.kit);
+    const { events } = e.done("file.send", {
+      taskId,
+      name: "Page.html",
+      type: "application/vnd.clawtrate.page",
+      size: 3,
+      hash: "a".repeat(64),
+      caption: "",
+    });
+    const fileId = (events[0]!.payload.file as Frame).id;
+    const page = { taskId, fileId };
+    const { me, kit } = e.peers;
+    expect(await request(me, "app.save-page", page)).toMatchObject(chatOf("kit"));
+    const appId = e.done("app.save-page", { ...page, source: "<p>" }, FROM.kit).receipt.made[0];
+    const removedAt = e.done("app.remove", { appId }, FROM.kit).events[0]!.occurredAt;
+    for (const kind of ["app.restore", "app.purge"])
+      expect(await request(me, kind, { appId, taskId: e.chat(FROM.me) })).toMatchObject(
+        chatOf("kit"),
+      );
+    expect(await request(kit, "app.purge", { appId, removedAt })).toMatchObject({ ok: true });
   });
 
   it("#3617: a new name of the owner's or a person's is in whose chat it is", async () => {
@@ -405,21 +431,27 @@ const WRITES_NOT = [
   // The run, and what waits or is there: whose each is decides (`notTheirs`), and a card has its own
   // rule (`maySettle`).
   ...["turn.stop", "turn.retry.cancel", "queued.cancel", "message.delete", "message.unlink"],
-  ...["message.react", "request.answer", "request.skip", "botTeam.stop"],
+  ...["message.react", "message.save", "request.answer", "request.skip", "botTeam.stop"],
   // A chat's own name, place and model.
   ...["task.rename", "task.name.again", "task.pin", "task.mark", "task.unseen", "task.archive"],
   ...["tasks.archive", "tasks.restore"],
   ...["task.present"],
   ...["task.restore", "task.delete", "task.model.set"],
+  // The app's own records, settings and versions leave its chat alone.
+  ...["app.save", "app.rename", "app.pin", "app.opened", "app.remove", "app.write", "app.undo"],
+  ...["app.values.set", "app.version.use", "app.version.setAside", "app.access.set"],
+  "widget.remove",
   // A file on from its first piece, by the person who began it.
   ...["file.put.piece", "file.put.end", "file.keep", "file.drop"],
   // A call on from its start.
   ...["call.settle", "call.end", "call.heard", "call.feedback"],
   // A routine's words and Run now go by whose the routine is, and the rest of it by the role.
-  ...["checkin.update", "checkin.line.undo", "checkin.run", "checkin.keep", "checkin.claim"],
-  ...["checkin.enable", "checkin.disable", "checkin.remove", "checkin.restore"],
+  ...["checkin.update", "checkin.line.undo", "checkin.run", "checkin.run.reviewed"],
+  ...["checkin.keep", "checkin.claim", "checkin.confirmTeam"],
+  ...["checkin.enable", "checkin.disable", "checkin.skip", "checkin.remove", "checkin.restore"],
   // A chat's notes go by whose the chat is, where they are changed.
-  ...["bot.memory.item", "bot.memory.restore", "bot.memory.revert", "bot.memory.add"],
+  ...["bot.memory.item", "bot.memory.edit", "bot.memory.restore", "bot.memory.revert"],
+  ...["bot.memory.add", "bot.memory.write", "bot.memory.remove", "bot.memory.put-back"],
   // Bots, and what they have.
   ...["bot.create", "bot.duplicate", "bot.rename", "bot.rename.undo", "bot.runs-on.undo"],
   ...["bot.run-setting.undo", "bot.setting.undo", "bot.make.undo", "bot.update", "bot.relocate"],
@@ -428,9 +460,11 @@ const WRITES_NOT = [
   ...["bot.skill.add", "bot.skill.remove", "bot.skill.undo", "botTeam.create", "botTeam.update"],
   ...["botTeam.remove", "botTeam.restore", "library.share", "library.edit", "library.rename"],
   ...["library.switch", "library.delete", "library.restore", "library.undo"],
-  ...["profile.memory.item", "profile.memory.add"],
+  ...["bot.skill.remove-checked", "library.delete-checked"],
+  ...["profile.memory.item", "profile.memory.edit", "profile.memory.add"],
+  ...["profile.memory.write", "profile.memory.remove", "profile.memory.put-back"],
   // Bringing bots over is the original owner's alone.
-  ...["import.start", "import.stop", "import.settle", "import.undo.task"],
+  ...["import.start", "import.stop", "import.settle", "import.undo.bot", "import.undo.task"],
   // Agent programs, subscriptions and the question a bot's page asks one.
   ...["agent.ask", "agent.ask.stop", "agent.ask.subscriptions", "agents.look", "agent.install"],
   ...[
@@ -457,11 +491,14 @@ const WRITES_NOT = [
   ...["person.invite.cancel", "person.device.code", "device.code.create", "device.revoke"],
   ...["device.join.answer", "device.here", "device.rename", "device.owner.set"],
   ...["device.owner.ask", "device.owner.get", "device.owner.drop", "device.owner.unmark"],
+  "device.activity.set",
   "device.push.set",
   ...["device.push.clear", "machine.code.create", "machine.remove", "machine.move.allow"],
   "machine.models",
   ...["settings.set", "setting.undo", "sharing.off", "tunnel.on", "tunnel.off", "tunnel.look"],
   ...["lan.on", "lan.off", "key.renew", "engine.update.check", "engine.update", "computer.set"],
+  "computer.task.end",
+  "copied.answer",
   ...["computer.level", "computer.level.undo", "computer.settings", "computer.view"],
   ...["computer.control", "computer.input", "computer.stop"],
 ];
@@ -509,6 +546,7 @@ describe("#3617: a device nobody marked, with a team", () => {
       "call.heard",
       "call.settle",
       "connection.understands",
+      "device.activity.set",
       "device.here",
       "device.owner.ask",
       "device.owner.drop",
@@ -518,6 +556,7 @@ describe("#3617: a device nobody marked, with a team", () => {
       "limits.read",
       "machine.models",
       "queued.send-now",
+      "queued.send-with",
       "queued.take-back",
       "request.answer",
       "task.present",
@@ -786,6 +825,29 @@ describe("#3617: what waits in a chat, in each app's list", () => {
     }
   });
 
+  it("#8155: only the writer sees a helper's unanswered question after Stop, and a secret stays closed", async () => {
+    const e = await engine();
+    e.team();
+    const members = ["ada", "bo"].map((botId) => ({ botId, role: "Plans" }));
+    const team = { name: "Trips", leadBotId: "ada", route: "open", members };
+    const teamId = e.done("botTeam.create", team).receipt.made[0]!;
+    const taskId = String(e.done("botTeam.chat", { teamId }, FROM.kit).events[0]!.taskId);
+    const lead = e.running(taskId, FROM.kit);
+    for (const secret of [false, true]) {
+      const { turnId } = e.starts(lead, "bo");
+      e.ask(turnId, "question", { secret });
+      e.done("turn.end", { turnId, status: "stopped" });
+    }
+    for (const [name, peer] of Object.entries(e.peers)) {
+      const { value } = await request(peer, "botTeam.asked", { taskId }, "read");
+      const { asked } = value as { asked: Frame[] };
+      expect(
+        asked.map((item) => item.openQuestion),
+        name,
+      ).toEqual([name === "kit", false]);
+    }
+  });
+
   it("#3617: a routine's run and a bot asked in a bot team's chat wait only for whom the list says, and go on for everyone else", async () => {
     const e = await engine();
     e.team();
@@ -835,6 +897,31 @@ describe("#3617: what waits in a chat, in each app's list", () => {
     });
     for (const turnId of [id, asked.turnId]) e.ask(turnId, "approval");
     expect(await told()).toEqual({ ...nobodys, ...mapped(allowing, waiting) });
+  });
+
+  it("#6700: a routine's run behind one that asks waits for an answer only of whoever may give it, and for earlier work to anyone else", async () => {
+    const e = await engine();
+    e.team();
+    const checkInId = e.routine(FROM.kit, "one-task");
+    const taskId = e.ran(checkInId, FROM.kit);
+    const { events } = e.done("message.send", { taskId, text: "Count the shelves" }, FROM.kit);
+    const sent = events.find(({ kind }) => kind === "message.sent")!.payload.messageId;
+    const turnId = e.record.view((state) => state.turnOfMessage(String(sent)))!.id;
+    e.done("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
+    e.done("checkin.run", { checkInId }, FROM.kit);
+    const told = async () => {
+      const each = Object.entries(e.peers).map(async ([who, peer]) => {
+        const { value } = await request(peer, "checkin.runs", { checkInId }, "read");
+        return [who, (value as { runs: { turn: Frame }[] }).runs[0]!.turn.waitsOn];
+      });
+      return Object.fromEntries(await Promise.all(each));
+    };
+    const work = mapped(e.peers, "work");
+    expect(await told()).toEqual(work);
+    e.ask(turnId, "question");
+    expect(await told()).toEqual({ ...work, kit: "answer" });
+    e.ask(turnId, "approval");
+    expect(await told()).toEqual({ ...work, ...allowing });
   });
 
   it("#3617: with one person, an email and a card for the owner wait for them on a device that isn't marked too, and with a second person they don't", async () => {
@@ -1116,6 +1203,9 @@ describe("#3617: a routine is the person's its words are from", () => {
         const said = who === "nobody" ? UNMARKED : routineOf(name);
         expect(await request(peer, "checkin.update", words), who).toMatchObject(said);
         expect(await request(peer, "checkin.run", { checkInId }), who).toMatchObject(said);
+        // #6571: nor what its runs are given to read.
+        const files = { checkInId, files: [] };
+        expect(await request(peer, "checkin.update", files), who).toMatchObject(said);
         // The words as they are, sent along with a new time, change nothing of them.
         const time = {
           checkInId,
@@ -1133,6 +1223,104 @@ describe("#3617: a routine is the person's its words are from", () => {
       expect(await request(e.peers.kit, "checkin.remove", { checkInId })).toMatchObject({
         ok: true,
       });
+    }
+  });
+
+  it("#6571: the files of a chat are offered to a routine only by whom its save takes them from", async () => {
+    const e = await engine();
+    const NAME = "Delivery.xlsx";
+    /** A chat of `from`'s with a file they sent there. */
+    const chatWith = (from: From) => {
+      const taskId = e.chat(from);
+      const { made } = e.done("message.send", { taskId, text: "Here." }, from).receipt;
+      const id = randomUUID();
+      e.db
+        .prepare(
+          `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
+           VALUES (?, ?, ?, ?, 'text/plain', 1, ?, 1)`,
+        )
+        .run(id, taskId, made[0]!, NAME, "a".repeat(64));
+      return { taskId, id };
+    };
+    const find = (peer: Peer, taskId: string) =>
+      request(peer, "checkin.files", { taskId, text: `Count ${NAME}.` }, "read");
+    const create = (peer: Peer, files: string[]) => {
+      const words = { botId: "ada", name: "Stock", text: "Count it.", target: "new-task" };
+      const schedule = { kind: "every", ms: 3_600_000, anchor: 0 };
+      return request(peer, "checkin.create", { ...words, schedule, files });
+    };
+    const NOTHING = { ok: true, value: { uses: [], choose: [] } };
+    const NOT_HERE = {
+      ok: false,
+      reason: "A file chosen for this routine isn't here any more. Remove it and add it again.",
+    };
+
+    // With no team, every device that may change routines is the one person's.
+    const alone = chatWith(FROM.me);
+    for (const who of ["me", "kit", "nobody"] as const)
+      expect(await find(e.peers[who], alone.taskId), who).toMatchObject({
+        value: { uses: [{ id: alone.id, name: NAME }] },
+      });
+
+    e.team();
+    const chats = { me: alone, noor: chatWith(FROM.noor), kit: chatWith(FROM.kit) };
+    const sams = chatWith(FROM.sam);
+    for (const [who, peer] of Object.entries(e.peers)) {
+      for (const [whose, { taskId, id }] of Object.entries({ ...chats, sam: sams })) {
+        const at = `${who} in ${whose}'s`;
+        const found = await find(peer, taskId);
+        // A Member makes no routine, and so asks for none of this, in their own chat either.
+        if (who === "sam") {
+          expect(found, at).toMatchObject({ ok: false, reason: "not allowed" });
+          continue;
+        }
+        const theirs = who === whose || (who === "marked" && whose === "me");
+        if (!theirs) expect(found, at).toMatchObject(NOTHING);
+        else expect(found, at).toMatchObject({ value: { uses: [{ id, name: NAME }], choose: [] } });
+        // What isn't offered isn't taken either, also by its id.
+        const saved = await create(peer, [id]);
+        if (theirs) expect(saved, `${at}: ${String(saved.reason)}`).toMatchObject({ ok: true });
+        else expect(saved, at).toMatchObject(who === "nobody" ? UNMARKED : NOT_HERE);
+      }
+    }
+    // Where there is no such chat, it says so, as for anyone.
+    expect(await find(e.peers.kit, "none")).toMatchObject({
+      ...{ ok: false, reason: "That task does not exist." },
+    });
+
+    // Everyone reads what a routine keeps by name, as its words, and only its person copies it.
+    const checkInId = String(((await create(e.peers.kit, [chats.kit.id])).made as string[])[0]);
+    for (const [who, peer] of Object.entries(e.peers)) {
+      const { value } = await request(peer, "checkin.get", { checkInId }, "read");
+      const [kept, ...more] = (value as { files: Frame[] }).files;
+      expect(more).toEqual([]);
+      expect(kept, who).toEqual({
+        ...{ id: expect.any(String), name: NAME, type: "text/plain", size: 1 },
+        from: chats.kit.id,
+      });
+      const copy = await create(peer, [String(kept!.id)]);
+      if (who === "kit") expect(copy).toMatchObject({ ok: true });
+      else expect(copy.ok, who).toBe(false);
+    }
+
+    // Whether the bot can run with a file is told in any chat, but only of one that is the asker's.
+    const mark = e.db.prepare("INSERT INTO meta (key, value) VALUES (?, 'mail')");
+    for (const key of ["-in:" + chats.kit.taskId, "-in:" + checkInId, ":ada"])
+      mark.run("google-read" + key);
+    e.db.exec("UPDATE bots SET agent = 'opencode', model = NULL WHERE id = 'ada'");
+    const [{ id: keptId }] = (await request(e.peers.kit, "checkin.get", { checkInId }, "read").then(
+      ({ value }) => (value as { files: { id: string }[] }).files,
+    )) as [{ id: string }];
+    for (const [who, peer] of Object.entries(e.peers)) {
+      for (const { taskId } of [chats.me, chats.kit]) {
+        const asked = { taskId, text: "", files: [keptId, chats.kit.id] };
+        const { value } = await request(peer, "checkin.files", asked, "read");
+        const held = (value as { held?: { why: string; files: string[] } } | undefined)?.held;
+        if (who !== "kit") expect(held, who).toBeUndefined();
+        else expect(held?.files.sort()).toEqual([keptId, chats.kit.id].sort());
+        if (who === "kit")
+          expect(held?.why).toMatch(/^\S+ can't run on OpenCode\. Choose another /);
+      }
     }
   });
 
@@ -1435,4 +1623,20 @@ it("#3617: on an engine with one person nothing of whose a chat is shows and not
     expect(JSON.stringify([tasks, routines])).not.toMatch(/"(cantWrite|cantReword|whose)"/);
     e.end(turnId);
   }
+});
+
+it("#8156: only the person who can write in the source chat can branch it and write in the new one", async () => {
+  const e = await engine();
+  e.team();
+  const { taskId, turnId } = e.running(e.chat(FROM.sam), FROM.sam);
+  e.done("turn.hand", { turnId, told: [] });
+  const messageId = randomUUID();
+  e.done("turn.message", { turnId, messageId, text: "Here", whole: true });
+  e.end(turnId);
+  for (const peer of [e.peers.me, e.peers.kit])
+    expect(await request(peer, "task.branch", { taskId, messageId })).toMatchObject(chatOf("sam"));
+  const result = await request(e.peers.sam, "task.branch", { taskId, messageId });
+  expect(result).toMatchObject({ ok: true });
+  const [key] = result.made as string[];
+  expect(e.record.view((state) => chatPerson(state, key!))).toBe("sam");
 });

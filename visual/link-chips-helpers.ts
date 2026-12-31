@@ -1,7 +1,12 @@
 // A thread link's chip on the engine, as the fixture draws it: Otto's disk task, its connection made
 // the engine's as its client folds it (packages/engine-client/src/fold/connection.ts).
 import type { Page } from "@playwright/test";
-import type { BridgeCommand, ClawtrateState, TranscriptItem } from "../packages/core/src/index.ts";
+import type {
+  BridgeCommand,
+  ClawtrateState,
+  SentThreadLink,
+  TranscriptItem,
+} from "../packages/core/src/index.ts";
 import { openFixture, OTTO_DISK } from "./fixture.ts";
 
 export const TASK = "agent:otto:disk-space";
@@ -68,14 +73,18 @@ export const reconnect = (page: Page, step: "dropped" | "greeted" | "read") =>
  * A message of the person's at the end of the task, linking a thread archived since (its title
  * long) and one deleted since; with `unlinked`, a third the person unlinked from it.
  */
-export async function sentWithLinks(page: Page, unlinked = false): Promise<void> {
+export async function sentWithLinks(
+  page: Page,
+  unlinked = false,
+  sent?: SentThreadLink[],
+): Promise<void> {
   await page.evaluate(
-    ({ task, long, unlinked }) => {
+    ({ task, long, unlinked, sent }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       clawtrateFixture.setState((state) => {
         const transcript = state.transcripts[task]!;
         const engine = state.connection.gatewayId!;
-        const threads = [
+        const threads = sent ?? [
           { key: "6f1d2c3b-4a5e-4f60-8172-93a4b5c6d7e8", title: long, state: "archived" as const },
           {
             key: "0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d",
@@ -113,22 +122,28 @@ export async function sentWithLinks(page: Page, unlinked = false): Promise<void>
         };
       });
     },
-    { task: TASK, long: LONG_TITLE, unlinked },
+    { task: TASK, long: LONG_TITLE, unlinked, sent },
   );
 }
 
+/** Otto's task the draft can link, listed beside the open one. */
+export const BACKUP = "agent:otto:backup-check";
+
 /**
  * The page open on the task with one chip kept in its draft, as "@" leaves one: the task's own
- * thread, or another of the bot's tasks. Its key.
+ * thread, another of the bot's tasks or `BACKUP`. Its key.
  */
-export async function withKeptChip(page: Page, which: "own" | "other"): Promise<string> {
+export async function withKeptChip(
+  page: Page,
+  which: "own" | "other" | typeof BACKUP,
+): Promise<string> {
   await openFixture(page, OPEN);
   const key = await page.evaluate(
     ({ task, which }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       const state = clawtrateFixture.getState();
-      const key =
-        which === "own" ? task : state.tasksByBot.otto!.find((each) => each.key !== task)!.key;
+      const other = () => state.tasksByBot.otto!.find((each) => each.key !== task)!.key;
+      const key = which === "own" ? task : which === "other" ? other() : which;
       // These chips are the engine's: a draft there is kept per engine, by its id.
       const draft = `engine:${state.connection.gatewayId}|${task}`;
       localStorage.setItem(`clawtrate.draft-tasks.${draft}`, JSON.stringify([key]));

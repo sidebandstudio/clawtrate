@@ -16,6 +16,7 @@ describe("every place in Clawtrate that names fast mode", () => {
     "packages/core/src/bridge.ts": "checks the switches' commands",
     "packages/core/src/task-model.ts": "the task switch's change, as the bridge carries it",
     "packages/ui/src/TaskModel.tsx": "the task's switch",
+    "packages/ui/src/NextRun.tsx": "says Fast in the message field; turns the task's switch off",
     "packages/ui/src/task-model.ts": "the grey line after the task's switch",
     "packages/ui/src/bots/FastModeSwitch.tsx": "the switches",
     "packages/ui/src/bots/BotSettings.tsx": "the bot's switch",
@@ -72,7 +73,11 @@ describe("every place in Clawtrate that names fast mode", () => {
     // engine applies.
     expect(
       [...new Set(sites(/[{,]\s*fastMode\b\s*[:},]/g).map(({ path }) => path))].sort(),
-    ).toEqual(["apps/mobile/src/screens/TaskModel.tsx", "packages/ui/src/TaskModel.tsx"]);
+    ).toEqual([
+      "apps/mobile/src/screens/TaskModel.tsx",
+      "packages/ui/src/NextRun.tsx",
+      "packages/ui/src/TaskModel.tsx",
+    ]);
     for (const { text } of naming) {
       expect(text).not.toMatch(/defaults\s*:\s*\{[^}]*fastMode/);
       expect(text).not.toMatch(/params\s*:\s*\{[^}]*fast_?[mM]ode/);

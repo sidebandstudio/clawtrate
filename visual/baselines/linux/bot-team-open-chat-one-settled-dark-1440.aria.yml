@@ -50,6 +50,7 @@
     - listitem:
       - button "Show all 5 bots": All 5 bots
   - status
+  - button "Bot teams"
   - button "Routines"
   - button "This Mac, running."
   - button "Settings"
@@ -80,11 +81,11 @@
         - button "Open in Marlow"
       - 'region "Marlow asks: Which day suits you for the tour?"':
         - heading "Which day suits you for the tour?" [level=2]
-        - radiogroup "Which day suits you for the tour?":
+        - group "Which day suits you for the tour?":
           - listitem:
-            - radio "Thursday at 5:30 PM"
+            - button "Thursday at 5:30 PM"
           - listitem:
-            - radio "Saturday at 10:00 AM"
+            - button "Saturday at 10:00 AM"
         - textbox "Type your own answer"
         - button "Send this answer" [disabled]
     - button "Marlow needs you. Otto is working. Show the team.": Marlow needs you. Otto is working
@@ -92,5 +93,6 @@
   - button "Attach files"
   - textbox "Message Pip"
   - button "Stop everyone in Real estate": Stop all
+  - text: Runs on Claude Code
   - status
 - status

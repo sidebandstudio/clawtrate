@@ -1,0 +1,11 @@
+- text: Juniper research
+- switch "Juniper" [checked]
+- text: Marlow editing
+- switch "Marlow" [checked]
+- text: Otto home server operations
+- switch "Otto" [checked]
+- alert: Couldn't keep this for Otto.
+- text: Pip planning
+- switch "Pip" [checked]
+- text: Quartermaster of the Family Calendar and Errands household logistics
+- switch "Quartermaster of the Family Calendar and Errands" [checked]

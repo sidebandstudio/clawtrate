@@ -251,7 +251,7 @@ export const homeBar = {
   newTask: { text: "New task" },
 } as const;
 /** The system search field's Cancel, which iOS draws as a cross and names Close. */
-export const searchCancel: Selector = { text: "Close" };
+export const searchCancel: Selector = { text: "[Cc]lose" };
 /**
  * Search's system search field in the navigation bar, found by its words beside its Cancel, which
  * shows while the field is active: a system view carries no test id. With `text`, the words typed.
@@ -1315,10 +1315,10 @@ const CRASH_REPORTS = ["", "Retired"].map((sub) =>
   join(homedir(), "Library/Logs/DiagnosticReports", sub),
 );
 
-/** A crash report's exception type and the names of its crashed thread's top frames. */
+/** A crash report's exception and the first calls behind it. */
 type CrashSummary = { exception: string; frames: string[] };
 
-/** How many of the crashed thread's frames a summary names, and how long each name may be. */
+/** How many frames a summary names, and how long each name may be. */
 const CRASH_FRAMES = 5;
 const FRAME_NAME_LIMIT = 200;
 /** How much of a report's start is read for its header line, which is under 1 KiB. */
@@ -1353,17 +1353,70 @@ function frameName(value: unknown): string | null {
   return kept || null;
 }
 
-/** The app's crash from a report's body: its exception type and its top frames' names. */
-function crashSummary(body: Record<string, unknown>): CrashSummary {
-  const exception = record(body.exception);
-  const type = codeName(exception?.type) ?? "unknown type";
-  const signal = codeName(exception?.signal);
+// The report's application-specific information can contain the whole message, even inside
+// the exception name. Only these fixed names may reach the public log.
+const EXCEPTION_CLASS =
+  /\buncaught exception (?:['"]|of type )(RCTFatalException|NS(?:InvalidArgument|InternalInconsistency|Range|UnknownKey|Generic|Malloc)?Exception)(?=[:'",\s]|$)/;
+const JS_EXCEPTION =
+  /\bUnhandled JS Exception\b(?::\s*(TypeError|ReferenceError|SyntaxError|RangeError|URIError|EvalError|Error)\b)?/;
+
+function exceptionLabels(asi: unknown): string[] {
+  let name: string | undefined;
+  let js: RegExpExecArray | null = null;
+  for (const lines of Object.values(record(asi) ?? {})) {
+    if (!Array.isArray(lines)) continue;
+    for (const line of lines) {
+      if (typeof line !== "string") continue;
+      // libc++abi may also report a generic NSException for the same throw.
+      if (!name || name === "NSException") name = EXCEPTION_CLASS.exec(line)?.[1] ?? name;
+      js ??= JS_EXCEPTION.exec(line);
+    }
+  }
+  const labels = name ? [name] : [];
+  if (js) labels.push("Unhandled JS Exception");
+  if (js?.[1]) labels.push(js[1]);
+  return labels;
+}
+
+const RUNTIME_FRAME =
+  /^_*(?:exceptionPreprocess|handleUncaughtException|objc_exception_(?:throw|rethrow)|objc_terminate|cxa_(?:throw|rethrow)|pthread_kill|abort|std::terminate|demangling_terminate_handler)(?:\(\))?$/;
+const CALL_NAME = /^(?:[-+]\[[\w.$()]+ [\w:]+\]|[a-zA-Z_$][\w.$]*(?:::[\w$~]+)*(?:\(\))?)$/;
+
+/** Skip the runtime's throw and abort calls before counting the first useful symbols. */
+function exceptionFrames(trace: unknown): string[] {
+  const frames: string[] = [];
+  if (!Array.isArray(trace)) return frames;
+  for (const entry of trace) {
+    const raw = record(entry)?.symbol;
+    if (typeof raw !== "string" || /[\\=?]/.test(raw)) continue;
+    // Check the whole frame for paths before dropping Swift and C++ parameters.
+    const symbol = frameName(raw)?.replace(/\([^()]+\)$/, "");
+    if (!symbol || !CALL_NAME.test(symbol)) continue;
+    // A setup code can look like a function name, including after frameName strips an address.
+    if (/[A-Z2-7]{20}/.test(symbol) || /^[a-z2-7]{20}$/i.test(symbol)) continue;
+    if (RUNTIME_FRAME.test(symbol) || /^[-+]\[NSException raise/.test(symbol)) continue;
+    frames.push(symbol);
+    if (frames.length === CRASH_FRAMES) break;
+  }
+  return frames;
+}
+
+/** An uncaught exception's throw site, or the thread that crashed if the report gives none. */
+export function crashSummary(body: Record<string, unknown>): CrashSummary {
+  const error = record(body.exception);
+  const type = codeName(error?.type) ?? "unknown type";
+  const signal = codeName(error?.signal);
+  const exception = [signal ? `${type} (${signal})` : type, ...exceptionLabels(body.asi)].join(
+    ", ",
+  );
+  const thrown = exceptionFrames(body.lastExceptionBacktrace);
+  if (thrown.length) return { exception, frames: thrown };
   const images = Array.isArray(body.usedImages) ? body.usedImages : [];
   const threads = Array.isArray(body.threads) ? body.threads : [];
   const faulting = typeof body.faultingThread === "number" ? body.faultingThread : 0;
   const frames = record(threads[faulting])?.frames;
   return {
-    exception: signal ? `${type} (${signal})` : type,
+    exception,
     frames: (Array.isArray(frames) ? frames : []).slice(0, CRASH_FRAMES).map((each) => {
       const frame = record(each);
       const index = frame?.imageIndex;
@@ -1888,7 +1941,9 @@ export async function withSetupCode(
 }
 
 /** The system's text size, as Settings, Accessibility, Larger Text sets it. */
-export function textSize(size: "large" | "accessibility-extra-extra-extra-large") {
+export function textSize(
+  size: "large" | "extra-extra-large" | "accessibility-extra-extra-extra-large",
+) {
   simctl("ui", env.device, "content_size", size);
 }
 

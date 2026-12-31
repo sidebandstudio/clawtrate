@@ -1,0 +1,51 @@
+- status
+- main "Apps":
+  - button "Back to bots"
+  - heading "Apps" [level=1]
+  - button "New app"
+  - searchbox "Search apps"
+  - list "Apps":
+    - listitem:
+      - button "Workouts, Pip, changed 3:40 PM, pinned": Workouts Pip · 3:40 PM
+      - button "More for Workouts"
+    - listitem:
+      - button "Groceries, Marlow, changed 5:20 PM, pinned": Groceries Marlow · 5:20 PM
+      - button "More for Groceries"
+    - listitem:
+      - button "Books to read, Pip, changed Fri, pinned": Books to read Pip · Fri
+      - button "More for Books to read"
+    - listitem:
+      - button "Budget, Pip, changed Yesterday": Budget Pip · Yesterday
+      - button "More for Budget"
+    - listitem:
+      - button "Car service, Marlow, changed Fri": Car service Marlow · Fri
+      - button "More for Car service"
+    - listitem:
+      - button "Dog walks, Otto, changed Fri": Dog walks Otto · Fri
+      - button "More for Dog walks"
+    - listitem:
+      - button "Films, Otto, changed Fri": Films Otto · Fri
+      - button "More for Films"
+    - listitem:
+      - button "Gifts, Pip, changed Fri": Gifts Pip · Fri
+      - button "More for Gifts"
+    - listitem:
+      - button "House jobs, Marlow, changed Fri": House jobs Marlow · Fri
+      - button "More for House jobs"
+    - listitem:
+      - button "Recipes, Otto, changed Fri": Recipes Otto · Fri
+      - button "More for Recipes"
+    - listitem:
+      - button "School runs, Pip, changed Fri": School runs Pip · Fri
+      - button "More for School runs"
+    - listitem:
+      - button "Sleep, Marlow, changed Fri": Sleep Marlow · Fri
+      - button "More for Sleep"
+    - listitem:
+      - button "Trips, Otto, changed Fri": Trips Otto · Fri
+      - button "More for Trips"
+    - listitem:
+      - button "Watering the plants, Marlow, changed Tue": Watering the plants Marlow · Tue
+      - button "More for Watering the plants"
+  - status
+- status

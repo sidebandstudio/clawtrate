@@ -1,8 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
+import { REMOVED_THROUGH } from "./earlier-answers.ts";
 import { pageCalls } from "./calls/record.ts";
 import { readMeta, writeMeta } from "./schema.ts";
 import { stmt } from "./statements.ts";
-import { stateView, toMessages } from "./state.ts";
+import { fittingMessages, SIZED } from "./tasks/page-size.ts";
+import { ownWords, stateView, toMessages } from "./state.ts";
 import {
   ITEMS,
   itemsOf,
@@ -18,7 +20,7 @@ import type { FollowCursor, FollowResult, Message, Snapshot, StoredEvent } from 
 /** A follower this far behind gets a snapshot instead of the events. */
 export const FOLLOW_MAX_EVENTS = 128;
 export const FOLLOW_MAX_BYTES = 1024 * 1024;
-/** A task is followed with at most this many of its messages, and this many when none is asked. */
+/** A task is followed with at most this many of its messages. */
 export const FOLLOW_PAGE = 100;
 /** Events are kept at least this long. */
 export const EVENT_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -38,6 +40,61 @@ export const toEvent = (row: Record<string, unknown>): StoredEvent => ({
 /** The last sequence whose events were pruned: any after it is still kept. */
 export const prunedThrough = (db: DatabaseSync): number =>
   Number(readMeta(db, PRUNED_THROUGH) ?? 0);
+
+const THINNED_THROUGH = "events_thinned_through";
+
+/** The last streamed piece `thin` met of each reply, and whether it is the first it met. */
+export type ThinnedReplies = Map<string, { sequence: number; first: boolean }>;
+
+/**
+ * Takes the pieces in between out of streamed replies older than the retention: each piece holds
+ * the reply so far, so the ones after it hold its words too. The first stays, as it dates and
+ * places the message, and the last, which after a crash is all that says the bot said something. So
+ * a follower that reads the rest ends with the same chat, and no cursor has to move. One small
+ * batch a call; false once there is nothing old left to look at.
+ *
+ * `replies` is what the calls before met last of each reply still under way. An engine started again
+ * begins with none, and leaves a piece or two more of a reply it was in the middle of.
+ */
+export function thin(db: DatabaseSync, now: number, replies: ThinnedReplies): boolean {
+  const old = now - EVENT_RETENTION_MS;
+  const after = Number(readMeta(db, THINNED_THROUGH) ?? 0);
+  // The id as JSON writes it: read as text, two ids with halves of a character could look the same.
+  const rows = stmt(
+    db,
+    `SELECT sequence, occurred_at, octet_length(payload_json) AS bytes,
+       CASE kind WHEN 'bot.message' THEN task_id || (payload_json -> '$.messageId') END AS reply,
+       CASE kind WHEN 'bot.message' THEN payload_json ->> '$.status' END AS status
+     FROM events WHERE sequence > ? ORDER BY sequence LIMIT 64`,
+  ).iterate(after);
+  const drop = stmt(db, "DELETE FROM events WHERE sequence = ? AND occurred_at < ?");
+  // Replies a crash cut off are never ended. Forgetting any is as safe as a restart.
+  if (replies.size > 1000) replies.clear();
+  let through = after;
+  let bytes = 0;
+  const dropped: number[] = [];
+  for (const row of rows) {
+    const at = Number(row.occurred_at);
+    // One dated far ahead, by a clock since set right, is passed over: it would hold up the rest.
+    if (at >= old && at < now + EVENT_RETENTION_MS) break;
+    bytes += Number(row.bytes);
+    if (through > after && bytes > 128 * 1024) break;
+    through = Number(row.sequence);
+    if (row.reply === null || at >= old) continue;
+    const reply = String(row.reply);
+    const met = replies.get(reply);
+    // One at or past this row was met in a call that was rolled back.
+    const before = met !== undefined && met.sequence < through ? met : undefined;
+    if (before !== undefined && !before.first) dropped.push(before.sequence);
+    if (row.status === "streaming")
+      replies.set(reply, { sequence: through, first: before === undefined });
+    else replies.delete(reply);
+  }
+  if (through === after) return false;
+  for (const sequence of dropped) drop.run(sequence, old);
+  writeMeta(db, THINNED_THROUGH, through);
+  return true;
+}
 
 /** The last sequence ever given out, including events since pruned. */
 export function headSequence(db: DatabaseSync): number {
@@ -109,7 +166,7 @@ export function broughtSince(
  * The newest `limit` messages of the task before the message at ordinal `before` (or the newest of
  * all), oldest first, with the turns they belong to and those turns' items and requests. With
  * `atWork`, also every turn queued or running and every turn with an open request, whatever page
- * their messages are on.
+ * their messages are on. With `steps` false no items, and each turn that has some says so.
  */
 /**
  * The opening of a part of the task: its first message a bot's agent program was given, never a
@@ -137,9 +194,11 @@ export function page(
     before?: number;
     atWork?: boolean;
     given?: boolean | keyof typeof PARTS;
+    steps?: boolean;
   },
 ): Page {
   const { limit, before = Number.MAX_SAFE_INTEGER, atWork = false, given = false } = options;
+  const { steps = true } = options;
   // With `given`, only what a bot's agent program was given: no message of a person's (sent here,
   // not imported) that has no handover mark. With a part's name, of that only the part.
   const ungiven = typeof given === "string" ? `${GIVEN} ${PARTS[given]}` : given ? GIVEN : "";
@@ -167,10 +226,15 @@ export function page(
       JSON.stringify(turns.map((turn) => turn.id)),
     );
   const earlier = rows.length > limit;
+  const leftOut = new Set(
+    steps ? [] : ofTurns("SELECT turn_id FROM items").map((row) => String(row.turn_id)),
+  );
   return {
     messages,
-    turns,
-    items: ofTurns(ITEMS).map(toItem),
+    turns: steps
+      ? turns
+      : turns.map((turn) => (leftOut.has(turn.id) ? { ...turn, stepsLeftOut: true } : turn)),
+    items: steps ? ofTurns(ITEMS).map(toItem) : [],
     requests: ofTurns("SELECT * FROM requests").map(toRequest),
     earlier,
     // A bot's agent reads no calls: only what is served.
@@ -203,12 +267,31 @@ function callsAmong(
   return pageCalls(db, taskId, { said, from, to, live: page.atWork });
 }
 
+/** The person's own messages before the place `before` that still wait for their turn. */
+const waitsAbove = (db: DatabaseSync, taskId: string, before: number): Message[] =>
+  toMessages(
+    db,
+    stmt(
+      db,
+      `SELECT * FROM messages WHERE task_id = ?1 AND ordinal < ?2 AND ${ownWords("messages")}
+         AND id IN (SELECT message_id FROM turns WHERE task_id = ?1 AND status = 'queued')
+       ORDER BY ordinal`,
+    ).all(taskId, before),
+  );
+
 /**
  * The task whole, or with only its newest `limit` messages and what belongs to them, and always
- * what is at work or waiting on the person.
+ * what is at work or waiting on the person, and the messages of the person's that wait.
  */
 export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snapshot {
   const view = stateView(db);
+  if (limit !== undefined && limit > 1) {
+    const rows = stmt(
+      db,
+      `SELECT ${SIZED} FROM messages WHERE task_id = ? ORDER BY ordinal DESC LIMIT ?`,
+    ).all(taskId, limit);
+    if (rows.length) limit = fittingMessages(db, taskId, rows);
+  }
   const rest: Page =
     limit === undefined
       ? {
@@ -225,7 +308,13 @@ export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snap
           }),
         }
       : page(db, taskId, { limit, atWork: true });
-  return { sequence: headSequence(db), task: view.task(taskId), ...rest };
+  const waits = rest.earlier ? waitsAbove(db, taskId, rest.messages[0]?.ordinal ?? 0) : [];
+  return {
+    sequence: headSequence(db),
+    task: view.task(taskId),
+    ...rest,
+    ...(waits.length > 0 && { waits }),
+  };
 }
 
 /**
@@ -234,17 +323,29 @@ export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snap
  */
 export function follow(db: DatabaseSync, cursor: FollowCursor): FollowResult {
   const gone = db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(cursor.taskId) === undefined;
-  if (gone || cursor.after < prunedThrough(db) || cursor.after > headSequence(db)) {
+  const removed = Number(readMeta(db, REMOVED_THROUGH) ?? -1);
+  if (
+    gone ||
+    cursor.after < prunedThrough(db) ||
+    cursor.after <= removed ||
+    cursor.after > headSequence(db)
+  ) {
     return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId, cursor.limit) };
   }
   const gap = db
     .prepare(
-      `SELECT COUNT(*) AS count, COALESCE(SUM(length(CAST(payload_json AS BLOB))), 0) AS bytes
+      `SELECT COUNT(*) AS count, COALESCE(SUM(octet_length(payload_json)), 0) AS bytes,
+              MIN(kind IN ('item.changed', 'task.pinned')) AS keeps_earlier
        FROM events WHERE sequence > ? AND task_id = ?`,
     )
     .get(cursor.after, cursor.taskId);
   if (Number(gap?.count) > FOLLOW_MAX_EVENTS || Number(gap?.bytes) > FOLLOW_MAX_BYTES) {
-    return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId, cursor.limit) };
+    // A pin changes only the task. With just steps and pins, every changed run is still live.
+    return {
+      mode: "snapshot",
+      snapshot: snapshot(db, cursor.taskId, cursor.limit),
+      ...(gap?.keeps_earlier === 1 && { keepsEarlier: true }),
+    };
   }
   return { mode: "events", events: eventsAfter(db, cursor.after, { taskId: cursor.taskId }) };
 }

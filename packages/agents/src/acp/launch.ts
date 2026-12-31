@@ -8,7 +8,13 @@ import type {
   PermissionMode,
   ProgramLaunch,
 } from "../adapter.ts";
-import { isProgram, programOnPath } from "../find.ts";
+import {
+  isProgram,
+  launchedProgram,
+  programOnPath,
+  THESE_FILES,
+  type WindowsFiles,
+} from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
 import type { AskedFor, QuestionForm } from "./asks.ts";
 import type { SettingName } from "./config.ts";
@@ -52,6 +58,12 @@ export interface AcpAgent {
   /** What starts the program as an ACP agent on its standard input and output. */
   readonly args: readonly string[];
   /**
+   * Where the program is below `node_modules`, for one whose npm package is only that program. On
+   * Windows it is then started itself where npm's or pnpm's own launcher leads to it: started
+   * through `cmd.exe`, a stop would end `cmd.exe` alone and leave the program running.
+   */
+  readonly npmProgram?: readonly string[];
+  /**
    * npm's own settings for every start of the program, a look's runs too: each variable, unless
    * the environment sets it, in any case, as npm reads its variables.
    */
@@ -86,6 +98,8 @@ export interface AcpAgent {
    * say, and a session given a mode is refused.
    */
   readonly permissionModes?: readonly PermissionMode[];
+  /** The systems where it offers no `ask` yet: there the mode is left out, and refused. */
+  readonly asksNotOn?: readonly NodeJS.Platform[];
   /**
    * For a program that runs each conversation as one of several agents, offered as its session's
    * mode: for a permission mode, the one every prompt goes out in, set and confirmed before it, in
@@ -281,6 +295,17 @@ export interface AcpAgent {
     readonly refusal: object;
   };
   /**
+   * For a program that ends its run on a no with no reason, and takes one on its own port: where
+   * its open questions stand for the folder `cwd`, where the one about the call `callId` in the
+   * conversation `id` is refused by that answer, and what is sent there. Not given: it hears a no
+   * over the protocol alone.
+   */
+  readonly saysNo?: {
+    readonly path: (cwd: string) => string;
+    readonly read: (answer: unknown, cwd: string, id: string, callId: string) => string | undefined;
+    readonly refusal: object;
+  };
+  /**
    * For a program that says when its own free models are used up outside the protocol: what is
    * asked of it while a turn on one of those models is quiet. Not given: nothing is asked.
    */
@@ -352,17 +377,23 @@ export interface FreeLimit {
 
 /**
  * The agent's program: `programPath` alone when it is given, or the first on the session's PATH,
- * then, on Windows, where its installer puts it (`windowsInstall`); undefined when none.
+ * then, on Windows, where its installer puts it (`windowsInstall`); undefined when none. On
+ * Windows, a launcher that only starts the program is followed to it (`npmProgram`). Any other is
+ * started as it is: it can set something up first, or start another program.
  */
 export async function findAcpProgram(
   agent: AcpAgent,
   env: Readonly<Record<string, string>>,
   programPath?: string,
   host: LaunchHost = THIS_HOST,
+  files: WindowsFiles = THESE_FILES,
 ): Promise<string | undefined> {
   if (host.platform === "win32") {
     const resolved = resolveOnWindows(programPath ?? agent.program, env, host);
-    if (host.exists(resolved)) return resolved;
+    if (host.exists(resolved)) {
+      const { npmProgram } = agent;
+      return (npmProgram && (await launchedProgram(resolved, npmProgram, files))) ?? resolved;
+    }
     const installed = programPath === undefined ? agent.windowsInstall?.(env) : undefined;
     return installed !== undefined && host.exists(installed) ? installed : undefined;
   }

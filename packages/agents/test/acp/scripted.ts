@@ -2,6 +2,7 @@
 // Each request the adapter sends is a call the test answers, or one a default answers; the test
 // sends the agent's updates and requests itself. Nothing here runs a program or a model.
 
+import { existsSync, readFileSync } from "node:fs";
 import { onTestFinished } from "vitest";
 import type { AgentEvent, AgentSession, ProgramExit } from "../../src/index.ts";
 import type { Clock } from "../../src/clock.ts";
@@ -264,3 +265,17 @@ export class Heard {
 export const flush = async (): Promise<void> => {
   for (let n = 0; n < 20; n++) await Promise.resolve();
 };
+
+/** Whether the process `pid` still runs. */
+export function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The process numbers a stand-in wrote in `file`, one a line. */
+export const numbersIn = (file: string): number[] =>
+  existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number) : [];

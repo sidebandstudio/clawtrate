@@ -12,6 +12,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
@@ -39,7 +40,7 @@ import {
   type ServiceOptions,
   type ServiceRun,
 } from "../src/service.ts";
-import { UPDATE_LOCK } from "../src/update-lock.ts";
+import { LOCK_STALE_MS, UPDATE_LOCK } from "../src/update-lock.ts";
 
 const MARKER =
   "Written by clawtrate-engine service install; clawtrate-engine service uninstall removes it.";
@@ -303,11 +304,11 @@ const HELD = {
   detail: "The disk is full.",
 } as const;
 const HELD_LINE =
-  "The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed and has left its record as it was before the update. The last failure: The disk is full.";
+  "The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed. Its record was put back. The last failure: The disk is full.";
 /** What it answers once tried again with no room for its copy: its failures are counted from none. */
 const NO_COPY = { ...HELD, why: "no-copy", failures: 0, detail: "ENOSPC" } as const;
 const NO_COPY_LINE =
-  "The engine 2.0.0 is not open to apps. It could not keep a copy of its record before changing it (ENOSPC), so it is staying closed and has changed nothing.";
+  "The engine 2.0.0 is not open to apps. It could not keep a copy of its record before changing it (ENOSPC), so it is staying closed and the update wasn't installed.";
 const ENABLE = ["loginctl", "--no-ask-password", "enable-linger", "person"];
 /** What `install` runs about lingering while it is off: a look, a try, and a look again. */
 const LINGER_TRIED = [LINGER, ENABLE, LINGER];
@@ -1117,6 +1118,50 @@ describe("a packaged engine's service", () => {
       s.commands.length = 0;
       await run("2.0.0");
       expect(s.commands.length).toBeGreaterThan(2);
+    },
+  );
+
+  it.each(["darwin", "linux"] as const)(
+    "#6007: %s: one that doesn't run is left to the update that goes on, and started once that update is over or was cut off",
+    async (platform) => {
+      const s = stand(platform);
+      const p = packaged(["2.0.0"]);
+      const run = (argv: string[] = []) =>
+        runService(
+          s.options(["install", ...argv], {
+            node: join(p.lib("2.0.0"), "node"),
+            entry: join(p.lib("2.0.0"), "engine.mjs"),
+          }),
+        );
+      await run(["--home", s.home]);
+      const lock = join(p.root, UPDATE_LOCK);
+      const state = platform === "darwin" ? MAC_STATE : LINUX_STATE;
+      // Between the engine's end and its next start, the system may have it loaded or not.
+      for (const now of ["stopped", "unloaded"] as const) {
+        s.state = now;
+        writeFileSync(lock, `${process.pid}\n`);
+        s.commands.length = 0;
+        const refused = await run().catch((error: unknown) => error as Error);
+        expect(refusalOf(refused as Error)).toBe("busy");
+        expect((refused as Error).message).toContain("which starts the engine itself");
+        expect(s.commands).toEqual([state]);
+        // Cut off: its process is gone, or its lock is older than any update leaves it.
+        for (const cut of ["gone", "old"] as const) {
+          if (cut === "gone") writeFileSync(lock, "1\n");
+          else {
+            writeFileSync(lock, `${process.pid}\n`);
+            const then = new Date(Date.now() - LOCK_STALE_MS - 60_000);
+            utimesSync(lock, then, then);
+          }
+          s.commands.length = 0;
+          await run();
+          expect(s.commands.length).toBeGreaterThan(2);
+        }
+        rmSync(lock);
+        s.commands.length = 0;
+        await run();
+        expect(s.commands.length).toBeGreaterThan(2);
+      }
     },
   );
 });

@@ -104,7 +104,7 @@ export function createSetupAsks(
           ask.messageId !== null &&
           (!status || status === "sent" || status === "handled" || status === "cancelled");
         if (settled || botListed(state, ask) === false) {
-          ask.held?.release();
+          ask.held?.went();
           pending.delete(ask.botId);
           changed();
         }
@@ -156,7 +156,7 @@ export function createSetupAsks(
             // composer's notice says them. One that went and whose answer was lost is in the chat
             // or on its way there, as the composer's: never offered again.
             unanswered = unansweredSend(error);
-            if (unanswered) ask.held?.release();
+            if (unanswered) ask.held?.went();
             else refused = error instanceof Error ? error.message : String(error);
             if (pressed && !unanswered && pending.get(task.botId) === sending)
               void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(

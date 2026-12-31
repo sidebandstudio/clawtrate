@@ -5,7 +5,25 @@ import Foundation
 /// RFC 8291's `aes128gcm` body, as base64url, holding one record. Nil for anything else, so the
 /// notification keeps the sender's fixed words.
 enum Brief {
+  private struct Names: Decodable {
+    let engineId: String
+    let names: [String: String]
+  }
+
+  /// The name of the bot an engine's notification is from, in what the app keeps for that engine,
+  /// else in the one engine's names an older build kept, which the app removes at its next write.
+  static func botName(engineId: String, botId: String, kept: (String) -> Data?) -> String? {
+    guard let data = kept("names.\(engineId)") ?? kept("names"),
+      let stored = try? JSONDecoder().decode(Names.self, from: data), stored.engineId == engineId
+    else { return nil }
+    return stored.names[botId]
+  }
+
   static func open(_ body: String, key: P256.KeyAgreement.PrivateKey, auth: Data) -> String? {
+    openData(body, key: key, auth: auth).flatMap { String(data: $0, encoding: .utf8) }
+  }
+
+  static func openData(_ body: String, key: P256.KeyAgreement.PrivateKey, auth: Data) -> Data? {
     guard let data = base64url(body), data.count > 21 + 65 + 16 else { return nil }
     let bytes = [UInt8](data)
     let salt = Data(bytes[0..<16])
@@ -33,7 +51,7 @@ enum Brief {
       // The last record ends with 0x02, then only padding.
       let end = plain.lastIndex(where: { $0 != 0 }), plain[end] == 2
     else { return nil }
-    return String(data: plain[plain.startIndex..<end], encoding: .utf8)
+    return plain[plain.startIndex..<end]
   }
 
   static func base64url(_ text: String) -> Data? {

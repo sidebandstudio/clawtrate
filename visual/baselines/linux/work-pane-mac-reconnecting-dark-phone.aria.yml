@@ -88,6 +88,7 @@
     - tab "Details"
     - tab "Computer" [selected]
   - tabpanel "Computer":
+    - text: This Mac Not connected
     - paragraph: Reconnecting… This Mac shows here once Clawtrate is back.
   - status
 - status

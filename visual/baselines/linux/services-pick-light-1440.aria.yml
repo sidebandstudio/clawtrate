@@ -49,11 +49,11 @@
     - paragraph: Now Otto. You'll confirm before it moves.
     - radiogroup "Which bot answers in Slack":
       - radio "main"
-      - radio "Juniper"
+      - radio "Juniper research"
       - radio "Marlow Runs on Codex. Not available here yet." [disabled]
       - radio "Otto answers now" [checked]
-      - radio "Pip"
-      - radio "Quartermaster of the Family Calendar and Errands"
+      - radio "Pip planning"
+      - radio "Quartermaster of the Family Calendar and Errands household logistics"
     - button "Cancel"
   - status
 - status

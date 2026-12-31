@@ -7,6 +7,8 @@ import { CHANGE_DECIDERS } from "./bots/changes.ts";
 import { MAC_LEVEL_DECIDERS } from "./bots/mac-level.ts";
 import { OWN_SETTING_DECIDERS } from "./bots/own-settings.ts";
 import { RUN_SETTING_DECIDERS } from "./bots/run-settings.ts";
+import { WIDGET_DECIDERS } from "./widgets.ts";
+import { APP_DECIDERS } from "./apps/apps.ts";
 import { INSTALL_LINE_DECIDERS } from "./agents/install-line.ts";
 import { SETTING_CHANGE_DECIDERS } from "./setting-changes.ts";
 import { ASKED_UPDATE_DECIDERS } from "./asked-update.ts";
@@ -37,9 +39,11 @@ import { IMPORT_SETTLE_DECIDERS } from "./import/started.ts";
 import { MOVE_DECIDERS } from "./move.ts";
 import { PUT_DECIDERS } from "./tools/put.ts";
 import { TOOL_DECIDERS } from "./tools/record.ts";
+import { branchTask } from "./turns/branch.ts";
 import { HAND_TO_DECIDERS } from "./turns/hand-to.ts";
 import { RETRY_DECIDERS } from "./turns/retry.ts";
 import { RUN_LIMIT_DECIDERS } from "./turns/run-limit.ts";
+import { MESSAGE_SETTLE_DECIDERS } from "./turns/settle.ts";
 import { personPastWeek, weekLines } from "./turns/week-limit.ts";
 import {
   FIRST_MESSAGE_FILES,
@@ -123,7 +127,7 @@ const BUILT_IN: Record<string, Decider> = {
     const botId = text(command, "botId");
     if (botId === undefined) return { refused: "A task needs a bot." };
     const bot = state.bot(botId);
-    if (bot?.status !== "ready")
+    if (bot?.status !== "ready" || bot.failure === "missing")
       return { refused: missingFolderLine(bot) ?? "That bot is not ready." };
     const { payload } = command;
     if (payload.files !== undefined) return { refused: FIRST_MESSAGE_FILES };
@@ -151,13 +155,14 @@ const BUILT_IN: Record<string, Decider> = {
   ...RETRY_DECIDERS,
   ...RUN_LIMIT_DECIDERS,
   ...HAND_TO_DECIDERS,
+  "task.branch": branchTask,
 
   /** A message reaches only a ready bot's task. */
   "message.send"(state, command, newId) {
     const taskId = text(command, "taskId");
     const task = taskId === undefined ? undefined : state.task(taskId);
     const bot = task && state.bot(task.botId);
-    if (task !== undefined && bot?.status !== "ready") {
+    if (task !== undefined && (bot?.status !== "ready" || bot.failure === "missing")) {
       return { refused: missingFolderLine(bot) ?? "That bot is not ready." };
     }
     return (TURN_DECIDERS["message.send"] as Decider)(state, command, newId);
@@ -183,9 +188,12 @@ const BUILT_IN: Record<string, Decider> = {
   ...BOT_COMMANDS_DECIDERS,
   ...BOT_TEAM_DECIDERS,
   ...BOT_TEAM_CHAT_DECIDERS,
+  ...APP_DECIDERS,
+  ...WIDGET_DECIDERS,
   ...IMPORT_DECIDERS,
   ...IMPORT_WORK_DECIDERS,
   ...IMPORT_SETTLE_DECIDERS,
+  ...MESSAGE_SETTLE_DECIDERS,
   ...MOVE_DECIDERS,
   ...TOOL_DECIDERS,
   ...BRIEF_DECIDERS,

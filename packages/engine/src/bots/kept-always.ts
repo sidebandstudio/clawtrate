@@ -4,7 +4,7 @@
 // removes it, only the bytes of that one go, and what can't be read for certain is left alone: a
 // file with comments, a key given twice, a link, or one its owner can't write.
 import { homedir } from "node:os";
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { BOT_FILE_MAX_BYTES, type KeptAlways } from "../wire/frames.ts";
@@ -113,8 +113,10 @@ function look(folder: string) {
 /** Whether `path`, just read in the bot's folder, is that file. */
 export function isKeptAlwaysFile(folder: string, path: string): boolean {
   try {
-    const [kept, asked] = [entryAt(join(folder, FOLDER, NAME)), entryAt(join(folder, path))];
-    return kept !== undefined && kept.ino === asked?.ino && kept.dev === asked.dev;
+    // Exact ids: a Windows file's can be past 2^53, where two files' ids can be one number.
+    const kept = lstatSync(join(folder, FOLDER, NAME), { bigint: true });
+    const asked = lstatSync(join(folder, path), { bigint: true });
+    return kept.ino === asked.ino && kept.dev === asked.dev;
   } catch {
     return false;
   }

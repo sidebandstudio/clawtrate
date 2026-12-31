@@ -111,16 +111,7 @@ test("F-563: a message found in a task the list doesn't hold opens in its own co
   );
 });
 
-test("F-563: a message found before its task left the list still opens in its own conversation", async ({
-  page,
-}) => {
-  await openFixture(page, "scene=main&bot=pip&task=agent:pip:week&search=on", "light");
-  const { palette, hit } = await searchHit(
-    page,
-    "clear the transcode",
-    "Yes, clear the transcode cache.",
-  );
-  // Its task leaves the list, as turning a switch off can make it, while the result is shown.
+async function removeFromList(page: Page) {
   await page.evaluate(() => {
     const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
     fixture.setState((state) => ({
@@ -131,9 +122,39 @@ test("F-563: a message found before its task left the list still opens in its ow
       },
     }));
   });
+}
+
+test("F-563: a message found before its task left the list still opens in its own conversation", async ({
+  page,
+}) => {
+  // The gateway can filter an active session out of tasksByBot. On the engine
+  // the switch only changes the routine rows drawn in the sidebar.
+  await openFixture(page, "gateway=on&scene=main&bot=pip&task=agent:pip:week&search=on", "light");
+  const { palette, hit } = await searchHit(
+    page,
+    "clear the transcode",
+    "Yes, clear the transcode cache.",
+  );
+  // Its task leaves the list, as turning a switch off can make it, while the result is shown.
+  await removeFromList(page);
   await hit.click();
   await expect(palette).toHaveCount(0);
   await expect(page.locator(".transcript [data-found]")).toContainText(
     "Yes, clear the transcode cache.",
   );
+});
+
+test("#6505: an engine result that leaves the active list and isn't settled is no longer offered", async ({
+  page,
+}) => {
+  await openFixture(page, "scene=main&bot=pip&task=agent:pip:week&search=on", "light");
+  const { palette, hit } = await searchHit(
+    page,
+    "clear the transcode",
+    "Yes, clear the transcode cache.",
+  );
+  await removeFromList(page);
+  await expect(hit).toHaveCount(0);
+  await expect(palette).toBeVisible();
+  await expect(palette.getByRole("option", { name: /Reopen/ })).toHaveCount(0);
 });

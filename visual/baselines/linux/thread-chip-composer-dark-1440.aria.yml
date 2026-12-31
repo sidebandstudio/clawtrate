@@ -125,7 +125,7 @@
     - status
   - list:
     - listitem:
-      - text: Weekly backup check
+      - button "Open Weekly backup check": Weekly backup check
       - button "Remove Weekly backup check"
   - button "Attach files"
   - textbox "Message Otto": Compare it with

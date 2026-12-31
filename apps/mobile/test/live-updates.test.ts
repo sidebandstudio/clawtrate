@@ -94,6 +94,7 @@ vi.mock("react", async (load) => {
     useEffect: (effect: () => (() => void) | undefined) => {
       if (state.announceEffects) effect()?.();
     },
+    useEffectEvent: (callback: unknown) => callback,
     useCallback: (callback: unknown) => callback,
     useMemo: (factory: () => unknown) => factory(),
     useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
@@ -128,6 +129,7 @@ vi.mock("react-native", async () => ({
   ScrollView: "ScrollView",
   useWindowDimensions: () => WINDOW,
 }));
+vi.mock("react-native-svg", () => ({ default: "Svg", SvgAst: "SvgAst", parse: () => null }));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
   SafeAreaView: "SafeAreaView",
@@ -138,6 +140,7 @@ vi.mock("@legendapp/list/keyboard", async () =>
 vi.mock("react-native-keyboard-controller", async () =>
   (await import("./legend-list-native.ts")).keyboardController(),
 );
+vi.mock("../src/host/index.ts", () => ({ APP_VERSION: "0.2.4" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("../src/system-sheet.ts", () => ({
   dismissSheet: () => {},
@@ -150,9 +153,11 @@ vi.mock("../src/screens/TaskInfo.tsx", () => ({
   TaskInfo: ({ status }: { status: ReactNode }) =>
     createElement("View", { testID: "task-info" }, status),
 }));
+vi.mock("../src/components/RoutineEditor.tsx", () => ({ RoutineEditor: "RoutineEditor" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
+vi.mock("../src/components/WidgetCard.tsx", () => ({ WidgetCard: "WidgetCard" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/ChatBackdrop.tsx", () => ({ ChatBackdrop: "ChatBackdrop" }));
 vi.mock("../src/components/icons.tsx", () => ({

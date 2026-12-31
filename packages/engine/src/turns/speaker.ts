@@ -250,7 +250,8 @@ export function stamped(
     return { ...event, payload: { ...event.payload, speaker: who } };
   const message = event.kind === "message.sent" && event.payload.byClient === true;
   const routine =
-    (kind === "checkin.create" && event.kind === "checkin.created") ||
+    ((kind === "checkin.create" || kind === "checkin.team.create") &&
+      event.kind === "checkin.created") ||
     (event.kind === "checkin.changed" && isSender(event.payload.speaker));
   if (!message && !routine) return event;
   const speaker = {
@@ -877,7 +878,7 @@ export function chatSpeaker(
   const known = words.some((each) => each.allowed !== null);
   const allowed = known ? lowest(words, "manage") : null;
   // As `carriedFrom` says of what a turn hands on: all of it is known to be that person's, or not.
-  // So must the name be: a team renamed since the chat began has it from nobody the record names.
+  // So must the name be: where the chat isn't called as its team is, nobody the record names gave it.
   const named = called === state.task(taskId)?.title;
   const unproven =
     person !== null && !(named && state.namedFrom(taskId, person) && state.allFrom(taskId, person));

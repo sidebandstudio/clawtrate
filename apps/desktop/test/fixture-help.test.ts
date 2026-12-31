@@ -41,4 +41,14 @@ describe("the fixture connection", () => {
       canManage: false,
     });
   });
+
+  it("#2066: a late Read again leaves Help closed in the fixture", async () => {
+    const bridge = await fixtureBridge({});
+    await bridge.invoke({ type: "helpCheck" });
+    expect(bridge.getState().help?.status).toBe("ready");
+    await bridge.invoke({ type: "helpClose" });
+    expect(bridge.getState().help).toBeNull();
+    await bridge.invoke({ type: "helpReadAgain" });
+    expect(bridge.getState().help).toBeNull();
+  });
 });

@@ -13,12 +13,18 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Settings, type SettingsSection } from "../src/Settings.tsx";
 
-type Renderer = { update(element: unknown): void; unmount(): void };
+type Instance = {
+  children: (Instance | string)[];
+  props: Record<string, unknown>;
+  findAllByProps(props: Record<string, unknown>): Instance[];
+};
+type Renderer = { root: Instance; update(element: unknown): void; unmount(): void };
 // The renderer the phone app's tests use, taken from where it is installed.
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as { create(element: unknown): Renderer; act(work: () => Promise<void> | void): Promise<void> };
-// Settings reads where focus is and looks for its controls; there is no page here.
+// Settings reads where focus is, looks for its controls and hears the window hide; there is no
+// page here.
 const hadDocument = "document" in globalThis;
 beforeAll(() => {
   if (!hadDocument)
@@ -27,6 +33,8 @@ beforeAll(() => {
       activeElement: null,
       getElementById: () => null,
       querySelector: () => null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
     };
 });
 afterAll(() => {
@@ -74,7 +82,7 @@ async function engineWithWork() {
     invoke: (command: never) => viewer.apply(parseBridgeCommand(command) as never),
   } as unknown as ClawtrateBridge;
   /** Settings opened on `section` (and a subscription's page), as the shell opens it. */
-  const settings = (section: SettingsSection, initialAccount: string | null = null) => {
+  const settings = (section: SettingsSection | null, initialAccount: string | null = null) => {
     const state = me.client.state as ClawtrateState;
     return createElement(BridgeProvider, {
       bridge,
@@ -91,10 +99,23 @@ async function engineWithWork() {
       }),
     });
   };
-  const open = async (section: SettingsSection = "accounts", account: string | null = null) => {
+  const open = async (
+    section: SettingsSection | null = "accounts",
+    account: string | null = null,
+  ) => {
     await act(async () => {
       tree = create(settings(section, account));
     });
+    await settle();
+  };
+  /** Another page chosen in Settings' list. */
+  const choose = async (name: string) => {
+    const text = (node: Instance | string): string =>
+      typeof node === "string" ? node : node.children.map(text).join("");
+    const item = tree!.root
+      .findAllByProps({ className: "b-nav-item" })
+      .find((each) => text(each) === name)!;
+    await act(async () => (item.props.onClick as () => void)());
     await settle();
   };
   const redraw = (section: SettingsSection = "accounts") =>
@@ -121,7 +142,7 @@ async function engineWithWork() {
     if (whileShown) await redraw();
     await settle();
   };
-  return { me, work, open, close, redraw, reconnect, viewer };
+  return { me, work, open, choose, close, redraw, reconnect, viewer };
 }
 
 describe("Settings › Providers on the engine: one look at the agents per opening (#2677)", () => {
@@ -181,10 +202,23 @@ describe("Settings › Providers on the engine: one look at the agents per openi
     at.viewer.dispose();
   });
 
+  it("#6766: opened directly, on General, Settings looks at no agent; Providers chosen next looks once, and General again not at all", async () => {
+    const at = await engineWithWork();
+    let from = sentCount(at.me);
+    await at.open(null);
+    expect(looksSince(at.me, from)).toEqual({ plain: 0, named: 0 });
+    await at.choose("Providers");
+    expect(looksSince(at.me, from)).toEqual({ plain: 1, named: 1 });
+    from = sentCount(at.me);
+    await at.choose("General");
+    expect(looksSince(at.me, from)).toEqual({ plain: 0, named: 0 });
+    at.viewer.dispose();
+  });
+
   it("opened on another section: its one plain look on opening stays as it was, and no subscription is looked at", async () => {
     const at = await engineWithWork();
     const from = sentCount(at.me);
-    await at.open("general");
+    await at.open("appearance");
     expect(looksSince(at.me, from)).toEqual({ plain: 1, named: 0 });
     at.viewer.dispose();
   });

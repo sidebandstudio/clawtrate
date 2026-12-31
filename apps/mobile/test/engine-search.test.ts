@@ -6,19 +6,22 @@
 // the engine nothing, and no credential drawn. The rest of Search is in search-screen.test.ts.
 // Every name and text is invented.
 
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { MAX_SEARCH_QUERY_CHARS, type BridgeCommand } from "@clawtrate/core";
 import { createElement, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { waitForScreen as settle, stubAnimationFrames } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { bot } from "../../../packages/engine-client/test/engine.ts";
+import { bot, stamp } from "../../../packages/engine-client/test/engine.ts";
 import { PAUSE_MS, SAY_AFTER_MS } from "../../../packages/ui/src/search/rules.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
+import { createArrangements } from "../src/arrangements.ts";
 import { countedHolds } from "../src/holds.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
-import { Search } from "../src/screens/Search.tsx";
+import { Search, type SearchTarget } from "../src/screens/Search.tsx";
 import { FONTS } from "../src/theme/index.ts";
 import { drawOver, engineChat } from "./fixtures/engine-chat.ts";
 import { sleep, until } from "./fixtures/waits.ts";
@@ -102,6 +105,7 @@ const ASK = "Is the disk full?";
 const REPLY = "Clear the transcode cache in the grotto.";
 
 beforeEach(() => {
+  native.window.fontScale = 1;
   native.announced = [];
   native.focused = [];
   native.reduceMotion = false;
@@ -114,9 +118,10 @@ beforeEach(() => {
  * the week"; `more` is a message of yours sent there too. Search drawn over it, with the app's
  * counted holds and its scrubbing with SECRET known.
  */
-async function searchOn(more?: string) {
+async function searchOn(more?: string, names?: { name: string; label: string }) {
   const chat = await engineChat([[{ type: "say", pieces: [REPLY] }], []], {
     label: "Disk almost full",
+    ...names,
   });
   const send = (text: string) =>
     chat.session.apply({
@@ -138,7 +143,9 @@ async function searchOn(more?: string) {
   const holds = countedHolds((command) => chat.session.apply(command));
   const secrets = createSecrets();
   secrets.learn("deviceToken:wss://test", JSON.stringify({ token: SECRET }));
+  const arrangements = createArrangements({ get: () => null, set: () => {} });
   const runtime = chat.runtime({
+    arrangements,
     send: ((command: BridgeCommand) => {
       chat.commands.push(command);
       return holds.apply(command);
@@ -148,22 +155,24 @@ async function searchOn(more?: string) {
     redactExcerpt: secrets.excerpt,
   });
   const cancelled: number[] = [];
+  const opened: SearchTarget[] = [];
   const renderer = await drawOver(
     chat,
     (state) =>
       createElement(Search, {
         state,
+        seen: {},
         kept: null,
         now: Date.now(),
         covered: false,
         onCancel: () => void cancelled.push(1),
-        onOpen: () => {},
+        onOpen: (target) => void opened.push(target),
       }),
     { runtime, dark: true, createNodeMock },
   );
   /** The engine's message searches this phone asked for. */
   const searches = () => chat.sent("messages.search");
-  return { chat, renderer, cancelled, searches };
+  return { chat, renderer, cancelled, searches, arrangements, opened };
 }
 
 const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn(), measureInWindow: () => {} };
@@ -207,9 +216,7 @@ describe("the search screen on the engine", () => {
       returnKeyType: "search",
       autoCorrect: false,
       autoComplete: "off",
-      keyboardAppearance: "dark",
     });
-    // The scopes are a segmented control: All, Messages, Bots, All chosen first.
     const scopes = renderer.root.findByType("Picker" as never);
     expect(scopes.props.selection).toBe("all");
     expect(
@@ -220,17 +227,99 @@ describe("the search screen on the engine", () => {
       ["All", [{ modifier: "tag", args: ["all"] }]],
       ["Messages", [{ modifier: "tag", args: ["messages"] }]],
       ["Bots", [{ modifier: "tag", args: ["bots"] }]],
+      ["Unread", [{ modifier: "tag", args: ["unread"] }]],
     ]);
     expect(startsWith(renderer, "search-group-")).toEqual([]);
     expect(all(renderer, "search-status")).toEqual([]);
     const hint = one(renderer, "search-empty");
-    expect(textOf(hint)).toBe("Search bots, tasks, links and messages.");
+    expect(textOf(hint)).toBe("Search bots, tasks, messages, files, links and routines.");
     expect(hint.props.style).toMatchObject({ flex: 1, justifyContent: "center" });
     // The hint centres in the room the keyboard leaves, and moves with it (#2060).
     const padding = renderer.root.findByType(KeyboardPadding);
     expect(padding.findAll((node) => node === hint)).toHaveLength(1);
     await press(one(renderer, "search-cancel"));
     expect(cancelled).toEqual([1]);
+  });
+
+  it("#8228: All finds file paths and routine names and opens them without reading file contents", async () => {
+    const { chat, renderer, opened } = await searchOn();
+    const { botId, home, me } = chat;
+    const folder = join(home, "bots", botId, "Plans");
+    mkdirSync(folder);
+    writeFileSync(join(folder, "garden.txt"), "Water the lawn.");
+    writeFileSync(join(folder, "other.txt"), "Garden");
+    let id = "";
+    await act(async () => {
+      const made = await chat.session.apply({
+        type: "createRoutine",
+        key: "draft",
+        stamp: stamp(me.client),
+        input: {
+          botId,
+          name: "Gárden check",
+          text: "Water the lawn.",
+          schedule: { kind: "every", everyMs: 3600000, expr: null, tz: null, at: null, name: null },
+          target: "isolated",
+          delivery: "none",
+        },
+      });
+      if (made.status !== "saved") throw new Error("Routine not saved");
+      id = made.routine.id;
+    });
+    await type(renderer, "garden");
+    expect(chat.sent("bot.workspace.search")).toEqual([]);
+    await settle(
+      () =>
+        all(renderer, "search-group-files").length === 1 &&
+        all(renderer, "search-group-routines").length === 1,
+    );
+    expect(options(renderer)).toEqual([
+      "File Plans/garden.txt, Otto",
+      "Routine Gárden check, Otto, on. Opens routine.",
+    ]);
+    const file = one(renderer, `search-option-file:${botId}:Plans/garden.txt`);
+    expect(textOf(file)).toBe("garden.txtPlans · Otto");
+    await press(file);
+    await press(one(renderer, `search-option-routine:${id}`));
+    expect(opened).toEqual([
+      { kind: "file", botId, path: "Plans/garden.txt" },
+      { kind: "routine", botId, id },
+    ]);
+    expect(chat.sent("bot.workspace.file")).toEqual([]);
+  });
+
+  it("#6366: lifting off an unread result without opening it leaves its mark alone", async () => {
+    const { chat, renderer, searches, arrangements } = await searchOn();
+    const { key, me, session } = chat;
+    await act(async () => {
+      await session.apply({ type: "closeSession", key });
+      await session.apply({
+        type: "markTask",
+        key,
+        unread: true,
+        opened: false,
+        stamp: stamp(me.client),
+      });
+      await until(() => chat.task().unreadMarker != null);
+    });
+    const before = chat.sent("task.mark");
+    const follow = vi.spyOn(me.client, "follow");
+    await act(async () =>
+      renderer.root.findByType("Picker" as never).props.onSelectionChange("unread"),
+    );
+    const id = `search-option-task:${key}`;
+    const gateway = me.client.state.connection.gatewayId!;
+    const hide = (hidden: boolean) =>
+      act(async () => arrangements.change(gateway, { op: "hide", botId: chat.botId, hidden }));
+    await hide(true);
+    expect(all(renderer, id)).toHaveLength(0);
+    await hide(false);
+    await act(async () => one(renderer, id).props.onPressIn({ nativeEvent: {} }));
+    expect(follow).toHaveBeenCalledWith(key, true);
+    await press(one(renderer, "search-cancel"));
+    expect(searches()).toEqual([]);
+    expect(chat.sent("task.mark")).toEqual(before);
+    expect(chat.task().unread).toBe(true);
   });
 
   it("filters bots and task titles at once, and asks the engine for messages once typing pauses", async () => {
@@ -283,6 +372,35 @@ describe("the search screen on the engine", () => {
     const match = title.find((node) => String(node.type) === "Text" && textOf(node) === "almost");
     expect(Object.assign({}, ...title.props.style).fontFamily).toBe(FONTS.medium);
     expect(Object.assign({}, ...match.props.style).fontFamily).toBe(FONTS.strong);
+  });
+
+  it("#1985: large Search results wrap bot and task names at spaces and keep the match across words", async () => {
+    native.window.fontScale = 3.1;
+    const name = "Trail Watercolourillustrations";
+    const label = `Check ${name}`;
+    const { chat, renderer } = await searchOn(undefined, { name, label });
+    await type(renderer, "ail water");
+
+    for (const [key, title, weight] of [
+      [`bot:${chat.botId}`, name, FONTS.medium],
+      [`task:${chat.key}`, label, FONTS.strong],
+    ] as const) {
+      const row = one(renderer, `search-option-${key}`);
+      expect(row.props.accessibilityRole).toBe("button");
+      expect(row.props.accessibilityLabel).toContain(title);
+      expect(row.findAll((node) => isHost(node) && node.props.accessible)).toHaveLength(0);
+      const words = row.findAll(
+        (node) => String(node.type) === "Text" && node.props.numberOfLines === 1,
+      );
+      expect(words.map(textOf)).toEqual(title.split(" "));
+      for (const word of words) expect(word.props.ellipsizeMode).toBe("tail");
+      const marks = row.findAll(
+        (node) =>
+          String(node.type) === "Text" &&
+          Object.assign({}, ...node.props.style).fontFamily === weight,
+      );
+      expect(marks.map(textOf)).toEqual(["ail", "Water"]);
+    }
   });
 
   it("Bots asks the engine nothing, and shows only bots", async () => {

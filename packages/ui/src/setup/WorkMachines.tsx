@@ -4,23 +4,33 @@
 // bots and ends in Remove, whose sheet says which bots need a subscription chosen on the engine's
 // computer. Add a computer makes the code another computer joins with.
 import type { WorkCode, WorkMachine } from "@clawtrate/core";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { runsComputer } from "../access.ts";
 import { decidesItself } from "../bots/decides-itself.ts";
 import { Dialog } from "../bots/Dialog.tsx";
+import { hasAskRule } from "../bots/rule-words.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { agentWord } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
-import { clockTime } from "../format.ts";
-import { KEY_WORDS, keyLine, MakeNewKey, makesKeyHere } from "../EngineKey.tsx";
+import { clockTime, hereOf } from "../format.ts";
+import {
+  askedAgain,
+  KEY_WORDS,
+  keyLine,
+  keyUnreadable,
+  MakeNewKey,
+  makesKeyHere,
+} from "../EngineKey.tsx";
 import { ChevronIcon } from "../icons.tsx";
+import { useExpired } from "../PhoneCodeSheet.tsx";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { PAGE_TITLE } from "../settings/parts.tsx";
 import { ServerIcon } from "./machine-icons.tsx";
 import { ENGINE_PROGRAM, MACHINES_WORDS as W } from "./machine-words.ts";
-import { lastSeen } from "./PairedDevices.tsx";
+import { lastSeen } from "./paired-devices.ts";
+import { runWarning } from "./work-runs.ts";
 
 /** What the row's end, and its grey line at phone width, say of it. */
 export const workState = (machine: WorkMachine): { tone?: "ok"; word: string } =>
@@ -95,6 +105,7 @@ export function WorkPage({
   /** Leaves Settings, for a bot's own. */
   onClose: () => void;
 }) {
+  const bridge = useBridge();
   const bots = useBotsOn(machine);
   const { botsElsewhere, connection, engineAgents, accounts } = useClawtrateState();
   const decides = (botId: string) => {
@@ -110,7 +121,9 @@ export function WorkPage({
               <span className="settings-card-title other-wrap">
                 {W.twoConnected(machine.name)}.
               </span>
-              <small>{W.twoConnectedLine(machine.name)}</small>
+              <small>
+                {W.twoConnectedLine(machine.name, hereOf(connection, bridge.info.setup?.platform))}
+              </small>
             </span>
           ) : machine.connected ? (
             <State tone="ok" word={W.connectedWord} />
@@ -132,7 +145,12 @@ export function WorkPage({
               </div>
             ) : (
               bots.map((bot) => {
-                const line = W.botLine(bot.permissions, bot.routinesOn, decides(bot.id));
+                const line = W.botLine(
+                  bot.permissions,
+                  bot.routinesOn,
+                  decides(bot.id),
+                  hasAskRule(bot),
+                );
                 return (
                   <div key={bot.id} className="settings-card-row mh-row">
                     <button
@@ -169,9 +187,24 @@ export function WorkPage({
 }
 
 /**
+ * What Remove's sheet says of a run it can interrupt. What it opened with is read out as the sheet's
+ * description; once that changes, what comes is read out by itself, the same words again included.
+ */
+export function RunWarning({ lineId, warning }: { lineId: string; warning: string | undefined }) {
+  const [described, setDescribed] = useState(warning);
+  if (described !== undefined && described !== warning) setDescribed(undefined);
+  if (warning === undefined) return null;
+  return (
+    <p id={lineId} className="mh-remove-warning" role={warning === described ? undefined : "alert"}>
+      {warning}
+    </p>
+  );
+}
+
+/**
  * Remove: it takes effect at once, while the computer is away too, and chooses no subscription.
  * Every bot that works there needs one chosen on the engine's computer: nothing chosen before
- * counts (`machine.gone`).
+ * counts (`machine.gone`). A run in progress there can be interrupted, so that is said first.
  */
 export function WorkRemoveSheet({
   machine,
@@ -185,7 +218,9 @@ export function WorkRemoveSheet({
   onClose: () => void;
 }) {
   const bridge = useBridge();
-  const { botsElsewhere } = useClawtrateState();
+  const state = useClawtrateState();
+  const { botsElsewhere } = state;
+  const warning = runWarning(state, machine);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const rows = useBotsOn(machine);
@@ -218,8 +253,13 @@ export function WorkRemoveSheet({
     <Dialog
       kind="confirm"
       labelledBy="work-remove-title"
-      describedBy={line ? "work-remove-line" : undefined}
-      onClose={onClose}
+      describedBy={
+        [warning && "work-remove-run", line && "work-remove-line"].filter(Boolean).join(" ") ||
+        undefined
+      }
+      onClose={() => {
+        if (!busy) onClose();
+      }}
       testId="work-machine-remove"
       fallbackFocus={PAGE_TITLE}
       role="alertdialog"
@@ -228,6 +268,7 @@ export function WorkRemoveSheet({
         <h2 id="work-remove-title" tabIndex={-1}>
           {W.removeCodeTitle(machine.name, home)}
         </h2>
+        <RunWarning lineId="work-remove-run" warning={warning} />
         {line && <p id="work-remove-line">{line}</p>}
         {rows.length > 0 && (
           <div className="facts settings-card mh-work-bots" data-testid="work-remove-bots">
@@ -247,7 +288,7 @@ export function WorkRemoveSheet({
           </p>
         )}
         <div className="b-actions">
-          <button type="button" className="button" data-b-focus onClick={onClose}>
+          <button type="button" className="button" data-b-focus disabled={busy} onClick={onClose}>
             {W.cancel}
           </button>
           <button
@@ -293,23 +334,28 @@ export function AddPage({
   const [code, setCode] = useState<WorkCode | null>(null);
   const [asking, setAsking] = useState(false);
   const [askingKey, setAskingKey] = useState(false);
-  const { copied, copy } = useCopied();
   const make = () => {
     if (asking) return;
     setAsking(true);
+    // What stopped the last ask goes while this one runs, so the same answer is said again.
+    setCode(null);
     bridge
       .invoke({ type: "workCode" })
       .catch(() => ({ kind: "failed" }) as const)
       .then((answer) => {
         setAsking(false);
-        setCode(answer);
+        setCode(askedAgain(code, answer));
       });
   };
-  const made = code?.kind === "made" ? code : null;
+  const issued = code?.kind === "made" ? code : null;
+  const expired = useExpired(issued?.expiresAt ?? 0) && issued !== null;
+  const made = expired ? null : issued;
   const command = made && joinCommand(made);
   const noKey = code?.kind === "no-key" ? code : null;
   // Only the person at the engine's own computer makes its key again.
   const makesKey = noKey !== null && makesKeyHere(bridge.info, connection, botHomes);
+  const unreadable = makesKey && keyUnreadable(noKey);
+  const main = useRef<HTMLButtonElement>(null);
   return (
     <div className="settings-cards mh-cards" data-testid="add-computer">
       <div className="facts settings-card" data-testid="work-code">
@@ -324,6 +370,8 @@ export function AddPage({
                   ? keyLine(noKey)
                   : KEY_WORDS.there[noKey.why](noKey.why === "gone" ? homeAtStart : home)}
               </small>
+            ) : expired ? (
+              <small role="status">{FIRST_RUN_WORDS.expired}</small>
             ) : made ? (
               <small>{W.goodOnce(clockTime(made.expiresAt))}</small>
             ) : (
@@ -335,25 +383,32 @@ export function AddPage({
               type="button"
               className="button"
               data-variant="primary"
+              ref={main}
               aria-disabled={asking || undefined}
-              onClick={makesKey && !asking ? () => setAskingKey(true) : make}
+              onClick={makesKey && !unreadable ? () => setAskingKey(true) : make}
             >
-              {asking ? W.making : makesKey ? KEY_WORDS.make : code ? W.tryAgain : W.makeCode}
+              {asking
+                ? W.making
+                : makesKey && !unreadable
+                  ? KEY_WORDS.make
+                  : code && !expired
+                    ? W.tryAgain
+                    : W.makeCode}
             </button>
           )}
         </div>
+        {unreadable && (
+          <div className="settings-card-row other-actions">
+            <button type="button" className="button" onClick={() => setAskingKey(true)}>
+              {KEY_WORDS.make}
+            </button>
+          </div>
+        )}
         {made && (
           <div className="settings-card-row mh-work-code">
             <div className="fr-code" data-face="code">
               <code data-testid="work-code-text">{made.code}</code>
-              <button
-                type="button"
-                className="button"
-                data-variant="primary"
-                onClick={() => void copy(made.code)}
-              >
-                <CopyFace copied={copied}>{FIRST_RUN_WORDS.copy}</CopyFace>
-              </button>
+              <CopyWorkCode code={made.code} />
             </div>
             {command === null ? (
               <small>{W.noAddress(homeAtStart)}</small>
@@ -379,10 +434,20 @@ export function AddPage({
       {askingKey && (
         <MakeNewKey
           here={connection.computer ?? "this Mac"}
+          after={main}
           onMade={make}
           onClose={() => setAskingKey(false)}
         />
       )}
     </div>
+  );
+}
+
+function CopyWorkCode({ code }: { code: string }) {
+  const { copied, copy } = useCopied();
+  return (
+    <button type="button" className="button" data-variant="primary" onClick={() => void copy(code)}>
+      <CopyFace copied={copied}>{FIRST_RUN_WORDS.copy}</CopyFace>
+    </button>
   );
 }

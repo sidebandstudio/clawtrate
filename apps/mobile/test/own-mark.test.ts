@@ -38,6 +38,9 @@ import { ThemeContext, themeFor } from "../src/theme/index.ts";
 const copied = vi.hoisted(() => [] as string[]);
 const WINDOW = vi.hoisted(() => ({ fontScale: 1, width: 390, height: 844 }));
 
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
@@ -61,6 +64,12 @@ vi.mock("react-native-safe-area-context", () => ({
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("expo-clipboard", () => ({
   setStringAsync: async (text: string) => !!copied.push(text),
+}));
+// What Copy loads may reach the app's runtime, whose iOS host doesn't load in Node.
+vi.mock("../src/host/index.ts", () => ({
+  createIosHost: () => {
+    throw new Error("the unit tests start no iOS host");
+  },
 }));
 
 const PROGRAM = "/opt/clawtrate/bin/clawtrate-engine";

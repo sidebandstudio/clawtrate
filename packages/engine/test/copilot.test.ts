@@ -432,9 +432,7 @@ describe("GitHub Copilot, offered", () => {
   });
 
   it("a turn it refuses for want of a sign-in says to run its own sign-in", async () => {
-    expect(signInNeededLine("copilot")).toBe(
-      "GitHub Copilot isn't signed in. Sign in to it in Settings, then try again.",
-    );
+    expect(signInNeededLine("copilot")).toBe("GitHub Copilot isn't signed in.");
   });
 });
 

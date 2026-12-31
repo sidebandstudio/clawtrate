@@ -224,6 +224,36 @@
   color: var(--text-muted);
 }
 
+/* Held for its bot team's chat: its words, then the next step under them. */
+.r-recovery {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.r-recovery p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.r-recovery [role="status"] p:first-child {
+  color: var(--warn);
+}
+
+.r-recovery p + p {
+  margin-top: var(--space-1);
+}
+
+.r-recovery [data-tone="danger"] {
+  color: var(--danger);
+}
+
+.r-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .r-unread {
   display: flex;
   flex-wrap: wrap;
@@ -273,6 +303,16 @@
   display: block;
   font-size: var(--text-sm);
   color: var(--text-faint);
+}
+
+.r-view .r-next dd {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: var(--space-2) 0;
+  overflow: visible;
 }
 
 .r-older {
@@ -341,6 +381,14 @@
   color: var(--text-muted);
 }
 
+.r-next-answer {
+  overflow-wrap: anywhere;
+}
+
+.r-latest-chat {
+  margin: var(--space-2) 4px 0;
+}
+
 .r-view .b-note {
   margin-bottom: var(--space-4);
 }
@@ -384,6 +432,16 @@
   justify-content: space-between;
   gap: var(--space-3);
   color: var(--text);
+}
+
+.r-helper-chat {
+  min-width: 0;
+  max-width: 58%;
+}
+
+.r-helper-chat span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .r-row [data-tone="warn"],
@@ -499,6 +557,11 @@
   color: var(--danger);
 }
 
+.r-row-note[data-tone="plain"],
+.r-run-note[data-tone="plain"] {
+  color: var(--text);
+}
+
 .r-tz-line {
   display: flex;
   align-items: center;
@@ -577,18 +640,31 @@
     width: min(1040px, calc(100vw - 48px));
   }
 
-  .r-fields,
-  .r-timing {
-    gap: var(--space-4) var(--space-8);
-  }
-
+  /* Keep the schedule in one place when a bot change replaces the model row.
+     The optional Model and Files rows collapse with their spacing when absent. */
   .r-fields {
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr auto;
+    gap: 0 var(--space-8);
+  }
+
+  .r-fields > .r-field {
+    grid-row: 3;
     grid-template-rows: auto 1fr;
+    margin-top: var(--space-4);
+  }
+
+  .r-fields > .r-model {
+    grid-row: 2;
+  }
+
+  .r-fields > .r-files {
+    grid-row: 4;
   }
 
   .r-timing {
-    grid-area: 1 / 2 / 3;
+    grid-area: 1 / 2 / -1;
+    gap: var(--space-4) var(--space-8);
     position: relative;
   }
 
@@ -598,10 +674,6 @@
     inset: 0 auto 0 calc(-1 * var(--space-4));
     width: 1px;
     background: var(--border);
-  }
-
-  .r-fields > .r-field {
-    grid-template-rows: auto 1fr;
   }
 
   .r-fields textarea.input {
@@ -614,16 +686,84 @@
   }
 }
 
-.r-timing {
-  container-type: inline-size;
-}
-
 .r-timing .r-more {
   margin-top: 0;
 }
 
 .r-field .r-hint {
   margin: 0;
+}
+
+.r-files {
+  outline: none;
+}
+
+.r-files-body,
+.r-file-list {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.r-files-body:empty {
+  display: none;
+}
+
+.r-file-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.r-file-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  font-size: var(--text-sm);
+}
+
+.r-file-list li > .icon {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.r-file-list li[data-lost] > .icon {
+  color: var(--danger);
+}
+
+.r-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.r-file-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  font-size: var(--text-sm);
+}
+
+.r-file-choice .button[data-size="sm"] {
+  height: auto;
+  min-height: 30px;
+  max-width: 100%;
+  padding-block: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.r-file-choice p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.r-file-add {
+  justify-self: start;
 }
 
 .r-inline {
@@ -694,6 +834,10 @@
   background: var(--bg-bubble);
   font-size: var(--text-sm);
   line-height: 1.5;
+}
+
+.r-model .r-locked {
+  margin: 0;
 }
 
 .r-locked code {
@@ -966,6 +1110,11 @@
   color: var(--text-faint);
 }
 
+/* The zone of the row's time is never cut short. */
+.r-schedule .r-row-zone {
+  white-space: normal;
+}
+
 .r-schedule .r-row[data-paused="true"] .r-row-main {
   color: var(--text-muted);
 }
@@ -1024,6 +1173,26 @@
   color: var(--warn);
 }
 
+/* Keep the outcome visible on a narrow row. */
+.r-schedule .r-done {
+  white-space: normal;
+}
+
+.r-schedule .r-missed {
+  color: var(--text-muted);
+}
+
+/* Its button goes under its words where both don't fit on a line. */
+.r-missed,
+.r-held {
+  flex-wrap: wrap;
+}
+
+.r-missed > span,
+.r-held > span {
+  flex: 1 1 220px;
+}
+
 .r-schedule .r-tz-line {
   margin-top: var(--space-4);
 }
@@ -1073,6 +1242,11 @@
 
 .r-history .r-row-line {
   white-space: nowrap;
+}
+
+/* When a run was due and what it waits for, whole at every width. */
+.r-history .r-row-line[data-waits] {
+  white-space: normal;
 }
 
 .r-history .r-older {
@@ -1383,8 +1557,31 @@
   color: var(--text-muted);
 }
 
+/* A skipped run: dimmed, with "Skipped" right behind its name. */
+.r-event[data-skipped] :is(strong, .r-event-time) {
+  color: var(--text-faint);
+}
+
+.r-event[data-skipped] .avatar {
+  opacity: 0.5;
+}
+
+.r-event[data-skipped] small {
+  flex: none;
+  max-width: none;
+  margin: 0 auto 0 0;
+}
+
 .r-event [data-tone="danger"] {
   color: var(--danger);
+}
+
+.r-event [data-tone="warn"] {
+  color: var(--warn);
+}
+
+.r-event[data-past="true"] .r-event-text small {
+  white-space: normal;
 }
 
 .r-free {
@@ -1610,9 +1807,29 @@
 
 .r-editor-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+/* The fields scroll first. Leave room to scroll even the longest roster at high zoom. */
+.r-editor-foot .r-next-answer {
+  flex: 0 0 100%;
+  margin: 0;
+  max-height: 50dvh;
+  overflow-y: auto;
+}
+
+.r-next-answer .link-button + .link-button {
+  margin-left: 6px;
+}
+
+/* A link's touch area is taller than its line: with room for it under the last one, a line that
+   fits doesn't scroll. */
+[data-input="touch"] .r-editor-foot .r-next-answer {
+  margin-bottom: -10px;
+  padding-bottom: 14px;
 }
 
 .r-editor-foot .b-actions {
@@ -1620,6 +1837,7 @@
 }
 
 .r-foot-hint {
+  flex: 1 1 90px;
   font-size: 12.5px;
   color: var(--text-faint);
   text-wrap: balance;
@@ -1766,6 +1984,16 @@
 }
 
 @container main (max-width: 520px) {
+  .r-view .facts > .r-next {
+    display: block;
+    padding-top: var(--space-2);
+  }
+
+  .r-view .r-next dd {
+    text-align: left;
+    justify-content: space-between;
+  }
+
   .r-view {
     --r-edge: 17px;
     --r-row: 72px;
@@ -1870,7 +2098,7 @@
     display: none;
   }
 
-  .r-event[data-waits] small,
+  .r-event:is([data-waits], [data-skipped]) small,
   .r-event .r-event-text small {
     display: block;
   }
@@ -1878,6 +2106,10 @@
   .r-event strong {
     flex: 1;
     font-size: 14px;
+  }
+
+  .r-event[data-skipped] strong {
+    flex: 0 1 auto;
   }
 
   .r-week {
@@ -1903,6 +2135,26 @@
   }
 }
 
+/* On a small phone the skipped date needs the avatar's column too. Keep the
+   avatar below the time until the narrowest layout leaves it out. */
+@container main (365px < width <= 430px) {
+  .r-schedule .r-row-main:has(.r-row-skip) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: 1fr 1fr;
+    grid-auto-flow: column;
+    row-gap: 4px;
+  }
+
+  .r-schedule .r-row-main:has(.r-row-skip) .r-face {
+    justify-self: center;
+  }
+
+  .r-schedule .r-row-main:has(.r-row-skip) :is(.r-row-text, .r-row-chevron) {
+    grid-row: span 2;
+  }
+}
+
 @container main (max-width: 365px) {
   .r-view {
     --r-edge: 13px;
@@ -1925,25 +2177,19 @@
   }
 }
 
-@container (max-width: 440px) {
-  /* Every few hours or minutes: Repeats takes the row, so its choice reads whole, and the number
-     and its unit sit side by side under it. */
-  .r-pair:has(.r-unit) {
-    grid-template-columns: 1fr;
-  }
+/* Let the interval fields wrap by their own width. A size container on the
+   schedule can leave its controls with no layout when the bot changes. */
+.r-pair:has(.r-unit) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 214px), 1fr));
+}
 
-  .r-inline:has(.r-unit) {
-    flex-wrap: nowrap;
-  }
+.r-inline:has(.r-unit) {
+  flex-wrap: nowrap;
 }
 
 @media (max-width: 576px) {
   .r-pair.r-ident {
     grid-template-columns: minmax(0, 1fr) minmax(110px, 40%);
-  }
-
-  .r-editor-foot {
-    flex-wrap: wrap;
   }
 }
 

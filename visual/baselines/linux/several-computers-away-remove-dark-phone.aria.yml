@@ -4,10 +4,11 @@
   - heading "mac-mini" [level=3]
   - text: Over SSH Connected
   - button "Switch to mac-mini": Switch
+  - paragraph: No bots yet
   - button "Remove Clawtrate from mac-mini…"
   - alertdialog "Remove Clawtrate from mac-mini?":
     - heading "Remove Clawtrate from mac-mini?" [level=2]
-    - paragraph: Clawtrate stops there and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.
+    - paragraph: Clawtrate and its bots stop there, including any bot that's working, and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.
     - button "Cancel"
     - button "Remove"
   - status

@@ -157,6 +157,29 @@ export function rememberModelChange(change: Omit<ModelChange, "id">): void {
   notify();
 }
 
+/** Takes from `waiting` the changes made by `until`, in their order; one still ahead holds back none. */
+export function changesDue<Change extends { at: number }>(
+  waiting: Change[],
+  until: number,
+): Change[] {
+  const due = waiting.filter((change) => change.at <= until);
+  if (due.length > 0) waiting.splice(0, Infinity, ...waiting.filter((change) => change.at > until));
+  return due;
+}
+
+/**
+ * Just after the last the engine said of the task, in its time: where the line of a change that
+ * didn't go through stands. This device's clock may be off.
+ */
+export function afterLast(
+  state: Pick<ClawtrateState, "tasksByBot" | "transcripts">,
+  target: Pick<TaskModelTarget, "key" | "botId">,
+): number {
+  const row = state.tasksByBot[target.botId]?.find((each) => each.key === target.key);
+  const last = state.transcripts[target.key]?.items.findLast((item) => item.timestamp !== null);
+  return Math.max(row?.updatedAt ?? 0, last?.timestamp ?? 0) + 1;
+}
+
 /** The changes made on this gateway and target, to this task in this session, oldest first. */
 export function changesHere(
   all: readonly ModelChange[],
@@ -230,6 +253,28 @@ export function modelChangeWords(
     return `Model changed to ${patch.model}${followed ? `, how hard it thinks to ${effortWord}` : ""}${next}`;
   }
   return `${EFFORT_LABEL} changed to ${effortWord}${next}`;
+}
+
+/** Whether a change's answer never came, or no read after it showed it: nobody knows if it took. */
+export const unsure = (error: unknown): boolean =>
+  error instanceof Error &&
+  (error.name === "OutcomeUnknownError" || /didn't confirm|^Couldn't confirm/.test(error.message));
+
+/**
+ * The grey line of a change that didn't go through, for a person who has left the place it was made
+ * in: the chat's messages go on under the old model, so the chat says it. `reason` is the refusal's
+ * words as they may be shown.
+ */
+export function modelChangeFailed(patch: TaskModelPatch, error: unknown, reason: string): string {
+  const what =
+    patch.fastMode !== undefined
+      ? "fast mode"
+      : patch.model !== undefined
+        ? "the model"
+        : "how hard it thinks";
+  return unsure(error)
+    ? `Couldn't confirm the change to ${what}`
+    : `Couldn't change ${what}: ${reason}`;
 }
 
 /** The changes kept now (for tests). */

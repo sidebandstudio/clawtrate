@@ -2,7 +2,7 @@
 // it reads from disk. Follow their imports to check the job's path list.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { plan, WINDOWS_PATHS, WINDOWS_PACKAGE_PATHS } from "../.github/scripts/ci-plan.ts";
@@ -20,7 +20,7 @@ type Step = {
   env?: Record<string, string>;
   "timeout-minutes"?: number;
 };
-type Job = { if?: string; "runs-on"?: string; steps: Step[] };
+type Job = { if?: string; "runs-on"?: string; "timeout-minutes"?: number; steps: Step[] };
 const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
   jobs: Record<string, Job>;
 };
@@ -28,9 +28,9 @@ const jobs = [
   ["windows", WINDOWS_PATHS],
   ["windows-package", WINDOWS_PACKAGE_PATHS],
 ] as const;
-/** The windows job, and the one that runs its longest check beside it. */
+const halves = ["windows", "windows-engine"] as const;
 const stepsOf = (name: string) =>
-  [name, ...(name === "windows" ? ["windows-probe"] : [])].flatMap(
+  (name === "windows" ? [...halves, "windows-probe"] : [name]).flatMap(
     (each) => workflow.jobs[each]!.steps,
   );
 const windowsSteps = jobs.flatMap(([name]) => stepsOf(name));
@@ -83,7 +83,7 @@ const STEPS: { step: string; uses: string[] }[] = [
   },
   {
     // What the files import is held to the job's paths by the #312 check below.
-    step: "vitest run .windows.test.",
+    step: "vitest run @files",
     uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
   },
   { step: "actions/cache", uses: [] },
@@ -286,6 +286,16 @@ function windowsOnly(file: string, text: string): { line: number; name: string }
   return gates;
 }
 
+/** The test files that `file` opens by a path of its own, `new URL("./x", import.meta.url)`. */
+const opened = (file: string): string[] =>
+  [
+    ...readFileSync(join(ROOT, file), "utf8").matchAll(
+      /new URL\(\s*"(\.{1,2}\/[^"]+)",\s*import\.meta\.url,?\s*\)/g,
+    ),
+  ]
+    .map(([, path]) => posix.join(posix.dirname(file), path!))
+    .filter((path) => /(^|\/)test\//.test(path));
+
 describe("the windows job's gate", () => {
   it("runs the job when the changes job says so", () => {
     for (const [name] of jobs)
@@ -445,29 +455,48 @@ describe("the windows job's gate", () => {
     ).toEqual([]);
   });
 
-  it("#312: the windows job runs every *.windows.test.ts file whole, and starts for it and its test helpers", () => {
-    const steps = workflow.jobs.windows!.steps.filter((each) =>
-      each.run?.includes("vitest run .windows.test."),
-    );
-    expect(steps).toHaveLength(1);
-    const step = steps[0]!;
-    expect(step.run).toBe(
-      [
-        `$files = @(git ls-files -- ":(glob)**/*.windows.test.*")`,
-        `pnpm exec vitest run .windows.test. --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\\windows-files.json"`,
-        `$ran = Get-Content -Raw "$env:RUNNER_TEMP\\windows-files.json" | ConvertFrom-Json`,
-        `if ($files.Count -eq 0 -or $ran.testResults.Count -ne $files.Count -or -not $ran.success -or $ran.numPassedTests -ne $ran.numTotalTests) {`,
-        `  throw "Expected every case of the $($files.Count) *.windows.test files to run and pass on Windows; $($ran.numPassedTests) of $($ran.numTotalTests) cases in $($ran.testResults.Count) files passed."`,
-        `}`,
-        ``,
-      ].join("\n"),
-    );
-    expect(step).not.toHaveProperty("if");
-    expect(step).not.toHaveProperty("continue-on-error");
-    expect(step).not.toHaveProperty("env");
+  it("#312: the two Windows jobs run each tracked *.windows.test file exactly once", () => {
+    const files = tracked(":(glob)**/*.windows.test.*");
+    const selected = halves.flatMap((name) => {
+      const job = workflow.jobs[name]!;
+      expect(job.if).toBe("needs.changes.outputs.windows == 'true'");
+      expect(job["runs-on"]).toBe("windows-2025");
+      expect(job).not.toHaveProperty("continue-on-error");
+      const steps = job.steps.filter((step) => step.run?.includes("vitest run @files"));
+      expect(steps, name).toHaveLength(1);
+      const step = steps[0]!;
+      // Ask Git for the files using the workflow's own pathspecs.
+      const specs = [...step.run!.split("\n")[0]!.matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
+      expect(specs.length).toBeGreaterThan(0);
+      expect(step.run).toBe(
+        [
+          `$files = @(git -c core.quotePath=false ls-files -- ${specs.map((spec) => `"${spec}"`).join(" ")})`,
+          `if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { throw "Could not list Windows tests." }`,
+          `pnpm exec vitest run @files --maxWorkers=1 --testTimeout=60000 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\\windows-files.json"`,
+          `$ran = Get-Content -Raw "$env:RUNNER_TEMP\\windows-files.json" | ConvertFrom-Json`,
+          `if ($ran.testResults.Count -ne $files.Count -or -not $ran.success -or $ran.numPassedTests -ne $ran.numTotalTests) {`,
+          `  throw "Expected every case of the $($files.Count) *.windows.test files to run and pass on Windows; $($ran.numPassedTests) of $($ran.numTotalTests) cases in $($ran.testResults.Count) files passed."`,
+          `}`,
+          ``,
+        ].join("\n"),
+      );
+      expect(step).not.toHaveProperty("if");
+      expect(step).not.toHaveProperty("continue-on-error");
+      expect(step).not.toHaveProperty("env");
+      const picked = tracked(...specs);
+      expect(picked.length).toBeGreaterThan(0);
+      if (name === "windows-engine")
+        expect(picked).toEqual(files.filter((file) => file.startsWith("packages/engine/")));
+      return picked;
+    });
+    expect(selected.sort()).toEqual(files.sort());
+  });
+
+  it("#312: both Windows jobs start for new files and their test helpers", () => {
     const starts = (file: string) =>
       ["pull_request", "merge_group"].every((event) => plan({ event, files: [file] }).plan.windows);
     expect(starts("packages/engine/test/any.windows.test.ts")).toBe(true);
+    expect(starts("apps/desktop/test/any.windows.test.ts")).toBe(true);
     // Their helpers in a test folder. Like the job's other steps, it leaves shared package code,
     // such as packages/core, to the lists' own reasons.
     const files = tracked(":(glob)**/*.windows.test.ts");
@@ -475,6 +504,37 @@ describe("the windows job's gate", () => {
       [...reached(files, { packages: true })]
         .filter((file) => /(^|\/)test\//.test(file))
         .filter((file) => !starts(file)),
+      "A change to these doesn't start the windows job. Add them to WINDOWS_PATHS in .github/scripts/ci-plan.ts",
+    ).toEqual([]);
+  });
+
+  it.each(halves)(
+    "#6313: %s has 15 minutes for the *.windows.test.ts files and 35 for the job",
+    (name) => {
+      const { steps, "timeout-minutes": limit } = workflow.jobs[name]!;
+      const step = steps.find((each) => each.run?.includes("vitest run @files"));
+      expect(step?.["timeout-minutes"]).toBe(15);
+      expect(limit).toBe(35);
+    },
+  );
+
+  it("#2110: the windows job starts for each test file that a *.windows.test.ts file opens by its path", () => {
+    const starts = (file: string) =>
+      ["pull_request", "merge_group"].every((event) => plan({ event, files: [file] }).plan.windows);
+    const read = reached(tracked(":(glob)**/*.windows.test.ts"), { packages: true });
+    const found = new Set<string>();
+    // What a file opened so opens is walked too, and what a TypeScript one imports: the loop goes on
+    // with what it adds. A path put together at run time isn't seen.
+    for (const file of read) {
+      if (!/(^|\/)test\//.test(file)) continue;
+      for (const path of opened(file)) {
+        found.add(path);
+        for (const each of reached([path], { packages: true })) read.add(each);
+      }
+    }
+    expect([...found]).toContain("packages/agents/test/acp/fake-kiro.mjs");
+    expect(
+      [...read].filter((file) => /(^|\/)test\//.test(file) && !starts(file)),
       "A change to these doesn't start the windows job. Add them to WINDOWS_PATHS in .github/scripts/ci-plan.ts",
     ).toEqual([]);
   });

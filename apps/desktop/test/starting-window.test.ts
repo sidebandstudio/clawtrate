@@ -14,35 +14,50 @@ import {
 } from "../src/main/starting-window.ts";
 
 /** A start followed from now, with every window it opened. */
-function followed() {
+function followed(hasRecord = true) {
   vi.useFakeTimers();
   onTestFinished(() => void vi.useRealTimers());
   const icon = join(tempDir("starting-window-"), "icon.png");
   writeFileSync(icon, "a picture");
-  const windows: { heard: Map<string, (event?: unknown) => void>; shows: number; gone: boolean }[] =
-    [];
+  const windows: {
+    heard: Map<string, (event?: unknown) => void>;
+    shows: number;
+    /** Shown with the keyboard left where it was. */
+    quiet: number;
+    gone: boolean;
+  }[] = [];
   let ending = false;
+  let inFront = true;
   const open = () => {
     const heard = new Map<string, (event?: unknown) => void>();
-    const one = { heard, shows: 0, gone: false };
+    const one = { heard, shows: 0, quiet: 0, gone: false };
     windows.push(one);
     const hear = (name: string, listener: () => void) => heard.set(name, listener);
     return {
       on: hear,
       once: hear,
       show: () => void (one.shows += 1),
-      isVisible: () => one.shows > 0,
+      showInactive: () => void (one.quiet += 1),
+      isVisible: () => one.shows + one.quiet > 0,
       isDestroyed: () => one.gone,
       destroy: () => void (one.gone = true),
       loadURL: () => Promise.resolve(),
     } as unknown as BrowserWindow;
   };
   return {
-    slow: slowStart(open, icon, () => ending),
+    slow: slowStart(
+      open,
+      icon,
+      () => ending,
+      hasRecord,
+      () => inFront,
+    ),
     windows,
     /** The windows that stand now. */
     standing: () => windows.filter((each) => !each.gone).length,
     end: () => void (ending = true),
+    /** The person is in Clawtrate, or in another app. */
+    goTo: (app: "Clawtrate" | "another") => void (inFront = app === "Clawtrate"),
   };
 }
 
@@ -84,6 +99,16 @@ describe("the small window while a start takes long", () => {
     expect(long.windows).toHaveLength(1);
   });
 
+  it("#5901: a first start, with no chats to get ready, shows none however long it takes", () => {
+    const { slow, windows } = followed(false);
+    slow.opened();
+    vi.advanceTimersByTime(SLOW_START_MS * 10);
+    slow.opened();
+    expect(windows).toHaveLength(0);
+    expect(slow.shown()).toBe(false);
+    slow.through(null);
+  });
+
   it("#5901: opening Clawtrate again brings the same window to the front", () => {
     const { slow, windows } = followed();
     slow.opened();
@@ -95,6 +120,19 @@ describe("the small window while a start takes long", () => {
     slow.opened();
     expect(windows[0]!.shows).toBe(2);
     expect(windows).toHaveLength(1);
+  });
+
+  it("#5901: it leaves the keyboard with another app that is in front, and takes it once Clawtrate is opened again", () => {
+    const { slow, windows, goTo } = followed();
+    slow.opened();
+    // The person goes on writing elsewhere while it loads.
+    vi.advanceTimersByTime(SLOW_START_MS);
+    goTo("another");
+    windows[0]!.heard.get("ready-to-show")!();
+    expect(windows[0]).toMatchObject({ shows: 0, quiet: 1 });
+    goTo("Clawtrate");
+    slow.opened();
+    expect(windows[0]).toMatchObject({ shows: 1, quiet: 1 });
   });
 
   it("#5901: a start at login shows it only once the person opens Clawtrate", () => {
@@ -138,6 +176,8 @@ describe("the small window while a start takes long", () => {
       () => win as unknown as BrowserWindow,
       none,
       () => false,
+      true,
+      () => true,
     );
     slow.opened();
     expect(() => vi.advanceTimersByTime(SLOW_START_MS)).not.toThrow();

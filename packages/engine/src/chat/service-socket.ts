@@ -3,6 +3,7 @@
 // its own key, over the service's address too, so what it signs for one address is good at no other.
 import {
   CHAT_FRAME_MAX_BYTES,
+  CHAT_OUTDATED,
   CHAT_PROTOCOL,
   chatEnginePath,
   chatSignInText,
@@ -34,6 +35,8 @@ export const CHAT_RETRY_FIRST_MS = 1_000;
 export const CHAT_RETRY_MAX_MS = 60_000;
 /** The longest wait once the service answers and doesn't take the sign-in: each try costs it work. */
 export const CHAT_REFUSED_MAX_MS = 10 * 60_000;
+/** The shortest wait once the service says that this engine is too old: only an update helps. */
+export const CHAT_OUTDATED_MS = 60 * 60_000;
 /** A connection has to last this long before the next cut starts the waits from the first again. */
 export const CHAT_STEADY_MS = 30_000;
 /** How often it looks whether the computer slept or its network changed. */
@@ -79,7 +82,7 @@ export interface ChatSocketOptions {
   /** What the service has of this engine, before anything else on a new connection. */
   ready: (ready: ChatReadyHeard) => void;
   heard: (frame: ChatHeard) => void;
-  /** It can be reached now, or no longer. */
+  /** It can be reached now, or no longer, or it says that this engine is too old. */
   changed: () => void;
   log?: ((line: string) => void) | undefined;
   /** What the computer's network looks like; another answer than the last means it changed. */
@@ -116,6 +119,8 @@ export class ChatSocket {
   #wait = CHAT_RETRY_FIRST_MS;
   /** Whether the service was there the last time, and this engine never got in. */
   #refused = false;
+  /** Whether the service said that this engine is too old, and hasn't taken it since. */
+  #outdated = false;
   #retry: (() => void) | undefined;
   #look: (() => void) | undefined;
   #heard = 0;
@@ -131,6 +136,11 @@ export class ChatSocket {
   /** Whether the service has taken this engine's sign-in and is still there. */
   get reachable(): boolean {
     return this.#on;
+  }
+
+  /** Whether this engine has to be updated before the service takes it. */
+  get outdated(): boolean {
+    return this.#outdated;
   }
 
   /** Connects when there is something to connect for, and leaves when there no longer is. */
@@ -162,6 +172,7 @@ export class ChatSocket {
     this.#retry?.();
     this.#retry = undefined;
     this.#wait = CHAT_RETRY_FIRST_MS;
+    this.#outdated = false;
     const socket = this.#socket;
     if (socket !== undefined) {
       this.#gone(socket);
@@ -234,7 +245,12 @@ export class ChatSocket {
           this.#pinged = now;
           socket.ping();
         }
-      } else if (now - last >= 3 * CHAT_LOOK_MS || networkThen !== network) this.retry();
+      } else if (
+        // Neither makes an engine that is too old a newer one.
+        !this.#outdated &&
+        (now - last >= 3 * CHAT_LOOK_MS || networkThen !== network)
+      )
+        this.retry();
     });
   }
 
@@ -262,9 +278,12 @@ export class ChatSocket {
     let signed = false;
     // Every failure also closes the socket, which is where each is handled.
     socket.on("error", () => {});
-    socket.on("close", () => {
+    socket.on("close", (code) => {
       late();
+      const told = code === CHAT_OUTDATED && this.#socket === socket && !this.#outdated;
+      if (told) this.#outdated = true;
       this.#gone(socket);
+      if (told) this.#options.changed();
     });
     socket.on("pong", () => (this.#heard = clock.now()));
     socket.on("message", (data, binary) => {
@@ -285,7 +304,8 @@ export class ChatSocket {
         const { nonce, protocol, t } = frame;
         if (
           t !== "hello" ||
-          protocol !== CHAT_PROTOCOL ||
+          // A newer service decides itself whether it goes on speaking this version.
+          !(typeof protocol === "number" && protocol >= CHAT_PROTOCOL) ||
           frame.origin !== origin ||
           typeof nonce !== "string" ||
           !/^[\w-]{22,128}$/.test(nonce)
@@ -312,6 +332,7 @@ export class ChatSocket {
       late();
       this.#on = true;
       this.#refused = false;
+      this.#outdated = false;
       if (this.#wait > CHAT_RETRY_MAX_MS) this.#wait = CHAT_RETRY_FIRST_MS;
       this.#since = this.#pinged = clock.now();
       this.#options.ready({
@@ -344,7 +365,9 @@ export class ChatSocket {
   #later(): void {
     // A little apart, so the engines a service let go of don't all come back together.
     const most = this.#refused ? CHAT_REFUSED_MAX_MS : CHAT_RETRY_MAX_MS;
-    const wait = Math.min(this.#wait, most) * (0.75 + Math.random() / 4);
+    const wait = this.#outdated
+      ? CHAT_OUTDATED_MS * (1 + Math.random() / 4)
+      : Math.min(this.#wait, most) * (0.75 + Math.random() / 4);
     this.#wait = Math.min(this.#wait * 2, most);
     this.#retry = this.#options.clock.after(wait, () => {
       this.#retry = undefined;

@@ -88,6 +88,7 @@ const takes = (
 
 /** The tools a person knows by what they do, as "asks again before" and "may" say them. */
 const TOOL_USES: Readonly<Record<string, readonly [string, string]>> = {
+  Read: ["reading any file", "read any file"],
   WebSearch: ["searching the web", "search the web"],
   WebFetch: ["opening web pages", "open web pages"],
   Agent: ["starting helpers", "start helpers"],
@@ -124,6 +125,16 @@ function doing(action: AllowedAction): Doing {
     return {
       ...{ before, may, back: `${before.charAt(0).toUpperCase()}${before.slice(1)}` },
       ...(known === undefined && tool !== action.tool && { whole: action.tool }),
+    };
+  }
+  if (action.kind === "read_folder" || action.kind === "read_file") {
+    const what =
+      action.kind === "read_folder" ? "files in this folder and its subfolders" : "this file";
+    return {
+      before: "reading " + what,
+      may: "read " + what,
+      back: "Reading " + what,
+      whole: action.path,
     };
   }
   const command = action.command.trim();
@@ -266,8 +277,10 @@ export const ACCESS_SETTINGS: Readonly<Record<string, SettingEntry>> = {
         to.every((each) => patterns.includes(each));
       if (!adds) return undefined;
       const doing = cleanText(askedDoing(patterns[0]!), COMMAND_CHARS);
-      // Under the line, in small: the rule it still needs to hold.
-      const holds = setToHold(patterns[0]!, bot.rules, [...bot.askFirst, ...to], bot.name);
+      // Under the line, in small: the rule it still needs to hold. The bot runs as it says this, and
+      // no bot runs with programs on its list and its program not asking before them.
+      const asksPrograms = [...bot.askFirst, ...to].includes("shell");
+      const holds = setToHold(patterns[0]!, bot.rules, asksPrograms, bot.name);
       return {
         // The engine asks about its own tools at each call; its program is told as a run starts.
         said: () =>

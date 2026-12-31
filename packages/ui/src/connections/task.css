@@ -41,6 +41,21 @@
   flex: 0 1 236px;
 }
 
+/* Too narrow for a whole word beside the row's name: the menu goes under it. */
+@media (max-width: 359px) {
+  .cx-task .sp-row:has(.cx-pick) {
+    flex-wrap: wrap;
+  }
+
+  .cx-task .sp-value:has(> .cx-pick) {
+    flex-basis: 100%;
+  }
+
+  .cx-task .sp-value > .cx-pick {
+    flex: 1;
+  }
+}
+
 .cx-task-for {
   overflow-wrap: anywhere;
 }

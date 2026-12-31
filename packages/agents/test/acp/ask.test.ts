@@ -198,6 +198,16 @@ describe("F-777: a question of an agent that speaks ACP", () => {
     expect(acp.sentOf("session/delete")).toHaveLength(0);
   });
 
+  it("#6070: fails at a tool call right behind its answer too", async () => {
+    const { asking, acp } = adapter();
+    const asked = asking.askOnce!(input);
+    const { id } = await prompted(acp);
+    acp.say("Amber.");
+    acp.send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    acp.update({ sessionUpdate: "tool_call", toolCallId: "call-1", title: "Run ls" });
+    await expect(asked).rejects.toThrow("Scripted began to use a tool, so its answer is not used");
+  });
+
   it("refuses a permission request, fails, and ends the program", async () => {
     const { asking, acp } = adapter();
     const asked = asking.askOnce!(input);

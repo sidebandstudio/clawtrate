@@ -32,6 +32,7 @@ import {
   isOwnCopy,
   KEPT_MS,
   keptUntil,
+  NO_SPACE_LINE,
   removeCopies,
   removeExpired,
   restoreSeam,
@@ -43,6 +44,7 @@ import {
   ATTEMPT_FILE,
   backFromNewer,
   CLOSED_MS,
+  EARLIER_ANSWERS_FOUND,
   HOME_LOCK,
   markOpened,
   MAX_FAILED_STARTS,
@@ -70,7 +72,7 @@ import {
 } from "../src/start.ts";
 import { sendBack } from "../src/update.ts";
 import { killedAt, WAIT_MS } from "./held-start-kill.ts";
-import { BEFORE_LAST_MIGRATION, othersKept } from "./helpers.ts";
+import { BEFORE_LAST_MIGRATION, noRoomToMigrate, othersKept } from "./helpers.ts";
 import { freePort, manualClock, owner, SECRET } from "./socket.ts";
 
 const BEFORE = SCHEMA_VERSION - 1;
@@ -275,7 +277,7 @@ describe("a start that migrates", () => {
     const reason = (await status(home)).detail as string;
     expect(out.join("")).toBe(
       // Started by hand, not by its service: no command restarts it, so none is said.
-      `The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed and has left its record as it was before the update. The last failure: ${reason} To go back to the version before, run \`clawtrate-engine update --back\`.\n`,
+      `The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed. Its record was put back. The last failure: ${reason} To go back to the version before, run \`clawtrate-engine update --back\`.\n`,
     );
     out.length = 0;
     expect(await runStatus({ ...asked, argv: [...asked.argv, "--json"] })).toBe(1);
@@ -334,7 +336,7 @@ describe("a start that migrates", () => {
     expect(await runStatus({ argv: ["--home", home], personHome: home, platform, stdout })).toBe(1);
     const reason = (await status(home)).detail as string;
     expect(out.join("")).toBe(
-      `The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed and has left its record as it was before the update. The last failure: ${reason} To try again once the cause is fixed, run \`clawtrate-engine service install\`. To go back to the version before, run \`clawtrate-engine update --back\`.\n`,
+      `The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed. Its record was put back. The last failure: ${reason} To try again once the cause is fixed, run \`clawtrate-engine service install\`. To go back to the version before, run \`clawtrate-engine update --back\`.\n`,
     );
   });
 
@@ -1004,6 +1006,114 @@ describe("an engine held closed past its copy's date", () => {
   });
 });
 
+describe("a disk that is full while a start changes the record", () => {
+  const full = { code: "NO_SPACE", message: NO_SPACE_LINE };
+  /** No room for the file a restore makes from its copy, until what it gives is called. */
+  function noRoomToPutBack(): () => void {
+    const copy = fs.copyFileSync;
+    const free = () => {
+      fs.copyFileSync = copy;
+      syncBuiltinESMExports();
+    };
+    fs.copyFileSync = () => {
+      throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+    };
+    syncBuiltinESMExports();
+    onTestFinished(free);
+    return free;
+  }
+
+  it("#5907: says there is not enough space, leaves the record as it was, and opens once there is", async () => {
+    const { home, record, before } = oldHome();
+    const free = noRoomToMigrate();
+    for (let failure = 1; failure <= MAX_FAILED_STARTS; failure += 1) {
+      await expect(startEngine(options(home, { clock: manualClock() }))).rejects.toMatchObject(
+        full,
+      );
+      expect(readAttempt(home)).toMatchObject({ failures: failure, reason: NO_SPACE_LINE });
+    }
+    // The one that holds says it too.
+    const held = await startEngine(options(home, { clock: manualClock() }));
+    onTestFinished(() => held.close());
+    expect(await status(home)).toMatchObject({
+      reason: "held",
+      why: "failing",
+      detail: NO_SPACE_LINE,
+    });
+    await held.close();
+    free();
+    // With the note of what the start found, which it writes before it migrates.
+    const found = JSON.stringify({ key: EARLIER_ANSWERS_FOUND, value: "0" });
+    expect(rowsAt(record)).toEqual({ ...before, meta: [...before.meta!, found].sort() });
+    const clock = manualClock();
+    const again = startEngine(options(home, { clock }));
+    await until(home, "settling");
+    clock.advance(CLOSED_MS);
+    await (await again).close();
+    expect(markAt(record)).toBe(SCHEMA_VERSION);
+    expect(readAttempt(home)).toBeUndefined();
+  });
+
+  it("#5907: says so when it can't put the record back, over what failed first, and keeps the copy", async () => {
+    const { home, record, before } = oldHome();
+    const taken = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => taken.close(() => resolve())));
+    const { port } = taken.address() as { port: number };
+    const free = noRoomToPutBack();
+    const start = () => startEngine(options(home, { clock: manualClock(), ...heldTo(port) }));
+    // Three that fail on the port and can't put it back, then those that have to before they hold.
+    for (let press = 1; press <= MAX_FAILED_STARTS + 2; press += 1) {
+      await expect(start()).rejects.toMatchObject(full);
+      expect(readAttempt(home)).toMatchObject({
+        failures: Math.min(press, MAX_FAILED_STARTS),
+        reason: NO_SPACE_LINE,
+      });
+      expect(schemaAt(record)).toBe(SCHEMA_VERSION);
+      expect(markAt(record)).toBe(BEFORE);
+      expect(isOwnCopy(home, readAttempt(home)!.copy)).toBe(true);
+    }
+    free();
+    const held = await start();
+    onTestFinished(() => held.close());
+    expect(await status(home)).toMatchObject({ reason: "held", why: "failing", schema: BEFORE });
+    await held.close();
+    expect(rowsAt(record)).toEqual(before);
+  });
+
+  it("#5907: says so at a start of the version before that has no room to put it back", () => {
+    const { home, record, before } = oldHome();
+    endedStarts(home, 1);
+    const free = noRoomToPutBack();
+    const older = { version: "1.0.0", reads: BEFORE, now: 2 };
+    expect(() => openForStart(home, older)).toThrow(expect.objectContaining(full));
+    expect(schemaAt(record)).toBe(SCHEMA_VERSION);
+    free();
+    expect(backAt(home, older)).toBe("restored");
+    expect(rowsAt(record)).toEqual(before);
+  });
+
+  it("#5907: leaves a start that changes nothing its own error on a full disk", () => {
+    const { home, record } = oldHome();
+    openDatabase(record).close();
+    const db = new DatabaseSync(record);
+    markOpened(db, SCHEMA_VERSION);
+    db.close();
+    const error = Object.assign(new Error("database or disk is full"), { errcode: 13 });
+    const { exec } = DatabaseSync.prototype;
+    vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (sql.startsWith("CREATE TABLE IF NOT EXISTS meta")) throw error;
+      exec.call(this, sql);
+    });
+    onTestFinished(() => void vi.restoreAllMocks());
+    expect(() => openForStart(home, { version: "2.0.0", now: 1 })).toThrow(error);
+    expect(readAttempt(home)).toBeUndefined();
+  });
+});
+
 describe("a copy written over in its place, or put there with a second name of its own", () => {
   for (const how of ["written over in place", "replaced with a second name of its own"] as const) {
     it(`is never put back, and never removed: ${how}`, () => {
@@ -1097,6 +1207,52 @@ describe("a restore stopped after it carried things over, before it replaced the
     renameSync(join(home, "theirs"), join(home, temp.name));
     removeCopies(home);
     expect(readFileSync(join(home, temp.name), "utf8")).toBe("another file");
+  });
+});
+
+describe("a restore while the record's write-ahead file can't be folded in", () => {
+  /** SQLite answers that it was busy, and throws nothing, until what it gives is called. */
+  function busy(): () => void {
+    const { prepare } = DatabaseSync.prototype;
+    const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (!sql.includes("wal_checkpoint")) return prepare.call(this, sql);
+      return { get: () => ({ busy: 1, log: 4, checkpointed: 0 }) } as never;
+    });
+    onTestFinished(() => void spy.mockRestore());
+    return () => void spy.mockRestore();
+  }
+
+  it("#7351: is put off by the version before, with nothing moved, and done at its next start", () => {
+    const { home, record, before } = oldHome();
+    endedStarts(home, 1);
+    const attempt = readAttempt(home)!;
+    const free = busy();
+    const older = { version: "1.0.0", reads: BEFORE, now: 2 };
+    expect(() => openForStart(home, older)).toThrow("not in its one file yet");
+    expect(readdirSync(home).filter((name) => name.startsWith("record.after"))).toEqual([]);
+    expect([schemaAt(record), isOwnCopy(home, attempt.copy)]).toEqual([SCHEMA_VERSION, true]);
+    expect(readAttempt(home)).toEqual(attempt);
+    free();
+    expect(backAt(home, older)).toBe("restored");
+    expect(rowsAt(record)).toEqual(before);
+  });
+
+  it("#7351: is put off by a version that failed three times, and done at a later start, which holds", () => {
+    const { home, record, before } = oldHome();
+    endedStarts(home);
+    const free = busy();
+    const again = { version: "2.0.0", now: 9 };
+    expect(() => openForStart(home, again)).toThrow("not in its one file yet");
+    expect(schemaAt(record)).toBe(SCHEMA_VERSION);
+    free();
+    const held = openForStart(home, again);
+    held.db.close();
+    held.lock.release();
+    expect(held.mode).toBe("held");
+    expect(rowsAt(record)).toEqual(before);
   });
 });
 

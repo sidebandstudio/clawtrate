@@ -185,6 +185,15 @@ describe("the preload's haptic call", () => {
       expect(send).not.toHaveBeenCalled();
     }
   });
+
+  it("#6091: on a Mac and on Windows the page says which chat is on screen", async () => {
+    for (const system of ["darwin", "win32"]) {
+      const { api, send } = await preloadOn(system);
+      api.chatOnScreen!("plan");
+      expect(send).toHaveBeenCalledExactlyOnceWith("clawtrate:chat-on-screen", "plan");
+    }
+    expect((await preloadOn("linux")).api.chatOnScreen).toBeUndefined();
+  });
 });
 
 describe.runIf(process.platform === "darwin")(

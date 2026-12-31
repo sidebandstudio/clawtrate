@@ -27,7 +27,8 @@ export const WORKTREES_FROM = "2.1.337";
 
 /**
  * The oldest version tried where the hook answers for each command of a skill
- * (`PreSkillShellCommand`). A bot whose rules refuse commands runs none of a skill's on an older one.
+ * (`PreSkillShellCommand`). A bot whose rules refuse commands, or that asks before each, runs none of
+ * a skill's on an older one.
  */
 export const SKILL_COMMANDS_FROM = "2.1.358";
 

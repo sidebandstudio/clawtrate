@@ -75,9 +75,7 @@ export function TableChart({
   return (
     <div className="table-chart" data-testid="table-chart" onKeyDown={onKeyDown}>
       <ChartControls head={head} kinds={kinds} choice={choice} onChoice={onChoice} />
-      {data.left > 0 && (
-        <p className="reader-why">{CHART_WORDS.cut(data.rows.length, data.left)}</p>
-      )}
+      {data.left > 0 && <p className="reader-why">{CHART_WORDS.cut(data)}</p>}
       {hasValues(data) ? (
         <ChartDrawing data={data} name={name} onLeave={onLeave} />
       ) : (

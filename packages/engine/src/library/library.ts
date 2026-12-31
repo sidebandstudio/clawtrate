@@ -19,7 +19,14 @@ import {
   SKILL_NAME_REFUSED,
 } from "../bots/skill-edits.ts";
 import { keepShared } from "../bots/changes.ts";
-import { createCopies, type LibraryCopies } from "./copies.ts";
+import {
+  createCopies,
+  inShort,
+  isOwnReason,
+  LIBRARY_OWN_KEPT,
+  libraryOnUnchecked,
+  type LibraryCopies,
+} from "./copies.ts";
 import {
   LIBRARY_SKILL_FILES_MAX,
   givesWay,
@@ -76,8 +83,10 @@ export interface SkillStanding {
   current: boolean;
   /** It changed its copy, which it keeps: null when that isn't known. */
   changed: boolean | null;
-  /** Why the bot's last run didn't bring it, when it hasn't come since: one sentence. */
+  /** Why the last run could not put the skill in place or remove it. */
   left?: string;
+  /** The name on the copy we couldn't remove, if the shared skill has since been renamed. */
+  copyName?: string;
 }
 
 /** A file to keep: its path in the skill, its bytes and whether it runs. */
@@ -200,6 +209,8 @@ export function createLibrary(options: {
   /** The store of the bytes: `library/` in the engine's home. */
   store: FileStore;
   now: () => number;
+  /** Does what clears away once a copied engine's bots work here (`copied.ts`). */
+  later?(work: () => void): void;
 }): Library {
   const { record, botsRoot, store, now } = options;
   const rows: LibraryRows = record.libraryRows();
@@ -232,7 +243,8 @@ export function createLibrary(options: {
       .filter((id) => botId === undefined || id === botId);
   /**
    * The bots whose own skill of the name gives way, or a refusal naming those a person hasn't said it
-   * for. One that is the shared one in every file asks nothing.
+   * for. One that is the shared one in every file asks nothing. Refused too while a folder can't be
+   * looked in: nobody can say yes to what isn't known, and a run may not look again.
    */
   const givingWay = (
     botIds: readonly string[],
@@ -244,6 +256,11 @@ export function createLibrary(options: {
     if (asks.length > 0 && !archiveOwn) {
       const names = asks.map((botId) => record.view((state) => state.bot(botId))!.name);
       throw new OwnSkillRefusal(libraryOwnSkill(names, skill.name), asks);
+    }
+    for (const { botId, has } of own) {
+      if (typeof has !== "object") continue;
+      const { name } = record.view((state) => state.bot(botId))!;
+      throw new LibraryRefusal(libraryOnUnchecked(name, has.unchecked));
     }
     return own.filter(({ has }) => has !== undefined).map(({ botId }) => botId);
   };
@@ -365,9 +382,14 @@ export function createLibrary(options: {
     }
   };
   // What a crash left between bytes and record, and text past its time.
-  tidy();
-  const timer = setInterval(tidy, LIBRARY_CLEAN_EVERY_MS);
-  timer.unref();
+  let timer: NodeJS.Timeout | undefined;
+  const keepTidy = () => {
+    if (!record.isOpen) return;
+    tidy();
+    timer = setInterval(tidy, LIBRARY_CLEAN_EVERY_MS).unref();
+  };
+  if (options.later) options.later(keepTidy);
+  else keepTidy();
   const copies = createCopies({ record, rows, botsRoot, store, now });
   /**
    * A call that changes what bots share: with a team, kept as a change of each bot it reaches, but
@@ -405,7 +427,8 @@ export function createLibrary(options: {
     readers: {
       // The skills, by name, with their files and how each stands with each bot; `deleted` lists the
       // deleted, with the bots each was on for: none to who may not bring one back, so that an app
-      // that reads all its lists at once still gets the others. `botId` tells of that bot alone.
+      // that reads all its lists at once still gets the others; `left` is told them in short. `botId`
+      // tells of that bot alone.
       "library.skills": looking(function* (payload, caller) {
         const deleted = payload.deleted === true;
         if (deleted && !bringsBack(caller)) return { skills: [] };
@@ -415,11 +438,14 @@ export function createLibrary(options: {
         const [listed, switched] = [rows.list(deleted), rows.switchedOn()];
         const room = copies.lookRoom();
         const skills = [];
+        const failures = new Map(bots.map((id) => [id, rows.leftFor(id)]));
         for (const { files, ...skill } of listed) {
           const main = mainText(files);
           const on = bots.filter((botId) => switched.get(skill.id)?.includes(botId));
           const standing: SkillStanding[] = [];
-          for (const botId of deleted ? [] : bots) {
+          for (const botId of bots) {
+            const removal = failures.get(botId)?.[skill.id];
+            if (deleted && !removal) continue;
             // Asked in the step that looks in the folder: the bot's run may start between two.
             const copy = rows.copy(skill.id, botId);
             const none = copy.has === null && copy.placing === null;
@@ -434,30 +460,55 @@ export function createLibrary(options: {
             // On its way now, what kept it out before says nothing.
             const comes = copy.placing?.id === copy.now.id;
             const waits = copy.on && !current && !comes && changed !== true;
-            const left = waits ? copies.leftWhy(botId, copy) : undefined;
-            standing.push({ botId, on: copy.on, current, changed, ...(left && { left }) });
+            const left = !copy.on ? removal : waits ? copies.leftWhy(botId, copy) : undefined;
+            const copyName = !copy.on && left ? copy.has?.name : undefined;
+            standing.push({
+              botId,
+              on: copy.on,
+              current,
+              changed,
+              ...(left && { left: bringsBack(caller) ? left : inShort(left) }),
+              // As the run said it. `library.own` says it as it is now.
+              ...(left && isOwnReason(left) && { leftOwn: true as const }),
+              ...(copyName && copyName !== skill.name && { copyName }),
+            });
             yield;
           }
           skills.push({
             ...skill,
             files: files.map(({ path, size, executable }) => ({ path, size, executable })),
             on: deleted ? [] : on,
-            ...(deleted ? { wasOn: on } : { bots: standing }),
+            ...(deleted && { wasOn: on }),
+            ...((!deleted || standing.length > 0) && { bots: standing }),
             description: main === null ? "" : splitSkill(main).description,
           });
           yield;
         }
         return { skills };
       }),
-      // Each bot's own skills, or one bot's: none that is a copy of a shared one.
-      "library.own": looking(function* (payload) {
+      // Each bot's own skills, or one bot's: none that is a copy of a shared one. `waiting`: those still
+      // in its archive though the shared one they stood aside for no longer keeps them there, and why:
+      // the paths, and what a deleted skill was called, only for who may bring that one back.
+      "library.own": looking(function* (payload, caller) {
         const botId = payload.botId === undefined ? undefined : text(payload, "botId");
         const bots = botsHere(botId);
         if (botId !== undefined && bots.length === 0) throw new LibraryRefusal(NO_SUCH_BOT);
         const room = copies.lookRoom();
         const skills = [];
-        for (const each of bots) skills.push(...(yield* copies.own(each, room)));
-        return { skills };
+        const waiting = [];
+        for (const each of bots) {
+          skills.push(...(yield* copies.own(each, room)));
+          for (const one of copies.ownWaiting(each)) {
+            if (bringsBack(caller)) {
+              waiting.push(one);
+              continue;
+            }
+            const { skillId, name } = one;
+            const known = rows.skill(skillId).deleted ? {} : { skillId, name };
+            waiting.push({ botId: each, ...known, why: LIBRARY_OWN_KEPT });
+          }
+        }
+        return { skills, ...(waiting.length > 0 && { waiting }) };
       }),
       // One skill as a version holds it, its current one unless named: `text` is its `SKILL.md`.
       "library.skill": answer((payload, caller) => {
@@ -637,7 +688,16 @@ export function createLibrary(options: {
       }),
       // Off every bot at once, kept with its switches until `library.restore` or its text goes.
       "library.delete": change((payload, caller) => {
-        rows.remove(text(payload, "skillId"), caller?.from, now());
+        rows.remove(
+          text(payload, "skillId"),
+          caller?.from,
+          now(),
+          payload.versionId === undefined ? undefined : text(payload, "versionId"),
+        );
+        return {};
+      }),
+      "library.delete-checked": change((payload, caller) => {
+        rows.remove(text(payload, "skillId"), caller?.from, now(), text(payload, "versionId"));
         return {};
       }),
       "library.restore": change((payload, caller) => {

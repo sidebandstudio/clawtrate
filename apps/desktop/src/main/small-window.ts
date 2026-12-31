@@ -66,18 +66,20 @@ p + p { margin: -8px 16px 0; font: 400 11px/14px -apple-system, system-ui, sans-
 /**
  * Shows `page` in `win`, made with `smallWindowOptions`, and gives what takes it away. Command-W
  * doesn't close it, as what it speaks of would go on unseen; it goes with the app, once that is
- * `ending`.
+ * `ending`. With `inFront`, it takes the keyboard only while that says so: else it stands over the
+ * other app's windows, and what the person types goes on there.
  */
 export function showSmallWindow(
   win: BrowserWindow,
   page: (icon: Buffer) => string,
   icon: string,
   ending: () => boolean,
+  inFront: () => boolean = () => true,
 ): () => void {
   win.on("close", (event) => {
     if (!ending()) event.preventDefault();
   });
-  win.once("ready-to-show", () => win.show());
+  win.once("ready-to-show", () => (inFront() ? win.show() : win.showInactive()));
   const encoded = Buffer.from(page(readFileSync(icon))).toString("base64");
   // Taken away before it has loaded, it rejects.
   win.loadURL(`data:text/html;charset=utf-8;base64,${encoded}`).catch(() => {});

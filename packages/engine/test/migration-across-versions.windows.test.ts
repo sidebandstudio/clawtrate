@@ -14,7 +14,7 @@
 // limit set.
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:net";
-import { readdirSync, rmSync } from "node:fs";
+import { cpSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
@@ -48,7 +48,16 @@ import {
 } from "../src/schema.ts";
 import { PortTakenError, startEngine } from "../src/start.ts";
 import { asReleaseWrote, recordAt } from "./helpers.ts";
-import { manualClock, owner, SECRET, waitedHandoff, type Frame } from "./socket.ts";
+import {
+  keepFolderHelper,
+  manualClock,
+  owner,
+  SECRET,
+  waitedHandoff,
+  type Frame,
+} from "./socket.ts";
+
+keepFolderHelper();
 
 const TURN_LIMIT = 45;
 
@@ -94,12 +103,24 @@ async function timed<T>(what: string, run: () => Promise<T>): Promise<T> {
   }
 }
 
+const folder = tempDir("across-versions-");
+/** What the first engine left in its home, kept once for every case to start from its own copy. */
+const LEFT = join(folder, "left");
+let ran = false;
+
 /** A home a release whose last migration is `schema` ran and left, opened to apps at it. */
 async function olderHome(schema: number) {
-  const home = join(tempDir("across-versions-"), "home");
-  const record = await timed("the first engine's run", () =>
-    waitedHandoff(startEngine, ScriptedAgent, home),
-  );
+  // At the same path for each case, as the record can name folders in its home. Nothing the case
+  // before did is left in it.
+  const home = join(folder, "home");
+  rmSync(home, { recursive: true, force: true, maxRetries: 8 });
+  if (!ran) {
+    await timed("the first engine's run", () => waitedHandoff(startEngine, ScriptedAgent, home));
+    rmSync(LEFT, { recursive: true, force: true });
+    cpSync(home, LEFT, { recursive: true });
+    ran = true;
+  } else cpSync(LEFT, home, { recursive: true });
+  const record = join(home, "record.sqlite");
   const open = openRecord(record);
   try {
     const set = { turnLimitMinutes: TURN_LIMIT };

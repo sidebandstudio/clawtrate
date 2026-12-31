@@ -2,19 +2,27 @@
 // came late, a reply others there would see, and what became of each. Every line says only what the
 // engine recorded: a reply is "Posted" once the service confirmed it, and never before.
 
-import type { ServicePostFailure, ServiceWaitCard, TaskServiceWait } from "@clawtrate/core";
+import {
+  chatPostWords,
+  waitsForAnswer,
+  type ServiceWaitCard,
+  type TaskServiceWait,
+} from "@clawtrate/core";
 import { SERVICE_NAMES } from "../connections/service-words.ts";
 import { clockTime, daysAgo, listDay } from "../format.ts";
 import { pressFailed } from "./mail-words.ts";
+import type { ShownWait } from "./service-waits.ts";
 
-type Place = Pick<TaskServiceWait, "place" | "service">;
+type Place = Pick<TaskServiceWait, "place" | "service" | "workspace">;
 
-/** The place by its name, or the service's where it has none to say. */
-const placeOf = ({ place, service }: Place): string => place ?? SERVICE_NAMES[service];
-
-/** The place with its service: "#rota on Slack", or "Slack" for one with no name to say. */
-const whereOf = ({ place, service }: Place): string =>
-  place === null ? SERVICE_NAMES[service] : `${place} on ${SERVICE_NAMES[service]}`;
+/**
+ * The place with its service: "#rota on Slack", or "Slack" for one with no name to say. With its
+ * workspace, two channels of one name are told apart: "#rota in Harbour Press on Slack".
+ */
+const whereOf = ({ place, service, workspace }: Place): string => {
+  const name = workspace ? `${place ?? "a channel"} in ${workspace}` : place;
+  return name === null ? SERVICE_NAMES[service] : `${name} on ${SERVICE_NAMES[service]}`;
+};
 
 const postTitle = (wait: Place): string => `Post this in ${whereOf(wait)}?`;
 
@@ -84,30 +92,6 @@ export function lateLine(
 
 const ENDED = "This isn't waiting any more";
 
-const WHY: Record<ServicePostFailure, (wait: Place) => string> = {
-  "not-linked": () => "This chat isn't linked any more.",
-  "app-removed": ({ service }) => `Clawtrate was removed in ${SERVICE_NAMES[service]}.`,
-  "sign-in-ended": ({ service }) => `Clawtrate's sign-in to ${SERVICE_NAMES[service]} ended.`,
-  "permission-missing": ({ service }) =>
-    `Clawtrate is missing a permission in ${SERVICE_NAMES[service]}.`,
-  "place-gone": ({ place, service }) =>
-    `${place ?? "The place"} is gone in ${SERVICE_NAMES[service]}.`,
-  "too-long": ({ service }) => `It's too long for ${SERVICE_NAMES[service]}.`,
-  "too-late": ({ service }) => `${SERVICE_NAMES[service]} stopped waiting for it.`,
-  "slow-down": ({ service }) => `${SERVICE_NAMES[service]} asked Clawtrate to slow down.`,
-  away: ({ service }) => `${SERVICE_NAMES[service]} couldn't deliver it.`,
-  refused: ({ service }) => `${SERVICE_NAMES[service]} refused it.`,
-};
-
-/** For a reason nobody gave, or one from a newer engine that this app doesn't know. */
-const whyWords = (why: ServicePostFailure | null, wait: Place): string =>
-  why !== null && Object.hasOwn(WHY, why)
-    ? WHY[why](wait)
-    : `It didn't get to ${SERVICE_NAMES[wait.service]}.`;
-
-const partOf = (wait: Place): string => `Only part of this was posted in ${placeOf(wait)}`;
-const LOOK_FIRST = "Look there before you post the rest.";
-
 /**
  * What became of one: its title, and a line where there is more to say. `gone`: the engine tells of
  * it no more, so nothing can be answered here.
@@ -126,36 +110,21 @@ export function outcomeWords(
       title: ENDED,
       line: `The link to ${name} ended or moved, so it can't be posted from here.`,
     };
+  if (stands === "posting" && !gone)
+    return { title: "Posting…", line: `Waiting for ${name} to confirm it.` };
+  if (stands === "expired")
+    return {
+      title: `Not posted. ${name} stopped waiting, so the answer is only here.`,
+      line: null,
+    };
   // The link went while it was on its way: nobody can say now whether it is there.
-  switch (gone && stands === "posting" ? "uncertain" : stands) {
-    case "posting":
-      return { title: "Posting…", line: `Waiting for ${name} to confirm it.` };
-    case "posted":
-      return { title: `Posted in ${placeOf(wait)}.`, line: null };
-    case "uncertain":
-      return {
-        title: `${name} didn't confirm it`,
-        line: `Look ${place === null ? "there" : `in ${place}`} before you post it yourself.`,
-      };
-    case "failed": {
-      const why = whyWords(reply?.why ?? null, wait);
-      if (reply?.part !== true) return { title: "Not posted", line: why };
-      return {
-        title: partOf(wait),
-        line: `${why} ${reply.again && !gone ? "Try again sends only what isn't there yet." : LOOK_FIRST}`,
-      };
-    }
-    case "expired":
-      return {
-        title: `Not posted. ${name} stopped waiting, so the answer is only here.`,
-        line: null,
-      };
-    // Stopped, there or by its time: what was there by then stays there.
-    default:
-      return reply?.part === true
-        ? { title: partOf(wait), line: LOOK_FIRST }
-        : { title: "Not posted.", line: null };
-  }
+  return chatPostWords(
+    stands === "posting" ? "uncertain" : stands === "start" || stands === "post" ? "ended" : stands,
+    name,
+    place,
+    reply,
+    !gone && reply?.again === true,
+  );
 }
 
 /** A reply longer than this shows its start first. */
@@ -170,6 +139,21 @@ export function startOf(text: string): string | null {
   if (top.length <= FOLD_LENGTH) return top.trimEnd();
   const cut = top.slice(0, FOLD_LENGTH);
   return cut.replace(/\s+\S*$/u, "").replace(/[\uD800-\uDBFF]$/u, "");
+}
+
+/** The words are whole before anyone says yes. A different reply starts folded again. */
+export function serviceCard(wait: ShownWait, opened: string | null) {
+  const { gone, stands, reply } = wait;
+  const open = !gone && waitsForAnswer(stands);
+  const again = !gone && stands === "failed" && reply?.again === true;
+  const hidden = open && reply?.hidden === true;
+  const shows = reply !== undefined && (open || again || (stands === "posting" && !gone));
+  const cut = shows && opened !== reply.digest ? startOf(reply.text) : null;
+  const stays = shows ? staysLine(reply.files) : null;
+  const words = open
+    ? { title: waitTitle(wait), line: stands === "start" ? lateLine(wait) : whoSees(wait) }
+    : outcomeWords(wait, wait);
+  return { ...words, open, again, hidden, cut, stays, shown: shows ? reply : undefined };
 }
 
 export const SERVICE_CARD_WORDS = {

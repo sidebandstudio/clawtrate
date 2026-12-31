@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // A made-up OpenCode for the tests of its free models' limit: the handshake, a conversation, and
 // what it says it is doing, as OpenCode 1.19 does. The words of a prompt say what its turn does. No model is behind it, and it asks nothing of anyone.
-import { appendFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { appendFileSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 
@@ -28,10 +29,33 @@ const say = (text) =>
 /** What each conversation is doing, in the folder they were opened for. */
 let status = {};
 let folder;
+// As OpenCode, it is gone at once when its input closes, whatever it was still doing.
+// With `FAKE_PUTS_AWAY` it first takes that many milliseconds, as another program does.
+if (!env.FAKE_DEAF || env.FAKE_DEAF === "cancel")
+  process.stdin.on("end", () => {
+    if (env.FAKE_PUTS_AWAY) setTimeout(() => process.exit(0), Number(env.FAKE_PUTS_AWAY));
+    else process.exit(0);
+  });
+if (env.FAKE_PID) appendFileSync(env.FAKE_PID, `${process.pid}\n`);
 /** Whether its conversation was deleted. */
 let deleted = env.FAKE_DELETED !== undefined;
+/** Ends the command a turn runs, then calls `then`. */
+let endCommand;
 /** The open question of a turn that wants to read a file. */
 let reading;
+/** The open question of a turn that wants to run a command, and the reason it was refused with. */
+let wanting;
+const COMMAND = { toolCallId: "call-1", title: "bash", kind: "execute" };
+/** Ends the command's turn: with nothing more said after a no that came without a reason. */
+const settle = (ran, words) => {
+  const status = ran ? "completed" : "failed";
+  const update = { sessionUpdate: "tool_call_update", ...COMMAND, status };
+  send({ method: "session/update", params: { sessionId: SESSION, update } });
+  if (words) say(words);
+  wanting = undefined;
+  for (const each of answers.keys()) send({ id: each, result: { stopReason: "end_turn" } });
+  answers.clear();
+};
 const FREE = {
   reason: "free_tier_limit",
   provider: "opencode",
@@ -102,6 +126,14 @@ if (given("port") !== undefined) {
       say(`${reply}: ${message}`);
       says[url.pathname] = true;
     }
+    if (wanting && url.pathname === "/permission") says[url.pathname] = [wanting];
+    if (wanting && url.pathname === "/permission/per_1/reply" && request.method === "POST") {
+      const pieces = [];
+      for await (const piece of request) pieces.push(piece);
+      const { reply, message } = JSON.parse(Buffer.concat(pieces).toString("utf8"));
+      settle(reply !== "reject", message && `Going on without it. Told: ${message}`);
+      says[url.pathname] = true;
+    }
     const said = says[url.pathname];
     if (said === undefined && url.pathname.startsWith("/session/")) {
       const none = { name: "NotFoundError", data: { message: "Session not found" } };
@@ -116,7 +148,13 @@ if (given("port") !== undefined) {
 
 const answers = new Map();
 createInterface({ input: process.stdin }).on("line", (line) => {
-  const { id, method, params } = JSON.parse(line);
+  const { id, method, params, result } = JSON.parse(line);
+  if (id === "want") {
+    // As OpenCode does with an answer to a question that is over already: nothing.
+    if (!wanting) return;
+    const ran = result?.outcome?.optionId === "once";
+    return settle(ran, ran && "It ran.");
+  }
   if (id === "read") {
     reading = undefined;
     for (const each of answers.keys()) send({ id: each, result: { stopReason: "end_turn" } });
@@ -144,8 +182,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   } else if (method === "session/cancel") {
     if (env.FAKE_DEAF) return;
     status = {};
-    for (const each of answers.keys()) send({ id: each, result: { stopReason: "cancelled" } });
-    answers.clear();
+    const answer = () => {
+      for (const each of answers.keys()) send({ id: each, result: { stopReason: "cancelled" } });
+      answers.clear();
+    };
+    if (endCommand) endCommand(answer);
+    else answer();
   } else if (method === "session/prompt") {
     if (env.FAKE_LOADING) appendFileSync(env.FAKE_LOADING, "sent\n");
     const words = params.prompt.map((block) => block.text).join(" ");
@@ -166,7 +208,22 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     } else if (words.includes("used up until")) {
       status = { [SESSION]: waits(1, 5 * HOUR, FREE) };
       // Its own wait is over at once here, and it goes on: nobody is to hear it.
-      if (words.includes("goes on")) process.on("SIGTERM", () => (end(), process.exit(0)));
+      if (words.includes("goes on")) process.stdin.prependListener("end", end);
+    } else if (words.includes("runs a command")) {
+      // A command with a program of its own under it. Both keep going when what started them ends.
+      const alone = { detached: true, stdio: "ignore", env: { ...env, NODE_OPTIONS: "" } };
+      const text = `const { pid } = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+        require("node:fs").appendFileSync(process.env.FAKE_COMMANDS, process.pid + "\\n" + pid + "\\n"); setInterval(() => {}, 1000);`;
+      spawn(process.execPath, ["-e", text], alone).unref();
+      // One that hears nothing ends by nothing but its own end.
+      if (env.FAKE_DEAF) process.on("SIGTERM", () => {});
+      // Ending a command takes a moment.
+      endCommand = (then) =>
+        setTimeout(() => {
+          const pids = readFileSync(env.FAKE_COMMANDS, "utf8").split("\n").filter(Boolean);
+          for (const pid of pids) process.kill(Number(pid), "SIGKILL");
+          then();
+        }, 300);
     } else if (words.includes("helper used up"))
       status = { [SESSION]: { type: "busy" }, ses_helper: waits(1, 5 * HOUR, FREE) };
     else if (words.includes("used up for now")) status = { [SESSION]: waits(3, 8_000, FREE) };
@@ -183,6 +240,19 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const options = [{ optionId: "reject", kind: "reject_once", name: "Reject" }];
       const asks = { sessionId: SESSION, toolCall, options };
       send({ id: "read", method: "session/request_permission", params: asks });
+    } else if (words.includes("wants a command")) {
+      wanting = { id: "per_1", sessionID: SESSION, permission: "bash", patterns: ["ls beds"] };
+      wanting.tool = { callID: "call-1" };
+      const toolCall = { ...COMMAND, rawInput: { command: "ls beds" } };
+      const update = { sessionUpdate: "tool_call", ...toolCall, status: "pending" };
+      send({ method: "session/update", params: { sessionId: SESSION, update } });
+      const options = [
+        { optionId: "once", kind: "allow_once", name: "Allow once" },
+        { optionId: "always", kind: "allow_always", name: "Always allow" },
+        { optionId: "reject", kind: "reject_once", name: "Reject" },
+      ];
+      const asks = { sessionId: SESSION, toolCall, options };
+      send({ id: "want", method: "session/request_permission", params: asks });
     } else if (words.includes("is deleted after this")) {
       end();
       deleted = true;
@@ -193,6 +263,32 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       send({ method: "session/update", params });
       deleted = true;
       refuse();
+    } else if (words.includes("is deleted and then")) {
+      // All in one write, so it is read together: it is refused, and only then says what it did.
+      const [late] = /step|thinking|words|question/.exec(words.split("is deleted and then")[1]);
+      const call = { toolCallId: "call-1", title: "bash", kind: "execute" };
+      const content = { type: "text", text: "Late." };
+      const updates = {
+        step: { sessionUpdate: "tool_call", ...call, status: "in_progress" },
+        thinking: { sessionUpdate: "agent_thought_chunk", content },
+        words: { sessionUpdate: "agent_message_chunk", content },
+      };
+      const options = [{ optionId: "reject", kind: "reject_once", name: "Reject" }];
+      const said =
+        late === "question"
+          ? {
+              ...{ id: "late", method: "session/request_permission" },
+              params: { sessionId: SESSION, toolCall: call, options },
+            }
+          : { method: "session/update", params: { sessionId: SESSION, update: updates[late] } };
+      const refused = { id, error: { code: -32603, message: "Internal error" } };
+      deleted = true;
+      answers.delete(id);
+      process.stdout.write(
+        [refused, said]
+          .map((frame) => `${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`)
+          .join(""),
+      );
     } else if (words.includes("works in silence")) setTimeout(end, 400);
     else end();
   }

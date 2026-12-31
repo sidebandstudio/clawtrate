@@ -7,6 +7,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { writeFileSync } from "node:fs";
 import { join, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
+import { findAcpProgram } from "../src/acp/launch.ts";
+import { OPENCODE } from "../src/acp/opencode.ts";
 import { findClaude } from "../src/claude/launch.ts";
 import {
   CODEX_NOT_INSTALLED,
@@ -823,7 +825,7 @@ describe("#2108: a PATH folder that doesn't answer", () => {
 
 describe("#2108: Codex on macOS and Linux", () => {
   it.each(["darwin", "linux"] as const)(
-    "#2108: %s finds and starts Codex as before, and never reads a Windows launcher",
+    "#2108: %s finds Codex as before, starts that program, and never reads a Windows launcher",
     async (platform) => {
       const dir = tempDir("windows-find-posix-");
       const files = madeUp(npmCodex("C:\\Users\\sam").files);
@@ -831,25 +833,99 @@ describe("#2108: Codex on macOS and Linux", () => {
       expect(await findCodex({ PATH: dir }, undefined, host)).toBeUndefined();
       writeFileSync(join(dir, "codex.cmd"), npmScriptLauncher(CODEX_SCRIPT), { mode: 0o755 });
       expect(await findCodex({ PATH: dir }, undefined, host)).toBeUndefined();
+      await expect(codexToStart({ PATH: dir }, undefined, host)).rejects.toThrow(
+        new ProgramNotFoundError(CODEX_NOT_INSTALLED),
+      );
       writeFileSync(join(dir, "codex"), "#!/bin/sh\n", { mode: 0o755 });
       expect(await findCodexProgram({ PATH: dir }, undefined, host)).toEqual({
         path: join(dir, "codex"),
       });
-      // A start leaves the name to the system's own search of the PATH, with nothing added.
+      // #5623: a start is of the program found, never of its bare name, with nothing added.
+      const program = join(dir, "codex");
       const env = { PATH: dir, CODEX_MANAGED_BY_NPM: "0", OSC7577_TOKEN: "pane" };
       const codex = await codexToStart(env, undefined, host);
-      expect(codex).toEqual({ path: "codex" });
+      expect(codex).toEqual({ path: program });
       expect(codexLaunch(codexInput(env), codex)).toEqual({
-        command: "codex",
+        command: program,
         args: ["app-server"],
         cwd: BOT,
         env,
       });
-      expect(codexToolServerList(codexInput(env), codex).command).toBe("codex");
+      expect(codexToolServerList(codexInput(env), codex).command).toBe(program);
       expect(imageLaunch({ ...codexInput(env), prompt: "?", model: "m" }, [], codex).command).toBe(
-        "codex",
+        program,
       );
       expect(files.asked).toEqual([]);
     },
   );
+});
+
+describe("#3024: OpenCode installed with npm or pnpm on Windows", () => {
+  const NPM = "C:\\Users\\sam\\AppData\\Roaming\\npm";
+  const LAUNCHER = `${NPM}\\opencode.cmd`;
+  const IN_PACKAGE = "node_modules\\opencode-ai\\bin\\opencode.exe";
+  const PROGRAM_PATH = `${NPM}\\${IN_PACKAGE}`;
+  const ALONE = "D:\\tools";
+  /** What is started for `opencode` with `Path`, on a computer with these files. */
+  const found = async (
+    files: Readonly<Record<string, string | Uint8Array>>,
+    Path = NPM,
+    env: Readonly<Record<string, string>> = {},
+  ) => {
+    const names = new Set(Object.keys(files).map((name) => name.toLowerCase()));
+    const exists = (path: string) => names.has(path.toLowerCase());
+    const host = { platform: "win32" as const, exists };
+    return findAcpProgram(OPENCODE, { Path, ...env }, undefined, host, madeUp(files));
+  };
+
+  it("#3024: is started itself where npm's or pnpm's own launcher only starts it", async () => {
+    const text = npmLauncher(IN_PACKAGE);
+    expect(await found({ [LAUNCHER]: text, [PROGRAM_PATH]: PROGRAM })).toBe(PROGRAM_PATH);
+    const pnpm = "C:\\Users\\sam\\AppData\\Local\\pnpm";
+    const program = `${pnpm}\\global\\5\\${IN_PACKAGE}`;
+    const files = {
+      [`${pnpm}\\opencode.cmd`]: pnpmLauncher(`global\\5\\${IN_PACKAGE}`),
+      [program]: PROGRAM,
+    };
+    expect(await found(files, pnpm)).toBe(program);
+  });
+
+  it.each([
+    ["sets something up first", npmLauncher(IN_PACKAGE).replace("SETLOCAL", "SETLOCAL\r\nSET A=b")],
+    ["gives it more", npmLauncher(IN_PACKAGE).replace("%*", "--print-logs %*")],
+    ["does more after it", `${npmLauncher(IN_PACKAGE)}echo done\r\n`],
+    ["starts another program", npmLauncher("node_modules\\other\\bin\\opencode.exe")],
+  ])("#3024: a launcher that %s is started as it is", async (_, text) => {
+    const files = {
+      [LAUNCHER]: text,
+      [PROGRAM_PATH]: PROGRAM,
+      [`${NPM}\\node_modules\\other\\bin\\opencode.exe`]: PROGRAM,
+    };
+    expect((await found(files))?.toLowerCase()).toBe(LAUNCHER.toLowerCase());
+  });
+
+  it("#3024: a launcher given by its path leads to it too", async () => {
+    const files = { [LAUNCHER]: npmLauncher(IN_PACKAGE), [PROGRAM_PATH]: PROGRAM };
+    const host = { platform: "win32" as const, exists: (path: string) => path in files };
+    expect(await findAcpProgram(OPENCODE, {}, LAUNCHER, host, madeUp(files))).toBe(PROGRAM_PATH);
+  });
+
+  it("#3024: npm's launcher is started as it is when its program was never put in place", async () => {
+    const text = npmLauncher(IN_PACKAGE);
+    for (const files of [{ [LAUNCHER]: text }, { [LAUNCHER]: text, [PROGRAM_PATH]: UNINSTALLED }])
+      expect((await found(files))?.toLowerCase()).toBe(LAUNCHER.toLowerCase());
+  });
+
+  it("#3024: the one Windows would start first stays the one started", async () => {
+    const files = {
+      [LAUNCHER]: npmLauncher(IN_PACKAGE),
+      [PROGRAM_PATH]: PROGRAM,
+      [`${ALONE}\\opencode.exe`]: PROGRAM,
+      ["D:\\own\\opencode.cmd"]: "@echo off\r\nother %*\r\n",
+    };
+    const env = { PATHEXT: ".exe;.cmd" };
+    expect(await found(files, `${ALONE};${NPM}`, env)).toBe(`${ALONE}\\opencode.exe`);
+    expect(await found(files, `${NPM};${ALONE}`, env)).toBe(PROGRAM_PATH);
+    expect(await found(files, `D:\\own;${NPM}`, env)).toBe("D:\\own\\opencode.cmd");
+  });
 });

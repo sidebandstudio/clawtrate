@@ -13,6 +13,7 @@ import type {
   ChatReadOf,
   ChatReadsOn,
   ChatSend,
+  ChatSendOutcome,
   ChatServiceFile,
   ChatServicePlace,
   ChatStarted,
@@ -22,9 +23,11 @@ import type {
 } from "@clawtrate/core/chat-service";
 import {
   CHAT_CARD_MAX,
+  CHAT_SEND_MAX_AGE_MS,
   CHAT_TEXT_MAX_BYTES,
   chatFileIsTheirs,
   chatLength,
+  chatPostWords,
   wantsNewChat,
 } from "@clawtrate/core/chat-service";
 import { createHash, randomUUID } from "node:crypto";
@@ -216,8 +219,10 @@ const named = (value: unknown): string | null =>
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /** The id of what is said of a message once: the same each time, also after a restart. */
-const fixedId = (what: "card" | "last" | "new chat", { eventId, linkId }: Sign): string =>
-  createHash("sha256").update(`${what} ${linkId} ${eventId}`).digest("hex");
+const fixedId = (
+  what: "card" | "last" | "new chat" | "result",
+  { eventId, linkId }: Sign,
+): string => createHash("sha256").update(`${what} ${linkId} ${eventId}`).digest("hex");
 const addressOf = ({ eventId, linkId, reply, threadId }: Sign) => ({
   linkId,
   threadId,
@@ -269,7 +274,10 @@ export class ChatServices {
   /** Each open event's reply address. Never written down. */
   readonly #tokens = new Map<number, ReplyToken>();
   /** The addresses each card was shown at after "See it". Never written down either. */
-  readonly #copies = new Map<number, ReplyToken[]>();
+  readonly #copies = new Map<number, (ReplyToken & { sendId: string })[]>();
+  readonly #results = new Set<string>();
+  #retryResults: (() => void) | undefined;
+  readonly #recovering = new Set<string>();
   #copyOver = (): void => {};
   /** What forgets the next address whose time is over. */
   #addressOver = (): void => {};
@@ -333,6 +341,8 @@ export class ChatServices {
       token: (seq) => this.#tokens.get(seq),
       alone: (seq) => this.#alone(seq),
       failed: (linkId, why) => {
+        // A refusal can close the last connection before the reply as a whole settles.
+        if (isChatEnded(why) && this.#socket.reachable) this.#takeCards();
         if (why === "permission-missing" || isChatEnded(why)) this.#over(linkId, why);
       },
       went: (linkId) => {
@@ -361,6 +371,12 @@ export class ChatServices {
         ...(row.reply_until !== null && { alone: true }),
         ...(row.unsure !== null && { unsure: Number(row.unsure) }),
       });
+    for (const { card } of db
+      .prepare(
+        "SELECT card FROM chat_offers JOIN chat_cards USING (seq) WHERE gone = 0 AND line = 'post'",
+      )
+      .all())
+      this.#recovering.add(String(card));
     this.chat = new Chat({
       record,
       db,
@@ -389,6 +405,7 @@ export class ChatServices {
     for (const { stop } of this.#attempts.values()) stop();
     this.#attempts.clear();
     this.#copyOver();
+    this.#retryResults?.();
     this.#addressOver();
     this.#waitOver();
     this.#listened();
@@ -408,6 +425,7 @@ export class ChatServices {
   }
 
   #ready({ at, ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
+    this.#results.clear();
     this.#ahead = at - this.#options.clock.now();
     this.chat.setRight();
     this.#canRead = reads === true;
@@ -617,6 +635,12 @@ export class ChatServices {
       this.#faces.set(id, name);
       this.#socket.call({ kind: "face", linkId: id, face: { name, picture: null } }, (result) => {
         if (typeof result === "string" || !result.ok) this.#faces.delete(id);
+        // The service hands outstanding presses over just after ready, before it answers
+        // the first call. Until then a post interrupted by a restart may still go.
+        if (this.#recovering.size && this.#socket.reachable) {
+          this.#recovering.clear();
+          this.#takeCards();
+        }
       });
     }
   }
@@ -682,6 +706,7 @@ export class ChatServices {
         if (what.press === "new-chat")
           return this.#pressed(eventId, linkId, place, sentAt, what.card, reply);
         if (what.press === "see") return this.#see(linkId, place, what.card, reply);
+        this.#recovering.delete(eventId);
         const taken = this.chat.press(place, linkId, what.card, what.press === "post", eventId);
         this.#settle();
         return taken;
@@ -697,7 +722,7 @@ export class ChatServices {
         const said = wordsOf(place.service, what);
         const text = [said, notGiven(theirs)].filter(Boolean).join("\n\n");
         const carries = what.files.some((file) => !file.unreadable);
-        if (what.kind === "message" && !carries && wantsNewChat(said))
+        if (what.kind === "message" && !carries && wantsNewChat(what.text))
           return this.#asksNew(eventId, linkId, place, reply);
         const came = { linkId, eventId, place, sentAt, reply, direct };
         return this.#receive(came, text, files, others);
@@ -881,8 +906,8 @@ export class ChatServices {
     for (const seq of [...this.#tokens.keys(), ...this.#copies.keys()]) {
       const outcome = this.chat.outcome(seq);
       if (outcome === undefined) continue;
-      // The press it was settled by may still have come too late, and then it waits again.
-      if (outcome === "posted" || this.chat.pressed(seq) === undefined) this.#forget(seq);
+      // A press needs its addresses until the service answers, even after the post went.
+      if (this.chat.pressed(seq) === undefined) this.#forget(seq);
     }
   }
 
@@ -974,31 +999,101 @@ export class ChatServices {
     const [db, now] = [this.#db, clock.now()];
     const over = db
       .prepare(
-        `SELECT c.seq, e.link_id, e.thread_id, e.answer_digest, e.state, e.outcome
+        `SELECT c.seq, e.link_id, e.thread_id, e.answer_digest, e.state, l.service, l.held
          FROM chat_cards c JOIN chat_events e ON e.seq = c.seq
+         LEFT JOIN chat_service_links l ON l.id = e.link_id
          WHERE c.gone = 0 AND (e.state <> 'asking' OR c.until <= ?)`,
       )
       .all(now);
     for (const row of over) {
       const seq = Number(row.seq);
-      db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
-      const no = row.state === "asking" || row.outcome === "ended" || row.outcome === "expired";
-      const gone = { as: "card-gone", card: String(row.answer_digest), posted: !no } as const;
+      if (row.held !== 1) {
+        db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
+        this.#forget(seq);
+        continue;
+      }
       const eventId = this.chat.pressed(seq);
+      const missed = eventId === undefined ? undefined : this.#out.missed(seq);
+      // A refusal ends the post at the first gap, even while the claim is still open.
+      const outcome = this.chat.outcome(seq) ?? (missed?.why ? "failed" : undefined);
+      if (eventId !== undefined && outcome === undefined) continue;
+      const no =
+        row.state === "asking" || (outcome === "ended" && !missed?.part) || outcome === "expired";
+      const gone = { as: "card-gone", card: String(row.answer_digest), posted: !no } as const;
       const to = {
         linkId: String(row.link_id),
         threadId: String(row.thread_id ?? ""),
         ...(eventId !== undefined && { eventId }),
       };
-      const reply = this.#tokens.get(seq)?.token;
+      const address = this.#tokens.get(seq);
+      const reply = address && now < address.until ? address.token : undefined;
+      const copies = this.#copies.get(seq)?.filter(({ until }) => now < until) ?? [];
+      if (eventId !== undefined && !no && outcome !== undefined) {
+        if (this.#recovering.has(eventId) || this.#results.has(eventId)) continue;
+        const targets: { sendId: string; reply?: string }[] = copies.map(({ token, sendId }) => ({
+          sendId,
+          reply: token,
+        }));
+        if (row.service === "slack" || reply !== undefined)
+          targets.unshift({ sendId: fixedId("result", to), ...(reply !== undefined && { reply }) });
+        // The line with "See it" is public. Only the copies get the result.
+        else if (!this.#alone(seq)) void this.#send(to, gone);
+        if (targets.length === 0) {
+          db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
+          continue;
+        }
+        const { title, line } = chatPostWords(
+          outcome,
+          SERVICE_NAMES[row.service as ChatService],
+          "this channel",
+          missed,
+        );
+        const what = { ...gone, text: line === null ? title : `${title}. ${line}` };
+        // A repeat uses the same id for each private copy.
+        this.#results.add(eventId);
+        const at = Number(db.prepare("SELECT at FROM chat_offers WHERE card = ?").get(eventId)!.at);
+        let left = targets.length;
+        let full = false;
+        for (const target of targets) {
+          const { sendId } = target;
+          this.#socket.call({ kind: "send", ...to, what, ...target, at }, (sent) => {
+            if (typeof sent === "string") return;
+            if (--left === 0) this.#results.delete(eventId);
+            if (this.chat.pressed(seq) !== eventId) return;
+            if (!sent.ok && sent.why === "full" && clock.now() - at < CHAT_SEND_MAX_AGE_MS) {
+              full = true;
+              // The per-minute limit comes before the service takes the id. A quiet
+              // engine may have no other reason to settle once that minute passes.
+              this.#retryResults ??= clock.after(60_000, () => {
+                this.#retryResults = undefined;
+                this.#settle();
+              });
+              return;
+            }
+            const done = left === 0 && !full;
+            if (done) db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
+            // A late press can leave the card waiting for a new press at the same address.
+            if (outcome !== "posted" && valueOf<ChatSendOutcome>(sent)?.outcome !== "posted")
+              return;
+            if (done) this.#forget(seq);
+            else {
+              const pending = this.#copies.get(seq)?.filter((copy) => copy.sendId !== sendId);
+              if (pending) this.#copies.set(seq, pending);
+            }
+          });
+        }
+        continue;
+      }
+      db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
       void this.#send({ ...to, ...(reply !== undefined && { reply }) }, gone).then((sent) => {
         if (this.#closed || sent === "unsent" || sent.outcome !== "posted") return;
         if (this.chat.outcome(seq) !== undefined) this.#forget(seq);
       });
-      for (const { token, until } of this.#copies.get(seq) ?? [])
-        if (now < until) void this.#send({ ...to, reply: token }, gone);
+      for (const { token } of copies) void this.#send({ ...to, reply: token }, gone);
     }
-    const next = db.prepare("SELECT min(until) AS at FROM chat_cards WHERE gone = 0").get()!.at;
+    const next = db
+      .prepare("SELECT min(until) AS at FROM chat_cards WHERE gone = 0 AND until > ?")
+      .get(now)!.at;
     this.#copyOver();
     this.#copyOver =
       next === null ? () => {} : clock.after(Number(next) - now, () => this.#settle());
@@ -1022,7 +1117,7 @@ export class ChatServices {
     if (asked === undefined || shown === undefined) return this.chat.stale(linkId, card);
     if (reply === undefined || reply.until <= this.#options.clock.now()) return "refused";
     const { link, seq } = asked;
-    this.#copies.set(seq, [...(this.#copies.get(seq) ?? []), reply]);
+    this.#copies.set(seq, [...(this.#copies.get(seq) ?? []), { ...reply, sendId: randomUUID() }]);
     this.#db.prepare("UPDATE chat_cards SET until = ? WHERE seq = ?").run(reply.until, seq);
     const to = { linkId, threadId: asked.place.threadId ?? "", reply: reply.token };
     void this.#send(to, cardOf(link.service, asked, this.#written(seq))).then((sent) => {
@@ -1845,6 +1940,7 @@ export class ChatServices {
     return {
       offered: [...offered, ...new Set(kept)],
       reachable: this.#socket.reachable,
+      ...(this.#socket.outdated && { outdated: true as const }),
       links,
       cannotLink: this.#state.bots().flatMap(({ id: botId }) => {
         const why = this.chat.notLinkable(botId);

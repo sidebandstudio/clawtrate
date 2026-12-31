@@ -37,6 +37,7 @@ type NavBarAction = {
   onPress: () => void;
   disabled?: boolean;
   destructive?: boolean;
+  hidden?: boolean;
   /** What VoiceOver reads instead of the label. */
   spoken?: string;
   badge?: NativeStackHeaderItemButton["badge"];
@@ -82,7 +83,7 @@ export function NavBar({
   const press = (id: string) => () =>
     [...latest.current.leading, ...latest.current.items]
       .flatMap((item) => ("menu" in item ? item.menu : [item]))
-      .find((action) => action.id === id)
+      .find((action) => action.id === id && !action.hidden)
       ?.onPress();
   // Presses are left out: only what the bar shows redraws it.
   const words = JSON.stringify([leading, items]);
@@ -103,6 +104,7 @@ export function NavBar({
                   icon: icon(action.symbol),
                   disabled: !!action.disabled,
                   destructive: !!action.destructive,
+                  ...(action.hidden && { hidden: true }),
                   onPress: press(action.id),
                 })),
               },

@@ -2,8 +2,7 @@
 // holds, and the effect that copies the chosen bots in. Only what the import package's readers
 // return is read, and nothing is ever written into the other product's home.
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readdirSync, constants } from "node:fs";
-import { open, type FileHandle } from "node:fs/promises";
+import { lstatSync, readdirSync } from "node:fs";
 import { basename, join, sep } from "node:path";
 import { cleanText } from "@clawtrate/agents";
 import {
@@ -25,36 +24,39 @@ import {
   type UnreadableHome,
 } from "@clawtrate/import";
 import { checkLabel, checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
-import { BotError, codeOf, hashText, isNewPlainName, PLAIN_NAME } from "../bots/files.ts";
+import { BotError, hashText, isNewPlainName, PLAIN_NAME, seeFolder } from "../bots/files.ts";
 import {
   addSkillFile,
   BOT_FILE_MAX_BYTES,
+  folderIdentity,
   readBotFileBytes,
+  skillFileFits,
   SKILL_MAX_BYTES,
   writeBotFile,
+  type OwnFolder,
 } from "../bots/index.ts";
 import type { BotRow } from "../bots/record.ts";
 import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import { keyKindOf, workTogether } from "../key-files/index.ts";
 import { writtenIn } from "../moved-writer.ts";
 import { titleFrom } from "../tasks/commands.ts";
-import type { DirectRequest } from "../bots/work.ts";
-import { holdsCorrection, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
+import { recheckFolder, type DirectRequest } from "../bots/work.ts";
+import { holdsCorrection, takeIn, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
 import type { EngineRecord } from "../record.ts";
-import { isOffered, MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
+import { isOffered, MODEL_TEXT_MAX_CHARS, type ReviewedStart } from "../wire/frames.ts";
 import type { CommitResult, Decider, Payload } from "../types.ts";
-import {
-  EngineClosingError,
-  REPORT_ID_PREFIX,
-  type EffectHandler,
-  type EffectReport,
-} from "../worker.ts";
+import { EngineClosingError, type EffectHandler, type EffectReport } from "../worker.ts";
 import {
   CHOSEN_LINK,
   CHOSEN_MISSING,
   CHOSEN_REFUSED,
+  importBotKey,
+  importCommandId,
   isChosenPath,
+  labelBesideNamesake,
   newEntries,
+  notReached,
   type Carry,
   type ChatEntry,
   type Counts,
@@ -63,6 +65,8 @@ import {
   type LeftItem,
   type Product,
 } from "./record.ts";
+import { sourcesOf, type Sources } from "./known-homes.ts";
+import { isSkillsOwn, readSource, skillFiles, type Read } from "./source.ts";
 
 /** Where the engine looks for other products' homes: the home folder and environment it started with. */
 export interface ImportFrom {
@@ -90,14 +94,13 @@ const WHERE_MAX_CHARS = 300;
 export const PROGRESS_EVERY_MS = 1000;
 /** A name an import writes into a bot's folder: a plain one short enough to be made. */
 const SEGMENT = { test: isNewPlainName };
-/** A file named like a store of secrets: never copied out of a skill. */
-const SECRET_FILE =
-  /^(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|auth\.json|credentials(\..*)?|id_(rsa|dsa|ecdsa|ed25519)(\..*)?|.*\.(pem|key|p12|pfx)|.*token.*\.json)$/i;
 
 interface FoundHome {
   id: string;
   product: Product;
   dir: string;
+  /** Other paths that gave this folder. */
+  names: string[];
   /** The Hermes profile `HERMES_HOME` names. */
   profile?: string;
   /** In a folder the person chose, not where the engine looks. */
@@ -110,16 +113,18 @@ const idOf = (product: Product, dir: string) => `${product}-${hash(dir).slice(0,
 function findHomes(from: ImportFrom): FoundHome[] {
   const env = { ...from.env };
   return [
-    ...findOpenClawHomes({ home: from.home, env }).map(({ dir }) => ({
+    ...findOpenClawHomes({ home: from.home, env }).map(({ dir, names = [] }) => ({
       id: idOf("openclaw", dir),
       product: "openclaw" as const,
       dir,
+      names,
     })),
     ...findHermesHomes({ home: from.home, env, platform: process.platform }).map(
-      ({ dir, profile }) => ({
+      ({ dir, names = [], profile }) => ({
         id: idOf("hermes", dir),
         product: "hermes" as const,
         dir,
+        names,
         ...(profile === undefined ? {} : { profile }),
       }),
     ),
@@ -154,7 +159,7 @@ function chosenHome(path: unknown, keepOut: readonly string[]): FoundHome | { re
   if (kind === "link") return { refused: CHOSEN_LINK };
   if (kind === "missing") return { refused: CHOSEN_MISSING };
   if (kind === undefined) return { refused: CHOSEN_REFUSED };
-  return { id: idOf(kind, dir), product: kind, dir, chosen: true };
+  return { id: idOf(kind, dir), product: kind, dir, names: [], chosen: true };
 }
 
 /**
@@ -176,6 +181,25 @@ function readHome(found: FoundHome, from: ImportFrom): OpenClawHome {
     found.dir,
     found.profile === undefined ? {} : { activeProfile: found.profile },
   );
+}
+
+/** The sources of what `home` holds, also when it was reached by another of its paths before. */
+function sourcesIn(
+  record: EngineRecord,
+  { product, names }: FoundHome,
+  home: OpenClawHome,
+  from: ImportFrom,
+): Sources {
+  // One the person chose may be one the engine found before.
+  let found: string[] = [];
+  try {
+    found = findHomes(from).flatMap((each) =>
+      each.product === product ? [each.dir, ...each.names] : [],
+    );
+  } catch {
+    // The person's own folder can't be listed, and the chosen home needn't be in it.
+  }
+  return record.view((state) => sourcesOf(state, product, home, [...names, ...found]));
 }
 
 /**
@@ -205,8 +229,6 @@ const modelOf = (bot: OpenClawBot): string | undefined => {
   return model === "" ? undefined : model;
 };
 
-const botSource = (product: Product, home: OpenClawHome, bot: OpenClawBot): string =>
-  `${product}:${home.id}:${bot.id}`;
 const chatSource = (bot: string, chat: OpenClawChat): string => `${bot}:${chat.key}`;
 const messageSource = (message: OpenClawMessage): string =>
   `${message.source.session ?? ""}:${message.source.seq ?? ""}`;
@@ -214,6 +236,19 @@ const messageSource = (message: OpenClawMessage): string =>
 /** The name a skill gets under the bot's `skills/`, or undefined when it has none that fits. */
 const skillName = (skill: OpenClawBot["skills"][number]): string | undefined =>
   [skill.name, basename(skill.dir)].find((name) => SEGMENT.test(name));
+
+/**
+ * Whether the bot has a skill whose name is `name` in other capitals, and its disk can't keep both.
+ * The listing gives a folder's own name; a disk that tells capitals apart finds nothing at `name`.
+ */
+function hasInOtherCapitals(skills: string, name: string): boolean {
+  try {
+    const there = lstatSync(join(skills, name), { throwIfNoEntry: false }) !== undefined;
+    return there && !readdirSync(skills).includes(name);
+  } catch {
+    return false;
+  }
+}
 
 const add = (counts: Counts, code: string, by = 1): void => {
   if (by !== 0) counts[code] = (counts[code] ?? 0) + by;
@@ -233,9 +268,8 @@ const cut = (text: string, max: number): string =>
 const labelOf = (theme: string | undefined): string | undefined =>
   checkLabel(theme ?? null) ?? undefined;
 
-/** A schedule kept by its home and job, whichever bot runs it. */
-const scheduleSource = (product: Product, home: OpenClawHome, schedule: OpenClawSchedule): string =>
-  `${product}:${home.id}:schedule:${schedule.source.agent ?? ""}:${schedule.source.job ?? ""}`;
+/** The name a bot comes over with. */
+const nameOf = (bot: OpenClawBot): string => cut(bot.name.trim(), TITLE_MAX_CHARS) || bot.id;
 
 /** A schedule's own time zone, or this computer's: the one the other product ran it in. */
 const zoneOf = (tz: string | undefined): string =>
@@ -287,7 +321,7 @@ function checkInFrom(
  * each that comes over as a check-in, by its source, and the reasons the others stay behind.
  */
 function schedulesOf(
-  product: Product,
+  sources: Sources,
   home: OpenClawHome,
   bot: OpenClawBot,
   now: number,
@@ -301,7 +335,7 @@ function schedulesOf(
     if ((schedule.agentId ?? home.defaultBot) !== bot.id) continue;
     const checkIn = checkInFrom(schedule, now);
     if (typeof checkIn === "string") left.push({ code: checkIn, where: schedule.name });
-    else made.push({ source: scheduleSource(product, home, schedule), checkIn });
+    else made.push({ source: sources.schedules.get(schedule) as string, checkIn });
   }
   return { made, left };
 }
@@ -372,12 +406,13 @@ export function importReaders(options: {
       } catch {
         return { refused: "That home cannot be read." };
       }
+      const sources = sourcesIn(record, found, home, importFrom);
       const counts = summarize(home).each;
       const start = after as number;
       const now = Date.now();
       const page = home.bots.slice(start, start + PREVIEW_PAGE);
       const bots = page.map((bot) => {
-        const source = botSource(found.product, home, bot);
+        const source = sources.bots.get(bot.id) as string;
         const {
           files,
           skills,
@@ -385,7 +420,7 @@ export function importReaders(options: {
           left: read,
         } = counts.find((each) => each.id === bot.id) as (typeof counts)[number];
         // What an import makes of the schedules: check-ins, and the reasons the rest stay.
-        const schedules = schedulesOf(found.product, home, bot, now);
+        const schedules = schedulesOf(sources, home, bot, now);
         const left: Counts = { ...read };
         for (const { code } of schedules.left) add(left, code);
         const removed = record.view(
@@ -406,9 +441,13 @@ export function importReaders(options: {
               files: bot.files.filter(
                 (file) => copied[file.name] !== (file.copySha256 ?? file.sha256),
               ).length,
-              skills: bot.skills.filter(
-                (skill) => copied[`skills/${skillName(skill)}`] === undefined,
-              ).length,
+              skills: bot.skills.filter((skill) => {
+                const name = skillName(skill);
+                return (
+                  copied[`skills/${name}`] === undefined &&
+                  !(name && hasInOtherCapitals(join(botsRoot, botId, "skills"), name))
+                );
+              }).length,
               chats: bot.chats.filter(
                 (chat) => state.taskOfSource(chatSource(source, chat)) === undefined,
               ).length,
@@ -421,10 +460,18 @@ export function importReaders(options: {
           };
         });
         const model = modelOf(bot);
+        const namesakeLabel =
+          since === undefined
+            ? record.view((state) =>
+                labelBesideNamesake(state, found.product, nameOf(bot), labelOf(bot.theme)),
+              )
+            : undefined;
         return {
           source,
           name: bot.name,
+          ...(namesakeLabel === undefined ? {} : { namesakeLabel }),
           ...(model === undefined ? {} : { model }),
+          ...(since === undefined && bot.limits && { limits: bot.limits }),
           picture,
           files,
           skills,
@@ -435,8 +482,26 @@ export function importReaders(options: {
           ...(since === undefined ? {} : { botId: since.botId, new: since.new }),
         };
       });
+      // A chat a bot already has may lack messages `new` doesn't count.
+      const unfinished = record.view((state) =>
+        state.unfinishedBots(
+          found.product,
+          bots.flatMap((bot) => bot.botId ?? []),
+        ),
+      );
       const next = start + PREVIEW_PAGE < home.bots.length ? start + PREVIEW_PAGE : null;
-      return { value: { product: found.product, name: basename(found.dir), bots, next } };
+      const listedBots = bots.map((bot) =>
+        bot.botId && unfinished.has(bot.botId) ? { ...bot, unfinished: true } : bot,
+      );
+      return {
+        value: {
+          product: found.product,
+          name: basename(found.dir),
+          bots: listedBots,
+          next,
+          ...(home.routineWarning && { routineWarning: home.routineWarning }),
+        },
+      };
     },
 
     "import.result"(payload) {
@@ -447,7 +512,22 @@ export function importReaders(options: {
           : undefined;
       if (row === undefined) return { refused: "No such import." };
       const { id, product, status, failure, startedAt, endedAt, progress, bots } = row;
-      return { value: { id, product, status, failure, startedAt, endedAt, progress, bots } };
+      // This engine never makes a bot of `existing` again: an app finishes one already here only then.
+      const leavesRemoved = true;
+      return {
+        value: {
+          id,
+          product,
+          status,
+          failure,
+          startedAt,
+          endedAt,
+          progress,
+          bots,
+          leavesRemoved,
+          ...(row.routineWarning && { routineWarning: row.routineWarning }),
+        },
+      };
     },
   };
 }
@@ -495,64 +575,11 @@ export function retireGatewayGuides(record: EngineRecord, botsRoot: string, at: 
   }
 }
 
-type Read = Uint8Array | "missing" | "too-large" | "unreadable" | "not-plain";
-
-/**
- * Every file the import copies is read here: opened without following a link, refused unless the
- * open descriptor is a plain file with one name and at most `max` bytes, and streamed from it.
- */
-async function readSource(path: string, max: number): Promise<Read> {
-  let handle: FileHandle;
-  try {
-    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch (error) {
-    const code = codeOf(error);
-    return code === "ENOENT" ? "missing" : code === "ELOOP" ? "not-plain" : "unreadable";
-  }
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.nlink !== 1) return "not-plain";
-    if (stat.size > max) return "too-large";
-    const parts: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of handle.createReadStream({ autoClose: false })) {
-      size += (chunk as Buffer).length;
-      if (size > max) return "too-large";
-      parts.push(chunk as Buffer);
-    }
-    return Buffer.concat(parts);
-  } catch {
-    return "unreadable";
-  } finally {
-    await handle.close();
-  }
-}
-
 /** The reason code for a file of `what` that `read` refused. */
 const notRead = (what: string, read: Exclude<Read, Uint8Array>): string =>
-  read === "missing" || read === "unreadable" ? `${what}Vanished` : `${what}${upper(read)}`;
-
-/** A skill folder's plain files, by their parts under the folder; what is not copied is left. */
-function skillFiles(
-  dir: string,
-  leave: (code: string, where: string) => void,
-): { parts: string[]; path: string; size: number }[] {
-  const files: { parts: string[]; path: string; size: number }[] = [];
-  const visit = (parts: string[]) => {
-    for (const entry of readdirSync(join(dir, ...parts), { withFileTypes: true })) {
-      const path = join(dir, ...parts, entry.name);
-      if (SECRET_FILE.test(entry.name)) leave("skillSecretFiles", path);
-      else if (entry.isSymbolicLink()) leave("skillLinks", path);
-      else if (!SEGMENT.test(entry.name)) leave("skillOtherFiles", path);
-      else if (entry.isDirectory()) visit([...parts, entry.name]);
-      else if (entry.isFile()) {
-        files.push({ parts: [...parts, entry.name], path, size: lstatSync(path).size });
-      } else leave("skillOtherFiles", path);
-    }
-  };
-  visit([]);
-  return files;
-}
+  read === "missing" || (read === "unreadable" && what !== "files")
+    ? `${what}Vanished`
+    : `${what}${upper(read)}`;
 
 /** A reader's message as what it brings to a task; pictures and files in it are left. */
 function entriesOf(
@@ -583,7 +610,12 @@ function entriesOf(
   if (message.text.trim() !== "") {
     const role = message.role === "user" ? "person" : "bot";
     const by = message.writer && writtenIn(message.writer, product);
-    entries.push({ type: "message", source, role, text: message.text, at, ...(by && { by }) });
+    const key =
+      product === "openclaw"
+        ? "event-" +
+          hash(JSON.stringify([message.source.session, message.eventId ?? message.source.seq]))
+        : source;
+    entries.push({ type: "message", source: key, role, text: message.text, at, ...(by && { by }) });
   }
   message.toolCalls.forEach((call, index) => {
     const title = cut(call.name || "Tool", TITLE_MAX_CHARS);
@@ -594,6 +626,55 @@ function entriesOf(
 
 /** Thrown at a safe point once a stop has been asked for. */
 class Stopped extends Error {}
+
+/** Why a bot gets nothing more: no folder is at its path, another is, or it can't be told whose it is. */
+type FolderDoubt = "missing" | "replaced" | "unconfirmed";
+
+/** Thrown before a write when the bot's folder is in doubt. */
+class FolderInDoubt extends Error {
+  readonly why: FolderDoubt;
+  /** Whether this import wrote in the bot's own folder before. */
+  readonly written: boolean;
+  constructor(why: FolderDoubt, written: boolean) {
+    super(why);
+    this.why = why;
+    this.written = written;
+  }
+}
+
+/**
+ * The bot's folder as it is when it is taken, for one import's writes. `confirm` throws unless that
+ * very folder is still at the bot's path and still says it is the bot's.
+ */
+type Held = OwnFolder & { written: boolean; confirm(): void };
+
+function holdFolder(record: EngineRecord, botsRoot: string, botId: string): Held {
+  const path = join(botsRoot, botId);
+  const isThere = () => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+  let seen: OwnFolder["seen"] | undefined;
+  try {
+    seen = seeFolder(path)?.whole;
+  } catch {
+    // Something other than a folder is at its path: `confirm` says so.
+  }
+  const createdAt = record.view((state) => state.bot(botId))?.createdAt ?? 0;
+  const confirm = () => {
+    const row = record.view((state) => state.bot(botId));
+    // Removed, or being removed: what is written to it is refused by itself.
+    if (row === undefined || (row.status !== "ready" && row.failure !== "missing")) return;
+    if (!isThere()) throw new FolderInDoubt("missing", held.written);
+    const is = seen === undefined ? "missing" : folderIdentity(botsRoot, row, botId, seen);
+    // One the engine holds missing gets nothing until its own check shows the folder is back.
+    if (is === "own" && row.failure !== "missing") return;
+    throw new FolderInDoubt(is === "unverified" ? "unconfirmed" : "replaced", held.written);
+  };
+  const held = { seen: seen ?? { dev: 0n, ino: 0n }, createdAt, written: false, confirm };
+  return held;
+}
+
+/** Whether a bot can be given more: it is ready, or only its folder is missing, which is said apart. */
+const isStillHere = (row: BotRow | undefined): boolean =>
+  row !== undefined && (row.status === "ready" || row.failure === "missing");
 
 /** The worker's handler for `import.run`. */
 export function importEffectHandlers(options: {
@@ -614,9 +695,10 @@ export function importEffectHandlers(options: {
     async "import.run"(effect): Promise<EffectReport | undefined> {
       const { importId, agent } = effect.payload as {
         importId: string;
-        agent: string | Record<string, string>;
+        agent: string | Record<string, string | ReviewedStart>;
       };
       const chosen = new Set(effect.payload.bots as string[]);
+      const here = new Set((effect.payload.here ?? []) as string[]);
       // The picture the list showed for a bot, for one that brings none of its own.
       const listed = (effect.payload.pictures ?? {}) as Record<string, string>;
       const progress: ImportProgress = {
@@ -648,24 +730,40 @@ export function importEffectHandlers(options: {
 
       const commit = (kind: string, key: string, payload: Payload): CommitResult =>
         record.commit({
-          id: `${REPORT_ID_PREFIX}import:${importId}:${key}`,
+          id: importCommandId(importId, key),
           kind,
           payload,
           at: now(),
         });
-      const counted = () => ({ importId, progress, bots: results });
+      let routineWarning: OpenClawHome["routineWarning"];
+      const counted = () => ({
+        importId,
+        progress,
+        bots: results,
+        ...(routineWarning && { routineWarning }),
+      });
       const report = (): void => {
         if (now() - reported < PROGRESS_EVERY_MS) return;
         reported = now();
         commit("import.progress", `progress:${++commits}`, counted());
       };
+      const stopAsked = (): boolean =>
+        record.view((state) => state.importRow(importId)?.stopRequested) === true;
       const checkStop = (): void => {
-        if (record.view((state) => state.importRow(importId)?.stopRequested)) throw new Stopped();
+        if (stopAsked()) throw new Stopped();
       };
-      const end = (status: string, failure?: string): EffectReport => ({
-        kind: "import.end",
-        payload: { ...counted(), status, ...(failure === undefined ? {} : { failure }) },
-      });
+      const end = (status: string, failure?: string): EffectReport => {
+        if (status !== "done") {
+          // Those it never began are said too, so none is taken for one it lost count of.
+          const reached = new Set(results.map((bot) => bot.source));
+          results.push(...notReached([...chosen], reached));
+          progress.bots.total = results.length;
+        }
+        return {
+          kind: "import.end",
+          payload: { ...counted(), status, ...(failure === undefined ? {} : { failure }) },
+        };
+      };
 
       /** Resolves with the bot's row once its create has settled. */
       const settled = (botId: string) =>
@@ -700,11 +798,34 @@ export function importEffectHandlers(options: {
         return { bytes: Buffer.from(read).toString("base64") };
       };
 
+      /** Confirms the bot's folder; in doubt, `keep` first records what was written to it before. */
+      const confirmOr = (folder: Held, keep: () => void): void => {
+        try {
+          folder.confirm();
+        } catch (error) {
+          keep();
+          throw error;
+        }
+      };
+
       /** The bot's files, under this project's names: new ones copied, untouched ones updated. */
-      const copyFiles = async (bot: OpenClawBot, botId: string, result: ImportedBot) => {
+      const copyFiles = async (
+        bot: OpenClawBot,
+        botId: string,
+        result: ImportedBot,
+        folder: Held,
+      ) => {
         const { came } = result;
         const copied = record.view((state) => state.importedFiles(botId));
         const hashes: Record<string, string> = {};
+        const keep = () => {
+          if (Object.keys(hashes).length === 0) return;
+          commit("import.files", `files:${botId}:${hash(JSON.stringify(hashes))}`, {
+            botId,
+            files: hashes,
+          });
+        };
+        const confirm = () => confirmOr(folder, keep);
         for (const file of bot.files) {
           const left = (code: string) => leave(result, code, inHome(file.path));
           if (file.size > BOT_FILE_MAX_BYTES) {
@@ -717,8 +838,9 @@ export function importEffectHandlers(options: {
             continue;
           }
           try {
-            here = readBotFileBytes(botsRoot, botId, file.name);
+            here = readBotFileBytes(botsRoot, botId, file.name, folder);
           } catch (error) {
+            confirm();
             left(error instanceof BotError && error.code === "invalid" ? "fileNames" : "filesKept");
             continue;
           }
@@ -740,7 +862,7 @@ export function importEffectHandlers(options: {
             left("filesKept");
             continue;
           }
-          const read = await readSource(file.path, BOT_FILE_MAX_BYTES);
+          const read = await readSource(file.path, BOT_FILE_MAX_BYTES, file.id);
           if (typeof read === "string") {
             left(notRead("files", read));
             continue;
@@ -756,10 +878,14 @@ export function importEffectHandlers(options: {
           // The same as copied last time, once those lines are out: nothing to write.
           if (before !== undefined && hashText(kept) === before) continue;
           try {
-            writeBotFile(botsRoot, botId, file.name, kept, here.hash);
+            writeBotFile(botsRoot, botId, file.name, kept, here.hash, undefined, folder);
+            folder.written = true;
             // The engine's own work, no change from outside: the next look starts again.
             record.keepLastLook(botId, null);
+            // Before anyone else writes in it, so what came over is told from what is added here.
+            takeIn(place, botId, file.name);
           } catch (error) {
+            confirm();
             left(
               error instanceof BotError && error.code === "changed"
                 ? "filesKept"
@@ -770,30 +896,51 @@ export function importEffectHandlers(options: {
           hashes[file.name] = hashText(kept);
           add(came, before === undefined ? "files" : "filesUpdated");
         }
-        if (Object.keys(hashes).length > 0) {
-          commit("import.files", `files:${botId}:${hash(JSON.stringify(hashes))}`, {
-            botId,
-            files: hashes,
-          });
-        }
+        keep();
       };
 
-      /** Each skill not brought over before, copied whole: plain files only. */
-      const copySkills = async (bot: OpenClawBot, botId: string, result: ImportedBot) => {
+      /**
+       * Each skill not brought over before, copied whole: plain files only. A file that looks like a
+       * key (`keyKindOf`), or that can't be checked for one, stays behind, named, and the skill comes
+       * without it; when that is its `SKILL.md`, none of the skill comes. False when a stop cut it.
+       */
+      const copySkills = async (
+        bot: OpenClawBot,
+        botId: string,
+        result: ImportedBot,
+        folder: Held,
+      ) => {
         const { came } = result;
+        let finished = true;
         const copied = record.view((state) => state.importedFiles(botId));
         const added: Record<string, string> = {};
         const left = (code: string, path: string) => leave(result, code, inHome(path));
+        const keep = () => {
+          if (Object.keys(added).length === 0) return;
+          commit("import.files", `skills:${botId}:${hash(JSON.stringify(added))}`, {
+            botId,
+            files: added,
+          });
+        };
+        const confirm = () => confirmOr(folder, keep);
         for (const skill of bot.skills) {
+          if (stopAsked()) {
+            finished = false;
+            break;
+          }
           const name = skillName(skill);
           if (name === undefined) {
             left("skillNames", skill.dir);
             continue;
           }
           if (copied[`skills/${name}`] !== undefined) continue;
+          if (hasInOtherCapitals(join(botsRoot, botId, "skills"), name)) {
+            left("skillNameTaken", skill.dir);
+            continue;
+          }
           let files: ReturnType<typeof skillFiles>;
           try {
-            files = skillFiles(skill.dir, left);
+            files = skillFiles({ path: skill.dir, id: skill.id }, left);
           } catch {
             left("skillsUnreadable", skill.dir);
             continue;
@@ -802,22 +949,85 @@ export function importEffectHandlers(options: {
             left("skillsTooLarge", skill.dir);
             continue;
           }
+          if (!files.some(isSkillsOwn)) {
+            left("skillsIncomplete", skill.dir);
+            continue;
+          }
           let whole = true;
+          let kept = false;
+          const work = workTogether();
+          const pending: { file: (typeof files)[number]; parts: string[]; read: Uint8Array }[] = [];
+          let size = 0;
           for (const file of files) {
-            const read = await readSource(file.path, SKILL_MAX_BYTES);
+            const read = await readSource(file.path, SKILL_MAX_BYTES, file.id, file.folders);
             if (typeof read === "string") {
               left(notRead("skillFiles", read), file.path);
               whole = false;
+              if (isSkillsOwn(file)) break;
               continue;
             }
+            const kind = await keyKindOf(file.parts, read, work, stopAsked);
+            // Not finished: the next import does, and checks each file from its start.
+            if (kind === "stopped" || stopAsked()) {
+              kept = true;
+              finished = false;
+            }
+            if (kind !== undefined && kind !== "stopped" && isSkillsOwn(file)) {
+              // Nothing of the skill comes, and only the person can change that.
+              left(kind === "unreadable" ? "skillsUnchecked" : "skillsWithKey", skill.dir);
+              kept = true;
+            }
+            if (kept) break;
+            if (kind !== undefined) {
+              left(kind === "unreadable" ? "skillFilesUnchecked" : "skillSecretFiles", file.path);
+              continue;
+            }
+            size += read.byteLength;
+            if (size > SKILL_MAX_BYTES) {
+              left("skillsTooLarge", skill.dir);
+              kept = true;
+              break;
+            }
+            pending.push({ file, parts: ["skills", name, ...file.parts], read });
+          }
+          if (kept) continue;
+          // Check all names before writing even the first missing file. The instructions
+          // may match while a companion file belongs to another skill.
+          const writable: typeof pending = [];
+          for (const item of pending) {
             try {
-              addSkillFile(botsRoot, botId, ["skills", name, ...file.parts], read);
+              if (!skillFileFits(botsRoot, botId, item.parts, item.read, folder)) {
+                left("skillNameTaken", skill.dir);
+                kept = true;
+                break;
+              }
+              writable.push(item);
             } catch (error) {
               if (!(error instanceof BotError)) throw error;
-              left("skillFilesUnwritten", file.path);
+              confirm();
+              left("skillFilesUnwritten", item.file.path);
               whole = false;
+              if (isSkillsOwn(item.file)) break;
             }
           }
+          if (kept) continue;
+          for (const { file, parts, read } of writable) {
+            try {
+              if (addSkillFile(botsRoot, botId, parts, read, folder)) folder.written = true;
+              else if (!skillFileFits(botsRoot, botId, parts, read, folder)) {
+                left("skillNameTaken", skill.dir);
+                kept = true;
+                break;
+              }
+            } catch (error) {
+              if (!(error instanceof BotError)) throw error;
+              confirm();
+              left("skillFilesUnwritten", file.path);
+              whole = false;
+              if (isSkillsOwn(file)) break;
+            }
+          }
+          if (kept) continue;
           // A skill with a file not written is not recorded, so the next import tries it again.
           if (!whole) {
             left("skillsIncomplete", skill.dir);
@@ -826,18 +1036,13 @@ export function importEffectHandlers(options: {
           added[`skills/${name}`] = "skill";
           add(came, "skills");
         }
-        if (Object.keys(added).length > 0) {
-          commit("import.files", `skills:${botId}:${hash(JSON.stringify(added))}`, {
-            botId,
-            files: added,
-          });
-        }
+        keep();
+        return finished;
       };
 
       /**
        * One chat as a finished task, or the bot's main chat in its main task: its messages written
-       * a page at a time, as the reader gives them. In a task the person talks in, what this import
-       * added is closed by a line.
+       * a page at a time, as the reader gives them. What this import added is closed by a line.
        */
       const copyChat = async (
         chat: OpenClawChat,
@@ -846,10 +1051,12 @@ export function importEffectHandlers(options: {
         result: ImportedBot,
         product: Product,
         main: boolean,
+        folder: Held,
       ) => {
         const { came } = result;
         // A chat is named by its title, else by the key it is kept under.
         const named = chat.title?.trim() || chat.key;
+        folder.confirm();
         const task = commit("import.task", `task:${hash(source)}`, {
           botId,
           source,
@@ -873,14 +1080,31 @@ export function importEffectHandlers(options: {
             };
         };
         wrote();
+        // An older file key identified the chat, not the history. After a move into the
+        // database even its line number can change. Match equal messages one for one,
+        // across page boundaries, keeping just the keys and fingerprints in memory.
+        const older = new Map<string, string[]>();
+        const fingerprint = (prefix: string, role: string, text: string, at: number) =>
+          hash(JSON.stringify([prefix, role, text, at]));
+        if (product === "openclaw") {
+          record.view((state) =>
+            state.oldChatMessages(taskId, (source, role, text, at) => {
+              const key = fingerprint(source.slice(0, source.lastIndexOf(":")), role, text, at);
+              const rows = older.get(key) ?? [];
+              rows.push(source);
+              older.set(key, rows);
+            }),
+          );
+        }
         // Entries before any message of the chat belong to the task's first turn.
         const firstTurn = record.view((state) => state.firstTurn(taskId));
         let carry: Carry = firstTurn === undefined ? {} : { known: firstTurn };
         let page: ChatEntry[] = [];
         let first = "";
         let bytes = 0;
-        /** Writes the page; `ends`, for the last page of a main chat read to its end, its line. */
+        /** Writes the page; `ends`, for the last page of a chat read to its end, its line. */
         const flush = (ends?: Payload) => {
+          folder.confirm();
           const entries = page;
           page = [];
           bytes = 0;
@@ -921,11 +1145,29 @@ export function importEffectHandlers(options: {
             whole = false;
             break;
           }
-          if (next.done) break;
+          if (next.done) {
+            // A rewritten file can end the read early with the exact count already recorded.
+            whole = !chat.skipped.some((entry) => entry.interrupted);
+            break;
+          }
           const entries = entriesOf(next.value, product, (code, by) =>
             leave(result, code, named, by),
           );
           if (entries.length === 0) continue;
+          const entry = entries[0];
+          if (older.size && entry?.type === "message") {
+            const { role, text, at } = entry;
+            const session = next.value.source.session ?? "";
+            const match =
+              older.get(fingerprint(session, role, text, at)) ??
+              older.get(fingerprint(chat.key, role, text, at));
+            if (
+              match?.length &&
+              !record.view((state) => state.knownMessages(taskId, [entry.source]).has(entry.source))
+            ) {
+              entry.source = match.pop()!;
+            }
+          }
           if (page.length === 0) first = messageSource(next.value);
           page.push(...entries);
           bytes += entries.reduce(
@@ -934,9 +1176,8 @@ export function importEffectHandlers(options: {
           );
           if (page.length >= CHAT_BATCH_MESSAGES || bytes >= CHAT_BATCH_BYTES) flush();
         }
-        // In a task a person talks in, a chat read to its end closes with a line.
-        const live = !record.view((state) => state.isImportedTask(taskId));
-        flush(whole && live ? { importId, product } : undefined);
+        // A chat read to its end closes with a line.
+        flush(whole ? { importId, product } : undefined);
       };
 
       /** Each schedule that comes over, as a check-in of the bot, off until the person turns it on. */
@@ -944,6 +1185,7 @@ export function importEffectHandlers(options: {
         made: ReturnType<typeof schedulesOf>["made"],
         botId: string,
         result: ImportedBot,
+        folder: Held,
       ) => {
         for (const { source, checkIn } of made) {
           if (record.view((state) => state.checkInSourceRemoved(source))) {
@@ -951,6 +1193,7 @@ export function importEffectHandlers(options: {
             continue;
           }
           const payload = { botId, ...checkIn, target: "new-task", source };
+          folder.confirm();
           const created = commit("checkin.create", `schedule:${hash(source)}`, payload);
           if (created.receipt.status === "refused") leave(result, "schedulesRefused", checkIn.name);
           else if (created.events.length > 0) add(result.came, "schedules");
@@ -974,37 +1217,61 @@ export function importEffectHandlers(options: {
         // A bot still being removed or put back is waited for: one that left has freed its source.
         if (botId !== undefined && (await settled(botId))?.status !== "ready") botId = holder();
         if (botId === undefined) {
-          const made = commit("import.bot", `bot:${hash(source)}`, {
+          const made = commit("import.bot", importBotKey(source), {
             source,
-            name: cut(bot.name.trim(), TITLE_MAX_CHARS) || bot.id,
+            name: nameOf(bot),
             label: labelOf(bot.theme),
+            product,
             agent: typeof agent === "string" ? agent : agent[source],
+            ...(here.has(source) && { wasHere: true }),
             picture:
               (await pictureOf(bot, result)) ??
               (Object.hasOwn(listed, source) ? { bytes: listed[source] } : null),
           });
           botId = made.receipt.made[0];
-          if (botId === undefined) return gone("botsRefused");
+          if (botId === undefined) {
+            result.refused = made.receipt.error ?? "";
+            return gone("botsRefused");
+          }
           // Made by this run, so its Undo removes it; a bot found here is left out of that.
           if (made.events.some((event) => event.kind === "import.bot")) result.made = true;
         }
-        const row = await settled(botId);
+        await settled(botId);
         // Given even when it is not ready, so a bot this run made can still be undone.
         result.botId = botId;
-        if (row?.status !== "ready") return gone(`bot${upper(row?.status ?? "missing")}`);
+        checkStop();
+        // The folder at its path is looked at as it is now. Each write after is done in that one or
+        // not at all, and it is confirmed before each routine, chat and page is recorded.
+        await recheckFolder(record, botsRoot, botId, new AbortController().signal);
+        const row = record.view((state) => state.bot(botId as string));
+        if (!isStillHere(row)) return gone(`bot${upper(row?.status ?? "removed")}`);
         // Checked again as it is now, after the waits: nothing is copied into such a bot.
         if (!offered(botId)) return gone("botNotOffered");
-        await copyFiles(bot, botId, result);
-        await copySkills(bot, botId, result);
-        copySchedules(schedules.made, botId, result);
+        const folder = holdFolder(record, botsRoot, botId);
+        folder.confirm();
+        await copyFiles(bot, botId, result, folder);
+        const skillsFinished = await copySkills(bot, botId, result, folder);
+        copySchedules(schedules.made, botId, result, folder);
+        // With no chat to stop at, the bot would count as finished without its skills.
+        if (!skillsFinished) throw new Stopped();
         // An OpenClaw bot's main chat has the key OpenClaw stores "main" under; Hermes has none.
         const mainKey = product === "openclaw" ? storeKey(bot.id, "main") : undefined;
-        for (const chat of bot.chats) {
+        const isMain = (chat: OpenClawChat) =>
+          mainKey !== undefined && storeKey(bot.id, chat.key) === mainKey;
+        // Its main chat first: the bot's main task is there to write in from the first turn given.
+        const chats = bot.chats.toSorted((a, b) => Number(isMain(b)) - Number(isMain(a)));
+        for (const chat of chats) {
           checkStop();
-          const main = mainKey !== undefined && storeKey(bot.id, chat.key) === mainKey;
-          await copyChat(chat, chatSource(source, chat), botId, result, product, main);
+          // Deleted since the last chat: nothing more is written for it.
+          const there = await settled(botId);
+          if (!isStillHere(there)) return gone(`bot${upper(there?.status ?? "removed")}`);
+          const main = isMain(chat);
+          await copyChat(chat, chatSource(source, chat), botId, result, product, main, folder);
           progress.chats.done += 1;
           report();
+          // Everything else of the engine gets a turn between two chats, a Stop among it. Never
+          // inside one, so nobody writes in a chat, and no run starts there, before it is whole.
+          await new Promise<void>((resolve) => setImmediate(resolve));
         }
       };
 
@@ -1021,22 +1288,31 @@ export function importEffectHandlers(options: {
         return end("failed", "homeUnreadable");
       }
       homeDir = home.dir;
-      const bots = home.bots.filter((bot) => chosen.has(botSource(found.product, home, bot)));
+      routineWarning = home.routineWarning;
+      // Once for the run, so its own bots change none.
+      const sources = sourcesIn(record, found, home, importFrom);
+      const bots = home.bots.filter((bot) => chosen.has(sources.bots.get(bot.id) as string));
       progress.bots.total = bots.length;
       progress.chats.total = bots.reduce((total, bot) => total + bot.chats.length, 0);
       try {
         for (const bot of bots) {
           checkStop();
-          const source = botSource(found.product, home, bot);
+          const source = sources.bots.get(bot.id) as string;
           const result: ImportedBot = { source, botId: null, came: {}, left: {} };
           results.push(result);
-          const schedules = schedulesOf(found.product, home, bot, now());
+          const schedules = schedulesOf(sources, home, bot, now());
           try {
             await copyBot(bot, source, result, schedules, found.product);
           } catch (error) {
-            // A bot that cannot be made or written is counted, and the import goes on.
-            if (!(error instanceof BotError)) throw error;
-            leave(result, "botsFailed", bot.name);
+            if (error instanceof FolderInDoubt) {
+              // It keeps what came before that; `bot…` says that nothing did.
+              const some = error.written || result.made || Object.keys(result.came).length > 0;
+              leave(result, `${some ? "folder" : "bot"}${upper(error.why)}`, bot.name);
+            } else {
+              // A bot that cannot be made or written is counted, and the import goes on.
+              if (!(error instanceof BotError)) throw error;
+              leave(result, "botsFailed", bot.name);
+            }
           } finally {
             // What the reader left behind, once its chats have been read: what `summarize` counts.
             const owner = (agent: string | undefined) => (agent ?? home.defaultBot) === bot.id;
@@ -1049,6 +1325,7 @@ export function importEffectHandlers(options: {
             for (const { code, where } of schedules.left) leave(result, code, where);
           }
           progress.bots.done += 1;
+          commit("import.land", `land:${hash(source)}`, { importId, bot: result });
           report();
         }
       } catch (error) {

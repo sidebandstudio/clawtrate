@@ -24,6 +24,8 @@ import {
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 const JOB = "Keeps my reading list and tells me what to read next.";
+const WORKS =
+  "It can change or delete files and run commands on this Mac without checking with you.";
 const PERSONALITY =
   [
     "# Trail planner",
@@ -67,7 +69,7 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`a bot made with a job, ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("F-627: New bot asks what the bot is for, and goes on only with an answer", async ({
+    test("F-627 #1903: New bot says a job is required when the field is empty", async ({
       page,
     }) => {
       await openFixture(page, ADMIN, "dark");
@@ -80,13 +82,15 @@ for (const size of [WIDE, PHONE]) {
       );
       await dialog(page).getByRole("textbox", { name: "Name" }).fill("Wren");
       await dialog(page).getByRole("button", { name: "Next" }).click();
-      await expect(dialog(page).getByRole("alert")).toHaveText("Say what it's for.");
+      await expect(dialog(page).getByRole("alert")).toHaveText("A job is required.");
       await expect(job).toBeFocused();
+      await expect(job).toHaveAccessibleDescription(`A job is required. ${WORKS}`);
       await expect(dialog(page).getByRole("heading", { name: "New bot", level: 2 })).toBeVisible();
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-job-needed-dark-${size.name}.png`);
       await job.fill(JOB);
       await expect(dialog(page).getByRole("alert")).toHaveCount(0);
+      await expect(job).toHaveAccessibleDescription(WORKS);
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-job-filled-dark-${size.name}.png`);
     });
@@ -144,7 +148,10 @@ for (const size of [WIDE, PHONE]) {
       await page.evaluate(() => {
         const { clawtrateFixture: bridge } = window as unknown as Fixture;
         const invoke = bridge.invoke.bind(bridge);
-        const reasons = ["Not connected to the engine.", "That task does not exist."];
+        const reasons = [
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+          "That task does not exist.",
+        ];
         bridge.invoke = ((command: BridgeCommand) =>
           command.type === "sendSetupMessage"
             ? Promise.reject(new Error(reasons.shift()))
@@ -157,7 +164,11 @@ for (const size of [WIDE, PHONE]) {
       await expect(
         page.getByRole("heading", { name: "Your first request to Wren wasn't sent." }),
       ).toBeVisible();
-      await expect(page.getByText("Not connected to the engine.")).toBeVisible();
+      await expect(
+        page.getByText(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        ),
+      ).toBeVisible();
       const line = page.getByTestId("request-line");
       await expect(line).toHaveCount(0);
 
@@ -400,3 +411,21 @@ for (const size of [WIDE, PHONE]) {
     });
   });
 }
+
+test.describe("a job too long, in a short window", () => {
+  test.use(contextFor({ name: "short", width: 900, height: 560 }, "dark"));
+
+  test("#8490: Create brings the reason into view, clear of the field's focus ring", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=first-bot&access=admin", "dark");
+    await page.getByRole("button", { name: "Get started" }).click();
+    const dialog = page.getByTestId("new-bot");
+    const job = dialog.getByRole("textbox", { name: "What is it for?" });
+    await dialog.getByRole("radio", { name: /^OpenAI · Work/ }).click();
+    await job.fill("Sorts my mail into folders by who it is from. ".repeat(14));
+    await dialog.getByTestId("create").click();
+    await expect(job).toBeFocused();
+    await expect(dialog.getByText("Keep the job to 400 characters.")).toBeInViewport({ ratio: 1 });
+  });
+});

@@ -774,6 +774,7 @@ button.status-line[data-tool]:hover > .status-meter {
 
 .turn[data-role="user"] > .msg-caption {
   justify-content: flex-end;
+  text-align: end;
 }
 
 /* That a message is its plain text: at the message's own edge, as a reply has no bubble around it. */
@@ -870,6 +871,17 @@ button.status-line[data-tool]:hover > .status-meter {
   gap: 4px 8px;
 }
 
+/* It names the computer, whose name can be long: the button takes more lines, never more than the card. */
+.button.reset-try[data-size="sm"] {
+  height: auto;
+  max-width: 100%;
+  min-height: 30px;
+  padding-block: 5px;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .turn-error-reason.reset-wait {
   column-gap: 14px;
 }
@@ -948,7 +960,7 @@ button.status-line[data-tool]:hover > .status-meter {
   flex: 1;
   min-width: 0;
   min-height: 34px;
-  max-height: 220px;
+  max-height: min(220px, 30vh);
   padding: 6px;
   border: 0;
   outline: 0;
@@ -1053,10 +1065,38 @@ button.status-line[data-tool]:hover > .status-meter {
   display: none;
 }
 
+/* What the next message runs on, under the field's own row (NextRun.tsx). */
+.next-run {
+  padding: 2px 9px 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  animation: rise var(--dur-base) var(--ease-out) both;
+}
+
+.next-run-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 30px;
+}
+
+.next-run b {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.next-run-on {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Dictate: the bar stands in for the row, and the pill's edge turns the colour of a microphone
    that is on. Only the level moves, by transform; under reduced motion it is still. */
-.composer-box[data-dictating],
-.composer-box[data-dictating]:focus-within {
+.composer-box:has(.dictation:not([data-phase="finishing"])) {
   box-shadow:
     inset 0 0 0 1px var(--danger-line),
     0 0 0 3px var(--danger-soft);
@@ -1095,6 +1135,11 @@ button.status-line[data-tool]:hover > .status-meter {
   border-radius: 50%;
   background: var(--danger);
   opacity: 0.7;
+}
+
+/* The microphone is off: the words are still to come, and nothing listens. */
+.dictation[data-phase="finishing"] .dictation-dot {
+  background: var(--text-muted);
 }
 
 /* The words heard so far, on one line from the start; once they are longer, the latest stay in
@@ -1245,11 +1290,18 @@ button.status-line[data-tool]:hover > .status-meter {
   }
 }
 
+/* With the files (20vh) and the text (30vh), room is left for Stop and an approval over the pill. */
 .composer-shelf {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  max-height: 35vh;
   margin-bottom: 6px;
+  overflow-y: auto;
+}
+
+.composer-shelf > * {
+  flex: none;
 }
 
 .composer-shelf:empty {
@@ -1294,6 +1346,62 @@ button.status-line[data-tool]:hover > .status-meter {
 .shelf-text .shelf-from {
   display: block;
   font-size: var(--text-xs);
+}
+
+/* The files that go with a waiting message, on a line of their own under its words and buttons. */
+.shelf-row[data-files] {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.shelf-files {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1 0 100%;
+  order: 1;
+  gap: 2px 12px;
+  min-width: 0;
+  padding: 0 8px 6px 22px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.shelf-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.shelf-file[hidden] {
+  display: none;
+}
+
+.shelf-file > *,
+.shelf-file-name > * {
+  flex: none;
+}
+
+/* A long name is cut before its end, so what kind of file it is stays. */
+.shelf-file > .shelf-file-name {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: pre;
+}
+
+.shelf-file-name > :first-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shelf-files-more[data-unseen] {
+  position: absolute;
+  visibility: hidden;
 }
 
 /* A message held for its files says why in full: the reason wraps instead of being cut. */
@@ -1343,7 +1451,9 @@ button.status-line[data-tool]:hover > .status-meter {
 
 /* Attachments, inside the pill above the text. */
 .attachments {
+  max-height: 20vh;
   padding: 3px 4px 8px;
+  overflow-y: auto;
 }
 
 .chips {
@@ -1392,6 +1502,33 @@ button.status-line[data-tool]:hover > .status-meter {
   outline-offset: -1px;
 }
 
+/* A picture's place among those of its name, on its foot. A press on it opens the picture. */
+.chip .chip-place {
+  position: absolute;
+  bottom: var(--space-1);
+  left: var(--space-1);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}
+
+/* A picture still being saved, across from Remove. A press on it opens the picture. */
+.chip .chip-saving {
+  position: absolute;
+  top: var(--space-1);
+  left: var(--space-1);
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--bg-raised);
+  pointer-events: none;
+}
+
 /* The thumbnail opens the picture larger, as a picture in the conversation does (#1369). */
 .chip[data-preview] .picture-open {
   border-radius: inherit;
@@ -1423,6 +1560,42 @@ button.status-line[data-tool]:hover > .status-meter {
   color: var(--text-muted);
 }
 
+/* What a file says of itself that is no refusal stands where its size does. It takes a second line
+   where the box is narrow. */
+.chip[data-note] {
+  height: auto;
+  min-height: 28px;
+  padding-block: var(--space-1);
+}
+
+.chip[data-note] b {
+  flex-shrink: 0;
+  max-width: 45%;
+}
+
+.chip[data-note] span {
+  white-space: normal;
+}
+
+/* What tells a file from another of its name takes a second line there too; its size never does. */
+@container main (max-width: 560px) {
+  .chip[data-twin]:not([data-preview]) {
+    height: auto;
+    min-height: 28px;
+    padding-block: var(--space-1);
+  }
+
+  .chip[data-twin] b {
+    flex-shrink: 0;
+    max-width: 45%;
+  }
+
+  .chip .chip-apart,
+  .chip[data-twin][data-tone="danger"] span {
+    white-space: normal;
+  }
+}
+
 /* A refused chip, a file's or a thread link's, reads as refused at a glance: a hairline edge and
    its reason in the danger colour, its title as any title. The edge is drawn inside, so the chip
    keeps its size. */
@@ -1440,6 +1613,38 @@ button.status-line[data-tool]:hover > .status-meter {
 .chip[data-tone="danger"] span,
 .thread-link[data-tone="danger"] span {
   color: var(--danger);
+}
+
+/* One that couldn't be read: its name over the reason, which wraps where the box is narrow, beside
+   Choose again and Remove. */
+.chip[data-unread] {
+  height: auto;
+  padding-block: var(--space-1);
+  border-radius: var(--radius-md);
+}
+
+.chip[data-unread] > :not(.chip-unread) {
+  flex: none;
+}
+
+.chip-unread {
+  display: grid;
+  min-width: 0;
+}
+
+.chip[data-twin] .chip-unread b {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.chip-unread span {
+  white-space: normal;
+}
+
+/* Only the reason is in the danger colour. */
+.chip[data-unread] .chip-apart {
+  color: var(--text-muted);
 }
 
 .chip-remove {
@@ -1466,14 +1671,18 @@ button.status-line[data-tool]:hover > .status-meter {
   animation: thread-in 140ms ease-out;
 }
 
-/* A thread's row held over the field: the field shows it takes it. */
+.attachments .thread-link-face {
+  flex: none;
+}
+
+/* Another chat held over the conversation: the field shows it takes it. */
 .composer-box[data-drop="thread"] {
   box-shadow:
     inset 0 0 0 2px var(--accent-line),
     0 0 0 3px var(--accent-soft);
 }
 
-/* A file held over the conversation: one target over all of it, ringed as the field is (Conversation.tsx). */
+/* A file or another chat held over the conversation: one target over all of it, ringed as the field is (Conversation.tsx). */
 .file-drop {
   position: absolute;
   inset: 8px;
@@ -1658,6 +1867,58 @@ button.status-line[data-tool]:hover > .status-meter {
   font-size: var(--text-sm);
 }
 
+/* A task with a namesake can be opened for a look before sending. */
+.thread-link .thread-link-check {
+  flex: none;
+  padding-inline: 3px;
+  color: var(--accent);
+  font-weight: var(--weight-medium);
+}
+
+/* In a narrow composer, leave the task title its own line above the detail. */
+@container main (max-width: 560px) {
+  .attachments .thread-link:has(.thread-link-check) {
+    border-radius: var(--radius-md);
+    padding-block: 4px;
+  }
+
+  .attachments .thread-link-open[data-apart] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 1px 6px;
+    line-height: 1.25;
+    text-align: left;
+  }
+
+  .attachments .thread-link-open[data-apart] > :first-child {
+    grid-row: 1 / 3;
+  }
+
+  .attachments .thread-link-open .thread-link-check {
+    grid-area: 1 / 3 / 3 / 4;
+  }
+
+  .attachments .thread-link-open .thread-link-state {
+    grid-column: 2;
+    font-size: var(--text-sm);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .attachments .thread-link-open .thread-link-state::before {
+    content: none;
+  }
+}
+
+/* What the links above let the bot read, once sent. */
+.attachments-reach {
+  margin: 6px 0 0;
+  padding: 0 4px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  text-wrap: pretty;
+}
+
 /* The access bar: the composer's place on the read tier. */
 .access-bar {
   padding: 6px 8px 6px 14px;
@@ -1822,6 +2083,31 @@ button.status-line[data-tool]:hover > .status-meter {
 
   .access-row .button {
     flex: 1 1 auto;
+  }
+}
+
+@container main (max-width: 560px) {
+  /* No room for a waiting message's words beside its buttons: a line for each, its files between. */
+  .shelf-row[data-kind] {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding: 9px 8px 8px 14px;
+  }
+
+  .shelf-row[data-kind] > .shelf-text {
+    flex: 1 1 calc(100% - 28px);
+  }
+
+  .shelf-row[data-kind] > .shelf-files {
+    padding-block: 0;
+  }
+
+  .shelf-row[data-kind] > .button {
+    order: 2;
+  }
+
+  .shelf-row[data-kind] > :is(.shelf-text, .shelf-files) + .button {
+    margin-left: auto;
   }
 }
 
@@ -2140,7 +2426,8 @@ button.status-line[data-tool]:hover > .status-meter {
 
 /* A message's actions: their sizes, which a byline also keeps room for at its row's end (brief.css),
    at its widest, with react, reply and more. */
-:root {
+:root,
+[data-touch-actions] {
   --msg-action-size: 28px;
   --msg-actions-gap: 2px;
   --msg-actions-pad: 2px;
@@ -2150,7 +2437,8 @@ button.status-line[data-tool]:hover > .status-meter {
 }
 
 /* Far enough apart that each button's 44 px area is its own, with 2 px between them. */
-:root[data-input="touch"] {
+:root[data-input="touch"],
+[data-touch-actions] {
   --msg-actions-gap: 18px;
 }
 
@@ -2507,7 +2795,7 @@ button.reaction {
   }
 }
 
-[data-input="touch"] .msg-actions .icon-button,
+:is([data-input="touch"], [data-touch-actions]) .msg-actions .icon-button,
 [data-input="touch"] .reaction {
   position: relative;
 }
@@ -2526,7 +2814,7 @@ button.reaction {
   min-width: 44px;
 }
 
-[data-input="touch"] .msg-actions .icon-button::after,
+:is([data-input="touch"], [data-touch-actions]) .msg-actions .icon-button::after,
 [data-input="touch"] .reaction::after,
 [data-input="touch"] .reply-quote::after,
 [data-input="touch"] .replies-link::after {
@@ -2641,10 +2929,40 @@ button.reaction {
   overflow-wrap: anywhere;
 }
 
-/* Run now, at the end of a missed run's line. */
+/* Open chat, after a run started from a missed run's line. */
 .engine-line-run {
   margin-left: 6px;
   vertical-align: middle;
+}
+
+/* What a missed run's routine says now, whole, over its Run now. */
+.run-review {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-block: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow-wrap: anywhere;
+}
+
+.run-review > p {
+  max-width: 100%;
+  margin: 0;
+}
+
+.run-review-name {
+  font-weight: 600;
+}
+
+.run-review-text {
+  white-space: pre-wrap;
+}
+
+.run-review-said {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 
 /* How that went, under the line. */
@@ -2775,8 +3093,27 @@ button.reaction {
   min-height: 48px;
 }
 
-[data-input="touch"] .composer-menu-description {
+[data-input="touch"] .composer-menu-description:not([data-apart]) {
   display: none;
+}
+
+/* What tells two tasks of one name apart is never cut: short of room, it goes under the name. */
+@media (max-width: 520px) {
+  .composer-menu-row:has(> [data-apart]) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 10px;
+    padding-block: 6px;
+  }
+
+  .composer-menu-row > [data-apart] {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    white-space: normal;
+  }
+
+  .composer-menu-row:has(> [data-apart]) > .composer-menu-tag {
+    grid-column: 2;
+  }
 }
 
 /* Settings › General: the turn time limit, a number of minutes on its row (F-100). */
@@ -2833,6 +3170,17 @@ button.reaction {
   font-size: var(--text-sm);
   color: var(--text-muted);
   text-align: center;
+}
+
+.picture-note[role="alert"] {
+  justify-self: stretch;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.picture-note .info-tip-card {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 /* Try again keeps its edge on the failed picture's inset background (the same grey in light). */
@@ -2982,6 +3330,17 @@ button.reaction {
   overflow-wrap: anywhere;
 }
 
+.picture-saved {
+  color: var(--text);
+}
+
+.picture-saved button {
+  display: block;
+  margin-top: 4px;
+  color: inherit;
+  text-decoration: underline;
+}
+
 /* The files you sent, above your words and on their side (#451). */
 .sent-files {
   display: flex;
@@ -2995,22 +3354,35 @@ button.reaction {
   width: min(70%, 280px);
 }
 
+.sent-picture-detail,
 .sent-file {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 8px;
-  max-width: min(86%, 420px);
-  margin: 0;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-inset);
   font-size: var(--text-sm);
 }
 
+.sent-picture-detail {
+  justify-self: stretch;
+  min-width: 0;
+  padding: 8px 12px;
+}
+
+.sent-file {
+  position: relative;
+  max-width: min(86%, 420px);
+  margin: 0;
+  padding: 8px 12px 8px 36px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+}
+
 .sent-file > svg {
-  flex: none;
+  position: absolute;
+  left: 12px;
+  top: calc(8px + (1lh - 16px) / 2);
   color: var(--text-muted);
 }
 
@@ -3020,6 +3392,7 @@ button.reaction {
 }
 
 .sent-file-size {
+  white-space: nowrap;
   color: var(--text-muted);
 }
 
@@ -3032,7 +3405,7 @@ button.reaction {
   color: var(--text-muted);
 }
 
-/* A picture on its way from the gateway: its place, quietly, with nothing to read (#469). */
+/* Keep a sent picture's place while it loads (#469). */
 .sent-picture-loading {
   aspect-ratio: 4 / 3;
 }
@@ -3372,14 +3745,28 @@ button.reaction {
 
 /* A thumbnail that couldn't be drawn grows to hold its sentence and Try again. */
 .picture.picture-thumb[data-state="failed"] {
+  /* Focus opens the explanation before the click. Grow below the button so
+     the click still lands on it. */
+  align-items: start;
   width: min(100%, 280px);
   height: auto;
   min-height: 96px;
 }
 
 .picture-thumb .picture-note {
+  row-gap: 4px;
   padding: 8px;
   font-size: var(--text-xs);
+}
+
+/* The thumbnail already frames the note. Two lines fit without moving
+   the row under the pointer when the chat follows the end. */
+.picture-thumb .info-tip-card {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: inherit;
+  line-height: 1.4;
 }
 
 @keyframes looked-at-in {
@@ -3503,8 +3890,19 @@ button.reaction {
 }
 
 .chips .quoted-passage {
-  padding-left: 8px;
-  border-left: 2px solid var(--accent-line);
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-selected);
+}
+
+/* The comment's field stands as far from its row and the edge below as from the sides. */
+.chips .quoted-passage textarea {
+  margin: 10px 0 4px;
+}
+
+/* One ring, around the field typed in: not the message box's as well. */
+.composer-box:not([data-dictating]):has(.quoted-passage textarea:focus) {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
 .quote-row .unfold {

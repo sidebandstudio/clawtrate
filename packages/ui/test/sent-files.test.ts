@@ -7,6 +7,7 @@ import type { ClawtrateBridge, SentAttachment } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { WorkLinksContext } from "../src/work/links.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
   SENT_PICTURE_LINES,
@@ -66,6 +67,24 @@ function render(
 type HTMLLikeResult = { html: string; kinds: string[] };
 
 describe("F-557: your files on your message", () => {
+  it("#8423: only a sent document with a stored copy opens in the Work pane and offers Save", () => {
+    const files = [{ ...report, fileId: "pdf" }, notes, { ...clip, fileId: "movie" }];
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: { getState: () => ({ connection: {} }) } as unknown as ClawtrateBridge,
+        children: createElement(WorkLinksContext.Provider, {
+          value: { filesOf: () => null, openFile() {}, goBack() {}, back: null, openArtifact() {} },
+          children: createElement(SentFiles, { taskKey: "task", messageKey: "message", files }),
+        }),
+      }),
+    );
+    expect(html).toContain('aria-label="report.pdf, PDF, 3 KB. Open in the Work pane."');
+    expect(html).toContain('aria-label="Save report.pdf"');
+    expect(html.match(/<button/g)).toHaveLength(2);
+    expect(html).toContain("notes.txt");
+    expect(html).toContain("clip.mp4");
+  });
+
   it("F-557: a picture this app may hold is asked for, one over 5 MB too; a file, one over 32 MB and a type not drawn are named with their size, in order", () => {
     const { html, kinds } = render([shot, notes, large, huge, drawing], "m1:user");
     expect(kinds).toEqual([
@@ -120,11 +139,12 @@ const view = (shown: SentPictureShown) =>
 const decode = (html: string) => html.replaceAll("&#x27;", "'");
 
 describe("F-557: each state of a picture you sent", () => {
-  it("F-557: loading is a quiet placeholder of the picture's place, with no line to read", () => {
+  it("F-557 #1903: a sent picture shows its loading state and names the file for screen readers", () => {
     const html = view({ status: "loading" });
     expect(html).toContain('data-state="loading"');
     expect(html).toContain('aria-busy="true"');
-    expect(html).toContain('class="visually-hidden">Loading Your picture: shot.png<');
+    expect(html).toContain('aria-label="Loading your picture: shot.png"');
+    expect(html).toContain(">Loading the picture…</figcaption>");
     for (const line of Object.values(SENT_PICTURE_LINES)) expect(decode(html)).not.toContain(line);
     expect(html).not.toContain("shot.png</span><span");
     expect(html).not.toContain("<button");
@@ -161,4 +181,45 @@ describe("F-557: each state of a picture you sent", () => {
     expect(html).toContain("shot.png");
     for (const line of Object.values(SENT_PICTURE_LINES)) expect(decode(html)).not.toContain(line);
   });
+});
+
+it("#6484: outgoing and recorded files keep their draft sizes and number only names repeated in this message", () => {
+  const map = { ...notes, fileName: "map.txt", sizeBytes: 15 };
+  const files = [
+    { ...notes, fileName: "empty.txt", sizeBytes: 0 },
+    map,
+    { ...notes, fileName: "one.txt", sizeBytes: 1 },
+    { ...notes, fileName: "edge.txt", sizeBytes: 1023 },
+    map,
+    { ...notes, fileName: "full.txt", sizeBytes: 1024 },
+    { ...notes, sizeBytes: null },
+  ];
+  const details = (items: SentAttachment[], key: string) =>
+    [...render(items, key).html.matchAll(/class="sent-file-size">([^<]*)</g)].map((m) => m[1]);
+  for (const key of ["outgoing", "m1:user"]) {
+    expect(details(files, key)).toEqual([
+      "0 B",
+      "1 of 2 · 15 B",
+      "1 B",
+      "1023 B",
+      "2 of 2 · 15 B",
+      "1 KB",
+      "",
+    ]);
+    expect(details([map], key)).toEqual(["15 B"]);
+  }
+});
+
+it("#6484: a picture that cannot load keeps its place without inventing a missing size", () => {
+  const { html, kinds } = render(
+    [
+      { ...shot, sizeBytes: null },
+      { ...shot, sizeBytes: 42 },
+    ],
+    null,
+  );
+  expect(kinds).toEqual(["sent-picture:cannot-load", "sent-picture:cannot-load"]);
+  expect(html).toContain(">1 of 2<");
+  expect(html).toContain(">2 of 2 · 42 B<");
+  expect(html).not.toContain("0 B");
 });

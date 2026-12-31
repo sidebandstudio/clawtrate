@@ -140,7 +140,7 @@
     - button "Back to settings"
     - heading "Rules" [level=3]
     - paragraph: Clawtrate stops Otto from doing these, whatever its instructions say. A blocked call shows in the chat.
-    - paragraph: Instructions only ask. Rules are enforced.
+    - paragraph: Instructions only ask. Each rule says how well it holds.
     - list "Otto's rules":
       - listitem:
         - text: Can't use mail to send Blocks mail's send tool. Enforced
@@ -155,13 +155,13 @@
         - text: Only these files habits.md Enforced
         - button "Remove Only these files": Remove
     - heading "Allowed without asking" [level=4]
-    - paragraph: You answered Always allow for these. Remove one and Otto asks again.
+    - paragraph: Answered with Always allow. Each permission can be removed separately.
     - list "Allowed without asking":
       - listitem:
-        - text: Run a command git status Nov 8
+        - text: Run a command git status Blocked by a rule
         - 'button "Remove Run a command: git status"': Remove
       - listitem:
-        - text: Change plan.md notes/plan.md Oct 12, 2025
+        - text: Change plan.md notes/plan.md This answer doesn’t apply while Only these files is on. Blocked by a rule
         - 'button "Remove Change plan.md: notes/plan.md"': Remove
       - listitem:
         - text: Search the web Every search. Earlier

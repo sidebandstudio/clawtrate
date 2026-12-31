@@ -1,8 +1,10 @@
 // The person's messages and answers on their way, to a bot on any computer: the composer has let go
-// of the words, and until an engine has them they are only in this app's memory. Counted from the
-// press, so with the reads and uploads that go before the message, until the engine's answer, a
-// refusal, or an answer that will never come (`unansweredSend`).
+// of the words, and until an engine has them they are only here and, for a message, on this Mac's
+// disk. Counted from the press, so with the reads and uploads that go before the message, until the
+// engine's answer, a refusal, or an answer that will never come (`unansweredSend`). One the page
+// keeps on the disk counts for as long as it is tried again by itself: later it holds back nothing.
 import type { BridgeCommand } from "@clawtrate/core";
+import { SENDS_ITSELF_MS } from "@clawtrate/engine-client";
 
 const SENDS: ReadonlySet<BridgeCommand["type"]> = new Set<BridgeCommand["type"]>([
   "sendMessage",
@@ -15,15 +17,28 @@ const SENDS: ReadonlySet<BridgeCommand["type"]> = new Set<BridgeCommand["type"]>
   "retryMessage",
 ]);
 
-export function createSendsGoing() {
-  let count = 0;
+/** `quits`: whether the app is about to end. */
+export function createSendsGoing(quits: () => boolean = () => false) {
+  /** When each was pressed. */
+  const going = new Set<{ at: number; kept: boolean }>();
+  /** Holds each answer that never comes: Electron answers one that nothing holds with an error. */
+  const untold: ((never: never) => void)[] = [];
   return {
-    any: () => count > 0,
+    any: () => [...going].some(({ at, kept }) => !kept || Date.now() - at < SENDS_ITSELF_MS),
     /** Follows a window's command to its `answer`, and gives that back. */
-    follow<T>({ type }: Pick<BridgeCommand, "type">, answer: Promise<T>): Promise<T> {
+    follow<T>(command: Pick<BridgeCommand, "type"> & { kept?: true }, answer: Promise<T>) {
+      const { type, kept } = command;
       if (!SENDS.has(type)) return answer;
-      count += 1;
-      return answer.finally(() => (count -= 1));
+      const send = { at: Date.now(), kept: kept === true };
+      going.add(send);
+      return answer
+        .finally(() => going.delete(send))
+        .catch((error: unknown) => {
+          // Cut off by the app's own end: a page that keeps the words isn't told, and the next start
+          // asks the engine what became of them and says so. Any other is, as ever.
+          if (quits() && kept) return new Promise<never>((resolve) => void untold.push(resolve));
+          throw error;
+        });
     },
   };
 }

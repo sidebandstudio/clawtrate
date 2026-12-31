@@ -268,7 +268,7 @@ const STATES = [
       }),
     scopes: DEVICE,
     title: "Waiting for approval",
-    line: `Only Clawtrate on Studio, where ${FROM} was connected, can send this email.`,
+    line: `Clawtrate on Studio, where ${FROM} was connected, can send this email.`,
   },
   {
     name: "approved",
@@ -526,7 +526,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ["Don’t send", "Space", record("answered", "declined", { optionId: "decline" })],
       ] as const) {
         const card = await show(page, record("open", "waiting"), OWNER, "dark");
-        await card.getByRole("button", { name: button, exact: true }).focus();
+        const decision = card.getByRole("button", { name: button, exact: true });
+        await expect(decision).toBeEnabled();
+        await decision.focus();
         await page.keyboard.press(key);
         await expect.poll(pressed).toBe(1);
         await fold(page, ended, OWNER);
@@ -567,7 +569,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       const card = await show(page, record("open", "waiting"), DEVICE, "dark", "this computer");
       await expect(card.locator(".mail-line")).toHaveText(
-        `Only Clawtrate on this bot's computer, where ${FROM} was connected, can send this email.`,
+        `Clawtrate on this bot's computer, where ${FROM} was connected, can send this email.`,
       );
       await expect(card.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
       await card.getByRole("button", { name: "Don’t send" }).click();

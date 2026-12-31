@@ -6,6 +6,7 @@
 // a call with no subject yet, which shows its first words as the engine would name it meanwhile.
 import {
   isActive,
+  standsAt,
   type ConnectionState,
   type Run,
   type TaskActivity,
@@ -72,7 +73,7 @@ export function foldCalls(transcript: {
     const next = items.findIndex(
       (item) =>
         item.timestamp !== null &&
-        item.timestamp > call.startedAt &&
+        standsAt(item)! > call.startedAt &&
         (!folded.has(item.id) || before.has(item.id)),
     );
     if (next === -1) after.push(call);

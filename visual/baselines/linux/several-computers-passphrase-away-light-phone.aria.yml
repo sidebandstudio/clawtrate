@@ -1,0 +1,11 @@
+- status
+- region "mini":
+  - button "Back to Computers": Computers
+  - heading "mini" [level=3]
+  - text: Over SSH Your SSH key for mini is locked. It needs its passphrase. Connect with a code instead, or unlock the key and press Check again. Passphrase needed
+  - group: Other ways
+  - button "Connect with a code"
+  - button "Check again"
+  - button "Remove Clawtrate from mini…"
+  - status
+- status

@@ -233,6 +233,11 @@ describe("Runs on", () => {
     )[0]!;
   const press = (node: Instance) =>
     act(async () => (node.props.onClick as (() => void) | undefined)?.());
+  /** Kiro runs on a chosen model: its own is shown first, and Move goes on with it. */
+  const toKiro = async (root: Instance) => {
+    await press(row(root, "kiro"));
+    await press(root.findAll((node) => node.props["data-testid"] === "runs-on-move")[0]!);
+  };
 
   it("#5570: a subscription none of whose models a held bot can have is greyed out, says why and moves nothing", async () => {
     const { root, sent } = await sheet(HELD);
@@ -260,7 +265,7 @@ describe("Runs on", () => {
     expect(sent).toEqual([]);
     // One that isn't held is asked about, and its yes goes with the change.
     const free = await sheet({ ...OTTO, ...asks });
-    await press(row(free.root, "kiro"));
+    await toKiro(free.root);
     await press(goOn(free.root)!);
     expect(free.sent).toEqual([expect.objectContaining({ withoutAsking: "kiro" })]);
   });
@@ -268,7 +273,7 @@ describe("Runs on", () => {
   it("#5570: a bot held while the question stands is not changed, and the question goes", async () => {
     const asks = { permissions: "ask" as const };
     const { root, sent, becomes } = await sheet({ ...OTTO, ...asks });
-    await press(row(root, "kiro"));
+    await toKiro(root);
     expect(goOn(root)).toBeDefined();
     await becomes({ ...HELD, ...asks });
     await press(goOn(root)!);
@@ -310,7 +315,7 @@ describe("Runs on", () => {
       expect(row(root, each).props["aria-disabled"]).toBeUndefined();
       expect(textOf(row(root, each))).not.toMatch(/Google|improve/);
     }
-    await press(row(root, "kiro"));
+    await toKiro(root);
     expect(sent.map((each) => each.type)).toEqual(["changeBotAccount"]);
   });
 });
@@ -364,6 +369,26 @@ describe("where it works", () => {
     expect(textOf(choice)).not.toMatch(/Google|improve/);
     expect(go.props.disabled).toBe(false);
   });
+
+  it("#5918: a move there to another program says what goes back in the bot's chats before the press", async () => {
+    const back = "1 chat has its own model. It goes back to Otto's.";
+    const { go, drawn } = await sheet({ ...OTTO, ownModels: { chats: 1 } });
+    expect(drawn()).toContain(back);
+    expect(go.props["aria-describedby"]).toBe("b-move-chats");
+    const same = { ...GARDEN, agents: [{ agent: "opencode", state: "ready" }] } as WorkMachine;
+    const at = await mounted(
+      OTTO,
+      createElement(WhereItWorks, {
+        ...{ bot: { ...OTTO, ownModels: { chats: 1 } }, machines: [same], accounts, connection },
+        ...{ announce: () => {}, homeRunsOn: null, next: { current: null } },
+      }),
+      [same],
+    );
+    const place = at.root.findAll((node) => node.props.testId === "works-on")[0]!;
+    await act(async () => (place.props.onChoose as (id: string) => void)("m1"));
+    expect(at.drawn()).toContain("Move Otto to Garden Mac?");
+    expect(at.drawn()).not.toContain("own model");
+  });
 });
 
 describe("a bot's access", () => {
@@ -385,7 +410,7 @@ describe("a bot's access", () => {
         ...{ bot, accounts: [desk, { ...desk, id: "club", address: "club@example.com" }] },
         ...{ busy: false, answerOn: () => null, notRemoved: [], sendFor: () => null, offer },
         ...{ whoElse: null, places: [], onToggle: () => {}, onRemove: () => {} },
-        ...{ onRemoveAll: () => {}, onPlace: () => {} },
+        ...{ onRemoveAll: () => {}, onPlace: () => {}, onSignInAgain: () => {}, none: "" },
       }),
     );
     return drawn();

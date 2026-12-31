@@ -49,6 +49,7 @@ import {
   trialFolder,
   type ComputerProof,
 } from "./computer-proof.ts";
+import { appsAskedOff } from "../../../packages/engine/src/apps/on.ts";
 import { MAX_FEED_BYTES, MAX_SIGNATURE_BYTES } from "../../../packages/engine/src/update.ts";
 import { enginePackage } from "./update-defines.ts";
 import { EM_AARCH64, EM_X86_64, machOMinos, readElf, type ElfDynamic } from "./engine-binary.ts";
@@ -684,7 +685,13 @@ async function buildEngine(
   const copy = join(work, "engine.mjs");
   writeFileSync(copy, engine);
   const said = deps.runner(process.execPath, [copy, "--version", "--json"], { cwd: deps.root });
-  let reported: { version?: unknown; team?: unknown; feed?: unknown; computerLink?: unknown } = {};
+  let reported: {
+    version?: unknown;
+    team?: unknown;
+    feed?: unknown;
+    computerLink?: unknown;
+    apps?: unknown;
+  } = {};
   try {
     reported = JSON.parse(said.stdout) as typeof reported;
   } catch {
@@ -693,6 +700,8 @@ async function buildEngine(
   if (said.status !== 0 || reported.version !== version)
     stop(`The built engine does not say it is ${version}.`);
   if (reported.team !== team) stop(`The built engine does not say its team is ${team ?? "null"}.`);
+  if ((reported.apps === "off") !== appsAskedOff(deps.env.CLAWTRATE_APPS))
+    stop("The built engine does not have apps on or off as CLAWTRATE_APPS asks.");
   if (
     (proof && reported.feed !== proof.origin + "/engine/feed.json") ||
     reported.computerLink !== (team ? 1 : undefined)

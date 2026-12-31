@@ -26,8 +26,8 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - 'group "Draft: Reply on X"':
-      - text: Draft Reply on X Not sent
+    - 'group "Draft 1: Reply on X"':
+      - text: Draft 1 Reply on X Not sent
       - paragraph: Rin Okabe @rin
       - paragraph: Most apps are a chat box glued to someone else's work. Prove me wrong.
       - paragraph: You replying to @rin
@@ -46,8 +46,8 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - 'group "Draft: Email"':
-      - text: Draft Email Not sent
+    - 'group "Draft 2: Email"':
+      - text: Draft 2 Email Not sent
       - term: To
       - definition: Dana Whitfield
       - term: Subject
@@ -66,8 +66,8 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - 'group "Draft: Message on WhatsApp"':
-      - text: Draft Message on WhatsApp Not sent
+    - 'group "Draft 3: Message on WhatsApp"':
+      - text: Draft 3 Message on WhatsApp Not sent
       - term: To
       - definition: Sam Ortiz
       - paragraph: You
@@ -84,12 +84,13 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - 'group "Draft: Post on Bluesky"':
-      - text: Draft Post on Bluesky Not sent
+    - 'group "Draft 4: Post on Bluesky"':
+      - text: Draft 4 Post on Bluesky Not sent
       - paragraph: You
       - text: "The media box update is out: faster thumbnails, and it finally tells you when the disk is nearly full. 102 of 300 characters"
       - button "Discard"
       - button "Copy the post": Copy
+      - button "Compare drafts": Compare
     - toolbar "Actions for Otto's message":
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"

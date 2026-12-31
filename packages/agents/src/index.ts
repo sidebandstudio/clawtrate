@@ -1,16 +1,20 @@
 export type * from "./adapter.ts";
 export {
+  asksNotYet,
   COULD_NOT_LOOK,
   ASK_PARTS,
   FOLDER_PARTS,
   MAX_SUBSCRIPTION_WINDOWS,
+  NotTakenError,
   STOP_TASKS_WAIT_MS,
+  UnansweredError,
 } from "./adapter.ts";
+export type { LateAnswer } from "./adapter.ts";
 export type { Clock } from "./clock.ts";
 export type { AgentTransport, ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";
 export { MODELS_READ_MS } from "./models.ts";
-export { cleanText, graphemes } from "./text.ts";
+export { cleanText, fromHome, graphemes } from "./text.ts";
 export { addTokens, lessTokens, NO_TOKENS, tokensUsed, usageCount } from "./usage.ts";
 export {
   agentCommands,
@@ -23,7 +27,7 @@ export {
 } from "./commands.ts";
 export { quotedName } from "./files.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
-export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
+export { isFileInside, pathFacts, type PathFacts, steadyPathFacts, walkedFolder } from "./paths.ts";
 export {
   LOADED_BELOW,
   LOADED_FILES,
@@ -65,6 +69,7 @@ export {
   unusedSkills,
 } from "./claude/plain.ts";
 export {
+  AsksNotYetError,
   CantAnswerOnlyError,
   CantAskEveryTimeError,
   RULES_NOT_TAKEN,
@@ -131,6 +136,7 @@ export {
   type CodexAccount,
 } from "./codex/account.ts";
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
+export { START_ANSWER_MS } from "./claude/session.ts";
 export { AcpAdapter, type AcpAdapterOptions } from "./acp/adapter.ts";
 export { ASK_LABEL_MAX_CHARS, ASK_PROMPT_MAX_CHARS } from "./acp/asks.ts";
 export { OPENCODE } from "./acp/opencode.ts";

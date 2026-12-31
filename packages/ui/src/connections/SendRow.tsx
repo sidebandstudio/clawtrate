@@ -6,7 +6,7 @@ import type { Bot, GoogleAccount } from "@clawtrate/core";
 import { createContext, useId, useRef, type ComponentProps } from "react";
 import { ChevronIcon, SendIcon } from "../icons.tsx";
 import { SettingsRow } from "../settings/parts.tsx";
-import { useLandOnTab } from "./AccountPage.tsx";
+import { NamedFor, useLandOnTab } from "./AccountPage.tsx";
 import { ACCESS_WORDS, SEND_ASK_OFFERED, mayAsk, sendOf, sendWords } from "./words.ts";
 
 /** Whether this app offers the choice. Only a check passes anything but the constant. */
@@ -53,7 +53,15 @@ export function SendRow({
   return (
     <SettingsRow
       icon={<SendIcon />}
-      title={<span id={`${id}-name`}>{ACCESS_WORDS.send}</span>}
+      title={
+        <span id={`${id}-name`}>
+          {chooses ? (
+            <NamedFor words={ACCESS_WORDS.send} bot={bot} account={account} />
+          ) : (
+            ACCESS_WORDS.send
+          )}
+        </span>
+      }
       line={
         <span id={`${id}-line`} className={line.renew ? "cx-renew" : undefined}>
           {line.text}

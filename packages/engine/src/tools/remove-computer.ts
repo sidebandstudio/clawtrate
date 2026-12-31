@@ -49,16 +49,17 @@ async function lookedUp(context: ToolContext, computer: string, here: boolean) {
 export const removeComputer = defineTool({
   name: "remove_computer",
   description:
-    "Removes one of the person's other computers from Clawtrate on their Mac, as Remove in " +
-    "Settings › Computers does, never the Mac itself. One added over SSH has Clawtrate taken off " +
-    "it and its bots stop; one added with a code only leaves the list, and its bots keep working. " +
-    "Name it by its id from list_computers. Call it only when the person asks for it. It always " +
-    "asks them first with a card that says which of the two it does, and waits for their answer, " +
-    "so don't ask them yourself. When their Mac is another computer than yours, Clawtrate asks on " +
-    "that Mac, so tell them that before you call it. It can't be undone. When removing one over SSH " +
-    "has failed, only_here takes it off their list alone. " +
-    "It can take minutes, and waits until that has " +
-    "ended. The task shows a line saying how it ended. Returns what was removed, or why it wasn't.",
+    "Removes one of the person's other computers from Clawtrate on the computer they use it on, " +
+    "as Remove in Settings › Computers does, never the computer they use Clawtrate on itself. " +
+    "One added over SSH has Clawtrate taken off it and its bots stop; one added with a code only " +
+    "leaves the list, and its bots keep working. Name it by its id from list_computers. Call it " +
+    "only when the person asks for it. It always asks them first with a card that says which of " +
+    "the two it does, and waits for their answer, so don't ask them yourself. When the computer " +
+    "they use Clawtrate on is another computer than the one you run on, Clawtrate asks on the " +
+    "computer they use it on, so tell them that before you call it. It can't be undone. When " +
+    "removing one over SSH has failed, only_here takes it off their list alone. It can take " +
+    "minutes, and waits until that has ended. The task shows a line saying how it ended. Returns " +
+    "what was removed, or why it wasn't.",
   input: {
     computer: z.string().describe("The computer's id, from list_computers."),
     only_here: z

@@ -78,6 +78,17 @@ describe("what's different between two skills", () => {
     expect(drawn("Ask.", "Ask.\n\u200b")).toEqual(["+\u200b"]);
   });
 
+  it("#6067: a byte order mark before the header adds no settings change to an edit", () => {
+    const head = '---\nname: tide\ndescription: "Reads the tide."\n---\n\n';
+    const marked = "\ufeff" + head.replaceAll("\n", "\r\n");
+    const shared = skill("Ask which harbor.\r\n", { head: marked });
+    const copy = skill("Ask which day.\n", { head });
+    const { parts, runs } = diff(shared, copy);
+    expect(parts.map((part) => part.title)).toEqual([W.instructions]);
+    expect(lines(parts[0]!.rows)).toEqual(["-Ask which harbor.\r", "+Ask which day."]);
+    expect(runs).toBeNull();
+  });
+
   it("#4321: how a description is written, a name, a script's carriage return and a SKILL.md that can be run aren't called spacing", () => {
     const headed = (hash: string, line: string) =>
       skill("Same.", { hash, head: `---\nname: tide\ndescription: ${line}\n---\n\n` });

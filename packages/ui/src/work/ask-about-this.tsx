@@ -17,9 +17,11 @@ import {
 } from "react";
 import { canOperate } from "../access.ts";
 import { command } from "../Composer.tsx";
+import { menuHasKeyboard } from "../window-keys.ts";
 import { addQuote, type QuotePlace } from "../quotes.ts";
 import { takesChats } from "../whose.ts";
 import { pdfQuote, type PagePiece } from "./pdf-quote.ts";
+import { allLayers, sameSelection } from "./pdf-selection.ts";
 import { officeWhere } from "./office-quote.ts";
 
 export const ASK_WORDS = {
@@ -88,6 +90,37 @@ function lineOf(view: Element, node: Node, offset: number): number | null {
   return [...view.children].indexOf(line) + 1;
 }
 
+/** Range.toString joins adjacent cells. Work on just the selected parts, including partial cells. */
+function previewText(preview: Element, range: Range): string {
+  const common = range.commonAncestorContainer;
+  if (
+    preview.matches(".pptx-deck") ||
+    !(common instanceof Element) ||
+    !common.querySelector("th, td")
+  )
+    return range.toString();
+
+  const piece = range.cloneContents();
+  // Word draws some borders as empty rows of their own.
+  for (const rule of piece.querySelectorAll('tr[aria-hidden="true"]')) rule.remove();
+  // Starting at the end of a cell leaves an empty copy. A cell containing the common ancestor
+  // isn't cloned, so the first cell in the copy then belongs to a nested table.
+  const start = range.startContainer;
+  const from = start instanceof Element ? start : start.parentElement;
+  const startCell = from?.closest("th, td");
+  const first = piece.querySelector("th, td");
+  if (first?.textContent === "" && startCell?.textContent && !startCell.contains(common))
+    first.remove();
+
+  for (const cell of piece.querySelectorAll("th, td")) {
+    if (cell.previousElementSibling) cell.before("\t");
+  }
+  // A selection can include the heading before the table or the paragraph after it.
+  for (const table of piece.querySelectorAll("table")) table.before("\n");
+  for (const row of piece.querySelectorAll("tr")) row.after("\n");
+  return piece.textContent ?? "";
+}
+
 /** The passage a selection in the reader's body makes, or null for none it is offered for. */
 export function selectionQuote(body: Element, range: Range, title: string): Quote | null {
   const inside = (node: Node) => body.contains(node);
@@ -110,7 +143,7 @@ export function selectionQuote(body: Element, range: Range, title: string): Quot
   const preview = element?.closest(".reader-preview");
   // A presentation names its slide and a Word document its heading; rendered Markdown, nothing.
   if (preview && body.contains(preview))
-    return quoteOf(range.toString(), title, officeWhere(preview, range) ?? null);
+    return quoteOf(previewText(preview, range), title, officeWhere(preview, range) ?? null);
   const pieces = pdfPieces(body, range);
   if (pieces) return pdfQuote(pieces, title);
   return null;
@@ -143,6 +176,22 @@ export function inSight(
       rect.left <= sight.right
     )
       return true;
+  return false;
+}
+
+/** A range across pages includes whole page and canvas boxes, even on a blank page. */
+function pdfTextInSight(viewer: Element, range: Range, sight: DOMRect): boolean {
+  const part = document.createRange();
+  for (const layer of viewer.querySelectorAll(".pdf-text:not(:empty)")) {
+    if (!range.intersectsNode(layer) || !inSight([layer.getBoundingClientRect()], sight)) continue;
+    const text = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+    for (let node = text.nextNode(); node; node = text.nextNode()) {
+      if (!range.intersectsNode(node)) continue;
+      part.setStart(node, node === range.startContainer ? range.startOffset : 0);
+      part.setEnd(node, node === range.endContainer ? range.endOffset : node.textContent!.length);
+      if (!part.collapsed && inSight(part.getClientRects(), sight)) return true;
+    }
+  }
   return false;
 }
 
@@ -192,6 +241,11 @@ export function useAskAboutThis({
     },
   );
 
+  // Select all lets distant pages release their text. Keep the original bounded passage
+  // and its page numbers while scrolling changes which pages are drawn.
+  const selectedPdf = useRef<{ matches: ReturnType<typeof sameSelection>; quote: Quote } | null>(
+    null,
+  );
   const read = useCallback(() => {
     const body = bodyRef.current;
     const selection = globalThis.getSelection?.();
@@ -199,10 +253,17 @@ export function useAskAboutThis({
       setFound(null);
       setNote(null);
     };
-    if (!writes || !body || !selection || selection.isCollapsed || selection.rangeCount === 0)
+    if (!writes || !body || !selection || selection.isCollapsed || selection.rangeCount === 0) {
+      selectedPdf.current = null;
       return none();
+    }
     const range = selection.getRangeAt(0);
-    const quote = selectionQuote(body, range, title);
+    const saved = selectedPdf.current;
+    const same = saved !== null && saved.matches(range) && body.contains(range.startContainer);
+    const quote = same ? saved.quote : selectionQuote(body, range, title);
+    if (!same)
+      selectedPdf.current =
+        quote && allLayers(range, body) ? { matches: sameSelection(range), quote } : null;
     // The action is placed against its own anchor, kept within the reader's width, and in a
     // PDF within its viewer, zoomed or scrolled sideways.
     const anchor = anchorRef.current;
@@ -227,7 +288,10 @@ export function useAskAboutThis({
       top: at - frame.top,
       left: Math.max(left + 8, Math.min(box.left, right - 160)) - frame.left,
       // Out of the viewer's sight: none of its text above, below or, zoomed in, beside it.
-      hidden: !inSight(range.getClientRects(), { top, bottom, left, right }),
+      hidden:
+        viewer && sight
+          ? !pdfTextInSight(viewer, range, sight)
+          : !inSight(range.getClientRects(), { top, bottom, left, right }),
     });
   }, [writes, bodyRef, title]);
 
@@ -237,11 +301,24 @@ export function useAskAboutThis({
     window.addEventListener("scroll", read, true);
     window.addEventListener("resize", read);
     return () => {
+      selectedPdf.current = null;
       document.removeEventListener("selectionchange", read);
       window.removeEventListener("scroll", read, true);
       window.removeEventListener("resize", read);
     };
   }, [read]);
+
+  // After a jump, the scroll event can arrive before the selected page draws its text.
+  const hidden = found?.hidden;
+  useEffect(() => {
+    if (!hidden) return;
+    const pages = bodyRef.current?.querySelector(".pdf-pages");
+    if (!pages) return;
+    const observer = new MutationObserver(read);
+    observer.observe(pages, { childList: true, subtree: true });
+    read();
+    return () => observer.disconnect();
+  }, [hidden, bodyRef, read]);
 
   // A connection that stops being able to send takes the action away at once.
   const shown = writes ? found : null;
@@ -276,7 +353,12 @@ export function useAskAboutThis({
     const onKey = (event: KeyboardEvent) => {
       if (!command(event) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "l")
         return;
-      if (event.defaultPrevented || !body.contains(event.target as Node | null)) return;
+      if (
+        event.defaultPrevented ||
+        !body.contains(event.target as Node | null) ||
+        menuHasKeyboard()
+      )
+        return;
       event.preventDefault();
       ask(shown.quote);
     };

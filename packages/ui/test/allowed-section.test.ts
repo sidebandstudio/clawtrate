@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AllowedSection } from "../src/bots/AllowedSection.tsx";
 import { BotRules } from "../src/bots/BotRules.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { keptRuleRow } from "../src/bots/rule-words.ts";
+import { askOffer, keptRuleRow } from "../src/bots/rule-words.ts";
 import { listDay } from "../src/format.ts";
 
 // Drawn once on the server: a store's snapshot is its current one.
@@ -115,7 +115,9 @@ function open(
   permissions: Bot["permissions"] = "ask",
   /** On an agent that decides by itself when it asks. */
   decides = false,
+  more: Partial<Bot> = {},
 ) {
+  const said: string[] = [];
   // The keyboard is on the Remove pressed while its row is there, and then nowhere until it is put.
   let keyboard: { isConnected: boolean } | "heading" | null = null;
   vi.stubGlobal("document", {
@@ -127,7 +129,7 @@ function open(
   });
   const on = (gatewayId: string, target: number): ClawtrateState => ({
     ...initialState,
-    bots: [bot("scout", "Scout", { permissions, keptAlways: ["claude"] })],
+    bots: [bot("scout", "Scout", { permissions, keptAlways: ["claude"], ...more })],
     ...(decides && onKiro("scout")),
     connection: {
       ...initialState.connection,
@@ -154,6 +156,7 @@ function open(
   const text = (node: Instance | string): string =>
     typeof node === "string" ? node : node.children.map(text).join(" ");
   return {
+    said,
     async draw() {
       await act(async () => {
         tree = create(
@@ -161,7 +164,7 @@ function open(
             bridge,
             children: createElement(AllowedSection, {
               bots: state.bots,
-              announce: () => {},
+              announce: (line) => said.push(line),
               onClose: () => {},
             }),
           }),
@@ -203,6 +206,28 @@ afterEach(async () => {
 });
 
 describe("#4315: Settings › Allowed without asking", () => {
+  it("#7288: a saved file change stays removable but says it does not apply while Only these files is set", () => {
+    const file = { kind: "file_change" as const, path: "/work/notes.md" };
+    const allowed = [file, COMMAND];
+    const rules = {
+      deny: [],
+      writeOnly: ["notes.md"],
+      status: { deny: {}, writeOnly: "enforced" },
+    };
+    const held = draw([bot("ada", "Ada", { allowed, rules })]);
+    expect(held.text).toContain(
+      "Change notes.md /work/notes.md This answer doesn’t apply while Only these files is on. Blocked by a rule Remove",
+    );
+    expect(held.text).toContain("Run a command git status Remove");
+    expect(held.removes).toEqual([
+      ["Ada: Change notes.md: /work/notes.md", true],
+      ["Ada: Run a command: git status", true],
+    ]);
+    expect(draw([bot("ada", "Ada", { allowed })]).text).toContain(
+      "Change notes.md /work/notes.md Remove",
+    );
+  });
+
   it("#4315: lists each bot that has any, with its day, or Earlier where the record can't say", () => {
     const { text, removes } = draw([
       bot("pip", "Pip", { allowed: [COMMAND, SEARCH], allowedAt: [AT, null] }),
@@ -221,6 +246,55 @@ describe("#4315: Settings › Allowed without asking", () => {
       ["Pip: Search the web: Every search.", true],
       ["Otto: Run a command: git status", true],
     ]);
+  });
+
+  it("#8079: only removing the unblocked permission says Scout will ask again", async () => {
+    const page = open(async () => ({ rules: [], hash: "a" }), undefined, "ask", false, {
+      allowed: [COMMAND, SEARCH],
+      rules: { deny: ["shell"], status: { deny: { shell: "enforced" } } },
+    });
+    await page.draw();
+    expect(page.text()).toContain("Remove one to take back that answer.");
+    await page.press("Remove from Scout: Run a command: git status");
+    await page.press("Remove from Scout: Search the web: Every search.");
+    expect(page.said).toEqual(["Removed", "Scout asks again next time"]);
+  });
+
+  it("#8079: a blocked read offers Remove without promising another prompt", () => {
+    const pip = bot("pip", "Pip", {
+      allowed: [{ kind: "tool", tool: "Read" }],
+      rules: { deny: ["Read"], status: { deny: { Read: "enforced" } } },
+    });
+    const { text, removes } = draw([pip]);
+    expect(text).toContain("Read any file Every file. Blocked by a rule Remove");
+    expect(text).not.toMatch(/asks? again/i);
+    expect(removes).toEqual([["Pip: Read any file: Every file.", true]]);
+  });
+
+  it("#7290: a rule replaces only the blocked permission’s date and leaves Remove available", () => {
+    const rules = { deny: ["shell"], status: { deny: { shell: "enforced" } } };
+    const pip = bot("pip", "Pip", { allowed: [COMMAND, SEARCH], allowedAt: [AT, AT], rules });
+    const { text, removes } = draw([pip]);
+    expect(text).toContain(
+      `git status Blocked by a rule Remove Search the web Every search. ${listDay(AT)} Remove`,
+    );
+    expect(removes).toEqual([
+      ["Pip: Run a command: git status", true],
+      ["Pip: Search the web: Every search.", true],
+    ]);
+    expect(draw([{ ...pip, rules: { deny: [], status: { deny: {} } } }]).text).toContain(
+      `git status ${listDay(AT)} Remove`,
+    );
+    const older = bot("pip", "Pip", { allowed: [COMMAND], rules });
+    expect(draw([older], ["read"]).text).toContain("git status Blocked by a rule Remove");
+    expect(draw([older], ["read"]).removes).toEqual([["Pip: Run a command: git status", false]]);
+  });
+
+  it("#7292: a bot working elsewhere still names the home computer on its only saved answer", () => {
+    const away = draw([bot("pip", "Pip", { allowed: [COMMAND], worksOn: "other" })]);
+    expect(away.text).toContain("Run a command git status Only on studio Remove");
+    expect(away.removes).toEqual([["Pip: Run a command: git status (Only on studio)", true]]);
+    expect(draw([bot("pip", "Pip", { allowed: [COMMAND] })]).text).not.toContain("Only on");
   });
 
   it("#4315: a bot that may use the Mac has a row for it, which only the owner can remove", () => {
@@ -256,6 +330,31 @@ describe("#4315: Settings › Allowed without asking", () => {
     expect(text).toMatch(/Pip and Otto never ask: Ask before changes is off for them\.$/u);
     expect(links).toEqual(["Pip", "Otto"]);
     expect(draw([bot("wren", "Wren")]).text).not.toContain("never ask");
+  });
+
+  it("#6492: a bot with Ask before changes off and a rule to ask is never said not to ask, and one with no rule still is", () => {
+    const lead = bot("lead", "Lead", {
+      permissions: "full",
+      askFirst: ["mcp__clawtrate__message_bot"],
+      allowed: [COMMAND],
+    });
+    const pip = bot("pip", "Pip", { permissions: "full" });
+    const { text, links } = draw([lead, pip, bot("wren", "Wren")]);
+    expect(links).toEqual(["Pip", "Lead"]);
+    expect(text).toContain("Answered with Always allow. Remove one to take back that answer.");
+    expect(text).toMatch(/Pip\s* never asks: Ask before changes is off\./u);
+    expect(text).toMatch(
+      /Ask before changes is off for Lead\s*\. A rule can still make it ask\.$/u,
+    );
+    expect(text).not.toMatch(/Lead\s* never|asks again/u);
+    // The rule taken away: it never asks, as any other bot with the switch off.
+    const gone = draw([{ ...lead, askFirst: [] }]).text;
+    expect(gone).toMatch(/Lead\s* never asks: Ask before changes is off\.$/u);
+    expect(gone).not.toContain("A rule can still");
+    // With the switch on, a rule changes none of it.
+    const on = draw([{ ...lead, permissions: "ask" }]).text;
+    expect(on).toContain("Remove one and that bot asks again.");
+    expect(on).not.toContain("A rule can still");
   });
 
   it("#4315: with several computers the top line names the one in use", () => {
@@ -364,10 +463,71 @@ describe("#4315: Settings › Allowed without asking", () => {
         }),
       );
     expect(rules("kiro")).toContain(
-      "You answered Always allow for these. Kiro decides by itself when it asks, whatever is on this list.",
+      "Answered with Always allow. Kiro decides by itself when it asks, whatever is on this list.",
     );
     expect(rules("kiro")).not.toContain("asks again");
     expect(rules(undefined)).toContain("Remove one and Otto asks again.");
+  });
+
+  it("#4320: Rules marks each Ask first row as the engine says it holds: Enforced, Bypassable with what makes it hold, or Not known yet", () => {
+    const list = ["mcp__clawtrate__message_bot", "mcp__mail__send"];
+    /** The words of each Ask first row for a bot of whose list the engine says `status`. */
+    const rows = (status?: string) => {
+      const all = {
+        tools: ["message_bot"],
+        on: { claude: ["own", "connected", "shell", "web"] },
+      };
+      const otto = bot("otto", "Otto", {
+        askFirst: list,
+        canAsk: { connected: true },
+        ...(status && { askStatus: Object.fromEntries(list.map((each) => [each, status])) }),
+      });
+      const page = renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: { getState: () => initialState } as unknown as ClawtrateBridge,
+          children: createElement(BotRules, {
+            bot: otto,
+            name: "Otto",
+            agent: "claude",
+            decides: undefined,
+            admin: true,
+            changed: { rules: null, allowed: null },
+            save: async () => {},
+            ask: {
+              offer: askOffer(otto, "claude", all)!,
+              t3Code: false,
+              save: async () => {},
+              look: async () => {},
+            },
+            remove: async () => {},
+            onBack: () => {},
+          }),
+        }),
+      );
+      const [, asked = ""] = page.split('data-testid="bot-ask-first-tools"');
+      return asked
+        .slice(0, asked.indexOf("</ul>"))
+        .split("<li")
+        .slice(1)
+        .map((row) => ({
+          tone: /data-tone="(\w+)"/u.exec(row)?.[1],
+          said: [...row.matchAll(/>([^<>]+)</gu)].map(([, text]) => text),
+        }));
+    };
+    const both = (tone: string | undefined, ...words: string[]) => [
+      { tone, said: ["Message another bot", "Starts a task with that bot.", ...words, "Remove"] },
+      { tone, said: ["Use mail to send", ...words, "Remove"] },
+    ];
+    expect(rows("enforced")).toEqual(both("ok", "Enforced"));
+    expect(rows("bypassable")).toEqual(
+      both(
+        "warn",
+        "Bypassable",
+        "Holds once Otto has Only these files and asks before running programs.",
+      ),
+    );
+    expect(rows("unknown")).toEqual(both(undefined, "Not known yet"));
+    expect(rows()).toEqual(both(undefined, "Not known yet"));
   });
 
   it("#5080: what Claude Code kept isn't said to count or not on such an agent", async () => {

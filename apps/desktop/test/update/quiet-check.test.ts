@@ -1,11 +1,12 @@
 // The checks the app makes by itself: at launch and every hour, out of sight, with nothing
 // downloaded unless background downloads are on, and never leaving an older download to install.
 import type { DesktopUpdateReply, DesktopUpdateSnapshot } from "@clawtrate/core";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createUpdatePreferenceStore } from "../../src/main/update/preferences.ts";
 import { DesktopUpdateService, QUIET_CHECK_EVERY_MS } from "../../src/main/update/service.ts";
+import { updateSettings } from "../../src/main/update/update-settings.ts";
 import { bytes, feedFor, feedServer, json, payload, tempDir, type FeedServer } from "./harness.ts";
 
 /**
@@ -329,6 +330,195 @@ const startWindows = (overrides: Partial<Parameters<typeof start>[0]> = {}) => {
   });
 };
 type Offered = Extract<DesktopUpdateSnapshot["state"], { kind: "offered" }>;
+
+it("#5946: Windows clears an old download and never fetches a new one for an all-users install", async () => {
+  mkdirSync(updates());
+  writeFileSync(join(updates(), "older.exe"), fixture.body);
+  const store = createUpdatePreferenceStore(join(dir.path, "preferences.json"));
+  await store.set("backgroundDownload", "true");
+  const service = await startWindows({
+    store,
+    installer: { ...installer },
+    windowsRegistration: async () => "all",
+  });
+  expect(existsSync(updates())).toBe(true);
+  expect(service.get().backgroundDownload).toBe(true);
+  await service.checkQuietly();
+  expect(service.get().install).toEqual({
+    kind: "unavailable-in-this-build",
+    reason: "windows-all-users",
+  });
+  const offer = state(service) as Offered;
+  expect(offer.kind).toBe("offered");
+  expect((await service.download(offer.offerId)).outcome).toBe("invalid");
+  expect((await service.download(offer.offerId, true)).outcome).toBe("invalid");
+  expect(state(service)).toEqual(offer);
+  expect(snapshots.some((s) => s.state.kind === "downloading")).toBe(false);
+  expect(snapshots.some((s) => s.install.kind === "restart-available")).toBe(false);
+  expect(requests()).toEqual(["/stable"]);
+  expect(existsSync(updates())).toBe(false);
+});
+
+it("#5946: a slow Windows check leaves the offer visible and a press waits for the single-user answer", async () => {
+  const held = Promise.withResolvers<"absent">();
+  const read = vi.fn(() => held.promise);
+  const service = await startWindows({ installer: { ...installer }, windowsRegistration: read });
+  expect(read).not.toHaveBeenCalled();
+  await service.setBackgroundDownload(true);
+  const quiet = service.checkQuietly();
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce(), settled);
+  const offer = state(service) as Offered;
+  expect(offer.kind).toBe("offered");
+  const press = service.download(offer.offerId);
+  expect(state(service)).toEqual(offer);
+  expect(requests()).toEqual(["/stable"]);
+  held.resolve("absent");
+  expect((await press).outcome).toBe("accepted");
+  await quiet;
+  expect(read).toHaveBeenCalledOnce();
+  expect(requests()).toEqual(["/stable", "/files/setup.exe"]);
+  expect(service.get().install.kind).toBe("restart-available");
+  expect(snapshots.some((s) => s.state.kind === "downloading" && s.state.background)).toBe(false);
+});
+
+it("#5946: a manual check returns the offer while a person's Download waits for Windows", async () => {
+  const held = Promise.withResolvers<"absent">();
+  const read = vi.fn(() => held.promise);
+  const service = await startWindows({ installer: { ...installer }, windowsRegistration: read });
+  const { snapshot } = await service.check("stable", service.get().revision);
+  const offer = snapshot.state as Offered;
+  expect(offer.kind).toBe("offered");
+  expect(read).toHaveBeenCalledOnce();
+  await service.setBackgroundDownload(true);
+  const press = service.download(offer.offerId);
+  expect(requests()).toEqual(["/stable"]);
+  held.resolve("absent");
+  expect((await press).outcome).toBe("accepted");
+  expect(snapshots.some((s) => s.state.kind === "downloading" && s.state.background)).toBe(false);
+  expect(read).toHaveBeenCalledOnce();
+  expect(requests()).toEqual(["/stable", "/files/setup.exe"]);
+  expect(service.get().install.kind).toBe("restart-available");
+});
+
+it("#5946: turning on background downloads during a manual Windows check downloads the eligible offer once", async () => {
+  const held = Promise.withResolvers<"absent">();
+  const service = await startWindows({
+    installer: { ...installer },
+    windowsRegistration: () => held.promise,
+  });
+  await service.check("stable", service.get().revision);
+  const offer = state(service) as Offered;
+  expect(offer.kind).toBe("offered");
+  expect((await service.setBackgroundDownload(true)).snapshot.backgroundDownload).toBe(true);
+  expect(requests()).toEqual(["/stable"]);
+  held.resolve("absent");
+  await vi.waitFor(() => expect(service.checkingWindowsInstallation).toBe(false), settled);
+  expect(snapshots.some((s) => s.state.kind === "downloading" && s.state.background)).toBe(true);
+  await vi.waitFor(
+    () => expect(state(service)).toMatchObject({ kind: "verified", offerId: offer.offerId }),
+    settled,
+  );
+  await service.checkQuietly();
+  expect(requests()).toEqual(["/stable", "/files/setup.exe", "/stable"]);
+});
+
+it.each([
+  ["the switch goes off", "absent"],
+  ["a different offer replaces it", "absent"],
+  ["the installation is shared", "all"],
+  ["the lookup fails", null],
+] as const)(
+  "#5946: Windows leaves a pending background download alone when %s",
+  async (reason, answer) => {
+    const held = Promise.withResolvers<"absent" | "all" | null>();
+    const service = await startWindows({
+      installer: { ...installer },
+      windowsRegistration: () => held.promise,
+    });
+    await service.check("stable", service.get().revision);
+    await service.setBackgroundDownload(true);
+    if (reason === "the switch goes off") await service.setBackgroundDownload(false);
+    if (reason === "a different offer replaces it") {
+      server.route("/stable", windowsFeed("1.2.0"));
+      await service.check("stable", service.get().revision);
+    }
+    held.resolve(answer);
+    await vi.waitFor(() => expect(service.checkingWindowsInstallation).toBe(false), settled);
+    expect(snapshots.some((s) => s.state.kind === "downloading")).toBe(false);
+    expect(requests()).not.toContain("/files/setup.exe");
+  },
+);
+
+it("#5946: a failed Windows check leaves the saved file alone and a retry downloads without restarting", async () => {
+  mkdirSync(updates());
+  const older = join(updates(), "older.exe");
+  writeFileSync(older, fixture.body);
+  const read = vi
+    .fn(async () => "absent" as const)
+    .mockRejectedValueOnce(Error("Timed out"))
+    .mockRejectedValueOnce(Error("Still unavailable"));
+  const service = await startWindows({ installer: { ...installer }, windowsRegistration: read });
+  await service.checkQuietly();
+  const offer = state(service) as Offered;
+  expect(offer.kind).toBe("offered");
+  expect(service.get().install).toMatchObject({ reason: "windows-registration-failed" });
+  expect((await service.download(offer.offerId)).outcome).toBe("invalid");
+  expect(existsSync(older)).toBe(true);
+  expect(requests()).toEqual(["/stable"]);
+  expect((await service.download(offer.offerId)).outcome).toBe("accepted");
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(service.get().install.kind).toBe("restart-available");
+  expect(requests()).toEqual(["/stable", "/files/setup.exe"]);
+  await service.checkQuietly();
+  expect(service.get().install.kind).toBe("restart-available");
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+it("#5946: the next quiet check can download the same Windows offer after an unanswered registration check", async () => {
+  const read = vi.fn(async () => "absent" as const).mockRejectedValueOnce(Error("Timed out"));
+  const service = await startWindows({ installer: { ...installer }, windowsRegistration: read });
+  await service.setBackgroundDownload(true);
+  await service.checkQuietly();
+  expect(state(service).kind).toBe("offered");
+  expect(requests()).toEqual(["/stable"]);
+  await service.checkQuietly();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(requests()).toEqual(["/stable", "/stable", "/files/setup.exe"]);
+  expect(service.get().install.kind).toBe("restart-available");
+});
+
+it("#5946: a deferred Windows download waits for the same offer after registration recovers during a feed outage", async () => {
+  const read = vi.fn(async () => "absent" as const).mockRejectedValueOnce(Error("Timed out"));
+  const service = await startWindows({ installer: { ...installer }, windowsRegistration: read });
+  await service.setBackgroundDownload(true);
+  await service.checkQuietly();
+  const offer = state(service);
+  expect(offer.kind).toBe("offered");
+  server.route("/stable", (_req, res) => res.destroy());
+  await service.checkQuietly();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(state(service)).toEqual(offer);
+  expect(requests()).toEqual(["/stable", "/stable"]);
+  server.route("/stable", windowsFeed("1.1.0"));
+  await service.checkQuietly();
+  expect(requests()).toEqual(["/stable", "/stable", "/stable", "/files/setup.exe"]);
+  expect(service.get().install.kind).toBe("restart-available");
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("#5946: a Mac reports a bot's accepted download while it clears an older file", async () => {
+  const service = await start({ installer });
+  const hold = holdNextClear();
+  const quiet = service.checkQuietly();
+  await hold.entered;
+  const answer = await updateSettings(service).update("download");
+  expect(requests()).toEqual(["/stable"]);
+  hold.release();
+  await quiet;
+  await vi.waitFor(() => expect(state(service).kind).toBe("verified"), settled);
+  expect(requests()).toEqual(["/stable", "/files/app.zip"]);
+  expect(answer).toEqual({ update: { state: "downloading", version: "1.1.0", started: true } });
+});
 
 it("#312: a Download pressed as the launch check's offer shows waits for older downloads to clear, then downloads it", async () => {
   // The press comes in the very broadcast that first shows the offer, before anything else runs.

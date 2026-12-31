@@ -15,6 +15,16 @@ export const ASK_PROMPT_MAX_CHARS = 400;
 export const ASK_LABEL_MAX_CHARS = 80;
 /** The option every request the adapter cannot read offers. */
 export const DECLINE: RequestOption = { id: "decline", label: "Decline" };
+/**
+ * The id a card has for an agent's own choice whose id is that of `DECLINE`, when it isn't the no for
+ * this once: closing the card sends `DECLINE`, and must never pick that choice.
+ */
+export const DECLINE_CHOICE = `${DECLINE.id}:choice`;
+/** What a permission's one-time options are on its card, by their kind, as every program's are. */
+const ONE_TIME: Readonly<Record<string, RequestOption>> = {
+  allow_once: { id: "allow_once", label: "Allow once" },
+  reject_once: { id: DECLINE.id, label: "Don't allow" },
+};
 
 export interface AskPart {
   readonly kind: "question" | "approval";
@@ -36,6 +46,10 @@ export interface AcpAsk {
   readonly cancelled: unknown;
   /** The agent's id for the tool call it waits to run, when it names one. */
   readonly toolCallId?: string;
+  /** The option that says no to a permission, this once. */
+  readonly no?: string;
+  /** The agent's reply when the person closed one of the parts without an answer. */
+  readonly closed: unknown;
 }
 
 /** One question of an agent's own form, with the value each option sends. */
@@ -78,6 +92,7 @@ function unreadable(
       },
     ],
     reply: () => declined,
+    closed: declined,
     cancelled,
   };
 }
@@ -85,8 +100,29 @@ function unreadable(
 const PERMISSION_CANCELLED = { outcome: { outcome: "cancelled" } };
 
 /**
+ * The options a card shows for the agent's `given` ones, in their order: a no, and at most one yes,
+ * both for this once, are the same as every program's, whatever the agent calls them. Any others
+ * are the agent's own.
+ */
+function shownOptions(given: readonly PermissionOption[]): readonly RequestOption[] {
+  const kinds = given.map(({ kind }) => kind ?? "");
+  const plain =
+    kinds.includes("reject_once") &&
+    new Set(kinds).size === kinds.length &&
+    kinds.every((kind) => Object.hasOwn(ONE_TIME, kind));
+  return given.map(({ optionId, name, kind }) =>
+    plain
+      ? ONE_TIME[kind!]!
+      : {
+          id: optionId === DECLINE.id && kind !== "reject_once" ? DECLINE_CHOICE : optionId,
+          label: name,
+        },
+  );
+}
+
+/**
  * `session/request_permission`: what `asked` reads in the tool call, whole, or else its title, and
- * the agent's own options; with `kinds`, only its options of those kinds.
+ * the agent's options (`shownOptions`); with `kinds`, only its options of those kinds.
  */
 export function permissionAsk(
   params: unknown,
@@ -99,39 +135,53 @@ export function permissionAsk(
   const given = isRecord(params) && Array.isArray(params.options) ? params.options : [];
   const options = given.flatMap((option): PermissionOption[] => {
     if (!isRecord(option)) return [];
-    if (kinds !== undefined && !kinds.includes(text(option.kind) ?? "")) return [];
+    const kind = text(option.kind);
+    if (kinds !== undefined && !kinds.includes(kind ?? "")) return [];
     const optionId = text(option.optionId);
     if (optionId === undefined || optionId === "") return [];
-    return [{ optionId, name: shown(option.name, ASK_LABEL_MAX_CHARS, optionId) }];
+    const name = shown(option.name, ASK_LABEL_MAX_CHARS, optionId);
+    return [{ optionId, name, ...(kind !== undefined && { kind }) }];
   });
   const { prompt: said, action } = asked?.(call) ?? {};
   const callId = text(call.toolCallId);
   const named = callId ? { toolCallId: callId } : {};
-  if (options.length === 0)
+  // Two under one id: a no could reach the agent as its yes.
+  const ids = new Set(options.map(({ optionId }) => optionId));
+  if (options.length === 0 || ids.size < options.length)
     return {
       ...unreadable(said ?? call.title, fallback, PERMISSION_CANCELLED, PERMISSION_CANCELLED),
       ...named,
     };
+  const offered = shownOptions(options);
+  const no = offered[options.findIndex(({ kind }) => kind === "reject_once")];
   return {
     ...named,
+    ...(no && { no: no.id }),
     parts: [
       {
         kind: "approval",
         prompt: said ?? shown(call.title, ASK_PROMPT_MAX_CHARS, fallback),
-        options: options.map((option) => ({ id: option.optionId, label: option.name })),
+        options: offered,
         freeText: false,
         ...(action && { action }),
       },
     ],
-    reply: ([answer]) =>
-      answer !== undefined && "optionId" in answer
-        ? { outcome: { outcome: "selected", optionId: answer.optionId } }
-        : PERMISSION_CANCELLED,
+    reply: ([answer]) => {
+      const chosen =
+        answer !== undefined && "optionId" in answer
+          ? options[offered.findIndex(({ id }) => id === answer.optionId)]
+          : undefined;
+      return chosen
+        ? { outcome: { outcome: "selected", optionId: chosen.optionId } }
+        : PERMISSION_CANCELLED;
+    },
+    closed: PERMISSION_CANCELLED,
     cancelled: PERMISSION_CANCELLED,
   };
 }
 
 const ELICITATION_CANCELLED = { action: "cancel" };
+const ELICITATION_DECLINED = { action: "decline" };
 
 /** `elicitation/create`: a form the agent's own reading knows, else one card with Decline. */
 export function elicitationAsk(
@@ -145,7 +195,7 @@ export function elicitationAsk(
     return unreadable(
       message,
       `${agentName} asks a question`,
-      { action: "decline" },
+      ELICITATION_DECLINED,
       ELICITATION_CANCELLED,
     );
   return {
@@ -156,6 +206,7 @@ export function elicitationAsk(
       freeText: question.freeText,
     })),
     reply: (answers) => ({ action: "accept", content: form.content(answers) }),
+    closed: ELICITATION_DECLINED,
     cancelled: ELICITATION_CANCELLED,
   };
 }
@@ -187,6 +238,7 @@ export class OpenAsks {
       options: part.options,
       status: "open",
       ...(part.action && { action: part.action }),
+      ...(part.kind === "question" && !part.freeText && { optionsOnly: true as const }),
       // The tool call's own work item, as the turn's updates show it: it waits, not works.
       ...(ask.toolCallId === undefined ? {} : { itemId: toolItemId(turnId, ask.toolCallId) }),
     }));
@@ -200,26 +252,47 @@ export class OpenAsks {
     return [...this.#byEvent.values()].some(({ ask }) => ask.toolCallId === toolCallId);
   }
 
-  /** The answered event, and the agent's reply once the last part is answered. */
+  /**
+   * The answered event, and the agent's reply once the last part is answered; `refused` is the ask
+   * it says no to. A request closed without an answer comes as `DECLINE`, offered or not: a
+   * permission's own no then, and for a form the whole of it declined at once, with the parts still
+   * open `dismissed`, as nothing said to them would reach the agent.
+   */
   answer(
     requestId: string,
-    answer: RequestAnswer,
-  ): { readonly event: RequestEvent; readonly reply?: { id: RpcId; result: unknown } } {
+    given: RequestAnswer,
+  ): {
+    readonly event: RequestEvent;
+    readonly dismissed?: readonly RequestEvent[];
+    readonly reply?: { id: RpcId; result: unknown };
+    readonly refused?: AcpAsk;
+  } {
     const asked = this.#byEvent.get(requestId);
     if (!asked) throw new Error(`no open request ${requestId}`);
     const index = asked.events.findIndex((event) => event.id === requestId);
     const part = asked.ask.parts[index]!;
+    const offers = (id: string) => part.options.some((option) => option.id === id);
+    const closes = "optionId" in given && given.optionId === DECLINE.id && !offers(DECLINE.id);
+    const { no } = asked.ask;
+    if (closes && no === undefined) {
+      const open = asked.events.filter(({ id }) => this.#byEvent.delete(id) && id !== requestId);
+      return {
+        event: { ...asked.events[index]!, status: "answered" },
+        dismissed: open.map((event): RequestEvent => ({ ...event, status: "dismissed" })),
+        reply: { id: asked.rpcId, result: asked.ask.closed },
+      };
+    }
+    const answer = closes ? { optionId: no! } : given;
     const fits =
-      "optionId" in answer
-        ? part.options.some((option) => option.id === answer.optionId)
-        : part.freeText && answer.text.trim() !== "";
+      "optionId" in answer ? offers(answer.optionId) : part.freeText && answer.text.trim() !== "";
     if (!fits) throw new Error(`request ${requestId} does not take that answer`);
     this.#byEvent.delete(requestId);
     asked.answers[index] = answer;
     const event: RequestEvent = { ...asked.events[index]!, status: "answered" };
-    if (asked.answers.some((given) => given === undefined)) return { event };
+    if (asked.answers.some((each) => each === undefined)) return { event };
     const result = asked.ask.reply(asked.answers as RequestAnswer[]);
-    return { event, reply: { id: asked.rpcId, result } };
+    const refuses = "optionId" in answer && answer.optionId === no;
+    return { event, reply: { id: asked.rpcId, result }, ...(refuses && { refused: asked.ask }) };
   }
 
   /**
