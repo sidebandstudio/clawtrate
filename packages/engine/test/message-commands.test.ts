@@ -934,6 +934,11 @@ describe("#6218: Stop never removes a person's message", () => {
       `${n} INSERT INTO turns (id, task_id, message_id, status, created_at)
        SELECT 't-' || i, ?, 'm-' || i, iif(i % 2 OR NOT ${many}, 'finished', 'stopped'), i FROM n`,
     ).run(e.taskId);
+    // The first one stopped before its bot had it went again since, and failed.
+    db.prepare(
+      `INSERT INTO turns (id, task_id, message_id, status, created_at)
+       SELECT 'again', task_id, id, 'failed', 5 FROM messages WHERE id = 'm-4' AND ${many}`,
+    ).run();
     const { messageId, turnId } = e.send("And this", e.taskId, { links: [e.other] });
     e.commit("turn.stop", { turnId });
 
@@ -959,7 +964,7 @@ describe("#6218: Stop never removes a person's message", () => {
     const stopped = runsSeen((state) => state.stoppedUngiven(e.taskId));
     expect(link.found).toBeUndefined();
     expect(members.found).toEqual([null]);
-    const ungiven = Array.from({ length: many ? runs / 4 : 0 }, (_each, k) => `m-${4 * (k + 1)}`);
+    const ungiven = Array.from({ length: many ? runs / 4 - 1 : 0 }, (_, k) => `m-${4 * (k + 2)}`);
     expect(stopped.found).toEqual(new Set([...ungiven, messageId]));
     for (const each of [link, members, stopped]) {
       expect(each.seen).toBeGreaterThan(0);
