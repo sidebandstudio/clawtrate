@@ -206,6 +206,212 @@ async function open(onOpen: (target: unknown) => void = () => {}) {
   };
 }
 
+const news = (at: Awaited<ReturnType<typeof open>>, items: object[], text = "") =>
+  at.news({
+    transcripts: {
+      chat: {
+        ...emptyActivity,
+        sessionKey: "chat",
+        status: "ready",
+        items,
+        live: { runId: "r", text },
+      },
+    },
+  });
+const wait = (ms = 300) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+const person = { id: "one", messageId: "one", role: "user", blocks: [], timestamp: NOVEMBER };
+
+it("#8459: loading old history is quiet but a first page with a new message refreshes Search", async () => {
+  const at = await open();
+  await at.type("plum");
+  await at.answer(part([]));
+  await news(at, [{ ...person, timestamp: Date.now() - 1000 }]);
+  await wait();
+  expect(at.asked).toHaveLength(1);
+  await at.news({ transcripts: {} });
+  await wait();
+  await news(at, [{ ...person, id: "new", timestamp: Date.now() }]);
+  await wait();
+  expect(at.asked).toHaveLength(2);
+});
+
+it("#8459: continuous arrivals cannot put off a refresh indefinitely", async () => {
+  const at = await open();
+  await news(at, []);
+  await at.type("plum");
+  await at.answer(part([]));
+  for (let i = 0; i < 6; i++) {
+    await news(at, [{ ...person, id: String(i) }]);
+    await wait(200);
+  }
+  expect(at.asked).toHaveLength(2);
+});
+
+it("#8459: a refresh reads through a burst to the first overlap and replaces only the span it read", async () => {
+  const at = await open();
+  await news(at, []);
+  await at.type("plum");
+  const old = part(["gone", "edited", "kept"]);
+  old.hits.forEach((hit, i) => {
+    hit.timestamp = NOVEMBER - i;
+  });
+  await at.answer(old);
+  await news(at, [person]);
+  await wait();
+  await at.answer(
+    part(
+      Array.from({ length: 25 }, (_, n) => "new " + n),
+      NOVEMBER,
+    ),
+  );
+  expect(at.asked.at(-1)?.after?.at).toBe(NOVEMBER);
+  const next = part(["another"], NOVEMBER - 1);
+  next.hits.push({ ...old.hits[1]!, snippet: "corrected" });
+  await at.answer(next);
+  await at.press("Show all 28 messages");
+  expect(
+    at
+      .rows()
+      .map((row) => row.replace(/^> /, ""))
+      .slice(-3),
+  ).toEqual(["another", "corrected", "kept"]);
+  expect(at.shown()).not.toContain("gone-0");
+});
+
+/** Both out at once: the page that reads on after `kept`, and a refresh for a new message. */
+async function refreshWhileReading(kept: MessageSearch) {
+  const at = await open();
+  await news(at, []);
+  await at.type("plum");
+  await at.answer(kept);
+  await news(at, [person]);
+  await wait();
+  await at.answer(part([], NOVEMBER - 1));
+  const [first, second] = at.asked.slice(2);
+  const [page, refresh] = first!.after ? [first!, second!] : [second!, first!];
+  expect([page.after?.at, refresh.after]).toEqual([NOVEMBER - 1, undefined]);
+  return { at, page, refresh };
+}
+
+it("#8459: a refresh leaves a message past the list's end to the page on its way there", async () => {
+  const hits = part(["New", "Kept", "Next"]).hits.map((hit, i) => ({
+    ...hit,
+    timestamp: NOVEMBER + 1 - i,
+  }));
+  hits[2]!.timestamp -= 1;
+  const kept = { ...part([], NOVEMBER), hits: hits.slice(1, 2) };
+  const { at, page, refresh } = await refreshWhileReading(kept);
+  await act(async () => refresh.answer({ ...part([], NOVEMBER - 2), hits }));
+  expect(at.rows()).toEqual(["New", "> Kept"]);
+  await act(async () => page.answer({ ...part([]), hits: hits.slice(2) }));
+  expect(at.rows()).toEqual(["New", "> Kept", "Next"]);
+});
+
+it("#8459: a page asked for before the list started over stays out of it", async () => {
+  const { at, page, refresh } = await refreshWhileReading(part(["Old"], NOVEMBER));
+  await act(async () => refresh.answer(part(["New"])));
+  await act(async () => page.answer(part(["Older"])));
+  expect(at.rows()).toEqual(["New"]);
+});
+
+it("#8459: open Search adds complete messages in batches, keeping the chosen row and older pages through live pieces", async () => {
+  const at = await open();
+  await news(at, []);
+  const bot = { ...person, id: "two", messageId: "two", role: "assistant" };
+  await at.type("plum");
+  await at.answer(part([]));
+  expect(at.shown()).toContain("No results");
+  await news(at, [person]);
+  await wait();
+  expect(at.asked).toHaveLength(2);
+  const first = ["A plum", "Ripe plum", "Big plum", "Red plum"];
+  await at.answer(part([...first, "Other plum"], NOVEMBER));
+  await at.answer(part(["Older plum"]));
+  for (const _ of first) await at.key("ArrowDown");
+  expect(at.rows()).toEqual([...first, "> Other plum", "Older plum"]);
+  for (const text of ["A", "A new", "A new plum"]) {
+    await news(at, [{ ...person }], text);
+    await wait();
+  }
+  expect(at.asked).toHaveLength(3);
+  await news(at, [person, { ...person, id: "three", messageId: "three" }]);
+  await news(at, [person, bot]);
+  await wait();
+  expect(at.asked).toHaveLength(4);
+  expect(at.shown()).not.toMatch(/Searching…|No results/);
+  const fresh = part(["A new plum"]);
+  await at.answer({
+    ...fresh,
+    hits: [...fresh.hits, ...part([...first, "Other plum"]).hits, ...part(["Older plum"]).hits],
+  });
+  expect(at.rows()).toEqual(["A new plum", ...first, "> Other plum", "Older plum"]);
+});
+
+it("#8485: a reply that lands above a waiting message refreshes Search; older history and a deletion don't", async () => {
+  const at = await open();
+  const [old, first, reply, waiting] = ["old", "first", "reply", "waiting"].map((id) => ({
+    ...person,
+    id,
+  }));
+  await news(at, [first!, waiting!]);
+  await at.type("plum");
+  await at.answer(part([]));
+  await news(at, [old!, first!, waiting!]);
+  await wait();
+  await news(at, [old!, waiting!]);
+  await wait();
+  expect(at.asked).toHaveLength(1);
+  await news(at, [old!, reply!, waiting!]);
+  await wait();
+  expect(at.asked).toHaveLength(2);
+});
+
+it("#8485: a refresh from before Try again leaves what it found in place", async () => {
+  const at = await open();
+  await news(at, []);
+  await at.type("plum");
+  await at.answer(new Error("busy"));
+  await news(at, [person]);
+  await wait();
+  await at.press("Try again");
+  const [added, kept] = part(["New", "Kept"]).hits;
+  await act(async () => at.asked[1]!.answer({ ...part([], NOVEMBER), hits: [kept!] }));
+  const rest = at.asked.slice(2);
+  await act(async () =>
+    rest.find(({ after }) => !after)!.answer({ ...part([]), hits: [added!, kept!] }),
+  );
+  await act(async () => rest.find(({ after }) => after)?.answer(part([])));
+  expect(at.rows()).toEqual(["> New", "Kept"]);
+});
+
+it("#8485: once a refresh takes the chosen message away, Return opens nothing until another is chosen", async () => {
+  const at = await open();
+  const tasksByBot = { ada: [{ key: "chat", botId: "ada", title: "Garden", sessionId: "chat" }] };
+  const say = async (...ids: string[]) => {
+    const items = ids.map((id) => ({ ...person, id }));
+    const chat = { ...emptyActivity, sessionKey: "chat", status: "ready", items };
+    await at.news({ tasksByBot, transcripts: { chat } });
+    await wait();
+  };
+  await say();
+  await at.type("plum");
+  const { hits } = part(["First", "Second", "Third"]);
+  await at.answer({ ...part([]), hits });
+  await say("one");
+  await at.answer({ ...part([]), hits: hits.slice(1) });
+  // Nobody chose the first row, so the next takes its place.
+  expect(at.rows()).toEqual(["> Second", "Third"]);
+  await at.key("ArrowDown");
+  await say("one", "two");
+  await at.answer({ ...part([]), hits: hits.slice(1, 2) });
+  expect(at.rows()).toEqual(["Second"]);
+  const before = at.sent.length;
+  await at.key("Enter");
+  expect(at.sent).toHaveLength(before);
+  await at.key("ArrowDown");
+  expect(at.rows()).toEqual(["> Second"]);
+});
+
 describe("a search that reads on by itself", () => {
   it("#5362: goes on until every message is read, says so meanwhile, and only then that there is nothing", async () => {
     const at = await open();

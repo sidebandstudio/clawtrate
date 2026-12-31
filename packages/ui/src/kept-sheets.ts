@@ -89,6 +89,12 @@ function forget(engineId: string, gone: (...key: Key) => boolean): void {
   }
 }
 
+/** Whether something is left in a sheet of that engine. */
+export const hasSheets = (engineId: string): boolean =>
+  [...kept.keys()].some((key) => (JSON.parse(key) as Key)[0] === engineId) ||
+  // One that was discarded while its entry couldn't be removed is there as null.
+  draftKeys(routinePrefix(engineId)).some((at) => !["", "null"].includes(readDraft(at)));
+
 /** The computer was removed: what was left in its sheets goes too. */
 export const forgetSheets = (engineId: string): void => forget(engineId, () => true);
 

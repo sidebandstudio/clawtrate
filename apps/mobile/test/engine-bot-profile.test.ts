@@ -79,6 +79,7 @@ vi.mock("react-native", async () => ({
     announceForAccessibilityWithOptions: vi.fn(),
   },
 }));
+vi.mock("react-native-svg", () => ({ default: "Svg", SvgAst: "SvgAst", parse: () => null }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
   useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }),
@@ -1836,6 +1837,39 @@ describe("a bot's profile on the engine", () => {
       await session.apply({ type: "setBotFastMode", botId, on: next, stamp });
       await waitFor(() => on() === next);
     }
+  });
+
+  it("#8489: a fast-mode press that raced a change of model opens the phone's own model menu, and saving there comes back to the profile", async () => {
+    const chosen = await pip();
+    const { session, botId, stamp } = chosen;
+    const setModel = (model: string) =>
+      session.apply({ type: "setBotModel", botId, model, effort: null, shownEffort: null, stamp });
+    await setModel("garden-large");
+    const drawn = runtime();
+    runtime.mockReturnValue({
+      ...drawn,
+      send: async (command: BridgeCommand) => {
+        if (command.type === "setBotFastMode") await setModel("garden-small");
+        return drawn.send(command);
+      },
+    });
+    const view = await profile(chosen);
+    const fast = () =>
+      view.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "bot-fast-mode",
+      )[0];
+    await waitFor(() => fast()?.props.isOn === false);
+    await act(async () => fast()!.props.onIsOnChange(true));
+    await waitFor(() => ids(view).includes("bot-fast-mode-model"));
+    expect(tree(view)).toContain("To use fast mode, choose a model that offers it.");
+    expect(tree(view)).not.toContain("on your computer");
+    await pressButton(view, "bot-fast-mode-model");
+    const large = view.root
+      .findAll((node) => typeof node.type === "string" && node.props.testID === "task-model-choice")
+      .find((row) => modifierOf(row.props, "accessibilityLabel") === "Garden Large")!;
+    await act(async () => large.props.onPress({ nativeEvent: {} }));
+    await waitFor(() => !ids(view).includes("profile-detail") && fast() !== undefined);
+    expect(ids(view)).not.toContain("bot-fast-mode-refused");
   });
 
   it("#5819: with one computer, Runs on moves the bot onto a subscription there the engine hasn't looked at yet, with the Mac's command, and its next task runs on it", async () => {

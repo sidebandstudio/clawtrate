@@ -396,9 +396,9 @@ async function holdReads(page: Page) {
   await page.evaluate(() => {
     const held: { name: string; release(): void; fail(): void }[] = [];
     (window as unknown as { heldReads: typeof held }).heldReads = held;
-    const read = Blob.prototype.text;
-    File.prototype.text = function (this: File) {
-      return new Promise<string>((resolve, reject) =>
+    const read = Blob.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function (this: File) {
+      return new Promise<ArrayBuffer>((resolve, reject) =>
         held.push({
           name: this.name,
           release: () => void read.call(this).then(resolve, reject),
@@ -705,6 +705,38 @@ const openBot = (page: Page, name: string) =>
     .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
     .click();
 const pasted = (page: Page) => knowledge(page).getByRole("textbox", { name: "Or paste text" });
+
+test("#8463: Remember this keeps the first line's indent and drops only blank lines around the note", async ({
+  page,
+}) => {
+  await openOtto(page);
+  await knowledge(page)
+    .getByRole("radio", { name: /^Remember this/ })
+    .click();
+  const code = "    first_call()\n    second_call()";
+  await pasted(page).fill(`\n${code}\n\n`);
+  await knowledge(page).getByRole("button", { name: "Remember for Otto" }).click();
+  await expect(knowledge(page).getByRole("status")).toHaveText("Saved to Otto's memory.");
+  const saved = readFileSync(join(own.home, "bots", botId, "MEMORY.md"), "utf8");
+  expect(saved.endsWith(`${code}\n`)).toBe(true);
+});
+
+test("#8463: Knowledge takes a literal replacement character and refuses broken UTF-8", async ({
+  page,
+}) => {
+  await openOtto(page);
+  const text = "Scanned text: caf\uFFFD";
+  await addFile(page, "scan.txt", text);
+  await knowledge(page)
+    .locator('input[type="file"]')
+    .setInputFiles({
+      name: "broken.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from([0xff]),
+    });
+  await expect(knowledge(page).getByRole("alert")).toContainText("Only a text file");
+  await expect(pasted(page)).toHaveValue(text);
+});
 
 test("#4228: text pasted for each way to give it is there again after leaving the page, closing the pane, opening another bot and a reload, and goes once it is given", async ({
   page,

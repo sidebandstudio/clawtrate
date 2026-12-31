@@ -31,7 +31,8 @@
     - heading "This Mac" [level=4]
     - text: Notifications on this Mac
     - button "About Notifications on this Mac"
-    - text: Get an alert when a bot needs you or finishes.
+    - text: macOS has notifications off for Clawtrate.
+    - button "Turn on"
     - switch "Notifications on this Mac" [checked]
     - text: Quiet hours
     - button "About Quiet hours"

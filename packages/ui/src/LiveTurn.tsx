@@ -1344,11 +1344,14 @@ function RunEndingCard({
   }
   // One plan is all its sign-in is for: refused for want of a sign-in, it is signed out.
   const onePlan =
-    (agent === "kiro" || agent === "copilot") &&
-    programs.engineAgents?.some((each) => each.agent === agent && each.signsInBy !== undefined);
+    (agent === "opencode" && run.error?.message?.startsWith("OpenCode isn't signed in.")) ||
+    ((agent === "kiro" || agent === "copilot") &&
+      programs.engineAgents?.some((each) => each.agent === agent && each.signsInBy !== undefined));
   if (
     connection?.engine === true &&
-    (agent === "claude" || agent === "codex" || onePlan) &&
+    (agent === "claude" ||
+      agent === "codex" ||
+      ((agent === "opencode" || agent === "kiro" || agent === "copilot") && onePlan)) &&
     (missing ||
       unpaid ||
       run.error?.kind === "not-signed-in" ||
@@ -1460,6 +1463,7 @@ function RunEndingCard({
             computer={where}
             away={!connection.scopes.includes("owner")}
             hello={connection.hello}
+            stamp={gatewayStamp(connection)}
             first={false}
             opened={look.agent}
             repair={{

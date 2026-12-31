@@ -5,6 +5,7 @@
 // changed in the editor, and paused, run, copied and deleted from its row and its page (sections
 // 9 and 10); without it nothing that writes is offered.
 
+import { SignInButton } from "../setup/SignInButton.tsx";
 import { BRING_WORDS } from "../import/words.ts";
 import { GetHelpButton } from "../help-context.tsx";
 import type { RoutinesMode, RoutinesNav } from "./nav.ts";
@@ -643,6 +644,7 @@ function Page({
                     </span>
                     <ChevronIcon className="icon r-chevron" />
                   </button>
+                  {run.signIn && <SignInButton subscription={run.signIn} />}
                   {run.waiting && run.sessionKey && (
                     <WaitingChat
                       botId={run.waitingSessionKey ? null : routine.botId}
@@ -787,6 +789,7 @@ function RunView({
             <strong>{run.status === "error" ? "Failed" : "Skipped"}</strong>
           </p>
           {run.error !== null && <p data-testid="run-summary">{run.error}</p>}
+          {run.signIn && <SignInButton subscription={run.signIn} />}
           {outcome.mark === "failed" ? (
             <RunNow
               routineId={routine.id}

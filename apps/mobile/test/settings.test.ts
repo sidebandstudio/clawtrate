@@ -1462,7 +1462,7 @@ async function usageSettings(
     send,
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
-    client: { store: { get: () => state } },
+    client: { store: { get: () => state, subscribe: () => () => {} } },
     saves: createSwitchSaves(send, secrets.redact),
     ...(engine && { engine: true }),
   } as unknown as Runtime;
@@ -2926,6 +2926,35 @@ describe("Limits on iPhone", () => {
     screen.type("week-tokens", "1.250");
     await screen.button("week-save");
     expect(screen.writes()[0]).toMatchObject({ limit: { tokens: 1250 } });
+  });
+
+  it("#8489: a time limit an older computer can't take offers Update there, only to who may update it", async () => {
+    const screen = await open();
+    await screen.button("turn-limit-open");
+    expect(screen.text()).toContain("Update Clawtrate on Orchard to change this limit.");
+    expect(screen.byId("engine-update-here").props.accessibilityLabel).toBe(
+      "Update Clawtrate on Orchard",
+    );
+    screen.send.mockClear();
+    await screen.button("engine-update-here");
+    expect(screen.byId("engine-update-title").props.children).toBe(
+      "Checking for updates on Orchard…",
+    );
+    expect(screen.send.mock.calls).toEqual([[{ type: "checkEngineUpdate" }]]);
+    await screen.button("engine-update-close");
+    expect(() => screen.byId("engine-update-sheet")).toThrow();
+    expect(screen.text()).toContain("Update Clawtrate on Orchard to change this limit.");
+    await screen.render({ connection: { cantRunComputer: true } });
+    expect(() => screen.byId("engine-update-here")).toThrow();
+    await screen.render({ connection: { cantRunComputer: undefined as never } });
+    await screen.back();
+    await screen.render({
+      bots: [{ id: "fern", name: "Fern" } as Bot],
+    });
+    await screen.weekly();
+    expect(screen.text()).toContain("to change this limit.");
+    await screen.button("engine-update-here");
+    expect(screen.byId("engine-update-sheet")).toBeDefined();
   });
 
   it("#8203: a finished run leaves the same weekly field focused and blocks Save until the new count arrives", async () => {
@@ -4961,6 +4990,128 @@ describe("Providers in iPhone Settings on the engine", () => {
     ).toEqual([]);
   });
 
+  const signedOutHere = {
+    ...extra,
+    accounts: {
+      ...accounts,
+      accounts: [
+        account("claude:claude", {}),
+        account("claude:work", { label: "Work", ownSignIn: "not-signed-in" }),
+        account("codex:codex", { status: "missing" }),
+      ],
+      bindings: [],
+    },
+    engineAgents: [
+      { agent: "claude", state: "ready", canSignIn: true, signInCommand: "claude auth login" },
+      { agent: "codex", state: "not-signed-in", canSignIn: true, signInCommand: "codex login" },
+    ] as EngineAgent[],
+  };
+  const host = (renderer: ReactTestRenderer, id: string) =>
+    renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+  const drawnIds = (renderer: ReactTestRenderer) =>
+    renderer.root
+      .findAll((node) => typeof node.type === "string" && !!node.props.testID && !hidden(node))
+      .map((node) => node.props.testID as string);
+
+  it("#8489: a signed-out subscription signs in on its own card from the phone, by paste or by code, and no other is signed in", async () => {
+    native.openURL.mockClear();
+    const page = "https://sign-in.example.invalid/start";
+    const send = vi.fn(async (command: BridgeCommand): Promise<unknown> =>
+      command.type === "signInAgent"
+        ? {
+            result: "started",
+            id: "s-1",
+            url: page,
+            expiresAt: Date.now() + 600_000,
+            ...(command.agent === "codex"
+              ? { way: "device", code: "CODE-1357" }
+              : { way: "paste" }),
+          }
+        : undefined,
+    );
+    const { renderer } = settings(
+      send,
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      signedOutHere,
+    );
+    press(renderer, "providers-open");
+    expect(drawnIds(renderer)).not.toContain("providers-sign-in");
+    expect(drawnIds(renderer)).not.toContain("providers-sign-in-claude");
+    expect(
+      nameOf(host(renderer, "providers-sign-in-start-claude:work")).replaceAll("\u00a0", " "),
+    ).toBe("Sign in, Your Claude plan · Work on Garden Mac");
+    const field = () =>
+      renderer.root.find(
+        (node) => (node.type as unknown) === "TextInput" && node.props.testID === "setup-paste",
+      );
+    press(renderer, "providers-sign-in-start-claude:work");
+    await act(async () => {});
+    expect(native.openURL).toHaveBeenCalledExactlyOnceWith(page);
+    act(() => field().props.onChangeText(" pasted "));
+    press(renderer, "setup-send");
+    await act(async () => {});
+    const sent = send.mock.calls.map(([command]) => command);
+    expect(sent).toContainEqual({
+      type: "signInAgent",
+      agent: "claude",
+      profileId: "claude:work",
+      away: true,
+    });
+    expect(sent).toContainEqual({
+      type: "sendAgentSignInCode",
+      agent: "claude",
+      profileId: "claude:work",
+      code: "pasted",
+    });
+    press(renderer, "providers-sign-in-start-codex");
+    await act(async () => {});
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-code-codex" }))).toBe(
+      "CODE-1357",
+    );
+    // Codex has no Cancel beside its code on the Mac either.
+    expect(drawnIds(renderer)).not.toContain("providers-sign-in-cancel-codex");
+    act(() => renderer.unmount());
+  });
+
+  it("#8489: only who may sign an agent in there is offered it, and a program that is gone keeps the computer's line", () => {
+    const open = (connection: ConnectionState, engineAgents = signedOutHere.engineAgents) => {
+      const { renderer } = settings(
+        async () => {},
+        connection,
+        null,
+        () => {},
+        undefined,
+        true,
+        {},
+        {
+          ...signedOutHere,
+          engineAgents,
+        },
+      );
+      press(renderer, "providers-open");
+      const ids = drawnIds(renderer);
+      const text = textOf(renderer.root);
+      act(() => renderer.unmount());
+      return { ids, text };
+    };
+    const member = open({ ...connected, cantRunComputer: true });
+    expect(member.ids).not.toContain("providers-sign-in-start-codex");
+    expect(member.text).toContain("Only the owner can do this.");
+    const gone = open(
+      connected,
+      signedOutHere.engineAgents.map((row) =>
+        row.agent === "codex" ? { ...row, state: "not-found" } : row,
+      ),
+    );
+    expect(gone.ids).not.toContain("providers-sign-in-start-codex");
+    expect(gone.text).toContain(SIGN_IN_ON_COMPUTER);
+  });
+
   it("#8274: Done sends the last subscription name typed before redraw and keeps it on refusal", async () => {
     const { renderer, send } = open(
       vi.fn(async (command: BridgeCommand) => {
@@ -5244,6 +5395,56 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => waiting.set(false));
     expect(line()).not.toContain("Garden Mac 2");
     expect(line()).toContain("Off until ");
+    act(() => renderer.unmount());
+  });
+
+  it("#8489: Update beside the alerts updates the older computer named there, and says how it ended after that line is gone", async () => {
+    const push = {
+      device: createStore<boolean | number>(true),
+      waiting: createStore(false),
+      permission: createStore<Permission | null>("granted"),
+      choices: createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT }),
+      showWords: null,
+    } as unknown as Push;
+    const { renderer, machines, one, two, second } = pairedSettings(true, undefined, { push });
+    const change = (next: Partial<ClawtrateState>, connection: Partial<ConnectionState> = {}) =>
+      act(() => {
+        second.update((state) => ({
+          ...state,
+          ...next,
+          connection: { ...state.connection, ...connection },
+        }));
+        machines.set([one, two]);
+      });
+    change({}, { pushOffUntil: false });
+    press(renderer, "notifications");
+    const button = () => host(renderer, "alerts-update-2")[0]!;
+    expect(textOf(button()) || button().props.label).toBe("Update");
+    vi.mocked(one.send).mockClear();
+    press(renderer, "alerts-update-2");
+    expect(two.send).toHaveBeenCalledExactlyOnceWith({ type: "checkEngineUpdate" });
+    expect(one.send).not.toHaveBeenCalled();
+    change({ engineUpdate: { phase: "available", current: "1.2.0", newest: "2.0.0" } as never });
+    press(renderer, "engine-update-start");
+    expect(two.send).toHaveBeenLastCalledWith({ type: "updateEngine" });
+    change({ engineUpdate: { phase: "restarting" } as never }, { status: "disconnected" });
+    expect(host(renderer, "alerts-update-2")).toEqual([]);
+    expect(textOf(host(renderer, "engine-update-title")[0]!)).toBe(
+      "Garden Mac 2 is restarting Clawtrate…",
+    );
+    change(
+      { engineUpdate: { phase: "updated", to: "2.0.0" } as never },
+      { status: "connected", pushOffUntil: true },
+    );
+    expect(textOf(host(renderer, "engine-update-title")[0]!)).toBe(
+      "Clawtrate on Garden Mac 2 updated to 2.0.0.",
+    );
+    press(renderer, "engine-update-close");
+    expect(two.send).toHaveBeenLastCalledWith({ type: "dismissEngineUpdate" });
+    expect(host(renderer, "engine-update-sheet")).toEqual([]);
+    expect(ids(renderer)).toContain("device-notifications-pause");
+    change({}, { pushOffUntil: false, canManage: false });
+    expect(host(renderer, "alerts-update-2")).toEqual([]);
     act(() => renderer.unmount());
   });
 

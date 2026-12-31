@@ -136,6 +136,8 @@ export interface RunTurn {
   /** The failure's kind and its sentence, as the turn keeps them, when it has one. */
   failureKind?: string;
   failureMessage?: string;
+  /** The subscription that failed here. A different computer has its own sign-in. */
+  signIn?: string;
   startedAt: number | null;
   endedAt: number | null;
   /** It finished, was handed the routine's brief and stored none. Absent where that isn't known. */

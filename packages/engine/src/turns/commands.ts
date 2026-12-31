@@ -2936,11 +2936,11 @@ const RUNNER: Record<string, Decider> = {
     const { address, toBot, routineTarget } = command.payload;
     if (stopAsking === "asked" && status === "open") {
       const why = stopAskingRefusal(state, turn);
-      if (why !== undefined) return { refused: why };
+      if (why !== undefined) return why;
     }
     if ((action as AgentRequest["action"])?.macControl === "asked" && status === "open") {
       const why = macControlRefusal(state, turn);
-      if (why !== undefined) return { refused: why };
+      if (why !== undefined) return why;
     }
     // Asked to stop, it asks nothing new: its task may have been archived and restored since. What
     // comes of one it asked before is still kept.

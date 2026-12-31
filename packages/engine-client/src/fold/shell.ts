@@ -371,6 +371,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.running && { running: task.running }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
     ...(task.sendsApart === true && { sendsApart: true as const }),
+    ...(task.runningOn !== undefined && { runningOn: task.runningOn }),
     ...(task.activityAt !== undefined &&
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
     ...(task.teamPreviewBy && { teamPreviewBy: task.teamPreviewBy }),
@@ -732,6 +733,7 @@ export function foldShell(
     sameLimit &&
     state.freeModelChoice === freeModelChoice &&
     sameAgents &&
+    shell.lastEndedImportId === state.lastEndedImportId &&
     sameImport &&
     sameLan &&
     sameTunnel &&
@@ -750,6 +752,7 @@ export function foldShell(
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
   const {
     engineImport: _ended,
+    lastEndedImportId: _last,
     engineWork: _work,
     engineCopied: _copied,
     joining: _joins,
@@ -804,6 +807,7 @@ export function foldShell(
     ...(freeModelChoice !== undefined && { freeModelChoice }),
     ...((state.t3Code === true) === t3Code ? {} : { t3Code }),
     ...(sameAgents ? {} : { engineAgents: agents }),
+    ...(shell.lastEndedImportId && { lastEndedImportId: shell.lastEndedImportId }),
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),
     ...(work && { engineWork: sameWork ? state.engineWork! : work }),
     ...(copied && { engineCopied: sameCopied ? state.engineCopied! : copied }),

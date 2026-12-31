@@ -1996,8 +1996,12 @@ export function createFixtureBridge(
             let binary = "";
             for (const byte of new Uint8Array(file.data)) binary += String.fromCharCode(byte);
             openedPictures.push({ name: file.name, data: btoa(binary) });
-            return { status: "opened" as const };
+            return {
+              status: "opened" as const,
+              saved: { id: "picture", downloads: true, showLabel: "Show in Finder" },
+            };
           },
+          showPicture: async (id: string) => id === "picture",
         }
       : {}),
     savedFiles,

@@ -532,8 +532,8 @@ describe("#4317: the update service", () => {
     const looks = vi.fn(async () => true);
     await service.installIfIdle(looks, working);
     expect(installer.launch).toHaveBeenCalledTimes(1);
-    // Once to begin, once more just before the update goes to macOS.
-    expect(looks).toHaveBeenCalledTimes(2);
+    // At the start, before handing over to macOS and immediately before quitting.
+    expect(looks).toHaveBeenCalledTimes(3);
     expect(handed).toEqual([undefined]);
     expect(service.get().state.kind).toBe("handed-to-system");
     expect(service.handedOff).toBe(true);
@@ -864,11 +864,42 @@ describe("#4317: the update service", () => {
       },
     );
 
+    it.each(["active", "unreadable", "silent"] as const)(
+      "#8007: an automatic update stays open if a paired device is %s at the final check",
+      async (device) => {
+        const { installer, handed } = macStandIn();
+        const facts = idle();
+        const pauseRuns = vi.fn(async (on: boolean, startsOnly?: boolean) => {
+          if (on && !startsOnly) facts.devices = [{ id: "phone", activeAt: NOW }];
+        });
+        const service = await waiting(installer, "darwin", { pauseRuns });
+        const looks = vi.fn(async () => {
+          if (idleInstallHold(facts) === null) return true;
+          if (device === "silent") return new Promise<boolean>(() => {});
+          if (device === "unreadable") throw new Error("Disconnected");
+          return false;
+        });
+        await service.installIfIdle(looks, working);
+        expect(looks).toHaveBeenCalledTimes(3);
+        expect(handed).toEqual(["defer"]);
+        expect(service.get().state.kind).toBe("handed-to-system");
+        expect(pauseRuns).toHaveBeenLastCalledWith(false);
+      },
+    );
+
     it("#6079: the runs are paused before the last look, and stay so as the app quits for the update", async () => {
       const { installer, steps, pauseRuns, looks } = noted();
       const service = await waiting(installer, "darwin", { pauseRuns });
       await service.installIfIdle(looks, working);
-      expect(steps).toEqual(["look", "starts only", "look", "installer", "starts only", "paused"]);
+      expect(steps).toEqual([
+        "look",
+        "starts only",
+        "look",
+        "installer",
+        "starts only",
+        "paused",
+        "look",
+      ]);
     });
 
     it("#6079: a pressed Restart to Update pauses them too, with an installer that waits for the quit as on Windows, and a second press meanwhile lets none go", async () => {

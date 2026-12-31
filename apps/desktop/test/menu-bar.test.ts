@@ -817,7 +817,7 @@ describe("the main process's own part of a quit", () => {
       "const choice = confirmQuit();",
     );
     expect(main.replace(/\s+/g, " ")).toContain(
-      "updates.askRestart( id, seen, restartQuestion( () => thisMac?.state ?? null, () => confirmQuit(true), askQuit.losses, ), )",
+      "updates.askRestart( id, seen, restartQuestion( () => thisMac?.state ?? null, (edits) => confirmQuit(true, edits), askQuit.losses, pageEdits, ), )",
     );
     const move = part("const moveHost =", "\n};");
     // Shutting the Mac down, it asks nothing and moves nothing, and opens nothing after it.
@@ -965,4 +965,42 @@ it("#7301: Quit asks about entries held only in memory, even with no bot running
       detail: "They're in Ada's main task. Quitting now will lose 1 unsaved app entry.",
     },
   });
+});
+
+it("#7988: Quit names entries, edited pages and unsent attachments together and checks again before stopping a bot", async () => {
+  const now = {
+    own: engine({ Otto: ["running"] }),
+    background: null,
+    entries: 1,
+    edits: { pages: 2, files: 1 },
+  };
+  const { ask, shown, log } = quits(now, [1, 2], {
+    during: { 1: () => (now.edits = { pages: 1, files: 2 }) },
+  });
+  expect(ask()).toBe("cancel");
+  await decided();
+  expect(shown.map(({ detail }) => detail)).toEqual([
+    "Quitting now will lose 1 unsaved app entry, 1 unsent attachment and changes on 2 pages.",
+    "Quitting now will lose 1 unsaved app entry, 2 unsent attachments and changes on 1 page.",
+  ]);
+  expect(log).toEqual(["cancel"]);
+});
+
+it("#7988: Restart only asks again for work the window did not name", () => {
+  const now = { own: null, background: null, edits: { pages: 1, files: 0 } };
+  const { ask, shown } = quits(now, [1]);
+  const restart = restartQuestion(
+    () => null,
+    (edits) => ask(true, edits),
+    ask.losses,
+    () => now.edits,
+  );
+  expect(restart()).toBeUndefined();
+  expect(shown).toHaveLength(0);
+  now.edits = { pages: 1, files: 1 };
+  expect(restart()).toBe("again");
+  expect(restart()).toBeUndefined();
+  expect(shown.map(({ message }) => message)).toEqual([
+    "Quit and lose 1 unsent attachment and changes on 1 page?",
+  ]);
 });

@@ -1764,16 +1764,10 @@ export function botCallers(options: {
       const name = payloadText(payload, "name");
       const listed = listedOf(payload);
       const given = record.referencesGiven(botId);
-      // No longer given before it goes, and given again when the file couldn't be deleted. One
-      // that isn't what the person gave any more is left in the folder; only the record lets it go.
-      const at = Date.now();
-      if (given.some((each) => each.name === name)) record.takeReference(botId, name, at);
-      try {
-        removeReferenceFile(join(botsRoot, botId), name, given, listed);
-      } catch (error) {
-        record.untakeReference(botId, name, at);
-        throw error;
-      }
+      // One that isn't what the person gave any more is left there: only the record lets it go.
+      record.takeReference(botId, name, listed?.addedAt, Date.now(), () =>
+        removeReferenceFile(join(botsRoot, botId), name, given, listed),
+      );
       const id = `bot-file-written:${randomUUID()}`;
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return {};

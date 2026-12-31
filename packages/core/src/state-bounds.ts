@@ -2229,6 +2229,7 @@ const task = flagged<Task>()({
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   sendsApart: FLAG,
+  runningOn: id(MAX_BRIEF_ID_CHARS),
   activityAt: NUMBER,
   askedFromChat: ID,
   teamPreviewBy: object<NonNullable<Task["teamPreviewBy"]>>()({
@@ -2375,6 +2376,7 @@ const listedModel = {
   supportsFast: FLAG,
   today: NAME,
   note: NAME,
+  price: ENUM,
   noGoogle: FLAG,
 };
 // Only an agent's own pick names the model it starts on, and that row's id is `DEFAULT_MODEL`: no
@@ -3015,6 +3017,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       updatedAt: NUMBER,
     }),
   ),
+  lastEndedImportId: ID,
   engineImport: object<EngineImport>()({
     id: ID,
     product: ENUM,

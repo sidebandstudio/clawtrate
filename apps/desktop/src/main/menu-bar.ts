@@ -17,6 +17,7 @@ import type { ComputerActivity } from "@clawtrate/engine";
 import type { EngineClient } from "@clawtrate/engine-client";
 import type { MachinesRuntime } from "../host/machines.ts";
 import type { ThisMac } from "../host/this-mac.ts";
+import type { PageEdits } from "../page-edits.ts";
 import { whereLost, type LostWords } from "./lost-words.ts";
 
 /** What a line of the menu does when chosen. */
@@ -119,7 +120,15 @@ type QuitAsk = {
   keeps: string;
   loses: string[];
   entries?: number;
+  edits?: PageEdits;
 };
+
+export type { PageEdits };
+const none: PageEdits = { pages: 0, files: 0 };
+const moreEdits = (now = none, before = none) =>
+  now.pages > before.pages ||
+  now.files > before.files ||
+  now.marks?.some((mark) => !before.marks?.includes(mark)) === true;
 
 export function quitAsk(
   own: Engine,
@@ -127,24 +136,33 @@ export function quitAsk(
   update = false,
   lost: LostWords = new Map(),
   entries = 0,
+  edits: PageEdits = none,
 ): QuitAsk | null {
   const ask = botsAndWords(own, background, update, lost);
-  if (!entries) return ask;
-  const count = entries === 1 ? "1 unsaved app entry" : `${entries} unsaved app entries`;
+  const { pages, files } = edits;
+  if (!entries && !pages && !files) return ask;
+  const parts = [
+    entries && (entries === 1 ? "1 unsaved app entry" : `${entries} unsaved app entries`),
+    files && (files === 1 ? "1 unsent attachment" : `${files} unsent attachments`),
+    pages && (pages === 1 ? "changes on 1 page" : `changes on ${pages} pages`),
+  ].filter(Boolean);
+  const count =
+    parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
   if (!ask)
     return {
       dialog: {
         message: `Quit and lose ${count}?`,
-        buttons: ["Keep working", "Quit anyway", "Cancel"],
+        buttons: entries ? ["Keep working", "Quit anyway", "Cancel"] : ["Cancel", "Quit anyway"],
       },
       stops: [],
       keeps: "",
       loses: [],
       entries,
+      edits,
     };
   const loss = `Quitting now will lose ${count}.`;
   ask.dialog.detail = [ask.dialog.detail, loss].filter(Boolean).join(" ");
-  return { ...ask, entries };
+  return { ...ask, entries, edits };
 }
 
 /**
@@ -241,7 +259,13 @@ export async function caughtUp(
  * it would lose words it didn't say. A quit asked for meanwhile is the same one.
  */
 export function quitAsker(app: {
-  now(): { own: Engine; background: Background; lost?: LostWords; entries?: number };
+  now(): {
+    own: Engine;
+    background: Background;
+    lost?: LostWords;
+    entries?: number;
+    edits?: PageEdits;
+  };
   show(dialog: QuitDialog, update: boolean): number | Promise<number>;
   caughtUp(): Promise<unknown>;
   /** The held quit goes ahead: it asks here once more, and is told `stop`. */
@@ -257,11 +281,11 @@ export function quitAsker(app: {
     let answer = named(said, await shown);
     while (answer === "stop") {
       await app.caughtUp();
-      const { own, background, lost, entries } = app.now();
-      const next = quitAsk(own, background, false, lost, entries);
+      const next = current(false);
       if (
         next === null ||
-        ((next.entries ?? 0) <= (said.entries ?? 0) &&
+        (!moreEdits(next.edits, said.edits) &&
+          (next.entries ?? 0) <= (said.entries ?? 0) &&
           next.stops.every((id) => said.stops.includes(id)) &&
           next.loses.every((key) => said.loses.includes(key)) &&
           (said.keeps === "" || next.stops.length === 0 || next.keeps === said.keeps))
@@ -275,14 +299,15 @@ export function quitAsker(app: {
     agreed = true;
     app.quit();
   };
-  const current = (update: boolean) => {
-    const { own, background, lost, entries } = app.now();
-    return quitAsk(own, background, update, lost, entries);
+  const current = (update: boolean, added?: PageEdits) => {
+    const { own, background, lost, entries, edits } = app.now();
+    // Restart and Move already asked in the window. Only new work needs another answer.
+    return quitAsk(own, background, update, lost, entries, update ? added : edits);
   };
-  const choose = (update = false): "keep" | "stop" | "cancel" | undefined => {
+  const choose = (update = false, added?: PageEdits): "keep" | "stop" | "cancel" | undefined => {
     if (agreed) return "stop";
     if (asking) return "cancel";
-    const ask = current(update);
+    const ask = current(update, added);
     if (ask === null) return undefined;
     asking = true;
     const shown = app.show(ask.dialog, update);
@@ -312,27 +337,33 @@ export function quitAsker(app: {
  */
 export function restartQuestion(
   own: () => Engine,
-  ask: () => "keep" | "stop" | "cancel" | undefined,
+  ask: (edits?: PageEdits) => "keep" | "stop" | "cancel" | undefined,
   losses: () => readonly string[] = () => [],
+  edits: () => PageEdits = () => none,
 ) {
+  let confirmed = edits();
   let named: string[] | undefined;
   let covered: readonly string[] = [];
   return () => {
     const engine = own();
     const stops = engine ? stoppedBotIds(engine) : [];
     const loses = losses();
+    const now = edits();
+    const added = moreEdits(now, confirmed);
     if (
       named &&
+      !added &&
       stops.every((id) => named?.includes(id)) &&
       loses.every((key) => covered.includes(key))
     )
       return;
-    const choice = ask();
+    const choice = ask(added ? now : undefined);
     if (choice === "keep" || choice === "cancel") return choice;
     // The first answer gets a second look at handoff. Every later yes needs a fresh pause too.
     const renew = named !== undefined && choice === "stop";
     named = stops;
     covered = loses;
+    confirmed = now;
     return renew ? ("again" as const) : undefined;
   };
 }

@@ -128,7 +128,12 @@ export const EXTRA_COMMANDS = {
   },
   /** The engine keeps the limit and stops a turn at it itself: nothing here times a turn. */
   async setTurnLimit(command, { client }) {
-    await client.command("settings.set", { turnLimitMinutes: command.minutes });
+    if (command.stamp !== undefined) heldToHello(client, command.stamp);
+    await client.commandOnce(
+      "settings.set",
+      { turnLimitMinutes: command.minutes },
+      `turn-limit:${randomId()}`,
+    );
   },
   async answerCopied({ here, stamp }, { client }) {
     heldToHello(client, stamp);

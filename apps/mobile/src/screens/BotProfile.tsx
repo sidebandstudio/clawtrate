@@ -99,6 +99,7 @@ import { refusalWords } from "../presentation/composer.ts";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileBotMessages } from "../components/ProfileBotMessages.tsx";
 import { KNOWLEDGE } from "../../../../packages/ui/src/bots/knowledge-words.ts";
+import { useEngineUpdate } from "../components/EngineUpdateSheet.tsx";
 import { ProfileKnowledge } from "../components/ProfileKnowledge.tsx";
 import { ProfileRules } from "../components/ProfileRules.tsx";
 import {
@@ -114,6 +115,7 @@ import {
   MORE_GROUP,
   PERSONALITY,
 } from "../../../../packages/ui/src/bots/settings-sections.ts";
+import { FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { useWhereItWorks } from "../components/WhereItWorks.tsx";
 import { agentWord, WORKS_ON_WORDS } from "../../../../packages/ui/src/bots/works-on-words.ts";
@@ -146,6 +148,7 @@ import { barBack } from "../presentation/vertical-bar.ts";
 const IDLE_EFFORT: EffortSave = { busy: false, problem: null };
 /** A queued read whose profile was hidden or left: it steps out, so the reads behind it go on. */
 const HIDDEN = new Error("The bot profile isn't shown.");
+const UPDATE_FOR_SKILLS = "Update Clawtrate on your bots' machine to change skills.";
 
 type Readers = ReturnType<typeof createProfileReader>;
 type Detail =
@@ -872,7 +875,7 @@ export function BotProfile({
       : !connection.canManage
         ? "This device has read-only access to this bot's skills."
         : !connection.library
-          ? "Update Clawtrate on your bots' machine to change skills."
+          ? UPDATE_FOR_SKILLS
           : skills.status === "error" || (skills.status === "ready" && !listed)
             ? "Couldn't load this bot's skills."
             : null;
@@ -946,6 +949,7 @@ export function BotProfile({
     ),
     modifiers: [surface],
   });
+  const update = useEngineUpdate(connection);
   const whereItWorks = useWhereItWorks(bot, state, titled(WORKS_ON_WORDS.group));
   const fastRefusedNow =
     fastRefused?.scope === scope &&
@@ -1409,6 +1413,9 @@ export function BotProfile({
                       }
                       model={details.status === "ready" ? details.value : null}
                       refused={fastRefusedNow}
+                      onModel={
+                        engine && identityStamp ? () => setDetail({ kind: "model" }) : undefined
+                      }
                       onRefused={() =>
                         setFastRefused({
                           scope,
@@ -1453,6 +1460,14 @@ export function BotProfile({
                   <FormSection {...titled("Skills")}>
                     {engine && skillReason && skills.status !== "error" && (
                       <Words color="text-muted">{skillReason}</Words>
+                    )}
+                    {engine && skillReason === UPDATE_FOR_SKILLS && update.open && (
+                      <UIButton
+                        testID="profile-skills-update"
+                        label={FIRST_RUN_WORDS.update}
+                        modifiers={[accessibilityLabel(update.spoken)]}
+                        onPress={update.open}
+                      />
                     )}
                     {engine && connection.library && skills.status === "ready" && !listed && (
                       <UIButton label={W.again} onPress={retrySkills} />
@@ -1736,6 +1751,7 @@ export function BotProfile({
                           if (use === "memory") noteMemoryChanged(runtime);
                           if (use === "steps" && current()) setSkillSaves((n) => n + 1);
                         }}
+                        update={update.button}
                       />
                     ) : at === null ? (
                       <Txt color="text-muted">{notConnected(machine)}</Txt>
@@ -1799,6 +1815,10 @@ export function BotProfile({
                             {engine && skill.hasCard && skillReason && (
                               <Txt color="text-muted">{skillReason}</Txt>
                             )}
+                            {engine &&
+                              skill.hasCard &&
+                              skillReason === UPDATE_FOR_SKILLS &&
+                              update.button}
                             {unusedNames.includes(skill.key) && (
                               <Txt color="text-muted" testID="profile-skill-unused">
                                 {unusedLine(name)}
@@ -1842,6 +1862,7 @@ export function BotProfile({
           </ScreenFrame>
         </SwipeBack>
       )}
+      {update.sheet}
     </View>
   );
 }

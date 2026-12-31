@@ -1078,7 +1078,7 @@ for (const theme of ["dark", "light"] as const) {
           await row(settings, each).locator(".mh-open").click();
           await settings.getByRole("button", { name: button }).click();
           const sheet = page.getByTestId("machine-remove");
-          await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+          await sheet.getByRole("button", { name: "Delete and remove", exact: true }).click();
           await expect(sheet).toHaveCount(0);
         }
         const drafts = await page.evaluate(() =>

@@ -116,6 +116,7 @@ type Turn = {
   /** The engine's kind for a failed turn (`FailureKind`). */
   failureKind?: string;
   failureMessage?: string;
+  signIn?: string;
   /** When it ended; null or absent where the engine doesn't say. */
   endedAt?: number | null;
   waiting?: true;
@@ -393,6 +394,13 @@ export function runOf(run: CheckInRun): RoutineRun {
     ...(failedTurn && run.turn?.failureKind === "machine-away" ? { cutOff: true } : {}),
     completion: null,
     error: routineRunReason(failedTurn ? (run.turn?.failureMessage ?? null) : run.reason),
+    ...(failedTurn &&
+    run.turn?.signIn &&
+    (run.turn.failureKind === "not-signed-in" ||
+      (run.turn.failureKind === "auth-required" &&
+        /^(OpenCode|GitHub Copilot|Kiro) isn't signed in\.$/u.test(run.turn.failureMessage ?? "")))
+      ? { signIn: run.turn.signIn }
+      : {}),
     summary: run.turn?.reply ?? null,
     durationMs: null,
     model: null,

@@ -973,6 +973,12 @@ export type Task = {
    */
   sendsApart?: true;
   /**
+   * On the engine, the machine its run in progress is on (`WorkMachine.id`), whatever its bot moved
+   * to since; null for the engine's own computer. Absent with no run in progress, and from an engine
+   * that doesn't say.
+   */
+  runningOn?: string | null;
+  /**
    * On the engine, when a message last came that was no routine's run's; null when none ever did.
    * Absent while it is `updatedAt`, and from a gateway or engine that doesn't tell the two apart.
    */
@@ -1737,7 +1743,7 @@ export type EngineAgent = {
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
   signedOutBecause?: "unreachable";
   /**
-   * With `unknown`: not signed in, and all it can run are its own free models, which the person has
+   * With `unknown`: not signed in, and all it can run are its own models, which the person has
    * `chosen` to use here or not yet (`offered`).
    */
   freeModels?: "offered" | "chosen";
@@ -2821,6 +2827,8 @@ export type ClawtrateState = {
   reviewsStarts?: true;
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
+  /** A hint to read the result when no progress reached this window. */
+  lastEndedImportId?: string;
   /** On an engine that moves this computer's bots to another it joined: whether it has, and the move. */
   engineWork?: EngineWork;
   /**

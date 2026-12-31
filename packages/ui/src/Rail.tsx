@@ -66,6 +66,7 @@ import {
   shownStamp,
   type ShownStamp,
 } from "./stamp.ts";
+import { ChatOrigin } from "./chat-origin.ts";
 import { focusNextFrame, focusUnmoved } from "./chat-focus.ts";
 import { copyText } from "./clipboard.ts";
 import {
@@ -141,7 +142,7 @@ import { useNamesFirst } from "./rail-width.ts";
 import { draftGoesElsewhere, takeBackBeforeSettling } from "./settle-waiting.ts";
 import { fromSidebar, type Arrangement } from "./arrangement.ts";
 import { arrange, readRoster, rosterScope, SORT_ORDERS, startOrder, useRoster } from "./roster.ts";
-import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
+import { edgeWords, OWN_ORDER, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
 import {
   holdRowPlaces,
   holdRowsUntil,
@@ -1360,6 +1361,7 @@ export const Rail = memo(function Rail({
 }) {
   const send = useCommand();
   const bridge = useBridge();
+  const captureChat = useContext(ChatOrigin);
   const cantMakeBots = useClawtrateSelector((state) => state.cantMakeBots);
   const now = useSyncExternalStore(railClock.minutes, railClock.minute, railClock.minute);
   /**
@@ -1545,6 +1547,17 @@ export const Rail = memo(function Rail({
   // "All N bots": the bot list takes the rail. Not in the rail of pictures, Settings or the search.
   const allBots = useAllBots(pictures || settings || query !== null);
 
+  const draggable = !needle && !allBots.needle && roster.editable;
+  const { drag, onPointerDown: onDragDown } = useRowDrag({
+    enabled: draggable,
+    root: listRef,
+    onStart: () => {
+      setTip(null);
+      setMenu(null);
+    },
+    onDrop: (...args) => moveBot(...args),
+  });
+
   // One whose session ended isn't offline: no retry works, and its card or page connects it again.
   const offlineHomes = botHomes?.filter((home) => !home.connected && !home.ended) ?? [];
   const {
@@ -1556,6 +1569,7 @@ export const Rail = memo(function Rail({
   } = useAtList(
     offlineHomes.map((home) => home.id),
     !settings && query === null && !inert,
+    drag !== null,
   );
   const holding = atList || menu !== null;
   const recorded = useMemo(
@@ -1830,6 +1844,7 @@ export const Rail = memo(function Rail({
     const row = rowKey(bot, homes.get(bot));
     if (creating.has(row)) return;
     creating.add(row);
+    const stillHere = captureChat();
     void runner.run(`start a task for ${bot.name}`, async () => {
       let key: string;
       try {
@@ -1838,10 +1853,11 @@ export const Rail = memo(function Rail({
         creating.delete(row);
       }
       if (bridge.getState().botHomeId !== botHomeId) return;
+      setAnnouncement(`Started a new task for ${bot.name}.`);
+      if (!stillHere()) return;
       selection.selectTask(bot.id, key);
       setFocusTask({ key, bot: bot.id, composer: true });
       onOpen({ composer: true });
-      setAnnouncement(`Started a new task for ${bot.name}.`);
     });
   };
 
@@ -2161,12 +2177,14 @@ export const Rail = memo(function Rail({
     open = false,
   ) => {
     notSettling(task.key);
+    const stillHere = captureChat();
     void runner.run(TASK_FAILED.restore(task.title), async () => {
       await bridge.invoke({ type: "restoreTask", key: task.key });
       haptic("return");
       goneFromArchive(task);
-      if (open) openTask(task.botId, task.key);
       setAnnouncement(TASK_SAID.restored(task.title));
+      if (!stillHere()) return;
+      if (open) openTask(task.botId, task.key);
       setFocusTask({ key: task.key, bot: task.botId });
     });
   };
@@ -2568,7 +2586,8 @@ export const Rail = memo(function Rail({
   /**
    * Move a bot to a place in its group, the pinned bots or the list, as shown (F-624). Moved in the
    * list from another sort, the list is in the person's own order from then on, starting from the
-   * order shown. Said to a screen reader: the bot's new place, or that it is already at the end.
+   * order shown, which takes the place of one they made before: Undo brings that back (#7424). Said
+   * to a screen reader: the bot's new place, or that it is already at the end.
    */
   const moveBot = (id: string, group: DragGroup, toIndex: number) => {
     const shown = (group === "pinned" ? arranged.pinned : arranged.list).map((bot) => bot.id);
@@ -2591,6 +2610,8 @@ export const Rail = memo(function Rail({
         .querySelector(`[data-drag-id="${CSS.escape(id)}"]`)
         ?.closest<HTMLElement>(".bot-list") ?? null;
     holdRowPlaces(root);
+    const was = roster.prefs;
+    const started: (() => void)[] = [];
     if (restart) {
       const there = [...combined.list, ...combined.sections.flatMap((each) => each.bots)];
       for (const home of botHomes ?? []) {
@@ -2601,7 +2622,7 @@ export const Rail = memo(function Rail({
         )
           continue;
         const ids = there.filter((bot) => homes.get(bot) === home).map((bot) => bot.id);
-        startOrder(`gateway:${home.gatewayId}`, ids);
+        started.push(startOrder(`gateway:${home.gatewayId}`, ids));
       }
       roster.setSort("manual");
     }
@@ -2619,6 +2640,20 @@ export const Rail = memo(function Rail({
       write,
     );
     void runner.run(`move ${name}`, () => write);
+    if (restart && !roster.synced)
+      runner.show({
+        text: OWN_ORDER,
+        tone: "info",
+        action: {
+          label: "Undo",
+          undo: true,
+          onSelect: () => {
+            holdRowPlaces(listRef.current);
+            for (const takeBack of started) takeBack();
+            roster.putBack(was);
+          },
+        },
+      });
   };
   /** The group a bot can be moved in, with its place there, or null: in a section, hidden or searched. */
   const groupOf = (id: string): { group: DragGroup; index: number; count: number } | null => {
@@ -2628,15 +2663,6 @@ export const Rail = memo(function Rail({
     const listed = arranged.list.findIndex((bot) => bot.id === id);
     return listed === -1 ? null : { group: "list", index: listed, count: arranged.list.length };
   };
-  const { drag, onPointerDown: onDragDown } = useRowDrag({
-    enabled: !matches && !allBots.needle && roster.editable,
-    root: listRef,
-    onStart: () => {
-      setTip(null);
-      setMenu(null);
-    },
-    onDrop: moveBot,
-  });
   const preview = useChatPreview(selection, settings || !!drag || inert);
   useRowMoves(listRef);
 
@@ -3379,8 +3405,6 @@ export const Rail = memo(function Rail({
     event.preventDefault();
     showBotMenu(bot, event.currentTarget, event.clientX, event.clientY);
   };
-
-  const draggable = !matches && !allBots.needle && roster.editable;
 
   /** A bot's tasks with its main conversation among them, listed or not yet. */
   const withMain = (bot: Bot) => {

@@ -3,6 +3,7 @@
 // the desktop app keeps them in, on a folder of the test's own; the engine's answers are a stand-in.
 import {
   initialState,
+  newRun,
   sendAgainId,
   type AttachmentInfo,
   type BridgeCommand,
@@ -530,10 +531,10 @@ async function start(
         await act(() => field().onChange({ target }));
         await settled();
       },
-      async press() {
+      async press(key = "Enter") {
         const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange: none };
         const at = { preventDefault: none, stopPropagation: none, currentTarget };
-        await act(async () => field().onKeyDown({ ...at, key: "Enter", nativeEvent: {} }));
+        await act(async () => field().onKeyDown({ ...at, key, nativeEvent: {} }));
         await settled();
       },
       /** Takes the message that waits out of its chat, into the box. */
@@ -608,6 +609,39 @@ const FILES = [
   ["a picture pasted", "image.png", "image/png"],
   ["a file from the disk", "plan.txt", "text/plain"],
 ] as const;
+
+it("#7449: after a fresh start each recalled PDF still holds Send until replaced or removed", async () => {
+  const [engine, dir] = [engineId(), folder()];
+  const first = await start(engine, dir);
+  const at = await first.chat();
+  await at.type("Read these");
+  for (let n = 0; n < 2; n++) await at.add("beds.pdf", "abc", "application/pdf");
+  await at.press();
+  const pdf = { fileName: "beds.pdf", mimeType: "application/pdf", sizeBytes: 3 };
+  const row = {
+    ...items[0],
+    messageId: "m2",
+    blocks: [{ kind: "text", text: "Read these" }],
+    attachments: [pdf, pdf],
+  };
+  await at.ask({ ...QUIET, interSession: [], items: [row] });
+  await at.press("ArrowUp");
+  expect(at.chips()).toHaveLength(2);
+  await first.quit();
+  const later = await start(engine, dir);
+  const back = await later.chat();
+  expect(back.words()).toBe("Read these");
+  expect(back.removes()).toEqual(["Remove beds.pdf, 1 of 2", "Remove beds.pdf, 2 of 2"]);
+  await back.press();
+  await back.takeOff("beds.pdf, 2 of 2");
+  await back.press();
+  expect(later.sent).toEqual([]);
+  await back.addHeld(new File(["new"], "beds.pdf", { type: "application/pdf" }));
+  await waitUntil(() => later.files()[0]?.info != null && back.busy() === 0, "the replacement");
+  await back.press();
+  expect(later.sent).toEqual([{ text: "Read these", files: ["new"] }]);
+  await later.quit();
+});
 
 it.each(FILES)(
   "#6134: %s is in its box again after a restart, once, and goes as it was added",
@@ -1680,6 +1714,64 @@ describe("#6804: a file added beside a secret, left in a message that is sent", 
     text: "Water the beds",
     files: ["Rows five to nine", "made-up-gate-key", "Rows one to four"],
   };
+
+  it.each(["pending", "finished"])(
+    "#7449: Up leaves a private picture for manual reattachment when its message is %s",
+    async (phase) => {
+      const [engine, dir] = [engineId(), folder()];
+      const ever = everKept(dir);
+      const app = await start(engine, dir);
+      const at = await app.chat("t1", asking(true));
+      const photo = { fileName: "made-up-door.png", mimeType: "image/png", sizeBytes: 3 };
+      await at.type("made-up-answer");
+      await at.add(photo.fileName, "abc", photo.mimeType, false);
+      await at.ask(QUIET);
+      await at.type("");
+      await at.type("Look");
+      if (phase === "pending") app.answer = () => new Promise(none);
+      await at.press();
+      const sendId = sends(app)[0]!.sendId!;
+      const row = {
+        ...items[0],
+        id: "m2",
+        messageId: "m2",
+        attachments: [photo],
+        blocks: [{ kind: "text", text: "Look" }],
+      };
+      const waiting = {
+        ...(WAITS as { outbox: object[] }).outbox[0],
+        id: sendId,
+        text: "Look",
+        status: "sending",
+        attachments: [photo],
+      };
+      const run = newRun("run", { state: "completed", origin: "local", anchorItemId: "m2" }, 1);
+      const now = phase === "pending" ? { outbox: [waiting] } : { items: [row], runs: [run] };
+      await at.ask({ ...QUIET, interSession: [], ...now });
+      if (phase === "finished")
+        expect([...kept.keys()].join()).not.toContain("draft-private-files");
+      await at.press("ArrowUp");
+      expect(at.chips()[0]).toContain(photo.fileName);
+      expect(at.chips()[0]).toContain("Add it again");
+      await at.press();
+      expect(sends(app)).toHaveLength(1);
+      expect(
+        app.commands.some(({ type }) => type === "readSentPicture" || type === "storeAttachments"),
+      ).toBe(false);
+      expect(app.attached).toHaveLength(1);
+      expect(ever()).not.toMatch(PRIVATE);
+      await app.quit();
+      if (phase === "finished") {
+        const later = await start(engine, dir);
+        const back = await later.chat("t1", { ...QUIET, interSession: [], ...now });
+        expect(back.chips()[0]).toContain(photo.fileName);
+        await back.press();
+        expect(sends(later)).toHaveLength(0);
+        expect(ever()).not.toMatch(PRIVATE);
+        await later.quit();
+      }
+    },
+  );
 
   it.each([
     ["in its box", false, false],

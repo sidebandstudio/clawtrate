@@ -1665,16 +1665,22 @@ export function ConnectOtherSheet({
     );
   };
   // Only a setup link comes back from the clipboard, through the host; anything else is refused.
+  // A newer paste or an edit supersedes the clipboard read, including its error.
+  const pasteTurn = useRef(0);
   const notALink = { line: OTHER_WORDS.problems.invalid };
   const paste = () => {
     if (!bridge.pasteSetupLink) return document.getElementById(fieldId)?.focus();
+    const turn = ++pasteTurn.current;
     bridge.pasteSetupLink().then(
       (link) => {
+        if (turn !== pasteTurn.current) return;
         if (link === null) return setProblem(notALink);
         setProblem(null);
         setText(link);
       },
-      () => setProblem(notALink),
+      () => {
+        if (turn === pasteTurn.current) setProblem(notALink);
+      },
     );
   };
   return (
@@ -1696,6 +1702,8 @@ export function ConnectOtherSheet({
           void bridge.invoke({ type: "otherComputerCancel" });
         }}
         onText={(changed) => {
+          if (busy) return;
+          pasteTurn.current++;
           setText(changed);
           setProblem(null);
         }}
@@ -1807,6 +1815,7 @@ export function ConnectOtherBody({
           spellCheck={false}
           autoComplete="off"
           value={text}
+          readOnly={busy}
           data-b-focus
           onChange={(event) => onText(event.target.value)}
           onKeyDown={(event) => {
@@ -1817,7 +1826,7 @@ export function ConnectOtherBody({
             if (!event.repeat) onConnect();
           }}
         />
-        {text === "" && (
+        {text === "" && !busy && (
           <button type="button" className="button" onClick={onPaste}>
             {OTHER_WORDS.paste}
           </button>

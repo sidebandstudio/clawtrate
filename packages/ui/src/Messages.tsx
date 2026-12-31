@@ -68,13 +68,16 @@ import {
 import { endWhy, sayWhy, type Why } from "./draft-why.ts";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { savedViewer } from "./saved-answers.ts";
+import { withoutSent } from "./secret-draft.ts";
 import { keepSend, recoverSends, type Became, type KeptSend } from "./kept-sends.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { SentLinkActionsContext } from "./ThreadLink.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import { MessageWords } from "./MessageBoundary.tsx";
+import { sentText } from "./menu-rows.ts";
 import { NewerNote } from "./search/found.tsx";
+import { ChatOrigin } from "./chat-origin.ts";
 import { OpenTaskContext } from "./cards/context.tsx";
 import { useMessageFiles } from "./MessageFiles.tsx";
 import { WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
@@ -217,6 +220,7 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
     [routineBot, bridge, taskKey, announce, notice],
   );
   const open = useContext(OpenTaskContext);
+  const captureChat = useContext(ChatOrigin);
   const { branchBot, connected } = env;
   const branching = useRef(false);
   const branch = useMemo(() => {
@@ -224,17 +228,17 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
     return async (messageId: string) => {
       if (branching.current) return;
       branching.current = true;
-      const home = bridge.getState().botHomeId;
+      const stillHere = captureChat();
       try {
         const { key } = await bridge.invoke({ type: "branchTask", key: taskKey, messageId });
-        if (home === bridge.getState().botHomeId) open(branchBot, key, "compose");
+        if (stillHere()) open(branchBot, key, "compose");
       } catch (error) {
         announce(error instanceof Error ? error.message : String(error));
       } finally {
         branching.current = false;
       }
     };
-  }, [branchBot, connected, canOperate, open, bridge, taskKey, announce]);
+  }, [branchBot, connected, canOperate, open, bridge, taskKey, announce, captureChat]);
   const replies = useMemo(
     () => branch && branchReplies(env.transcript),
     [branch, env.transcript.items],
@@ -1610,13 +1614,12 @@ export function ThreadView({
     const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
     const settle = (send: KeptSend, became: Became) => {
       // Ended before the box was emptied: its words are there still.
-      const box = readDraft(draftKey).trimStart();
-      const there = !send.emptied && box.startsWith(send.text);
+      const there = !send.emptied && readDraft(draftKey).startsWith(send.text);
       if (became.found !== "sent") {
         if (there) sayWhy(draftKey, whyCameBack(became));
         else putBack(send.at, send.text, whyCameBack(became));
       } else if (there) {
-        writeDraft(draftKey, box.slice(send.text.length).trimStart());
+        writeDraft(draftKey, withoutSent(draftKey, send.text));
         threadListeners.forEach((listener) => listener());
       }
       return null;
@@ -1716,13 +1719,11 @@ export function ThreadView({
   const stopping = run?.state === "stopping";
   const asking = questionPending(transcript, run);
   const send = async (pastWeek = false) => {
-    const body = text.trim();
+    const body = sentText([], text);
     if (!body) return;
     const [sendId, pressed] = [newSendId(), Date.now()];
     const none = { handTo: null, chips: [], tasks: [], files: [], quotes: [] };
-    const kept = engine
-      ? keepSend(draftKey, { id: sendId, at: pressed, text: body, ...none })
-      : null;
+    const kept = engine ? keepSend(draftKey, { id: sendId, at: pressed, text, ...none }) : null;
     endWhy(draftKey);
     setText("");
     kept?.emptied();

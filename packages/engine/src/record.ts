@@ -54,6 +54,7 @@ import { SETTLED_LINE } from "./import/started.ts";
 import { HIDDEN_QUESTION } from "./turns/still-asks.ts";
 import { MESSAGE_SETTLED } from "./turns/settle.ts";
 import { keepWriters } from "./import/writers.ts";
+import { heldToSince } from "./changed-since.ts";
 import { helperChanges } from "./checkins/helper.ts";
 import { teamCreateHash } from "./checkins/team-create.ts";
 import { withCheckIns } from "./checkins/state.ts";
@@ -926,22 +927,27 @@ export class EngineRecord {
     });
   }
 
-  /** The person took the file `name` back: it is no longer theirs, and the row says when. */
-  takeReference(botId: string, name: string, at: number): void {
-    this.#db
-      .prepare(
-        "UPDATE bot_references SET removed_at = ? WHERE bot_id = ? AND name = ? AND removed_at IS NULL",
-      )
-      .run(at, botId, name);
-  }
-
-  /** A removal of `name` that took it back at `at` failed: it is theirs again, as it was. */
-  untakeReference(botId: string, name: string, at: number): void {
-    this.#db
-      .prepare(
-        "UPDATE bot_references SET removed_at = NULL WHERE bot_id = ? AND name = ? AND removed_at = ?",
-      )
-      .run(botId, name, at);
+  /**
+   * The person took the file `name` back: it is no longer theirs, and the row says when. Only the
+   * one given at `addedAt`, where that is known. `remove` takes the file itself out: when it throws,
+   * or the engine stops before it is done, the row stays as it was.
+   */
+  takeReference(
+    botId: string,
+    name: string,
+    addedAt: number | undefined,
+    at: number,
+    remove: () => void,
+  ): void {
+    transaction(this.#db, () => {
+      this.#db
+        .prepare(
+          `UPDATE bot_references SET removed_at = ?
+           WHERE bot_id = ? AND name = ? AND added_at = ifnull(?, added_at) AND removed_at IS NULL`,
+        )
+        .run(at, botId, name, addedAt ?? null);
+      remove();
+    });
   }
 
   /** The machines some bot works on, or was allowed something for good on, by their sessions' ids. */
@@ -1036,11 +1042,16 @@ export class EngineRecord {
    * are thrown away. The commit still decides, as the state can change before it.
    */
   refusal(command: Command): string | undefined {
+    return this.refusalOf(command)?.refused;
+  }
+
+  /** The full refusal for a caller that needs the same detail before asking as after a commit. */
+  refusalOf(command: Command) {
     const decide = this.#deciders[command.kind];
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     return this.view((state) => {
       const decision = decide(state, command, randomUUID);
-      return "refused" in decision ? decision.refused : undefined;
+      return "refused" in decision ? decision : undefined;
     });
   }
 
@@ -1306,11 +1317,12 @@ export class EngineRecord {
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
     const state = this.#state(db);
-    const decision = decide(state, command, () => {
+    const decided = decide(state, command, () => {
       const id = this.#newId();
       made.push(id);
       return id;
     });
+    const decision = heldToSince(db, state, command, decided);
     const settle = db.prepare(
       `UPDATE receipts SET status = ?, error = ?, result_sequence = ?, made_json = ?,
          refused_for = ?, refused_kind = ?, refused_detail_json = ? WHERE command_id = ?`,

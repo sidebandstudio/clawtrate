@@ -53,6 +53,7 @@ vi.stubGlobal("cancelAnimationFrame", () => {});
 vi.stubGlobal("innerHeight", 900);
 
 const { BridgeProvider } = await import("../src/bridge.tsx");
+const { ConnectOtherSheet } = await import("../src/OtherComputer.tsx");
 const { BotSettings } = await import("../src/bots/BotSettings.tsx");
 const { useEngineMachines } = await import("../src/setup/MachinesSection.tsx");
 
@@ -133,7 +134,11 @@ let forgotten: "removed" | "not-found" = "removed";
 let codeKeys: { pin?: string; key?: string } = {};
 /** Gives what is mounted another state, as the host does when the engine says something new. */
 let become: (next: ClawtrateState) => Promise<void>;
-async function mount(first: ClawtrateState, child: React.ReactElement) {
+async function mount(
+  first: ClawtrateState,
+  child: React.ReactElement,
+  pasteSetupLink?: ClawtrateBridge["pasteSetupLink"],
+) {
   let state = first;
   const listeners = new Set<() => void>();
   become = (next) =>
@@ -144,6 +149,7 @@ async function mount(first: ClawtrateState, child: React.ReactElement) {
   const bridge = {
     info: { kind: "desktop", version: "1.0.0", readOnly: false } as HostInfo,
     getState: () => state,
+    pasteSetupLink,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -158,10 +164,12 @@ async function mount(first: ClawtrateState, child: React.ReactElement) {
         ]);
       if (command.type === "workMachineRemove")
         return removal ?? Promise.resolve({ kind: "removed" });
+      if (command.type === "otherComputerRead")
+        return Promise.resolve({ kind: "read", host: command.text, here: false });
       if (command.type === "otherComputerForget") return Promise.resolve({ state: forgotten });
       if (command.type === "workCode")
         return Promise.resolve({
-          ...{ kind: "made", code: "MADEUPCODEABCDEFGHIJ", expiresAt: 60_000 },
+          ...{ kind: "made", code: "MADEUPCODEABCDEFGHIJ", expiresAt: Date.now() + 60_000 },
           ...{ host: codeHost, engineId: "engine-made-up", ...codeKeys },
         });
       return new Promise(() => {});
@@ -231,6 +239,85 @@ const NOT = [
   ["says nothing", {}],
 ] as const;
 
+describe("Add computer with a setup code", () => {
+  const field = () =>
+    parts("other-computer")[0]!.findAll((node) => node.type === "input")[0]!.props;
+  const edit = (value: string) =>
+    act(() =>
+      (field().onChange as (event: { target: { value: string } }) => void)({ target: { value } }),
+    );
+
+  it("#8055: the code stays with the computer being connected until the attempt finishes", async () => {
+    const first = Promise.withResolvers<{ kind: "failed"; name: string }>();
+    const close = vi.fn();
+    const add = vi.fn((text: string, name: string) => ({
+      text,
+      name,
+      answer: text === "studio" ? first.promise : Promise.resolve({ kind: "connected" as const }),
+    }));
+    await mount(
+      stateOf(YES),
+      createElement(ConnectOtherSheet, {
+        here: "this Mac",
+        initial: "studio",
+        onAdd: add,
+        onClose: close,
+      }),
+    );
+    await press("Connect");
+    await edit("office");
+    expect(field().value).toBe("studio");
+    expect(field().readOnly).toBe(true);
+    expect(text()).toContain("It leads to studio");
+    await press("Connect");
+    expect(add).toHaveBeenCalledTimes(1);
+    await act(() => first.resolve({ kind: "failed", name: "studio" }));
+    expect(close).not.toHaveBeenCalled();
+    expect(text()).toContain("Couldn't connect to studio.");
+    expect(field().readOnly).toBe(false);
+    await edit("office");
+    expect(text()).toContain("It leads to office");
+    expect(parts("other-problem")).toHaveLength(0);
+    await press("Connect");
+    expect(add).toHaveBeenLastCalledWith("office", "office", undefined);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("#8055: a late Paste cannot replace a typed code or put an old error above it", async () => {
+    const old = Promise.withResolvers<string | null>();
+    const latest = Promise.withResolvers<string | null>();
+    const failed = Promise.withResolvers<string | null>();
+    const paste = vi
+      .fn<() => Promise<string | null>>()
+      .mockReturnValueOnce(old.promise)
+      .mockReturnValueOnce(latest.promise)
+      .mockReturnValueOnce(failed.promise);
+    await mount(
+      stateOf(YES),
+      createElement(ConnectOtherSheet, {
+        here: "this Mac",
+        initial: "",
+        onClose() {},
+      }),
+      paste,
+    );
+    await press("Paste");
+    await press("Paste");
+    await act(() => old.resolve("studio"));
+    expect(field().value).toBe("");
+    await edit("office");
+    await act(() => latest.resolve("studio"));
+    expect(field().value).toBe("office");
+    await edit("");
+    await press("Paste");
+    await edit("office");
+    await act(() => failed.reject(new Error("clipboard unavailable")));
+    expect(field().value).toBe("office");
+    expect(parts("other-problem")).toHaveLength(0);
+    expect(text()).toContain("It leads to office");
+  });
+});
+
 describe("an engine that says its bots can work on another computer", () => {
   it("#7048: removing a work computer blocks Cancel and Escape until failure and closes on retry", async () => {
     const reply = Promise.withResolvers<{ kind: "failed" }>();
@@ -264,6 +351,33 @@ describe("an engine that says its bots can work on another computer", () => {
     expect(buttons("Make a code")).toHaveLength(1);
     expect(buttons("Set up over SSH")).toHaveLength(1);
     expect(parts("add-machine")).toHaveLength(0);
+  });
+
+  it("#8027: Add computer replaces an expired code and Copy with a way to make a new code", async () => {
+    await computers(stateOf(YES));
+    await press("Add computer");
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    codeHost = null;
+    await press("Make a code");
+    await act(() => {
+      vi.advanceTimersByTime(59_999);
+    });
+    expect(parts("work-code-text")).toHaveLength(1);
+    expect(buttons("Copy")).toHaveLength(1);
+    await act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(parts("work-code-text")).toHaveLength(0);
+    expect(buttons("Copy")).toHaveLength(0);
+    expect(text()).toContain("This code has expired.");
+    expect(sent.filter((command) => command.type === "workCode")).toHaveLength(1);
+    await press("Make a code");
+    expect(sent.filter((command) => command.type === "workCode")).toHaveLength(2);
+    expect(parts("work-code-text")).toHaveLength(1);
+    expect(text()).not.toContain("This code has expired.");
   });
 
   it.each([

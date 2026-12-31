@@ -23,6 +23,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalSt
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts";
 import { atStart, engineMachine } from "../format.ts";
+import { storedNames } from "../kept-drafts.ts";
 import { folderWords } from "../live.ts";
 import { holdWords } from "../unsent-here.ts";
 import { HOW_IT_WORKS, PERSONALITY } from "./settings-sections.ts";
@@ -325,6 +326,13 @@ export const hasUnsaved = (
   return file
     ? Object.values(drafts ?? {}).some((draft) => draft.base.name === file)
     : drafts !== undefined;
+};
+/** `hasUnsaved`, of any bot of an engine. */
+export const anyUnsaved = (gatewayId: string): boolean => {
+  const stored = storedNames(STORED).map((name) => name.slice(STORED.length));
+  return [...kept.keys(), ...stored].some(
+    (key) => key.startsWith(draftKey(gatewayId, "")) && keptOf(key) !== undefined,
+  );
 };
 const watch = (change: () => void) => {
   watchers.add(change);

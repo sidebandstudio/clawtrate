@@ -302,7 +302,9 @@
     },
     "notYet": [],
     "reads": [
+      "appUpdates.computers",
       "appUpdates.get",
+      "appUpdates.onComputersChanged",
       "appUpdates.subscribe",
       "appearance.background",
       "appearance.catalog",
@@ -365,6 +367,7 @@
       "appearance.undoPick",
       "appearance.uninstallTheme",
       "dictate.set",
+      "notifications.openSystem",
       "speechLanguage.choose",
       "speechServices.disconnect",
       "speechServices.leave",

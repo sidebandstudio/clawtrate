@@ -98,7 +98,7 @@ export function createCheckInScheduler(options: {
     item: Due,
     at: number,
     slept: typeof lastSleep,
-    checked?: { changeId: string | undefined; lost: string[] },
+    checked?: { changeId: string | undefined; lost: string[]; startedAt: number },
   ): number => {
     const { id, botId, nextRunAt: slot } = item;
     // Waiting must neither spend the grace period nor fire a future slot after a clock rollback.
@@ -126,7 +126,10 @@ export function createCheckInScheduler(options: {
       void lost.then((ids) => {
         if (scan.signal.aborted) return;
         checking.delete(key);
-        if (ids) afterScan(() => fire(item, now, slept, { changeId, lost: ids }));
+        // A computer can sleep through several runs while the file is being read.
+        if (!ids) return;
+        const finishedAt = clock.now();
+        afterScan(() => fire(item, finishedAt, slept, { changeId, lost: ids, startedAt: now }));
       });
       return 0;
     }
@@ -135,6 +138,7 @@ export function createCheckInScheduler(options: {
       kind: "checkin.fire",
       payload: {
         ...payload,
+        ...(checked && { scanAt: checked.startedAt }),
         ...away?.(botId),
         ...(last !== undefined && mayEnd?.(last) && { ends: last }),
         ...(slept && slot > slept.from && slot <= slept.to && { asleep: true }),

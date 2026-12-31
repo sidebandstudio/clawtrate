@@ -418,7 +418,7 @@ export type AgentLook =
    * program's own list, as it gave it, only when it gave one. `signedOutBecause`, only when signed
    * out: `unreachable` when this session cannot reach where the program keeps its sign-in.
    * `signedIn` is left out when nothing the program gave says whether it is signed in.
-   * `onlyFree`, only then: it has no sign-in, and every model it can run is one of its own free ones.
+   * `onlyFree` means it offers only its own models without a sign-in. `AgentModel.free` gives the price.
    * `needs` is what a newer version of the program is needed for: any bot (`runs`), or one that
    * asks before changes (`asks`), and `tooOld` is then the version it said; `version` when it
    * should have said one and didn't. `untried` is the first number of a version too new to have been

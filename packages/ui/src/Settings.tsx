@@ -27,6 +27,7 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { focusUnmoved } from "./chat-focus.ts";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
+import { parseSettingAddress } from "@clawtrate/engine/wire";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { backgroundFoot, backgroundUpdating, notYetOf } from "./background-engine.ts";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
@@ -639,6 +640,7 @@ export function Settings({
     toNav,
     announce,
     shown: sectionShown && section === "skills",
+    initial: initialSection === "skills" && initialRow ? parseSettingAddress(initialRow) : null,
     onClose,
   });
   const [aboutYou, holdAboutYou] = useAboutYou(connection, section === "general" && page === null);

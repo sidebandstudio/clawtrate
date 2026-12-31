@@ -33,7 +33,7 @@ function nameOf(value: unknown, fallback: string): string {
  * its program takes for that mode, which a turn sends and the shell does not show. What its program
  * said of its price is kept, and the shell shows the line made of it then (`note`).
  */
-export type KeptModel = Omit<ShellModel, "note" | "pickNote" | "noGoogle"> & {
+export type KeptModel = Omit<ShellModel, "note" | "pickNote" | "noGoogle" | "price"> & {
   fastTier?: string;
   free?: boolean;
   /**
@@ -41,6 +41,8 @@ export type KeptModel = Omit<ShellModel, "note" | "pickNote" | "noGoogle"> & {
    * `mayUseGoogle` goes by it: a model shown or chosen now has a price that isn't said.
    */
   paidBefore?: true;
+  /** A previous free price keeps the model's note, but setup needs the price from this look. */
+  freeBefore?: true;
 };
 
 /**
@@ -74,7 +76,7 @@ export const withKnownPrices = (
   models.map((model) => {
     if (model.free !== undefined) return model;
     const was = before?.find(({ id }) => id === model.id);
-    if (was?.free === true) return { ...model, free: true };
+    if (was?.free === true) return { ...model, free: true, freeBefore: true };
     return was?.free === false || was?.paidBefore ? { ...model, paidBefore: true } : model;
   });
 
@@ -148,9 +150,11 @@ export const noModelMayUseGoogle = (agent: string, models: readonly KeptModel[] 
  * `agent`, those a bot that may use a Google account can't run on say so.
  */
 export const shownModels = (models: readonly KeptModel[], agent?: string): ShellModel[] =>
-  models.map(({ fastTier: _fastTier, paidBefore: _paidBefore, free, ...kept }) => {
+  models.map(({ fastTier: _fastTier, paidBefore: _paidBefore, freeBefore, free, ...kept }) => {
     const held = agent !== undefined && !mayUseGoogle(agent, kept.id, models);
     const shown: ShellModel = held ? { ...kept, noGoogle: true } : kept;
+    if (agent === "opencode")
+      shown.price = freeBefore || free === undefined ? "unknown" : free ? "free" : "paid";
     const model = { id: shown.id, ...(free === undefined ? {} : { free }) };
     const note = freeModelLine(model);
     return note === undefined ? shown : { ...shown, note, pickNote: freePickLine(model)! };
@@ -164,10 +168,22 @@ export function shownList(
   models: string | null | undefined,
   at: number | null | undefined,
   agent?: string,
+  seen?: string | null,
 ) {
   const listed = models == null ? null : (JSON.parse(models) as KeptModel[]);
+  const shown = shownModels(listed ?? [], agent);
+  // Older records kept a previous zero without marking which model it came from.
+  // If the look missed prices but every price appears known, any zero could be old.
+  if (
+    agent === "opencode" &&
+    seen != null &&
+    shown.every(({ price }) => price !== "unknown") &&
+    (JSON.parse(seen) as ReadFacts).unpriced
+  ) {
+    for (const model of shown) if (model.price === "free") model.price = "unknown";
+  }
   return {
-    models: shownModels(listed ?? [], agent),
+    models: shown,
     modelsListed: listed !== null,
     modelsAt: listed === null ? null : (at ?? null),
   };

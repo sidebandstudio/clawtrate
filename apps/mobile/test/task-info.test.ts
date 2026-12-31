@@ -286,6 +286,68 @@ describe("Task details", () => {
     return { screen, read, control, take };
   }
 
+  it("#8489: where the Mac needs Screen Recording for this task, Open Settings opens it there, a refusal says why, and the picture follows by itself", async () => {
+    const asking = {
+      ...mac,
+      connection: { ...mac.connection, canApprove: true },
+    };
+    const card = {
+      id: "ask-1",
+      status: "pending",
+      allowedDecisions: ["allow-once", "deny"],
+      action: { kind: "tool", computer: "recording" },
+    };
+    const needing = { ...TASK, macNeeds: "recording" };
+    const open = async (approvals: unknown[], now = asking) => {
+      const screen = await draw(
+        needing,
+        listed([]),
+        true,
+        now,
+        { items: [], runs: [], approvals, questions: [] },
+        undefined,
+        local,
+      );
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      screen.send.mockClear().mockResolvedValueOnce({ status: "recording" });
+      await press(screen, "Watch screen, Garden");
+      vi.mocked(screen.send).mockClear();
+      return screen;
+    };
+    const label = "Open Settings on Garden";
+    for (const [approvals, now] of [
+      [[]],
+      [[{ ...card, status: "allowed" }]],
+      [[{ ...card, action: { kind: "tool", computer: "accessibility" } }]],
+      [[card], { ...asking, connection: { ...asking.connection, canApprove: false } }],
+    ] as const) {
+      const screen = await open([...approvals], now);
+      expect(texts(screen).join()).toContain("Turn on Screen Recording for Clawtrate on the Mac");
+      expect(buttons(screen)).not.toContain(label);
+      vi.useRealTimers();
+    }
+    const screen = await open([card]);
+    screen.send.mockRejectedValueOnce(new Error("The request is gone."));
+    await press(screen, label);
+    expect(screen.send).toHaveBeenLastCalledWith({
+      type: "resolveApproval",
+      key: TASK.key,
+      approvalId: "ask-1",
+      decision: "allow-once",
+      expiresInDays: null,
+      shownDigest: null,
+    });
+    expect(texts(screen)).toContain("The request is gone.");
+    screen.send.mockResolvedValueOnce(undefined);
+    await press(screen, label);
+    expect(texts(screen)).not.toContain("The request is gone.");
+    screen.send.mockResolvedValueOnce(watching);
+    await screen.redraw(asking, TASK);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
+    expect(byId(screen, "virtual-screen-picture")).toHaveLength(1);
+    expect(buttons(screen)).not.toContain(label);
+  });
+
   it("#3350: only a Mac offered to this device for a local bot can be watched and controlled", async () => {
     for (const connection of [
       { ...mac.connection, macComputer: false },
