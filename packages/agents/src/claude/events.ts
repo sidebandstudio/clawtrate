@@ -301,8 +301,10 @@ export function failureOf(
     return { kind: "busy", ...message };
   if (tooMany || limit?.status === "rejected") {
     const resetsAt = last?.status === "rejected" ? isoFromSeconds(last.resetsAt) : undefined;
+    const window = last?.status === "rejected" ? limitWindow(last)?.id : undefined;
     return {
       kind: "usage_limit",
+      ...((window === "seven_day_opus" || window === "seven_day_sonnet") && { choice: window }),
       ...(resetsAt === undefined ? {} : { resetsAt }),
       ...message,
     };

@@ -9,6 +9,7 @@ import {
   changedFields,
   sameSchedule,
   fieldsOf,
+  filesUnread,
   listedBots,
   randomId,
   sha256Hex,
@@ -30,6 +31,7 @@ import {
   type ReactNode,
 } from "react";
 import { Avatar } from "../Avatar.tsx";
+import { BriefShellContext } from "../brief/shell.ts";
 import { useBridge } from "../bridge.tsx";
 import { focusUnmoved } from "../chat-focus.ts";
 import {
@@ -66,6 +68,7 @@ import {
   skipPreview,
   WEEK_DAYS,
   whenWords,
+  withFiles,
   withKind,
   zoneOf,
   DAY_NAMES,
@@ -88,25 +91,38 @@ import {
 import { changeWords } from "./recovery-words.ts";
 import { RoutineSummary } from "./RoutineSummary.tsx";
 import { useKeyedRead } from "./read.ts";
-import { inTeamChat } from "./runnable.ts";
+import { inTeamChat, localRunsLine } from "./runnable.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
 import { atStart, machineName } from "../format.ts";
 import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
-import { draftFiles, Files, filesProblem, useNamedFiles, type Upload } from "./Files.tsx";
+import {
+  draftFiles,
+  Files,
+  filesProblem,
+  UnreadFiles,
+  useNamedFiles,
+  type Upload,
+} from "./Files.tsx";
+import { useRoutineFiles } from "./useRoutineFiles.ts";
 import { ROUTINE_FILES } from "./words.ts";
 import { ChatCovered } from "../settings-close.ts";
 import type { RoutineTemplate } from "./templates.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
+  /**
+   * `source`: the message's chat or the routine it was opened from. Each keeps its own changes.
+   * `copyOf`: the routine it copies, whose files are read before it can be made.
+   */
   | {
       mode: "new";
       botId: string | null;
       from?: Draft;
       source?: { chat: string } | { routine: string };
       template?: RoutineTemplate;
+      copyOf?: Routine;
       /** Its bot and where it runs are fixed: a bot team's own chat (#6499). */
       team?: TeamPlace;
     }
@@ -314,6 +330,7 @@ function Form({
   openChat = null,
   onClose,
   onSaved,
+  onRecovered,
   onDetails,
   onUnsaved,
   onOpenTask,
@@ -325,6 +342,8 @@ function Form({
   openChat?: Task | null;
   onClose: () => void;
   onSaved: (routine: Routine, created: boolean) => void;
+  /** Opening an earlier create is navigation. It does not report a new save. */
+  onRecovered?: (routine: Routine) => void;
   /**
    * For a routine that is already made: leave for its page, where its runs, anything waiting for
    * the person, the task it runs in, and Pause, Run now and Delete are.
@@ -337,7 +356,9 @@ function Form({
   onKeepTeam?: (routine: Routine, proof: string) => void;
 }) {
   const bridge = useBridge();
+  const shell = useContext(BriefShellContext);
   const { connection, bots, routines: store } = state;
+  const localRuns = localRunsLine(state);
   // The bots a new routine can be for: the ones the rail lists (F-562).
   const shown = listedBots(state);
   const admin = connection.status === "connected" && connection.canManage;
@@ -426,7 +447,7 @@ function Form({
   const teamNow = team ? teamPlaceOf(state, draft.botId, team.taskId) : null;
   const moved = team ? teamChanges(state, team) : [];
   const [review, reviewAgain] = useKeyedRead(
-    teamNow && moved.length === 0
+    !left?.pending && teamNow && moved.length === 0
       ? JSON.stringify([gateway, connection.hello, team!.taskId, teamNow.team.revision])
       : null,
     () =>
@@ -464,12 +485,45 @@ function Form({
   }, [replaced, onClose]);
 
   // A restart keeps only enough to check the receipt. It never resends a stripped draft.
-  const [receipt] = useKeyedRead(
-    left?.pending && left.commandId && !replaced && admin && connection.routineGuards
-      ? JSON.stringify([gateway, stamp.target, connection.hello, left.commandId])
+  const commandId = left?.pending ? left.commandId : undefined;
+  const canCheck =
+    !!commandId &&
+    !!gateway &&
+    connection.gatewayId === gateway &&
+    (connection.pairingId ?? "") === (pairing ?? "") &&
+    !replaced &&
+    admin &&
+    !connection.onlyReads &&
+    connection.routineGuards === true;
+  const [receipt, checkAgain] = useKeyedRead(
+    canCheck
+      ? JSON.stringify([
+          gateway,
+          pairing,
+          stamp.target,
+          connection.hello,
+          commandId,
+          store.revision,
+        ])
       : null,
-    () => bridge.invoke({ type: "readRoutineCreate", commandId: left!.commandId!, stamp }),
+    async () => {
+      const made = await bridge.invoke({ type: "readRoutineCreate", commandId: commandId!, stamp });
+      if (!made) return null;
+      const one = await bridge.invoke({ type: "readRoutine", id: made, stamp });
+      if (one === null) return { routine: null };
+      if (
+        one.id !== made ||
+        one.botId !== left?.draft.botId ||
+        (team && one.sharedSessionKey !== team.taskId)
+      )
+        return null;
+      return { routine: one };
+    },
+    bridge,
   );
+  const confirmed = receipt.status === "ready" ? receipt.value : null;
+  const recovered = confirmed?.routine;
+  const checking = canCheck && receipt.status === "loading";
 
   const bot = bots.find((each) => each.id === draft.botId);
   const botName = bot?.name ?? draft.botId;
@@ -477,8 +531,8 @@ function Form({
   // Never one of someone else's, whose files the engine gives no routine but theirs.
   const tasks = state.tasksByBot[draft.botId];
   // Make routine has no fallback. A namesake in the bot's main chat can be a different file.
-  const source = target.mode === "new" ? target.source : undefined;
-  const fromMessage = source && "chat" in source ? source.chat : null;
+  const openedFrom = target.mode === "new" ? target.source : undefined;
+  const fromMessage = openedFrom && "chat" in openedFrom ? openedFrom.chat : null;
   const main = fromMessage === null ? tasks?.find((each) => each.isMain === true) : undefined;
   // Opened through a link it can be in no list: the engine answers for it, also when it is gone.
   const written =
@@ -494,14 +548,19 @@ function Form({
   const canFile = admin && connection.routineFiles === true && !theirs;
   // A bot team's routine takes none: one it has can only be removed, and a name is never looked for.
   const noFiles = team !== undefined || (kept !== undefined && inTeamChat(state, kept));
-  const fileChat = canFile && !noFiles ? (chat?.key ?? null) : null;
+  const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
+  const making = mode.mode === "new" || deleted;
+  // Edits follow the live routine. A copy needs the files it opened with, even if another
+  // device removes them while the read is in flight.
+  const source = mode.mode === "new" ? mode.copyOf : kept;
+  const own = useRoutineFiles(source, connection, mode.mode === "new" ? draft.fileIds : undefined);
+  const unread = filesUnread(draft) || (!making && original !== null && filesUnread(original));
+  const fileChat = canFile && !noFiles && !unread ? (chat?.key ?? null) : null;
   // The one chat its runs go to can have a model of its own.
   const runsIn = state.tasksByBot[draft.botId]?.find((each) => each.key === kept?.sharedSessionKey);
   // A restored draft or an unchanged instruction on an existing routine adds no file by name.
-  const fileText =
-    !left?.restored && fileChat !== null && (mode.mode === "new" || draft.text !== original?.text)
-      ? draft.text
-      : "";
+  const mayName = !left?.restored && (mode.mode === "new" || draft.text !== original?.text);
+  const fileText = mayName && fileChat !== null ? draft.text : "";
   const named = useNamedFiles(
     // With no chat to name files from, those it was given are asked about all the same.
     canFile && !noFiles ? (fileChat ?? main?.key ?? null) : null,
@@ -532,10 +591,15 @@ function Form({
   const [upload, setUpload] = useState<Upload>(null);
   const adding = upload !== null && "name" in upload;
   const problemsAt = (at: number, asNew: boolean): Problems => {
-    const file = filesProblem(files, asNew);
+    const file =
+      unread && asNew
+        ? ROUTINE_FILES.readFirst
+        : unread && draft.files !== undefined
+          ? ROUTINE_FILES.readBefore
+          : filesProblem(files, asNew);
     return { ...problems(draft, at, engine), ...(file === undefined ? {} : { files: file }) };
   };
-  const errors: Problems = checkedAt === null ? {} : problemsAt(checkedAt, mode.mode === "new");
+  const errors: Problems = checkedAt === null ? {} : problemsAt(checkedAt, making);
   // Why its bot can't run with a file is said with the files as it is chosen, and only there.
   const filesError =
     errors.files === undefined
@@ -545,7 +609,6 @@ function Form({
       : errors.files === held
         ? undefined
         : errors.files;
-  const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
   const saving = !deleted && save.status === "saving";
   const busy = saving || (!deleted && save.status === "unknown");
   // A template's words follow whether its bot can read the calendar, while they are as it gave them.
@@ -557,7 +620,7 @@ function Form({
   }
   // A new routine opened for a bot that leaves the gateway's list closes; one opened with no
   // fixed bot switches to another listed bot so the picker never holds a deleted id.
-  const newBotMissing = mode.mode === "new" && !busy && !bot;
+  const newBotMissing = mode.mode === "new" && !left?.pending && !busy && !bot;
   const closeMissingBot =
     newBotMissing && (bots.length === 0 || (target.mode === "new" && target.botId === draft.botId));
   const fallbackBotId =
@@ -622,8 +685,11 @@ function Form({
   const [missingFiles, setMissingFiles] = useState(left?.missingFiles ?? false);
   // In the same session the editor can look again. After a restart only the person can add files.
   const [checkFiles, setCheckFiles] = useState(!!left?.restored && !!left.uncheckedFiles);
-  const uncheckedFiles = checkFiles || (!!fileText.trim() && (!named.settled || named.failed));
-  const [opening] = useState(left?.opening ?? draft);
+  // While its own files are being read, those its words name aren't looked for yet.
+  const waitsForOwn = mayName && unread && canFile && !noFiles && !!chat && !!draft.text.trim();
+  const uncheckedFiles =
+    checkFiles || waitsForOwn || (!!fileText.trim() && (!named.settled || named.failed));
+  const [opening, setOpening] = useState(left?.opening ?? draft);
   const form = useMemo(
     () => ({
       mode,
@@ -1390,6 +1456,28 @@ function Form({
     if (noteKeys) bodyRef.current?.scrollTo({ top: 0 });
   }, [noteKeys]);
 
+  // Read: they are the draft's as it opened, whatever else of it was edited since. A routine changed
+  // elsewhere has other files, which come with that version once the person takes it.
+  const ownFiles = own.status === "ready" ? own.files : own.status === "none" && source ? [] : null;
+  const sameVersion = mode.mode === "new" || accepted?.change === source?.change;
+  if (unread && ownFiles !== null && sameVersion && !busy) {
+    if (filesUnread(draft)) setDraft(withFiles(draft, ownFiles));
+    if (filesUnread(opening)) setOpening(withFiles(opening, ownFiles));
+    if (original !== null && filesUnread(original)) setOriginal(withFiles(original, ownFiles));
+  }
+  // Opened to choose a file that is gone: the keyboard goes to that once it is listed.
+  const findLost = Boolean(kept?.lostFiles);
+  const unmoved = useRef<(() => boolean) | null>(null);
+  useEffect(() => {
+    if (!findLost) return;
+    if (unread) {
+      unmoved.current ??= focusUnmoved();
+      return;
+    }
+    if (unmoved.current?.())
+      bodyRef.current?.querySelector<HTMLElement>(".r-files [data-b-focus]")?.focus();
+    unmoved.current = null;
+  }, [findLost, unread]);
   useEffect(() => {
     if (!unsaved) return;
     onUnsaved?.(true);
@@ -1437,10 +1525,14 @@ function Form({
           <div className="b-body">
             {left?.pending ? (
               <>
-                <p>
-                  {receipt.status === "ready" && receipt.value
-                    ? "This routine was created. Look in Routines for any later changes."
-                    : "Clawtrate closed while this was being saved. Look in Routines before you create it again."}
+                <p role="status">
+                  {recovered
+                    ? "This routine was created."
+                    : confirmed
+                      ? "This routine was created but is no longer available."
+                      : checking
+                        ? "Checking whether this routine was created…"
+                        : "Clawtrate closed while this was being saved. Your draft is still here."}
                 </p>
                 <input className="input" aria-label="Routine name" readOnly value={draft.name} />
                 <textarea
@@ -1457,6 +1549,30 @@ function Form({
           </div>
           <footer className="b-foot">
             <div className="b-actions">
+              {recovered && (onRecovered || shell) ? (
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="primary"
+                  onClick={() => {
+                    if (onRecovered) return onRecovered(recovered);
+                    onClose();
+                    shell?.openRoutine({ id: recovered.id, botId: recovered.botId });
+                  }}
+                >
+                  Open in Routines
+                </button>
+              ) : left?.pending && canCheck && !confirmed ? (
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="primary"
+                  disabled={checking}
+                  onClick={checkAgain}
+                >
+                  Check again
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="button"
@@ -1468,7 +1584,7 @@ function Form({
               <button
                 type="button"
                 className="button"
-                data-variant="danger"
+                data-variant={left?.pending ? undefined : "danger"}
                 onClick={() => {
                   over();
                   asking();
@@ -1506,7 +1622,9 @@ function Form({
                   className="input"
                   id="e-name"
                   data-field="name"
-                  data-b-focus={theirs || files.files.some((each) => each.lost) ? undefined : ""}
+                  data-b-focus={
+                    theirs || findLost || files.files.some((each) => each.lost) ? undefined : ""
+                  }
                   maxLength={MAX_NAME_CHARS}
                   autoComplete="off"
                   placeholder="Morning briefing"
@@ -1588,7 +1706,26 @@ function Form({
                 Couldn&apos;t look for files in the original chat.
               </p>
             )}
-            {(fileChat !== null || files.files.length > 0) && (
+            {unread && (
+              <UnreadFiles
+                read={own}
+                error={filesError}
+                stays={!making && filesUnread(draft)}
+                onRetry={(retry) => {
+                  focusField("files");
+                  retry();
+                }}
+                onLeaveOut={
+                  making
+                    ? () => {
+                        focusField("files");
+                        setDraft(withFiles(draft, []));
+                      }
+                    : undefined
+                }
+              />
+            )}
+            {!unread && (fileChat !== null || files.files.length > 0) && (
               <Files
                 draft={draft}
                 found={named.found}
@@ -1678,6 +1815,7 @@ function Form({
               close={onClose}
             />
           )}
+          {mode.mode === "new" && localRuns && <p className="r-hint r-local-runs">{localRuns}</p>}
           {mode.mode === "new" ? (
             <span className="r-foot-hint">
               {team ? "Nothing is sent now." : "Creating it doesn't run it."}
@@ -1713,7 +1851,12 @@ function Form({
                   type="button"
                   className="button r-primary"
                   data-variant="primary"
-                  disabled={saving || adding || (team !== undefined && !teamGuard)}
+                  disabled={
+                    saving ||
+                    adding ||
+                    (team !== undefined && !teamGuard) ||
+                    (unread && own.status === "loading")
+                  }
                   onClick={() => {
                     if (named.settled && held === undefined) return submit();
                     // What stopped it may be over by now: that is asked once more.

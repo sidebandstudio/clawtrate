@@ -4,9 +4,11 @@ import {
   type ApprovalCard,
   initialState,
   newRun,
+  STOPPED_BEFORE_IT_REACHED,
   type BridgeCommand,
   type ClawtrateBridge,
   type QuestionCard,
+  type Routine,
   type Run,
   type Transcript,
 } from "@clawtrate/core";
@@ -58,7 +60,7 @@ const stopped = (restarted: boolean): Run => ({
 });
 
 /** The task's history: the person's message, and the reply a run's recovery stands at, if any. */
-const transcript = (run: Run, progress = false) => {
+const transcript = (run: Run, progress = false, asked: object = {}) => {
   const target = run.recovery?.target;
   const reply =
     target?.kind === "reply"
@@ -76,13 +78,19 @@ const transcript = (run: Run, progress = false) => {
     sessionKey: KEY,
     status: "ready",
     loadedAt: NOW,
-    items: [{ id: "m1", role: "user", text: "Tidy the notes" }, ...reply],
+    items: [{ id: "m1", role: "user", text: "Tidy the notes", ...asked }, ...reply],
     runs: [run],
     outbox: [],
     error: null,
     hasMore: false,
   } as unknown as Transcript;
 };
+
+/** A paused routine of Otto's that this person may run once now. */
+const PAUSED = {
+  ...{ id: "r1", botId: OTTO.id, name: "Weekly tidy", enabled: false },
+  ...{ lastStatus: null, lastRunAt: null, runningAt: null },
+} as unknown as Routine;
 
 const retryOn = { subscription: "work", worksOn: null };
 /** What keeps this person from writing: the chat, its bot, the connection or an unmarked device. */
@@ -93,6 +101,7 @@ async function mount(
   retryTargets = true,
   hidden = false,
   kept: Kept | null = null,
+  asked: object = {},
 ) {
   const invoked: BridgeCommand[] = [];
   const connection = {
@@ -102,7 +111,9 @@ async function mount(
     computer: "this Mac",
     connectedAt: NOW,
     retryTargets,
+    sendsRunAgain: true as const,
     canOperate: kept !== "connection",
+    canManage: true,
     ...(kept === "device" && { onlyReads: true as const }),
     ...(engine !== null && { gatewayId: engine }),
   };
@@ -117,6 +128,7 @@ async function mount(
     tasksByBot,
     ...(!hidden && { workMachines: [] }),
     accounts: { ...initialState.accounts, bindings },
+    routines: { ...initialState.routines, routines: [PAUSED] },
   };
   const bridge = {
     info: { kind: "desktop", version: "test", engine: true },
@@ -136,7 +148,7 @@ async function mount(
         children: createElement(RunEnding, {
           run,
           bot: bot as never,
-          transcript: transcript(run),
+          transcript: transcript(run, false, asked),
           taskKey: KEY,
         }),
       }),
@@ -265,6 +277,89 @@ const recovered = (
   ...stopped(state === "stopped"),
   state,
   recovery,
+});
+
+describe("a run stopped before its bot had the message", () => {
+  const early = (more: Partial<Run> = {}): Run => ({
+    ...stopped(false),
+    startedAt: null,
+    stopRequestedAt: NOW,
+    notGiven: true,
+    ...more,
+  });
+  const NEVER = "Stopped before it reached the bot.";
+  const drawn = async (
+    run: Run,
+    ...how: [engine?: null, targets?: boolean, hidden?: boolean, kept?: Kept | null, asked?: object]
+  ) => {
+    const { renderer, invoked } = await mount(run, ...how);
+    const note = renderer.root.findAllByProps({ "data-testid": "stop-note" })[0]!;
+    const buttons = note.findAllByType("button");
+    return {
+      invoked,
+      buttons,
+      said: note.findAllByType("p").map(words),
+      named: buttons.map(words),
+    };
+  };
+
+  it("#8692: says so and offers Send again, which sends that message by its id", async () => {
+    const { said, named, buttons, invoked } = await drawn(early());
+    expect(said).toEqual([`${STOPPED_BEFORE_IT_REACHED} Send again`]);
+    expect(named).toEqual(["Send again"]);
+    await act(() => (buttons[0]!.props.onClick as () => void)());
+    expect(invoked).toEqual([{ type: "sendAgain", key: KEY, messageId: "m1", retryOn }]);
+  });
+
+  it("#8692: one stopped after the bot had it reads as before, and so does one an engine says nothing of", async () => {
+    const { said, named } = await drawn({ ...stopped(false), stopRequestedAt: NOW });
+    expect(said).toEqual(["Stopped after 2m 12s. Completed actions are not undone."]);
+    expect(named).toEqual([]);
+  });
+
+  it("#8692: once it went again, the old run says what happened and offers nothing", async () => {
+    const { said, named } = await drawn(early({ sentAgain: true }));
+    expect(said).toEqual([NEVER]);
+    expect(named).toEqual([]);
+  });
+
+  it("#8692: a routine's has no Run once now either, which one a restart stopped has", async () => {
+    const asked = { sender: "check-in", routineId: PAUSED.id };
+    const restarted = await drawn(stopped(true), null, true, false, null, asked);
+    expect(restarted.named).toEqual(["Run once now"]);
+    const { said, named } = await drawn(early(), null, true, false, null, asked);
+    expect(said).toEqual([NEVER]);
+    expect(named).toEqual([]);
+  });
+
+  it.each([
+    ["a routine's message", { sender: "check-in", routineId: PAUSED.id }, [NEVER]],
+    ["another bot's", { sender: "bot" }, [NEVER]],
+    ["someone else's", { from: { name: "Sam" } }, [NEVER]],
+    ["one from Slack", { via: "slack" }, [NEVER, "Ask again in Slack."]],
+    ["one from Discord", { via: "discord" }, [NEVER, "Ask again in Discord."]],
+  ])("#8692: %s has no Send again", async (_, asked, lines) => {
+    const { said, named } = await drawn(early(), null, true, false, null, asked);
+    expect(said).toEqual(lines);
+    expect(named).toEqual([]);
+  });
+
+  it.each(["chat", "bot", "connection", "device"] as const)(
+    "#8692: whoever can't write there isn't told to send it again (%s)",
+    async (kept) => {
+      const { said, named } = await drawn(early(), null, true, false, kept);
+      expect(said).toEqual([NEVER]);
+      expect(named).toEqual([]);
+    },
+  );
+
+  it("#8692: with more said into it, says how many messages Send again sends", async () => {
+    const { said } = await drawn(early({ sendsAgain: 2 }));
+    expect(said).toEqual([
+      `${STOPPED_BEFORE_IT_REACHED} Send again`,
+      "Send again sends both messages from this run.",
+    ]);
+  });
 });
 
 describe("a run a restart found at work", () => {

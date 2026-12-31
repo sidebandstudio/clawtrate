@@ -62,7 +62,9 @@ export function memoryGroups(items: readonly MemoryEntry[], usesProfile: boolean
   const tasks = new Map<string, MemoryEntry[]>();
   for (const item of items) {
     if (item.scope !== "task" || item.taskId === undefined) continue;
-    tasks.set(item.taskId, [...(tasks.get(item.taskId) ?? []), item]);
+    const group = tasks.get(item.taskId);
+    if (group) group.push(item);
+    else tasks.set(item.taskId, [item]);
   }
   return {
     personal: usesProfile ? items.filter((item) => item.scope === "personal") : null,

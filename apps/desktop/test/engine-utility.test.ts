@@ -17,6 +17,8 @@ import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   CLOSED_MS,
+  markOpened,
+  openedFor,
   ATTEMPT_FILE,
   openForStart,
   readAttempt,
@@ -30,6 +32,7 @@ import { ENGINE_PROTOCOL } from "../../../packages/engine/src/wire/frames.ts";
 import { EARLY_BUILD, googleFrom } from "../../../packages/engine/test/google-module.ts";
 import { connect } from "../../../packages/engine/test/socket.ts";
 import {
+  correct,
   fileNotRemovedTo,
   serveEngine,
   type EngineFileNotRemoved,
@@ -300,6 +303,38 @@ describe("the engine's process", () => {
       parent.emit("message", { data, ports });
       await expect(closed).rejects.toThrow("The engine was started without its start.");
     }
+  });
+});
+
+describe("#7237: the environment of the engine's programs", () => {
+  it("#7237: it is waited for with the engine's home, and the start is told once the engine is up", async () => {
+    const parent = new EventEmitter();
+    const main = new FakeMainPort();
+    const at = home();
+    const asked: string[] = [];
+    let up = 0;
+    const given = Promise.withResolvers<Record<string, string>>();
+    const closed = serveEngine(
+      parent as unknown as ParentPort,
+      agents,
+      (where) => (asked.push(where), given.promise),
+      () => ({}),
+      () => (up += 1),
+    );
+    parent.emit("message", { data: { home: at, secret: secret() }, ports: [main] });
+    expect(asked).toEqual([at]);
+    expect(existsSync(at)).toBe(false);
+    given.resolve({});
+    await main.ready();
+    expect(up).toBe(1);
+    main.emit("close");
+    await closed;
+  });
+
+  it("#7237: a correction is made in the one object the engine holds", () => {
+    const env = { PATH: "/a", JAVA_HOME: "/gone" };
+    correct(env, { PATH: "/b:/a", HOME: "/home" });
+    expect(env).toEqual({ PATH: "/b:/a", HOME: "/home" });
   });
 });
 
@@ -588,6 +623,37 @@ describe("the app's own engine after an app update that changes its record", () 
     await again.main.ready();
     again.main.emit("close");
     await again.closed;
+  });
+
+  it("#7167: a newer record already opened stays intact and only the reason reaches the app", async () => {
+    const where = home();
+    mkdirSync(where);
+    const record = join(where, "record.sqlite");
+    const db = openDatabase(record);
+    db.exec(`UPDATE meta SET value = '${SCHEMA_VERSION + 1}' WHERE key = 'schema_version';
+      INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence)
+        VALUES ('task', 'bot', 'A question', 'open', 1, 1, 1);
+      INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+        VALUES ('message', 'task', 'user', 'Keep this message', 'sent', 1, 1);`);
+    const snapshot = (record: DatabaseSync) =>
+      ["meta", "tasks", "messages"].map((table) =>
+        record.prepare(`SELECT * FROM ${table} ORDER BY 1`).all(),
+      );
+    markOpened(db, SCHEMA_VERSION + 1);
+    const before = snapshot(db);
+    db.close();
+    const { main, closed } = serve({ home: where, secret: secret() });
+    const answer = await Promise.race([main.answer(), closed.catch(() => "closed")]);
+    main.emit("message", { data: { type: "stop" } });
+    await expect(closed).rejects.toMatchObject({ name: "RecordTooNewError" });
+    const after = new DatabaseSync(record, { readOnly: true });
+    try {
+      expect(openedFor(after)).toBe(SCHEMA_VERSION + 1);
+      expect(snapshot(after)).toEqual(before);
+    } finally {
+      after.close();
+    }
+    expect(answer).toEqual({ type: "failed", code: "HELD", why: "too-new" });
   });
 
   it("#5907: sends both that there was no room and that the copy is gone", async () => {

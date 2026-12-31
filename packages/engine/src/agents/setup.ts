@@ -974,8 +974,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const canSignInHere = setUp !== undefined;
   /** One for a person at another computer: not on Windows yet. */
   const canSignInAway = canSignInHere && windows === undefined;
-  /** On Windows, whether the last look found a program a sign-in may start, by agent. */
-  const startsHere = new Map<BotAgent, boolean>();
+  /** On Windows, the program a sign-in may start, as the last look found it, by agent. */
+  const startsHere = new Map<BotAgent, string | undefined>();
   const kinds = AGENTS.filter((agent) => agents.get(agent)?.look !== undefined);
   const defaults = new Map<BotAgent, Seen>();
   /** By subscription, when a run on it was last refused for its sign-in, and whether `again` (`ran`). */
@@ -1323,7 +1323,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         canSignIn:
           everyApp &&
           (away ? canSignInAway : canSignInHere) &&
-          (windows === undefined || startsHere.get(agent) === true) &&
+          (windows === undefined || startsHere.get(agent) !== undefined) &&
           canSignIn &&
           known,
         // The others' aren't started on Windows yet.
@@ -1337,7 +1337,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           : {}),
         installCommand: line,
         // For the person to copy, where they run it or an app can't start it.
-        signInCommand: canSignIn || !everyApp ? signInCommand(agent) : null,
+        signInCommand:
+          canSignIn || !everyApp ? signInCommand(agent, platform, startsHere.get(agent)) : null,
         installing: installersRunning.has(agent) || following.has(agent),
         ...progress.get(agent),
         installUnfinished: seen?.installUnfinished ?? false,
@@ -1552,7 +1553,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
               ])
             : undefined;
           if (program === "cut" || cut.signal.aborted) return unfinished("timed-out");
-          startsHere.set(target.agent, program !== undefined);
+          startsHere.set(target.agent, program?.path);
         }
         // After that wait: Check again may have come meanwhile, and joins this look.
         const looked = stateNow(answer);
@@ -2502,7 +2503,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return { result: "failed", reason: "could-not-start" };
     }
     // On Windows, where a session would start a program a sign-in may not, it is not offered.
-    if (windows !== undefined && startsHere.get(target.agent) !== true) {
+    if (windows !== undefined && startsHere.get(target.agent) === undefined) {
       release("not-supported");
       return { result: "failed", reason: "not-supported" };
     }

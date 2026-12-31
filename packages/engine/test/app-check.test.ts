@@ -527,6 +527,7 @@ it.skipIf(!browserPath())(
 
 it("#6634: the guide keeps the entry as seen in an edit draft", () => {
   expect(MAKING).toContain("drinks.update(entry,");
+  expect(MAKING).toContain("drinks.remove(entry)");
   expect(MAKING).toContain("Keep the original entry");
 });
 

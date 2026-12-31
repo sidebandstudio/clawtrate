@@ -382,14 +382,17 @@ function wasTeamChat(db: DatabaseSync, taskId: string): boolean {
  * Whether a person's brief left a team chat for the task it keeps now (#6627). It names its chat as
  * it is made and never another, so only a task one of its own runs made can be a replacement: for
  * any other its creation isn't looked up. That lookup starts at the first team chat and ends at the
- * creation. A deleted task has no events left to say who made it, so its brief is looked up.
+ * creation. A deleted task has no events left to say who made it, so its brief is looked up. A task's
+ * creation is its first event: every run asks, and a chat routines write in has tens of thousands.
  */
 function leftTeamChat(db: DatabaseSync, id: string, taskId: string): boolean {
   const made = db
     .prepare(
       `SELECT max(json_extract(ran.payload_json, '$.run.checkInId') = ?) AS by_run
        FROM events made JOIN events ran ON ran.command_id = made.command_id
-       WHERE made.task_id = ? AND made.kind = 'task.created' AND ran.kind = 'checkin.ran'`,
+       WHERE made.sequence = (SELECT sequence FROM events
+           WHERE task_id = ? AND kind = 'task.created' ORDER BY sequence LIMIT 1)
+         AND ran.kind = 'checkin.ran'`,
     )
     .get(id, taskId);
   const there = db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskId) !== undefined;

@@ -170,7 +170,12 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
         },
       };
     if (supportsRestart && state.kind === "verified")
-      return { kind: "restart-available", offerId: state.offerId, completesOnQuit: true };
+      return {
+        kind: "restart-available",
+        offerId: state.offerId,
+        // Only macOS may finish it at a later quit.
+        ...(params.get("platform") !== "win32" && { completesOnQuit: true as const }),
+      };
     return {
       kind: "unavailable-in-this-build",
       reason: supportsRestart

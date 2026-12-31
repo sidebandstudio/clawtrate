@@ -68,6 +68,8 @@ interface PlaceHolder {
   reading(): HeldCaret | null;
   /** A pointer went down in this page's frame, or came up. */
   pressedIn(frame: Element, down: boolean): void;
+  /** Something in it has just been given another height, and no frame was drawn since. */
+  resized(): void;
 }
 const holders = new WeakMap<Element, PlaceHolder>();
 
@@ -90,6 +92,14 @@ const holderOf = (node: Node): PlaceHolder | null => {
  */
 export function pressedIn(frame: Element, down: boolean): void {
   holderOf(frame)?.pressedIn(frame, down);
+}
+
+/**
+ * Said as something in the chat is given another height, before the browser tells of it: that comes
+ * with the next frame, and a pointer that comes up before it would miss what it pressed (#8912).
+ */
+export function resized(node: Node): void {
+  holderOf(node)?.resized();
 }
 
 /** The reader goes to something else in the chat: what a search landed on no longer holds the view. */

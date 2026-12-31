@@ -58,6 +58,8 @@ import {
   withModelsOf,
   type ComputerUseChange,
   isPersonsOwn,
+  NEVER_REACHED,
+  SEND_IT_AGAIN,
   isTerminal,
   parseModelRef,
   refusedWeekLimit,
@@ -857,11 +859,17 @@ function RunEndingCard({
   // A run waiting on its question says nothing here: its card, which stays answerable, and the
   // bar that says it asked, say it.
   if (ending.kind === "stopped" && restart?.kind === "waiting") return null;
-  if (ending.kind === "stopped" && (run.restarted || restart) && restart?.kind !== "resumed") {
+  // Stopped before its bot had the message: it says so, and offers to send it, as a restart's does.
+  const notGiven = ending.kind === "stopped" && run.notGiven === true;
+  if (
+    ending.kind === "stopped" &&
+    (notGiven || ((run.restarted || restart) && restart?.kind !== "resumed"))
+  ) {
     // A run with no message of its own here (one a history window began inside) has nothing to send.
     // Only a run whose message never reached its agent offers to send it again.
     const again = restart === undefined || restart.sendAgain;
-    const available = again && !elses && !runNow && !run.sentAgain ? persons : null;
+    const may = again && !elses && !runNow && !run.sentAgain && (!notGiven || writes);
+    const available = may ? persons : null;
     const messageId = connection?.engine && !retryOn ? null : available;
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
     const sendAgain = (pastWeek = false) => {
@@ -883,10 +891,15 @@ function RunEndingCard({
         <span className="glyph" data-state="stopped" aria-hidden="true" />
         <div>
           <p>
-            <b>{restart?.title ?? `${bot.name} stopped when Clawtrate restarted.`}</b>
+            <b>
+              {notGiven
+                ? NEVER_REACHED
+                : (restart?.title ?? `${bot.name} stopped when Clawtrate restarted.`)}
+            </b>
             {messageId && !refusing && (
               <>
                 {" "}
+                {notGiven && `${SEND_IT_AGAIN} `}
                 <button
                   ref={retryRef}
                   type="button"
@@ -895,16 +908,18 @@ function RunEndingCard({
                   disabled={retrying || behind}
                   onClick={() => sendAgain()}
                 >
-                  Try again
+                  {notGiven ? "Send again" : "Try again"}
                 </button>
               </>
             )}
-            {again && runNow?.plain && <> {runNow.plain}</>}
+            {again && !notGiven && runNow?.plain && <> {runNow.plain}</>}
           </p>
-          {messageId && !refusing && <SendsAll count={sends} />}
+          {messageId && !refusing && (
+            <SendsAll count={sends} {...(notGiven && { press: "Send again" })} />
+          )}
           {again && askThere && <p>{askThere}</p>}
           {available && update && <p>{update}</p>}
-          {again && runNow?.under}
+          {again && !notGiven && runNow?.under}
           {restart?.lines.map((line) => (
             <p key={line} data-testid="restart-line">
               {line}
@@ -935,6 +950,8 @@ function RunEndingCard({
               at={atLimit}
               title={NOT_SENT_AGAIN}
               replaces
+              // Over once there is nothing to send, as when another device sent it.
+              {...(!messageId && { stands: false })}
               announce={announce}
               fallbackFocus={retryRef}
               disabled={retrying || behind}
@@ -1516,7 +1533,7 @@ function RunEndingCard({
   }
   // On the engine, a turn its subscription's usage limit stopped, as the record says: which one is
   // used up and until when, then a move to another of the agent's, then Try again.
-  const used = binding ? usedUpOf(run, accounts.accounts, now) : null;
+  const used = binding ? usedUpOf(run, accounts.accounts, now, { modelLimits: true }) : null;
   if (connection && binding && used) {
     // Only the person's unanswered message goes with a choice in this sheet. After any
     // action or partial reply, leave the decision to Try again on the moved card.
