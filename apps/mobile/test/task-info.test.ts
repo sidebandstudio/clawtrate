@@ -10,7 +10,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { seenWords } from "../../../packages/ui/src/bots/works-on-words.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
-import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
+import { NavBar, NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import type { Attachment } from "../src/task-files.ts";
@@ -874,6 +874,52 @@ describe("Task details", () => {
     expect(buttons(renderer).some((label) => label?.startsWith("390.md"))).toBe(true);
   });
 
+  it("#9017: Back from a file goes to where the folder was left, and a folder opened anew to its top", async () => {
+    const entry = (path: string, kind: string) => ({
+      kind,
+      size: 1,
+      updatedAt: 1,
+      name: path.split("/").at(-1),
+      path,
+    });
+    const folder = { missing: false, nextOffset: 1, totalEntries: 1, checkedAt: 2 };
+    let answered = true;
+    const renderer = await draw(TASK, () => Promise.reject(new NotAvailable()), true);
+    renderer.send.mockImplementation(async (command: BridgeCommand) => {
+      if (command.type !== "listWorkspace" || !answered) return new Promise(() => {});
+      const { path } = command;
+      return {
+        ...folder,
+        path,
+        entries: [path === "" ? entry("notes", "directory") : entry("notes/a.md", "file")],
+      };
+    });
+    const press = async (label: string) => {
+      const target = renderer.root.find(
+        (node) =>
+          String(node.type) === "Pressable" &&
+          String(node.props.accessibilityLabel).startsWith(label),
+      );
+      await act(async () => target.props.onPress({ nativeEvent: {} }));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    };
+    const list = () => byId(renderer, "task-folder").find((node) => "contentOffset" in node.props)!;
+    await press("Ada's workspace");
+    await press("notes");
+    expect(list().props.contentOffset.y).toBe(0);
+    await act(async () => list().props.onScroll({ nativeEvent: { contentOffset: { y: 640 } } }));
+    await press("a.md");
+    // The rows are there at once, before the folder was read again.
+    answered = false;
+    await press("Back");
+    expect(list().props.contentOffset.y).toBe(640);
+    expect(buttons(renderer).some((label) => label?.startsWith("a.md"))).toBe(true);
+    answered = true;
+    await press("Back");
+    await press("notes");
+    expect(list().props.contentOffset.y).toBe(0);
+  });
+
   it("#2531: two files called report.md, one changed on another computer, keep their own rows, marks and words", async () => {
     const row = { path: "report.md", name: "report.md", kind: "modified", missing: false };
     const files = () =>
@@ -1153,4 +1199,26 @@ describe("Task details", () => {
       expect(buttons(beside)).toContain("Back to task info");
     },
   );
+});
+
+it("#9019: a long bot and computer name in the bar stays clear of the buttons beside it", async () => {
+  const setOptions = vi.fn<NavBarScreenValue["setOptions"]>();
+  const titleView = createElement("Pill");
+  let renderer: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(
+      createElement(
+        NavBarScreen.Provider,
+        { value: { setOptions, holdBack: () => {} } },
+        createElement(NavBar, { title: "Ada", titleView }),
+      ),
+    );
+  });
+  const { headerTitle } = setOptions.mock.lastCall![0];
+  if (typeof headerTitle !== "function") throw new Error("no title view");
+  await act(async () => renderer.update(headerTitle({ children: "Ada" }) as never));
+  // The window is 390 points wide, and a button takes 72 on each side.
+  const [frame] = renderer!.root.findAll((node) => String(node.type) === "View");
+  expect(frame!.props.style).toEqual({ maxWidth: 246 });
+  expect(frame!.findAll((node) => String(node.type) === "Pill")).toHaveLength(1);
 });
