@@ -2,6 +2,7 @@
 import type { ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
+import { freePort } from "../../engine/test/ports.ts";
 import {
   createEngineClient,
   NOT_CONNECTED,
@@ -67,6 +68,16 @@ describe("the connection to the engine", () => {
       (item) => item.blocks[0]?.kind === "text" && item.blocks[0].text === "Third",
     );
     expect(thirds.map((item) => item.id)).toEqual([messageId]);
+  });
+
+  it("#7312: asks for the minutes before a run's time limit only for an app that shows them, as the iPhone doesn't", async () => {
+    const { address } = await engine([]);
+    for (const showsLimit of [true, false]) {
+      const me = await peer(address, showsLimit ? { showsLimit } : {});
+      await connected(me.client);
+      const said = me.sockets[0]!.sent.find((frame) => frame.kind === "connection.understands");
+      expect(said?.payload).toMatchObject({ limitIn: showsLimit });
+    }
   });
 
   it("F-287: an approval answered while disconnected stays pending after reconnect", async () => {
@@ -287,8 +298,9 @@ describe("the connection to the engine", () => {
     await expect(
       me.apply({ type: "sendMessage", key, text: "Three", mode: "auto", attachmentIds: [] }),
     ).rejects.toThrow(NOT_CONNECTED);
+    const port = await freePort();
     await first.close();
-    const again = await engine([[{ type: "say", pieces: ["Two."] }]], { home: first.home });
+    const again = await engine([[{ type: "say", pieces: ["Two."] }]], { home: first.home, port });
     expect(again.address).not.toBe(first.address);
 
     await me.client.connect({ url: again.address });

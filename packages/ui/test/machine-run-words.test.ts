@@ -41,17 +41,50 @@ const stopped = (results: MachineRun["results"]): MachineRun => ({
 const page = (run: MachineRun, here = "this Mac") => {
   const stop = stoppedAt(run);
   const words = stop ? stopWords(run, stop, here, false) : unknownStop(run.name);
-  return text(createElement(RunStopped, { words, titleId: "t", onAgain: () => {} }));
+  return text(
+    createElement(RunStopped, { words, titleId: "t", onAgain: () => {}, onCheck: () => {} }),
+  );
 };
 
 describe("a run's results on the page", () => {
+  it("#7174: a refused sign-in offers to check the name and user or use a code before Other ways", () => {
+    for (const state of ["sign-in-failed", "ssh-failed"] as const) {
+      const shown = page(stopped({ reach: { state } }));
+      const [main, ways] = shown.split("Other ways");
+      expect(main).toContain(
+        state === "sign-in-failed" ? "homelab refused the sign-in." : W.sshFailed,
+      );
+      expect(main).toContain("Check name and user");
+      expect(main).toContain("Connect with a code");
+      expect(main).toContain("Clawtrate has to be running on that computer already.");
+      expect(main).not.toMatch(/Terminal|ssh homelab/);
+      expect(ways).toContain("ssh homelab");
+    }
+    const changed = page(stopped({ reach: { state: "ssh-failed", hostKey: true } as never }));
+    expect(changed).toContain("This may not be homelab.");
+    expect(changed).not.toMatch(/Check name and user|Connect with a code/);
+    expect(changed).not.toContain(W.codeRequiresApp);
+  });
+
   it("shows a stop as the table's line, and nothing of a field it doesn't know", () => {
     const shown = page(
       stopped({ reach: { state: "sign-in-failed", detail: FREE, at: FREE } as never }),
     );
     expect(shown).toContain(W.signInFailed("homelab"));
-    expect(shown).toContain("Check that ssh homelab works in Terminal, then press Try again.");
+    expect(shown).toContain("Clawtrate tried homelab over SSH.");
     expect(shown).not.toContain(FREE);
+  });
+
+  it("#8543: a skipped key check or unreadable system offers a code without a command", () => {
+    for (const results of [
+      { reach: { state: "key-not-kept" } },
+      { look: { state: "look-failed" } },
+    ]) {
+      const shown = page(stopped(results));
+      expect(shown).toContain("Connect with a code");
+      expect(shown).toContain("Try again");
+      expect(shown).not.toMatch(/Terminal|ssh homelab|SSH settings/);
+    }
   });
 
   it("#5657: says OpenSSH isn't on the PC, and how to add it in Windows' settings", () => {
@@ -60,30 +93,35 @@ describe("a run's results on the page", () => {
       "this PC",
     );
     expect(shown).toContain("Clawtrate couldn't find OpenSSH on this PC.");
-    expect(shown).toContain(
-      "Type Optional features in Start and open it. In Settings, add OpenSSH Client, then press Try again.",
-    );
+    expect(shown).toContain("An administrator can add OpenSSH Client in Optional features.");
     expect(shown).toContain("Adding it takes an administrator of this PC.");
+    expect(shown).toContain("Connect with a code");
     expect(shown).not.toContain("Terminal");
   });
 
-  it("#5657: says a key needs its passphrase, and how to put it in Windows' SSH agent", () => {
-    const shown = page(
-      stopped({ reach: { state: "sign-in-failed", why: "passphrase", at: FREE } as never }),
-      "this PC",
-    );
-    expect(shown).toContain("Your SSH key for homelab needs its passphrase.");
-    expect(shown).toContain(
-      "Run the command below in PowerShell as an administrator. Then run ssh-add in a normal PowerShell window, type the passphrase and press Try again.",
-    );
-    expect(shown).toContain(
-      "Clawtrate can't ask for a passphrase, so Windows' SSH agent has to hold the key. It is off until an administrator turns it on. ssh-add finds a key with a usual name, like id_ed25519.",
-    );
-    expect(shown).toContain(
-      "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
-    );
-    expect(shown).not.toContain("ssh homelab works");
-    expect(shown).not.toContain(FREE);
+  it("#7501 #7863: a locked key offers a code first, with commands only for Windows and only behind Other ways", () => {
+    for (const here of ["this Mac", "this PC", "this computer"]) {
+      const shown = page(
+        stopped({ reach: { state: "sign-in-failed", why: "passphrase", at: FREE } as never }),
+        here,
+      );
+      const [main, ways] = shown.split(W.otherWays);
+      expect(main).toContain("Your SSH key for homelab is locked");
+      expect(main).toContain("Clawtrate has to be running on that computer already.");
+      expect(main).toContain(
+        "It needs its passphrase. Connect with a code instead, or unlock the key and press Check again.",
+      );
+      expect(main!.lastIndexOf(W.connectByCode)).toBeLessThan(main!.lastIndexOf(W.checkAgain));
+      expect(main).not.toMatch(/PowerShell|Terminal|ssh-add|ssh-agent/);
+      expect(shown).not.toContain(FREE);
+      if (here !== "this PC") expect(ways).toBeUndefined();
+      else {
+        expect(ways).toContain("run this in PowerShell as an administrator. Then run ssh-add");
+        expect(ways).toContain(
+          "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
+        );
+      }
+    }
   });
 
   it("#5657: claims neither where the reason isn't known, on any computer", () => {
@@ -94,7 +132,7 @@ describe("a run's results on the page", () => {
       ] as const) {
         const shown = page(stopped({ reach: { state } }), here);
         expect(shown).toContain(title);
-        expect(shown).toContain("Check that ssh homelab works in Terminal, then press Try again.");
+        expect(shown).toContain("Clawtrate tried homelab over SSH.");
         expect(shown).not.toMatch(/OpenSSH|passphrase|agent/);
       }
   });

@@ -76,12 +76,35 @@ export type ControlRequest =
   | { request: "lan-on"; port?: number }
   | { request: "lan-off" }
   /** A new key for the engine, where its last one is gone or can't be read. */
-  | { request: "key-renew" };
+  | { request: "key-renew"; engineId?: string }
+  /** Whether the bots of a copied engine work on this computer. */
+  | { request: "copied"; here: boolean };
 
 export type ControlAnswer =
   | ({ ok: true } & Record<string, unknown>)
   /** A refusal; an engine closed to apps says more with it (`ClosedControl`). */
   | ({ ok: false; reason: string } & Record<string, unknown>);
+
+/** With `busy`: the engine is held closed, and `why` is a reason its older readers don't know. */
+const HELD_TOO = "held";
+
+/**
+ * `answer` as the engine sends it. A reader from before `blocked` takes a held engine whose reason it
+ * doesn't know for one that put its record back, and offers the version before. It is told that the
+ * engine is busy instead, which each of them knows and offers nothing for; the rest says it to one
+ * that knows more (`answerRead`).
+ */
+export const answerSent = (answer: ControlAnswer): ControlAnswer =>
+  !answer.ok && answer.reason === "held" && answer.why === "blocked"
+    ? { ...answer, reason: "busy", closed: HELD_TOO }
+    : answer;
+
+/** An answer as it was before `answerSent`. */
+function answerRead(answer: ControlAnswer): ControlAnswer {
+  if (answer?.ok !== false || answer.reason !== "busy" || answer.closed !== HELD_TOO) return answer;
+  const { closed: _, ...said } = answer;
+  return { ...said, reason: "held" };
+}
 
 /** What is at a socket's path, never through a link; undefined when nothing is. */
 export const socketAt = (path: string) => {
@@ -164,7 +187,7 @@ export function askControlWithin(
     });
     socket.on("end", () => {
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as ControlAnswer);
+        resolve(answerRead(JSON.parse(Buffer.concat(chunks).toString("utf8")) as ControlAnswer));
       } catch {
         reject(new UnreadableAnswerError());
       }

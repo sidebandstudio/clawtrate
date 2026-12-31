@@ -19,10 +19,18 @@ import {
   isTooSoonAfter,
   nextRun,
   parseSchedule,
+  sameSchedule,
   scheduleKind,
   type Schedule,
 } from "./schedule.ts";
-import { MAX_BOT_CHECKINS, REMOVED_KEEP_MS, type CheckIn, type KeptUndo } from "./state.ts";
+import {
+  BOT_CHECKINS_FULL,
+  isOver,
+  MAX_BOT_CHECKINS,
+  REMOVED_KEEP_MS,
+  type CheckIn,
+  type KeptUndo,
+} from "./state.ts";
 import { besideSender, forRoutine, keptSpeaker, turnPerson } from "../turns/speaker.ts";
 import { MOVED_DURING_RUN } from "../tools/tool.ts";
 import { ownWritten, writtenFrom } from "../tools/written.ts";
@@ -101,8 +109,6 @@ export function routineLineText(
       return `${bot} removed ${routine}.`;
   }
 }
-
-const sameSchedule = (a: Schedule, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * The run of a routine that led to the turn running in `taskId`: the routine, when its run sent its
@@ -293,6 +299,14 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
     if (checkIn === undefined || checkIn.botId !== bot.id) return { refused: NOT_YOUR_ROUTINE };
     const asked = changeOf(checkIn, change, command.payload);
     if ("refused" in asked) return asked;
+    // One that is over takes none of the bot's places until it is given a new time.
+    if (
+      change === "schedule" &&
+      checkIn.madeBy === "bot" &&
+      isOver(state, checkIn) &&
+      state.botMadeCheckIns(bot.id) >= MAX_BOT_CHECKINS
+    )
+      return { refused: BOT_CHECKINS_FULL };
     // A schedule that can't be read is refused by the Routines command, in its words.
     const schedule = change === "schedule" ? parseSchedule(command.payload.schedule) : undefined;
     const given = schedule === undefined || "refused" in schedule ? undefined : schedule;

@@ -141,7 +141,7 @@ test.describe("sent pictures behaviour", () => {
     const notes = page.getByTestId("transcript-turn").filter({ hasText: "here are my notes" });
     // A video, a PDF, a text file, and a file named as a picture whose bytes aren't one: each a
     // named file. Every file sits above the words, once, in the order chosen.
-    await expect(notes.locator(".sent-picture, .sent-file, .bubble")).toHaveText([
+    await expect(notes.locator(".sent-picture, .sent-file, .bot-file-text, .bubble")).toHaveText([
       /^recording\.mp4\s*4\.5 MB$/,
       /^report\.pdf\s*86 KB$/,
       /^notes\.txt\s*2 KB$/,

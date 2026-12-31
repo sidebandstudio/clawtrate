@@ -1,0 +1,8 @@
+- menu "Notifications for Certificate renewal warning":
+  - text: Notifications for this task Off until 6:40 PM
+  - menuitem "Turn on now"
+  - separator
+  - menuitem "For an hour"
+  - menuitem "Until tomorrow morning": Until tomorrow morning Tomorrow, 8 AM
+  - menuitem "Until…"
+  - menuitem "Until I turn them on"

@@ -67,6 +67,37 @@ test("F-056: a rename in place is the engine's, seen by the second window and ke
   await expect(taskRow(page, "Hellebore", "Rename me")).toHaveCount(0);
 });
 
+for (const [leaves, leave] of [
+  ["Enter", (page: Page) => page.keyboard.press("Enter")],
+  ["a click away", (page: Page) => transcript(page).click()],
+] as const)
+  test(`#7285: a name field left untouched by ${leaves} keeps the name another window gave meanwhile`, async ({
+    page,
+  }) => {
+    const bot = leaves === "Enter" ? "Milkwort" : "Spurrey";
+    const { key, second } = await twoWindows(page, bot, "Old name");
+    await taskRow(page, bot, "Old name").dblclick();
+    await expect(page.getByRole("textbox", { name: "Rename Old name" })).toBeFocused();
+    await seedCommand(SHARED, (stamp) => ({
+      type: "renameTask",
+      key,
+      label: "Named elsewhere",
+      stamp,
+    }));
+    // The field is still open as the new name arrives here, with the name it opened with in it.
+    const open = page.getByRole("textbox", { name: "Rename Named elsewhere" });
+    await expect(open).toHaveValue("Old name");
+    await leave(page);
+    await expect(open).toHaveCount(0);
+    // Anything the field had sent is through once a later change is.
+    await seedCommand(SHARED, (stamp) => ({ type: "pinTask", key, pinned: true, stamp }));
+    for (const on of [page, second]) {
+      await expect(taskRow(on, bot, "Named elsewhere")).toHaveAttribute("data-pinned", "true");
+      await expect(taskRow(on, bot, "Old name")).toHaveCount(0);
+    }
+    await second.close();
+  });
+
 test("F-014: a task's pin is the engine's, seen by the second window and kept by a reload; Unpin takes it off", async ({
   page,
 }) => {
@@ -256,7 +287,7 @@ test("F-021: a question from a turn puts its bot and task in waiting for you unt
     await expect(botRow(on, "Orache")).toHaveAccessibleName(/^Orache, waiting for you/);
     await expect(taskRow(on, "Orache", "Ask me")).toHaveAccessibleName(/, needs you$/);
   }
-  await page.getByTestId("question-card").getByRole("radio", { name: "North bed" }).click();
+  await page.getByTestId("question-card").getByRole("button", { name: "North bed" }).click();
   for (const on of [page, second]) {
     await expect(botRow(on, "Orache")).not.toHaveAccessibleName(/waiting for you/);
     await expect(taskRow(on, "Orache", "Ask me")).not.toHaveAccessibleName(/needs you/);

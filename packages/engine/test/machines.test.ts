@@ -37,6 +37,8 @@ import {
 } from "../src/index.ts";
 import {
   BUSY,
+  desktopHome,
+  markLeaving,
   JOIN_MEANS,
   JOINED_FILE,
   joinHome,
@@ -1025,6 +1027,42 @@ describe("what the machine keeps for itself", () => {
   const botId = "pip";
   const asked = { botId, agent: "codex", instructions: "Helps." };
 
+  it("#8679: the app cannot list or leave a join made outside it", async () => {
+    const at = await home();
+    const work = await joined(at);
+    const current = readWork(work);
+    expect(desktopHome(current.home)).toBeNull();
+    const expected = desktopHome({ ...current.home!, desktop: true })!;
+    expect(() => markLeaving(work, expected)).toThrow();
+    expect(readWork(work)).toEqual(current);
+  });
+
+  it("#8679: Stop closes an active session and removes this Mac from the other computer", async () => {
+    const at = await home();
+    const work = join(tempDir("engine-work-"), "work");
+    await joinHome(
+      work,
+      homeAt(at),
+      await codeOf(at.me, "machine.code.create"),
+      NAME,
+      undefined,
+      true,
+    );
+    const agent = new ScriptedAgent({ turns: [] });
+    const running = working(work, { agents: new Map([["codex", agent]]) });
+    await connected(at.me);
+    const { session } = await running.open(asked);
+    const closed = closing(session);
+    const current = desktopHome(readWork(work).home)!;
+    markLeaving(work, current);
+    running.refresh();
+    await closed;
+    await running.done;
+    expect(readWork(work)).toEqual({ on: false, limit: null });
+    expect(await machines(at.me)).toEqual([]);
+    await expect(running.open(asked)).rejects.toThrow(NOT_JOINED);
+  });
+
   it("F-710 a session opens only once the machine has joined with its switch on, in its own bot folder with its own environment, and the switch ends it at once", async () => {
     const agent = new ScriptedAgent({ turns: [] });
     const agents = new Map([["codex", agent]]);
@@ -1533,8 +1571,7 @@ describe("after a machine is removed", () => {
     // Quince can't move to Codex, which is signed in here, but by a move: it stays on Claude Code.
     expect(await command(me, "bot.update", { botId: quince.botId, agent: "codex" })).toMatchObject({
       ok: false,
-      reason:
-        "Quince works on another machine, so what it runs on there changes only in its settings, under Where it works.",
+      reason: "Quince works on another machine. Only the person can change what it runs on there.",
     });
 
     expect(await ask(me, "call", "machine.remove", { machineId })).toEqual({ value: null });
@@ -1752,7 +1789,9 @@ describe("after a machine is removed", () => {
           createdAt: expect.any(Number),
           lastSeenAt: expect.any(Number),
           sendsFiles: true,
+          canDuplicate: true,
           connected: true,
+          moveLink: { id: expect.any(String) },
           ...(options.looks !== false && {
             agents: [
               { agent: "claude", state: "ready" },
@@ -1870,8 +1909,7 @@ describe("after a machine is removed", () => {
       command(at.me, "bot.update", { botId: at.botId, ...payload });
     const refused = {
       ok: false,
-      reason:
-        "Pip works on another machine, so what it runs on there changes only in its settings, under Where it works.",
+      reason: "Pip works on another machine. Only the person can change what it runs on there.",
     };
     expect(await update({ agent: "codex", subscription: "codex" })).toMatchObject(refused);
     expect(await update({ agent: "codex" })).toMatchObject(refused);

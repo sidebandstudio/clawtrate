@@ -535,13 +535,31 @@ test("#4658: a refused key says so, leads to the key, and Try again brings the w
   await recorded(page);
   await run(page, 400);
   await expect(line(page)).toHaveText(
-    "Dictation stopped. OpenAI refused the key. Check it in Settings › Voice. Your recording is still here until you quit Clawtrate. Change key Try again Discard",
+    "Dictation stopped. OpenAI refused the key. Your recording is still here until you quit Clawtrate. Change key Try again Discard",
   );
   await expect(field(page)).toHaveValue("Draft");
   await line(page).getByRole("button", { name: "Try again" }).click();
   await run(page, 400);
   await expect(line(page)).toHaveCount(0);
   await expect(field(page)).toHaveValue(`Draft ${SAID}`);
+});
+
+test("#8542: Change key opens the recording’s own key field and leaves the recording unsent", async ({
+  page,
+}) => {
+  await open(page, "dark", "words", `${OWN}&speechchoice=on&sent=refused`);
+  await recorded(page);
+  await run(page, 400);
+  await page.clock.resume();
+  await line(page).getByRole("button", { name: "Change key" }).click();
+  const sheet = page.getByTestId("speech-sheet");
+  await expect(sheet.getByLabel("OpenAI API key")).toHaveValue("");
+  await expect(sheet.getByRole("button", { name: "Use OpenAI" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await escapeSettings(page);
+  await expect(line(page).getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(field(page)).toHaveValue("");
 });
 
 test("#4658: with the account out of credit the line says so and leads to the service, and a second press of Dictate keeps the recording", async ({
@@ -561,6 +579,25 @@ test("#4658: with the account out of credit the line says so and leads to the se
   await page.keyboard.press("Enter");
   await run(page, 400);
   await expect(line(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue(SAID);
+});
+
+test("#7245: Settings stops a service recording and leaves it unsent until Transcribe", async ({
+  page,
+}) => {
+  await open(page, "dark", "words", OWN);
+  await mic(page).click();
+  await run(page, 2_000);
+  expect((await scripted(page)).microphoneOn).toBe(true);
+  await page.clock.resume();
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(settingsPage(page).first()).toBeVisible();
+  await expect.poll(async () => (await scripted(page)).microphoneOn).toBe(false);
+  await escapeSettings(page);
+  expect((await scripted(page)).finishes).toBe(0);
+  await expect(field(page)).toHaveValue("");
+  await expect(line(page)).toContainText("Transcribe Discard");
+  await line(page).getByRole("button", { name: "Transcribe" }).click();
   await expect(field(page)).toHaveValue(SAID);
 });
 

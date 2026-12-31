@@ -1,4 +1,4 @@
-import type { Bot } from "@clawtrate/core";
+import { WHILE_OPEN, type Bot } from "@clawtrate/core";
 import {
   useCallback,
   useRef,
@@ -186,7 +186,8 @@ export function TitlePill({
       <Txt
         size={S["text-md"]}
         weight="medium"
-        numberOfLines={1}
+        // Until when its engine runs is never cut: it takes a second line where one is too short.
+        numberOfLines={!compact && machine?.endsWith(WHILE_OPEN) ? 2 : 1}
         ellipsizeMode={machine ? "middle" : "tail"}
         maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
         style={{ flexShrink: 1 }}

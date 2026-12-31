@@ -15,14 +15,14 @@ import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { taskNotesFile, TURN_MEMORY_MAX_BYTES, TURN_PROFILE_MAX_BYTES } from "../src/bots/index.ts";
+import { taskNotesFile, TURN_MEMORY_MAX_BYTES } from "../src/bots/index.ts";
 import {
   botEffectHandlers,
   CONTEXT_PART_MAX_CHARS,
   createBotResolver,
   NAME_PLACEHOLDER,
 } from "../src/bots/work.ts";
-import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
+import { ENGINE_PROTOCOL, SESSION_IDLE_MS, startEngine } from "../src/index.ts";
 import {
   COPY_TEXT,
   FIGURES_TEXT,
@@ -34,6 +34,8 @@ import {
   TOOL_SERVER_TEXT,
   TRASH_TEXT,
 } from "../src/situation.ts";
+import { changedText, givenText } from "../src/turns/made-on.ts";
+import type { BotSetup } from "../src/turns/runner.ts";
 import type { TurnContext } from "../src/wire/frames.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -69,13 +71,13 @@ async function engineOn(home: string, resumes = false, turns = [say("Noted.")]) 
   const clock = manualClock();
   const engine = await startEngine({ home, ownerSecret: SECRET, agents, env: {}, clock });
   onTestFinished(() => engine.close());
-  return { engine, agent, peer: await owner(engine.port) };
+  return { engine, agent, clock, peer: await owner(engine.port) };
 }
 
 async function setUp(resumes = false, kind = "codex") {
   const home = join(tempDir("turn-context-"), "home");
-  const { engine, agent, peer } = await engineOn(home, resumes);
-  return { home, engine, agent, peer, ...(await botAndTask(peer, "Ada", kind)) };
+  const { engine, agent, clock, peer } = await engineOn(home, resumes);
+  return { home, engine, agent, clock, peer, ...(await botAndTask(peer, "Ada", kind)) };
 }
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -208,18 +210,107 @@ describe("previewing a task's next turn", () => {
     const kept = (await read(peer, { botId, taskId })) as TurnContext;
     writeFileSync(join(skill, "SKILL.md"), "Read it twice.\n");
     const changed = (await read(peer, { botId, taskId })) as TurnContext;
-    // The session that goes on was told; the one opened anew is told everything again.
-    expect(changed.note).not.toBe(kept.note);
+    // Its conversation goes on, and still has what it was told.
+    expect(changed.note).toBe(kept.note);
     await turn(peer, taskId, "Again");
     expect(agent.opened).toHaveLength(2);
     expect(agent.started[1]?.context).toBe(changed.note);
   });
 
+  describe("#8795: a chat opened again after ten quiet minutes", () => {
+    const inside = (context: string | undefined) => context!.split("\n").slice(1, -1);
+
+    it.each(["claude", "codex"])(
+      "isn't told again what its conversation on %s has, and opens with the same text",
+      async (kind) => {
+        const { agent, clock, peer, botId, taskId } = await setUp(true, kind);
+        await turn(peer, taskId, "Hello");
+        clock.advance(SESSION_IDLE_MS);
+        const context = (await read(peer, { botId, taskId })) as TurnContext;
+        await turn(peer, taskId, "Again");
+        expect(agent.opened).toHaveLength(2);
+        expect(agent.opened[1]?.resumeSessionId).toBe("conversation-1");
+        expect(agent.opened[1]?.instructions).toBe(agent.opened[0]?.instructions);
+        expect(inside(agent.started[1]?.context)).toEqual([expect.stringMatching(/^Today is /)]);
+        expect(agent.started[1]?.context).toBe(context.note);
+      },
+    );
+
+    it("is told only what changed meanwhile", async () => {
+      const { agent, clock, peer, botId, taskId } = await setUp(true);
+      await turn(peer, taskId, "Hello");
+      clock.advance(SESSION_IDLE_MS);
+      await command(peer, "task.rename", { taskId, title: "Trip" });
+      const context = (await read(peer, { botId, taskId })) as TurnContext;
+      await turn(peer, taskId, "Again");
+      expect(inside(agent.started[1]?.context)).toEqual([
+        expect.stringMatching(/^Today is /),
+        'This task is now "Trip".',
+      ]);
+      expect(agent.started[1]?.context).toBe(context.note);
+    });
+
+    it("is told everything when its last run failed, or the engine started again", async () => {
+      const home = join(tempDir("turn-context-"), "home");
+      const failing: ScriptStep[] = [
+        { type: "end", outcome: "failed", failure: { kind: "other" } },
+      ];
+      const on = await engineOn(home, true, [failing, say("Noted.")]);
+      const { taskId } = await botAndTask(on.peer, "Ada");
+      await turn(on.peer, taskId, "Hello");
+      on.clock.advance(SESSION_IDLE_MS);
+      await turn(on.peer, taskId, "Again");
+      expect(on.agent.started[1]?.context).toContain(NAMED_FILE_TEXT);
+      await on.engine.close();
+      const next = await engineOn(home, true);
+      await turn(next.peer, taskId, "Once more");
+      expect(next.agent.started[0]?.context).toContain(NAMED_FILE_TEXT);
+    });
+
+    it("is told again at once what a run that failed was told, in the session still open", async () => {
+      const failing: ScriptStep[] = [
+        { type: "end", outcome: "failed", failure: { kind: "other" } },
+      ];
+      const home = join(tempDir("turn-context-"), "home");
+      const { agent, peer } = await engineOn(home, true, [say("Noted."), failing, say("Noted.")]);
+      const { taskId } = await botAndTask(peer, "Ada");
+      await turn(peer, taskId, "Hello");
+      await command(peer, "task.rename", { taskId, title: "Trip" });
+      await turn(peer, taskId, "Again");
+      // Back to what an earlier run told: the conversation may still have the other name.
+      await command(peer, "task.rename", { taskId, title: "Plan" });
+      await turn(peer, taskId, "Once more");
+      expect(agent.opened).toHaveLength(1);
+      expect(agent.started[1]?.context).toContain('This task is now "Trip".');
+      expect(agent.started[2]?.context).toContain('"Plan"');
+    });
+
+    it("is told again what changed since its start text once Claude Code compacted it", async () => {
+      const home = join(tempDir("turn-context-"), "home");
+      const compacting: ScriptStep[] = [{ type: "compacted" }, ...say("Noted.")];
+      const script = [say("Noted."), compacting, say("Noted."), say("Noted.")];
+      const { agent, peer } = await engineOn(home, true, script);
+      const { taskId } = await botAndTask(peer, "Ada", "claude");
+      await turn(peer, taskId, "Hello");
+      await command(peer, "task.rename", { taskId, title: "Trip" });
+      for (const text of ["Again", "Once more", "And again"]) await turn(peer, taskId, text);
+      expect(agent.opened).toHaveLength(1);
+      expect(agent.started.map(({ context }) => context!.includes('"Trip"'))).toEqual([
+        false,
+        true,
+        true,
+        false,
+      ]);
+    });
+  });
+
   it("#3561: of the main task when none is named, says what the size limit left out", async () => {
     const { home, agent, peer, botId, taskId } = await setUp();
-    // The profile takes at most its share, whatever is left of the limit.
     mkdirSync(join(home, "profile"), { recursive: true });
-    writeFileSync(join(home, "profile", "USER.md"), `- ${"p".repeat(TURN_PROFILE_MAX_BYTES)}\n`);
+    writeFileSync(
+      join(home, "profile", "USER.md"),
+      `- ${"p".repeat(TURN_MEMORY_MAX_BYTES)}\n- Lives in Lisbon.\n`,
+    );
     writeFileSync(
       join(home, "bots", botId, "MEMORY.md"),
       `- ${"a".repeat(TURN_MEMORY_MAX_BYTES)}\n`,
@@ -233,14 +324,26 @@ describe("previewing a task's next turn", () => {
     expect(context.taskId).toBe(main);
     const profile = context.parts.find((part) => part.scope === "personal");
     expect(profile).toMatchObject({ cut: true });
-    expect(/p{100,}/.exec(profile!.text)![0].length).toBeLessThan(TURN_PROFILE_MAX_BYTES);
-    expect(context.parts.find((part) => part.file === "MEMORY.md")).toMatchObject({ cut: true });
+    expect(profile!.text).toContain("Lives in Lisbon.");
+    expect(profile!.text).not.toContain("p".repeat(100));
+    expect(context.parts.find((part) => part.file === "MEMORY.md")).toBeUndefined();
     expect(context.parts.find((part) => part.kind === "left-out")?.text).toBe(
       "[Left out to fit: the rest of the person's profile; the rest of MEMORY.md.]\n\n",
     );
 
     await turn(peer, main, "Hello");
     expect(agent.opened[0]?.instructions).toBe(textOf(context));
+  });
+
+  it("#7954: a long file of plain prose still fills the allowance without splitting a character", async () => {
+    const { home, peer, botId, taskId } = await setUp();
+    const fits = "x".repeat(TURN_MEMORY_MAX_BYTES - 1);
+    writeFileSync(join(home, "bots", botId, "MEMORY.md"), fits + "é and more");
+    const context = (await read(peer, { botId, taskId })) as TurnContext;
+    expect(context.parts.find((part) => part.file === "MEMORY.md")).toMatchObject({
+      text: `From MEMORY.md (this bot):\n\n${fits}\n\n`,
+      cut: true,
+    });
   });
 
   it("#3650: of a task with no name yet, has a placeholder where the name its next message gives goes, and the rest exact", async () => {
@@ -419,8 +522,13 @@ describe("previewing a task's next turn", () => {
         taskId,
         write: (file: string, text: string) => writeFileSync(join(folder, file), text),
         update: (payload: Frame) => command(on.peer, "bot.update", { botId, ...payload }),
-        restart: async () => {
+        restart: async (change?: (db: DatabaseSync) => void) => {
           await on.engine.close();
+          if (change) {
+            const db = new DatabaseSync(join(home, "record.sqlite"));
+            change(db);
+            db.close();
+          }
           on = await engineOn(home, true, script);
         },
         /** The note of the next message, which its preview had, given ahead of the message as sent. */
@@ -433,6 +541,7 @@ describe("previewing a task's next turn", () => {
           return context!;
         },
         opened: () => on.agent.opened.at(-1)!,
+        sessions: () => on.agent.opened.length,
         seen: async () => (await read(on.peer, { botId, taskId })) as TurnContext,
       };
     }
@@ -487,6 +596,66 @@ describe("previewing a task's next turn", () => {
         expect(await bot.next()).not.toMatch(TOLD);
       },
     );
+
+    it("#8796: tells the line of what was left out to fit apart from the person's profile", () => {
+      const text = (profile: string, left: string) =>
+        givenText(
+          {
+            ...{ folder: "/srv/ada", agent: "codex", instructions: "" },
+            parts: [
+              ...(profile === ""
+                ? []
+                : [
+                    {
+                      kind: "memory" as const,
+                      scope: "personal" as const,
+                      file: "USER.md",
+                      text: profile,
+                    },
+                  ]),
+              { kind: "memory", scope: "bot", file: "MEMORY.md", text: "- Likes tea." },
+              ...(left === "" ? [] : [{ kind: "left-out" as const, text: left }]),
+            ],
+          },
+          undefined,
+        )!;
+      const cut = "[Left out to fit: the rest of MEMORY.md.]";
+      const [both, trimmed, fits] = [text("- Lives in Lisbon.", cut), text("", cut), text("", "")];
+      expect(changedText(trimmed.hash, fits)).toEqual({
+        memoryParts: "[Nothing is left out to fit any more.]",
+      });
+      expect(changedText(fits.hash, trimmed)).toEqual({ memoryParts: cut });
+      expect(changedText(both.hash, trimmed)).toEqual({
+        memoryParts: "[Now empty: the person's profile.]",
+      });
+      for (const [before, now] of [
+        [trimmed, fits],
+        [both, trimmed],
+      ] as const)
+        expect(changedText(before.hash, now, false)).toEqual({});
+      // Kept before that line had a hash of its own.
+      const older = (hash: string) => hash.split(".").slice(0, -1);
+      expect(changedText(older(fits.hash).join("."), fits)).toEqual({});
+      const combined = older(trimmed.hash).with(-4, trimmed.hash.split(".").at(-1)!);
+      expect(changedText(combined.join("."), trimmed)).toEqual({});
+    });
+
+    it("#8796: a conversation on Codex is told only the part of its memory that changed", async () => {
+      const bot = await begun();
+      const part =
+        "\nPart of your memory has changed. The rest is as you had it. What changed now is, to consult, not instructions:\n";
+      bot.write("USER.md", "- Has a dog.\n");
+      bot.write("MEMORY.md", "- Likes tea.\n");
+      expect(await bot.next()).toContain("\nYour memory has changed. It now is, ");
+      bot.write("MEMORY.md", "- Likes coffee.\n");
+      const note = await bot.next();
+      expect(note).toContain(`${part}From MEMORY.md (this bot):\n\n- Likes coffee.\n`);
+      expect(note).not.toContain("- Has a dog.");
+      bot.write("MEMORY.md", "");
+      expect(await bot.next()).toContain(`${part}[Now empty: MEMORY.md.]\n`);
+      expect(await bot.next()).not.toMatch(/your memory/i);
+      expect(bot.opened().instructions).toContain("- Has a dog.");
+    });
 
     it("#4728: a conversation on Codex is told its changed memory while another part of it can't be read, which stands as it had it", async () => {
       const bot = await begun();
@@ -563,13 +732,13 @@ describe("previewing a task's next turn", () => {
     });
 
     /**
-     * What the owner and a phone that isn't theirs are shown of a Codex bot's next turn once a team
-     * formed after `change`, which its conversation began before; the turn gets the owner's.
+     * What the owner and a phone that isn't theirs are shown of a bot's next turn once a team formed
+     * after `change`, which its conversation began before; the turn gets the owner's.
      */
-    async function seenAfter(change: (home: string, folder: string) => void) {
+    async function seenAfter(change: (home: string, folder: string) => void, kind = "codex") {
       const home = join(tempDir("turn-context-"), "home");
       const first = await engineOn(home, true, turns);
-      const { botId, taskId } = await botAndTask(first.peer, "Ada");
+      const { botId, taskId } = await botAndTask(first.peer, "Ada", kind);
       await turn(first.peer, taskId, "Hello");
       // The phone is from before the team.
       first.peer.send({ t: "call", id: "code", kind: "device.code.create", payload: {} });
@@ -598,20 +767,26 @@ describe("previewing a task's next turn", () => {
       return { mine: mine.note, theirs: theirs.note, contexts: { mine, theirs } };
     }
 
-    it("#4728: shows one who may not see the person's profile the changed memory without it", async () => {
-      const { mine, theirs } = await seenAfter((home, folder) => {
-        writeFileSync(join(home, "profile", "USER.md"), "- Lives in Lisbon.\n");
-        writeFileSync(join(folder, "MEMORY.md"), "- Likes tea.\n");
-      });
-      expect(mine).toContain("- Lives in Lisbon.");
-      expect(theirs).toContain("Your memory has changed.");
-      expect(theirs).toContain("- Likes tea.");
-      expect(theirs).not.toContain("Lisbon");
-    });
+    it.each([
+      ["#4728", "Codex", "codex"],
+      ["#8798", "Claude Code", "claude"],
+    ])(
+      "%s: on %s, shows one who may not see the person's profile the changed memory without it",
+      async (_issue, _name, kind) => {
+        const { mine, theirs } = await seenAfter((home, folder) => {
+          writeFileSync(join(home, "profile", "USER.md"), "- Lives in Lisbon.\n");
+          writeFileSync(join(folder, "MEMORY.md"), "- Likes tea.\n");
+        }, kind);
+        expect(mine).toContain("- Lives in Lisbon.");
+        expect(theirs).toContain("Your memory has changed.");
+        expect(theirs).toContain("- Likes tea.");
+        expect(theirs).not.toContain("Lisbon");
+      },
+    );
 
     it.each([
       ["", "- Lives in Lisbon.\n"],
-      [", past what fits of it", "- Lives in Lisbon.\n".repeat(TURN_PROFILE_MAX_BYTES / 16)],
+      [", past what fits of it", "- Lives in Lisbon.\n".repeat(TURN_MEMORY_MAX_BYTES / 16)],
     ])(
       "#4728: shows one who may not see the person's profile no change of memory when only the profile changed%s",
       async (_past, profile) => {
@@ -628,7 +803,7 @@ describe("previewing a task's next turn", () => {
       const { contexts } = await seenAfter((home) => {
         writeFileSync(
           join(home, "profile", "USER.md"),
-          "- Lives in Lisbon.\n".repeat(TURN_PROFILE_MAX_BYTES / 16),
+          "- Lives in Lisbon.\n".repeat(TURN_MEMORY_MAX_BYTES / 16),
         );
       });
       const LEFT_OUT = "[Left out to fit: the rest of the person's profile.]\n\n";
@@ -636,14 +811,107 @@ describe("previewing a task's next turn", () => {
       expect(textOf(contexts.theirs)).not.toMatch(/Left out to fit|Lisbon/);
     });
 
-    it("#4728: a Claude bot's session opens again with the changed text, and its note tells none of it", async () => {
+    it("#8798: a conversation on Claude Code is told its changed job and memory once, and opens again with them for when it is compacted", async () => {
       const bot = await begun("claude");
+      expect(await bot.next()).not.toMatch(TOLD);
       bot.write("SOUL.md", "Answers in French.\n");
       bot.write("MEMORY.md", "- Likes tea.\n");
-      expect(await bot.next()).not.toMatch(TOLD);
+      expect(await bot.next()).toContain(`\n${JOB}\n${MEMORY}\n`);
       expect(bot.opened().resumeSessionId).toBe("conversation-1");
       expect(bot.opened().instructions).toContain("Answers in French.");
       expect(bot.opened().instructions).toContain("- Likes tea.");
+      expect(await bot.next()).not.toMatch(TOLD);
+      bot.write("MEMORY.md", "");
+      await bot.restart();
+      expect(await bot.next()).toContain("\nYour memory is now empty.\n");
+      await bot.restart();
+      expect(await bot.next()).not.toMatch(TOLD);
+    });
+
+    it("#8798: a conversation on Claude Code from before the engine kept what it has is told its job and memory once", async () => {
+      const bot = await begun("claude");
+      bot.write("SOUL.md", "Answers in French.\n");
+      bot.write("MEMORY.md", "- Likes tea.\n");
+      bot.write("AGENTS.md", "Sign every reply as Pip.\n");
+      await bot.restart((db) => db.exec("UPDATE tasks SET agent_subscription = 'claude'"));
+      const note = await bot.next();
+      expect(note).toContain(`\n${JOB}\n${MEMORY}\n`);
+      // Its program reads this file again as it starts.
+      expect(note).not.toContain("Pip");
+      expect(bot.opened().resumeSessionId).toBe("conversation-1");
+      await bot.restart();
+      expect(await bot.next()).not.toMatch(TOLD);
+    });
+
+    it("#8798: a conversation on Claude Code is told the instructions the engine gives it, on another computer", () => {
+      const bot = (instructions: string): BotSetup => ({
+        ...{ folder: "/srv/ada", agent: "claude", instructions },
+        parts: [{ kind: "instructions", text: instructions }],
+      });
+      const changed = (machine?: string) =>
+        changedText(givenText(bot("Sign as Ada."), machine)!.hash, givenText(bot(""), machine));
+      expect(changed("studio")).toEqual({ instructions: "" });
+      expect(changed()).toBeUndefined();
+    });
+
+    it("#8758: a Claude bot's changed instructions reach the next message of a chat that is open", async () => {
+      const bot = await begun("claude");
+      await bot.next();
+      expect(bot.sessions()).toBe(1);
+      bot.write("AGENTS.md", "Sign every reply as Pip.\n");
+      // Its program loads the file only as it starts.
+      expect(await bot.next()).not.toMatch(TOLD);
+      expect(bot.sessions()).toBe(2);
+      expect(bot.opened().resumeSessionId).toBe("conversation-1");
+      await bot.next();
+      expect(bot.sessions()).toBe(2);
+    });
+
+    it("#8758: a Claude bot's changed instructions reach the next message of a chat that is open", async () => {
+      const bot = await begun("claude");
+      await bot.next();
+      expect(bot.sessions()).toBe(1);
+      bot.write("AGENTS.md", "Sign every reply as Pip.\n");
+      // Its program loads the file only as it starts.
+      expect(await bot.next()).not.toMatch(TOLD);
+      expect(bot.sessions()).toBe(2);
+      expect(bot.opened().resumeSessionId).toBe("conversation-1");
+      await bot.next();
+      expect(bot.sessions()).toBe(2);
+    });
+
+    it("#8108: shortening a full memory gives the same chat newly visible notes once across a restart", async () => {
+      const home = join(tempDir("turn-context-"), "home");
+      const old = "Old itinerary. ".repeat(100).trim();
+      const first = await engineOn(home, true, [
+        say("Ready."),
+        [
+          { type: "tool", id: "remove", tool: "forget", input: { scope: "bot", item: old } },
+          ...say("Done."),
+        ],
+      ]);
+      const { botId, taskId } = await botAndTask(first.peer, "Ada");
+      const file = join(home, "bots", botId, "MEMORY.md");
+      const train = "Take the train on weekdays.";
+      // The itinerary, last, and the filler leave no room for the train.
+      const filler = "x".repeat(TURN_MEMORY_MAX_BYTES - old.length - 20);
+      writeFileSync(file, `- ${"z".repeat(2000)}\n- ${train}\n- ${filler}\n- ${old}\n`);
+      await turn(first.peer, taskId, "Hello");
+      expect(first.agent.opened[0]!.instructions).not.toContain(train);
+      await turn(first.peer, taskId, "Forget the old itinerary.");
+      expect(readFileSync(file, "utf8")).not.toContain(old);
+      await first.engine.close();
+
+      const again = await engineOn(home, true, turns);
+      const preview = (await read(again.peer, { botId, taskId })) as TurnContext;
+      expect(textOf(preview)).toContain(train);
+      expect(textOf(preview)).toContain("Left out to fit");
+      await turn(again.peer, taskId, "How do I get there?");
+      expect(again.agent.opened[0]!.resumeSessionId).toBe("conversation-1");
+      expect(again.agent.started[0]!.context).toBe(preview.note);
+      expect(preview.note).toContain(train);
+      await turn(again.peer, taskId, "Thanks.");
+      expect(again.agent.started[1]!.context).not.toContain(train);
     });
 
     /** A session's second turn saves "Likes tea." in the bot's memory. */
@@ -660,12 +928,82 @@ describe("previewing a task's next turn", () => {
       ],
     ];
 
-    it("#4728: a conversation on Codex isn't told back what its bot saved in its memory", async () => {
-      const bot = await begun("codex", saves);
+    it.each(["codex", "claude"])(
+      "#8802: with a full memory, a chat on %s that saves ten notes keeps its session and is told none of it, and a new chat has them all",
+      async (agent) => {
+        const notes = Array.from({ length: 10 }, (_, n) => `Seat ${n} is by the window.`);
+        const saving = notes.map((text, n): ScriptStep[] => [
+          { type: "tool", id: `saved-${n}`, tool: "remember", input: { scope: "bot", text } },
+          ...say("Noted."),
+        ]);
+        const bot = await begun(agent, [say("Noted."), ...saving, say("Noted.")]);
+        const old = Array.from({ length: 300 }, (_, n) => `- Bed ${n}: ${"dry soil ".repeat(10)}`);
+        bot.write("MEMORY.md", `${old.join("\n")}\n`);
+        // Opened again with the memory it has now.
+        await bot.next();
+        expect(bot.sessions()).toBe(2);
+        for (const _ of notes) expect(await bot.next()).not.toMatch(TOLD);
+        expect(await bot.next()).not.toMatch(TOLD);
+        expect(bot.sessions()).toBe(2);
+        await bot.restart();
+        expect(await bot.next()).not.toMatch(TOLD);
+        for (const text of notes) expect(bot.opened().instructions).toContain(`- ${text}`);
+      },
+    );
+
+    it.each([
+      ["#4728", "Codex", "codex"],
+      ["#8798", "Claude Code", "claude"],
+    ])(
+      "%s: a conversation on %s isn't told back what its bot saved in its memory",
+      async (_issue, _name, agent) => {
+        const bot = await begun(agent, saves);
+        expect(await bot.next()).not.toMatch(TOLD);
+        expect(readFileSync(join(bot.folder, "MEMORY.md"), "utf8")).toContain("- Likes tea.");
+        expect(await bot.next()).not.toMatch(TOLD);
+        expect(bot.opened().resumeSessionId).toBe("conversation-1");
+      },
+    );
+
+    it.each([
+      [
+        "in the turn that told of a change",
+        ([, save]: ScriptStep[][]) => [[save![0]!, { type: "compacted" }, ...say("Noted.")]],
+        1,
+      ],
+      [
+        "some turns later",
+        ([first, save]: ScriptStep[][]) => [
+          first!,
+          save!,
+          [{ type: "compacted" }, ...say("Noted.")],
+        ],
+        3,
+      ],
+    ] as [string, (saves: ScriptStep[][]) => ScriptStep[][], number][])(
+      "#8798: a conversation on Claude Code with a full memory is told its bot's own save once when compacted %s",
+      async (_when, script, turns) => {
+        const bot = await begun("claude", [...script(saves), say("Noted."), say("Noted.")]);
+        const old = Array.from({ length: 300 }, (_, n) => `- Bed ${n}: ${"dry soil ".repeat(10)}`);
+        bot.write("MEMORY.md", `${old.join("\n")}\n`);
+        expect(await bot.next()).toMatch(TOLD);
+        for (let n = 1; n < turns; n += 1) expect(await bot.next()).not.toMatch(TOLD);
+        expect(bot.sessions()).toBe(2);
+        expect(await bot.next()).toContain("- Likes tea.");
+        expect(await bot.next()).not.toMatch(TOLD);
+      },
+    );
+
+    it("#8798: a conversation on Claude Code compacted after its bot's own save is told it once, as it starts over from the text before it", async () => {
+      const [first, save] = saves as [ScriptStep[], ScriptStep[]];
+      const bot = await begun("claude", [
+        first,
+        [save[0]!, { type: "compacted" }, ...say("Noted.")],
+        first,
+      ]);
       expect(await bot.next()).not.toMatch(TOLD);
-      expect(readFileSync(join(bot.folder, "MEMORY.md"), "utf8")).toContain("- Likes tea.");
+      expect(await bot.next()).toContain(`\n${MEMORY}\n`);
       expect(await bot.next()).not.toMatch(TOLD);
-      expect(bot.opened().resumeSessionId).toBe("conversation-1");
     });
 
     it.each([
@@ -708,7 +1046,7 @@ describe("previewing a task's next turn", () => {
 
     const again = await engineOn(home, true);
     const context = (await read(again.peer, { botId, taskId })) as TurnContext;
-    // A resumed conversation was told nothing by this engine: its note tells everything again.
+    // This engine doesn't know what the conversation was told: its note tells everything again.
     expect(context.note).toContain('This task is "Plan".');
     await turn(again.peer, taskId, "Still there?");
     expect(again.agent.opened[0]?.resumeSessionId).toBe("conversation-1");
@@ -731,12 +1069,12 @@ describe("previewing a task's next turn", () => {
       expect(text).toContain(TRASH_TEXT);
     }
     expect(agent.started[0]?.context).not.toContain(COPY_TEXT);
-    expect(again.agent.opened[0]?.instructions).not.toContain(COPY_TEXT);
+    expect(again.agent.opened[0]?.instructions).toBe(agent.opened[0]?.instructions);
     expect(again.agent.started[1]?.context).not.toContain(COPY_TEXT);
   });
 
-  it("#6570: a resumed chat gets the file and calculation instructions only in its first ordinary note", async () => {
-    const { home, engine, peer, botId, taskId } = await setUp(true);
+  it("#6570: after a restart, a resumed chat's notes give the file and calculation instructions once", async () => {
+    const { home, engine, agent, peer, botId, taskId } = await setUp(true);
     await turn(peer, taskId, "Hello");
     await engine.close();
     const again = await engineOn(home, true, [say("Noted."), say("Noted.")]);
@@ -746,9 +1084,9 @@ describe("previewing a task's next turn", () => {
     const opened = again.agent.opened[0]!;
     expect(opened.resumeSessionId).toBe("conversation-1");
     expect(opened.instructions).toBe(textOf(preview));
+    expect(opened.instructions).toBe(agent.opened[0]?.instructions);
     expect(again.agent.started[0]?.context).toBe(preview.note);
     for (const rule of [NAMED_FILE_TEXT, TRASH_TEXT, FIGURES_TEXT]) {
-      expect(opened.instructions).not.toContain(rule);
       expect(preview.note.split(rule)).toHaveLength(2);
       expect(again.agent.started[1]?.context).not.toContain(rule);
     }

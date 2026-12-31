@@ -30,6 +30,7 @@ import { REDACTED } from "../src/host/secrets.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { ConversationList } from "../src/screens/ConversationList.tsx";
 import { DARK } from "../src/theme/tokens.ts";
+import { LIST_WORDS, TASK_WORDS } from "../src/presentation/summary.ts";
 import { TASK_ACTION_WORDS } from "../src/presentation/task-actions.ts";
 import {
   drawOver,
@@ -423,14 +424,18 @@ const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ 
 /** Touch and hold a row: the system's context menu it opens, if any. */
 const hold = async (drawn: Drawn, key: string) => heldMenu(row(drawn, key));
 /** Choose a sheet's option, or a menu's row, by its words. */
-const choose = (shown: HeldMenuShown | Sheet, words: string) =>
-  "titles" in shown
-    ? shown.choose(words)
-    : act(async () => {
-        const index = shown.options.options.indexOf(words);
-        expect(index, words).toBeGreaterThanOrEqual(0);
-        shown.choose(index);
-      });
+async function choose(shown: HeldMenuShown | Sheet, words: string) {
+  if ("titles" in shown) {
+    const before = native.alerts.length;
+    await shown.choose(words);
+    if (words === "Delete…") await settle(() => native.alerts.length > before);
+  } else
+    await act(async () => {
+      const index = shown.options.options.indexOf(words);
+      expect(index, words).toBeGreaterThanOrEqual(0);
+      shown.choose(index);
+    });
+}
 /** Answer the last alert with the button of these words. */
 const answer = (words: string) =>
   act(async () => {
@@ -458,6 +463,28 @@ const notice = (drawn: Drawn) => textOf(one(drawn, "task-notice-text"));
 const draftOf = (made: Phone, key: string) => draftKey(made.chat.me.client.state.connection, key);
 
 describe("touching and holding a task on iPhone", () => {
+  it("#8301: Pin and Mark as unread in an open task menu never undo another device's change", async () => {
+    const made = await phone();
+    const { disk } = made;
+    const drawn = await draw(made);
+    const menu = (await hold(drawn, disk))!;
+    const other = await another(made);
+    await act(async () => {
+      const at = stamp(other.client);
+      await other.apply({ type: "pinTask", key: disk, pinned: true, stamp: at });
+      await other.apply({ type: "markTask", key: disk, unread: true, opened: false, stamp: at });
+    });
+    await settle(() => {
+      const titles = heldMenu(row(drawn, disk))?.titles;
+      return !!titles?.includes("Unpin") && titles.includes("Mark as read");
+    });
+    await choose(menu, "Pin");
+    await choose(menu, "Mark as unread");
+    expect(drawn.commands.filter(({ type }) => type === "pinTask" || type === "markTask")).toEqual(
+      [],
+    );
+  });
+
   it("F-056 F-022 F-277 F-278 F-648 F-715 #3417: the context menu and VoiceOver actions offer Rename, Regenerate name, Pin, Mark as unread, Copy link, Archive and Delete", async () => {
     const made = await phone();
     const drawn = await draw(made, { dark: true });
@@ -469,7 +496,7 @@ describe("touching and holding a task on iPhone", () => {
         { id: "task:rename", title: "Rename", symbol: "pencil" },
         { id: "task:regenerate", title: "Regenerate name", symbol: "arrow.triangle.2.circlepath" },
         { id: "task:pin", title: "Pin", symbol: "pin" },
-        { id: "task:mark", title: "Mark as unread", symbol: "message.badge" },
+        { id: "task:mark-unread", title: "Mark as unread", symbol: "message.badge" },
         { id: "task:copy", title: "Copy link", symbol: "link" },
         {
           id: "task:archive",
@@ -649,6 +676,31 @@ describe("the circle at a task's left (#3602)", () => {
     expect(made.chat.sent("task.restore")).toEqual([{ taskId: disk }]);
   });
 
+  it("#8882: Undo puts a settled chat back unread when it was, and read when it was read", async () => {
+    const made = await phone();
+    const { client } = made.chat.me;
+    const task = (key: string) =>
+      client.state.tasksByBot[made.chat.botId]?.find((each) => each.key === key);
+    const drawn = await draw(made);
+    await act(() =>
+      made.chat.me.apply({
+        ...{ type: "markTask", key: made.disk, unread: true, opened: false },
+        stamp: stamp(client),
+      }),
+    );
+    await settle(() => task(made.disk)?.unread === true);
+    expect(task(made.backups)?.unread).toBe(false);
+    for (const key of [made.backups, made.disk]) {
+      await press(one(drawn, `settle-${key}`));
+      await settle(() => all(drawn, `task-${key}`).length === 0);
+      await settle(() => all(drawn, "task-notice-restore").length === 1);
+      await press(one(drawn, "task-notice-restore"));
+      await settle(() => all(drawn, `task-${key}`).length === 1);
+    }
+    await settle(() => task(made.disk)?.unread === true);
+    expect(task(made.backups)?.unread).toBe(false);
+  });
+
   it("#3602: on a task with a run going it is the working ring, and a tap settles and stops nothing", async () => {
     const made = await phone({ running: ["disk"] });
     const drawn = await draw(made);
@@ -740,6 +792,132 @@ describe("the line after a settle, floating over the bot's list (#4820)", () => 
 });
 
 describe("Delete (F-278)", () => {
+  it.each(["failed read", "older read", "no apps"])(
+    "#7853: Delete warns only when apps are possible and their count is unknown (%s)",
+    async (why) => {
+      const made = await phone();
+      if (why === "no apps")
+        made.chat.me.client.store.update((state) => ({
+          ...state,
+          connection: { ...state.connection, apps: false, appsStay: false },
+        }));
+      const drawn = await draw(made, {
+        answer: (command, result) => {
+          if (command.type !== "waitingToSettle") return result;
+          if (why === "older read") return { count: 0, last: null, older: true };
+          throw new Error("Read failed.");
+        },
+      });
+      await choose((await hold(drawn, made.disk))!, "Delete…");
+      const message = native.alerts[0]!.message;
+      if (why === "no apps") expect(message).not.toContain("app");
+      else
+        expect(message).toContain(
+          "Apps made here that you haven't saved may go too. Saved apps stay in Apps.",
+        );
+      await answer("Delete");
+      await settle(() => made.chat.sent("task.delete").length === 1);
+      expect(made.chat.sent("task.delete")[0]).not.toHaveProperty("reviewedApps");
+    },
+  );
+
+  it.each(["starts", "ends"])(
+    "#7853: Delete describes the run as it is when the count arrives (run %s)",
+    async (change) => {
+      const made = await phone({ running: change === "ends" ? ["disk"] : [], reply: "Done." });
+      const drawn = await draw(made);
+      const { chat, disk } = made;
+      chat.held.hold((frame) => frame.t === "answer");
+      await (await hold(drawn, disk))!.choose("Delete…");
+      await settle(() => chat.held.waiting().length > 0);
+      if (change === "ends") await act(() => made.pace.next());
+      else await act(() => working(made, disk));
+      await settle(() => chat.task().status === (change === "ends" ? "done" : "running"));
+      await act(() => chat.held.release());
+      expect(native.alerts).toHaveLength(1);
+      expect(native.alerts[0]!.message.includes("Its run is stopped first.")).toBe(
+        change === "starts",
+      );
+      expect(chat.sent("task.delete")).toEqual([]);
+    },
+  );
+
+  it.each(["task", "connection"])(
+    "#7853: Delete explains a changed %s while counting apps",
+    async (change) => {
+      const made = await phone();
+      const drawn = await draw(made);
+      const { chat, disk } = made;
+      chat.held.hold((frame) => frame.t === "answer");
+      await (await hold(drawn, disk))!.choose("Delete…");
+      await settle(() => chat.held.waiting().length > 0);
+      if (change === "task") {
+        const other = await another(made);
+        await act(() => other.apply({ type: "deleteTask", key: disk, stamp: stamp(other.client) }));
+        await settle(() => all(drawn, `task-${disk}`).length === 0);
+      } else {
+        await act(async () =>
+          chat.me.client.store.update((state) => ({
+            ...state,
+            connection: { ...state.connection, gatewayId: "another-computer" },
+          })),
+        );
+      }
+      await act(() => chat.held.release());
+      expect(native.alerts).toEqual([]);
+      expect(notice(drawn)).toBe(change === "task" ? CHANGED : CONNECTION);
+      expect(chat.sent("task.delete")).toEqual([]);
+    },
+  );
+
+  it("#7853: a late Stop and settle read leaves a newer Delete question in charge", async () => {
+    const made = await phone({ running: ["disk"] });
+    const drawn = await draw(made);
+    const { chat, disk, backups } = made;
+    chat.held.hold((frame) => frame.t === "answer" && chat.held.waiting().length === 0);
+    await choose((await hold(drawn, disk))!, "Stop and settle…");
+    await settle(() => chat.held.waiting().length === 1);
+    await choose((await hold(drawn, backups))!, "Delete…");
+    await act(() => chat.held.release());
+    expect(native.alerts.map((question) => question.title)).toEqual(["Delete “Backups”?"]);
+    await answer("Delete");
+    await settle(() => chat.sent("task.delete").length === 1);
+    expect(chat.sent("task.delete")[0]).toMatchObject({ taskId: backups });
+    expect(chat.sent("task.archive")).toEqual([]);
+  });
+
+  it("#7842: a message from another device keeps the chat until a second Delete", async () => {
+    const made = await phone({ reply: "Done." });
+    const other = await another(made);
+    const drawn = await draw(made);
+    const { chat, disk } = made;
+    const seen = chat.me.client.seen();
+    await choose((await hold(drawn, disk))!, "Delete…");
+    await act(async () => {
+      await working(made, disk, other);
+      await made.pace.next();
+      await other.apply({
+        type: "renameTask",
+        key: disk,
+        label: "Storage",
+        stamp: stamp(other.client),
+      });
+    });
+    await settle(() => chat.task().status === "done" && chat.task().title === "Storage");
+    const now = chat.me.client.seen();
+    await answer("Delete");
+    await settle(() => native.alerts.length === 2);
+    expect(native.alerts[1]).toMatchObject({
+      title: "Delete “Storage”?",
+      message: expect.stringContaining("This chat has new messages."),
+    });
+    expect(chat.sent("task.delete")).toEqual([{ taskId: disk, seen }]);
+    expect(chat.task().preview).toBe("Done.");
+    await answer("Delete");
+    await settle(() => all(drawn, `task-${disk}`).length === 0);
+    expect(chat.sent("task.delete")[1]).toEqual({ taskId: disk, seen: now });
+  });
+
   it("F-278: asks first in the desktop's words; Cancel sends nothing; Delete deletes, and takes the task's draft and held words with it", async () => {
     const made = await phone();
     const drawn = await draw(made);
@@ -756,7 +934,7 @@ describe("Delete (F-278)", () => {
       {
         title: "Delete “Disk space”?",
         message:
-          "This removes the task and its conversation from your computer. It can't be undone. What Otto saved to memory during it stays.",
+          "This removes the task, its conversation and Otto's notes on it from your computer, with Clawtrate's copies of the files sent in it. It can't be undone. Anything else Otto saved to its memory or folder stays.",
         buttons: [
           { text: "Cancel", style: "cancel", onPress: expect.any(Function) },
           { text: "Delete", style: "destructive", onPress: expect.any(Function) },
@@ -768,10 +946,11 @@ describe("Delete (F-278)", () => {
     await act(() => sleep(50));
     expect(writes(made)).toEqual([]);
     expect(drawn.drafts.get(disk)).toBe("Unsent words about the disk");
+    const seen = made.chat.me.client.seen();
     await choose((await hold(drawn, made.disk))!, "Delete…");
     await answer("Delete");
     await settle(() => all(drawn, `task-${made.disk}`).length === 0 && native.announced.length > 0);
-    expect(writes(made)).toEqual([{ kind: "task.delete", payload: { taskId: made.disk } }]);
+    expect(writes(made)).toEqual([{ kind: "task.delete", payload: { taskId: made.disk, seen } }]);
     expect(native.announced).toContain("Deleted Disk space.");
     expect(drawn.drafts.get(disk)).toBe("");
     expect(drawn.drafts.get(backups)).toBe("A draft for the backups");
@@ -782,7 +961,7 @@ describe("Delete (F-278)", () => {
     const drawn = await draw(made);
     await choose((await hold(drawn, made.disk))!, "Delete…");
     expect(native.alerts[0]!.message).toBe(
-      "This removes the task and its conversation from your computer. It can't be undone. What Otto saved to memory during it stays.\n\nIts run is stopped first.",
+      "This removes the task, its conversation and Otto's notes on it from your computer, with Clawtrate's copies of the files sent in it. It can't be undone. Anything else Otto saved to its memory or folder stays.\n\nIts run is stopped first.",
     );
     await answer("Delete");
     await settle(() => all(drawn, `task-${made.disk}`).length === 0);
@@ -885,8 +1064,11 @@ describe("what a removal leaves, and what it says (#1282)", () => {
     await working(made, made.disk, other);
     await choose((await hold(drawn, made.disk))!, "Settle");
     await settle(() => made.chat.sent("task.archive").length === 1);
+    const seen = made.chat.me.client.seen();
     await choose((await hold(drawn, made.backups))!, "Delete…");
-    expect(native.alerts).toHaveLength(1);
+    expect(native.alerts[0]!.message).toContain(
+      "Apps made here that you haven't saved may go too. Saved apps stay in Apps.",
+    );
     await act(() => made.chat.held.release());
     await settle(() => native.announced.some((said) => said.includes(ACTIVE_RUN_MESSAGE)));
     expect(native.alerts).toHaveLength(1);
@@ -894,7 +1076,7 @@ describe("what a removal leaves, and what it says (#1282)", () => {
     // The newer question still acts.
     await answer("Delete");
     await settle(() => made.chat.sent("task.delete").length === 1);
-    expect(made.chat.sent("task.delete")).toEqual([{ taskId: made.backups }]);
+    expect(made.chat.sent("task.delete")).toEqual([{ taskId: made.backups, seen }]);
   });
 
   it("F-278: a Delete the engine refuses says Couldn't delete with why, and the task stays listed", async () => {
@@ -1094,6 +1276,49 @@ describe("settled tasks past the newest 50 (#5574)", () => {
       .findAll((node) => String(node.props.testID).startsWith("archived-task-"))
       .filter((node) => typeof node.type === "string")
       .map((node) => (node.props.testID as string).slice("archived-task-".length));
+
+  it("#8327: Settled keeps both pages in view while it reads again after a deletion on another device", async () => {
+    const made = await phone({ backups: null });
+    const keys = await settledMany(made, 53);
+    const other = await another(made);
+    const drawn = await draw(made);
+    await press(one(drawn, "archived-toggle"));
+    await settle(() => settledRows(drawn).length === 50);
+    await press(one(drawn, "archived-older"));
+    await settle(() => settledRows(drawn).length === 53);
+    const { held } = made.chat;
+    held.hold((frame) => frame.t === "answer");
+    await act(() => other.apply({ type: "deleteTask", key: keys[0]!, stamp: stamp(other.client) }));
+    await settle(() => held.waiting().length > 0);
+    expect(settledRows(drawn)).toEqual(keys);
+    await act(() => held.release());
+    await settle(() => settledRows(drawn).length === 52);
+    expect(settledRows(drawn)).toEqual(keys.slice(1));
+    expect(textOf(one(drawn, "archived-count"))).toBe("52");
+    expect(native.focused).toEqual([`archived-task-${keys[50]}`]);
+  });
+
+  it("#8327: a second page that comes back by itself leaves VoiceOver where it is", async () => {
+    const made = await phone({ backups: null });
+    const keys = await settledMany(made, 51);
+    const other = await another(made);
+    const drawn = await draw(made);
+    await press(one(drawn, "archived-toggle"));
+    await settle(() => settledRows(drawn).length === 50);
+    await press(one(drawn, "archived-older"));
+    await settle(() => settledRows(drawn).length === 51);
+    await act(() => other.apply({ type: "deleteTask", key: keys[0]!, stamp: stamp(other.client) }));
+    await settle(() => settledRows(drawn).length === 50);
+    const { made: ids } = await other.client.command("task.create", {
+      botId: made.chat.botId,
+      title: "Another check",
+    });
+    await act(() =>
+      other.client.command("task.archive", { taskId: (ids as string[])[0]!, stop: false }),
+    );
+    await settle(() => settledRows(drawn).length === 51);
+    expect(native.focused).toEqual([`archived-task-${keys[50]}`]);
+  });
 
   it("#5574: the row at the end says how many come next, and a press puts them under the ones shown, with VoiceOver on the first new one", async () => {
     const made = await phone({ backups: null });
@@ -1361,6 +1586,32 @@ describe("nothing a person presses does nothing without saying so", () => {
     expect(all(drawn, "task-notice")).toHaveLength(0);
   });
 
+  it("#8744: a refused rename's line stays, in full width at the largest text sizes, and its Try again opens Rename with the name typed", async () => {
+    native.window = { width: 390, height: 844, fontScale: 3.12, scale: 3 };
+    const made = await phone();
+    let refused = true;
+    const drawn = await draw(made, {
+      refuse: (command) =>
+        command.type === "renameTask" && refused ? new Error("The disk is full.") : null,
+    });
+    await choose((await hold(drawn, made.disk))!, "Rename");
+    await act(async () => one(drawn, "rename-field").props.onChangeText("Tomatoes"));
+    await press(one(drawn, "rename-save"));
+    await settle(() => all(drawn, "task-notice").length === 1);
+    expect(notice(drawn)).toContain("The disk is full.");
+    expect(one(drawn, "task-notice-words").props.style).toMatchObject({
+      ...{ width: "100%", maxHeight: 844 / 3 },
+    });
+    await act(() => sleep(1700));
+    await press(one(drawn, "task-notice-retry"));
+    expect(all(drawn, "task-notice")).toHaveLength(0);
+    expect(one(drawn, "rename-field").props.value).toBe("Tomatoes");
+    refused = false;
+    await press(one(drawn, "rename-save"));
+    await settle(() => made.chat.sent("task.rename").length === 1);
+    expect(made.chat.sent("task.rename")).toMatchObject([{ taskId: made.disk, title: "Tomatoes" }]);
+  });
+
   it("F-277: Restore from the line restores that archive", async () => {
     const made = await phone();
     const drawn = await draw(made, {
@@ -1427,4 +1678,26 @@ it("F-022: another device's Mark as unread stays on the engine task open on the 
   expect(chat.sent("task.mark").slice(before)).toEqual([]);
   expect(chat.task().unread).toBe(true);
   expect(listed()).toBe(true);
+});
+
+/** Only the newest tasks came, on a connection that then broke or didn't. */
+const partly = (made: Phone, status: ClawtrateState["connection"]["status"]) =>
+  act(async () =>
+    made.chat.me.client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status },
+      discovery: { ...state.discovery, status: "loading", partial: true, tasksRead: null },
+    })),
+  );
+
+it("#8767: with only the newest tasks here, a bot's tasks say that the others load while connected, and offline that these are the most recent", async () => {
+  const made = await phone();
+  const drawn = await draw(made);
+  const says = (words: string) =>
+    drawn.renderer.root.findAll((node) => String(node.type) === "Text" && textOf(node) === words)
+      .length;
+  await partly(made, "connected");
+  expect([says(TASK_WORDS.loading), says(LIST_WORDS.partial)]).toEqual([1, 0]);
+  await partly(made, "reconnecting");
+  expect([says(TASK_WORDS.loading), says(LIST_WORDS.partial)]).toEqual([0, 1]);
 });

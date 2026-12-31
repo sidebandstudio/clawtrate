@@ -31,6 +31,13 @@ import {
   type HelpPromptFacts,
 } from "./help-prompt.ts";
 import { helpAsk, HELP_ASK_WORDS, limitNote } from "./help-ask.ts";
+import {
+  helpReport,
+  offersReport,
+  reportLink,
+  REPORT_CONTACT,
+  REPORT_WORDS,
+} from "./help-report.ts";
 import { helpCause, withReason } from "./help-reason.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
@@ -38,7 +45,7 @@ import { requestRunModel } from "./task-model-request.ts";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { stampTime } from "./format.ts";
-import { ChevronIcon, CloseIcon } from "./icons.tsx";
+import { BackIcon, ChevronIcon, CloseIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 export { GetHelpButton, HelpProvider, useOpenHelp } from "./help-context.tsx";
 
@@ -70,7 +77,9 @@ function CheckRow({
   restart = false,
   busy = false,
   primary = false,
+  openRules,
 }: {
+  openRules?: (() => void) | undefined;
   check: HelpCheck;
   /** More of what was found, under the line. */
   note?: string | null;
@@ -113,7 +122,20 @@ function CheckRow({
           </button>
         </span>
       )}
-      {!fix && check.instead && (
+      {openRules && (
+        <span className="help-fix">
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            disabled={busy}
+            onClick={openRules}
+          >
+            Open Rules
+          </button>
+        </span>
+      )}
+      {!openRules && !fix && check.instead && (
         <span className="help-fix help-instead" data-testid={`${id}-instead`}>
           {check.instead}
         </span>
@@ -205,16 +227,19 @@ export function HelpSheet({
   const { info } = bridge;
   const state = useClawtrateState();
   const help = state.help ?? null;
-  // The prompt as it was when the person asked for it: what the preview shows is what is copied.
-  const [prompt, setPrompt] = useState<string | null>(null);
-  // Back returns focus to the button that opened the prompt.
+  // A fresh check must not change what the person is reading or editing.
+  const [page, setPage] = useState<{ kind: "prompt" | "report"; text: string } | null>(null);
+  // Back keeps what the person wrote until Get help closes.
+  const edited = useRef<string | null>(null);
   const promptButton = useRef<HTMLButtonElement>(null);
-  const back = useRef(false);
+  const reportButton = useRef<HTMLButtonElement>(null);
+  const back = useRef<"prompt" | "report" | null>(null);
   useEffect(() => {
-    if (prompt !== null || !back.current) return;
-    back.current = false;
-    promptButton.current?.focus();
-  }, [prompt]);
+    if (page || !back.current) return;
+    const button = back.current === "prompt" ? promptButton : reportButton;
+    back.current = null;
+    (button.current ?? document.getElementById("help-title"))?.focus();
+  }, [page]);
   const [confirming, setConfirming] = useState(false);
   const [asking, setAsking] = useState(false);
   const busy = !help || help.status !== "ready" || confirming || asking;
@@ -293,6 +318,28 @@ export function HelpSheet({
   };
   // The note and the outgoing request use the same reason.
   const cause = helpCause(state);
+  const rulesBot =
+    cause === "rules" &&
+    status === "connected" &&
+    state.connection.canManage &&
+    !state.connection.onlyReads &&
+    state.bots.find((bot) => bot.id === botId);
+  const openRules = rulesBot
+    ? () => {
+        const now = bridge.getState();
+        if (
+          now.connection.gatewayId !== state.connection.gatewayId ||
+          now.connection.target !== state.connection.target ||
+          now.connection.status !== "connected" ||
+          !now.connection.canManage ||
+          now.connection.onlyReads ||
+          !now.bots.some((bot) => bot.id === rulesBot.id && bot.createdAt === rulesBot.createdAt)
+        )
+          return;
+        onClose();
+        requestBotSettings(rulesBot.id, "rules");
+      }
+    : undefined;
   const taker = onOpenTask ? helpAsk(state, cause) : null;
   // On an engine the panel has one main button: the first problem's own repair, else the bot to ask.
   const main = onEngine
@@ -323,28 +370,31 @@ export function HelpSheet({
       )
       .finally(() => setAsking(false));
   };
-  if (prompt !== null)
+  if (page)
     return (
-      <PromptSheet
-        prompt={prompt}
-        onBack={() => {
-          back.current = true;
-          setPrompt(null);
+      <TextSheet
+        kind={page.kind}
+        initial={page.text}
+        onBack={(text) => {
+          if (text !== page.text) edited.current = text;
+          back.current = page.kind;
+          setPage(null);
         }}
         onClose={onClose}
       />
     );
   const openPrompt = () => {
     if (!help || busy) return;
-    setPrompt(
-      helpPrompt({
+    setPage({
+      kind: "prompt",
+      text: helpPrompt({
         info,
         build,
         os: systemName(globalThis.navigator as Parameters<typeof systemName>[0]),
         connection: state.connection,
         help,
       }),
-    );
+    });
   };
   return (
     <div className="b-sheet get-help" aria-busy={busy}>
@@ -378,6 +428,9 @@ export function HelpSheet({
                 // An engine checks each of its programs under one id.
                 key={`${check.id}:${index}`}
                 check={withReason(check, state)}
+                openRules={
+                  check.id === "attempt" && check.outcome === "problem" ? openRules : undefined
+                }
                 note={
                   onEngine && check.id === "subscription" && check.outcome === "problem"
                     ? limitNote(state)
@@ -469,6 +522,30 @@ export function HelpSheet({
         >
           {HELP_WORDS.checkAgain}
         </button>
+        {help && offersReport(help) && (
+          <button
+            type="button"
+            className="button"
+            aria-disabled={busy || undefined}
+            data-testid="help-report"
+            ref={reportButton}
+            onClick={() => {
+              if (!busy)
+                setPage({
+                  kind: "report",
+                  text:
+                    edited.current ??
+                    helpReport(
+                      help,
+                      { ...info, ...(onEngine && { engine: true }) },
+                      state.connection.serverVersion,
+                    ),
+                });
+            }}
+          >
+            {REPORT_WORDS.title}
+          </button>
+        )}
         {/* Its prompt describes a gateway's connection, which an engine has none of. */}
         {!onEngine && (
           <button
@@ -487,35 +564,83 @@ export function HelpSheet({
   );
 }
 
-/** The AI prompt, exactly as it will be copied, with Copy prompt and Back. */
-function PromptSheet({
-  prompt,
+function TextSheet({
+  kind,
+  initial,
   onBack,
   onClose,
 }: {
-  prompt: string;
-  onBack: () => void;
+  kind: "prompt" | "report";
+  initial: string;
+  onBack: (text: string) => void;
   onClose: () => void;
 }) {
   const [said, setSaid] = useState("");
-  const text = useRef<HTMLPreElement>(null);
+  const [text, setText] = useState(initial);
+  const prompt = useRef<HTMLPreElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
   const copyButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => copyButton.current?.focus(), []);
+  const link = kind === "report" ? reportLink(text) : null;
+  useEffect(() => {
+    if (!editor.current) return copyButton.current?.focus();
+    const start = initial.indexOf("\n") + 1;
+    editor.current.focus();
+    editor.current.setSelectionRange(start, start);
+  }, [initial]);
   const { copied, copy: copyNow } = useCopied();
-  const copy = async () => {
-    const result = await copyNow(prompt);
-    if (result === "copied") setSaid("Copied. Paste it into the AI assistant you use.");
-    else {
-      if (text.current) selectContents(text.current);
-      setSaid("The prompt is selected. Copy it with your keyboard.");
+  const [copyState, setCopyState] = useState<"copy" | "contact" | "manual" | null>(null);
+  const copy = async (button: "copy" | "contact" = "copy") => {
+    const result = await copyNow(text);
+    // An edit or Back while the clipboard was busy cancels this handoff.
+    if (link && editor.current?.value !== text) return false;
+    setCopyState(result === "copied" ? button : button === "contact" ? "manual" : null);
+    if (result === "copied") {
+      setSaid(link ? REPORT_WORDS.copied : "Copied. Paste it into the AI assistant you use.");
+      return true;
     }
+    if (prompt.current) selectContents(prompt.current);
+    editor.current?.focus();
+    editor.current?.select();
+    setSaid(
+      button === "contact"
+        ? REPORT_WORDS.contactManual
+        : link
+          ? "The report is selected. Copy it with your keyboard."
+          : "The prompt is selected. Copy it with your keyboard.",
+    );
+    return false;
+  };
+  const contact = async () => {
+    // A second press after manual copy must work even if clipboard access stays blocked.
+    if (copyState === "manual") {
+      setCopyState(null);
+      setSaid("");
+    } else if (!(await copy("contact"))) return;
+    window.open(REPORT_CONTACT, "_blank", "noopener,noreferrer");
+  };
+  const github = async () => {
+    if (!link || (link.paste && !(await copy()))) return;
+    window.open(link.url, "_blank", "noopener,noreferrer");
   };
   return (
-    <div className="b-sheet get-help" data-testid="help-prompt-sheet">
+    <div className="b-sheet get-help" data-testid={`help-${kind}-sheet`}>
       <header className="b-head">
-        <span />
+        {link ? (
+          <button
+            type="button"
+            className="icon-button b-back"
+            aria-label={REPORT_WORDS.back}
+            title={REPORT_WORDS.back}
+            data-testid="help-report-back"
+            onClick={() => onBack(text)}
+          >
+            <BackIcon />
+          </button>
+        ) : (
+          <span />
+        )}
         <h2 id="help-title" tabIndex={-1}>
-          AI prompt
+          {link ? REPORT_WORDS.title : "AI prompt"}
         </h2>
         <button
           type="button"
@@ -528,43 +653,108 @@ function PromptSheet({
         </button>
       </header>
       <div className="b-body">
-        <p className="help-lead">
-          This is exactly what Copy prompt copies; Clawtrate took out the addresses, names, ids and
-          credentials it recognised, so read it before you share it.
-        </p>
-        <pre
-          ref={text}
-          className="help-prompt-text"
-          tabIndex={0}
-          aria-label="AI prompt"
-          data-testid="help-prompt-text"
-        >
-          {prompt}
-        </pre>
+        {link ? (
+          <>
+            <p className="help-lead" id="help-report-edit">
+              {REPORT_WORDS.edit}
+            </p>
+            <textarea
+              ref={editor}
+              className="input help-report-text"
+              aria-label={REPORT_WORDS.field}
+              aria-describedby="help-report-edit"
+              value={text}
+              spellCheck={false}
+              onChange={(event) => {
+                setText(event.target.value);
+                setCopyState(null);
+                setSaid("");
+              }}
+            />
+          </>
+        ) : (
+          <>
+            <p className="help-lead">
+              This is exactly what Copy prompt copies; Clawtrate took out the addresses, names, ids
+              and credentials it recognised, so read it before you share it.
+            </p>
+            <pre
+              ref={prompt}
+              className="help-prompt-text"
+              tabIndex={0}
+              aria-label="AI prompt"
+              data-testid="help-prompt-text"
+            >
+              {text}
+            </pre>
+          </>
+        )}
         <p
           className="help-status"
           role="status"
           aria-live="polite"
-          data-testid="help-prompt-status"
+          data-testid={`help-${kind}-status`}
         >
           {said}
         </p>
       </div>
-      <footer className="b-foot b-actions">
+      <footer className={link ? "b-foot help-report-actions" : "b-foot b-actions"}>
         <button
           type="button"
           className="button"
           data-variant="primary"
           data-b-focus
-          data-testid="help-prompt-copy"
+          data-testid={`help-${kind}-copy`}
+          aria-label={link ? REPORT_WORDS.copy : "Copy prompt"}
           ref={copyButton}
           onClick={() => void copy()}
         >
-          <CopyFace copied={copied}>Copy prompt</CopyFace>
+          <CopyFace copied={copied && copyState === "copy"}>
+            {link ? REPORT_WORDS.copy : "Copy prompt"}
+          </CopyFace>
         </button>
-        <button type="button" className="button" data-testid="help-prompt-back" onClick={onBack}>
-          Back
-        </button>
+        {link ? (
+          <>
+            <div className="help-report-destination">
+              <button
+                type="button"
+                className="button"
+                aria-describedby="help-report-notice"
+                onClick={() => void github()}
+              >
+                {REPORT_WORDS.github}
+              </button>
+              <p className="help-report-notice" id="help-report-notice">
+                {REPORT_WORDS.notice} {link.paste && REPORT_WORDS.paste}
+              </p>
+            </div>
+            <div className="help-report-destination">
+              <button
+                type="button"
+                className="button"
+                aria-label={REPORT_WORDS.contact}
+                aria-describedby="help-report-private"
+                onClick={() => void contact()}
+              >
+                <CopyFace copied={copied && copyState === "contact"}>
+                  {REPORT_WORDS.contact}
+                </CopyFace>
+              </button>
+              <p className="help-report-notice" id="help-report-private">
+                {REPORT_WORDS.contactNotice}
+              </p>
+            </div>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="button"
+            data-testid="help-prompt-back"
+            onClick={() => onBack(text)}
+          >
+            Back
+          </button>
+        )}
       </footer>
     </div>
   );

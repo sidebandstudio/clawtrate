@@ -22,12 +22,19 @@ import { needsYes, notHeldTo } from "./decides-itself.ts";
 import { Dialog } from "./Dialog.tsx";
 import { Select } from "./parts.tsx";
 import { requestBotSettings } from "./settings-request.ts";
-import { nextHereLine, openLabel, providerName, RUNS_ON_WORDS } from "./runs-on-words.ts";
+import {
+  endsTriesLine,
+  nextHereLine,
+  openLabel,
+  providerName,
+  RUNS_ON_WORDS,
+} from "./runs-on-words.ts";
 import {
   agentWord,
   machineNote,
   machineRunsOnLine,
   moveSheet,
+  useWhatStays,
   type MoveChoice,
   WORKS_ON_WORDS as W,
 } from "./works-on-words.ts";
@@ -218,6 +225,7 @@ function MoveSheet({
     accounts,
     connection,
     picked,
+    stays: useWhatStays(bridge.invoke, bot, to),
     nameOf: providerName,
   });
   // Why the bot can't have it: only bots on some models can use a Google account.
@@ -244,6 +252,8 @@ function MoveSheet({
     canMove && agent !== undefined && agent !== onNow && bot.ownModels
       ? RUNS_ON_WORDS.chatsGoBack(bot.name, bot.ownModels)
       : null;
+  // At its time a try runs only where its message first did.
+  const ends = choice && canMove ? endsTriesLine(state.tasksByBot, [bot.id]) : null;
   // Said above the button: pressing it is the yes.
   const held = agent !== undefined && canMove && needsYes(state, bot, agent) ? agent : null;
   const move = async () => {
@@ -342,6 +352,11 @@ function MoveSheet({
               {chats}
             </p>
           )}
+          {ends !== null && (
+            <p className="b-hint" role="status" id="b-move-ends">
+              {ends}
+            </p>
+          )}
           {held !== null && (
             <p className="b-hint" role="status" id="b-move-held">
               {notHeldTo(bot.name, held)}
@@ -361,7 +376,12 @@ function MoveSheet({
             data-size="lg"
             disabled={!canMove}
             aria-describedby={
-              [here && "b-move-here", chats && "b-move-chats", held && "b-move-held"]
+              [
+                here && "b-move-here",
+                chats && "b-move-chats",
+                ends && "b-move-ends",
+                held && "b-move-held",
+              ]
                 .filter(Boolean)
                 .join(" ") || undefined
             }

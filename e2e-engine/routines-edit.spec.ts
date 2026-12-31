@@ -809,7 +809,7 @@ for (const skip of [true, false]) {
     }
     const source = skip ? row(other, made.name) : view(other).getByTestId("run-list");
     await source.getByRole("button", { name: "Open chat" }).click();
-    await other.getByTestId("question-card").getByRole("radio", { name: "North bed" }).click();
+    await other.getByTestId("question-card").getByRole("button", { name: "North bed" }).click();
     await expect.poll(async () => (await runsOf(made.id)).runs.at(-1)?.turn).toBe("done");
     await expect(rows.last()).toContainText("Done");
     await expect(view(page).getByRole("button", { name: "Open chat" })).toHaveCount(0);
@@ -987,6 +987,7 @@ test("F-192: a routine's menu edits, runs, copies and deletes it; its switch pau
   await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText([
     "Edit routine",
     /^Run now/,
+    /^Skip next run/,
     "Duplicate",
     "Delete routine",
   ]);
