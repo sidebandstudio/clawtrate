@@ -149,9 +149,7 @@ describe.each(PROGRAMS)("another tool server under the engine's name, on %s", (a
     const shown = await run(peer, botId);
     expect(shadowed(shown)).toEqual([
       {
-        text:
-          `Ada can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
-          `Rename or remove that server in ${program}'s settings.`,
+        text: `Ada can't use Clawtrate's tools. Rename the other tool server called “clawtrate” in ${program}.`,
         line: { kind: "tools-shadowed", agent },
       },
     ]);

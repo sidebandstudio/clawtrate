@@ -800,6 +800,8 @@ export function routineCommands(
         });
       case "readRoutineFiles":
         return later(100, () => chatFilesNamed(now, command.text));
+      case "readMessageFiles":
+        return later(100, () => []);
       case "addRoutineFile":
         return later(200, () => {
           const { fileName, mimeType, sizeBytes } = attached!(command.attachmentId);

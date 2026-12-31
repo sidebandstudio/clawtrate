@@ -13,6 +13,7 @@ import {
 import { createElement } from "react";
 import { expect, it, onTestFinished } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { BriefShellContext } from "../src/brief/BriefReply.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { MissedRunLine } from "../src/EngineLine.tsx";
 import { RunNow } from "../src/routines/RunNow.tsx";
@@ -43,6 +44,7 @@ const listed = {
   text: "Count blue pots only.",
   textCut: false,
   target: "isolated",
+  schedule: { kind: "every", everyMs: 3_600_000, expr: null, tz: null, at: null, name: null },
   enabled: true,
   change: "c1",
   lastStatus: "skipped",
@@ -114,6 +116,7 @@ async function drawn(
       }),
   } as unknown as ClawtrateBridge;
   const opened: string[] = [];
+  const pages: { id: string; botId: string }[] = [];
   const focused: unknown[] = [];
   const announce = () => {};
   const element = () =>
@@ -133,7 +136,10 @@ async function drawn(
               children: ({ button, review, under }) =>
                 createElement("div", null, button, review, under),
             })
-          : createElement(MissedRunLine, { line, announce }),
+          : createElement(BriefShellContext.Provider, {
+              value: { openRoutine: (routine) => void pages.push(routine), closeTask() {} },
+              children: createElement(MissedRunLine, { line, announce }),
+            }),
       }),
     });
   let tree!: Renderer;
@@ -153,7 +159,7 @@ async function drawn(
   const button = (label: string) =>
     tree.root.findAll((node) => node.type === "button" && textOf(node) === label)[0];
   return {
-    ...{ reads, runs, others, opened, focused, said, button },
+    ...{ reads, runs, others, opened, pages, focused, said, button },
     buttons: () => tree.root.findAll((node) => node.type === "button"),
     card: () => part("run-review"),
     status: () => part("run-review")?.props["data-status"],
@@ -392,6 +398,58 @@ it.each([
     expect(view.runs).toHaveLength(0);
   },
 );
+
+it("#7116: an engine from before reviews offers no Check again, and once it is updated the review comes by itself", async () => {
+  const view = await drawn({ connection: { ...connection, routineFiles: false } } as never);
+  await view.detail({ runGuard: undefined });
+  expect(view.all()).toContain("Update Clawtrate on");
+  expect(view.button("Check again")).toBeUndefined();
+  await view.connect({ routineFiles: true, connectedAt: 20 }, 5);
+  expect(view.reads).toHaveLength(2);
+  await view.detail();
+  expect(view.button("Run now")).toBeDefined();
+  // Where the routine's chat is in the way, a look after it was put right helps: that one stays.
+  const chat = await drawn();
+  await chat.detail({ runGuard: undefined });
+  expect(chat.button("Check again")).toBeDefined();
+});
+
+it.each([
+  { pausedReason: "team" },
+  { pausedReason: "team-lost", runGuard: undefined },
+  { unconfirmedTeam: true },
+] as const)(
+  "#7115: a missed run held for its team explains the pause and opens that routine (%#)",
+  async (hold) => {
+    const view = await drawn();
+    await view.detail({ ...hold, enabled: false, target: "other", sharedSessionKey: "chat-1" });
+    expect(view.all()).toContain("Paused.");
+    expect(view.all()).toContain(
+      "pausedReason" in hold && hold.pausedReason === "team"
+        ? "The team or its chat changed."
+        : "Its original team chat is gone or couldn't be confirmed.",
+    );
+    expect(view.buttons().map(textOf)).toEqual(["Open in Routines"]);
+    await view.press("Open in Routines");
+    expect(view.pages).toEqual([{ id: "stock", botId: "sol" }]);
+    expect(view.runs).toEqual([]);
+  },
+);
+
+it("#7115: a team hold replaces a missed run's open review until a fresh check clears it", async () => {
+  const view = await drawn();
+  const chat = { target: "other", sharedSessionKey: "chat-1" } as const;
+  await view.detail(chat);
+  expect(view.button("Run now")).toBeDefined();
+  await view.list({ ...chat, enabled: false, pausedReason: "team" });
+  expect(view.buttons().map(textOf)).toEqual(["Open in Routines"]);
+  await view.list({ ...chat, enabled: false });
+  expect(view.button("Run once now")).toBeUndefined();
+  await view.detail({ ...chat, enabled: false });
+  expect(view.button("Run once now")).toBeDefined();
+  expect(view.button("Open in Routines")).toBeUndefined();
+  expect(view.runs).toEqual([]);
+});
 
 it("#6501: a review that can't be read says why, offers no run and can be read again", async () => {
   const view = await drawn();

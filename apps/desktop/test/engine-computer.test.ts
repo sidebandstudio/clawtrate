@@ -33,6 +33,7 @@ it("#3348: the native Mac computer code never accesses the keychain", () => {
     "link-policy.h",
     "link-module.m",
     "permission-probe.h",
+    "person-dialog.h",
     "paired-frame.h",
     "own-window.h",
     "front-window.h",
@@ -91,13 +92,16 @@ it("#3348: only the embedded child can ask macOS for confirmation in its private
 });
 
 it("#3348: only the bot input probe checks dialog focus, without reading or answering prompts", () => {
+  const guard = native("person-dialog.h");
   const source = native("permission-probe.h");
-  const guard = source.slice(
-    source.indexOf("static id attribute("),
-    source.indexOf("static void finishSetup("),
-  );
   expect(source).toContain(`command == 'i' && !blocked && needsPerson()`);
   expect(source.match(/needsPerson\(\)/g)).toHaveLength(1);
+  // The app's own engine asks the same, in every build: no signature is needed for it.
+  expect(native("own-window.h")).toMatch(/if \(command == 'i'\) \{\s+puts\(personAnswer\(\)\);/);
+  expect(native("own-window.h")).toContain('#import "person-dialog.h"');
+  expect(guard).not.toContain("LINK_ENABLED");
+  // A helper without a run loop never hears from it that another app came forward.
+  expect(guard).not.toMatch(/NSWorkspace\./);
   expect(guard).toContain("com.apple.UserNotificationCenter");
   expect(guard).toContain("com.apple.SecurityAgent");
   expect(guard).toContain("kAXFocusedApplicationAttribute");
@@ -106,8 +110,22 @@ it("#3348: only the bot input probe checks dialog focus, without reading or answ
   expect(guard).toMatch(
     /com\.apple\.systempreferences.*if \(settings\).*kAXTopLevelUIElementAttribute/s,
   );
+  // The programs that only ask, and no other: a bot may use the Wi-Fi menu.
+  expect(guard.match(/@"com\.apple\.[\w.]+": @"\w+"/g)).toEqual([
+    '@"com.apple.SecurityAgent": @"SecurityAgent"',
+    '@"com.apple.UserNotificationCenter": @"UserNotificationCenter"',
+    '@"com.apple.coreservices.uiagent": @"CoreServicesUIAgent"',
+    '@"com.apple.accessibility.universalAccessAuthWarn": @"universalAccessAuthWarn"',
+    '@"com.apple.LocalAuthentication.UIAgent": @"coreautha"',
+    '@"com.apple.CoreLocationAgent": @"CoreLocationAgent"',
+    '@"com.apple.NetAuthAgent": @"NetAuthAgent"',
+  ]);
+  // The windows on the screen by owner, level, place and whether they can be seen alone.
+  expect(new Set(guard.match(/kCGWindow(?!List)\w+/g))).toEqual(
+    new Set(["kCGWindowOwnerPID", "kCGWindowBounds", "kCGWindowLayer", "kCGWindowAlpha"]),
+  );
   expect(guard).not.toMatch(
-    /kAX(Title|Value|Description)|PerformAction|SetAttributeValue|Prompt|RequestAccess/,
+    /kAX(Title|Value(?!CG)|Description)|PerformAction|SetAttributeValue|Prompt|RequestAccess/,
   );
 });
 

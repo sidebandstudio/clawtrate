@@ -64,7 +64,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/waiting-files.ts:store>full":
     "local to one call: those of its ids, at most MAX_PENDING_ATTACHMENTS, that found the disk full",
   "apps/desktop/src/main/unsent-words.ts:unsentWords>drafts":
-    "one entry per part of an unsent message in the page's storage, one storage's worth at most",
+    "one entry per part of an unsent message or a theme in the page's storage, one storage's worth at most",
   "apps/desktop/src/main/unsent-words.ts:unsentWords>only":
     "one receipt per app entry kept only on disk, removed with the entry or when browser storage takes it",
   // Static: built once from constants, never grown.
@@ -90,6 +90,8 @@ const ALLOWED: Record<string, string> = {
     "static, the fields a request may have",
   "apps/desktop/src/host/computer-requests.ts:ADD_CALLS":
     "static, the calls an add makes, in order",
+  "packages/core/src/engine-address.ts:LOOPBACK":
+    "static, the three host spellings that identify this device",
   "packages/core/src/people.ts:PERSON_ROLES": "static, the three roles a person can have",
   "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
   "packages/core/src/bridge.ts:SERVICE_WAIT_DECISIONS":
@@ -129,6 +131,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bounds.ts:NO_POOLS": "static, empty and frozen by type, never grown",
   "packages/core/src/bounds.ts:EMPTY_BEFORE": "static, empty and frozen by type, never grown",
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
+  "packages/core/src/quotes.ts:sheetMarks": "static, how eight marks of a sheet's name are sent",
+  "packages/core/src/quotes.ts:originalMarks": "static, the same eight marks read back",
   "packages/core/src/bot-profile.ts:INSTRUCTION_FILES": "static, two workspace filenames",
   "packages/core/src/instructions.ts:SHORTEN_STEPS":
     "static, the five share steps for instructions over the save limit",
@@ -226,6 +230,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/pictures.ts:SIGNATURES.image/gif": "static, two byte signatures",
   "packages/core/src/pictures.ts:SIGNATURES.image/webp": "static, one byte signature",
   "packages/core/src/files.ts:PICTURE_EXTENSIONS": "static, nine extensions",
+  "packages/core/src/draft-copy.ts:THEMES": "static, the eight entries a choice of theme writes",
   "packages/core/src/files.ts:AUDIO_EXTENSIONS": "static, nine extensions",
   "packages/core/src/files.ts:VIDEO_EXTENSIONS": "static, six extensions",
   "packages/core/src/files.ts:SCRIPT_EXTENSIONS": "static, four extensions",
@@ -290,6 +295,10 @@ const ALLOWED: Record<string, string> = {
     "one recording's sound, at most `MAX_RECORDING_BYTES` (ten minutes), gone with that recording",
   "apps/desktop/src/main/speech-request.ts:TOO_FAST":
     "static, the services' codes for a pace that is too fast",
+  "apps/desktop/src/main/opening-window.ts:openingWindow>placed":
+    "per window, the logo and at most one line; both go with the cover, once its page is there",
+  "apps/desktop/src/main/opening-window.ts:openingWindow>timers":
+    "per window, its two waits; cleared once its page is there, a start fails or the window closes",
   "apps/desktop/src/main/window-used.ts:MODIFIERS": "static, the four keys held with another",
   "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.bots":
     "static, an empty list copied on write",
@@ -301,6 +310,8 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_TASK_NOTIFY_CHOICES` tasks' own settings, three ids of at most `MAX_NOTIFY_GATEWAY_ID_CHARS` and `MAX_NOTIFY_TASK_ID_CHARS` each; a new one beyond it is refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>shown":
     "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed, closed or its request no longer waits, but on Windows a closed one stays as it stays in Action Center; on macOS also at most `MAX_REQUESTS_KEPT` questions' and approvals', an earlier launch's included",
+  "apps/desktop/src/main/notifications.ts:startNotifications>early":
+    "at most `MAX_REQUESTS_KEPT` notices while the switches are unread, oldest dropped first, cleared on a successful read or quit",
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast; one whose request no longer waits is dropped",
   "apps/desktop/src/main/notifications.ts:startNotifications>ending":
@@ -344,6 +355,16 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/usage.ts:initialUsage.limits.providers":
     "static, an empty list copied on write",
   "packages/core/src/usage.ts:USAGE_RANGES": "static, the four spans a usage history is read for",
+  "packages/core/src/widgets.ts:fill>letters":
+    "one line while it fills, at most two characters past the display limit",
+  "packages/core/src/widgets.ts:LOCK": "static, the Lock Screen's places",
+  "packages/core/src/widgets.ts:WIDGET_ALIGNS": "static, a widget's words for its layout",
+  "packages/core/src/widgets.ts:WIDGET_FILLS": "static, a widget's words for its layout",
+  "packages/core/src/widgets.ts:WIDGET_GAPS": "static, a widget's words for its layout",
+  "packages/core/src/widgets.ts:WIDGET_SIZES": "static, the sizes a widget has",
+  "packages/core/src/widgets.ts:WIDGET_TEXT_STYLES": "static, a widget's words for its layout",
+  "packages/core/src/widgets.ts:WIDGET_TIMES": "static, the ways a widget shows a time",
+  "packages/core/src/widgets.ts:WIDGET_TONES": "static, a widget's words for its layout",
   // Values that go into the bounded state, captured only by an update that runs at once.
   "packages/core/src/runs.ts:applyQuestionRequested>card.settledBy":
     "the new question card's settling records, empty; kept only in the card, under its bound",
@@ -378,11 +399,13 @@ const ALLOWED: Record<string, string> = {
     "renderer; commands awaiting an answer, each answered by the host or rejected when the socket closes",
   "packages/core/src/remote-bridge.ts:createRemoteBridge>wanted":
     "renderer; the tasks the host accepted as open, at most `MAX_VIEWER_OPEN_TASKS`, plus opens in flight",
-  "packages/core/src/remote-bridge.ts:createRemoteBridge>reopenRefusals":
-    "renderer; one per listener for refused reopens, removed by its unsubscribe",
+  "packages/core/src/remote-bridge.ts:createRemoteBridge>reopens":
+    "renderer; one per listener for reopen results, removed by its unsubscribe",
   // Hosts.
-  "apps/desktop/src/main/index.ts:<anonymous>>agreed":
-    "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
+  "apps/desktop/src/main/dock-count.ts:dockCount>counts":
+    "rebuilt with at most one count per computer still listed, cleared before taking a window's count",
+  "apps/desktop/src/main/menu-bar.ts:restartQuestion>covered":
+    "one restart's; the lost drafts and app entries its last question named, replaced with each answer",
   "apps/desktop/src/main/index.ts:startInterface>sessions":
     "one bridge session per open window, removed when it closes",
   "apps/desktop/src/main/index.ts:startInterface>coveredChats":
@@ -395,8 +418,14 @@ const ALLOWED: Record<string, string> = {
     "one upload's body while it arrives, within its declared length, dropped at the deadline",
   "apps/desktop/src/web-host/server.ts:startWebHost>unasked":
     "one per open connection nothing was asked on yet, so never more than the server's open connections; removed at its first request or upgrade, or when it closes, and the host's close destroys the rest",
+  "apps/desktop/src/engine/computer.ts:computerOnPort>counts":
+    "one per stopped typing request until the Mac replies or its 250 ms timer fires",
   "apps/desktop/src/engine/computer.ts:computerOnPort>retired":
     "weak keys disappear when the engine drops each session’s Stop callback",
+  "apps/desktop/src/engine/process.ts:startEngineProcess>pausing":
+    "one per pause of the runs the engine hasn't confirmed, removed on its confirmation, the two-second timeout, exit or once the runs are let go",
+  "apps/desktop/src/engine/process.ts:startEngineProcess>pendingWork":
+    "at most two local work replies so Leave can overlap a read, removed on reply, failed post, ten-second timeout, stop or exit",
   "apps/desktop/src/engine/scripted-agents.ts:openSession>turns":
     "the engine mode's scripted agent: one session's scripts, one a turn it starts, gone with the session",
   "apps/desktop/src/engine/scripted-agents.ts:SCRIPTED_TOOLS":
@@ -404,6 +433,14 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/engine/login-path.ts:NAMES": "static, the four names read from a login shell",
   "apps/desktop/src/engine/login-path.ts:DEBUG_TRAP_SHELLS": "static, five shell names",
   "apps/desktop/src/engine/mode.ts:REAL_KINDS": "static, the two agent kinds a run may name",
+  "apps/desktop/src/main/update/computer-versions.ts:computerVersions>saved":
+    "last known version for offline homes, one per current home plus homes awaiting discovery from the 256 KiB file, removed when a known home goes away",
+  "apps/desktop/src/main/update/computer-versions.ts:computerVersions>previous":
+    "to tell a removed home from one still loading, only the home ids from the last observation",
+  "apps/desktop/src/main/update/computers.ts:startUpdateList>checks":
+    "to avoid repeat calls on reconnect, one entry per engine start asked since the last desktop feed read, cleared on the next read or close",
+  "apps/desktop/src/main/update/computers.ts:startUpdateList>seen":
+    "to join dropped routes and date disconnects, the last live start and version per current home, pruned at every observation",
   "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",
   "apps/desktop/src/main/update/windows-feed.ts:ROOT_FIELDS":
     "static, the fields a Windows feed has",
@@ -524,6 +561,8 @@ const ALLOWED: Record<string, string> = {
     "one time per pairing whose sidebar was written this launch",
   "apps/desktop/src/host/saved-view.ts:savedViews>from":
     "one per chat record written, until its task is no longer listed or its pairing goes",
+  "apps/desktop/src/host/saved-view.ts:savedViews>heard":
+    "one number or null per pairing whose engine said its chats changed, until the pairing is cleared or forgotten",
   "apps/desktop/src/host/this-mac.ts:UPDATES_OVER":
     "static, the five engine states an update shows over",
   "apps/desktop/src/host/this-mac.ts:NOT_LATER":

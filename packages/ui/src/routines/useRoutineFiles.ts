@@ -21,19 +21,15 @@ const NONE: RoutineFile[] = [];
 export function useRoutineFiles(
   routine: Routine | undefined,
   { status, hello, gatewayId, target }: ConnectionState,
+  copyIds?: readonly string[],
 ): RoutineFiles {
   const bridge = useBridge();
   // A file found gone changes no version, only the count of those.
-  const of = routine?.fileIds?.length
-    ? JSON.stringify([
-        gatewayId,
-        target,
-        routine.id,
-        routine.change,
-        routine.fileIds,
-        routine.lostFiles,
-      ])
-    : null;
+  const ids = copyIds ?? routine?.fileIds;
+  const of =
+    routine && ids?.length
+      ? JSON.stringify([gatewayId, target, routine.id, routine.change, ids, routine.lostFiles])
+      : null;
   const connected = status === "connected";
   const [read, retry] = useKeyedRead(of !== null && connected ? `${hello}:${of}` : null, () =>
     bridge.invoke({ type: "readRoutine", id: routine!.id, stamp: { gatewayId, target } }),
@@ -44,10 +40,14 @@ export function useRoutineFiles(
   if (read.status === "ready" && read.value === null)
     return { status: "error", error: "This routine was deleted.", retry };
   if (read.status === "ready" && read.value) {
-    // The state follows at once where it lists this routine; one it doesn't is opened again.
-    if (read.value.change !== routine!.change)
-      return { status: "error", error: "This routine changed since it was opened.", retry };
     const files = read.value.files ?? NONE;
+    // A copy must match the draft's files even on engines that supply no version.
+    if (
+      read.value.change !== routine!.change ||
+      (copyIds &&
+        (files.length !== copyIds.length || files.some((file, i) => file.id !== copyIds[i])))
+    )
+      return { status: "error", error: "This routine changed since it was opened.", retry };
     if (kept?.of !== of || kept.files !== files) setKept({ of, files });
     return { status: "ready", files };
   }

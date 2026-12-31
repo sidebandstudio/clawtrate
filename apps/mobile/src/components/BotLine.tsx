@@ -12,12 +12,26 @@
 
 import {
   botMainConversationKey,
+  createStore,
   gatewayStamp,
   refusedUndoBlocked,
   refusedUndoUnfinished,
+  sameStamp,
+  type ClawtrateState,
+  type ConnectionState,
+  type GatewayStamp,
+  type Store,
+  type TranscriptItem,
 } from "@clawtrate/core";
-import { useContext, useEffect, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import { useWindowDimensions, View } from "react-native";
 import {
   engineLineWords,
   macViewOnlyLineWords,
@@ -37,6 +51,8 @@ import {
   OPEN,
   renameLineShows,
   routineLineShows,
+  settingChangeShows,
+  settingUndoRefusal,
   skillLineShows,
   UNDO,
   undoBackWords,
@@ -54,8 +70,24 @@ import { useYesToChange } from "../decides-itself.ts";
 import type { BotOwnLine } from "../presentation/engine-lines.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
-import { S, TOUCH } from "../theme/index.ts";
-import { Button, Txt } from "./ui.tsx";
+import { S, stacked, TOUCH } from "../theme/index.ts";
+import { Button, say, Txt, useSpoken } from "./ui.tsx";
+
+/**
+ * VoiceOver hears "Undone" once a line whose Undo was pressed here says so itself: the command can
+ * end without it. A press calls what this returns with true, and with false once it came to nothing.
+ */
+function useUndoneSaid(undone: boolean) {
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!undone || !asked.current) return;
+    asked.current = false;
+    say("Undone");
+  }, [undone]);
+  return (now: boolean) => {
+    asked.current = now;
+  };
+}
 
 /** This view's Undo of one line: which line, and what it came to. */
 type Pressed = LineUndo & { id: string };
@@ -73,6 +105,7 @@ export function BotLine({
   const { client, send, redact } = useRuntime();
   const state = useClawtrateState();
   const links = useContext(ThreadLinksContext);
+  const stack = stacked(useWindowDimensions().fontScale);
   const [pressed, setPressed] = useState<Pressed | null>(null);
   const routine = line.kind === "routine-changed";
   const now = useMinuteClock(routine && line.until !== undefined);
@@ -85,11 +118,14 @@ export function BotLine({
           ? line.messageId
           : line.changeId;
   const mine = pressed?.id === id ? pressed : null;
+  useSpoken(mine && mine.refused !== null && redact(undoRefusedWords(mine.refused, mine.whole)));
+  const askedUndo = useUndoneSaid(line.undone);
   // The phone has no read-only host of its own: the connection says it all.
   const canChange = canChangeBots(state.connection);
   const yesTo = useYesToChange();
   // `withoutAsking`: the person's yes to Undo of a move back to an agent that decides that itself.
   const undo = (withoutAsking?: string) => {
+    askedUndo(true);
     setPressed({ id, refused: null });
     const stamp = gatewayStamp(state.connection);
     void send(
@@ -117,14 +153,16 @@ export function BotLine({
     ).then(
       // A routine's Undo stays under way until its line says it is undone, as the desktop's does.
       () => !routine && setPressed(null),
-      (error: unknown) =>
+      (error: unknown) => {
+        askedUndo(false);
         setPressed({
           id,
           refused: error instanceof Error ? error.message : String(error),
           // Pressing it again may work: once what is in a routine's way is deleted, or as it is.
           again: routine ? refusedUndoBlocked(error) : refusedUndoUnfinished(error),
           at: Date.now(),
-        }),
+        });
+      },
     );
   };
   if (line.kind === "bot-made") {
@@ -181,8 +219,8 @@ export function BotLine({
         testID="skill-line"
         style={{
           minHeight: TOUCH.taskRow,
-          flexDirection: "row",
-          alignItems: "center",
+          flexDirection: stack ? "column" : "row",
+          alignItems: stack ? "flex-start" : "center",
           gap: S["space-2"],
           paddingHorizontal: 14,
         }}
@@ -328,6 +366,99 @@ export function BotLine({
   );
 }
 
+// A virtualized row can go away and come back while Undo is out. Keep the answer for this
+// opening of the chat, and share the pending press even if the chat itself reopens.
+type SettingPresses = Map<string, Store<LineUndo | null>>;
+const presses = new WeakMap<object, SettingPresses>();
+
+function settingPresses(owner: object): SettingPresses {
+  const held = presses.get(owner);
+  if (held) return held;
+  const made: SettingPresses = new Map();
+  presses.set(owner, made);
+  return made;
+}
+
+export function SettingChangeLine({
+  change,
+  text,
+  taskKey,
+  connection,
+  opened,
+}: {
+  change: NonNullable<TranscriptItem["settingChange"]>;
+  text: string;
+  taskKey: string;
+  connection: ConnectionState;
+  opened: GatewayStamp;
+}) {
+  const { client, send, redact } = useRuntime();
+  const { changeId } = change;
+  const key = JSON.stringify([opened.gatewayId, opened.target, changeId]);
+  const out = settingPresses(client);
+  const here = settingPresses(opened);
+  const press = out.get(key) ?? here.get(changeId) ?? createStore<LineUndo | null>(null);
+  // Undoing a newer change can make this one current again, without its old refusal.
+  if (change.replaced) here.delete(changeId);
+  else here.set(changeId, press);
+  const pressed = useSyncExternalStore(press.subscribe, press.get);
+  const shows = settingChangeShows(change, change.replaced ? null : pressed, connection);
+  useSpoken(shows.refused !== null && redact(undoRefusedWords(shows.refused, pressed?.whole)));
+  const askedUndo = useUndoneSaid(change.undone);
+  const undo = () => {
+    const changeIn = (state: ClawtrateState) =>
+      state.transcripts[taskKey]?.items.find((item) => item.settingChange?.changeId === changeId)
+        ?.settingChange;
+    const now = client.store.get();
+    const current = changeIn(now);
+    if (
+      out.has(key) ||
+      !sameStamp(opened, now.connection) ||
+      !current ||
+      !settingChangeShows(current, press.get(), now.connection).undo
+    )
+      return;
+    out.set(key, press);
+    askedUndo(true);
+    press.set({ refused: null });
+    // The change can be replaced and become current again while its row is off screen.
+    let finished = false;
+    const stop = client.store.subscribe((state) => {
+      if (sameStamp(opened, state.connection) && changeIn(state)?.replaced) lose(null);
+    });
+    void send({ type: "undoSetting", changeId, stamp: opened }).then(
+      () => finish(null),
+      (error: unknown) => lose(settingUndoRefusal(error)),
+    );
+    function lose(result: LineUndo | null) {
+      askedUndo(false);
+      finish(result);
+    }
+    function finish(result: LineUndo | null) {
+      if (finished) return;
+      finished = true;
+      stop();
+      out.delete(key);
+      press.set(result);
+    }
+  };
+  return (
+    <Frame words={text} refused={shows.refused} whole={pressed?.whole} redact={redact}>
+      {shows.undo && sameStamp(opened, connection) && (
+        <Buttons>
+          <Button
+            testID="setting-change-undo"
+            label={UNDO}
+            spoken={`${UNDO}: ${text.split("\n")[0]}`}
+            small
+            onPress={undo}
+          />
+        </Buttons>
+      )}
+    </Frame>
+  );
+}
+
 const centred = { textAlign: "center" } as const;
 
 /** The time, a minute at a time while `on`: a removed routine's Undo goes at its line's `until`. */
@@ -345,15 +476,17 @@ function useMinuteClock(on: boolean): number {
 function Frame({
   words,
   refused,
+  whole,
   redact,
   children,
 }: {
   words: string;
   refused: string | null;
+  whole?: boolean | undefined;
   redact: (text: string) => string;
   children: ReactNode;
 }) {
-  const said = redact(refused === null ? words : `${words} ${undoRefusedWords(refused)}`);
+  const said = redact(refused === null ? words : `${words} ${undoRefusedWords(refused, whole)}`);
   return (
     <View
       testID="bot-line"

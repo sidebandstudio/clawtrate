@@ -25,6 +25,7 @@ import {
   isTailscaleHost,
   Line,
   OtherWays,
+  SshChoices,
   THIS_WINDOW,
   useEnterLink,
   useOpenOtherComputer,
@@ -464,13 +465,18 @@ export function RunStopped({
   words,
   titleId,
   onAgain,
+  onCheck,
+  onConnected,
 }: {
   words: StopWords;
   titleId: string;
   onAgain: () => void;
+  onCheck: (target: string) => void;
+  onConnected?: (() => void) | undefined;
 }) {
   const infoId = useId();
   const { button } = words;
+  const offersCode = words.checkSsh || words.byCode;
   const oneLine = !words.line && !words.code && !button;
   return (
     <ul className="fr-card">
@@ -498,11 +504,15 @@ export function RunStopped({
             {words.code && <Code line={words.code} />}
             {button && (
               <div className="fr-acts">
-                <Button primary onClick={onAgain}>
+                {offersCode && (
+                  <SshChoices target={words.checkSsh} onCheck={onCheck} onConnected={onConnected} />
+                )}
+                <Button primary={!words.byCode} onClick={onAgain}>
                   {W[button]}
                 </Button>
               </div>
             )}
+            {button && offersCode && <p className="fr-line">{W.codeRequiresApp}</p>}
             {words.others && <OtherWays others={words.others} />}
           </div>
         </div>
@@ -705,6 +715,11 @@ export function WhereBotsLive({
                   words={words}
                   titleId="machine-run-title"
                   onAgain={() => add(shown.name)}
+                  onCheck={(name) => {
+                    clear();
+                    setView({ at: "add", name });
+                  }}
+                  onConnected={adding ? close : undefined}
                 />
               </>
             ) : (

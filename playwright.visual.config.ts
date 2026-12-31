@@ -26,9 +26,13 @@ if (PICTURES !== undefined && PICTURES !== "capture")
 /**
  * The specs whose words differ by system, so their text records are kept per system, under
  * visual/baselines/<platform>/. picture-zoom's picture is drawn on a canvas in the system's
- * sans-serif font, and its size in kilobytes is in the words.
+ * sans-serif font, and its size in kilobytes is in the words. The shortcuts sheet names the keys as
+ * the system does.
  */
-export const SYSTEM_RECORDS = ["visual/picture-zoom.visual.spec.ts"];
+export const SYSTEM_RECORDS = [
+  "visual/picture-zoom.visual.spec.ts",
+  "visual/shortcuts.visual.spec.ts",
+];
 
 // The website specs open local files directly and need no desktop build or server.
 const SITE_ONLY = process.env.CLAWTRATE_VISUAL_SITE_ONLY === "true";

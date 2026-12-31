@@ -55,11 +55,11 @@ import {
   workFileForSave,
 } from "@clawtrate/engine-client";
 import { shownComputer } from "@clawtrate/engine/computer-name";
-import { isDeviceName, NO_PHONE_HOST } from "@clawtrate/engine/wire";
+import { isDeviceName, NO_PHONE_HOST, NO_SUCH_DEVICE } from "@clawtrate/engine/wire";
 import { createHash } from "node:crypto";
 import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
-import { cancelledDevices, NO_SUCH_DEVICE, revokeCancelled } from "./cancelled-devices.ts";
+import { cancelledDevices, revokeCancelled } from "./cancelled-devices.ts";
 import { asksForLan } from "./held-back.ts";
 import { showsKey } from "./key-way.ts";
 import { lanSocket, waysIn, type LanWays, type Missed } from "./lan-way.ts";
@@ -810,9 +810,13 @@ export function botHome(
   kind: NonNullable<BotHome["kind"]>,
   current: boolean,
   state: ClawtrateState,
+  gaveUp = false,
 ): BotHome {
   const { connection, discovery, engineUpdate, bots, cantMakeBots, tasksByBot, sidebar } = state;
   const connected = connection.status === "connected" && connection.gatewayId !== null;
+  // A restart no try waits for any more isn't said: the computer is offline, with Retry.
+  const unawaited =
+    engineUpdate?.phase === "restarting" && (gaveUp || connection.status === "error");
   const { tasksRead } = discovery;
   const read =
     tasksRead?.gatewayId === connection.gatewayId &&
@@ -825,8 +829,9 @@ export function botHome(
     connected,
     gatewayId: connection.gatewayId,
     ...(connected && read && { tasksRead: true as const }),
+    ...(connected && { canOperate: connection.canOperate }),
     ...(connected && connection.serverVersion && { engineVersion: connection.serverVersion }),
-    ...(engineUpdate && { engineUpdate }),
+    ...(engineUpdate && !unawaited && { engineUpdate }),
     ...(sidebar && { sidebar }),
     ...(cantMakeBots && { cantMakeBots }),
     bots: connected ? bots : bots.map(savedBot),
@@ -1110,9 +1115,12 @@ export async function pairByCode(options: {
       showsT3Code: true,
       showsDrafts: true,
       showsNeedsPlan: true,
+      showsWidgets: true,
       readsProgress: true,
+      showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
+      readsRoutineFiles: true,
       here,
       waits: true,
       pair: { code, name: deviceName },
@@ -1510,6 +1518,7 @@ export async function withOtherComputer(
           "code",
           remote === focused,
           own,
+          remote.wait?.gaveUp !== undefined,
         ),
         ownName: ownName(remote.kept),
         ...(own.connection.gatewayId === null && engineId !== undefined && { engineId }),
@@ -1708,9 +1717,12 @@ export async function withOtherComputer(
       showsT3Code: true,
       showsDrafts: true,
       showsNeedsPlan: true,
+      showsWidgets: true,
       readsProgress: true,
+      showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
+      readsRoutineFiles: true,
       liveness: true,
     });
     const remote: Remote = {
@@ -2222,8 +2234,7 @@ export async function withOtherComputer(
         apply(command) {
           if (command.type === "openSession") {
             if (command.preview !== true) held.reading = command.key;
-            // Left, and kept only for the way back.
-            else if (command.spare && held.reading === command.key) held.reading = null;
+            else if (held.reading === command.key) held.reading = null;
           } else if (command.type === "closeSession" && held.reading === command.key)
             held.reading = null;
           return held.inner.apply(command);

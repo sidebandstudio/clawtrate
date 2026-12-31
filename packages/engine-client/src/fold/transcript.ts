@@ -15,6 +15,7 @@ import {
   cleanLine,
   cutText,
   emptyActivity,
+  guessKind,
   type EngineLine,
   type InterSessionMessage,
   isDrawnPictureSize,
@@ -51,13 +52,14 @@ import type {
   Call,
   Brief,
   BotChangesSaid as WireChangesSaid,
+  BotRules,
   Message,
   Task,
   TaskFile,
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { RESTARTED_LINE, ROUTINE_SCHEDULE_KINDS } from "@clawtrate/engine/wire";
+import { RESTARTED_LINE, ROUTINE_SCHEDULE_KINDS, saidInto } from "@clawtrate/engine/wire";
 import { scheduleOf } from "../schedule.ts";
 import {
   answeredByStanding,
@@ -86,19 +88,31 @@ const ROLES: Record<string, TranscriptItem["role"]> = {
   system: "system",
 };
 
+export const ownDocument = (message: Message, file: TaskFile) =>
+  message.role === "person" &&
+  senderOf(message) === null &&
+  (!message.from || message.from.you) &&
+  !message.writerUnknown &&
+  !message.cantChange &&
+  message.handed !== false &&
+  !isShownPictureType(file.type) &&
+  file.type !== "application/vnd.clawtrate.page" &&
+  (file.type === "application/pdf" ||
+    !["audio", "video", "picture"].includes(guessKind(file.name)));
+
 /** The files a person sent with a message, as a screen draws them. */
-const attachmentsOf = (message: Message) =>
+const attachmentsOf = (message: Message, delivered: boolean) =>
   message.files.map((file) => ({
     fileName: file.name,
     mimeType: file.type,
     sizeBytes: file.size,
-    // Only for a picture drawn from a smaller copy: any other is held whole as it is drawn.
-    ...(isShownPictureType(file.type) && isReducedPictureSize(file.size) && { fileId: file.id }),
+    ...(((delivered && ownDocument(message, file)) ||
+      (isShownPictureType(file.type) && isReducedPictureSize(file.size))) && { fileId: file.id }),
   }));
 
 /**
- * The threads a person linked in a message, each as the engine served it: a message folded from
- * a live event keeps the state it was sent with until the task is opened again.
+ * The threads a person linked in a message, each as the engine served it: one said to be archived
+ * or gone opens again once its task is listed (`staticFoldOf`).
  */
 const linksOf = (message: Message): SentThreadLink[] =>
   message.links.map(({ taskId, name, state }) => ({
@@ -200,6 +214,8 @@ function changesSaid(said: WireChangesSaid): BotChangesSaid {
  */
 function drawnLine(line: NonNullable<Message["line"]>, messageId: string): EngineLine | null {
   switch (line.kind) {
+    case "branched-from":
+      return line;
     case "fresh-start":
       return {
         kind: line.kind,
@@ -341,7 +357,7 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       };
     }
     case "routine-changed": {
-      const { checkInId, name, change, until, kinds, undone } = line;
+      const { checkInId, changeId, name, change, until, kinds, undone } = line;
       const kept = until === undefined ? {} : { until };
       // Only kinds this build names: a newer engine's other kinds say the change as before.
       const named =
@@ -350,7 +366,17 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         ROUTINE_SCHEDULE_KINDS.includes(kinds.to)
           ? { kinds: { from: kinds.from, to: kinds.to } }
           : {};
-      return { kind: line.kind, checkInId, messageId, name, change, ...kept, ...named, undone };
+      return {
+        kind: line.kind,
+        checkInId,
+        changeId,
+        messageId,
+        name,
+        change,
+        ...kept,
+        ...named,
+        undone,
+      };
     }
     case "accounts-ended": {
       const { name, device, mark, works, answered } = line;
@@ -708,6 +734,9 @@ const settingChangeOf = ({
   settingChange: {
     changeId,
     setting: settingId(setting),
+    ...(setting.startsWith("agent-install:") && {
+      installAgent: setting.slice("agent-install:".length),
+    }),
     undone,
     replaced: replacedBy !== undefined,
     ...(yours !== undefined && { yours }),
@@ -786,12 +815,14 @@ function itemOf(
   handedAnswer?: Message,
   went?: number,
   threadOf?: string,
+  branchable = false,
 ): TranscriptItem {
   const wentAt = went !== undefined && went > message.createdAt ? went : undefined;
   const known = items.get(message);
   const words = known?.blocks[0];
   if (
     known !== undefined &&
+    (known.branchable === true) === branchable &&
     (known.brief === true) === brief &&
     known.followsCall === followsCall &&
     known.wentAt === wentAt &&
@@ -837,8 +868,9 @@ function itemOf(
     ...(sender === "check-in" && message.checkInId !== null && { routineId: message.checkInId }),
     ...whoseOf(message),
     ...(message.directInstruction === true && { directInstruction: true as const }),
+    ...(branchable && { branchable: true }),
     ...(brief ? { brief: true as const } : {}),
-    ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
+    ...(message.files.length > 0 ? { attachments: attachmentsOf(message, sender === null) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
     ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
@@ -921,7 +953,7 @@ function inTime(shown: TranscriptItem[], more: readonly TranscriptItem[]): Trans
 }
 
 /** A bot by its id and name, as the state lists it. */
-type Named = { id: string; name: string };
+type Named = { id: string; name: string; rules?: BotRules };
 
 /**
  * A message another bot sent this task's bot (`message_bot`), as the cards draw a message from
@@ -963,7 +995,9 @@ function incomingOf(
 }
 
 /** The tasks the state lists, by their bot's id, each by its key: its id. */
-type Listed = Readonly<Record<string, readonly { key: string; status?: TaskStatus }[]>>;
+type Listed = Readonly<
+  Record<string, readonly { key: string; status?: TaskStatus; title?: string }[]>
+>;
 
 /** The task's run is still to end, as the list says it. */
 export const isGoing = (status: TaskStatus | undefined): boolean =>
@@ -1164,7 +1198,7 @@ function outgoing(
     leftAt: message.createdAt,
     createdAt: message.createdAt,
     error: null,
-    attachments: attachmentsOf(message),
+    attachments: attachmentsOf(message, false),
     ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
     ...(message.replyTo && {
@@ -1481,8 +1515,12 @@ function foldTurn(
   started: (item: WorkItem) => string | null,
   sentAgain = false,
   onNo?: Run["endedOnNo"],
+  sendsAgain?: number,
 ): Run {
-  const from = [work, requests, reply, messagedList, startedList, limit, gave, sentAgain, onNo];
+  const from = [
+    ...[work, requests, reply, messagedList, startedList, limit, gave, sentAgain, onNo],
+    sendsAgain,
+  ];
   const prev = folded.get(turn);
   if (prev !== undefined && alike(prev.from, from)) return prev.run;
   const made = runOf(turn, work, requests, reply, messaged, started);
@@ -1491,6 +1529,7 @@ function foldTurn(
     ...(limit === undefined ? {} : { turnLimit: limit }),
     ...(gave ? { gaveBack: true as const } : {}),
     ...(sentAgain ? { sentAgain: true as const } : {}),
+    ...(sendsAgain === undefined ? {} : { sendsAgain }),
     ...(onNo === undefined ? {} : { endedOnNo: onNo }),
   };
   folded.set(turn, { from, run });
@@ -1564,11 +1603,13 @@ function staticFoldOf(
   // The runs each message started: more than one where a run was tried again.
   const startedBy = new Map<string, string[]>();
   // Until a run ends, its words can still turn out to be progress.
+  const finished = new Set<string>();
   const ended = new Set<string>();
   for (const { id, messageId, status } of record.turns) {
     const runs = startedBy.get(messageId);
     if (runs) runs.push(id);
     else startedBy.set(messageId, [id]);
+    if (status === "finished") finished.add(id);
     if (status !== "running" && status !== "queued") ended.add(id);
   }
   // By run, the message whose thread the person last wrote in to it: its answers go there too.
@@ -1576,6 +1617,8 @@ function staticFoldOf(
   // What the ids the messages here were sent under begin with: of one that is another sent again,
   // what that one's are known by (`sendAgainPrefix`).
   const sentUnder = new Set<string>();
+  // The runs the person said more into, or answered a question of.
+  const saidMore = new Set<string>();
 
   const brief = briefOf(record);
   const running = record.turns.find((turn) => turn.status === "running");
@@ -1604,6 +1647,7 @@ function staticFoldOf(
         if (message.status === "streaming") storedStreamingByTurn.set(message.turnId, message);
       }
       if (message.status === "steered") lastSteerByTurn.set(message.turnId, message);
+      if (message.role === "person") saidMore.add(message.turnId);
     }
 
     // An answer to a question goes on in the thread of the run that asked.
@@ -1642,15 +1686,36 @@ function staticFoldOf(
         answerOf(turnIndexes.requestByKey, message),
         handed.get(message.id),
         wentTo(message, startedAt.get(message.id), shown.at(-1)),
+        message.role !== "bot" || message.turnId === null || message.text.trim() === ""
+          ? undefined
+          : // Said right after the question, it stays there, whatever the run does next.
+            (message.thread?.messageId ??
+              (!message.progress && ended.has(message.turnId)
+                ? threadByTurn.get(message.turnId)
+                : undefined)),
         message.role === "bot" &&
+          message.status === "whole" &&
+          !message.file &&
           !message.progress &&
-          message.turnId !== null &&
+          !message.importedReply &&
+          !message.fromTask &&
           message.text.trim() !== "" &&
-          ended.has(message.turnId)
-          ? threadByTurn.get(message.turnId)
-          : undefined,
+          (message.turnId === null || finished.has(message.turnId)),
       );
-      shown.push(item);
+      const line = item.engineLine;
+      if (line?.kind === "branched-from" && record.task) {
+        const source = tasks[record.task.botId]?.find((each) => each.key === line.taskId);
+        const state = source ? "open" : line.state === "open" ? "unlisted" : line.state;
+        shown.push({ ...item, engineLine: { ...line, state, title: source?.title ?? line.title } });
+      } else if (item.links?.some((link) => link.state === "archived" || link.state === "gone")) {
+        const links = item.links.map((link) =>
+          (link.state === "archived" || link.state === "gone") &&
+          listedIndex.ownerByTask.has(link.key)
+            ? { ...link, state: "open" as const }
+            : link,
+        );
+        shown.push({ ...item, links });
+      } else shown.push(item);
       drawn.add(item.id);
     }
   }
@@ -1658,6 +1723,16 @@ function staticFoldOf(
   const messaged = (item: WorkItem) =>
     messagedOf(item, record.task, botNames, listedIndex, repliedFrom);
   const started = (item: WorkItem) => startedOf(item, record.task, listedIndex);
+
+  /** How many messages go with `messageId` when it is sent again; undefined for it alone. */
+  const sendsWith = (messageId: string): number | undefined => {
+    const attempts = startedBy.get(messageId) ?? [];
+    const first = record.messages[messageFirstIndex.get(messageId) ?? -1];
+    if (first === undefined || !attempts.some((id) => saidMore.has(id))) return undefined;
+    const went = (id: string) => sentUnder.has(sendAgainPrefix(id));
+    const { length } = saidInto(first, new Set(attempts), record.messages, went);
+    return length > 1 ? length : undefined;
+  };
 
   const staticRuns: Run[] = [];
   const gaveBackByTurn: boolean[] = [];
@@ -1686,6 +1761,10 @@ function staticFoldOf(
     const sentAgain =
       (turn.status === "failed" || turn.status === "stopped") &&
       sentUnder.has(sendAgainPrefix(turn.messageId));
+    const sendsAgain =
+      (turn.status === "failed" || turn.status === "stopped") && !sentAgain
+        ? sendsWith(turn.messageId)
+        : undefined;
     gaveBackByTurn.push(gave);
     messagedByTurn.push(messagedList);
     startedByTurn.push(startedList);
@@ -1704,6 +1783,7 @@ function staticFoldOf(
           started,
           sentAgain,
           endedOnNo(turn, work, reqs, record.messages),
+          sendsAgain,
         ),
         turn,
         repliesByTurn.get(turn.id) ?? [],
@@ -1714,13 +1794,14 @@ function staticFoldOf(
   const botId = record.task?.botId ?? null;
   const questions: Transcript["questions"] = [];
   const approvals: Transcript["approvals"] = [];
+  const rules = record.requests.length ? bots.find((bot) => bot.id === botId)?.rules : undefined;
   for (let i = 0; i < record.requests.length; i += 1) {
     const req = record.requests[i]!;
     if (answeredByStanding(req)) continue;
     const kind = drawnAs(req);
     if (kind === "question") questions.push(questionCard(req));
     else if (kind === "approval") {
-      const card = approvalCard(req, botId);
+      const card = approvalCard(req, botId, rules);
       // One the engine's restart closed says so, and only that one (`closedByRestart`).
       const reason = req.closedByRestart ? "engine-restarted" : req.unanswered ? "run-ended" : null;
       approvals.push(reason === null ? card : { ...card, reason });
@@ -1825,6 +1906,16 @@ export function transcriptOf(
         sf.repliesByTurn.get(turn.id) ?? [],
       );
     }
+  }
+
+  const { trying } = held;
+  if (trying !== undefined) {
+    const { turnId, attempt, of, reason = null } = trying;
+    runs = runs.map((run) =>
+      run.id === turnId && !isTerminal(run.state)
+        ? { ...run, retry: { attempt, of, reason } }
+        : run,
+    );
   }
 
   // The turn writing now: one that has not ended, whether or not its text came whole.

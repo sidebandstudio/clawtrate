@@ -552,7 +552,7 @@ describe("#4168: a bot that asks waits for the person's yes before a call", () =
   });
 });
 
-it("#4325: files go with no message to a bot that works on another computer, and nobody is asked", async () => {
+it("#4325: a computer that has not said it takes bot files gets none, and nobody is asked", async () => {
   for (const permissions of ["ask", "full"] as const) {
     const e = await engine(permissions);
     writeFileSync(join(e.root, "ada", "tides.csv"), "6:12,low");
@@ -1062,7 +1062,7 @@ describe("#4320: a tool a bot asks about before each use", () => {
       const most = { taskId, name, type: "text/plain", size: MAX_TASK_FILE_BYTES / 2, hash: name };
       expect(e.commit("file.send", most).receipt.status).toBe("accepted");
     }
-    const full = refused("This task has no room for more files.");
+    const full = refused("This chat can't take more files. Send it in a new task.");
     expect(await e.call("send_file", { path: "tides.txt" })).toEqual(full);
     expect(e.cards()).toEqual([]);
   });

@@ -3,7 +3,8 @@
 // covers what its card asked for: one given for looking (`can_use_mac` 2) is gone once the level
 // goes up, and one given for control (1) stays through View only, for Undo. Going to View and
 // control clears every yes, so the next use of the Mac asks.
-import type { Decider, NewEvent, Projector, StateView, Turn } from "../types.ts";
+import { settingRefusal } from "../setting-refusal.ts";
+import type { Decider, NewEvent, Payload, Projector, StateView, Turn } from "../types.ts";
 import type { MacLevel } from "../wire/frames.ts";
 import { macAccessWritten, macLevelOf, onThisMac } from "./mac-access.ts";
 import { SETTING_CHANGED_SINCE, SETTING_NOTHING_TO_UNDO } from "./own-settings.ts";
@@ -24,12 +25,9 @@ export const MAC_LEVEL_WORDS = {
   line: (name: string) => `${name} changed itself to View only in Computer use.`,
   cantHere: "This bot can't use this Mac.",
   onlyThePerson:
-    "You can't ask for this here. Only the person can choose View and control for you, in " +
-    "Settings, under Computer use. Tell them where it is. Nothing was changed.",
+    "This run can't ask for control. Only the person can allow it. Nothing was changed.",
   onlyTheOwner:
-    "Only the owner can change what you may do on this Mac, and this run has words in it that " +
-    "aren't known to be theirs. They can change it in Settings › Computer use. Nothing was " +
-    "changed.",
+    "Only the owner can allow control, and this run includes words that may be someone else's. Nothing was changed.",
   given:
     "The person chose View and control for you. Your next use of the Mac asks them once more " +
     "before it starts.",
@@ -79,14 +77,18 @@ function levelTo(
 }
 
 /** Why the turn's bot can't put its card for control up now; undefined when it can. */
-export function macControlRefusal(state: StateView, turn: Turn): string | undefined {
-  if (!goesOn(state, turn)) return MAC_LEVEL_WORDS.stopped;
+export function macControlRefusal(
+  state: StateView,
+  turn: Turn,
+): { refused: string; refusedDetail?: Payload } | undefined {
+  if (!goesOn(state, turn)) return { refused: MAC_LEVEL_WORDS.stopped };
   const bot = onThisMac(state, state.task(turn.taskId)!.botId);
-  if (bot === undefined) return MAC_LEVEL_WORDS.cantHere;
-  if (!bot.macViewOnly) return MAC_LEVEL_WORDS.changed;
-  if (!personWroteTurn(state, turn)) return MAC_LEVEL_WORDS.onlyThePerson;
-  if (state.macControlCard(bot.id) !== undefined) return MAC_LEVEL_WORDS.waiting;
-  if (state.macControlRefused(turn.taskId)) return MAC_LEVEL_WORDS.saidNo;
+  if (bot === undefined) return { refused: MAC_LEVEL_WORDS.cantHere };
+  if (!bot.macViewOnly) return { refused: MAC_LEVEL_WORDS.changed };
+  if (!personWroteTurn(state, turn))
+    return settingRefusal(MAC_LEVEL_WORDS.onlyThePerson, { part: "mac-level" });
+  if (state.macControlCard(bot.id) !== undefined) return { refused: MAC_LEVEL_WORDS.waiting };
+  if (state.macControlRefused(turn.taskId)) return { refused: MAC_LEVEL_WORDS.saidNo };
   return undefined;
 }
 

@@ -444,6 +444,12 @@ it("#6661: when a chat with that yes was made is kept", () => {
   expect(enforceState(state).tasksByBot.ada?.[0]).toEqual(chat);
 });
 
+it("#6469: which computer a chat's run is on is kept whole, the engine's own as null", () => {
+  const chats = [{ runningOn: "0b7c1d52-6f3e-4a8e-9a41-2f6d3c9e7b10" }, { runningOn: null }, {}];
+  const state = { tasksByBot: { ada: chats } } as unknown as ClawtrateState;
+  expect(enforceState(state).tasksByBot.ada).toEqual(chats);
+});
+
 it("#4657: a chat's own yes to the Mac is kept", () => {
   const state = { tasksByBot: { ada: [{ mayUseMac: true }] } } as unknown as ClawtrateState;
   expect(enforceState(state).tasksByBot.ada?.[0]?.mayUseMac).toBe(true);

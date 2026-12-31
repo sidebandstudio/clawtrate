@@ -3,6 +3,7 @@
 // its button calls (`computer-requests.ts`). The app decides what it does: these tools only ask and
 // word its answer. Only the owner's own words in a running turn let a call ask at all.
 import { z } from "zod";
+import { settingRefusal } from "../setting-refusal.ts";
 import { notAdded } from "../computer-stop-words.ts";
 import {
   APPS_COMPUTER,
@@ -21,13 +22,17 @@ import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
 /** Every sentence of these tools. A name in them is the app's, as the engine checked it. */
 export const COMPUTERS_WORDS = {
-  noApp: (mac: string | undefined) => `Open ${on(mac)} to see your computers.`,
-  olderApp: (mac: string | undefined) => `Update ${on(mac)} to see your computers.`,
-  /** A list changes nothing, so it can be asked for again as it is. */
-  listGone: (mac: string | undefined) => `${On(mac)} closed before it answered. Try again.`,
+  noApp: (mac: string | undefined) =>
+    mac
+      ? `The computer list in Clawtrate on ${mac} is unavailable.`
+      : "The original app’s computer list is unavailable.",
+  olderApp: (mac: string | undefined) =>
+    mac
+      ? `This version of Clawtrate on ${mac} can't list computers in chat.`
+      : "That version of Clawtrate can't list computers in chat.",
+  listGone: (mac: string | undefined) => `${On(mac)} closed before it answered.`,
   gone: (mac: string | undefined) =>
-    `${On(mac)} closed before it answered, so it isn't known whether that happened. ` +
-    "Call list_computers before you try again.",
+    `${On(mac)} closed before it answered, so it isn't known whether that happened.`,
   /**
    * As for an email's card: `computer` is the engine's computer. With the owner's app open there,
    * that app marks a device; else the device asks for a code itself.
@@ -237,6 +242,17 @@ function refusalOf(answer: ComputerAnswer, mac: string | undefined): string | un
   return COMPUTERS_WORDS.notAllowed(mac);
 }
 
+/** Only the app that lacks the action can offer its own update. */
+export function unavailableComputerApp(
+  outcome: Extract<ComputerOutcome, { kind: "no-app" }>,
+  list = false,
+) {
+  const words = list ? COMPUTERS_WORDS : COMPUTER_NAME_WORDS;
+  if (!outcome.older) return words.noApp(outcome.mac);
+  const reason = words.olderApp(outcome.mac);
+  return outcome.app ? settingRefusal(reason, { place: "updates", app: outcome.app }) : reason;
+}
+
 /** The outcome's answer, or the tool's refusal for every other end, `gone` once the app has gone. */
 export function answerOf(
   outcome: ComputerOutcome,
@@ -244,9 +260,7 @@ export function answerOf(
 ): { answer: ComputerAnswer; mac: string | undefined } {
   switch (outcome.kind) {
     case "no-app":
-      return refuse(
-        outcome.older ? COMPUTERS_WORDS.olderApp(outcome.mac) : COMPUTERS_WORDS.noApp(outcome.mac),
-      );
+      return refuse(unavailableComputerApp(outcome, true));
     case "unknown-id":
       return refuse(COMPUTERS_WORDS.listAgain);
     case "gone":
@@ -272,8 +286,9 @@ export const listComputers = defineTool({
     "in Computers: each one's id and name, whether it is connected, and how it was added. When the " +
     "computer they use Clawtrate on is the one you run on, it also names computers found there " +
     "that aren't added yet. Call it only when the person asks about their computers. It changes nothing. Two things there only " +
-    "the person does, on a computer's page in Settings › Computers: Bring your bots over, with " +
-    "its Stop and Undo while it is open, and Verify with Tailscale. They paste a setup code " +
+    "the person does, on a computer's page in Settings › Computers: Bring your bots over, which " +
+    "copies bots of OpenClaw or Hermes and moves none of Clawtrate's, with its Stop and Undo while " +
+    "it is open, and Verify with Tailscale. They paste a setup code " +
     "under Add a computer there.",
   input: {},
   async run(_input, context) {
@@ -360,7 +375,7 @@ export const renameComputer = defineTool({
     // Once sent, its answer is waited for whatever becomes of the run: the app writes one name, and
     // no rename it made goes without its line.
     const outcome = await context.waitsFor(computers.rename(computer, to));
-    if (outcome.kind === "no-app") return refuse(COMPUTER_NAME_WORDS.olderApp(outcome.mac));
+    if (outcome.kind === "no-app") return refuse(unavailableComputerApp(outcome));
     const { answer, mac } = answerOf(outcome, COMPUTERS_WORDS.gone);
     if ("outcome" in answer) return refuse(COMPUTERS_WORDS.notSaved(answer.name, mac));
     if (!("renamed" in answer)) return refuse(COMPUTERS_WORDS.gone(mac));

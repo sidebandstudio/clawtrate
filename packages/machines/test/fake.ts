@@ -26,7 +26,7 @@ export interface Table {
   keepKey?: boolean;
   /** Answers to `run`, by command. */
   run?: Readonly<Record<string, Partial<Answer>>>;
-  /** What `triedKeys` gives, as on Windows; without it the transport has none. */
+  /** What `triedKeys` gives, as on a Mac and on Windows; without it the transport has none. */
   triedKeys?: Partial<Answer>;
   /** What `forward` gives: held at a made-up socket (or the path given), as streams, or failed. */
   forward?: "held" | "streams" | "failed" | { socketPath: string };

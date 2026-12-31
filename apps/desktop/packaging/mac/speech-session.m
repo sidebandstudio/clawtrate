@@ -292,12 +292,12 @@ static const float SPEAKING_LEVEL = 0.30f;
     nextPiece();
 }
 
-- (void)recognized:(NSString *)text final:(BOOL)final error:(NSError *)error nextPiece:(void (^)(void))nextPiece {
+- (void)recognized:(NSString *)text final:(BOOL)final ended:(BOOL)ended error:(NSError *)error nextPiece:(void (^)(void))nextPiece {
     if (_settle) return [self callWords:text final:final error:error nextPiece:nextPiece];
     if (_over && !_words.stopping) return;
     SpeechOutput *output = _output;
     SpeechNext next = SpeechNextListen;
-    if (text) next = [_words piece:text final:final say:^(NSDictionary *line) { [output send:line]; }];
+    if (text) next = [_words piece:text final:final ended:ended say:^(NSDictionary *line) { [output send:line]; }];
     // An error that came with words still ends the piece.
     if (next == SpeechNextListen && error) {
         BOOL silence = [error.domain isEqualToString:@"kAFAssistantErrorDomain"] && error.code == 1110;

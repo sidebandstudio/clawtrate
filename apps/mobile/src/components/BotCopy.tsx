@@ -10,6 +10,8 @@
 import {
   botFileName,
   cleanJob,
+  jobProblem,
+  selectedForCopy,
   copyName,
   fromBase64,
   gatewayStamp,
@@ -36,16 +38,18 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Image, Modal, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Image, Modal, Pressable, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import {
   addNotYetLine,
   asksNotYetFact,
-  cantGoHere,
+  botNotYet,
   notYetOn,
 } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
 import {
   copyOffer,
   defaultCopyName,
+  duplicateReason,
   NAME_LABEL,
   unconfirmedLine,
 } from "../../../../packages/ui/src/bots/copy-words.ts";
@@ -68,7 +72,7 @@ import {
   settingsRow,
   sizeRefusal,
 } from "../../../../packages/ui/src/bots/file-words.ts";
-import { JOB_PROMPT, JOB_ROW, jobGiven } from "../../../../packages/ui/src/bots/setup-ask.ts";
+import { JOB_PROMPT, JOB_ROW } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import type { PickedFile } from "../host/pickers.ts";
@@ -85,7 +89,7 @@ import { useSheetAnimation } from "./motion.ts";
 import { ScreenFrame } from "./ScreenFrame.tsx";
 import { HoldStackBack } from "./SwipeBack.tsx";
 import { SheetHeader } from "./SheetHeader.tsx";
-import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
+import { Button, SHEET_TURNS, Txt, useSpoken, foldState } from "./ui.tsx";
 
 type Send = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
 
@@ -345,7 +349,9 @@ function Sheet({
         }}
         action={{ testID: `${id}-send`, busy, ...action }}
       />
-      <ScrollView
+      <KeyboardAwareScrollView
+        enabled={id === "import"}
+        bottomOffset={S["space-3"]}
         testID={`${id}-body`}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
@@ -355,7 +361,7 @@ function Sheet({
         }}
       >
         {children}
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </ScreenFrame>
   );
   if (onStack) return body;
@@ -390,6 +396,7 @@ function NameField({
   onSubmit?: () => void;
 }) {
   const { c } = useTheme();
+  useSpoken(error);
   return (
     <View style={{ gap: S["space-2"] }}>
       <Txt size={S["text-sm"]} color="text-faint">
@@ -436,7 +443,7 @@ export function DuplicateSheet({
   onClose,
 }: {
   state: ClawtrateState;
-  bot: Pick<Bot, "id" | "name" | "permissions">;
+  bot: Bot;
   /** `open`: the copy, once it is made. */
   onClose: (open: string | null) => void;
 }) {
@@ -459,9 +466,16 @@ export function DuplicateSheet({
     close.current = onClose;
   });
   const named = copyName(name);
-  // The copy would ask before changes as this one does, where its agent can't yet.
-  const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider;
-  const notYet = cantGoHere(state.accounts, bot, agent);
+  const machine = state.workMachines?.find((each) => each.id === bot.worksOn);
+  const here = state.bots.find((each) => each.id === bot.id);
+  const notYet =
+    !here || here.worksOn !== bot.worksOn || here.botSequence !== bot.botSequence
+      ? `${bot.name} changed. Close this sheet and open Duplicate again.`
+      : (duplicateReason(here, state.connection, state.workMachines) ??
+        (here.permissions === "ask" || machine?.asksNotYet?.limited
+          ? botNotYet(state, here)
+          : null));
+  const [selection] = useState(() => selectedForCopy(bot, state.connection.gatewayId));
   const ended = (outcome: BotCopyOutcome) => {
     if (!live.current) return;
     if (outcome.kind === "made") return close.current(outcome.plan.botId);
@@ -483,7 +497,16 @@ export function DuplicateSheet({
   const duplicate = () => {
     if (named === null || phase !== "form" || refusedName || notYet !== null) return;
     setPhase("making");
-    send({ type: "duplicateBot", botId: bot.id, stamp, name: named, copy: [], job: "" }).then(
+    send({
+      type: "duplicateBot",
+      botId: bot.id,
+      ...(selection.source && { source: selection.source }),
+      ...(bot.worksOn && { worksOn: bot.worksOn }),
+      stamp,
+      name: named,
+      copy: [],
+      job: "",
+    }).then(
       ended,
       // No outcome came back: nothing says the copy wasn't made, so nothing is sent again.
       () => ended({ kind: "unconfirmed", name: named, listed: null, botId: null }),
@@ -514,6 +537,9 @@ export function DuplicateSheet({
         }}
         onSubmit={duplicate}
       />
+      {machine && !notYet && (
+        <Txt color="text-muted">{redact(`The copy will also work on ${machine.name}.`)}</Txt>
+      )}
     </Sheet>
   );
 }
@@ -548,7 +574,7 @@ function Unfold({ id, title, lines }: { id: string; title: string; lines: readon
       <Pressable
         testID={`${id}-toggle`}
         accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
+        {...foldState(open)}
         onPress={() => setOpen((was) => !was)}
         style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: TOUCH.taskRow }}
       >
@@ -596,6 +622,15 @@ export function ImportSheet({
     [],
   );
   const offer = copyOffer(state.connection);
+  const failed =
+    phase.at === "choose"
+      ? phase.refused && `${REFUSED_LEAD} ${refusedRest(phase.refused)}`
+      : phase.at === "review"
+        ? phase.note
+        : phase.at === "unconfirmed"
+          ? phase.line
+          : null;
+  useSpoken(failed && redact(failed));
 
   // The file read in core's order; nothing of a refused file is used or shown but its reason.
   const choose = async (given?: PickedFile) => {
@@ -663,7 +698,7 @@ export function ImportSheet({
   const add = (chosen: Chosen, check: ImportModelCheck | null, permissions?: "full") => {
     const named = copyName(name);
     const soul = soulOf(chosen.file);
-    if (named === null || (soul === null && !jobGiven(job))) return;
+    if (named === null || (soul === null && jobProblem(job) !== null)) return;
     setPhase({ at: "adding", chosen, check });
     const lost = () =>
       ended(chosen, check, { kind: "unconfirmed", name: named, listed: null, botId: null });
@@ -701,9 +736,9 @@ export function ImportSheet({
     body = (
       <>
         <Txt color="text-muted">{IMPORT_INTRO}</Txt>
-        {phase.refused && (
+        {failed && (
           <Txt testID="import-refused" color="danger" accessibilityRole="alert">
-            {redact(`${REFUSED_LEAD} ${refusedRest(phase.refused)}`)}
+            {redact(failed)}
           </Txt>
         )}
         <Button
@@ -741,7 +776,7 @@ export function ImportSheet({
         offer !== "ready" ||
         check === null ||
         copyName(name) === null ||
-        (soul === null && !jobGiven(job)) ||
+        (soul === null && jobProblem(job) !== null) ||
         (notYet !== null && !free),
       onPress: () => add(chosen, check, notYet === null ? undefined : "full"),
     };

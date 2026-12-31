@@ -252,6 +252,11 @@ export type Routine = {
   fileIds?: string[];
   lostFiles?: number;
   /**
+   * The files themselves: in one routine's read, and in the state only of an app that doesn't read
+   * them as a routine opens, such as the iPhone's, which then has no `fileIds`.
+   */
+  files?: RoutineFile[];
+  /**
    * On an engine several people share, its words are another person's: they can't be changed here,
    * nor the routine run now.
    */
@@ -266,8 +271,8 @@ export type Routine = {
   updatedAt: number | null;
 };
 
-/** A routine as one read gives it, with the files it keeps. The state holds only their ids. */
-export type RoutineWhole = Routine & { files?: RoutineFile[] };
+/** A routine as one read gives it, with the files it keeps. */
+export type RoutineWhole = Routine;
 
 /** The routine with these files, in order, and what the state holds of them. */
 export function withRoutineFiles(
@@ -283,7 +288,7 @@ export function withRoutineFiles(
   };
 }
 
-/** The routine as the state holds it: its files left out, their ids kept. */
+/** The routine as the Mac's state holds it: its files left out, their ids kept. */
 export function withoutRoutineFiles({ files: _, ...routine }: RoutineWhole): Routine {
   return routine;
 }
@@ -325,6 +330,8 @@ export const initialRoutinesState: RoutinesState = {
 };
 
 export type RoutineRun = {
+  /** The local subscription the engine says could not sign in. */
+  signIn?: string;
   jobId: string;
   runId: string | null;
   runAt: number;

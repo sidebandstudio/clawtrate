@@ -256,6 +256,17 @@ describe("the work item a Codex request waits on", () => {
     expect(events.map((event) => event.secret)).toEqual([true, undefined]);
   });
 
+  it("#8339: a question's choices keep what Codex says of each", () => {
+    const options = [{ label: "East", description: "Arrives at 6 pm" }];
+    const question = { id: "q", header: "", question: "Which?", isOther: true, isSecret: false };
+    const questions = [{ ...question, options }];
+    const params = { ...ids, questions, isBlocking: true, autoResolutionMs: null };
+    expect(describeAsk("item/tool/requestUserInput", params)!.parts[0]!.options).toEqual([
+      { id: "1", label: "East", description: "Arrives at 6 pm" },
+      { id: "decline", label: "Skip" },
+    ]);
+  });
+
   it("#5890: a question Codex gives no room for own words says so, and any other doesn't", () => {
     const options = [{ label: " Blue ", description: "" }];
     const question = { id: "q", header: "", question: "Which?", isSecret: false };

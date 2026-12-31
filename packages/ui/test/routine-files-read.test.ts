@@ -285,6 +285,43 @@ it("#6698: a copy is made with the files of the routine it copies, never quietly
   ]);
 });
 
+it("#6698: removing files elsewhere while Copy reads them still requires Leave them out", async () => {
+  const from = routine({ fileIds: IDS });
+  const copy = { ...draftOf(from, 0), name: "Stock copy", from: null };
+  const target = { mode: "new", botId: "otto", from: copy, copyOf: from } as const;
+  const view = await shown(stateOf([from]), {}, target);
+  await view.become(stateOf([routine({ change: "c2" })]));
+  expect(view.named("Create routine")[0]!.props.disabled).toBe(true);
+  await view.reads[0]!.answer([], "c2");
+  expect(view.said("files")).toContain("This routine changed since it was opened.");
+  await view.press("Try again");
+  // Even a matching version cannot stand in for the files the copy opened with.
+  await view.reads[1]!.answer([]);
+  await view.press("Create routine");
+  expect(view.writes("createRoutine")).toEqual([]);
+  expect(view.said("files")).toContain("Read the files again, or leave them out.");
+  await view.press("Leave them out");
+  await act(async () => void vi.runAllTimers());
+  await view.press("Create routine");
+  expect(view.writes("createRoutine")).toMatchObject([
+    { input: { name: "Stock copy", files: [] } },
+  ]);
+});
+
+it("#6698: Copy keeps the original files when their names arrive after a removal elsewhere", async () => {
+  const from = routine({ fileIds: IDS });
+  const copy = { ...draftOf(from, 0), name: "Stock copy", from: null };
+  const target = { mode: "new", botId: "otto", from: copy, copyOf: from } as const;
+  const view = await shown(stateOf([from]), {}, target);
+  await view.become(stateOf([routine({ change: "c2" })]));
+  await view.reads[0]!.answer(PLANS);
+  await act(async () => void vi.runAllTimers());
+  await view.press("Create routine");
+  expect(view.writes("createRoutine")).toMatchObject([
+    { input: { name: "Stock copy", files: PLANS } },
+  ]);
+});
+
 it("#6698: while the engine is away the files read stay, and unread ones aren't said to be loading", async () => {
   const both = [routine({ fileIds: IDS }), routine({ id: "r2", name: "Beds", fileIds: ["b"] })];
   const view = await shown(stateOf(both), { routine: "r1" });

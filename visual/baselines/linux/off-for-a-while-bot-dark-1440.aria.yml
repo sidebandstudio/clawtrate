@@ -13,7 +13,7 @@
       - list "Bot list":
         - listitem:
           - button "Otto's chats" [expanded]
-          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "Otto, working, 14 tasks, unread, home server operations, notifications off until 7 PM": Otto home server operations
           - button "New task with Otto"
           - list "Otto's tasks":
             - listitem:
@@ -149,7 +149,7 @@
       - button "Knowledge"
     - region "Permissions":
       - heading "Permissions" [level=3]
-      - text: Ask before changes Otto can change or delete files and run commands without checking with you.
+      - text: Ask before changes Otto can change or delete files and run commands without checking with you. A change here applies from the next run. To end a run, open its chat and press Stop.
       - switch "Ask before changes"
       - button "Rules None"
     - region "Model":

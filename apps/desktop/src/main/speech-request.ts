@@ -77,7 +77,7 @@ export function wav(samples: readonly Uint8Array[]): Buffer<ArrayBuffer> {
 
 /** Why a service gave no words, in a sentence of the app's own. */
 export const REQUEST_PROBLEMS = {
-  key: (name: string) => `${name} refused the key. Check it in Settings › Voice.`,
+  key: (name: string) => `${name} refused the key.`,
   credit: (name: string) =>
     `Your ${name} account is out of credit or over its limit. Check it with ${name}.`,
   notAllowed: (name: string) => `${name} didn’t allow this request.`,
@@ -142,6 +142,8 @@ async function problemOf(response: Response, signal: AbortSignal): Promise<Probl
   if (code === null) void response.body?.cancel().catch(() => {});
   // ElevenLabs has given this one with 400 and 401 too.
   if (code === "quota_exceeded") return "credit";
+  // A key that is right and may not do this: both services have said so with a 401.
+  if (code === "missing_permissions" || code === "missing_scope") return "notAllowed";
   switch (response.status) {
     case 401:
       return "key";

@@ -127,7 +127,7 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group "You":
       - paragraph: Also keep anything from this month.
-    - text: Sends when reconnected
+    - text: Send unconfirmed
     - button "Take back"
     - status
   - status: Can't reach this bot's computer right now.
