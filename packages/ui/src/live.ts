@@ -1058,9 +1058,7 @@ export function secretAsked(
 
 /** What the box says while words typed there answer the question over it. */
 const answerWords = ({ questions }: QuestionCard) =>
-  questions[0]?.multiSelect
-    ? "Type your answer, or choose above"
-    : "Type your answer, or pick one above";
+  questions[0]?.multiSelect ? "Type here, or choose above" : "Type your answer, or pick one above";
 
 /**
  * The composer during a run, by the table in section 15. `chosen` is the mode

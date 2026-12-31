@@ -609,7 +609,7 @@ describe("the composer during a run", () => {
     });
     const engine = { ...otto, engine: true, canAnswer: true };
     expect(composerFor(transcript([asking], { questions: [several] }), engine)).toMatchObject({
-      placeholder: "Type your answer, or choose above",
+      placeholder: "Type here, or choose above",
       answers: several,
     });
   });

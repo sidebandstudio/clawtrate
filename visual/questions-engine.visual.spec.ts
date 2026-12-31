@@ -488,6 +488,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         );
       const card = transcript(page).getByTestId("question-card");
       await expect(card).toContainText("Choose all that apply.");
+      // The hint in the message box is read whole, at phone width too.
+      const hint = page.getByTestId("composer-input");
+      await expect(hint).toHaveAttribute("placeholder", "Type here, or choose above");
+      const [words, room] = await hint.evaluate((node: HTMLTextAreaElement) => {
+        const { font, paddingLeft, paddingRight } = getComputedStyle(node);
+        const drawn = document.createElement("canvas").getContext("2d")!;
+        drawn.font = font;
+        const { width } = drawn.measureText(node.placeholder);
+        return [width, node.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)];
+      });
+      expect(words).toBeLessThanOrEqual(room!);
       const boxes = card.getByRole("checkbox");
       await expect(boxes).toHaveText([/Backups/, /Old logs/, /Images/]);
       const send = card.getByRole("button", { name: "Send answer" });

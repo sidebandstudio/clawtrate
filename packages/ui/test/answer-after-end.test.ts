@@ -101,7 +101,7 @@ it("#6256: a question that takes several answers says to choose above, while the
     { id: "2", label: "South" },
   ];
   const several = asks("q1", { options, several: true });
-  const placeholder = "Type your answer, or choose above";
+  const placeholder = "Type here, or choose above";
   for (const told of [[several], [several, ends("stopped")]])
     expect(composerFor(chat(...told), HERE)).toMatchObject({ ...ANSWERS, placeholder });
 });
