@@ -208,6 +208,13 @@ export function shellConnections(db: DatabaseSync, id?: string): ShellConnection
       ...(row.stale === 1 && { stale: true as const }),
     });
   }
+  // As `grantUse` answers `held`.
+  for (const account of accounts.values()) {
+    const held = [...new Set(account.grants.map(({ botId }) => botId))].filter(
+      (botId) => folderHeld(db, botId) !== undefined,
+    );
+    if (held.length > 0) account.heldBots = held;
+  }
   return [...accounts.values()];
 }
 

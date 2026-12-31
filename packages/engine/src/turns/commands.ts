@@ -3173,7 +3173,7 @@ const RUNNER: Record<string, Decider> = {
     const payload = {
       agentSessionId,
       ...(subscription === undefined ? {} : { subscription }),
-      // The hashes of the bot's own text the conversation has, on Codex (`givenText`).
+      // The hashes of the bot's own text the conversation has (`givenText`).
       ...(given === undefined ? {} : { givenHash: given }),
       // Only whether its folder was checked: the folder itself never leaves the engine.
       ...(opened === undefined ? {} : { inFolder: true }),

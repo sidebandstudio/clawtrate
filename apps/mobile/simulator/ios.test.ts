@@ -2491,7 +2491,10 @@ describe("the iOS app", () => {
       // A line the PDF holds, and nothing else the app keeps: where the shared file is.
       const inPdf = "Lake loop review";
       launch({ fresh: true, engine: true });
-      const pdf = { id: "bot-file-info", text: lit("reviews-draft.pdf, 1 KB") };
+      const pdf = {
+        id: "bot-file-info",
+        text: lit(`reviews-draft.pdf, ${reviewsDraftPdf().length} B`),
+      };
       const save = { id: "bot-file-save", text: lit("Save reviews-draft.pdf") };
       await steps("file-row", [
         waitFor({ id: "home" }, 120_000),
@@ -2500,9 +2503,9 @@ describe("the iOS app", () => {
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
         waitFor(lit(ENGINE_FILED), 60_000),
-        scrollTo({ id: "bot-file-info", text: lit("reviews.txt, 1 KB") }, "DOWN"),
+        scrollTo({ id: "bot-file-info", text: lit("reviews.txt, 55 B") }, "DOWN"),
         see(pdf),
-        see({ id: "bot-file-info", text: lit("reviews.txt, 1 KB") }),
+        see({ id: "bot-file-info", text: lit("reviews.txt, 55 B") }),
         see(save),
         see({ id: "bot-file-save", text: lit("Save reviews.txt") }),
         notSee({ id: "bot-file-note" }),
@@ -9111,7 +9114,7 @@ describe("the iOS app", () => {
           typeInto("composer-field", words),
           tap({ id: "send" }),
           waitFor({ id: "sent-picture", text: "Your picture: .*\\.png" }, 120_000),
-          see({ id: "sent-file", text: "roses\\.md.*" }),
+          see({ id: "bot-file-info", text: "roses\\.md, .*" }),
         ]);
         await shoot("engine-sent-files", "dark");
         // The message as the engine keeps it; which of the scripted replies answers it depends on

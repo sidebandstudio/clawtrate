@@ -30,6 +30,7 @@ import { REDACTED } from "../src/host/secrets.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { ConversationList } from "../src/screens/ConversationList.tsx";
 import { DARK } from "../src/theme/tokens.ts";
+import { LIST_WORDS, TASK_WORDS } from "../src/presentation/summary.ts";
 import { TASK_ACTION_WORDS } from "../src/presentation/task-actions.ts";
 import {
   drawOver,
@@ -1626,4 +1627,26 @@ it("F-022: another device's Mark as unread stays on the engine task open on the 
   expect(chat.sent("task.mark").slice(before)).toEqual([]);
   expect(chat.task().unread).toBe(true);
   expect(listed()).toBe(true);
+});
+
+/** Only the newest tasks came, on a connection that then broke or didn't. */
+const partly = (made: Phone, status: ClawtrateState["connection"]["status"]) =>
+  act(async () =>
+    made.chat.me.client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status },
+      discovery: { ...state.discovery, status: "loading", partial: true, tasksRead: null },
+    })),
+  );
+
+it("#8767: with only the newest tasks here, a bot's tasks say that the others load while connected, and offline that these are the most recent", async () => {
+  const made = await phone();
+  const drawn = await draw(made);
+  const says = (words: string) =>
+    drawn.renderer.root.findAll((node) => String(node.type) === "Text" && textOf(node) === words)
+      .length;
+  await partly(made, "connected");
+  expect([says(TASK_WORDS.loading), says(LIST_WORDS.partial)]).toEqual([1, 0]);
+  await partly(made, "reconnecting");
+  expect([says(TASK_WORDS.loading), says(LIST_WORDS.partial)]).toEqual([0, 1]);
 });

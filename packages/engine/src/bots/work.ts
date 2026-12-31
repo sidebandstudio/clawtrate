@@ -82,7 +82,7 @@ import { asMessage, BotError, inTurns } from "./files.ts";
 import { afterFolderRequests } from "./hold-windows.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
 import { keepChanges, lookOutside } from "./changes.ts";
-import { isKeptAlwaysFile, keptAlways, removeKeptAlways } from "./kept-always.ts";
+import { KEPT_ALWAYS_FILE, isKeptAlwaysFile, keptAlways, removeKeptAlways } from "./kept-always.ts";
 import { SETTING_FILES, undoSetting, UndoUnfinished } from "./own-settings.ts";
 import {
   addSkill,
@@ -740,7 +740,7 @@ export function createBotResolver(options: {
     let parts: ContextPart[];
     let remoteReferences: BotSetup["remoteReferences"];
     let loaded: string | undefined;
-    // What a conversation on Codex is told nothing of, since it is not known (`givenText`).
+    // What a conversation is told nothing of, since it is not known (`givenText`).
     const unread = new Set<string>();
     try {
       // What changed in its memory since the engine last looked is not this turn's.
@@ -1853,8 +1853,9 @@ export function botCallers(options: {
     const { name } = payload;
     return typeof name === "string" ? { name, path: `skills/${name}` } : undefined;
   };
-  /** The path in the bot's folder that a save writes to, where its call names one. */
+  /** The path in the bot's folder that a save writes to, where its call names one or has but one. */
   const wroteTo = (kind: string, { name }: Payload): string | undefined => {
+    if (kind === "bot.kept-always.remove") return KEPT_ALWAYS_FILE;
     if (typeof name !== "string") return undefined;
     if (kind === "bot.file.write") return name;
     return kind.startsWith("bot.reference.") ? `references/${name}` : undefined;
@@ -1889,7 +1890,9 @@ export function botCallers(options: {
               typeof put !== "string" && !existsSync(join(botsRoot, String(botId), skill.path)),
           };
         const from = { from: rest[1]?.from };
-        keepChanges(record, botsRoot, before, from, Date.now(), sure, wroteTo(kind, payload));
+        // Only a save that went through is that person's change.
+        const wrote = "refused" in answered ? undefined : wroteTo(kind, payload);
+        keepChanges(record, botsRoot, before, from, Date.now(), sure, wrote);
         return answered;
       },
     ]),

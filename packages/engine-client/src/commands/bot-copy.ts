@@ -629,7 +629,7 @@ export const BOT_COPY_COMMANDS = {
     if (file.references !== undefined && command.references !== true)
       return notSent(GIVEN_FILES_UNSHOWN);
     if (file.references !== undefined && client.state.connection.importFileTarget !== true)
-      return notSent("Update Clawtrate on this computer before importing a bot with files.");
+      return notSent("Update Clawtrate on your bots' machine before importing a bot with files.");
     const name = copyName(command.name);
     if (name === null) return notSent("The bot needs a name. Nothing was made.");
     // A bot's job is its `SOUL.md`: the file's, when it has one, else the job the review has.
