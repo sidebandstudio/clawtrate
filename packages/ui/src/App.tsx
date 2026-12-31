@@ -484,7 +484,7 @@ export function App({
                   {!settingsOpen &&
                     (updated.snapshot?.state.kind === "preparing" ||
                       updated.snapshot?.state.kind === "handing-off") && (
-                      <Restarting state={state} />
+                      <Restarting state={state} platform={bridge.info.setup?.platform} />
                     )}
                   {helpOpen && (
                     <GetHelp
