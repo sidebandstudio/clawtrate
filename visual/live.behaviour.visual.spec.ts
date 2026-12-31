@@ -1403,15 +1403,68 @@ test.describe("Stop", () => {
     await expect(page.getByTestId("incomplete")).toHaveCount(0);
   });
 
+  test("#8548: Go on sends one new message after a time limit and leaves the draft alone", async ({
+    page,
+  }) => {
+    await open(page, "run-turn-limit");
+    const card = page.getByTestId("turn-error");
+    await field(page).fill("My draft");
+    await page.evaluate(() => {
+      const fixture = (
+        window as unknown as {
+          clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+        }
+      ).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = (command) => {
+        if ((command as { type: string }).type !== "sendMessage") return invoke(command);
+        if (!document.body.dataset.refused) {
+          document.body.dataset.refused = "yes";
+          return Promise.reject(new Error("This chat is busy."));
+        }
+        document.body.dataset.continued = JSON.stringify(command);
+        return Promise.resolve({ messageId: "continued" });
+      };
+    });
+    const button = card.getByRole("button", { name: "Go on" });
+    await button.click();
+    await expect(card.getByText("This chat is busy.")).toBeVisible();
+    await button.click();
+    await expect(card.getByText("This chat is busy.")).toHaveCount(0);
+    await expect(button).toBeDisabled();
+    expect(JSON.parse((await page.locator("body").getAttribute("data-continued"))!)).toMatchObject({
+      key: "agent:otto:disk-space",
+      text: "Go on",
+      attachmentIds: [],
+    });
+    await expect(field(page)).toHaveValue("My draft");
+    await card.getByRole("button", { name: "Change the limit" }).click();
+    await expect(settingsPage(page).getByTestId("turn-limit")).toBeFocused();
+  });
+
+  test("#8548: a read-only device gets neither Go on nor Change the limit", async ({ page }) => {
+    await open(page, "run-turn-limit");
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState: (update: (s: ClawtrateState) => ClawtrateState) => void };
+      };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, onlyReads: true, canManage: false, canOperate: false },
+      }));
+    });
+    const card = page.getByTestId("turn-error");
+    await expect(card).toBeVisible();
+    await expect(card.getByRole("button", { name: /^(Go on|Change the limit)$/ })).toHaveCount(0);
+  });
+
   test("F-100: a run Clawtrate stopped at its time limit ends with a card naming the limit and who stopped it", async ({
     page,
   }) => {
     await open(page, "run-turn-limit", "&gateway=on");
     const card = page.getByTestId("turn-error");
     await expect(card).toContainText("Otto's turn reached its 50 minute limit");
-    await expect(card).toContainText(
-      "Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed.",
-    );
+    await expect(card).toContainText("The gateway confirmed that Clawtrate stopped this reply.");
     await expect(card).not.toContainText("The gateway ended the turn");
   });
 });

@@ -10,6 +10,7 @@ import {
 import { createElement } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { setAgentsPageHandler } from "../src/setup/agents-page.ts";
 import { ImportBot } from "../src/bots/ImportBot.tsx";
 import { forgetSheets } from "../src/kept-sheets.ts";
 import { act, create, type Instance, setUpRailWorld, textOf } from "./rail-harness.ts";
@@ -23,7 +24,7 @@ const account = (id: string, startsHere: boolean): GatewayAccount => ({
   ...(startsHere && { startsHere }),
 });
 
-it("#4240: the review checks the file's model again when new bots start on another subscription", async () => {
+async function fileReview() {
   const read = { gatewayId: "gw", target: 1, connectedAt: 1 };
   const connection = {
     ...{ ...initialState.connection, ...read, status: "connected" as const },
@@ -35,8 +36,9 @@ it("#4240: the review checks the file's model again when new bots start on anoth
   };
   const asked: unknown[] = [];
   const answers = ["unlisted", "listed", "unlisted"];
+  const now = { ...initialState, connection, engineAgents: [{ agent: "codex" }] };
   const bridge = {
-    getState: () => initialState,
+    getState: () => now,
     subscribe: () => () => {},
     send: async () => {},
     invoke: async (command: { type: string }) => {
@@ -71,6 +73,29 @@ it("#4240: the review checks the file's model again when new bots start on anoth
     await act(async () => {});
     expect(asked).toHaveLength(1);
   });
+  return { tree, now, connection, lines, drawn, first, asked };
+}
+
+it("#8548: a file review opens setup for its own agent and rechecks access at the press", async () => {
+  const { tree, now, connection } = await fileReview();
+  const setup = tree.root.findAll(
+    (node) => node.type === "button" && textOf(node) === "Set up Codex",
+  )[0]!;
+  const open = vi.fn();
+  const forget = setAgentsPageHandler(open);
+  try {
+    (setup.props.onClick as () => void)();
+    expect(open).toHaveBeenCalledWith("codex", null);
+    now.connection = { ...connection, canManage: false };
+    (setup.props.onClick as () => void)();
+    expect(open).toHaveBeenCalledTimes(1);
+  } finally {
+    forget();
+  }
+});
+
+it("#4240: the review checks the file's model again when new bots start on another subscription", async () => {
+  const { tree, lines, drawn, first, asked } = await fileReview();
   expect(JSON.stringify(lines())).toContain("Not available here, left out");
   // Drawn again with nothing of it changed: not asked again.
   await act(async () => tree.update(drawn({ ...first })));

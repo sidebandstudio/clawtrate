@@ -649,7 +649,7 @@ export const BOT_COPY_COMMANDS = {
     // As the review showed it: a list read again since changes nothing of what was pressed.
     const choice = command.runsOn ?? importModel(client, file.model, file.effort);
     if (!choice || (!command.again && !readyForImport(client, choice.agent)))
-      return notSent("Check the agent in Subscriptions and try again. Nothing was made.");
+      return notSent("The agent isn't ready. Nothing was made.");
     const { agent, model, effort } = choice;
     const commandId = command.commandId ?? (file.references === undefined ? undefined : randomId());
     const outcome = await sent(

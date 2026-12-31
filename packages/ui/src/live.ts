@@ -1878,8 +1878,8 @@ export function turnErrorOf(
   bot: string,
   /** On the engine: its own words, and its limit stopped it, set now perhaps to another length. */
   connection?: EngineConnection,
-  /** The page of Settings that holds the time limit in this app. */
-  limitPage = "General",
+  /** Kept for callers that supply a page name. */
+  _limitPage?: string,
 ) {
   const engine = connection?.engine === true;
   // No message is known to have started it: said to be for an earlier one, with no Try again.
@@ -1929,8 +1929,8 @@ export function turnErrorOf(
         : notRun.reason
     : ending.kind === "turn-limit"
       ? engine
-        ? `Clawtrate stopped it at the time limit set in Settings › ${limitPage}. Send a message to pick up where it left off.`
-        : "Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. Send a message to pick up where it left off."
+        ? "Clawtrate stopped this reply."
+        : "The gateway confirmed that Clawtrate stopped this reply. Send a message to pick up where it left off."
       : ending.kind === "gateway-timeout"
         ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
         : ending.kind === "failed"

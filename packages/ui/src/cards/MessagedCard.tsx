@@ -27,6 +27,7 @@ import { scrollToMessage } from "../reading-line.ts";
 import { Avatar, type FaceState } from "../Avatar.tsx";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { dueAndWait, RUN_WAIT_WORDS, WORKS_ON_WORDS } from "../bots/works-on-words.ts";
+import { SettingLinkButton } from "../bots/SettingLink.tsx";
 import { currentRun } from "../live.ts";
 import { Markdown } from "../Markdown.tsx";
 import { BotRequests, useOpenWhile, WAITING_WORD } from "./BotRequests.tsx";
@@ -37,6 +38,7 @@ import {
   botMessageKey,
   botLine,
   botMessageNote,
+  messagingRefused,
   callRaw,
   clockOf as clock,
   conversationLine,
@@ -327,6 +329,20 @@ export function BotMessageCardView({
         <p className="exchange-note">
           {botMessageNote(key, card, names, env.transcript.approvals, run)}
         </p>
+        {key === "refused" &&
+          messagingRefused(card) &&
+          engine &&
+          !lost &&
+          env.connection.canManage &&
+          !env.connection.onlyReads &&
+          env.connection.gatewayId &&
+          recipient.id &&
+          env.bot &&
+          (recipientBot.closedTo === "all" || recipientBot.closedTo?.includes(env.bot.id)) && (
+            <SettingLinkButton
+              link={{ engine: env.connection.gatewayId, part: "messages", botId: recipient.id }}
+            />
+          )}
         {(key === "failed" || key === "recipient-failed") && card.error && (
           <CodeBlock label="Error" text={card.error} copy="error" tone="danger" />
         )}
