@@ -583,7 +583,8 @@ describe("#8676: a draft that moves to a chat with a draft of its own", () => {
     const command = JSON.stringify([{ kind: "skill", name: "tides", insert: "/tides" }]);
     const other = JSON.stringify([{ kind: "skill", name: "moon", insert: "/moon" }]);
     window.writeDraft(TO, "Trim the hedge");
-    window.writeDraft(FROM, "Water the beds");
+    const water = "Water the beds. ".repeat(20).trim();
+    window.writeDraft(FROM, water);
     kept.set(`clawtrate.draft-chips.${TO}`, command);
     kept.set(`clawtrate.draft-chips.${FROM}`, other);
     for (const [taskKey, text] of [
@@ -591,7 +592,8 @@ describe("#8676: a draft that moves to a chat with a draft of its own", () => {
       [STAND_IN, "Beds first"],
     ] as const)
       window.addQuote({ gatewayId: ENGINE, taskKey }, passage(text));
-    room = used();
+    // Both commands would fit, and the words don't.
+    room = used() + 100;
     arrive(window);
     expect([kept.get(`clawtrate.draft-chips.${TO}`), window.keptDraft(TO)]).toEqual([
       command,
@@ -603,7 +605,7 @@ describe("#8676: a draft that moves to a chat with a draft of its own", () => {
     const next = await openWindow();
     arrive(next);
     for (const each of [window, next]) {
-      expect(shown(each)).toBe("Trim the hedge\n\nWater the beds");
+      expect(shown(each)).toBe(`Trim the hedge\n\n${water}`);
       const quotes = each.quotesAt({ gatewayId: ENGINE, taskKey: LISTED });
       expect(quotes.map(({ text }) => text)).toEqual(["Hedge first", "Beds first"]);
     }
