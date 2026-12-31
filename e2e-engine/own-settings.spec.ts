@@ -210,7 +210,7 @@ test("#9035: a failed setup sent again says Setup changes under its answer, and 
   page,
 }) => {
   let failing = true;
-  const call = (id: string, tool: string, input: object) =>
+  const call = (id: string, tool: string, input: Record<string, unknown>) =>
     ({ type: "tool", id, tool, input, tell: true }) as const;
   const engine = await startRecordingEngine({
     answer: () => {
