@@ -3,6 +3,7 @@
 import {
   APP_TEXT_MAX_CHARS,
   MAX_APP_OPS,
+  appFieldValue,
   appOpsOf,
   appValuesOf,
   isAppKey,
@@ -305,8 +306,9 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   const keep = (record: AppRecord): PageRecord => {
     const fields = trial?.find(({ key }) => key === record.collection)?.fields;
     if (fields) {
-      const unset = fields.map(({ key, default: value }) => [key, value ?? null]);
-      record = { ...record, values: { ...Object.fromEntries(unset), ...record.values } };
+      const values = { ...record.values };
+      for (const field of fields) values[field.key] = appFieldValue(field, record.values);
+      record = { ...record, values };
     }
     active?.missing.delete(record.id);
     records.set(record.id, record);

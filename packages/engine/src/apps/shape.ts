@@ -2,6 +2,7 @@
 // adds collections, fields and choices, and no field ever goes or changes its type. So no version of
 // the page, a newer one or an older one, can lose or misread a record.
 import { isDeepStrictEqual } from "node:util";
+import { appFieldValue, blankAppValue } from "@clawtrate/core";
 import type { Payload } from "../types.ts";
 import {
   APP_FIELD_TYPES,
@@ -79,12 +80,9 @@ export const FITS: Record<
   choice: (value, { options }) => typeof value === "string" && options!.includes(value),
 };
 
-const blank = (value: unknown): boolean =>
-  value === null || (typeof value === "string" && value.trim() === "");
-
 /** Why the field can't hold `value`, in words that never repeat it: a record's values are private. */
 function unfit(field: AppField, value: unknown): string | undefined {
-  if (field.required && blank(value)) return `${field.label} is needed.`;
+  if (field.required && blankAppValue(value)) return `${field.label} is needed.`;
   if (value === null || FITS[field.type](value, field)) return undefined;
   return `${field.label} must be ${TYPE_WORDS[field.type]}.`;
 }
@@ -198,13 +196,7 @@ export const filled = (
   defaulted?: string[],
 ): AppValues =>
   Object.fromEntries(
-    fields.map((field): [string, AppValue] => {
-      const kept = Object.hasOwn(values, field.key) ? values[field.key]! : undefined;
-      const absent = defaulted
-        ? defaulted.includes(field.key)
-        : kept === undefined || (field.required && blank(kept));
-      return [field.key, (absent ? field.default : kept) ?? null];
-    }),
+    fields.map((field): [string, AppValue] => [field.key, appFieldValue(field, values, defaulted)]),
   );
 
 /** The fields of `given`, each checked, or why one is refused. */
@@ -242,7 +234,9 @@ export function whole(
   given: AppValues,
 ): { values: AppValues } | { refused: string } {
   const values = filled(collection, given);
-  const missing = collection.fields.find((field) => field.required && blank(values[field.key]));
+  const missing = collection.fields.find(
+    (field) => field.required && blankAppValue(values[field.key]),
+  );
   if (missing !== undefined) return { refused: `${missing.label} is needed.` };
   return Buffer.byteLength(JSON.stringify(given)) > MAX_APP_RECORD_BYTES
     ? { refused: APP_RECORD_LARGE }

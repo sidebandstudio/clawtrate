@@ -87,6 +87,18 @@ export interface AppField {
   default?: AppValue;
 }
 
+export const blankAppValue = (value: unknown): boolean =>
+  value === null || (typeof value === "string" && value.trim() === "");
+
+/** Preview and saved records read the same defaults. History can pin which fields used one. */
+export function appFieldValue(field: AppField, values: AppValues, defaulted?: string[]): AppValue {
+  const kept = Object.hasOwn(values, field.key) ? values[field.key] : undefined;
+  const absent = defaulted
+    ? defaulted.includes(field.key)
+    : kept === undefined || (field.required && blankAppValue(kept));
+  return (absent ? field.default : kept) ?? null;
+}
+
 export interface AppCollection {
   key: string;
   label: string;

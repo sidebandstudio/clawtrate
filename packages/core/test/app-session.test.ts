@@ -1756,6 +1756,33 @@ describe("a version being tried", () => {
   const field = { key: "rest", label: "Rest", type: "number", default: 90 } as const;
   const trial = [{ key: "sets", label: "Sets", one: "set", fields: [field] }];
 
+  it("#7140: Preview fills blank required fields just as the adopted design does", async () => {
+    const note = {
+      key: "note",
+      label: "Note",
+      type: "text",
+      default: "Rest",
+      required: true,
+    } as const;
+    const optional = { key: "other", label: "Other", type: "text", default: "Next" } as const;
+    const rows = {
+      a: { note: "", other: "" },
+      b: { note: "   ", other: null },
+      c: { note: null },
+      d: { note: "Go" },
+    };
+    const { page: here, engine } = await opened(rows, {
+      trial: [{ key: "sets", label: "Sets", one: "set", fields: [note, optional] }],
+    });
+    expect([...here.seen.items.values()].map(({ values }) => values)).toEqual([
+      { note: "Rest", other: "" },
+      { note: "Rest", other: null },
+      { note: "Rest", other: "Next" },
+      { note: "Go", other: "Next" },
+    ]);
+    expect(engine.records.get("a")?.values.note).toBe("");
+  });
+
   it("#6634: it runs on a copy with its new fields, and nothing it writes leaves", async () => {
     const { page: here, engine, session, follow } = await opened({ a: { reps: 1 } }, { trial });
     expect(here.seen.items.get("a")!.values).toEqual({ rest: 90, reps: 1 });
