@@ -58,12 +58,25 @@ export const toStored = (row: Record<string, unknown>): StoredFile => ({
 
 /** A file put and sent with no message: never one kept for an email's card. */
 const UNSENT = "message_id IS NULL AND request_id IS NULL";
+const SQL_SENT_FROM = `SELECT json_extract(events.payload_json, '$.speaker.device') AS device
+           FROM messages JOIN events ON events.command_id = messages.command_id
+             AND events.kind = 'message.sent'
+           WHERE messages.id = ? LIMIT 1`;
+const SQL_IN_TWO_DRAFTS = `SELECT 1 FROM events
+           WHERE task_id = ? AND kind = 'files.returned' AND EXISTS (
+             SELECT 1 FROM json_each(payload_json, '$.twoDrafts') WHERE value = ?) LIMIT 1`;
 
 export function putView(
   db: DatabaseSync,
 ): Pick<
   StateView,
-  "storedFile" | "fileHash" | "unsentFiles" | "unsentFileBytes" | "waitingCardBytes"
+  | "storedFile"
+  | "sentFrom"
+  | "inTwoDrafts"
+  | "fileHash"
+  | "unsentFiles"
+  | "unsentFileBytes"
+  | "waitingCardBytes"
 > {
   return {
     waitingCardBytes(taskId) {
@@ -92,6 +105,13 @@ export function putView(
     storedFile(id) {
       const row = db.prepare("SELECT * FROM files WHERE id = ?").get(id);
       return row === undefined ? undefined : toStored(row);
+    },
+    sentFrom(messageId) {
+      const device = db.prepare(SQL_SENT_FROM).get(messageId)?.device;
+      return typeof device === "string" ? device : null;
+    },
+    inTwoDrafts({ taskId, id }) {
+      return db.prepare(SQL_IN_TWO_DRAFTS).get(taskId, id) !== undefined;
     },
     unsentFiles(before, keptBefore) {
       return db
@@ -325,7 +345,10 @@ export const PUT_DECIDERS: Record<string, Decider> = {
     };
   },
 
-  /** A file put and not sent, removed. */
+  /**
+   * A file put and not sent, removed. One that two devices may have in a draft stays: whichever asks
+   * only lets go of its own, and the file goes in its time (`files.expire`).
+   */
   "file.drop"(state, command) {
     const { fileId } = command.payload;
     const found = typeof fileId === "string" ? state.storedFile(fileId) : undefined;
@@ -333,6 +356,8 @@ export const PUT_DECIDERS: Record<string, Decider> = {
     if (found === undefined || found.requestId !== null)
       return { refused: "That file does not exist." };
     if (found.messageId !== null) return { refused: "That file was sent with a message." };
+    if (state.inTwoDrafts(found))
+      return { refused: "That file may be in a draft on another device." };
     const event = { kind: "file.dropped", taskId: found.taskId, payload: { fileId: found.id } };
     return { events: [event], effects: [] };
   },

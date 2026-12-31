@@ -11,13 +11,16 @@ import {
   keptFilesOf,
   mayHaveLeft,
   refusedFilesOf,
+  storeFilesAgain,
   stuckFilesOf,
   sureOfFiles,
   takesOff,
   unsureFilesOf,
 } from "../src/kept-files.ts";
+import { endStale, keepsSend, keepSend, leavesSends } from "../src/kept-sends.ts";
 
 const TASK = "agent:otto:disk";
+const ORDERS = "clawtrate.draft-file-order.";
 const FILE = attachedAs({
   id: "host-1",
   fileName: "photo.png",
@@ -367,4 +370,213 @@ describe("#8608: a draft's list the storage has no room to make longer", () => {
     keepFiles(SCOPE, "other", []);
     expect(isUnsure(here)).toBe(false);
   });
+});
+
+describe("#8642: the copy of a message that is over, which the storage doesn't let go of", () => {
+  const HERE = `engine:copies|${TASK}`;
+  const plan = { id: "h-1", fileName: "plan.txt", mimeType: "text/plain", sizeBytes: 1 };
+  const send = (id: string) => ({
+    ...{ id, at: 1, text: "Water these", handTo: null, chips: [], tasks: [], quotes: [] },
+    files: [{ name: plan.fileName, mimeType: "text/plain", bytes: 1, info: null, held: plan }],
+  });
+  const nameOf = (id: string) => `clawtrate.draft-sending.${HERE}|${id}`;
+  /** A storage that deletes nothing while `locked`, and takes nothing while `closed`. */
+  function storage() {
+    const kept = new Map<string, string>();
+    const state = { kept, locked: false, closed: false };
+    vi.stubGlobal("localStorage", {
+      get length() {
+        return kept.size;
+      },
+      key: (at: number) => [...kept.keys()][at] ?? null,
+      getItem: (name: string) => kept.get(name) ?? null,
+      setItem: (name: string, value: string) => {
+        if (state.closed) throw new Error("QuotaExceededError");
+        kept.set(name, value);
+      },
+      removeItem: (name: string) => {
+        if (state.locked) throw new Error("NoModificationAllowedError");
+        kept.delete(name);
+      },
+    });
+    onTestFinished(() => {
+      state.locked = state.closed = false;
+      endStale();
+      vi.unstubAllGlobals();
+    });
+    return state;
+  }
+
+  it("holds a file the engine gave back by another id, and no other file", () => {
+    const state = storage();
+    const copy = keepSend(HERE, send("s-1"));
+    state.locked = state.closed = true;
+    copy.settled();
+    expect(leavesSends(HERE, { ...plan, id: "e-9" })).toBe(false);
+    expect(leavesSends(HERE, { ...plan, id: "e-9", fileName: "beds.txt" })).toBe(true);
+    // In another chat, as after a new bot's draft moved, it is that very file, not one of its name.
+    const other = "engine:copies|other";
+    expect(leavesSends(other, plan)).toBe(false);
+    expect(leavesSends(other, { ...plan, id: "e-9" })).toBe(true);
+    expect(keepsSend("s-1")).toBe(false);
+    state.closed = false;
+    expect(leavesSends(HERE, { ...plan, id: "e-9" })).toBe(true);
+    expect(state.kept.get(nameOf("s-1"))).toBe("null");
+    state.locked = false;
+    endStale();
+    expect(state.kept.has(nameOf("s-1"))).toBe(false);
+  });
+
+  it("is a message again once it is kept under the same id, and then stays", () => {
+    const state = storage();
+    const first = keepSend(HERE, send("s-2"));
+    state.locked = state.closed = true;
+    first.settled();
+    const again = keepSend(HERE, send("s-2"));
+    state.locked = state.closed = false;
+    endStale();
+    expect(again.kept()).toBe(true);
+    expect(keepsSend("s-2")).toBe(true);
+    again.settled();
+    expect(state.kept.size).toBe(0);
+  });
+
+  it("is still over after a while in which nothing can be read", () => {
+    const state = storage();
+    const copy = keepSend(HERE, send("s-8"));
+    state.locked = state.closed = true;
+    copy.settled();
+    const { getItem } = localStorage;
+    localStorage.getItem = () => {
+      throw new Error("SecurityError");
+    };
+    endStale();
+    localStorage.getItem = getItem;
+    expect(keepsSend("s-8")).toBe(false);
+    state.locked = false;
+    endStale();
+    expect(state.kept.size).toBe(0);
+  });
+
+  it.each([
+    ["was overwritten", false],
+    ["couldn't be overwritten either", true],
+  ])("leaves what another window keeps under its name by now, where it %s", async (_, closed) => {
+    const state = storage();
+    const copy = keepSend(HERE, send("s-5"));
+    state.locked = true;
+    state.closed = closed;
+    copy.settled();
+    state.locked = state.closed = false;
+    vi.resetModules();
+    const elsewhere = await import("../src/kept-sends.ts");
+    const theirs = elsewhere.keepSend(HERE, { ...send("s-5"), at: 2 });
+    expect(keepsSend("s-5")).toBe(true);
+    endStale();
+    expect(JSON.parse(state.kept.get(nameOf("s-5"))!)).toMatchObject({ at: 2 });
+    expect(keepsSend("s-5")).toBe(true);
+    theirs.settled();
+  });
+
+  it("has another window look at what waited for it, whether it was deleted or overwritten", async () => {
+    const state = storage();
+    let hear: (event: object) => void = () => {};
+    vi.stubGlobal("addEventListener", (type: string, listener: typeof hear) => {
+      if (type === "storage") hear = listener;
+    });
+    vi.resetModules();
+    const { sendsBack } = await import("../src/kept-sends.ts");
+    const waits = { ...send("s-6"), edit: "m2", said: { title: "Back", reason: null } };
+    state.kept.set(nameOf("s-6"), JSON.stringify(waits));
+    for (const newValue of [null, "null"]) {
+      const looks = sendsBack();
+      hear({ key: nameOf("s-7"), newValue });
+      expect(sendsBack()).toBe(looks + 1);
+    }
+  });
+
+  it("doesn't keep the host from hearing which files are still named", async () => {
+    const state = storage();
+    state.kept.set(nameOf("s-3"), "null");
+    state.kept.set(nameOf("s-4"), JSON.stringify(send("s-4")));
+    vi.resetModules();
+    const { followHeldFiles } = await import("../src/kept-files.ts");
+    const invoke = vi.fn(async () => []);
+    followHeldFiles({ info: { kind: "desktop" }, invoke, send: invoke } as never)();
+    expect(invoke).toHaveBeenCalledWith({ type: "sweepAttachments", attachmentIds: [plan.id] });
+  });
+});
+
+it("#8642: whatever writes and removals the storage refuses, in whichever order, a file taken off is gone or asked of, and one still in the box stays saved", () => {
+  const kept = new Map<string, string>();
+  const parts = ["held-files", "engine-files", "file-order"];
+  /** What is refused now: a write of each part, then its removal. */
+  let refused: boolean[] = [];
+  const fails = (name: string, at: number) => {
+    if (refused[parts.findIndex((part) => name.includes(`-${part}.`)) + at])
+      throw new Error("Refused");
+  };
+  vi.stubGlobal("localStorage", {
+    getItem: (name: string) => kept.get(name) ?? null,
+    setItem: (name: string, value: string) => {
+      fails(name, 0);
+      kept.set(name, value);
+    },
+    removeItem: (name: string) => {
+      fails(name, parts.length);
+      kept.delete(name);
+    },
+  });
+  onTestFinished(() => void vi.unstubAllGlobals());
+  // The same series each time.
+  let seed = 7;
+  const pick = (count: number) => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return Math.floor((seed / 2 ** 31) * count);
+  };
+  for (let run = 0; run < 3000; run += 1) {
+    const [scope, task] = ["engine:walk", `t${run}`];
+    const key = `${scope}|${task}`;
+    const listed = (part: string): string[] =>
+      JSON.parse(kept.get(`clawtrate.draft-${part}.${key}`) ?? "[]");
+    const steps: string[] = [];
+    const removed = new Set<string>();
+    let box: ReturnType<typeof attachedAs>[] = [];
+    let saved: string[] = [];
+    kept.clear();
+    refused = [];
+    for (let step = 0; step < 8; step += 1) {
+      const does = step < 2 ? 0 : pick(6);
+      if (step > 1 && pick(2) === 0) refused = parts.concat(parts).map(() => pick(2) === 0);
+      if (does === 0) {
+        const file = attachedAs({ ...FILE.info!, id: `${step}`, fileName: `${step}.txt` });
+        box = [...box, { ...file, ...(pick(2) ? { onEngine: true } : { onDisk: true }) }];
+      } else if (does < 3 && box.length > 0) {
+        const file = box[pick(box.length)]!;
+        if (takesOff(key, file)) {
+          removed.add(file.key);
+          box = box.filter((each) => each !== file);
+        }
+      } else if (does === 3 && !mayHaveLeft(key)) box = [];
+      else if (does === 4) storeFilesAgain(key);
+      else if (does === 5) sureOfFiles(key);
+      if (does < 4) keepFiles(scope, task, box);
+      steps.push(`${does} ${refused.map(Number).join("")}`);
+
+      const files = ["held-files", "engine-files"].flatMap((part) =>
+        listed(part).map((file) => (file as unknown as { id: string }).id),
+      );
+      const [order, least] = [listed("file-order"), kept.has(ORDERS + key) ? 1 : 2];
+      const asks =
+        files.length >= (order.length === 0 ? least : 2) && files.some((id) => !order.includes(id));
+      const back = asks ? [] : files.filter((id) => removed.has(id));
+      const lost = box.filter((file) => saved.includes(file.key) && !files.includes(file.key));
+      expect({ back, lost: lost.map((file) => file.key) }, steps.join(", ")).toEqual({
+        ...{ back: [], lost: [] },
+      });
+      saved = files;
+    }
+    refused = [];
+    keepFiles(scope, task, []);
+  }
 });

@@ -31,7 +31,7 @@ import {
   type Attached,
   type StoredFile,
 } from "./kept-file-lists.ts";
-import { isKeptSend, savedUpload, type KeptSendFile } from "./kept-sends.ts";
+import { endStale, isKeptSend, leavesSends, savedUpload, type KeptSendFile } from "./kept-sends.ts";
 import { unnamed, type SavedFile } from "./private-files.ts";
 import { holdFiles, reachable } from "./unsent-here.ts";
 
@@ -372,6 +372,14 @@ export function mayHaveLeft(key: string): boolean {
   return isUnsure(key);
 }
 
+/** The lists of the draft `key`, first the one with what left it first and can't go yet. */
+function inTurn<T extends { was: readonly AttachmentInfo[] }>(key: string, lists: readonly T[]) {
+  const gone = stuckFilesOf(key).map(({ id }) => id);
+  const turn = ({ was }: T) =>
+    gone.findIndex((id) => was.some((each) => each.id === id)) + 1 || gone.length + 1;
+  return lists.toSorted((a, b) => turn(a) - turn(b));
+}
+
 /**
  * Writes down that the person takes `file` off the draft `key`, before anything else goes of it. A
  * start then has it off, or asks. False where neither can be written: then it must stay on the
@@ -383,6 +391,10 @@ export function takesOff(key: string, file: Attached): boolean {
   const names = LASTING.map(({ start }) => start + key);
   const gone = [...without(stuckFilesOf(key), [info]), info];
   const others = without(refusedFilesOf(key), [info]);
+  if (!leavesSends(key, info)) {
+    setRefused(key, [...others, info]);
+    return false;
+  }
   let done = !hasRead;
   const saved = catchUp(key);
   if (saved) {
@@ -392,16 +404,21 @@ export function takesOff(key: string, file: Attached): boolean {
     const rest = without(saved.files, gone);
     if (!saved.files.some(({ id }) => id === info.id)) done = true;
     else {
+      const lists = saved.lists.map((was, at) => ({ was, name: names[at]! }));
+      /** What left before would be alone, with nothing to ask of it. */
+      let isAlone = false;
       if (!asks || rest.length !== 1 || putAsk(key))
-        for (const [at, name] of names.entries()) {
-          const left = without(saved.lists[at]!, gone);
-          if (left.length < saved.lists[at]!.length) put(name, left);
+        for (const { was, name } of inTurn(key, lists)) {
+          const left = without(was, gone);
+          if (left.length === was.length || put(name, left)) continue;
+          isAlone = rest.length === 0 && stuck.has(key) && !putAsk(key);
+          if (isAlone) break;
         }
       const after = savedAt(key);
       const listed = after?.files ?? saved.files;
       const back = without(listed, without(listed, gone));
       const isOff = back.length === 0 && !asks;
-      done = listed.length === 0 || isOff || mark(key, listed.length);
+      done = listed.length === 0 || isOff || (!isAlone && mark(key, listed.length));
       if (done && back.length > 0) setStuck(key, back);
       // Nothing is left to ask.
       if (isOff && listed.length > 0 && isAsked(key))
@@ -560,8 +577,10 @@ function setKept(key: string, files: readonly Attached[]): void {
   if (order.length > 1 && !waits && !asks) put(ORDER + key, order);
   const back: AttachmentInfo[] = [];
   // Of one file alone a start asks only where the storage took that.
-  const holds = asks && !asked && lists.reduce((count, { now }) => count + now.length, 0) === 1;
-  for (const { name, was, now } of lists) {
+  const stays = lists.reduce((count, { now }) => count + now.length, 0);
+  let holds = asks && !asked && stays === 1;
+  // Only with what left before gone, or asked of, may the last file beside it go.
+  for (const { name, was, now } of inTurn(key, lists)) {
     const others = holds ? without(was, now) : [];
     if (others.length > 0) {
       put(name, [...others, ...now]);
@@ -573,6 +592,7 @@ function setKept(key: string, files: readonly Attached[]): void {
     // must not be back at the next start (#8608); every other keeps its name.
     const left = without(was, off);
     if (left.length < was.length && !put(name, left)) back.push(...without(was, left));
+    holds ||= stays === 0 && back.length === 1 && !putAsk(key);
   }
   setStuck(key, back);
   // Where it can't be read again, what was there and what was to be is what may be there.
@@ -658,7 +678,9 @@ export const letGoFiles = (files: readonly Attached[], from?: Pick<Host, "send">
 /** The ids of the files on this device that what the browser keeps under `name` names. */
 function idsIn(name: string, value: string): string[] {
   if (isHeldFileList(name)) return (JSON.parse(value) as AttachmentInfo[]).map(({ id }) => id);
-  return isKeptSend(name) ? heldOf((JSON.parse(value) as { files: KeptSendFile[] }).files) : [];
+  // One that is over can have left "null" there.
+  const send = isKeptSend(name) && (JSON.parse(value) as { files: KeptSendFile[] } | null);
+  return send ? heldOf(send.files) : [];
 }
 // A draft's files go with it, with its chat, its bot or its computer, and so do those of its
 // messages that wait or are on their way.
@@ -793,6 +815,7 @@ export function followHeldFiles(bridge: Host): () => void {
     // Nor what waits to be asked of at the next start.
     for (const key of new Set([...stuck.keys(), ...unsure.keys(), ...refused.keys()]))
       setKept(key, kept.get(key) ?? []);
+    endStale();
     storeFiles();
     // Past what a host holds at most, the first are ones it lost: the next look asks for the rest.
     const attachmentIds = [...kept.values()].flatMap(heldIds).slice(0, MAX_PENDING_ATTACHMENTS);

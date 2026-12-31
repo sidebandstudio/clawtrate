@@ -673,6 +673,7 @@ describe("#3617: what each role may ask for", () => {
   async function apps(e: ReturnType<typeof engine>, team = true, callers = {}, readers = {}) {
     const [sams, kits, nobodys] = ["sam", "kit", null].map((each) => deviceOf(e, each, DEVICES));
     const another = deviceOf(e, "sam", DEVICES);
+    const marked = deviceOf(e, null, DEVICES, true);
     if (team) {
       addPerson(e.db);
       addPerson(e.db, "kit", "manager");
@@ -687,6 +688,8 @@ describe("#3617: what each role may ask for", () => {
       kit: await enter(kits),
       nobody: await enter(nobodys),
       me: await owner(port),
+      /** A phone the owner marked as theirs. */
+      phone: await enter(marked),
       /** Each again, to follow a chat with, Sam's on another device of theirs. */
       again: async () => ({
         sam: await enter(another),
@@ -1068,6 +1071,28 @@ describe("#3617: what each role may ask for", () => {
     e.db.prepare("UPDATE files SET person_id = NULL WHERE id = ?").run(second);
     expect(await back(sam, sent)).toMatchObject({ ok: true });
     expect(await drop(sam, second)).toMatchObject({ ok: true });
+  });
+
+  it("#8907: with a team, a file one person may have in drafts on two devices stays when it is taken off on either", async () => {
+    const { taskId, put, drop, theirs, sam, me, phone, again } = await sharing();
+    const { sam: other } = await again();
+    const MAYBE = { ok: false, reason: "That file may be in a draft on another device." };
+    for (const [from, to] of [
+      [sam, other],
+      [other, sam],
+      [me, phone],
+      [phone, me],
+    ] as const) {
+      // Whose the chat is meanwhile: a Member's, or the owner's.
+      const whose = from === sam || from === other ? sam : me;
+      const fileId = await put(whose);
+      const sent = { taskId, text: "Here", files: [fileId] };
+      const asked = theirs(whose, () => request(from, "command", "message.send", sent));
+      const [messageId] = (await asked).made as string[];
+      const back = theirs(whose, () => request(to, "command", "queued.take-back", { messageId }));
+      expect(await back).toMatchObject({ ok: true });
+      for (const each of [from, to]) expect(await drop(each, fileId)).toMatchObject(MAYBE);
+    }
   });
 
   it("#3617: nobody's message carries a file someone else is about to send, and that file stays theirs to send", async () => {

@@ -2043,7 +2043,10 @@ const PERSON: Record<string, Decider> = {
 
   /**
    * A queued message of the person's own, removed with its turn; its files are put and not sent
-   * again under the same ids. The client has the message's words and links from the task.
+   * again under the same ids. The client has the message's words and links from the task. Taken back
+   * on another of that person's devices than it was sent from, they may be in two drafts
+   * (`twoDrafts`): the first may never have heard that it arrived, and has them in its box again.
+   * With a team, taken back by someone else, they are that person's alone.
    */
   "queued.take-back"(state, command) {
     const turn = state.turnOfMessage(text(command, "messageId") ?? "");
@@ -2052,10 +2055,15 @@ const PERSON: Record<string, Decider> = {
     if (!state.personWrote(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
     if (message.quotes?.length && command.payload.replyQuotes !== true)
       return { refused: "Edit this message on a device that supports reply quotes." };
+    const { from } = command;
+    const elsewhere = (from?.device ?? null) !== state.sentFrom(message.id);
+    const person = from?.owner ? state.ownerPerson() : (from?.person ?? null);
+    const theirs = !state.team() || state.speakerOf(message.id).person === person;
+    const twoDrafts = elsewhere && theirs ? message.files.map(({ id }) => id) : [];
     const returned = {
       kind: "files.returned",
       taskId: turn.taskId,
-      payload: { messageId: message.id },
+      payload: { messageId: message.id, ...(twoDrafts.length > 0 && { twoDrafts }) },
     };
     return { events: [returned, removed(turn)], effects: [] };
   },

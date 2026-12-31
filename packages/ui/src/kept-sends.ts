@@ -13,6 +13,7 @@ import {
   type OutgoingMessage,
 } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
+import { draftHome } from "./draft-home.ts";
 import { keptReason } from "./draft-why.ts";
 import type { HandTo } from "./hand-to.ts";
 import { onDropped, storage } from "./kept-drafts.ts";
@@ -170,7 +171,8 @@ export const lookAgain = () => {
 // Another window's change: all of the storage, or one of these.
 globalThis.addEventListener?.("storage", ({ key, newValue }) => {
   if (key !== null && !isKeptSend(key)) return;
-  if (newValue === null) {
+  // One that couldn't be deleted is over as well (`remove`).
+  if (newValue === null || newValue === "null") {
     for (const name of uploading.keys()) if (key === null || name === key) holdUpload(name);
     removed();
   } else changed();
@@ -328,6 +330,7 @@ export function alreadyBack(send: KeptSend, words: string): boolean {
 }
 
 function put(name: string, send: KeptSend): boolean {
+  stale.delete(name);
   try {
     const isPrivate = send.files.some(({ besideSecret }) => besideSecret);
     const stored = JSON.stringify(isPrivate ? withoutNames(send) : send);
@@ -340,15 +343,69 @@ function put(name: string, send: KeptSend): boolean {
   }
 }
 
+/**
+ * Those that are over while the storage doesn't let go of them, each with what is there: a start would
+ * give it back once more (#8642). None counts here any more, and each is tried again. With anything
+ * else there by now, another window keeps a message under that name.
+ */
+const stale = new Map<string, string | null | undefined>();
+/** One that can't be read for a while still is. */
+const isStale = (name: string) =>
+  stale.has(name) && [stale.get(name), undefined].includes(valueOf(name));
+export const endStale = (): void => {
+  for (const name of [...stale.keys()])
+    if (isStale(name)) remove(name);
+    else stale.delete(name);
+};
+function valueOf(name: string): string | null | undefined {
+  try {
+    return storage().getItem(name);
+  } catch {
+    return undefined;
+  }
+}
+
 function remove(name: string, retrying = false): void {
-  if (!retrying) holdUpload(name);
+  if (!retrying) {
+    holdUpload(name);
+    if (!isStale(name)) stale.set(name, valueOf(name));
+  }
   whole.delete(name);
   try {
     storage().removeItem(name);
-    removed();
+    stale.delete(name);
   } catch {
-    // Storage may be unavailable: then none is kept there.
+    if (retrying) return;
+    try {
+      // No message, and shorter than any: a full storage takes it, and the next start finds none.
+      storage().setItem(name, "null");
+      stale.set(name, "null");
+    } catch {
+      return;
+    }
   }
+  removed();
+}
+
+/**
+ * The person takes `file` off the draft `key`: a copy of a message that is back there must not put it
+ * on again (#8642), also one from before the draft moved there. False where one that the storage
+ * doesn't let change would.
+ */
+export function leavesSends(key: string, { id, fileName }: AttachmentInfo): boolean {
+  endStale();
+  const isIt = ({ info, held }: KeptSendFile) => (info ?? held)?.id === id;
+  // The engine names a file it gives back by an id of its own, so its name counts too in a copy whose
+  // draft is this one by now.
+  let leaves = ![...stale.keys()].some((name) => {
+    const send = read(name);
+    const isHere = send !== null && draftHome(keyIn(name, send)) === draftHome(key);
+    return send?.files.some((file) => isIt(file) || (isHere && file.name === fileName));
+  });
+  for (const { name, send } of keptWhere(() => true))
+    if (send.files.some(isIt))
+      leaves = put(name, { ...send, files: send.files.filter((file) => !isIt(file)) }) && leaves;
+  return leaves;
 }
 /** One is kept no more: another that Edit took out may have waited for it to go first (`isBehind`). */
 function removed(): void {
@@ -390,7 +447,7 @@ function keptWhere(is: (name: string) => boolean): { name: string; send: KeptSen
   try {
     const store = storage();
     return Array.from({ length: store.length }, (_, at) => store.key(at) ?? "")
-      .filter((name) => isKeptSend(name) && is(name))
+      .filter((name) => isKeptSend(name) && !isStale(name) && is(name))
       .flatMap((name) => {
         const send = read(name);
         return send === null ? [] : [{ name, send }];
@@ -443,18 +500,8 @@ export function endSends(start: string, gone: (send: KeptSend, key: string) => b
 }
 
 /** Whether the browser keeps the message of the id `id`, whichever draft it was. */
-export function keepsSend(id: string): boolean {
-  try {
-    const store = storage();
-    for (let at = 0; at < store.length; at += 1) {
-      const name = store.key(at) ?? "";
-      if (isKeptSend(name) && name.endsWith(`|${id}`)) return true;
-    }
-  } catch {
-    // Storage may be unavailable: then none is kept there.
-  }
-  return false;
-}
+export const keepsSend = (id: string): boolean =>
+  keptWhere((name) => name.endsWith(`|${id}`)).length > 0;
 
 /**
  * Those whose engine is to say what became of them, by id: how long it hasn't, how long of that
@@ -636,10 +683,13 @@ async function recoverOnce(
   const over = async (name: string, kept: KeptSend): Promise<boolean> => {
     // One known already, with no room to say it: its engine isn't asked again.
     const known = kept.said ?? unwritten.get(kept.id);
-    const send: KeptSend = known ? { ...kept, emptied: true, said: known } : kept;
-    const became: Became = known || send.newTask ? { found: "unsure" } : await askFor(send, ask);
+    const was: KeptSend = known ? { ...kept, emptied: true, said: known } : kept;
+    const became: Became = known || was.newTask ? { found: "unsure" } : await askFor(was, ask);
+    const now = read(name);
     // Gone meanwhile: with its chat, or given back in another window.
-    if (read(name) === null) return true;
+    if (now === null) return true;
+    // Without a file that was taken off the box meanwhile.
+    const send: KeptSend = { ...was, files: now.files };
     // Taking it back offline can end the send before the engine answers. A timeout
     // or another lost connection still says nothing about delivery.
     // A return mark can outlive its explanation when storage fills. It was
@@ -688,7 +738,7 @@ async function recoverOnce(
       known = await over(name, send);
     }).catch(() => {});
     // That connection came before this answer, or its box was free meanwhile.
-    const now = again.delete(send.id) ? read(name) : null;
+    const now = again.delete(send.id) && !isStale(name) ? read(name) : null;
     return now === null ? known : recover(name, now);
   };
   const all = await Promise.all(keptFor(keys).map(({ name, send }) => recover(name, send)));

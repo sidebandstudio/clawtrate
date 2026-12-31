@@ -1109,7 +1109,8 @@ export class EngineRecord {
   /**
    * Prunes expired account access and returns the number of events deleted. Receipts stay. Nothing
    * calls this today: a chat's `accounts-ended` line learns the device of a message that waits from
-   * its event (`unknownFrom`), so whatever prunes has to keep the device elsewhere first.
+   * its event (`unknownFrom`), so whatever prunes has to keep the device elsewhere first. It would
+   * also delete, after a day, the note that a file may be in two drafts (`sentFrom`, `inTwoDrafts`).
    */
   prune(now: number): number {
     return transaction(this.#db, () => {
