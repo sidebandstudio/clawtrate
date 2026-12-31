@@ -288,7 +288,7 @@ async function createBrief(
     if (!env.connection.routineGuards) {
       if (!same)
         return {
-          error: `${name}'s brief was already on, so your changes weren't saved. Make them in Routines.`,
+          error: `${name}'s brief was already on, so your changes weren't saved.`,
           close: true,
         };
       return { made, change: null };

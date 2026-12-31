@@ -217,9 +217,7 @@ test("#3890: a new brief's card reads no routines, and a Turn on for a chat give
   await expect(card.getByRole("heading", { name: "A brief on a schedule" })).toBeVisible();
   await card.getByRole("button", { name: "Turn on" }).click();
   // The engine's answer to the press says what comes next: refused, in the card's place.
-  await expect(proposal).toHaveText(
-    "Couldn't turn it on. This chat already has a brief routine. Change it in Routines.",
-  );
+  await expect(proposal).toHaveText("Couldn't turn it on. This chat already has a brief routine.");
   await expect(proposal.getByRole("button")).toHaveCount(0);
   await expect(proposal.getByTestId("proposal-turned-on")).toHaveCount(0);
   expect(reads).toEqual([]);
@@ -289,9 +287,7 @@ test("#3890: each card's Turn on is its own write: a later card never sends an e
   await latest.getByRole("button", { name: "Turn on" }).click();
   // The first card's own write is its receipt; the second card's own write is refused.
   await expect(proposals.first()).toHaveText("Turned on for weekdays at 8:00 AM New York.");
-  await expect(latest).toHaveText(
-    "Couldn't turn it on. This chat already has a brief routine. Change it in Routines.",
-  );
+  await expect(latest).toHaveText("Couldn't turn it on. This chat already has a brief routine.");
   expect(commands.map((each) => each.expr)).toEqual(["0 8 * * 1-5", "30 8 * * 1-5"]);
   expect(new Set(commands.map((each) => each.proposal)).size).toBe(2);
   expect(new Set(commands.map((each) => each.id)).size).toBe(2);
@@ -510,7 +506,7 @@ test("#3890: a change proposed to a paused brief says it is paused and names no 
   ]);
 });
 
-test("#3890: on an engine from before receipts, a proposal offers no press, reads no routine and asks for the update", async ({
+test("#3890: on an engine from before receipts, a proposal offers no press, reads no routine and explains the limit", async ({
   page,
 }) => {
   const botId = await seedBot(url(), "Seablite");
@@ -541,10 +537,10 @@ test("#3890: on an engine from before receipts, a proposal offers no press, read
   await send(page, PROPOSE_ASK);
   const proposal = page.getByTestId("transcript").getByTestId("proposal");
   await expect(proposal.getByTestId("proposal-update")).toHaveText(
-    "Update the engine to turn this on from chat.",
+    "This version of the engine can't turn this on from chat.",
   );
   await expect(proposal).toHaveText(
-    "Seablite proposed weekdays at 8:00 AM New York.Update the engine to turn this on from chat.",
+    "Seablite proposed weekdays at 8:00 AM New York.This version of the engine can't turn this on from chat.",
   );
   await expect(proposal.getByRole("button")).toHaveCount(0);
   expect(reads).toEqual([]);

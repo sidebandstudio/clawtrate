@@ -1711,7 +1711,7 @@ test.describe("Repeat this brief", () => {
       await card(page).getByRole("button", { name: "Phone notification" }).click();
       await turnOn(page);
       await expect(notice(page)).toHaveText(
-        "Otto's brief was already on, so your changes weren't saved. Make them in Routines.",
+        "Otto's brief was already on, so your changes weren't saved.",
       );
       await expect(notice(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
       expect(await writes(page)).toEqual(["createBriefRoutine", "createBriefRoutine"]);
@@ -2953,7 +2953,7 @@ test.describe("Repeat this brief", () => {
       ]);
       await expect(notice(page)).toHaveAttribute("role", "alert");
       await expect(notice(page)).toHaveText(
-        "Marlow's brief was already on, so your changes weren't saved. Make them in Routines.",
+        "Marlow's brief was already on, so your changes weren't saved.",
       );
       await expect(notice(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
       await expect(page.getByTestId("repeat-on")).toContainText("1:40 PM");

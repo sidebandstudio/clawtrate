@@ -262,7 +262,12 @@ const turnOnId = (press: ProposalPress, phone: boolean) =>
 /** What is said on a day with nothing new, and on a day the brief can't be written. */
 export const QUIET_WORDS = "A short brief says so. If it can't run, this chat says why instead.";
 
-const said = (id: string, text: string, update?: string) => ({ id, text, update });
+const said = (id: string, text: string, update?: string, open?: Pick<Routine, "id" | "botId">) => ({
+  id,
+  text,
+  update,
+  open,
+});
 
 /** A receipt stays as the engine recorded it even if the routine changes or goes away. */
 export function proposalSummary(line: Proposed, name: string, items: readonly TranscriptItem[]) {
@@ -342,18 +347,26 @@ export function useProposal(
     return said(
       "proposal-older",
       `${name} proposed ${proposedWords(line)}.`,
-      "Update the engine to turn this on from chat.",
+      "This version of the engine can't turn this on from chat.",
     );
   if (refused)
-    return said(
-      "proposal-taken",
-      "Couldn't turn it on. This chat already has a brief routine. Change it in Routines.",
-    );
+    return said("proposal-taken", "Couldn't turn it on. This chat already has a brief routine.");
   if (change && shown === null) return null;
   if (change && routine === null)
     return said("proposal-gone", "The brief this changes was deleted.");
   if (routine !== null && choiceOf(routine, now) === null)
-    return said("proposal-cant", `${name} proposed ${proposedWords(line)}. Change it in Routines.`);
+    return said(
+      "proposal-cant",
+      `${name} proposed ${proposedWords(line)}. This card can't change that schedule.`,
+      undefined,
+      env.connected &&
+        env.connection.canManage &&
+        !env.connection.onlyReads &&
+        routine.id === named &&
+        routine.botId === line.botId
+        ? { id: routine.id, botId: routine.botId }
+        : undefined,
+    );
   if (
     !env.connection.briefRoutines ||
     !env.connection.canManage ||
