@@ -5,6 +5,7 @@
 //   node apps/desktop/packaging/windows-beta.ts tag <tag>
 //   node apps/desktop/packaging/windows-beta.ts commit <tag> <ref.json> [<tag object.json>...]
 //   node apps/desktop/packaging/windows-beta.ts select <tag> <commit> <release.json> <folder>
+//   node apps/desktop/packaging/windows-beta.ts apps <version> <engine-feed.json> <linux-x64 package>
 //   node apps/desktop/packaging/windows-beta.ts installer <candidate folder> <version> <commit>
 //   node apps/desktop/packaging/windows-beta.ts record <out.json>
 //
@@ -15,6 +16,8 @@
 // feed.json, latest-mac.json, engine-feed.json and engine-feed.json.sig in <folder>. It refuses
 // unless the tag is a published beta with a three-number version and its Mac files, and each file
 // is the one GitHub's digest names. It prints the build's inputs as `name=value` lines.
+// `apps` takes the beta's Linux engine package, which must be the one the engine feed names, and
+// prints whether that engine has apps, as text it reads from it: nothing in the package is run.
 // `installer` checks the candidate build's installer and its receipt against the version, the
 // commit and the one Beta feed the build may read, and prints the installer's name, size and
 // digests. `record` writes the result record from the run's environment, naming each result by the
@@ -23,11 +26,13 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { appendFileSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { APPS_OFF_TEXT } from "../../../packages/engine/src/apps/on.ts";
 import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
 import { parseReleaseDate } from "../src/main/update/feed.ts";
 import { parseVersion } from "../src/main/update/version.ts";
 import { BETA_FEED_URL, checkBetaFiles, REPOSITORY } from "./beta-files.ts";
 import { feedFingerprint } from "./candidate-addresses.ts";
+import { readTarGz } from "./engine-tar.ts";
 import { artifactName, sha512Base64 } from "./feed.ts";
 import { WINDOWS_BETA_FEED_URL } from "./windows-feed.ts";
 
@@ -160,6 +165,24 @@ export function selectRelease(options: {
     refuse("has an engine feed for another version");
   const team = (JSON.parse(checked.latest) as { teamIdentifier: string }).teamIdentifier;
   return { version, commit, epoch: String(Math.floor(Date.parse(date!) / 1000)), team };
+}
+
+/**
+ * Whether the beta's engine has apps, from its Linux package: `off` when its built file carries
+ * the words only a build without them does. Refuses a package `feed` doesn't name by its digest.
+ */
+export function engineApps(version: string, feed: Buffer, archive: Buffer): "on" | "off" {
+  const named = JSON.parse(feed.toString("utf8")) as {
+    version?: unknown;
+    files?: Record<string, { sha256?: unknown } | undefined>;
+  };
+  const digest = createHash("sha256").update(archive).digest("hex");
+  if (named.version !== version || named.files?.["linux-x64"]?.sha256 !== digest)
+    throw new Error(`The Linux engine package is not the one ${version}'s engine feed names.`);
+  const path = `clawtrate-engine-${version}-linux-x64/lib/engine.mjs`;
+  const engine = readTarGz(archive).find((entry) => entry.path === path);
+  if (!engine) throw new Error(`The Linux engine package has no ${path}.`);
+  return engine.data.includes(APPS_OFF_TEXT) ? "off" : "on";
 }
 
 export interface InstallerFacts {
@@ -418,6 +441,11 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv): number {
     output(lines({ ...selectRelease({ tag, commit, release, files }) }));
     return 0;
   }
+  if (command === "apps" && args.length === 3) {
+    const [version, feed, archive] = args as [string, string, string];
+    output(lines({ apps: engineApps(version, readFileSync(feed), readFileSync(archive)) }));
+    return 0;
+  }
   if (command === "installer" && args.length === 3) {
     const [dir, version, commit] = args as [string, string, string];
     output(lines({ ...installerFacts(dir, version, commit) }));
@@ -476,6 +504,7 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv): number {
     "usage: windows-beta.ts tag <tag>\n" +
       "       windows-beta.ts commit <tag> <ref.json> [<tag object.json>...]\n" +
       "       windows-beta.ts select <tag> <commit> <release.json> <folder>\n" +
+      "       windows-beta.ts apps <version> <engine-feed.json> <linux-x64 package>\n" +
       "       windows-beta.ts installer <candidate folder> <version> <commit>\n" +
       "       windows-beta.ts record <out.json>",
   );

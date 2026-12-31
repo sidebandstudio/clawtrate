@@ -25,8 +25,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { serveProgramRoot } from "../src/bin.ts";
+import { mayRunWork } from "../src/activation.ts";
 import { NoEngineError, type ControlAnswer } from "../src/control.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
@@ -85,6 +87,7 @@ import {
   KEPT_MS,
   keptUntil,
   roomFor,
+  restoreSeam,
   SWITCH_FILE,
   WRITTEN_FILE,
 } from "../src/record-copy.ts";
@@ -421,7 +424,13 @@ function stand(
           if (s.dead) return new Promise<ControlAnswer>(() => {});
           if (home === s.home && s.engine === undefined && s.heldOn !== undefined) {
             const { version, schema } = s.heldOn;
-            return Promise.resolve({ ok: false, reason: "held", version, schema } as ControlAnswer);
+            return Promise.resolve({
+              ok: false,
+              reason: "held",
+              service: true,
+              version,
+              schema,
+            } as ControlAnswer);
           }
           if (home === s.home && s.engine === undefined && s.settling !== undefined) {
             const version = s.settling;
@@ -1474,7 +1483,7 @@ describe("update", () => {
       const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
       await new Promise((resolve) => child.once("close", resolve));
       const hour = Date.now() / 1000 - 2 * 3600;
-      const started = processStartedAt(process.pid)!;
+      const started = processStartedAt(process.pid, "UTC")!;
       expect(Number.isFinite(started)).toBe(true);
       const locks: [string, number | undefined, string | undefined][] = [
         ["a pid that is gone", undefined, `${child.pid}\n`],
@@ -1482,7 +1491,11 @@ describe("update", () => {
         ["older than any run, its pid there", hour, `${process.pid}\n`],
         ["its pid there", undefined, `${process.pid}\n`],
         // A pid given since to another process, which started at another time: a killed run's.
-        ["its pid another process's now", undefined, `${process.pid} ${started - 3_600_000}\n`],
+        [
+          "its pid another process's now",
+          started / 1000 - 10,
+          `${process.pid} ${started - 3_600_000}\n`,
+        ],
         ["its pid and its start there", undefined, `${process.pid} ${started}\n`],
       ];
       for (const [what, mtime, said] of locks) {
@@ -2218,6 +2231,36 @@ describe("#5167: what an update leaves about how it ended", () => {
     expect(said(s)).toMatchObject({ result: "updated", ...MOVED });
   });
 
+  it("#5711: a running update keeps its lock and its details across time zones", async ({
+    skip,
+  }) => {
+    onTestFinished(() => void vi.unstubAllEnvs());
+    vi.stubEnv("TZ", "America/New_York");
+    const offset = new Date().getTimezoneOffset();
+    const s = await offered();
+    await killedAt(s, inDownload(s));
+    for (const zone of ["UTC", "Asia/Kathmandu"]) {
+      vi.stubEnv("TZ", zone);
+      if (new Date().getTimezoneOffset() === offset) skip("The worker ignores changes to TZ");
+      expect(await s.update(["--home", s.home, "--json"])).toBe("busy");
+      expect(said(s)).toEqual({ result: "running", ...MOVED, begunAt: at });
+    }
+  });
+
+  it("#5711: an older updater with a shifted start time still holds work until it decides", async () => {
+    const s = await offered();
+    await killedAt(s, inRestart(s));
+    const started = processStartedAt(process.pid, "UTC")!;
+    const lock = join(s.root, UPDATE_LOCK);
+    for (const offset of [5 * 60, -345]) {
+      writeFileSync(lock, `${process.pid} ${started + offset * 60_000}\n`);
+      expect(mayRunWork(s.home, MOVED.to, s.root)).toBe(false);
+      expect(existsSync(lock)).toBe(true);
+      expect(readSwitch(s.home)?.to).toBe(MOVED.to);
+      expect(said(s)).toEqual({ result: "running", ...MOVED, begunAt: at });
+    }
+  });
+
   it("#5167: one stopped in its switch is unfinished, also with nothing left of its start, until a run finishes or undoes it", async () => {
     for (const comesUp of [true, false]) {
       const s = await offered();
@@ -2339,7 +2382,7 @@ describe("an update that migrates the record", () => {
     expect(restarts(s)).toBe(2);
   });
 
-  it("says to a person that the record is as it was before the update, and where the one 2.0.0 changed is", async () => {
+  it("says to a person that the record was put back, and where the one 2.0.0 changed is", async () => {
     const { s } = await migrating();
     s.up = (version) => version === "1.0.0";
     const said = await runUpdate(s.options()).then(
@@ -2348,7 +2391,7 @@ describe("an update that migrates the record", () => {
     );
     const [aside] = homeFiles(s).filter((name) => name.startsWith("record.after-"));
     expect(said).toBe(
-      `2.0.0 could not start, so the engine is back on 1.0.0, the version it ran before. Its record is as it was before the update. The record 2.0.0 changed is kept in ${s.home} as ${aside} until ${readableDate(keptUntil(aside!)!)}.`,
+      `2.0.0 could not start, so the engine is back on 1.0.0, the version it ran before. Its record was put back. The record 2.0.0 changed is kept in ${s.home} as ${aside} until ${readableDate(keptUntil(aside!)!)}.`,
     );
   });
 
@@ -2861,7 +2904,8 @@ describe("an update that migrates, killed part-way", () => {
     expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
   });
 
-  it("after 2.0.0 migrated and ended before it committed: the next run sends it back, and 1.0.0 puts the copy back", async () => {
+  /** A crash after migration, and the update that requested that start killed as well. */
+  async function interrupted() {
     const { s, before } = await migrating();
     s.up = (version) => version === "1.0.0";
     s.killedAfter = (command) => command.includes("restart");
@@ -2870,11 +2914,162 @@ describe("an update that migrates, killed part-way", () => {
     s.revive();
     expect(s.engine).toBeUndefined();
     const version = nextRun(s);
-    expect(await s.update(["--json"], { version })).toBe("rolled-back");
+    const path = join(s.home, "record.sqlite");
+    expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    return { s, path, before, resume: () => s.update(["--json"], { version }) };
+  }
+
+  for (const platform of ["darwin", "linux"] as const) {
+    it(`#7462: Go back after an interrupted update could not copy the chats on ${platform}`, async () => {
+      const { s, before } = await migrating(SCHEMA_VERSION, platform);
+      if (platform === "darwin") launchd(s);
+      const blocked = join(s.home, copyName(BEFORE, KEPT_MS));
+      mkdirSync(blocked);
+      s.killedAfter = (command) => command.includes("restart") || command[1] === "kickstart";
+      void s.update(["--json"]);
+      await s.killed;
+      s.revive();
+      expect(s.heldOn).toEqual({ version: "2.0.0", schema: BEFORE });
+      expect(() => takeHomeLock(s.home)).toThrow();
+      expect(heldRows(s)).toEqual(before);
+      // A service that dies after answering could be launched again before current moves.
+      // No second migration may start, even after the held process lets go.
+      switchSeam.betweenLinks = () => {
+        expect(s.heldOn?.schema).toBe(BEFORE);
+        if (platform === "darwin") return;
+        stopEngine(s);
+        s.heldOn = undefined;
+        rmdirSync(blocked);
+        expect(() =>
+          openForStart(s.home, { version: "2.0.0", root: s.root, now: s.now }),
+        ).toThrow();
+      };
+      onTestFinished(() => (switchSeam.betweenLinks = undefined));
+      // The app asks for JSON. A person in Terminal asks for the sentence.
+      const app = platform === "darwin";
+      const args = app ? ["--back", "--json"] : ["--back"];
+      expect(await s.update(args, { version: "2.0.0" })).toBeUndefined();
+      if (app) expect(JSON.parse(s.printed())).toEqual({ back: true, from: "2.0.0", to: "1.0.0" });
+      else expect(s.printed()).toContain("Now running 1.0.0");
+      expect(s.engine).toBe("1.0.0");
+      expect(heldRows(s)).toEqual(before);
+      expect(readSwitch(s.home)).toBeUndefined();
+      expect(readBack(s.home)).toBeUndefined();
+    });
+  }
+
+  it("#7462: the next update puts the chats back before the old engine can start", async () => {
+    const { s, path, before, resume } = await interrupted();
+    const seen: unknown[] = [];
+    const start = s.starter;
+    const entry = realpathSync(join(s.root, "current", "lib", "engine.mjs"));
+    const node = realpathSync(join(s.root, "current", "lib", "node"));
+    let delayed: unknown;
+    s.starter = (command) => {
+      if (command.includes("restart")) {
+        // Node resolved the entry before rollback. The service checks its folder afterwards.
+        const version = "2.0.0";
+        const root = serveProgramRoot(node, entry, version);
+        try {
+          const opened = openForStart(s.home, { version, now: s.now, ...(root && { root }) });
+          opened.db.close();
+          opened.lock.release();
+        } catch (error) {
+          delayed = error;
+        }
+      }
+      return start(command);
+    };
+    switchSeam.betweenLinks = () => {
+      seen.push(rowsAt(path), readAttempt(s.home));
+      expect(() => takeHomeLock(s.home)).toThrow();
+    };
+    onTestFinished(() => (switchSeam.betweenLinks = undefined));
+    expect(await resume()).toBe("rolled-back");
+    expect(delayed).toEqual(new Error("The engine has returned to its previous version."));
+    expect(seen).toEqual([before, undefined]);
     expect(s.engine).toBe("1.0.0");
     expect(heldRows(s)).toEqual(before);
-    expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
+    expect(readSwitch(s.home)).toBeUndefined();
   });
+
+  it.each(["beforeReplace", "afterReplace"] as const)(
+    "#7462: interrupted at %s, the next update still finds one whole record",
+    async (at) => {
+      const { s, path, before, resume } = await interrupted();
+      const migrated = rowsAt(path);
+      const starts = s.starts;
+      const pending = readSwitch(s.home);
+      restoreSeam[at] = () => {
+        throw new Error("interrupted");
+      };
+      onTestFinished(() => (restoreSeam[at] = undefined));
+      expect(await resume()).toBe("not-running");
+      expect(s.starts).toBe(starts);
+      expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+      expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+      expect(readSwitch(s.home)).toEqual(pending);
+      expect(readBack(s.home)).toBeUndefined();
+      expect(rowsAt(path)).toEqual(at === "beforeReplace" ? migrated : before);
+      restoreSeam[at] = undefined;
+      expect(await resume()).toBe("rolled-back");
+      expect(heldRows(s)).toEqual(before);
+    },
+  );
+
+  it("#7462: a busy checkpoint keeps the newest changes in place until the update can finish", async () => {
+    const { s, path, resume, before } = await interrupted();
+    const starts = s.starts;
+    const migrated = rowsAt(path);
+    const attempt = readAttempt(s.home);
+    const { prepare } = DatabaseSync.prototype;
+    const busy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (!sql.includes("wal_checkpoint")) return prepare.call(this, sql);
+      return { get: () => ({ busy: 1, log: 4, checkpointed: 0 }) } as never;
+    });
+    try {
+      expect(await resume()).toBe("not-running");
+    } finally {
+      busy.mockRestore();
+    }
+    expect(s.starts).toBe(starts);
+    expect(readAttempt(s.home)).toEqual(attempt);
+    expect(rowsAt(path)).toEqual(migrated);
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(await resume()).toBe("rolled-back");
+    expect(heldRows(s)).toEqual(before);
+  });
+
+  it.each(["busy", "missing copy", "opened"] as const)(
+    "#7462: with the record %s the interrupted update leaves both versions and never starts the older one",
+    async (why) => {
+      const { s, path, resume } = await interrupted();
+      if (why === "missing copy") removeCopiesForTest(s.home);
+      if (why === "opened") {
+        const db = new DatabaseSync(path);
+        markOpened(db, SCHEMA_VERSION);
+        db.close();
+      }
+      const saved = rowsAt(path);
+      const starts = s.starts;
+      const pending = readSwitch(s.home);
+      const lock = why === "busy" ? takeHomeLock(s.home) : undefined;
+      try {
+        expect(await resume()).toBe("not-running");
+      } finally {
+        lock?.release();
+      }
+      expect(s.starts).toBe(starts);
+      expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+      expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+      expect(readSwitch(s.home)).toEqual(pending);
+      expect(readBack(s.home)).toBeUndefined();
+      expect(rowsAt(path)).toEqual(saved);
+    },
+  );
 
   it("after pointing current back, before the restart, and its restore failing once: still a way back", async () => {
     const { s, before } = await migrating();

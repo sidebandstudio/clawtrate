@@ -53,5 +53,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: "Otto: I added the backups to the report."
+  - status: "Otto: Here is the report. Otto: I added the backups to the report."
 - status

@@ -209,6 +209,8 @@ export function createLibrary(options: {
   /** The store of the bytes: `library/` in the engine's home. */
   store: FileStore;
   now: () => number;
+  /** Does what clears away once a copied engine's bots work here (`copied.ts`). */
+  later?(work: () => void): void;
 }): Library {
   const { record, botsRoot, store, now } = options;
   const rows: LibraryRows = record.libraryRows();
@@ -380,9 +382,14 @@ export function createLibrary(options: {
     }
   };
   // What a crash left between bytes and record, and text past its time.
-  tidy();
-  const timer = setInterval(tidy, LIBRARY_CLEAN_EVERY_MS);
-  timer.unref();
+  let timer: NodeJS.Timeout | undefined;
+  const keepTidy = () => {
+    if (!record.isOpen) return;
+    tidy();
+    timer = setInterval(tidy, LIBRARY_CLEAN_EVERY_MS).unref();
+  };
+  if (options.later) options.later(keepTidy);
+  else keepTidy();
   const copies = createCopies({ record, rows, botsRoot, store, now });
   /**
    * A call that changes what bots share: with a team, kept as a change of each bot it reaches, but
@@ -681,7 +688,16 @@ export function createLibrary(options: {
       }),
       // Off every bot at once, kept with its switches until `library.restore` or its text goes.
       "library.delete": change((payload, caller) => {
-        rows.remove(text(payload, "skillId"), caller?.from, now());
+        rows.remove(
+          text(payload, "skillId"),
+          caller?.from,
+          now(),
+          payload.versionId === undefined ? undefined : text(payload, "versionId"),
+        );
+        return {};
+      }),
+      "library.delete-checked": change((payload, caller) => {
+        rows.remove(text(payload, "skillId"), caller?.from, now(), text(payload, "versionId"));
         return {};
       }),
       "library.restore": change((payload, caller) => {

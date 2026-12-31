@@ -2,7 +2,9 @@
 // sends, what stays on screen when the engine tells of it no more, and where the app shows that
 // something waits. The looks are in visual/service-cards.visual.spec.ts.
 import {
+  badgeCount,
   initialState,
+  MAX_SERVICE_LINKS,
   type BridgeCommand,
   type ChatServiceName,
   type ClawtrateBridge,
@@ -16,7 +18,6 @@ import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { arrange } from "../src/arrangement.ts";
-import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { pendingCards, placeCards } from "../src/cards/placement.ts";
 import { ServiceCardView } from "../src/cards/ServiceCard.tsx";
@@ -37,7 +38,6 @@ import {
 import { needsYouRows, settledAfter } from "../src/needs-you/fold.ts";
 import { needsYouWords } from "../src/needs-you/words.ts";
 import { taskState } from "../src/selection.ts";
-import { badgeCount } from "../src/unread.ts";
 
 type Instance = {
   type: unknown;
@@ -210,6 +210,25 @@ describe("a reply others would see", () => {
     },
   );
 
+  it.each([
+    ["#rota", "Harbour Press", "Post this in #rota in Harbour Press on Slack?"],
+    ["#rota", "Bakery", "Post this in #rota in Bakery on Slack?"],
+    [null, "Bakery", "Post this in a channel in Bakery on Slack?"],
+  ])(
+    "#6454: the card for %s names its workspace, %s, beside the channel",
+    async (place, workspace, title) => {
+      const root = await draw(shown(card({ place, workspace })));
+      expect(root.findAll((node) => node.type === "h2").map(textOf)).toEqual([title]);
+    },
+  );
+
+  it("#6454: a late message says which workspace it was asked in", () => {
+    const now = at(23, 15, 0);
+    expect(lateLine(late({ workspace: "Bakery" }), now)).toMatch(
+      /^Asked in #rota in Bakery on Slack at /,
+    );
+  });
+
   it("#4187: a long reply says it shows only the start, and Post comes once all of it is open", async () => {
     const text = Array.from({ length: 30 }, (_, i) => `Line ${i + 1}`).join("\n");
     const root = await draw(shown(card({}, { text })));
@@ -254,7 +273,9 @@ describe("a reply others would see", () => {
 
   it("#4187: a Post whose answer was lost says so only while the reply still waits", async () => {
     const root = await draw(shown(card()), async () => {
-      throw new Error("OutcomeUnknownError: The engine didn't confirm it.");
+      throw new Error(
+        "OutcomeUnknownError: Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      );
     });
     await press(root, "Post");
     expect(alerts(root)).toEqual(["This may not have gone through."]);
@@ -452,7 +473,7 @@ describe("what the chat reads", () => {
   const waiting = [{ seq: 7, stands: "post", service: "slack", place: "#rota", at: 1 }] as const;
 
   /** The hook as the conversation draws it, over an engine that has `has` to tell. */
-  async function chat(has: ServiceWaitCard[]) {
+  async function chat(has: ServiceWaitCard[], initialLinks = links()) {
     const engine = { has, down: false, settled: false };
     const sent: BridgeCommand[] = [];
     let now!: ServiceWaits;
@@ -481,18 +502,23 @@ describe("what the chat reads", () => {
         status: props.connected ? ("connected" as const) : ("reconnecting" as const),
         hello: props.hello,
       };
-      now = useServiceWaits(props.task, props.runs as never, connection, props.links);
+      now = useServiceWaits(
+        props.task,
+        props.runs as never,
+        connection,
+        props.links,
+        bridge.invoke,
+      );
       return null;
     }
     let props: Parameters<typeof Chat>[0] = {
       task: task([...waiting]),
       hello: 1,
       connected: true,
-      links: links(),
+      links: initialLinks,
       runs: [],
     };
-    const element = () =>
-      createElement(BridgeProvider, { bridge, children: createElement(Chat, props) });
+    const element = () => createElement(Chat, props);
     await act(async () => {
       view = create(element());
     });
@@ -526,6 +552,19 @@ describe("what the chat reads", () => {
     expect(now()).toEqual(["posted"]);
   });
 
+  it("#8259: a posting card retries a failed read when the last wait leaves the task list", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { change, engine, now } = await chat([card({ stands: "posting" })]);
+    engine.down = true;
+    await change({ task: task(undefined) });
+    expect(now()).toEqual(["posting"]);
+    engine.down = false;
+    engine.has = [card({ stands: "posted" })];
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
+    expect(now()).toEqual(["posted"]);
+  });
+
   it("#5533: a reply posted before the task list told that it waits says so by itself", async () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
@@ -542,6 +581,61 @@ describe("what the chat reads", () => {
     await act(() => vi.advanceTimersByTimeAsync(5_000).then(() => {}));
     expect(now()).toEqual(["posted"]);
     // Settled, so nothing is read any more.
+    const reads = sent.length;
+    await act(() => vi.advanceTimersByTimeAsync(60_000).then(() => {}));
+    expect(sent).toHaveLength(reads);
+  });
+
+  it("#7187: a reply going out from another window says how it ended, also when the reads just as it ends fail", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms).then(() => {}));
+    // This window has read that it is going out, or still offers it.
+    for (const stands of ["posting", "post"] as const) {
+      const { change, engine, now, sent } = await chat([card({ stands })]);
+      await change({ task: task([{ ...waiting[0], stands }]) });
+      expect(now()).toEqual([stands]);
+      // It went out: the list empties, and the read that follows fails, as does the next.
+      engine.has = [card({ stands: "posted" })];
+      engine.down = true;
+      await change({ task: task(undefined) });
+      await wait(5_000);
+      expect(now()).toEqual([stands]);
+      engine.down = false;
+      await wait(5_000);
+      expect(now()).toEqual(["posted"]);
+      // Settled, so nothing is read any more, and nothing was ever posted from here.
+      const reads = sent.length;
+      await wait(60_000);
+      expect(sent).toHaveLength(reads);
+      expect(sent.every(({ type }) => type === "readServiceWaits")).toBe(true);
+      await act(() => view!.unmount());
+    }
+  });
+
+  it("#7187: Post pressed here says how it ended once a read gets through, and posts once", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { change, decide, engine, now, sent } = await chat([card()]);
+    await decide("post");
+    engine.has = [card({ stands: "posted" })];
+    engine.down = true;
+    await change({ task: task(undefined) });
+    engine.down = false;
+    await act(() => vi.advanceTimersByTimeAsync(5_000).then(() => {}));
+    expect(now()).toEqual(["posted"]);
+    expect(sent.filter(({ type }) => type === "decideServiceWait")).toHaveLength(1);
+  });
+
+  it("#7187: with every card settled, a read that fails isn't tried again", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { change, engine, now, sent } = await chat([card()]);
+    engine.has = [card({ stands: "posted" })];
+    await change({ task: task(undefined) });
+    expect(now()).toEqual(["posted"]);
+    engine.down = true;
+    await change({ hello: 2 });
     const reads = sent.length;
     await act(() => vi.advanceTimersByTimeAsync(60_000).then(() => {}));
     expect(sent).toHaveLength(reads);
@@ -609,6 +703,26 @@ describe("what the chat reads", () => {
       expect(now()).toEqual(["post, gone"]);
       await act(() => view!.unmount());
     }
+  });
+
+  it("#8078: a reply beyond the first 64 links opens in its chat and shows how it ended", async () => {
+    const others = links("otto");
+    const full = {
+      ...others,
+      links: Array.from({ length: MAX_SERVICE_LINKS }, (_, i) => ({
+        ...others.links[0]!,
+        id: `o${i}`,
+      })),
+    };
+    const { change, engine, now, sent } = await chat([card()], full);
+    expect(now()).toEqual(["post"]);
+    engine.has = [card({ stands: "posted" })];
+    await change({ task: task(undefined) });
+    expect(now()).toEqual(["posted"]);
+    expect(sent.map(({ type }) => type)).toEqual(["readServiceWaits", "readServiceWaits"]);
+    await change({ task: { ...task(undefined), key: "another" } });
+    expect(now()).toEqual([]);
+    expect(sent).toHaveLength(2);
   });
 
   it("#4187: a chat whose bot has no link asks the engine nothing", async () => {
@@ -725,6 +839,25 @@ describe("that something waits is seen without opening the chat", () => {
       ["Approval", "Answer this now?", "It got here late from Slack, so Fern hasn't started."],
     ]);
     expect(words(wait("posting"))).toEqual([]);
+  });
+
+  it("#6454: two channels of one name are told apart in what needs you, with the words of their cards", () => {
+    const bots = [{ id: "k", name: "Fern" }] as never;
+    const [harbour, bakery] = ["Harbour Press", "Bakery"].map((workspace, index) => ({
+      ...wait("post"),
+      seq: index + 1,
+      workspace,
+    }));
+    const rows = needsYouRows(bots, { k: [task("k1", harbour!), task("k2", bakery!)] });
+    expect(rows.map((row) => [row.taskKey, needsYouWords(row).decision])).toEqual([
+      ["k1", "Post this in #rota in Harbour Press on Slack?"],
+      ["k2", "Post this in #rota in Bakery on Slack?"],
+    ]);
+    // A long name is never cut while it waits, or the two could look the same.
+    expect(rows.map((row) => needsYouWords(row).whole)).toEqual([true, true]);
+    expect(needsYouWords(rows[0]!, true).whole).toBeUndefined();
+    const [plain] = needsYouRows(bots, { k: [task("k", wait("post"))] });
+    expect(needsYouWords(plain!).whole).toBeUndefined();
   });
 
   it("#4187: its row settles once it no longer waits, also while its task runs or waits on something else", () => {

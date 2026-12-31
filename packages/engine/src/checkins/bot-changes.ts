@@ -12,12 +12,14 @@ import {
   type RoutineScheduleKind,
   type TaskLine,
 } from "../wire/frames.ts";
+import { canPause } from "./helper.ts";
 import { CHECKIN_DECIDERS, clockTime, lineZone, restoreBlocked } from "./commands.ts";
 import {
   BOT_MIN_EVERY_MS,
   isTooSoonAfter,
   nextRun,
   parseSchedule,
+  sameSchedule,
   scheduleKind,
   type Schedule,
 } from "./schedule.ts";
@@ -101,8 +103,6 @@ export function routineLineText(
   }
 }
 
-const sameSchedule = (a: Schedule, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
 /**
  * The run of a routine that led to the turn running in `taskId`: the routine, when its run sent its
  * message, and whether that message started the turn itself. It leads to a turn through the tasks
@@ -160,7 +160,7 @@ export function soonAfterRun(
 
 /**
  * Why the bot's new schedule for `checkIn`, set in its task `taskId`, is refused: its next run would
- * come less than the bot's minimum after the routine's last run, whoever made it, or after the
+ * come less than the bot's minimum after the routine's last planned run, whoever made it, or after the
  * routine's run that led to this turn, so two routines can't move each other on and on. Undefined
  * when it may.
  */
@@ -176,19 +176,20 @@ function tooSoon(
   const zone = lineZone(schedule);
   const minutes = BOT_MIN_EVERY_MS / 60_000;
   const would = `That would run "${checkIn.name}" at ${clockTime(next, zone)}, `;
-  const sooner = "The person can set a sooner time on the Routines page.";
-  const last = state.lastSentRun(checkIn.id)?.firedAt;
+  const sooner =
+    checkIn.madeBy === "bot" ? "" : " The person can set a sooner time on the Routines page.";
+  const last = state.lastPlannedRun(checkIn.id)?.firedAt;
   if (last !== undefined && isTooSoonAfter(next, last)) {
     return (
-      `${would}less than ${minutes} minutes after its last run at ${clockTime(last, zone)}. A ` +
-      `routine you change runs no sooner than ${minutes} minutes after its last run. ${sooner}`
+      `${would}less than ${minutes} minutes after its last planned run at ${clockTime(last, zone)}. A ` +
+      `routine you change runs no sooner than ${minutes} minutes after its last planned run.${sooner}`
     );
   }
   const soon = soonAfterRun(state, checkIn.botId, taskId, next, zone);
   if (soon === undefined) return undefined;
   return (
     `${would}${soon.after}. A routine you change ${soon.within} runs no sooner than ${minutes} ` +
-    `minutes after that run. ${sooner}`
+    `minutes after that run.${sooner}`
   );
 }
 
@@ -222,7 +223,7 @@ function changeOf(
   const payload: Payload = { checkInId: checkIn.id };
   switch (change) {
     case "paused":
-      return checkIn.enabled ? { payload } : { refused: ALREADY_PAUSED };
+      return canPause(checkIn) ? { payload } : { refused: ALREADY_PAUSED };
     case "resumed":
       if (checkIn.enabled) return { refused: ALREADY_ON };
       return checkIn.pausedReason === "imported" ? { refused: CAME_OVER } : { payload };

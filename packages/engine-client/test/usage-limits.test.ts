@@ -165,8 +165,10 @@ describe("usage limits on the engine", () => {
       modelsListed: false,
       modelsAt: null,
     };
-    const times = limitsOf([snapshot]).providers[0]?.windows.map((window) => window.readAt);
-    expect(times).toEqual([2_000, 1_000, 2_000]);
+    const windows = limitsOf([snapshot]).providers[0]?.windows;
+    expect(windows?.map((window) => window.readAt)).toEqual([2_000, 1_000, 2_000]);
+    // #6734: only the older record's is marked as not its own.
+    expect(windows?.map((window) => window.readAtShared)).toEqual([undefined, undefined, true]);
   });
 
   it("#3783: a run started by a person is counted while its question waits in the task list", async () => {

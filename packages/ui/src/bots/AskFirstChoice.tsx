@@ -1,6 +1,7 @@
-// Whether a bot about to be made asks before changes: New bot's choice, and the one of a bot from a
-// file where its agent can't ask yet. There "Ask me first" stays in sight, turned off, and nothing is
-// chosen for the person.
+// Whether a bot about to be made asks before changes: New bot's, first setup's and Bring your bots
+// over's choice, which start on "Let it work without asking", and the one of a bot from a file where
+// its agent can't ask yet. There "Ask me first" stays in sight, turned off, and a bot from a file has
+// nothing chosen.
 import { Segments } from "../appearance/Segments.tsx";
 import { ASK_FIRST_CHOICES, ASK_FIRST_LABEL } from "./words.ts";
 

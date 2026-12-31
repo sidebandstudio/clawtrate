@@ -46,6 +46,6 @@
     - heading "Your computers" [level=4]
     - button "Devbox Waiting for bots": Devbox Engine 0.0.9 Waiting for bots
     - group "Clawtrate update":
-      - status: Updating Clawtrate on Devbox… Waiting for the bots to finish before restarting. Updating now stops them.
+      - status: Updating Clawtrate on Devbox… Waiting up to 10 minutes for runs to finish. The restart stops any runs still in progress. Update now stops them immediately.
       - button "Update now"
 - status

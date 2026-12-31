@@ -1,0 +1,67 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto"
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+        - listitem:
+          - button "Otto's chats"
+          - button "Otto, From OpenClaw": Otto From OpenClaw
+          - button "New task with Otto"
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto. Show details.": Otto
+  - button "Show work panel"
+  - heading "Otto" [level=1]
+  - heading "Nothing here yet" [level=2]
+  - paragraph: Ask Otto anything. Bigger work can go in its own task.
+  - button "Fill in an example"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- dialog "4 bots are here":
+  - heading "4 bots are here" [level=2]
+  - button "Close"
+  - list:
+    - listitem:
+      - paragraph: Otto
+      - paragraph: 112 chats · 3 routines, paused · 5 skills
+      - paragraph: Separate from your other Otto, labeled From OpenClaw.
+      - button "Open"
+    - listitem:
+      - paragraph: Juniper
+      - paragraph: 48 chats · 1 routine, paused · 2 skills
+      - button "Open"
+    - listitem:
+      - paragraph: Marlow
+      - paragraph: 9 chats
+      - button "Open"
+    - listitem:
+      - paragraph: Pip
+      - paragraph: 2 routines, paused · 1 skill
+      - button "Open"
+    - listitem:
+      - button "174 things stayed behind"
+  - paragraph: Routines are paused so nothing runs twice. Turn them on here once they're off in OpenClaw.
+  - button "Undo"
+  - button "Done"
+- status

@@ -17,11 +17,15 @@ import {
 } from "./runs.ts";
 export { withRecords } from "./runs.ts";
 import { APPROVAL, MAX_SENT_DECISIONS } from "./state-bounds.ts";
-import type { AllowedAction, MessageFile } from "./types.ts";
+import type { AllowedAction, MessageFile, ReadScope } from "./types.ts";
 import { cutEnd, cutMiddle, shortAddress, webAddress } from "./web-address.ts";
 
 export type ApprovalKind = "exec" | "plugin" | "system-agent";
-export type ApprovalDecision = "allow-once" | "allow-always" | "deny";
+/**
+ * `allow-run` is offered on the engine's card for its Mac alone, beside `allow-once`, which there
+ * lasts for the task.
+ */
+export type ApprovalDecision = "allow-run" | "allow-once" | "allow-always" | "deny";
 export type ApprovalStatus =
   | "pending"
   | "allowed"
@@ -62,6 +66,13 @@ export type PluginApprovalDetail = {
   detailCut?: true;
   /** On the engine, the files a yes would send, by name and size. */
   files?: MessageFile[];
+  /** A schedule approval: this chat or a new task each run. */
+  routineTarget?: "one-task" | "new-task";
+  /**
+   * On the engine, the card is for a message to another bot. `chat`: how much of the conversation it
+   * is sent from goes with it, `part` when not all of it does; none of it without.
+   */
+  toBot?: { chat?: { messages: number; part?: true } };
   severity: string | null;
   pluginId: string | null;
   toolName: string | null;
@@ -125,6 +136,8 @@ export type ApprovalDraft = {
 
 /** What an engine approval asks to do, as the engine recorded it from the agent's call. */
 export type ApprovalAction = {
+  readScope?: ReadScope | "once";
+  externalDisk?: true;
   computer?: "consent" | "accessibility" | "recording";
   /** With `consent`: the bot may only look at the Mac, and so may what is allowed here. */
   macLevel?: "view";
@@ -133,6 +146,16 @@ export type ApprovalAction = {
    * it may: an answer alone doesn't.
    */
   macControl?: "asked" | "given";
+  /** Why the bot couldn't start using its Mac. Its `allow-once` looks once more and allows nothing. */
+  macBlocked?:
+    | "locked"
+    | "display"
+    | "absent"
+    | "old"
+    | "copies"
+    | "outside"
+    | "unopened"
+    | "unknown";
   mail?: ApprovalMail;
   installClawtrate?: true;
   macAccess?: "checking" | "granted";
@@ -141,8 +164,20 @@ export type ApprovalAction = {
   command?: string;
   paths?: string[];
   tool?: string;
-  /** Why the agent says it asks, in its own words: one grey line under the call. */
+  /** The server when the agent supplies it separately from the tool. */
+  server?: string;
+  /** Why it asks: the agent's own words (`botReason`), or the engine's. */
   reason?: string;
+  /** The reason is the bot's own account of the call, which may not be all that the call does. */
+  botReason?: true;
+  /** The bot's folder, which its command starts in: its path where the command names it, else ".". */
+  folder?: string;
+  /**
+   * The one file a tool reads, or with `search` the one folder or file it searches: its name, and
+   * the folder it is in. `asGiven` when the path in the request's own words is that place's own.
+   * None where the engine doesn't say.
+   */
+  place?: { name: string; folder: string; search?: true; asGiven?: true };
   /** It can be answered with "Always allow": the engine keeps this one exact action for the bot. */
   exact?: true;
   /** Answered with "Always allow" on another computer than the engine's own: that one's id. */
@@ -186,6 +221,9 @@ const started = (words: string): string => `${words.charAt(0).toUpperCase()}${wo
 
 /** The action as the bot's list keeps it once it is allowed for good, or null when it can't be. */
 export function allowedActionOf(action: ApprovalAction | undefined): AllowedAction | null {
+  const scope = action?.readScope;
+  if (action?.kind === "tool" && action.tool === "Read" && scope && scope !== "once")
+    return { ...scope, ...(action.on !== undefined && { on: action.on }) };
   if (action?.exact !== true || action.tool?.startsWith("mcp__")) return null;
   const [path] = action.paths ?? [];
   const on = action.on !== undefined && { on: action.on };
@@ -311,9 +349,42 @@ export const WEB_ASK_CHARS = 160;
 /** The words for "Always allow" where the title names one site: it allows every one. */
 export const ALWAYS_ANY_SITE = "Always allow any site";
 
+/** Connected tools on approval cards. Codex supplies two names. Claude Code supplies one
+ * identifier, so only read it as two names when there is just one possible boundary. */
+export function connectedTool(action: ApprovalAction | undefined) {
+  if (action?.kind !== "tool" || !action.tool) return null;
+  // Quote unusual names and show spaces, non-ASCII characters and literal opening brackets
+  // as codes, so even a typed "[U+0430]" differs from the letter it describes.
+  const plain = (name: string) => /^[a-zA-Z0-9_.-]+$/u.test(name);
+  const spelling = (name: string) =>
+    plain(name) ? name : JSON.stringify(name).replace(/[^!-~]|\[/gu, codeOf);
+  let { server, tool } = action;
+  if (server === undefined) {
+    if (!tool.startsWith("mcp__")) return null;
+    const rest = tool.slice(5);
+    const at = rest.indexOf("__");
+    if (at < 0) return null;
+    if (at === 0 || at !== rest.lastIndexOf("__") || at + 2 === rest.length)
+      return { words: shownExactly(tool), original: plain(tool) ? undefined : spelling(tool) };
+    server = rest.slice(0, at);
+    tool = rest.slice(at + 2);
+  }
+  const readable = /^[a-zA-Z0-9]+(?:_[a-zA-Z0-9]+)+$/u.test(tool)
+    ? tool.replaceAll("_", " ")
+    : tool;
+  const words = `${nameInWords(server)}: ${nameInWords(readable)}`;
+  const original =
+    readable === tool && plain(server) && plain(tool)
+      ? undefined
+      : action.server === undefined
+        ? spelling(action.tool)
+        : `${spelling(server)}: ${spelling(tool)}`;
+  return { words, original };
+}
+
 /** What a web request asks for, or null for any other request and for one in other words. */
 export function webAsk(action: ApprovalAction | undefined, prompt: string): WebAsk | null {
-  if (action?.kind !== "tool") return null;
+  if (action?.kind !== "tool" || action.server !== undefined) return null;
   const { tool } = action;
   if ((tool !== "WebFetch" && tool !== "WebSearch") || !prompt.startsWith(`${tool}: `)) return null;
   const asked = askedOf(tool, prompt);
@@ -371,6 +442,14 @@ export function approvalHeadline(
       return { words, call: paths.length === 0 ? prompt : paths.join("\n") };
     }
     case "tool": {
+      const connected = connectedTool(action);
+      if (connected) {
+        const { words, original } = connected;
+        return {
+          words: `Use ${words}`,
+          call: original && original !== prompt ? `${prompt}\n${original}` : prompt,
+        };
+      }
       const web = webAsk(action, prompt);
       if (web?.site) return { words: `Open ${web.site}`, call: web.whole };
       return {
@@ -451,6 +530,8 @@ export type ApprovalCard = {
   action?: ApprovalAction;
   /** On the engine, the draft a yes saves, when that is what is asked. It has no `action`. */
   draft?: ApprovalDraft;
+  /** With `draft`: the bot's access to save it ended first, which closed this unanswered. */
+  accessEnded?: true;
   /** On the engine, only a connection that holds `owner` may allow it; any other may only decline. */
   ownerOnly?: true;
   /** On the engine, the person's connected accounts were closed for its chat while it was open. */

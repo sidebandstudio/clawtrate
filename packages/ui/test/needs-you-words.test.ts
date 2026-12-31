@@ -72,6 +72,15 @@ describe("#3783: a row of what needs you", () => {
     });
   });
 
+  it("#5794: Needs you keeps the exact tool name with the readable one", () => {
+    const action = { kind: "tool", server: "notes__two", tool: "add_note" };
+    expect(needsYouWords(row(asking("a", "approval", "Save it?", { action })))).toMatchObject({
+      decision: "Save it? notes__two: add_note",
+      change: "Allowing lets Fern use notes__two: add note.",
+      whole: true,
+    });
+  });
+
   it("says what allowing an approval does, from what the engine says it would do, and nothing more", () => {
     const change = (action?: TaskAsking["action"]) =>
       needsYouWords(row(asking("a", "approval", "Go ahead?", action ? { action } : {}))).change;
@@ -87,7 +96,7 @@ describe("#3783: a row of what needs you", () => {
     // Many files: the engine carries none of their paths, and no number is made up.
     expect(change({ kind: "file_change" })).toBe("Allowing lets Fern change files.");
     expect(change({ kind: "tool", tool: "mcp__mail__send_draft" })).toBe(
-      "Allowing lets Fern use mail's send draft.",
+      "Allowing lets Fern use mail: send draft.",
     );
     // #4315: a built-in tool by what it does.
     expect(change({ kind: "tool", tool: "WebSearch" })).toBe("Allowing lets Fern search the web.");
@@ -97,6 +106,19 @@ describe("#3783: a row of what needs you", () => {
       "Allowing lets Fern use this computer.",
     );
     expect(change()).toBe("Fern waits until you allow or decline it.");
+  });
+
+  it("#6585: a command that deletes a folder leads with the folder, over the command itself", () => {
+    const command = 'rm -r "/srv/bots/old_seeds"';
+    const title = "Delete old_seeds, and everything inside if it's a folder?";
+    const waits = row(
+      asking("a", "approval", command, { action: { kind: "command", command }, title }),
+    );
+    expect(needsYouWords(waits)).toMatchObject({
+      decision: title,
+      change: `Allowing runs ${command}.`,
+    });
+    expect(needsYouWords(waits, true).decision).toBe(title);
   });
 
   it("#3873: a card in lines for the owner leads with its first, then says the rest, or where it can be allowed", () => {
@@ -142,6 +164,45 @@ describe("#3783: a row of what needs you", () => {
       decision: "Let Fern control studio?",
       change: "Allowing lets Fern control studio.",
     });
+  });
+
+  it("#6665: the Mac app's list says whether the bot could click and type, or only see the screen", () => {
+    const change = (action: Partial<ApprovalAction>, on?: string) =>
+      needsYouWords(
+        row(
+          asking("a", "approval", "Fern wants to use this Mac", {
+            action: { kind: "access", ...action },
+          }),
+        ),
+        false,
+        on,
+        true,
+      ).change;
+    const use = { computer: "consent" } as const;
+    const look = { computer: "consent", macLevel: "view" } as const;
+    expect(change(use)).toBe("Allowing lets Fern see this Mac’s screen, click and type.");
+    expect(change(look)).toBe("Allowing lets Fern see this Mac’s screen.");
+    expect(change(use, "studio")).toBe("Allowing lets Fern see studio’s screen, click and type.");
+    expect(change(look, allowedOn({ scopes: ["read"] }))).toBe(
+      "Allowing lets Fern see the screen of the computer it runs on.",
+    );
+    expect(change({ macControl: "asked" })).toBe("Allowing lets Fern control this computer.");
+  });
+
+  it("#6456: a request that waits for its Mac says what the Mac needs, by name on another device", () => {
+    const words = (on?: string) =>
+      needsYouWords(
+        row(
+          asking("a", "approval", "studio is locked. Check again?", {
+            action: { kind: "access", macBlocked: "locked" },
+          }),
+        ),
+        false,
+        on,
+      );
+    const change = "Fern waits until someone checks again.";
+    expect(words()).toMatchObject({ decision: "This Mac is locked", change });
+    expect(words("studio")).toMatchObject({ decision: "studio is locked", change });
   });
 
   it("#4299: an approval only the owner may allow says, on another device, where to allow it", () => {
@@ -265,6 +326,14 @@ describe("#3783: a row of what needs you", () => {
       );
     };
     const face = (html: string) => /<p class="request-asked"[^>]*>(.*?)<\/p>/u.exec(html)?.[1];
+
+    it("#5794: a connected tool has its full name under the heading and in Details", () => {
+      const tool = "mcp__notes__add_note";
+      const html = drawn("Keep it?", tool);
+      expect(html).toContain(">Fern wants to use notes: add note</h2>");
+      expect(face(html)).toBe("<code>" + tool + "</code>");
+      expect(html.split(tool)).toHaveLength(3);
+    });
 
     it("#4904: names the site, with the whole address under it, as text that opens nothing", () => {
       const html = drawn("WebFetch: https://example.com/beds?row=2", "WebFetch");
@@ -391,6 +460,25 @@ describe("#3783: a row of what needs you", () => {
     expect(html).toContain(`>${title}</h2>`);
     const listed = row(asking("a", "approval", MAC, { action: consent }));
     expect(needsYouWords(listed, false, allowedOn(connection)).decision).toBe(title);
+  });
+
+  it.each([
+    ["accessibility", "Allow Accessibility for Clawtrate"],
+    ["recording", "Allow Screen Recording for Clawtrate"],
+  ])("#6456: a wait for %s is setup in macOS, not a yes to the bot", (computer, prompt) => {
+    const listed = row(asking("a", "approval", prompt, { action: { kind: "access", computer } }));
+    for (const [on, mac] of [
+      [undefined, "this Mac"],
+      ["studio", "studio"],
+    ] as const) {
+      const words = needsYouWords(listed, false, on);
+      expect(words).toMatchObject({
+        ...{ kind: "Mac setup", decision: prompt },
+        change: `macOS has to allow this on ${mac} before Fern can go on.`,
+      });
+      expect(words.label).toContain(`Mac setup: ${prompt} macOS has to allow this on ${mac}`);
+      expect(words.label).not.toContain("Allowing lets");
+    }
   });
 
   it("settled, it is quiet: no longer waiting, with no line of what answering would change", () => {
@@ -625,5 +713,60 @@ describe("#3783: a plan's limit, apart from the runs counted", () => {
     for (const by of ["bot", "routine", "source"] as const)
       expect(groupRuns(rows, by, names).reduce((sum, each) => sum + each.runs, 0)).toBe(7);
     expect(RUNS_NOTE).toContain("never how much of a plan a bot used");
+  });
+
+  it("#5833: a read leads the Mac's row with its file and where it is, so two of one name read apart", () => {
+    const words = (action: Partial<ApprovalAction>, settled = false) =>
+      needsYouWords(
+        row(asking("a", "approval", "Read: /x/june.pdf", { action: { kind: "tool", ...action } })),
+        settled,
+      );
+    const reads = (folder: string) => ({ tool: "Read", place: { name: "june.pdf", folder } });
+    expect(words(reads("~/Documents")).place).toEqual({
+      ...{ whole: true, decision: "Read june.pdf" },
+      change: "In ~/Documents. Allowing lets Fern read it.",
+      label:
+        "Approval: Read june.pdf In ~/Documents. Allowing lets Fern read it. From Fern · Water the beds. Opens the task to answer.",
+    });
+    expect(words(reads("~/Desktop")).place?.label).not.toBe(
+      words(reads("~/Documents")).place?.label,
+    );
+    const place = { name: "Invoices", folder: "~", search: true } as const;
+    expect(words({ tool: "Grep", place }).place).toMatchObject({
+      decision: "Search in Invoices",
+      change: "In ~. Allowing lets Fern search it.",
+    });
+    expect(words(reads("~/Desktop"), true)).not.toHaveProperty("place");
+  });
+
+  it("#5833: the shared words, which the iPhone's row shows, are those without the place, which has its own", () => {
+    // A search, and a read whose path is a link to another file.
+    for (const [tool, prompt, place, named] of [
+      [
+        ...(["Grep", "Grep"] as const),
+        { name: "Invoices", folder: "~/Documents", search: true },
+        "Search in Invoices",
+      ],
+      [
+        ...(["Read", "Read: /x/june.pdf"] as const),
+        { name: "secret.txt", folder: "~/keys" },
+        "Read secret.txt",
+      ],
+    ] as const) {
+      const words = (more: Pick<ApprovalAction, "place">, settled: boolean) =>
+        needsYouWords(
+          row(asking("a", "approval", prompt, { action: { kind: "tool", tool, ...more } })),
+          settled,
+        );
+      const change = `Allowing lets Fern use ${tool}.`;
+      const { place: own, ...shared } = words({ place }, false);
+      expect(shared).toEqual({
+        ...{ kind: "Approval", decision: prompt, change, from: "Fern · Water the beds" },
+        label: `Approval: ${prompt} ${change} From Fern · Water the beds. Opens the task to answer.`,
+      });
+      expect(shared).toEqual(words({}, false));
+      expect(own?.decision).toBe(named);
+      expect(words({ place }, true)).toEqual(words({}, true));
+    }
   });
 });

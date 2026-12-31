@@ -2,7 +2,7 @@ import type * as ChildProcess from "node:child_process";
 import type { Writable } from "node:stream";
 import { beforeEach, expect, it, vi } from "vitest";
 import { pageRuntime } from "../pages/build.ts";
-import { previewInChrome } from "../src/tools/page-preview.ts";
+import { PAGE_WITHOUT_BROWSER, previewInChrome } from "../src/tools/page-preview.ts";
 import { compilePage } from "../src/tools/page.ts";
 import type { ToolResult } from "../src/tools/tool.ts";
 
@@ -19,8 +19,8 @@ type Fault = "exit" | "crash" | "context" | "throw";
 const PROCESSES = 1e6;
 /** A line of Chrome's standard error that says why it stopped. */
 const STOPPED = /FATAL|Check failed|Received signal/;
-// The preview's refusals: a time limit on its one browser, a time limit on the fresh one after a
-// crash, and two crashes.
+// The preview's refusals: a time limit on its one browser or a first one that failed without
+// ending, a fresh one after a crash that didn't finish, and two crashes.
 const LIMIT = "Could not capture the page in a temporary browser. Nothing was published.";
 const AFTER =
   "The temporary browser crashed while capturing the page, and a fresh one could not finish it. Nothing was published.";
@@ -34,6 +34,8 @@ interface Browser {
   endedBy: "test" | "preview" | undefined;
   /** Before the preview ended it, the browser said the tab was gone, as the preview hears it. */
   crashed: boolean;
+  /** It or its tab ended, so the preview may say it crashed; else it only failed. */
+  ended: boolean;
   /** The preview ended it with a command still unanswered. */
   waiting: boolean;
   exit: string | undefined;
@@ -50,6 +52,9 @@ const onItsOwn = (browser: Browser) => browser.exit !== undefined && browser.end
 /** Whether a browser failed in a way the preview gives a fresh browser for. */
 const failed = (browser: Browser | undefined) =>
   browser !== undefined && (browser.faulted || onItsOwn(browser) || browser.crashed);
+/** Whether a browser failed because it or its tab ended. */
+const ended = (browser: Browser) =>
+  onItsOwn(browser) || browser.endedBy === "test" || browser.ended;
 /** Whether the preview's own time limit ended a browser that had not failed. */
 const timedOut = (browser: Browser | undefined) =>
   browser !== undefined && browser.endedBy === "preview" && browser.waiting && !failed(browser);
@@ -68,6 +73,7 @@ vi.mock("node:child_process", async (importOriginal) => {
         faulted: false,
         endedBy: undefined,
         crashed: false,
+        ended: false,
         waiting: false,
         exit: undefined,
         heard: [],
@@ -95,6 +101,8 @@ vi.mock("node:child_process", async (importOriginal) => {
       const asked = new Map<number, string>();
       let targetId: string | undefined;
       let sessionId: string | undefined;
+      /** The preview has run its function in the page. */
+      let looked = false;
       const kill = child.kill.bind(child);
       child.kill = (signal) => {
         // The preview also stops a browser already gone, which does not end it.
@@ -104,8 +112,10 @@ vi.mock("node:child_process", async (importOriginal) => {
         }
         return kill(signal);
       };
-      const crashed = (why: string) => {
+      const crashed = (why: string, gone = false) => {
         if (browser.endedBy !== undefined) return;
+        // The first reason is the one the preview reports.
+        browser.ended ||= gone && !browser.crashed;
         browser.crashed = true;
         note(`the preview hears a crash: ${why}`);
       };
@@ -126,12 +136,15 @@ vi.mock("node:child_process", async (importOriginal) => {
               params?.targetId === targetId) ||
             (method === "Target.detachedFromTarget" && params?.sessionId === sessionId)
           )
-            crashed(method);
+            crashed(method, !/detached/i.test(method));
           const command = asked.get(id);
           if (command !== undefined) {
             asked.delete(id);
-            if (error) crashed(`an error answer to ${command}`);
-            else if (command === "Target.createTarget") targetId = result.targetId;
+            // Until its page is there the preview asks again, whatever it was answered.
+            if (error) {
+              if (command !== "Runtime.evaluate" || looked)
+                crashed(`an error answer to ${command}`);
+            } else if (command === "Target.createTarget") targetId = result.targetId;
             else if (command === "Target.attachToTarget") sessionId = result.sessionId;
             else if (
               command === "Runtime.callFunctionOn" &&
@@ -166,6 +179,7 @@ vi.mock("node:child_process", async (importOriginal) => {
       pipe.write = ((chunk: string) => {
         const command = JSON.parse(chunk.slice(0, -1));
         asked.set(command.id, command.method);
+        looked ||= command.method === "Runtime.callFunctionOn";
         if (!fault || command.method !== "Runtime.callFunctionOn") return write(chunk);
         if (fault === "context") {
           delete command.params.objectId;
@@ -242,8 +256,9 @@ async function preview(html: string, skip: () => never) {
 function expected(): { started: number; refusal?: string } {
   const [first, second] = browsers.all;
   if (!failed(first)) return { started: 1, ...(timedOut(first) ? { refusal: LIMIT } : {}) };
-  if (failed(second)) return { started: 2, refusal: TWICE };
-  return { started: 2, ...(timedOut(second) ? { refusal: AFTER } : {}) };
+  if (!failed(second) && !timedOut(second)) return { started: 2 };
+  if (!ended(first!)) return { started: 2, refusal: LIMIT };
+  return { started: 2, refusal: failed(second) && ended(second!) ? TWICE : AFTER };
 }
 
 /** Checks the preview answered exactly what its browsers' record says it must. */
@@ -319,7 +334,8 @@ it.skipIf(process.platform === "win32")(
       );
     };
     const ROOT =
-      "Preview needs the engine to run as an ordinary user. As root, the browser refuses to start with its sandbox on. No page was sent.";
+      "Preview needs the engine to run as an ordinary user. As root, the browser refuses to start with its sandbox on. No page was sent. " +
+      PAGE_WITHOUT_BROWSER;
     expect(await as("linux", 0)).toBe(ROOT);
     expect(browsers.all).toHaveLength(0);
     // Root is known only from the engine's own user id on Linux.

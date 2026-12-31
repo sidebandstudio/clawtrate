@@ -5,6 +5,7 @@ export {
   ASK_PARTS,
   FOLDER_PARTS,
   MAX_SUBSCRIPTION_WINDOWS,
+  NotTakenError,
   STOP_TASKS_WAIT_MS,
   UnansweredError,
 } from "./adapter.ts";
@@ -13,7 +14,7 @@ export type { Clock } from "./clock.ts";
 export type { AgentTransport, ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";
 export { MODELS_READ_MS } from "./models.ts";
-export { cleanText, graphemes } from "./text.ts";
+export { cleanText, fromHome, graphemes } from "./text.ts";
 export { addTokens, lessTokens, NO_TOKENS, tokensUsed, usageCount } from "./usage.ts";
 export {
   agentCommands,

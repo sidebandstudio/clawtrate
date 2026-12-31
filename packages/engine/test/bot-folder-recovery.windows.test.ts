@@ -1,6 +1,7 @@
 import { readFileSync, renameSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { ScriptedAgent } from "@clawtrate/agents";
+import { fromHome, ScriptedAgent } from "@clawtrate/agents";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -23,7 +24,9 @@ function engine(agent = new ScriptedAgent({ turns: [[], []] })) {
   createBot(botsRoot, { id: botId, name: "Bot", job: "", agent: "codex", at: 0 });
   const folder = join(botsRoot, botId);
   const away = join(botsRoot, ".away");
-  const reason = `Bot's folder is missing. Put it back at ${folder}, or remove Bot.`;
+  // On Windows the temporary folder is inside the person's own, so it shows in short.
+  const shown = fromHome(folder, homedir());
+  const reason = `Bot's folder is missing. Put it back at ${shown}, or remove Bot.`;
   const record = testRecord(recordPath(), { botsRoot });
   const taskId = taskIdOf(createTask(record));
   let at = 1000;

@@ -6,7 +6,7 @@ import { machineName } from "./format.ts";
 type Whose = Task["whose"];
 type On = Pick<ConnectionState, "computer">;
 
-const nameOf = (whose: NonNullable<Whose>): string =>
+export const nameOf = (whose: NonNullable<Whose>): string =>
   whose.name ?? (whose.owner ? "the owner" : "someone else");
 
 const unmarked = (what: string) => `This device isn't marked as yours, so it can't ${what}.`;

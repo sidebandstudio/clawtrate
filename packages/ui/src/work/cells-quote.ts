@@ -78,13 +78,13 @@ export function cellsQuote({
     for (let column = left; column <= right; column += 1) {
       if (column > left) text += "\t";
       if (text.length > MAX_QUOTE_CHARS) break;
-      text += quoteCell(cells[column] ?? "");
+      text += quoteCell(cells[column] ?? "", MAX_QUOTE_CHARS - text.length);
     }
   };
   line(head);
   for (let row = top; row <= bottom && text.length <= MAX_QUOTE_CHARS; row += 1) {
     text += "\n";
-    line(rows[row] ?? []);
+    if (text.length <= MAX_QUOTE_CHARS) line(rows[row] ?? []);
   }
   // A tab or line break at either edge can be a whole selected column or row.
   const passage = cutTo(text, MAX_QUOTE_CHARS);

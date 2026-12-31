@@ -119,6 +119,9 @@ export type Strip = {
   whole?: true;
 };
 
+/** What a chat shows while it can't be read again. Over anything else it is left out. */
+export const SHOWING_SAVED = "showing saved messages";
+
 /** An engine that restarts on its own update: nothing to press, and more to say once it is `long`. */
 const restartStrip = (text: string, long: boolean): Strip => ({
   tone: "busy",
@@ -172,7 +175,7 @@ export function stripFor(
   const other = otherComputer?.current ? otherInside(otherComputer, connection.computer) : null;
   // Another machine the host stopped trying: what stopped it, and the one thing that fixes it.
   const unreached = connection.engine ? unreachedWords(connection) : null;
-  if (unreached?.key || unreached?.code)
+  if (unreached?.key || unreached?.code || unreached?.checkSsh || unreached?.byCode)
     return {
       tone: "danger",
       text: unreached.title.replace(/\.$/, ""),
@@ -220,7 +223,7 @@ export function stripFor(
                 : "warn",
           text: words.text,
           short: words.short,
-          more: words.more ?? "showing saved messages",
+          more: words.more ?? SHOWING_SAVED,
           action: words.retry ? "retry" : null,
           countdown: false,
         };
@@ -256,7 +259,7 @@ export function stripFor(
       return {
         tone: "busy",
         text: "Reconnecting",
-        more: "showing saved messages",
+        more: SHOWING_SAVED,
         action: "retry",
         countdown: true,
       };
@@ -281,7 +284,7 @@ export function stripFor(
         short: connection.engine
           ? `Can't reach ${machineName(connection)}`
           : "Can't reach the gateway",
-        more: connection.error?.message ?? "showing saved messages",
+        more: connection.error?.message ?? SHOWING_SAVED,
         action: "retry",
         countdown: false,
       };
@@ -289,7 +292,7 @@ export function stripFor(
       return {
         tone: "off",
         text: "Disconnected",
-        more: "showing saved messages",
+        more: SHOWING_SAVED,
         action: "reconnect",
         countdown: false,
       };

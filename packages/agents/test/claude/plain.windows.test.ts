@@ -3,10 +3,12 @@
 // begins. No test here starts Claude Code: the session's query is a stand-in. How much one look
 // takes is in `plain-limits.test.ts`.
 import { mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import type { CanUseTool, HookInput, Options } from "@anthropic-ai/claude-agent-sdk";
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
-import { tempDir } from "../../../../test/temp-dir.ts";
+import { nothingAbove } from "../../../../test/own-folders.ts";
+import { OWN_HOME, tempDir } from "../../../../test/temp-dir.ts";
 import { givenRules, rulesTogether } from "../../src/claude/given.ts";
 import {
   folderLook,
@@ -257,6 +259,7 @@ describe("what a bot that asks first works with", () => {
     expect((await heldFolder(folder, env)).servers.toSorted()).toEqual(["mine", "near"]);
     put(home, { ".mcp.json": "{", ".claude/settings.json": '{"env":{"A":"1"}}' });
     expect(await heldFolder(folder, env)).toEqual({ ...NOTHING_SET, servers: ["near"] });
+    nothingAbove();
     const elsewhere = bot().folder;
     put(home, { ".mcp.json": '{"mcpServers":{"mine":{"command":"x"}}}' });
     expect(await heldFolder(elsewhere, env)).toEqual(NOTHING_SET);
@@ -771,6 +774,7 @@ describe("a bot that asks before changes", () => {
   });
 
   it("#5080: asks before each command and change, a helper's too, and not before reading", async () => {
+    nothingAbove();
     const e = await session({ ".claude/settings.json": "{}" });
     await e.turn();
     expect(e.opened[0]!.settings).toEqual({
@@ -919,7 +923,7 @@ describe("a bot that asks before changes", () => {
     const { Asks } = await import("../../src/claude/asks.ts");
     const input = {
       hook_event_name: "PreToolUse",
-      cwd: "/tmp",
+      cwd: claude.dir,
       tool_name: "Bash",
       tool_input: { command: "ls" },
       tool_use_id: "tool-1",
@@ -941,7 +945,7 @@ describe("a bot that asks before changes", () => {
         theirs: async () => ({}),
       };
       const asks = new Asks(
-        ...([() => {}, true, undefined, "/tmp", undefined, undefined] as const),
+        ...([() => {}, true, undefined, claude.dir, undefined, undefined] as const),
         ...([undefined, false, false, [], setup] as const),
       );
       expect(await asks.beforeTool("t", input)).toMatchObject({
@@ -1539,7 +1543,7 @@ describe("what the person said, for a bot that asks before changes", () => {
     expect(await theirs.says(...LS)).toBe(AS_IS);
     const { PATH } = process.env;
     const given = await started({
-      more: { env: { ...env, PATH: `${claude.dir}${delimiter}${PATH}` } },
+      more: { env: { ...env, ...OWN_HOME, PATH: `${claude.dir}${delimiter}${PATH}` } },
     });
     expect(await given.says(...RG)).toBe("ask");
     const silent = await started({ settings: async () => ({}) });
@@ -1862,6 +1866,23 @@ describe("what the person said, for a bot that asks before changes", () => {
     },
   );
 
+  it("#6327: a separate copy's place is shown in short from the person's own folder, and the call keeps its whole path", async () => {
+    const e = await started(ASKS);
+    const input = { path: join(homedir(), "work", "b") };
+    const { said } = calls(e, "EnterWorktree", input, "tool-1", e.folder);
+    const { prompt } = await card(e);
+    const at =
+      process.platform === "win32" ? JSON.stringify(String.raw`%USERPROFILE%\work\b`) : "~/work/b";
+    expect(prompt).toBe(`Work in the separate copy of the project at ${at}`);
+    await answer(e, "allow_once");
+    expect(await said).toMatchObject({ permissionDecision: "allow", updatedInput: input });
+    // A sign the call wrote itself is no short form of ours: it stays in quotes.
+    calls(e, "EnterWorktree", { path: "~/work/b" }, "tool-2", e.folder);
+    const { prompt: theirs } = await card(e);
+    expect(theirs).toBe('Work in the separate copy of the project at "~/work/b"');
+    await answer(e, "decline");
+  });
+
   const PASSING = { event: "PreToolUse", runsInBackground: true };
   /** Time of which only the wait for their hooks passes, when it is let. */
   const time = () => {
@@ -2015,10 +2036,10 @@ describe("what the person said, for a bot that asks before changes", () => {
       theirs: () => Promise.reject(new Error("no")),
     };
     const asks = new Asks(
-      ...([() => {}, true, undefined, "/tmp", undefined, undefined] as const),
+      ...([() => {}, true, undefined, claude.dir, undefined, undefined] as const),
       ...([undefined, false, false, [], setup] as const),
     );
-    const input = { hook_event_name: "PreToolUse", cwd: "/tmp", tool_use_id: "tool-1" };
+    const input = { hook_event_name: "PreToolUse", cwd: claude.dir, tool_use_id: "tool-1" };
     const call = { ...input, tool_name: "TodoWrite", tool_input: {} } as unknown as HookInput;
     expect(await asks.beforeTool("t", call)).toMatchObject({
       hookSpecificOutput: { permissionDecision: "deny" },

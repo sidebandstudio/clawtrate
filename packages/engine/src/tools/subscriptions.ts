@@ -3,11 +3,20 @@
 // models again, and adds a named subscription. Each goes through the one engine command or call the
 // app's own button sends (`agents.look`, `bot.update`, `subscription.add`), changes only what it
 // names, and reads the result back. No tool takes a key, or a folder.
+import { settingRefusal } from "../setting-refusal.ts";
 import { z } from "zod";
+import type { Payload } from "../types.ts";
 import type { BotRow } from "../bots/record.ts";
 import { botNamed } from "./message-bot.ts";
 import { signInOpens } from "./sign-in.ts";
-import { defineTool, refuse, type Tool, type ToolContext, type ToolPrograms } from "./tool.ts";
+import {
+  defineTool,
+  refuse,
+  receiptRefusal,
+  type Tool,
+  type ToolContext,
+  type ToolPrograms,
+} from "./tool.ts";
 import { runsWithoutModel } from "../turns/commands.ts";
 import type { SubscriptionLook } from "../agents/setup.ts";
 import {
@@ -63,7 +72,7 @@ export const ADD_TOOL_REFUSALS = {
 /** Why a bot that asks first isn't moved to an agent the engine can't hold to it. */
 export const asksFirstRefusal = (bot: string) =>
   `${bot} asks before changes, and that agent can't be held to it. ` +
-  `Only the person can make this move, in ${bot}'s settings. Nothing was changed.`;
+  `Only the person can make this move. Nothing was changed.`;
 
 const need = (context: ToolContext): ToolPrograms =>
   context.programs ?? refuse(SUBSCRIPTION_REFUSALS.noPrograms);
@@ -155,6 +164,7 @@ function modelsSentence(agent: BotAgent, models: readonly ShellModel[]): string 
 /** How a subscription's sign-in stands, as its last look found it. */
 function signInWords(state: string | undefined, plan: string | undefined): string {
   if (state === "ready") return plan === undefined ? "signed in" : `signed in (${plan})`;
+  if (state === "needs-plan") return "signed in but needs a paid plan";
   if (state === "not-signed-in") return "not signed in";
   if (state === "not-found") return "its program isn't on the bot's computer";
   return "not checked yet";
@@ -238,7 +248,10 @@ export const listSubscriptions = defineTool({
 function moveOf(
   input: { bot?: string | undefined; subscription: string; model: string },
   context: ToolContext,
-): { refused: string } | { unchanged: string } | { row: BotRow; payload: Record<string, unknown> } {
+):
+  | { refused: string; refusedDetail?: Payload }
+  | { unchanged: string }
+  | { row: BotRow; payload: Record<string, unknown> } {
   if (context.programs === undefined) return { refused: SUBSCRIPTION_REFUSALS.noPrograms };
   const programs = context.programs;
   const refusals = context.elsewhere ? ELSEWHERE_REFUSALS : SUBSCRIPTION_REFUSALS;
@@ -260,7 +273,8 @@ function moveOf(
   // A bot that asks first stays on an agent the engine can hold to it (`canAskFirst` in
   // `agents/setup.ts`, as its row says): giving a bot more access is the person's press alone.
   const holds = to.agent === row.agent || agentRow(programs, to.agent)?.canAskFirst === true;
-  if (row.permissions === "ask" && !holds) return { refused: asksFirstRefusal(row.name) };
+  if (row.permissions === "ask" && !holds)
+    return settingRefusal(asksFirstRefusal(row.name), { part: "runs-on", botId: row.id });
   // The agent's own choice only where a turn runs with no model chosen, as a turn checks it.
   if (input.model === OWN_CHOICE && !runsWithoutModel(to.agent))
     return { refused: refusals.noModel };
@@ -316,7 +330,7 @@ export const setBotModel = defineTool({
   },
   refusal(input, context) {
     const move = moveOf(input, context);
-    if ("refused" in move) return move.refused;
+    if ("refused" in move) return move.refusedDetail ? refuse(move) : move.refused;
     return "payload" in move ? context.refusal("bot.update", move.payload) : undefined;
   },
   // Another model on the same subscription goes at once, with Undo.
@@ -329,12 +343,13 @@ export const setBotModel = defineTool({
     const programs = need(context);
     const refusals = context.elsewhere ? ELSEWHERE_REFUSALS : SUBSCRIPTION_REFUSALS;
     const move = moveOf(input, context);
-    if ("refused" in move) return refuse(move.refused);
+    if ("refused" in move) return refuse(move);
     if ("unchanged" in move) return move.unchanged;
     // The one write the bot's settings send: a move names the agent and subscription with it.
-    const result = context.commit("bot.update", move.payload);
     const { row } = move;
-    if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    const own = context.record.view((state) => state.tasksOnTheirOwn(row.id).length);
+    const result = context.commit("bot.update", move.payload);
+    if (result.receipt.status === "refused") throw receiptRefusal(result.receipt);
     context.checks?.repaired(context, (bot) => bot.id === row.id);
     // Read back from the record, and the subscription's sign-in as its last look found it.
     const now = context.record.view((state) => {
@@ -351,13 +366,18 @@ export const setBotModel = defineTool({
             listedNow.find((each) => each.id === bot.model) ?? { id: bot.model, name: bot.model },
           );
     const effortWords = bot.effort === null ? "" : `, effort ${bot.effort}`;
-    const runsOn = `${bot.name} now runs on ${subscriptionName(subscription)}, ${runs}${effortWords}.`;
+    const back =
+      own === 0 || bot.agent === row.agent
+        ? ""
+        : ` ${own === 1 ? "1 chat" : `${own} chats`} had a model or effort of ${own === 1 ? "its" : "their"} own and now ${own === 1 ? "uses" : "use"} ${bot.name}'s.`;
+    const runsOn = `${bot.name} now runs on ${subscriptionName(subscription)}, ${runs}${effortWords}.${back}`;
     // There the machine's own sign-in runs the bot, never this engine's.
     if (context.elsewhere) return runsOn;
     const signIn = subscription.isDefault
       ? agentRow(programs, subscription.agent)?.state
       : programs.signInOf(subscription)?.state;
     const name = subscriptionName(subscription);
+    if (signIn === "needs-plan") return `${runsOn} ${name} is ${signInWords(signIn, undefined)}.`;
     const ready =
       signIn === "ready"
         ? `${name} is signed in.`
@@ -424,7 +444,7 @@ export const refreshModels = defineTool({
     if (found === undefined || found.checkFailed !== undefined)
       return refuse(SUBSCRIPTION_REFUSALS.lookFailed);
     const name = subscriptionName(subscription);
-    if (found.state !== "ready") {
+    if (found.state !== "ready" && found.state !== "needs-plan") {
       return `${name} is ${signInWords(found.state, undefined)}, so it lists no models. Nothing changed.`;
     }
     // Signed in, but its program gave no list this time, which is not an empty one.

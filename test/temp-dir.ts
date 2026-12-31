@@ -47,3 +47,6 @@ export function tempDir(prefix: string, parent: string = tmpdir()): string {
   else forFile.push(dir);
   return dir;
 }
+
+/** The run's temporary folder as a session's home, by the names each system has for one. */
+export const OWN_HOME = { HOME: tmpdir(), USERPROFILE: tmpdir() };

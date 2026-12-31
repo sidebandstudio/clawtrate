@@ -1,7 +1,16 @@
 import type { BridgeCommand, OutgoingMessage } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
-import { command, fieldEscape, keepTakenBack, reachable, ShelfRow } from "./Composer.tsx";
+import {
+  command,
+  draftHome,
+  fieldEscape,
+  keepEdit,
+  keepTakenBack,
+  reachable,
+  ShelfRow,
+  storeAgain,
+} from "./Composer.tsx";
 import { EyeIcon } from "./icons.tsx";
 import { menuInSight } from "./Menu.tsx";
 import type { QuotePlace } from "./quotes.ts";
@@ -74,6 +83,7 @@ export function ChatBar({
 }) {
   const bridge = useBridge();
   const workMachines = useClawtrateSelector((state) => state.workMachines);
+  const runsHeld = useClawtrateSelector((state) => state.runsHeld === true);
   const { notice, dismiss, hold, run, tell } = runner;
   const bar = useRef<HTMLElement>(null);
   // A pressed button goes as its press works: the keyboard stays on the bar.
@@ -93,7 +103,7 @@ export function ChatBar({
       if (event.defaultPrevented || !stops || !reachable(bar.current)) return;
       if (event.key === "." && command(event) && !event.shiftKey) {
         event.preventDefault();
-        stopIt();
+        if (!event.repeat) stopIt();
         return;
       }
       if (event.key !== "Escape") return;
@@ -122,6 +132,7 @@ export function ChatBar({
                 message={message}
                 by={namedAfter(message, messages[index - 1])}
                 machines={workMachines}
+                runsHeld={runsHeld}
                 taskKey={place.taskKey}
                 stopping={false}
                 asking={false}
@@ -134,6 +145,15 @@ export function ChatBar({
                   const result = action();
                   if (result instanceof Promise) result.catch(() => {});
                   toBar();
+                }}
+                keep={(back) => {
+                  const kept = keepEdit(scope, place.taskKey, message, back);
+                  if (kept === null) return null;
+                  const settled = () => {
+                    kept.settled();
+                    storeAgain(draftHome(`${scope ?? ""}|${place.taskKey}`), place);
+                  };
+                  return { ...kept, settled };
                 }}
                 onTakenBack={(back) => {
                   keepTakenBack(scope, place, message, back);

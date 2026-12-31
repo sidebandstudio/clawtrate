@@ -23,7 +23,7 @@
             - listitem:
               - button "Disk space watch, routine run": Disk space watch
             - listitem:
-              - button "Show 13 more"
+              - button "Show 13 more, unread": Show 13 more
         - listitem:
           - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
@@ -92,35 +92,35 @@
           - strong: Stretch break
           - text: Every 2 hours · Juniper
       - listitem:
-        - button "Nightly backup check, Otto, Mon Nov 16 3:30 AM, failed":
+        - 'button "Nightly backup check, Otto, Mon Nov 16 3:30 AM, Failed: That bot is not ready."':
           - time: 3:30 AM
           - strong: Nightly backup check
-          - text: Failed
+          - text: "Failed: That bot is not ready."
       - listitem:
-        - button "Morning digest, Marlow, Mon Nov 16 8:00 AM, ran":
+        - button "Morning digest, Marlow, Mon Nov 16 8:00 AM, Done":
           - time: 8:00 AM
           - strong: Morning digest
-          - text: Ran
+          - text: Done
       - listitem:
-        - button "Stretch break, Juniper, Mon Nov 16 4:20 PM, ran":
+        - button "Stretch break, Juniper, Mon Nov 16 4:20 PM, Done":
           - time: 4:20 PM
           - strong: Stretch break
-          - text: Ran
+          - text: Done
       - listitem:
-        - button "Disk space watch, Otto, Mon Nov 16 4:22 PM, ran":
+        - button "Disk space watch, Otto, Mon Nov 16 4:22 PM, Done":
           - time: 4:22 PM
           - strong: Disk space watch
-          - text: Ran
+          - text: Done
       - listitem:
-        - button "Disk space watch, Otto, Mon Nov 16 4:52 PM, ran":
+        - button "Disk space watch, Otto, Mon Nov 16 4:52 PM, Done":
           - time: 4:52 PM
           - strong: Disk space watch
-          - text: Ran
+          - text: Done
       - listitem:
-        - button "Disk space watch, Otto, Mon Nov 16 5:22 PM, ran":
+        - 'button "Disk space watch, Otto, Mon Nov 16 5:22 PM, Skipped: Its last run has not finished."':
           - time: 5:22 PM
           - strong: Disk space watch
-          - text: Ran
+          - text: "Skipped: Its last run has not finished."
     - heading "Tuesday Nov 17" [level=3]
     - list "Tuesday Nov 17":
       - listitem:

@@ -3,19 +3,19 @@
   - button "Back to Connections": Connections
   - heading "The allotment society's newsletter helper" [level=3]
   - group "Google desk@example.com":
-    - text: Google desk@example.com Read Gmail Reads messages without asking each time.
-    - switch "Read Gmail"
-    - text: Save drafts
+    - text: Google desk@example.com Read Gmail, The allotment society's newsletter helper, desk@example.com Reads messages without asking each time.
+    - switch "Read Gmail, The allotment society's newsletter helper, desk@example.com"
+    - text: Save drafts, The allotment society's newsletter helper, desk@example.com
     - button "About Save drafts"
     - text: Write drafts in Gmail without sending them.
-    - switch "Save drafts"
-    - text: Read calendar Reads events without asking each time.
-    - switch "Read calendar"
+    - switch "Save drafts, The allotment society's newsletter helper, desk@example.com"
+    - text: Read calendar, The allotment society's newsletter helper, desk@example.com Reads events without asking each time.
+    - switch "Read calendar, The allotment society's newsletter helper, desk@example.com"
     - text: Send email Not available yet. Off
     - paragraph: Everything here starts off. Choose only what The allotment society's newsletter helper needs.
   - group "Google club@example.com":
-    - text: Google club@example.com Read calendar Reads events without asking each time.
-    - switch "Read calendar"
+    - text: Google club@example.com Read calendar, The allotment society's newsletter helper, club@example.com Reads events without asking each time.
+    - switch "Read calendar, The allotment society's newsletter helper, club@example.com"
     - paragraph: Everything here starts off. Choose only what The allotment society's newsletter helper needs.
   - status
 - status

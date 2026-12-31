@@ -2,8 +2,8 @@
 // conversation under its own id (#3784): the stand-in's draft follows it there, its words, files and
 // passages, and goes under a draft kept there already.
 import { describe, expect, it, vi } from "vitest";
-import { followDraft } from "../src/Composer.tsx";
-import { readDraft, writeDraft } from "../src/kept-drafts.ts";
+import { draftHome, followDraft } from "../src/Composer.tsx";
+import { entryValue, readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { attachedAs, keepFiles, keptFilesOf } from "../src/kept-files.ts";
 import { addQuote, bindQuotes, quotesAt } from "../src/quotes.ts";
 
@@ -95,16 +95,37 @@ describe("#3784: a new bot's stand-in draft follows its main conversation", () =
     try {
       expect(followDraft(scope, gatewayId, STAND_IN, LISTED)).toBe(true);
       expect(readDraft(`${scope}|${LISTED}`)).toBe("Water the beds");
-      expect(kept.get(`clawtrate.draft.${scope}|${LISTED}`)).toBe("Water the beds");
+      expect(kept.get(`clawtrate.draft-entry.${scope}|${LISTED}`)).toBe(
+        entryValue("Water the beds", null),
+      );
       expect(kept.has(`clawtrate.draft.${scope}|${STAND_IN}`)).toBe(false);
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
-  it("moves nothing from an empty stand-in, or to the same key", () => {
+  it("#6789: an empty stand-in's box stays as its conversation arrives with nothing kept there either", () => {
     const { scope, gatewayId } = engine();
-    expect(followDraft(scope, gatewayId, STAND_IN, LISTED)).toBe(false);
+    expect(followDraft(scope, gatewayId, STAND_IN, LISTED)).toBe(true);
+    expect(readDraft(`${scope}|${LISTED}`)).toBe("");
+    expect(keptFilesOf(scope, LISTED)).toEqual([]);
+    // What that box is given from then on is the listed conversation's.
+    expect(draftHome(`${scope}|${STAND_IN}`)).toBe(`${scope}|${LISTED}`);
+  });
+
+  it("#6789: an empty stand-in's box is drawn anew where the listed conversation keeps words or a file", () => {
+    const words = engine();
+    writeDraft(`${words.scope}|${LISTED}`, "Already here");
+    expect(followDraft(words.scope, words.gatewayId, STAND_IN, LISTED)).toBe(false);
+    expect(readDraft(`${words.scope}|${LISTED}`)).toBe("Already here");
+    const file = engine();
+    keepFiles(file.scope, LISTED, [FILE]);
+    expect(followDraft(file.scope, file.gatewayId, STAND_IN, LISTED)).toBe(false);
+    expect(keptFilesOf(file.scope, LISTED)).toEqual([FILE]);
+  });
+
+  it("moves nothing to the same key", () => {
+    const { scope, gatewayId } = engine();
     writeDraft(`${scope}|${STAND_IN}`, "Water the beds");
     expect(followDraft(scope, gatewayId, STAND_IN, STAND_IN)).toBe(false);
     expect(readDraft(`${scope}|${STAND_IN}`)).toBe("Water the beds");

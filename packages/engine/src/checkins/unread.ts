@@ -53,6 +53,7 @@ const ENGINE_QUIET = [
   "check_bot",
   "check_for_update",
   "forget",
+  "list_apps",
   "list_bot_teams",
   "list_computers",
   "list_devices",
@@ -61,6 +62,8 @@ const ENGINE_QUIET = [
   "list_t3_threads",
   "list_tasks",
   "preview_page",
+  "read_app",
+  "read_app_records",
   "read_app_settings",
   "read_calendar",
   "read_gmail",
@@ -70,6 +73,7 @@ const ENGINE_QUIET = [
   "render_page",
   "replace_memory",
   "send_file",
+  "widget_guide",
 ];
 const inList = (values: Iterable<string>): string =>
   [...values].map((each) => `'${each}'`).join(", ");

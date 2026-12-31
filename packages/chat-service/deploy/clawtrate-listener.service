@@ -14,12 +14,13 @@ Environment=CHAT_LISTENER_KEY_FILE=/etc/clawtrate-listener/key.pem
 ExecStart=/usr/bin/node --max-old-space-size=48 /opt/clawtrate-listener/listener.mjs
 Restart=always
 RestartSec=10
-# Discord refused the app or a setting is wrong: starting again would only use up its sessions.
+# Discord refused the app or a setting is wrong: starting again would only use up its sessions. Or
+# another listener took this one's place, and the two would take it from each other for ever.
 RestartPreventExitStatus=78
-# In memory, and kept from one start to the next, so that an update loses no message.
+# In memory, and kept while it restarts, so that an update loses no message. A stop deletes it.
 RuntimeDirectory=clawtrate-listener
 RuntimeDirectoryMode=0700
-RuntimeDirectoryPreserve=yes
+RuntimeDirectoryPreserve=restart
 
 MemoryMax=120M
 MemorySwapMax=0

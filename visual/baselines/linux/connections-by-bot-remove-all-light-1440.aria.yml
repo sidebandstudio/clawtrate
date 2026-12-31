@@ -29,20 +29,20 @@
   - button "Back to Connections": Connections
   - heading "Pip" [level=3]
   - group "Google desk@example.com":
-    - text: Google desk@example.com Read Gmail Reads messages without asking each time.
-    - switch "Read Gmail" [checked]
-    - text: Save drafts
+    - text: Google desk@example.com Read Gmail, Pip, desk@example.com Reads messages without asking each time.
+    - switch "Read Gmail, Pip, desk@example.com" [checked]
+    - text: Save drafts, Pip, desk@example.com
     - button "About Save drafts"
     - text: Write drafts in Gmail without sending them.
-    - switch "Save drafts" [checked]
-    - text: Read calendar Reads events without asking each time.
-    - switch "Read calendar"
+    - switch "Save drafts, Pip, desk@example.com" [checked]
+    - text: Read calendar, Pip, desk@example.com Reads events without asking each time.
+    - switch "Read calendar, Pip, desk@example.com"
     - text: Send email Not available yet. Off
-    - button "Remove Pip's access"
+    - button "Remove Pip's access, desk@example.com": Remove Pip's access
   - group "Google club@example.com":
-    - text: Google club@example.com Read calendar Reads events without asking each time.
-    - switch "Read calendar" [checked]
-    - button "Remove Pip's access"
+    - text: Google club@example.com Read calendar, Pip, club@example.com Reads events without asking each time.
+    - switch "Read calendar, Pip, club@example.com" [checked]
+    - button "Remove Pip's access, club@example.com": Remove Pip's access
   - button "Remove all of Pip's access": Remove all of Pip's access Keep these accounts connected for other bots.
   - alertdialog "Remove all of Pip's access?":
     - heading "Remove all of Pip's access?" [level=2]

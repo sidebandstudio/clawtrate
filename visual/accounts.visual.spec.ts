@@ -181,7 +181,7 @@ test.describe("1440 dark", () => {
             window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
           ).clawtrateFixture.sent.filter((command) => command.type === "findAccounts").length,
       );
-    // Settings opens on Accounts, which asks; the Gateway, shown a while, doesn't.
+    // Accounts asks; the Gateway, shown a while, doesn't.
     await accounts(page);
     const settings = settingsPage(page);
     await settings.getByRole("button", { name: "Gateway", exact: true }).click();

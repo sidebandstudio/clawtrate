@@ -20,6 +20,10 @@ enum Brief {
   }
 
   static func open(_ body: String, key: P256.KeyAgreement.PrivateKey, auth: Data) -> String? {
+    openData(body, key: key, auth: auth).flatMap { String(data: $0, encoding: .utf8) }
+  }
+
+  static func openData(_ body: String, key: P256.KeyAgreement.PrivateKey, auth: Data) -> Data? {
     guard let data = base64url(body), data.count > 21 + 65 + 16 else { return nil }
     let bytes = [UInt8](data)
     let salt = Data(bytes[0..<16])
@@ -47,7 +51,7 @@ enum Brief {
       // The last record ends with 0x02, then only padding.
       let end = plain.lastIndex(where: { $0 != 0 }), plain[end] == 2
     else { return nil }
-    return String(data: plain[plain.startIndex..<end], encoding: .utf8)
+    return plain[plain.startIndex..<end]
   }
 
   static func base64url(_ text: String) -> Data? {

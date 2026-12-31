@@ -10,6 +10,7 @@ import {
   MAX_ERROR_JSON_CHARS,
   type OutgoingMessage,
   type OutgoingStatus,
+  type QuestionCard,
   type Run,
   type Task,
   type TaskCreation,
@@ -37,6 +38,8 @@ import {
 import type { ChatRow } from "../src/transcript.ts";
 
 const KEY = "agent:otto:disk";
+const waiting = (id: string) =>
+  ({ id, status: "pending", questions: [{ id: "q" }] }) as unknown as QuestionCard;
 
 function message(status: OutgoingStatus, extra: Partial<OutgoingMessage> = {}): OutgoingMessage {
   return {
@@ -281,6 +284,32 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     for (const status of ["sending", "awaiting-access"] as const)
       expect(said(outgoingRow(message(status), false))).toBe("waiting | Sends when reconnected");
     expect(said(outgoingRow(message("sent"), false))).toBe("yours");
+  });
+
+  it("#6527: one on its way says the Mac's words: Still sending… with Take back once it has gone unanswered, Sending again… after a reconnect, Taking it back… with nothing to press", () => {
+    const going = (extra: Partial<OutgoingMessage>, still = false) =>
+      said(
+        outgoingRow(
+          message("sending", { onItsWay: true, ...extra }),
+          true,
+          true,
+          false,
+          false,
+          undefined,
+          undefined,
+          still,
+        ),
+      );
+    expect(going({})).toBe("waiting | Sending");
+    expect(going({}, true)).toBe("waiting | Still sending… | Take back=cancelQueued");
+    expect(going({ carried: "waiting" })).toBe(
+      "waiting | Sends when reconnected | Take back=cancelQueued",
+    );
+    expect(going({ carried: "again" })).toBe("waiting | Sending again…");
+    expect(going({ takingBack: true }, true)).toBe("waiting | Taking it back…");
+    expect(going({ carried: "waiting", takingBack: true })).toBe("waiting | Taking it back…");
+    // VoiceOver hears Sent once one sent again is in the chat.
+    expect(spokenState(undefined, true, "Sending again…", true)).toBe("Sent");
   });
 });
 
@@ -736,6 +765,35 @@ describe("drafts (F-073)", () => {
     // They give way among themselves, so they never pile up.
     expect(drafts.separateFor(closed(0))).toBeNull();
     expect(drafts.separateFor(closed(MAX_DRAFTS))).toBe(`question-${MAX_DRAFTS}`);
+  });
+
+  it("#8271: another question's answer behind an empty box is never pushed out by closed answer bars", async () => {
+    const drafts = createDrafts(memoryStorage());
+    await drafts.ready;
+    const cards = ["first", "second"].map(waiting);
+    drafts.set(A, "Only the first", undefined, undefined, "first");
+    drafts.switchAnswer(A, cards, "second");
+    for (let i = 0; i <= MAX_DRAFTS; i += 1)
+      drafts.set(`gw-1|closed-${i}`, "", undefined, undefined, { separateFor: `question-${i}` });
+    drafts.switchAnswer(A, cards, "first");
+    expect(drafts.get(A)).toBe("Only the first");
+  });
+
+  it("#8271: words an earlier version closed over a question are never offered as another's answer", async () => {
+    const drafts = createDrafts(
+      memoryStorage({
+        [DRAFTS_KEY]: JSON.stringify({
+          drafts: { [A]: "Older words" },
+          answers: { [A]: { separateFor: "older" } },
+        }),
+      }),
+    );
+    await drafts.ready;
+    const [first, second] = ["first", "second"].map(waiting);
+    drafts.switchAnswer(A, [first!, second!], "second");
+    drafts.switchAnswer(A, [first!, { ...second!, status: "answered" }], null);
+    expect(drafts.get(A)).toBe("Older words");
+    expect(drafts.separateFor(A)).not.toBeNull();
   });
 
   it("are written one at a time, the latest last, so an earlier write never wins", async () => {

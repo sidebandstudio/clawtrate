@@ -6,9 +6,8 @@
 // migrated is set aside as `record.after-schema-<M>.until-<date>.sqlite`, and the copy is put back
 // in its place, carrying over what must not come back: devices and machines removed since. Which
 // joins two computers have connected on carries over too.
-// One copy is kept: a new one replaces the last only once it is whole. Each copy and each record
-// set aside goes at the date in its name, `KEPT_MS` after it was made (`removeExpired`), never while
-// a switch is unfinished, nor the copy a start not finished may still put back (`removeUnneeded`).
+// A new copy replaces the last only once it is whole. Copies normally keep their seven-day
+// expiry. One from before migration 135 may go earlier, after the open mark.
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -21,15 +20,19 @@ import {
   lstatSync,
   openSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
   statfsSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import { ASKS_NOT_YET, TWO_CONNECTED } from "./devices/rows.ts";
+import { clearEarlierAnswers, isUnfinished, planned, removalSeam } from "./earlier-answers.ts";
 import { flushToDrive } from "./schema.ts";
 import { birthTimesOwn } from "./subscriptions/home.ts";
 
@@ -69,7 +72,7 @@ const COPY_NAME = new RegExp(String.raw`^record\.before-schema-\d{1,9}\.until-${
 /** A record set aside by a restore, schema `schema`, kept until `until`. */
 export const asideName = (schema: number, until: number): string =>
   `record.after-schema-${schema}.until-${stamp(until)}.sqlite`;
-/** A record set aside, with the write-ahead and shared-memory files that went with it. */
+/** A record set aside, with the write-ahead and shared-memory files that went with it before #7351. */
 const ASIDE_NAME = new RegExp(
   String.raw`^record\.after-schema-\d{1,9}\.until-${STAMP}\.sqlite(?:-wal|-shm)?$`,
 );
@@ -240,6 +243,9 @@ function oneFile(home: string, a: string, b: string): boolean {
   }
 }
 
+/** What SQLite makes beside a record. */
+const BESIDE = ["-wal", "-shm", "-journal"];
+
 /**
  * Removes the files on the list that `pick` names, each only if it is of the form it was written
  * in and still the file made, by its listed identity (`stillMade`). Takes the ones removed, already
@@ -247,13 +253,16 @@ function oneFile(home: string, a: string, b: string): boolean {
  * written over in it, is left as it is. Temporary files last, so one whose other names go here is
  * taken with them. Nothing with no list.
  */
-function removeWritten(home: string, pick: (entry: Written) => boolean): void {
+function removeWritten(
+  home: string,
+  pick: (entry: Written, list: readonly Written[]) => boolean,
+): void {
   const list = readWritten(home);
   if (list === undefined) return;
   const off = new Set<Written>();
   for (const temps of [false, true]) {
     for (const entry of list) {
-      if ((entry.kind === "temp") !== temps || !pick(entry)) continue;
+      if ((entry.kind === "temp") !== temps || !pick(entry, list)) continue;
       if (!ofForm(entry.name, entry.kind)) {
         off.add(entry);
         continue;
@@ -267,6 +276,10 @@ function removeWritten(home: string, pick: (entry: Written) => boolean): void {
         continue;
       }
       try {
+        // A temporary file is a record while it is made: what SQLite wrote beside it is of it.
+        if (entry.kind === "temp")
+          for (const suffix of BESIDE)
+            rmSync(join(home, `${entry.name}${suffix}`), { force: true });
         rmSync(join(home, entry.name), { force: true });
         off.add(entry);
       } catch {
@@ -715,9 +728,18 @@ export function removeExpired(home: string, now: number, needed: Needed = []): v
   removeWritten(home, (entry) => entry.until <= now && !isNeeded(entry));
 }
 
-/** Removes every copy kept in `home`: once none is needed, none is kept. */
-export const removeCopies = (home: string): void =>
-  removeWritten(home, (entry) => ["copy", "temp", "link"].includes(entry.kind));
+/** Remove all rollback copies, or only those whose source predates `before`. A private link
+ * takes its schema from its listed partner. A name left alone by an interrupted cleanup may
+ * have no partner, so an unknown source counts as earlier. */
+export function removeCopies(home: string, before?: number): void {
+  removeWritten(home, (entry, list) => {
+    if (entry.kind === "aside") return false;
+    if (before === undefined || entry.kind === "temp") return true;
+    const copy = entry.kind === "link" ? list.find((item) => item.link === entry.name) : entry;
+    const schema = /^record\.before-schema-(\d+)\./.exec(copy?.name ?? "")?.[1];
+    return schema === undefined || Number(schema) < before;
+  });
+}
 
 const hasTable = (db: DatabaseSync, schema: string, table: string): boolean =>
   db
@@ -754,6 +776,17 @@ export const restoreSeam: {
 /** A restore refused for want of its copy: gone, or not the very file made. Nothing has moved. */
 export class CopyGoneError extends Error {}
 
+const NOT_FOLDED = "The record's newest changes are not in its one file yet.";
+
+/**
+ * Folds the write-ahead file of the record `db` holds into its one file, or throws: SQLite can
+ * answer that it was busy, with the file left as it was, and throw nothing.
+ */
+function foldIn(db: DatabaseSync): void {
+  const said = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+  if (Number(said?.busy) !== 0) throw new Error(NOT_FOLDED);
+}
+
 /**
  * Puts the copy `name` back as the record in `home`, which no engine holds, and which the caller
  * holds the home's lock on (`record-switch.ts`) for all of it. Before anything moves, under the
@@ -764,10 +797,12 @@ export class CopyGoneError extends Error {}
  * The copy itself is never opened or written: the restore works on a file of its own, a clone of it
  * where the file system makes one and a whole copy where it does not, so the copy stays as it was
  * made, for a restore tried again, and no write-ahead or shared-memory file by its name is ever
- * opened, read or removed. The record in place, schema `migrated`, is set aside with its
- * write-ahead and shared-memory files under `asideName(migrated, <until>)`, kept `KEPT_MS` from
- * `at`. Devices removed and machines ended since the copy stay removed and ended, and the events'
- * counter never goes back, so no sequence is given out twice.
+ * opened, read or removed. The record in place, schema `migrated`, has its write-ahead file folded
+ * in first: while it can't be, the restore is refused with nothing moved, as that file apart from
+ * its record leaves an older one that opens as if it were whole (#7351). Then it is set aside under
+ * `asideName(migrated, <until>)`, kept `KEPT_MS` from `at`. A run stopped anywhere leaves the
+ * migrated record or the copy, whole. Devices removed and machines ended since the copy stay
+ * removed and ended, and the events' counter never goes back, so no sequence is given out twice.
  */
 export function restoreRecord(
   home: string,
@@ -789,21 +824,10 @@ export function restoreRecord(
     try {
       db.exec("BEGIN IMMEDIATE; COMMIT");
       check(db);
+      foldIn(db);
     } finally {
       db.close();
     }
-  }
-  // The migrated record's write-ahead file folded in first, so the record set aside is one file;
-  // one that can't be folded in goes aside with its files.
-  try {
-    const db = openStopped(path);
-    try {
-      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    } finally {
-      db.close();
-    }
-  } catch {
-    // Set aside as it is.
   }
   // A file of this restore's own, made from the copy, with nothing beside it: its write-ahead file
   // is this restore's too. Where there is no room for it, nothing has moved, and the copy waits.
@@ -863,8 +887,16 @@ export function restoreRecord(
         throw error;
       }
       db.exec("DETACH DATABASE aside");
+      // In what is put back, private answers say "Answered" too. Going back comes first: where that
+      // fails, the copy is put back as it is.
+      try {
+        db.exec("PRAGMA secure_delete = ON");
+        clearEarlierAnswers(db, work);
+      } catch {
+        // The next update sees to it.
+      }
       // Folded into its one file before it is renamed: a write-ahead file would keep its name.
-      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      foldIn(db);
     } finally {
       db.close();
     }
@@ -899,38 +931,20 @@ export function restoreRecord(
     }
   }
   const aside = asideName(migrated, until);
-  const made: string[] = [aside];
-  const moved: [string, string][] = [];
   try {
     noteWritten(home, [{ name: aside, until, kind: "aside", id: idOf(home, aside)! }]);
-    // A write-ahead file left goes with the record it belongs to, never onto the copy.
-    for (const suffix of ["-wal", "-shm"]) {
-      const from = `${path}${suffix}`;
-      if (!exists(from)) continue;
-      const to = join(home, `${aside}${suffix}`);
-      linkSync(from, to);
-      made.push(`${aside}${suffix}`);
-      noteWritten(home, [
-        { name: `${aside}${suffix}`, until, kind: "aside", id: idOf(home, `${aside}${suffix}`)! },
-      ]);
-      rmSync(from);
-      moved.push([from, to]);
-    }
+    // Nothing of the record's is in its write-ahead file, so without it the record is as whole. It
+    // is gone on the disk before the copy takes its place, and is never read as the copy's.
+    if (sizeOf(`${path}-wal`) > 0) throw new Error(NOT_FOLDED);
+    for (const suffix of ["-wal", "-shm"]) rmSync(`${path}${suffix}`, { force: true });
+    flushFolder(home);
     renameSync(work, path);
   } catch (error) {
-    // As it was: the migrated record in place with its files, and no second name for it.
-    for (const [from, to] of moved.reverse()) {
-      try {
-        linkSync(to, from);
-      } catch {
-        // Kept under the name it was given, which the record set aside names.
-        made.splice(made.indexOf(to.slice(home.length + 1)), 1);
-      }
-    }
-    for (const each of made) rmSync(join(home, each), { force: true });
+    // As it was: the migrated record in place, and no second name for it.
+    rmSync(join(home, aside), { force: true });
     workFiles();
     try {
-      noteWritten(home, [], [...made, workName]);
+      noteWritten(home, [], [aside, workName]);
     } catch {
       // Names of files that are gone: removing them again is nothing.
     }
@@ -949,4 +963,116 @@ export function restoreRecord(
     // On the list: removed at its date.
   }
   return { aside, until, lost };
+}
+
+/**
+ * Has private answers say "Answered" in each record set aside in `home` too, leaving all else of
+ * it. None is ever written: one with that change is made beside it under a temporary name, with its
+ * write-ahead file folded in, opened once more and looked at, and flushed. Only then does it get
+ * its name, whole at once, and only after that does the one it is made from go. Stopped anywhere,
+ * the old one is there or both are, and the next start finishes: at worst a second one is left
+ * until its date. One that can't be read or made stays, and `failed` is told, once each.
+ */
+export function cleanAsides(home: string, failed: () => void): void {
+  // A temporary file an ended process left can be a whole record: it goes first. So does what stood
+  // beside a record set aside that is gone. This process holds the home's lock, so none is another's.
+  let asides: Written[] = [];
+  try {
+    removeWritten(home, ({ kind, name }) => {
+      const beside = BESIDE.find((suffix) => name.endsWith(suffix));
+      const record = join(home, name.slice(0, name.length - (beside?.length ?? 0)));
+      return kind === "temp" || (kind === "aside" && beside !== undefined && !exists(record));
+    });
+    asides = (readWritten(home) ?? []).filter(
+      (entry) => entry.kind === "aside" && entry.name.endsWith(".sqlite") && stillMade(home, entry),
+    );
+  } catch {
+    failed();
+  }
+  for (const { name, until } of asides) {
+    try {
+      if (needsCleaning(join(home, name))) cleanAside(home, name, until);
+    } catch {
+      failed();
+    }
+  }
+}
+
+/** Writes the whole file at `from` to the open file `to`. */
+function copyInto(from: string, to: number): void {
+  const fd = openSync(from, "r");
+  try {
+    const block = Buffer.alloc(1024 * 1024);
+    for (let read = readSync(fd, block); read > 0; read = readSync(fd, block))
+      for (let at = 0; at < read;) at += writeSync(to, block, at, read - at);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Whether the record set aside at `path` may have some to change, read without a file made beside it. */
+function needsCleaning(path: string): boolean {
+  if (exists(`${path}-wal`)) return true;
+  const url = pathToFileURL(path);
+  url.searchParams.set("immutable", "1");
+  const db = new DatabaseSync(url, { readOnly: true });
+  try {
+    return planned(db).edits.length > 0 || isUnfinished(db);
+  } finally {
+    db.close();
+  }
+}
+
+function cleanAside(home: string, name: string, until: number): void {
+  const workName = `${TEMP_PREFIX}${randomBytes(6).toString("hex")}`;
+  const work = join(home, workName);
+  try {
+    // On the list while it is empty, so no process that ends leaves a record under a name off it.
+    const to = openSync(work, "wx", 0o600);
+    try {
+      noteWritten(home, [tempEntry(home, workName, until)]);
+      removalSeam.after?.("aside begun");
+      copyInto(join(home, name), to);
+    } finally {
+      closeSync(to);
+    }
+    // What its record had not folded in is the newest of it.
+    if (exists(join(home, `${name}-wal`)))
+      copyFileSync(join(home, `${name}-wal`), `${work}-wal`, constants.COPYFILE_EXCL);
+    const db = openStopped(work);
+    let schema: number;
+    try {
+      db.exec("PRAGMA secure_delete = ON");
+      // One with nothing to remove is made as well: folded in, it isn't looked at again.
+      clearEarlierAnswers(db, work);
+      foldIn(db);
+      schema = schemaOf(db);
+    } finally {
+      db.close();
+    }
+    const made = openStopped(work);
+    try {
+      const { quick_check: whole } = made.prepare("PRAGMA quick_check").get()!;
+      if (whole !== "ok" || planned(made).edits.length > 0)
+        throw new Error("The clean record isn't whole.");
+    } finally {
+      made.close();
+    }
+    for (const suffix of BESIDE) rmSync(`${work}${suffix}`, { force: true });
+    chmodSync(work, 0o600);
+    flushFile(work);
+    let later = until;
+    do later += 1;
+    while (exists(join(home, asideName(schema, later))));
+    const given = asideName(schema, later);
+    noteWritten(home, [{ name: given, until: later, kind: "aside", id: idOf(home, workName)! }]);
+    linkSync(work, join(home, given));
+    flushFolder(home);
+    removalSeam.after?.("aside made");
+    const old = [name, ...BESIDE.map((suffix) => `${name}${suffix}`)];
+    removeWritten(home, (entry) => entry.kind === "aside" && old.includes(entry.name));
+  } finally {
+    for (const suffix of ["", ...BESIDE]) rmSync(`${work}${suffix}`, { force: true });
+    noteWritten(home, [], [workName]);
+  }
 }

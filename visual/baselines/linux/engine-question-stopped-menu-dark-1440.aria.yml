@@ -108,7 +108,7 @@
     - 'region "Otto asks: Last year''s backup copies take 9 GB. Should I delete them, or move them to the archive disk first? It has 120 GB free."':
       - heading "Last year's backup copies take 9 GB. Should I delete them, or move them to the archive disk first? It has 120 GB free." [level=2]
       - button "Dismiss Otto's question"
-      - radiogroup "Last year's backup copies take 9 GB. Should I delete them, or move them to the archive disk first? It has 120 GB free."
+      - group "Last year's backup copies take 9 GB. Should I delete them, or move them to the archive disk first? It has 120 GB free."
       - textbox "Type your own answer"
       - button "Send this answer" [disabled]
     - status

@@ -28,8 +28,17 @@ export function useTeamChat(): TeamChatView {
   return view;
 }
 
-/** A bot of the chat by its id, also one that is gone. */
+/**
+ * A bot of the chat by its id. One that was removed keeps the name its team recorded for it, marked
+ * as removed; without such a record nothing says its name.
+ */
 export function useBotOf(): (botId: string) => Bot {
   const bots = useClawtrateSelector((state) => state.bots);
-  return (botId) => botFor(bots, botId, "A removed bot");
+  const teams = useClawtrateSelector((state) => state.botTeams);
+  return (botId) => {
+    const removed = teams
+      ?.flatMap(({ members }) => members)
+      .find((member) => member.botId === botId && member.removed !== undefined)?.removed;
+    return botFor(bots, botId, removed === undefined ? "A removed bot" : `${removed} (removed)`);
+  };
 }

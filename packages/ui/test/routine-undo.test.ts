@@ -16,11 +16,11 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { hapticsFrom, type HapticKind } from "../src/haptics.ts";
 import type { RailNotice } from "../src/RailActions.tsx";
 import {
-  deletesAtOnce,
   routineEntries,
   useRoutineActions,
   type RoutineActions,
 } from "../src/routines/Actions.tsx";
+import { deletesAtOnce } from "../src/routines/runnable.ts";
 import { restoreNote } from "../src/routines/refusals.ts";
 import { ROUTINE_SAID, UNDO } from "../src/routines/words.ts";
 
@@ -69,13 +69,31 @@ async function actionsWith(answer: (command: BridgeCommand) => unknown) {
 const saved = (command: BridgeCommand) => ({ status: "saved", routine: { ...tides, command } });
 
 describe("a pause or resume, with Undo", () => {
+  it.each([true, false])(
+    "#7495: when another device already set enabled to %s there is no Undo",
+    async (enabled) => {
+      const view = await actionsWith(() => ({
+        status: "saved",
+        routine: { ...tides, enabled },
+        change: null,
+      }));
+      await act(
+        async () =>
+          void (await view.actions().setEnabled({ ...tides, enabled: !enabled }, enabled)),
+      );
+      expect(view.notices).toHaveLength(1);
+      expect(view.notices[0]!.action).toBeUndefined();
+      expect(view.notices[0]!.text).toContain(enabled ? "already on" : "already paused");
+    },
+  );
+
   it("a pause is said in the notice with Undo; Undo resumes it, and only then is it felt as put back", async () => {
     const view = await actionsWith(saved);
     await act(async () => void (await view.actions().setEnabled(tides, false)));
     expect(view.notices).toEqual([
       expect.objectContaining({
         tone: "info",
-        text: "Paused “Tide check”",
+        text: "Paused “Tide check” for otto",
         action: expect.anything(),
       }),
     ]);
@@ -90,7 +108,7 @@ describe("a pause or resume, with Undo", () => {
       ["setRoutineEnabled", true],
     ]);
     expect(view.felt).toEqual(["align", "return"]);
-    expect(view.said).toEqual(["Put back “Tide check”"]);
+    expect(view.said).toEqual(["Put back “Tide check” for otto"]);
     // Undo makes no notice of its own.
     expect(view.notices).toHaveLength(1);
   });
@@ -99,7 +117,7 @@ describe("a pause or resume, with Undo", () => {
     const view = await actionsWith(saved);
     const brought = { ...tides, enabled: false, pausedReason: "imported" as const };
     await act(async () => void (await view.actions().setEnabled(brought, true)));
-    expect(view.notices[0]!.text).toBe("Resumed “Tide check”");
+    expect(view.notices[0]!.text).toBe("Resumed “Tide check” for otto");
     await act(async () => {
       view.notices[0]!.action!.onSelect();
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -129,7 +147,7 @@ describe("a pause or resume, with Undo", () => {
     // Said in the notice, which shows in every tab, not under a row Calendar or History lacks.
     expect(view.notices.at(-1)).toMatchObject({
       tone: "danger",
-      text: "Couldn't resume: That routine does not exist.",
+      text: "Couldn't resume “Tide check” for otto: That routine does not exist.",
     });
     expect(view.actions().notes.tides ?? null).toBeNull();
   });
@@ -137,21 +155,21 @@ describe("a pause or resume, with Undo", () => {
 
 describe("a delete's Undo that didn't put it back", () => {
   it("says why in plain words; put back, it says nothing here", () => {
-    expect(restoreNote("Tide check", { status: "restored" })).toBeNull();
-    expect(restoreNote("Tide check", { status: "unsupported" })).toBe(
-      "This engine can't bring it back.",
+    expect(restoreNote("Tide check", "otto", { status: "restored" })).toBeNull();
+    expect(restoreNote("Tide check", "otto", { status: "unsupported" })).toBe(
+      "This engine can't bring back “Tide check” for otto.",
     );
-    expect(restoreNote("Tide check", { status: "gone" })).toBe(
-      "Couldn't put back “Tide check”: it's gone for good.",
+    expect(restoreNote("Tide check", "otto", { status: "gone" })).toBe(
+      "Couldn't put back “Tide check” for otto: it's gone for good.",
     );
-    expect(restoreNote("Tide check", { status: "refused", error: "No." })).toBe(
-      "Couldn't put back “Tide check”: No.",
+    expect(restoreNote("Tide check", "otto", { status: "refused", error: "No." })).toBe(
+      "Couldn't put back “Tide check” for otto: No.",
     );
   });
 
   it("the notice's words follow Settle's, with curly quotes", () => {
-    expect(ROUTINE_SAID.deleted("Tide check")).toBe("Deleted “Tide check”");
-    expect(ROUTINE_SAID.putBack("Tide check")).toBe("Put back “Tide check”");
+    expect(ROUTINE_SAID.deleted("Tide check", "otto")).toBe("Deleted “Tide check” for otto");
+    expect(ROUTINE_SAID.putBack("Tide check", "otto")).toBe("Put back “Tide check” for otto");
   });
 });
 

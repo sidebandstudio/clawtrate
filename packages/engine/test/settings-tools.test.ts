@@ -525,6 +525,23 @@ describe("a bot's tools for Settings › Providers", () => {
     );
   });
 
+  it("#5918: set_bot_model says how many chats went back to the bot's model, on another program alone", async () => {
+    const s = await settings({ claude: true, codex: true });
+    await s.run(listSubscriptions, {});
+    const own = { taskId: s.taskId, model: "sonnet", effort: "low" };
+    expect(s.commit("task.model.set", own).receipt.error).toBeNull();
+    const stays = await s.run(setBotModel, { subscription: "claude", model: "opus" });
+    expect(stays).not.toContain("of its own");
+    expect(s.record.view((state) => state.task(s.taskId))).toMatchObject({ model: "sonnet" });
+    const moved = await s.run(setBotModel, { subscription: "codex", model: "gpt-b" });
+    expect(moved).toContain(
+      "Ada now runs on Codex, gpt-b (GPT B), effort medium. 1 chat had a model or effort of its own and now uses Ada's. Codex is signed in.",
+    );
+    expect(s.record.view((state) => state.task(s.taskId))).toMatchObject({
+      ...{ model: null, effort: null },
+    });
+  });
+
   it("#4093: set_bot_model takes default only where a turn runs with no model chosen", async () => {
     const s = await settings({ claude: true, codex: true, kiro: true }, { kiro: true });
     const listed = await s.run(listSubscriptions, {});
@@ -564,7 +581,7 @@ describe("a bot's tools for Settings › Providers", () => {
       expect(await s.run(setBotModel, input)).toEqual({
         refused:
           `${name} asks before changes, and that agent can't be held to it. ` +
-          `Only the person can make this move, in ${name}'s settings. Nothing was changed.`,
+          `Only the person can make this move. Nothing was changed.`,
       });
       expect(s.bot(bot)).toEqual(before);
     }

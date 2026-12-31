@@ -34,8 +34,8 @@ export type Bound =
   /** A string-keyed record of at most `max` entries, keys at most `key` JSON characters. */
   | { kind: "map"; max: number; key: number; value: Bound }
   | { kind: "object"; fields: Record<string, Bound>; flags?: boolean }
-  /** One of several object shapes, told apart by `tag`. */
-  | { kind: "union"; tag: string; variants: Record<string, Bound> };
+  /** One of several object shapes, told apart by `tag`; any other takes `otherwise`, or is dropped. */
+  | { kind: "union"; tag: string; variants: Record<string, Bound>; otherwise?: Bound };
 
 export const text = (max: number): Bound => ({ kind: "text", max });
 export const id = (max: number): Bound => ({ kind: "id", max });
@@ -85,6 +85,23 @@ export function union<T extends Record<K, string>, K extends string>(tag: K) {
     variants: variants as Record<string, Bound>,
   });
 }
+
+/** Objects told apart by `tag`: each one `variants` names has its own bound, all others share one. */
+export const unionElse = (
+  tag: string,
+  variants: Record<string, Bound>,
+  otherwise: Bound,
+): Bound => ({
+  kind: "union",
+  tag,
+  variants,
+  otherwise,
+});
+
+const shapesOf = (bound: Extract<Bound, { kind: "union" }>): Bound[] => [
+  ...Object.values(bound.variants),
+  ...(bound.otherwise ? [bound.otherwise] : []),
+];
 
 /** Paths of cut values recorded on one object, at most this many. */
 export const MAX_CUT_PATHS = 8;
@@ -234,7 +251,7 @@ function drawsOn(bound: Bound): readonly string[] {
       Object.values(bound.fields).forEach(add);
       break;
     case "union":
-      Object.values(bound.variants).forEach(add);
+      shapesOf(bound).forEach(add);
       break;
     default:
       break;
@@ -428,7 +445,10 @@ function walk(bound: Bound, value: unknown, path: string, pools: Pools, cuts: st
     case "union": {
       if (typeof value !== "object" || Array.isArray(value)) return dropped(path, cuts);
       const tag = (value as Record<string, unknown>)[bound.tag];
-      const variant = typeof tag === "string" ? bound.variants[tag] : undefined;
+      const variant =
+        typeof tag === "string" && Object.hasOwn(bound.variants, tag)
+          ? bound.variants[tag]
+          : bound.otherwise;
       if (!variant) {
         cuts.push(path);
         return null;
@@ -527,7 +547,7 @@ export function worstCase(bound: Bound, pools: Map<string, number> = new Map()):
     case "map":
       return 2 + bound.max * (bound.key + 1 + worstCase(bound.value, pools) + 1);
     case "union":
-      return Math.max(...Object.values(bound.variants).map((each) => worstCase(each, pools)));
+      return Math.max(...shapesOf(bound).map((each) => worstCase(each, pools)));
     case "object": {
       let total = 2;
       for (const [key, field] of Object.entries(bound.fields)) {
@@ -565,7 +585,7 @@ function pooledItem(bound: Bound, pool: string): Bound | null {
       }
       return null;
     case "union":
-      for (const variant of Object.values(bound.variants)) {
+      for (const variant of shapesOf(bound)) {
         const found = pooledItem(variant, pool);
         if (found) return found;
       }

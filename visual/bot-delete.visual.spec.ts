@@ -3,7 +3,7 @@
 // shared-folder rule, a read-only connection, a partial cleanup that sends nothing more,
 // and the Main Bot, which has no Delete. The fixture's gateway answers the
 // delete; bot-delete.ts in the fixture lists its states.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, hold, openFixture, release, settle, SIZES } from "./fixture.ts";
 
@@ -184,7 +184,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         );
         // Kept on disk, and gone for the app once Undo is: the lists agree with the red line.
         await expect(dialog.getByTestId("delete-stays")).toContainText(
-          "Its tasks and routines stay on this computer's disk",
+          "Its tasks, with the files sent in them, and its routines",
         );
         // One or the other, never both.
         await expect(dialog).not.toContainText("can't be undone");
@@ -201,7 +201,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         const box = dialog.getByRole("checkbox", { name: "Also remove this bot's folder" });
         await box.check();
         await expect(stops).toHaveText(STOPS);
-        await expect(dialog.getByTestId("delete-goes")).toContainText("Its tasks");
+        await expect(dialog.getByTestId("delete-goes")).toContainText(
+          "Its tasks, with the files sent in them",
+        );
         // With its folder the bot goes for good: no Undo, and the dialog says so.
         await expect(dialog.getByText("Deleting Pip can't be undone.")).toBeVisible();
         await expect(dialog).not.toContainText("You can undo this");
@@ -220,12 +222,78 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
       });
     });
 
+const SAVED_APPS = "Your 2 saved apps stay in Apps (Workouts, Shopping list).";
+
+for (const size of [
+  { name: "1024", width: 1024, height: 768 },
+  ...SIZES.filter((each) => each.phone),
+])
+  test.describe(`saved apps before scrolling ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#8093: Delete bot shows which saved apps stay without scrolling past routines", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `${PIP}&access=admin&delapps=1&delroutines=team&delwaiting=team`,
+        "dark",
+      );
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByRole("alertdialog", { name: "Delete Pip?" });
+      await expect(dialog.getByTestId("delete-teams")).toContainText("Marlow is waiting");
+      await expect(dialog.getByTestId("delete-routines")).toContainText("Stock check");
+      await expect(dialog.getByText(SAVED_APPS)).toBeInViewport({ ratio: 1 });
+      await expect(dialog).toHaveAccessibleDescription(/Your 2 saved apps stay in Apps/);
+    });
+  });
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  test.describe(`a bot with apps ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#7785: deleting a bot names its saved apps among what stays, with its folder kept or not", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PIP}&access=admin&delapps=1`, "dark");
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByTestId("delete-bot");
+      const goes = dialog.getByTestId("delete-goes").getByRole("listitem");
+      const kept = dialog.getByText(SAVED_APPS);
+      await expect(kept).toBeInViewport({ ratio: 1 });
+      await expect(goes).toHaveText([
+        "Pip, with its settings and its place in your sidebar",
+        /Undo doesn't bring these back$/,
+      ]);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`delete-bot-engine-apps-dark-${size.name}.png`);
+      await dialog.getByRole("checkbox", { name: "Also remove this bot's folder" }).check();
+      await expect(kept).toBeVisible();
+      await expect(goes).toHaveText([
+        "Pip, with its settings and its place in your sidebar",
+        "Its tasks, with the files sent in them",
+        "Its routines",
+        "Its folder, with its job, instructions, memory, skills and files",
+      ]);
+    });
+  });
+
 const sentRestores = (page: Page) =>
   page.evaluate(
     () =>
       (
         window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
       ).clawtrateFixture.sent.filter((command) => command.type === "restoreBot").length,
+  );
+
+const sentMessages = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
+      ).clawtrateFixture.sent.filter((command) => command.type === "sendMessage").length,
   );
 
 /** Pip deleted on the engine with its folder kept: the notice that says so, with Undo. */
@@ -273,6 +341,90 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         await expect(page).toHaveScreenshot(`delete-bot-undo-failed-${theme}-${size.name}.png`);
       });
     });
+
+/** Whether the middle of `target` is on screen with nothing drawn over it. */
+const uncovered = (target: Locator) =>
+  target.evaluate((element) => {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  });
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  test.describe(`a team helper ${size.name}`, () => {
+    test.use(contextFor(size, "light"));
+
+    test("#6783: deleting a team's helper names the lead whose report pauses, Cancel sends nothing, and Undo says when it runs next", async ({
+      page,
+    }) => {
+      const notice = page.getByTestId("rail-notice");
+      const dialog = page.getByTestId("delete-bot");
+      await openFixture(page, `${PIP}&access=admin&delroutines=team`, "light");
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const routines = dialog.getByTestId("delete-routines");
+      await expect(routines.getByRole("listitem")).toHaveText([
+        "Marlow’s team routine Weekly totals, due tomorrow at 8:15 AM",
+        "Stock check, due tomorrow at 8:30 AM",
+      ]);
+      const check = routines.getByText("Team routines pause until you check the team.");
+      await check.scrollIntoViewIfNeeded();
+      expect(await uncovered(check)).toBe(true);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`delete-bot-team-routine-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(await sentDeletes(page)).toEqual([]);
+
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      await dialog.getByTestId("delete-type").fill("Pip");
+      await dialog.getByRole("button", { name: "Delete Pip" }).click();
+      await expect(notice).toContainText("Pip was deleted");
+      await expect(dialog).toHaveCount(0);
+      const undo = notice.getByRole("button", { name: "Undo" });
+      expect(await uncovered(undo)).toBe(true);
+      await undo.click();
+      const back = notice.getByText(
+        "Pip is back. Marlow’s team routine Weekly totals is due tomorrow at 8:15 AM.",
+      );
+      await expect(back).toBeVisible();
+      expect(await uncovered(back)).toBe(true);
+      expect(await sentRestores(page)).toBe(1);
+    });
+  });
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  test.describe(`a helper being waited for ${size.name}`, () => {
+    test.use(contextFor(size, "light"));
+
+    test("#6680: deleting a helper names the lead that waits and its team before anything is sent, Cancel leaves the wait, and Undo asks nothing again", async ({
+      page,
+    }) => {
+      const dialog = page.getByTestId("delete-bot");
+      const waits = dialog.getByTestId("delete-teams").getByRole("paragraph");
+      const line = "Marlow is waiting for Pip's answer in the team Homes, and won't get it.";
+      await openFixture(page, `${PIP}&access=admin&delwaiting=team`, "light");
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      await expect(waits).toHaveText([line]);
+      expect(await uncovered(waits)).toBe(true);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`delete-bot-waited-for-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(await sentDeletes(page)).toEqual([]);
+
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      await expect(waits).toHaveText([line]);
+      await dialog.getByTestId("delete-type").fill("Pip");
+      await dialog.getByRole("button", { name: "Delete Pip" }).click();
+      const notice = page.getByTestId("rail-notice");
+      await expect(notice).toContainText("Pip was deleted");
+      await notice.getByRole("button", { name: "Undo" }).click();
+      await expect(page.getByText("Pip is back", { exact: true })).toBeAttached();
+      expect(await sentRestores(page)).toBe(1);
+      expect(await sentMessages(page)).toBe(0);
+    });
+  });
 
 test.describe("dark", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
@@ -343,6 +495,17 @@ test.describe("dark", () => {
   /** Whether the first run was on screen at any moment since. */
   const firstRunSeen = (page: Page) =>
     page.evaluate(() => (window as unknown as { firstRunSeen: boolean }).firstRunSeen);
+
+  test("#8424: deleting the only bot closes the Work drawer and puts focus on Undo", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 800 });
+    const dialog = await onlyBot(page);
+    await dialog.getByRole("button", { name: "Delete Pip" }).press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Work" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Undo" })).toBeFocused();
+  });
 
   test("#4726: deleting the only bot leaves its Undo in reach: the first run never opens over it", async ({
     page,
@@ -1039,3 +1202,40 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     });
   });
 }
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  test.describe(`a bot with new messages ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#5911: the question before a bot's delete comes again when the bot has new messages", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PIP}&access=admin`, "dark");
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+      // The host's answer to the engine's refusal, once: someone wrote to it since the dialog read it.
+      await page.evaluate(() => {
+        type Call = { type: string; botId: string };
+        const { clawtrateFixture: fixture } = window as unknown as {
+          clawtrateFixture: { invoke(command: Call): Promise<unknown> };
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        let refused = false;
+        fixture.invoke = async (command) => {
+          if (command.type !== "deleteBot" || refused) return invoke(command);
+          refused = true;
+          const read = await invoke({ type: "readBotDelete", botId: command.botId });
+          return { kind: "changed", reason: "messages", read };
+        };
+      });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByRole("alertdialog", { name: "Delete Pip?" });
+      await dialog.getByTestId("delete-type").fill("Pip");
+      await dialog.getByRole("button", { name: "Delete Pip" }).click();
+      await expect(dialog.getByTestId("delete-note")).toHaveText("This bot has new messages.");
+      // Its name is typed again.
+      await expect(dialog.getByTestId("delete-type")).toHaveValue("");
+      await expect(dialog.getByRole("button", { name: "Delete Pip" })).toBeDisabled();
+      await settle(page);
+      await expect(dialog).toHaveScreenshot(`delete-bot-new-messages-dark-${size.name}.png`);
+    });
+  });

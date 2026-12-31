@@ -149,14 +149,14 @@
       - button "Knowledge"
     - region "Permissions":
       - heading "Permissions" [level=3]
-      - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
+      - text: Ask before changes Otto can change or delete files and run commands without checking with you. A change here applies from the next run. To end a run, open its chat and press Stop.
       - switch "Ask before changes"
       - button "Rules None"
     - region "Where it works":
       - heading "Where it works" [level=3]
       - 'button "Works on: MacBook Air"': Works on MacBook Air
       - button "Runs on, Claude Code, Signed in on MacBook Air. Open.": Runs on Claude Code Signed in on MacBook Air
-      - paragraph: Otto works on MacBook Air from its next task
+      - paragraph: Otto works on MacBook Air from your next message
     - region "Model":
       - heading "Model" [level=3]
       - 'button "Model: Claude Code picks"': Claude Code picks
@@ -170,9 +170,8 @@
     - paragraph: No skills yet.
     - button "Add skill"
     - heading "Manage" [level=3]
-    - button "Duplicate…" [disabled]
-    - button "About Duplicate"
+    - button "Duplicate…"
     - button "Export…"
     - button "Delete bot…"
-  - status: Otto works on MacBook Air from its next task
+  - status: Otto works on MacBook Air from your next message
 - status

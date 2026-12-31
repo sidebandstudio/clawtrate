@@ -1,0 +1,17 @@
+- status
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Edit with bot"
+  - button "More for Workouts" [expanded]
+  - iframe
+  - status
+  - menu "Workouts":
+    - menuitem "Unpin"
+    - menuitem "Designs…"
+    - menuitem "What changed…"
+    - menuitem "Export…"
+    - menuitem "Rename…"
+    - menuitem "Who can use it…"
+    - menuitem "Delete…"
+- status

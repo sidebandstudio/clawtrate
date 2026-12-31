@@ -306,7 +306,7 @@ it("#5864: a quit puts nothing in the box, and the next start puts back only wha
   await app.quit();
   // Not in the box as the page ends, nor on the disk as typed words.
   expect([beds.words(), app.said]).toEqual(["", []]);
-  const drafts = () => [...kept].filter(([name]) => name.startsWith("clawtrate.draft."));
+  const drafts = () => [...kept].filter(([name]) => /^clawtrate\.draft(-entry)?\./.test(name));
   expect(drafts()).toEqual([]);
   expect(sendings()).toHaveLength(3);
   await beds.leave();

@@ -3,7 +3,9 @@
 // asked about, never guessed.
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { APPS_OFF } from "../apps/on.ts";
 import {
+  appsStayLine,
   botGoesLine,
   FOLDER_LINE,
   leadLine,
@@ -12,7 +14,7 @@ import {
   TASKS_STAY,
 } from "../bots/delete-words.ts";
 import { nameInLine } from "../bots/make.ts";
-import { BOT_DELETED, sameName, type BotRow } from "../bots/record.ts";
+import { BOT_DELETED, neverMade, sameName, type BotRow } from "../bots/record.ts";
 import type { SettingWords } from "../setting-changes.ts";
 import { settingKey } from "../setting-written.ts";
 import type { Payload } from "../types.ts";
@@ -20,25 +22,27 @@ import type { BotTeamLeft } from "../wire/frames.ts";
 import { commandScope } from "../wire/scopes.ts";
 import { CHANGED } from "./asking.ts";
 import { ask, heldToRun, runAsks } from "./change-setting.ts";
-import { defineTool, refuse, type ToolContext } from "./tool.ts";
+import { defineTool, refuse, receiptRefusal, type ToolContext } from "./tool.ts";
 
 const NOT_COPIED = "The copy could not be made. Nothing was changed.";
 const NOT_DELETED = "That bot could not be deleted. It is still there.";
 /** What the bot says of the folder once the bot is deleted: its settings are gone until Undo. */
-const FOLDER_AFTER =
-  "To delete its folder too, the person undoes this first and then deletes it in its settings.";
+const FOLDER_AFTER = "Only the person can delete its folder, after Undo.";
 
 /** The one bot called `named`, removed ones left out; or a refusal. */
 function theBot(context: ToolContext, named: string) {
   const name = named.trim();
-  const [first, second] = context.record.view((state) =>
+  const called = context.record.view((state) =>
     state.bots().filter((bot) => bot.status !== "removed" && sameName(bot.name, name)),
   );
+  // One that was never made is meant only when no other has the name.
+  const there = called.filter((bot) => !neverMade(bot));
+  const [first, second] = there.length > 0 ? there : called;
   if (first === undefined) return refuse("No bot has that name. Nothing was changed.");
   if (second === undefined) return first;
   return refuse(
     `More than one of the person's bots is called ${first.name}, so nothing was changed. Ask them ` +
-      "which one they mean: they can rename one first, or do it in that bot's settings.",
+      "which one they mean.",
   );
 }
 
@@ -110,8 +114,8 @@ export const copyBot = defineTool({
  * in the question itself and all of it in what the card opens to. Everyone who sees the chat reads
  * it, so of the bot's access and links it says "any", and never which it has.
  */
-function deleteCard(
-  { record }: ToolContext,
+export function deleteCard(
+  { record }: Pick<ToolContext, "record">,
   { id, name, arriving }: BotRow,
 ): Pick<SettingWords, "card" | "whole"> {
   const bot = nameInLine(name);
@@ -119,20 +123,24 @@ function deleteCard(
   const leads = read.value.teams.filter((team) => team.leads);
   const list = (title: string, lines: string[]) =>
     [title, ...lines.map((line) => `- ${line}`)].join("\n");
+  const apps = APPS_OFF === undefined ? record.view((state) => state.appsFor(id)) : [];
+  const saved = apps.filter((app) => app.saved && app.botId === id).length;
   const goes = [
     botGoesLine(bot),
     "Any access to your accounts and any Slack or Discord link; Undo doesn't bring these back",
   ];
+  const appsStay = saved > 0 ? appsStayLine(saved) : "";
   const stays = [TASKS_STAY, FOLDER_LINE, saidElsewhereLine(bot)];
+  if (appsStay) stays.push(appsStay);
   return {
     card:
       `Delete ${bot}? ${arriving ? `${onlyCopyLine(bot)} ` : ""}` +
-      "It leaves your sidebar with its tasks and routines. Its folder stays on this computer, and you can undo this from this chat on your computer.",
+      "It leaves your sidebar with its tasks and routines. Its folder stays on this computer, and you can undo this from this chat on your computer." +
+      (appsStay ? ` ${appsStay}` : ""),
     whole: [
       ...leads.map((team) => leadLine(bot, { team: team.name, chats: team.chats })),
       list("What goes", goes),
       list("What stays", stays),
-      `To delete the folder too, use Delete in ${bot}'s settings instead.`,
     ].join("\n\n"),
   };
 }
@@ -140,13 +148,11 @@ function deleteCard(
 export const deleteBot = defineTool({
   name: "delete_bot",
   description:
-    "Deletes one of the person's bots, never you, as Delete in its settings does, and keeps its " +
-    "folder. Use it only when the person asks, with the bot named as they named it. It always asks " +
-    "them first with a card, and waits for their answer, so don't ask them yourself. It never " +
-    "deletes the bot's folder: if they want that too, don't call this, and tell them to use Delete " +
-    "in that bot's settings instead. A bot that is working isn't deleted until that is done or " +
-    "stopped. The task shows a line saying so, and the person can undo this from this chat on their " +
-    `computer. ${FOLDER_AFTER} Returns what was deleted, or why nothing was.`,
+    "Deletes one of the person's bots, never you. Its folder stays on the computer. " +
+    "Use it only when the person asks, with the bot named as they named it. It always asks " +
+    "them first with a card, and waits for their answer, so don't ask them yourself. " +
+    "A bot that is working isn't deleted until that is done or stopped. The task shows a line " +
+    "the person can undo from this chat on their computer. Returns what was deleted, or why nothing was.",
   input: {
     bot: z.string().describe("The name of the bot to delete, as the person gave it."),
   },
@@ -158,14 +164,16 @@ export const deleteBot = defineTool({
     const payload = { botId, taskId, turnId, targetId: target.id };
     heldTo(context, "bot.delete", payload);
     const words = deleteCard(context, target);
-    await ask(context, settingKey(BOT_DELETED, target.id), words);
-    // Allow does what the card showed: another name or team since isn't covered, nor is a new bot
-    // that has the name and id of one deleted for good.
+    const seen = await ask(context, settingKey(BOT_DELETED, target.id), words);
+    // Allow does what the card showed: another name, team or count of apps since isn't covered, nor
+    // is a new bot that has the name and id of one deleted for good.
     const now = context.record.view((state) => state.bot(target.id));
     if (now?.createdAt !== target.createdAt || !isDeepStrictEqual(deleteCard(context, now), words))
       refuse(CHANGED);
-    const { receipt } = context.commit("bot.delete", payload);
-    if (receipt.status === "refused") return refuse(receipt.error ?? NOT_DELETED);
+    // Nor what was said to the bot since: the delete is refused in its own write.
+    const { receipt } = context.commit("bot.delete", { ...payload, seen });
+    if (receipt.refusedKind === "new-messages") return refuse(CHANGED);
+    if (receipt.status === "refused") throw receiptRefusal(receipt, NOT_DELETED);
     const settled = await context.nextEvent(
       (event) => event.kind === "bot.settled" && event.payload.requestId === receipt.commandId,
     );

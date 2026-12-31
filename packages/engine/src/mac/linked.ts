@@ -8,7 +8,7 @@ import type {
   ComputerSession,
 } from "../computer.ts";
 import {
-  KNOWS_PERSON_FROM,
+  KNOWS_STOP_FROM,
   lane,
   readChannel,
   response,
@@ -36,21 +36,39 @@ type Pending = {
   finish: (result: Result) => void;
 };
 
-function session(first: ComputerActivity, open: (signal: AbortSignal) => Duplex, lost: () => void) {
+function session(
+  first: ComputerActivity,
+  open: (signal: AbortSignal) => Duplex,
+  lost: (reason?: "stopped") => void,
+) {
   let actor = first;
   let ready = false;
   let heard = false;
-  let last = KNOWS_PERSON_FROM - 1;
+  let last = KNOWS_STOP_FROM - 1;
   const lifetime = new AbortController();
   const socket = open(lifetime.signal);
   const pending = new Map<Lane, Pending>();
   const timeout = setTimeout(lost, 15000).unref();
 
-  function end(result: ComputerResult = failed) {
+  let stopping = false;
+  function end(result?: ComputerResult) {
     clearTimeout(timeout);
+    const work = pending.get("bot");
+    if (!result && ready && work?.command.op === "bot" && work.command.action.action === "type") {
+      // The session is retired. Stop the driver now, then listen only for this count.
+      stopping = true;
+      for (const other of pending.values()) if (other !== work) other.finish(failed);
+      send(socket, { op: "close", target: "bot" });
+      const deadline = setTimeout(() => work.finish(failed), 250);
+      void work.promise.then(() => {
+        clearTimeout(deadline);
+        end(failed);
+      });
+      return;
+    }
     lifetime.abort();
     socket.destroy();
-    for (const work of pending.values()) work.finish(result);
+    for (const work of pending.values()) work.finish(result ?? failed);
   }
 
   function receive(message: Response) {
@@ -63,16 +81,20 @@ function session(first: ComputerActivity, open: (signal: AbortSignal) => Duplex,
       for (const { id, command } of pending.values()) send(socket, { id, ...command });
       return;
     }
-    if (!ready || message.id < KNOWS_PERSON_FROM || message.id > last) return lost();
+    if ("stopped" in message) return lost("stopped");
+    if (!ready || message.id < KNOWS_STOP_FROM || message.id > last) return lost();
     for (const work of pending.values()) {
       if (work.id !== message.id) continue;
-      work.finish(message.result);
+      const { result } = message;
+      if (stopping) work.finish("typed" in result ? { ...failed, typed: result.typed } : failed);
+      else work.finish(result);
       return;
     }
     // A cancellation can cross the final reply. IDs are never reused on this connection.
   }
 
   function close(target: "bot" | "control" | "preview") {
+    if (stopping) return;
     if (target === "preview") {
       pending.get("full")?.finish(failed);
       pending.get("mini")?.finish(failed);
@@ -149,9 +171,9 @@ export function linkedComputer(
       if (actor?.stop !== current?.stop) end();
       if (!actor) return;
       if (current) return current.update(actor);
-      const lost = () => {
+      const lost = (reason?: "stopped") => {
         if (current?.stop !== actor.stop) return;
-        end(current.heard() ? failed : unopened);
+        end(reason === "stopped" ? undefined : current.heard() ? failed : unopened);
         actor.stop();
       };
       try {

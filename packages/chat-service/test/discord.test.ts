@@ -409,6 +409,22 @@ describe("Discord", () => {
     expect(engine.deliveries).toHaveLength(1);
   });
 
+  it("#5896: a command and a press that come late carry the time Discord made them", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    const at = world.now() - 60_000;
+    const asked = { type: 1, name: "ask", options: [{ type: 3, name: "question", value: "Hm?" }] };
+    await world.post(command(asked, { id: idAt(at) }));
+    const delivery = await engine.seen("event");
+    expect(delivery.sentAt).toBe(at);
+    const button = { type: 3, data: { component_type: 2, custom_id: "post card-1" } };
+    await world.post(command({}, { ...button, id: idAt(at + 1_000) }));
+    const pressed = await engine.seen("event", (one) => one.kind === "press");
+    expect(pressed).toMatchObject({ card: "card-1", press: "post", sentAt: at + 1_000 });
+    // Its answers still have their time from when it came.
+    expect(pressed.reply!.until).toBeGreaterThan(at + 15 * 60_000 + 1_000);
+  });
+
   it("#4187: in a server the person sees a card first, and Post makes it everyone's", async () => {
     const engine = await world.engine({}, own);
     await shared(engine);
@@ -887,7 +903,18 @@ describe("Discord", () => {
     const stranger = await said(ask("me too", "800000000000000002"));
     expect(stranger.value).toMatchObject({
       type: 4,
-      data: { content: LINES.notLinked(), flags: 68 },
+      data: {
+        content: LINES.notLinked(),
+        flags: 68,
+        components: [
+          {
+            type: 1,
+            components: [
+              { type: 2, style: 5, label: "Open Clawtrate", url: `${ORIGIN}/open/discord` },
+            ],
+          },
+        ],
+      },
     });
     engine.socket.close();
     await engine.closed;
