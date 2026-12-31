@@ -8,7 +8,7 @@ import type {
   GoogleOffer,
 } from "@clawtrate/core";
 import { SERVICE_NAMES } from "./service-words.ts";
-import { ACCESS_WORDS, allowedFor, holds, listed, renewFor, sendOf } from "./words.ts";
+import { ACCESS_WORDS, allowedFor, holds, isPaused, listed, renewFor, sendOf } from "./words.ts";
 
 /**
  * The bots under names that tell them apart: one that shares its name has its label after it, as in
@@ -81,8 +81,9 @@ export type BotLine = { text: string; google: boolean; amber: boolean };
 
 /**
  * What a bot can use, across the accounts: only what is in effect, an ability set to Allow or an
- * Ask to send. With none, access turned off as the bot's setup changed says that. An account that
- * stops being connected keeps no grant, so it gives none. Where the engine offers nothing of
+ * Ask to send. While the engine can't open the bot's settings file, that it is paused. With none,
+ * access turned off as the bot's setup changed says that. An account that stops being connected
+ * keeps no grant, so it gives none. Where the engine offers nothing of
  * Google, that is said of what it holds. Then the `services` it answers in, which stand alone where
  * no engine has said which accounts there are. Null with neither, or from an engine that can't say
  * which grants work.
@@ -105,6 +106,8 @@ export function botLine(
       ...(sendOf(each, botId) === "ask" ? ["Gmail"] : []),
     ]),
   );
+  if (used.size > 0 && connected.some((each) => isPaused(each, botId)))
+    return { text: ACCESS_WORDS.paused, google: true, amber: true };
   if (used.size > 0 || services.length > 0)
     return {
       text: listed([

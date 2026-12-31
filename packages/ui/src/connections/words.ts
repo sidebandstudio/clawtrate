@@ -60,6 +60,13 @@ export const ACCESS_WORDS = {
   whySends: "An email goes only when Send email is on Ask and you approve that email.",
   approveLine:
     "Only the person who connected this account can approve an email. Every send needs a separate review.",
+  paused: "Access paused",
+  /** After the account's address on the list, for the bots it holds for. */
+  pausedFor: (names: readonly string[]) =>
+    `Access paused for ${names.length === 1 ? names[0] : `${names.length} bots`}`,
+  /** Once on a page, over the bot's switches, which stay as they were set. */
+  pausedLine: (bot: string) =>
+    `${bot}'s access is paused because Clawtrate couldn't open its settings file. Close any program using the file. The access comes back once the file can be opened.`,
   startsOff: (bot: string) => `Everything here starts off. Choose only what ${bot} needs.`,
   remove: (bot: string) => `Remove ${bot}'s access`,
   removeTitle: (bot: string) => `Remove ${bot}'s access?`,
@@ -279,6 +286,10 @@ export const renewFor = (account: GoogleAccount, botId: string): GoogleAbility[]
 /** The bot has access on the account that is in effect: something allowed, or sending on Ask. */
 export const hasAccess = (account: GoogleAccount, botId: string): boolean =>
   allowedFor(account, botId).length > 0 || sendOf(account, botId) === "ask";
+
+/** What the bot has there is in effect but for its settings file, which the engine couldn't open. */
+export const isPaused = (account: GoogleAccount, botId: string): boolean =>
+  hasAccess(account, botId) && accessOf(account, botId)?.paused === true;
 
 /** The bot holds something on the account, whatever its value: Remove has something to take. */
 export const holds = (account: GoogleAccount, botId: string): boolean =>

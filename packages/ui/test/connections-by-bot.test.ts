@@ -138,6 +138,26 @@ describe("Connections by bot", () => {
     expect(line(stale, account("club", holding("calendar-read")))?.text).toBe("Calendar");
   });
 
+  it("#8823: a bot whose settings file can't be opened has its access paused, only where it has some", () => {
+    const paused = (id: string, more: Partial<GoogleAccount["bots"][number]> = {}) =>
+      account(id, {
+        bots: [
+          { botId: "pip", allowed: ["read"], renew: [], stored: true, paused: true, ...more },
+          { botId: "otto", allowed: ["read"], renew: [], stored: true },
+        ],
+      });
+    const said = { text: "Access paused", google: true, amber: true };
+    expect(line(paused("desk"))).toEqual(said);
+    expect(line(paused("desk", { allowed: [], send: "ask" }))).toEqual(said);
+    expect(botLine([paused("desk")], "pip", undefined, ["slack"])).toEqual(said);
+    expect(botLine([paused("desk")], "otto")?.text).toBe("Gmail");
+    // Nothing it has works anyway: that is what is said.
+    expect(line(paused("desk", { allowed: [] }))).toEqual(none);
+    expect(line(paused("desk", { allowed: [], renew: ["read"] }))).toEqual(turnedOff);
+    const off = { groups: [], disconnect: true };
+    expect(botLine([paused("desk")], "pip", off)?.text).toBe("Google is off in this version");
+  });
+
   it("#4249: an account that needs to sign in again gives no access, and another still does", () => {
     const away = account("desk", { state: "needs-reconnect", offered: [] });
     expect(line(away)).toEqual(none);

@@ -53,6 +53,7 @@ import {
   googleOff,
   googleOffWords,
   holds,
+  isPaused,
   renewFor,
   renewLine,
   sendOf,
@@ -207,6 +208,7 @@ export function AccountPage({
               {whoElse}
             </p>
           )}
+          <PausedLine bot={bot} accounts={[account]} offer={offer} />
           <ModelLine bot={bot} />
           <div className="cx-permissions">
             <SettingsCard testId="access-abilities">
@@ -301,6 +303,27 @@ export const ModelLine = ({ bot }: { bot: Bot }) =>
       {bot.google.access}
     </p>
   );
+
+/** Why nothing the bot has on these accounts works now: once on a page, over its switches. */
+export const PausedLine = ({
+  bot,
+  accounts,
+  offer,
+}: {
+  bot: Bot;
+  accounts: readonly GoogleAccount[];
+  offer: GoogleOffer | undefined;
+}) =>
+  accounts.some(
+    (account) =>
+      accountState(account, offer) === null &&
+      !googleOff(account, offer) &&
+      isPaused(account, bot.id),
+  ) ? (
+    <p className="cx-line cx-changers cx-paused" data-testid="access-paused">
+      {ACCESS_WORDS.pausedLine(bot.name)}
+    </p>
+  ) : null;
 
 /** A bot's abilities on an account, one row each: the same on the account's page and the bot's. */
 export function AbilityRows({

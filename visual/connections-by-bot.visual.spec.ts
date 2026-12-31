@@ -155,6 +155,60 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("remove-all"));
       });
 
+      test("#8823: while a bot's settings file can't be opened, Connections says that its access is paused, and why", async ({
+        page,
+      }) => {
+        await byBot(page, "paused", theme);
+        await expect(row(page, "Pip")).toContainText("Access paused");
+        await expect(row(page, "Otto")).toContainText("Calendar");
+        await picture(page, name("paused-list"));
+        const shown = await bot(page, "Pip");
+        // Said once for all of its accounts, and its choices stand as they were set.
+        const why = page.getByTestId("access-paused");
+        await expect(why).toHaveText(
+          "Pip's access is paused because Clawtrate couldn't open its settings file. Close any program using the file. The access comes back once the file can be opened.",
+        );
+        const gmail = card(page, "desk@example.com").getByRole("switch", { name: "Read Gmail" });
+        await expect(gmail).toBeChecked();
+        await expect(
+          shown.getByRole("button", { name: "Remove all of Pip's access" }),
+        ).toBeVisible();
+        await picture(page, name("paused-bot"));
+
+        // The account's page says it on that bot's tab alone, and its row for whom it is.
+        await page.keyboard.press("Escape");
+        await choice(page, "By app").click();
+        const desk = page
+          .getByTestId("connections")
+          .getByRole("button")
+          .filter({ hasText: "desk@" });
+        await expect(desk).toContainText("Access paused for Pip");
+        await desk.click();
+        await page.getByRole("tab", { name: "Pip", exact: true }).click();
+        await expect(why).toBeVisible();
+        await picture(page, name("paused-account"));
+        await page.getByRole("tab", { name: "Otto", exact: true }).click();
+        await expect(why).toHaveCount(0);
+        await page.getByRole("tab", { name: "Pip", exact: true }).click();
+        await expect(why).toBeVisible();
+
+        // It goes by itself once the access is back.
+        await page.evaluate(() =>
+          (window as unknown as Host).clawtrateFixture.setState((state) => ({
+            ...state,
+            connections: {
+              ...state.connections!,
+              accounts: state.connections!.accounts.map((each) => ({
+                ...each,
+                bots: each.bots.map(({ paused: _, ...access }) => access),
+              })),
+            },
+          })),
+        );
+        await expect(why).toHaveCount(0);
+        await expect(page.getByRole("switch", { name: "Read Gmail" })).toBeChecked();
+      });
+
       test("#4249: an account that needs something says so on the bot's page, with no switch", async ({
         page,
       }) => {

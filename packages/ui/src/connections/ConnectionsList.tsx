@@ -7,7 +7,7 @@ import { NodesIcon } from "../icons.tsx";
 import { SettingsCard, SettingsGroup, SettingsOpenRow, SettingsPage } from "../settings/parts.tsx";
 import { CONNECT_WORDS } from "./connect-words.ts";
 import { Faces, GoogleMark } from "./parts.tsx";
-import { accountNeeds, ACCESS_WORDS, googleOff, hasAccess } from "./words.ts";
+import { accountNeeds, ACCESS_WORDS, googleOff, hasAccess, isPaused } from "./words.ts";
 
 /** What a connection's row opens, for the way back to put the keyboard on it again. */
 export const connectionPage = (id: string) => `connection:${id}`;
@@ -98,7 +98,10 @@ export function GoogleRow({
   offer: GoogleOffer | undefined;
   onOpen: (id: string) => void;
 }) {
-  const needs = accountNeeds(account, offer);
+  const paused = bots.filter((bot) => isPaused(account, bot.id)).map(({ name }) => name);
+  const needs =
+    accountNeeds(account, offer) ??
+    (paused.length > 0 ? { word: ACCESS_WORDS.pausedFor(paused), amber: true } : null);
   // Only from an engine that says whether each grant still works, and only those that do.
   const holding =
     account.grantsKnown && !googleOff(account, offer)

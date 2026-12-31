@@ -2906,6 +2906,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
             renew: list(3, ENUM),
             send: ENUM,
             stored: FLAG,
+            paused: FLAG,
           }),
         ),
         revokePending: FLAG,
