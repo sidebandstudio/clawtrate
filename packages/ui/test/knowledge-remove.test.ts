@@ -19,10 +19,17 @@ import {
   REMOVE_STEPS,
 } from "../src/bots/knowledge-words.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
+import { featureUpdateWords } from "../src/feature-update-words.ts";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { act, bridgeFor, create, setUpRailWorld, storage, type Instance } from "./rail-harness.ts";
 
 setUpRailWorld();
+
+it("#8666: the Knowledge warning tells a reader without a computer name which update is needed", () => {
+  expect(featureUpdateWords("steps").line).toBe(
+    "The engine needs an update to check these steps before removing them.",
+  );
+});
 
 const PLAN = "- See [the plan](https://example.com/one).\n";
 const MOVED = "- See [the plan](https://example.com/two).\n";

@@ -236,7 +236,10 @@ export interface StartEngineOptions {
   agents: ReadonlyMap<string, AgentAdapter>;
   /** Only tests opt in while remote turns are off. */
   remoteTurns?: boolean;
-  /** The environment an agent's program is started with: nothing else reaches it. */
+  /**
+   * The environment an agent's program is started with: nothing else reaches it. Read at each start
+   * of one, so a change its owner makes in it holds for the next.
+   */
   env: Readonly<Record<string, string>>;
   /** Where other products' homes are looked for; without it, importing is not available. */
   importFrom?: ImportFrom;
@@ -952,7 +955,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const resolveBot = createBotResolver({ record, botsRoot, rules, elsewhereRules, profile });
     // Ends with the record: what a turn changed in its bot's memory files is that turn's.
     watchMemory({ record, botsRoot, profile }, clock.now, later);
-    namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
+    namer = createNamer({ record, agents, resolveBot, env, now: clock.now });
     const questionLog = log ?? logTo(process.stderr);
     if (copied() === undefined) await recoverQuestionFolders(folder, questionLog);
     else later(() => void recoverQuestionFolders(folder, questionLog));
@@ -962,7 +965,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...options.questionTimers,
       record,
       agents,
-      env: { ...env },
+      env,
       now: clock.now,
     });
     // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
@@ -991,7 +994,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       record,
       limitReads,
       agents,
-      env: { ...env },
+      env,
       cwd: folder,
       clock,
       ...(setUp === undefined ? {} : { setUp }),
@@ -1024,7 +1027,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ? undefined
         : {
             find: () => findT3({ env, home: setUp.home, platform: process.platform }),
-            env: { ...env, HOME: setUp.home },
+            get env() {
+              return { ...env, HOME: setUp.home };
+            },
             cwd: setUp.home,
           });
     tools = createToolEndpoint({
@@ -1479,7 +1484,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         loading,
         near,
         clock,
-        env: { ...env },
+        env,
         situation,
         tools,
         files: (taskFiles = createTaskFiles(folder, record, files, botsRoot)),

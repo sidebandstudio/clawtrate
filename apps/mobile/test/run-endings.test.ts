@@ -10,6 +10,7 @@ import {
   emptyActivity,
   initialState,
   newRun,
+  STOPPED_BEFORE_IT_REACHED,
   type BotBinding,
   type BridgeCommand,
   type ClawtrateState,
@@ -1026,6 +1027,35 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
       line.props.onAccessibilityAction({ nativeEvent: { actionName: "copy" } }),
     );
     expect(native.copied).toEqual([id, id]);
+  });
+});
+
+describe("a run stopped before its bot had the message, in the chat on iPhone", () => {
+  it("#8692: Send again under its note sends that message once, and then goes", async () => {
+    const pace = paced();
+    const made = await onEngine([[PAUSE], [{ type: "say", pieces: ["Noted."] }]], pace);
+    const { chat, t, send } = made;
+    await send();
+    await until(() => t().runs[0]?.state === "running");
+    const { messageId } = await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "And the attic?",
+      mode: "queue",
+      attachmentIds: [],
+    });
+    const waits = () => t().runs.find((run) => run.anchorItemId === messageId);
+    await until(() => waits() !== undefined);
+    await chat.session.apply({ type: "stopRun", key: chat.key, runId: waits()!.id });
+    await until(() => waits()?.state === "stopped");
+
+    const drawn = await drawEngine(made);
+    expect(textOf(one(drawn, "stop-note"))).toBe(STOPPED_BEFORE_IT_REACHED);
+    await press(one(drawn, "stop-note-send-again"));
+    expect(of(drawn, "sendAgain")).toEqual([{ type: "sendAgain", key: chat.key, messageId }]);
+    await act(() => until(() => waits()?.sentAgain === true));
+    expect(all(drawn, "stop-note-send-again")).toEqual([]);
+    expect(textOf(one(drawn, "stop-note"))).toBe("Stopped before it reached the bot.");
   });
 });
 

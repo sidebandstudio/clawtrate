@@ -272,7 +272,11 @@ test("F-097 F-468 F-106: Stop ends a turn whose agent had not yet been given a s
   // The engine's way: the stopped turn ends with its note, and the steer, never given, is no
   // longer a steer: it runs as a turn of its own, answered by its own reply. (The gateway withdrew
   // it and left it Not sent.)
-  await expect(transcript(page).getByText(/^Stopped after/)).toHaveCount(1);
+  const note = page.getByTestId("stop-note");
+  await expect(note).toHaveText(
+    "Stopped before it reached the bot. Send it again if you still want it. Send again",
+  );
+  await expect(note.getByRole("button", { name: "Send again" })).toBeEnabled();
   await expect(said(page, HELLO)).toHaveCount(1);
   await expect(page.getByTestId("status-line")).toHaveCount(0);
   await expect(mine(page, text)).toHaveCount(1);

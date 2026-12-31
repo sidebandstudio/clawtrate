@@ -1498,6 +1498,8 @@ export type TranscriptItem = {
    */
   settingChange?: {
     changeId: string;
+    /** The bot whose own Always allow list this Ask again line changed. */
+    rulesBotId?: string;
     /** The program on an install line. Its result can arrive after the bot stopped. */
     installAgent?: string;
     setting?: string;

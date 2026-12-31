@@ -5449,6 +5449,8 @@ export type RefusalKind =
   // A removed bot whose purge would take apps its question didn't tell of: it goes back on the list.
   | "bot-kept"
   | "undo-blocked"
+  // Restoring an action removed by ask_again would exceed this bot's Always allow limit.
+  | "undo-rules-full"
   | "undo-unfinished"
   | "undo-unknown"
   // A bot has its own skill of a shared one's name: asked again with `archiveOwn`, it gives way.
