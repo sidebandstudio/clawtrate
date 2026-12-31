@@ -150,6 +150,7 @@ type Support = Pick<
   | "routineSkip"
   | "proposalReceipts"
   | "botTeamProposals"
+  | "botTeamPause"
   | "botEdits"
   | "queueSends"
   | "sendsAsRun"
@@ -215,6 +216,7 @@ export function canRepeat(
     now.routineGuards !== true
   )
     return false;
+  if (kind === "botTeam.pause") return now.botTeamPause === true;
   // A bot team saved from its card goes only where the card's receipt is written with it.
   if (kind === "botTeam.create" || kind === "botTeam.update")
     return payload.proposal === undefined || now.botTeamProposals === true;

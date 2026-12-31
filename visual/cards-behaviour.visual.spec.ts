@@ -906,6 +906,8 @@ test.describe("question cards", () => {
         key: "agent:otto:transcode-cache",
         questionId: QUESTION_ID,
         answers: { keep_cache: [{ option: 0 }] },
+        // The bot waits for it: an answer that comes after a Stop starts no other run (#6447).
+        liveOnly: true,
         // Where the card was drawn (#1255).
         stamp: { gatewayId: expect.any(String), target: 0 },
       },

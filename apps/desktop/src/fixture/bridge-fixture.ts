@@ -1947,6 +1947,7 @@ export function createFixtureBridge(
   return {
     desktopUpdates: options.desktopUpdates ?? noDesktopUpdates,
     openTailscaleCertificates: async () => true,
+    openTailscaleApp: async () => true,
     info: {
       ...FIXTURE_INFO,
       ...(!gateway && { engine: true }),

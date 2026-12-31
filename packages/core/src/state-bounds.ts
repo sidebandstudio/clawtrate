@@ -1782,6 +1782,7 @@ const connection = object<ConnectionState>()({
   botTeams: FLAG,
   botTeamProposals: FLAG,
   botTeamOpen: FLAG,
+  botTeamPause: FLAG,
   routineRestore: FLAG,
   sendsAtReset: FLAG,
   sendsRunAgain: FLAG,
@@ -2253,6 +2254,7 @@ const task = flagged<Task>()({
     from: person,
     routine: FLAG,
   }),
+  teamHeld: FLAG,
   teamChat: object<TeamChat>()({
     teamId: ID,
     route: ENUM,
@@ -3007,6 +3009,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
           role: text(BOT_TEAM_ROLE_MAX_CHARS * 6 + 2),
           removed: NAME,
           unreachable: ENUM,
+          paused: FLAG,
         }),
       ),
     }),

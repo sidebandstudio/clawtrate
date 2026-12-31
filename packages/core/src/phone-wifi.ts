@@ -157,4 +157,6 @@ export type TailscaleOff =
  * nothing is known of the entry; `refused`, the host or the engine can't look, and the state stays
  * as the engine last recorded it.
  */
-export type TailscaleLook = { kind: "looked" } | { kind: "failed"; reason: "failed" | "refused" };
+export type TailscaleLook =
+  | { kind: "looked"; available?: boolean }
+  | { kind: "failed"; reason: "failed" | "refused" };

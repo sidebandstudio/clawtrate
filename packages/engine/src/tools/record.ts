@@ -60,6 +60,7 @@ import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
 import { macAccessWritten, macLevelOf, macPermission } from "../bots/mac-access.ts";
 import { isClosedTo } from "../bots/bot.ts";
+import { heldForTeam } from "../bots/team-stop.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
 import { namedFiles, type KnownFile, type SameName } from "../checkins/files.ts";
@@ -550,13 +551,16 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
    * does, unless that run then ends without finishing or the person stopped the one asked. One that
    * came already, its task's first turn finished, comes back now, unless it is back there already.
    * One that ended without finishing before the call heard is told now, as its end tells a call that
-   * waits no more.
+   * waits no more. A helper paused in its team answers with a turn too, asked for while answering a
+   * reply or not.
    */
   "handoff.late"(state, command, newId) {
     const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
     const handoff = state.handoffOf(taskId);
-    if (handoff?.tool !== "message_bot" || handoff.replyBack || handoff.replyLate) return NONE;
+    if (handoff?.tool !== "message_bot" || handoff.replyBack) return NONE;
     const back = command.payload.back === true;
+    const paused = back && handoff.turnId !== null && heldForTeam(state, handoff.turnId);
+    if (handoff.replyLate && !paused) return NONE;
     const first = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
     const late: NewEvent = {
       kind: "handoff.late",
@@ -1130,7 +1134,8 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
    */
   "handoff.late"(db, event) {
     const { taskId, late, back } = event.payload;
-    const change = late === false ? [0, 2, 2] : back === true ? [GAVE_UP, 0, 0] : [2, 0, GAVE_UP];
+    const change =
+      late === false ? [0, 2, 2] : back === true ? [GAVE_UP, 0, LATE] : [2, 0, GAVE_UP];
     const [to, from, or] = change as [number, number, number];
     db.prepare("UPDATE handoffs SET reply_back = ? WHERE task_id = ? AND reply_back IN (?, ?)").run(
       to,

@@ -1098,7 +1098,8 @@ const TranscriptView = memo(function TranscriptView({
     // In a short window the end of a request can push its title behind the floating header.
     const request =
       live.needsYou && window.matchMedia(SHORT_WINDOW).matches
-        ? element.querySelector(".request[data-pending]")
+        ? (element.querySelector('.request[data-pending]:not([data-pending="late"])') ??
+          element.querySelector(".request[data-pending]"))
         : null;
     // A reader can scroll down past that heading. Releasing a click in the answer field
     // follows the end too, but must not put the heading back over the field.
@@ -4190,6 +4191,9 @@ export function Conversation({
                   ? {
                       ...{ name: team.name, atWork: task.teamChat!.atWork },
                       members: team.members.map((member) => member.botId),
+                      paused: team.members
+                        .filter((member) => member.paused && member.botId !== task.botId)
+                        .map((member) => member.botId),
                       open: openTeam
                         ? { botIds: task.teamChat!.botIds, empty: transcriptState === null }
                         : null,

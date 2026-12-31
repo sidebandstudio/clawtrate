@@ -286,6 +286,7 @@ export async function createDesktopBridge(
     gatewayWelcomeSeen: () => api.gatewayWelcomeSeen(),
     onChatLink: (listener) => api.onChatLink(listener),
     notifications: api.notifications,
+    ...(api.openTailscaleApp && { openTailscaleApp: api.openTailscaleApp }),
     ...(api.openTailscaleCertificates && {
       openTailscaleCertificates: api.openTailscaleCertificates,
     }),

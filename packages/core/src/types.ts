@@ -247,6 +247,8 @@ export type ConnectionState = {
    * (its welcome's `botTeams.open`). False on an engine from before: the choice isn't offered.
    */
   botTeamOpen?: boolean;
+  /** A helper can be paused in just one team. */
+  botTeamPause?: boolean;
   /**
    * A message can be sent to wait for the running turn even when that turn would take it (its
    * welcome's `queueSends`). False on an engine from before, which steers such a message.
@@ -1000,6 +1002,8 @@ export type Task = {
    * Absent while it is `updatedAt`, and from a gateway or engine that doesn't tell the two apart.
    */
   activityAt?: number | null;
+  /** The first run waits for this bot to resume on its team. */
+  teamHeld?: true;
   /** On the engine, it is a chat of a bot team, not of one since removed. */
   teamChat?: TeamChat;
   /** The team chat that asked for this task's latest run. */

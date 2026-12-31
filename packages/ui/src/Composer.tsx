@@ -1390,6 +1390,7 @@ export function Composer({
     name: string;
     atWork: boolean;
     members: readonly string[];
+    paused?: readonly string[];
     open?: OpenChatBox | null;
     /** Who gets what is written here, where the team has changed since the chat began. */
     receives?: string | null;
@@ -2067,6 +2068,10 @@ export function Composer({
   // it does as this is first drawn: a chat not open yet has no list to read. A read that failed is
   // asked again only once either changes; until then the chip stays.
   const chipsBack = useRef(tokens);
+  const teamHeld = useClawtrateSelector(
+    (state) => state.tasksByBot[bot.id]?.find((task) => task.key === taskKey)?.teamHeld,
+  );
+  const teamWait = teamHeld ? `${bot.name} is paused on this team. Sends after Resume.` : null;
   const taskListed = useClawtrateSelector(
     (state) => state.tasksByBot[bot.id]?.some((task) => task.key === taskKey) === true,
   );
@@ -3223,6 +3228,7 @@ export function Composer({
             type: "answerQuestion",
             key: taskKey,
             questionId: question.id,
+            ...(engine && !view.asMessage && { liveOnly: true as const }),
             answers: answersOf(question.questions, {
               [question.questions[0]!.id]: typedDraft(words),
             }),
@@ -3656,7 +3662,7 @@ export function Composer({
           open.onSent();
         }
         if (view.mode === "hold") onAnnounce(engine ? "Message accepted" : "Held until you answer");
-        else if (how === "queue" || view.stopping) onAnnounce(queuedWords(runsHeld));
+        else if (how === "queue" || view.stopping) onAnnounce(teamWait ?? queuedWords(runsHeld));
       } catch (error) {
         // The engine took it, and its message is in the conversation or on its way there: it isn't
         // given back to be sent twice. A new task's says so here, since none of it shows in this one.
@@ -3776,6 +3782,7 @@ export function Composer({
       view,
       behind,
       mayStop,
+      teamWait,
       teamName,
       stop,
       runId,
@@ -4088,6 +4095,7 @@ export function Composer({
     const line = openChat
       ? TEAM_BOX_WORDS.goesTo(name, whoMaySee(openChat.botIds, team!.members))
       : HAND_TO_WORDS.line(name, bot.name);
+    if (team?.paused?.includes(botId)) return `${name} is paused. This message will wait. ${line}`;
     return outsideTeam(botId) ? `${TEAM_BOX_WORDS.outsideLine(name)} ${line}` : line;
   };
   const choose = (row: MenuRow) => {
@@ -4763,6 +4771,7 @@ export function Composer({
       <ShelfRow
         key={message.id}
         message={message}
+        teamWait={teamWait}
         by={namedAfter(message, shelf[index - 1])}
         machines={workMachines}
         runsHeld={runsHeld}
@@ -4993,7 +5002,9 @@ export function Composer({
   } else if (team?.receives && connected)
     rows.push(
       <div className="shelf-row" data-wrap="" key="team-receives" data-testid="team-receives">
-        <span className="shelf-text">{team.receives}</span>
+        <span className="shelf-text" role={team.paused?.length ? "status" : undefined}>
+          {team.receives}
+        </span>
       </div>,
     );
   else if (openChat?.empty && connected)
@@ -6231,6 +6242,7 @@ function SendWith({
  */
 export function ShelfRow({
   message,
+  teamWait = null,
   by = null,
   machines,
   runsHeld = false,
@@ -6248,6 +6260,7 @@ export function ShelfRow({
   takesBack = true,
 }: {
   message: OutgoingMessage;
+  teamWait?: string | null;
   /** With a team, someone else's name, over the first of their messages in a row. */
   by?: string | null;
   machines?: readonly WorkMachine[] | undefined;
@@ -6288,7 +6301,7 @@ export function ShelfRow({
   const wait = waitingComputer(machines, message.waitsFor, canEdit);
   // Nothing can be told on a computer that isn't connected, nor while it asks where to go.
   const meantFor = message.onItsWay ? undefined : message.meantFor;
-  const waits = wait !== undefined || meantFor !== undefined;
+  const waits = wait !== undefined || meantFor !== undefined || teamWait !== null;
   const noRoom = useNoRoom(message);
   useLayoutEffect(() => {
     if (waits && steering.current) {
@@ -6420,8 +6433,8 @@ export function ShelfRow({
       ? "Held until you answer"
       : meantFor
         ? null
-        : (wait?.label ?? queuedWords(runsHeld));
-  const explained = meantFor !== undefined || wait?.removed === true;
+        : (teamWait ?? wait?.label ?? queuedWords(runsHeld));
+  const explained = meantFor !== undefined || wait?.removed === true || teamWait !== null;
   const edit = (
     <button
       ref={canEdit ? recovery : undefined}

@@ -52,7 +52,7 @@ const EVERY: Record<Kind, 0> = {
   googleSignIn: 0, googleSignInCancel: 0, googleRemovalAsk: 0, googleRemovalAnswer: 0,
   startServiceLink: 0, linkServiceChannel: 0, cancelServiceLink: 0, confirmServiceLink: 0, changeServiceLinkBot: 0, setServiceLinkUse: 0, setServiceLinkRead: 0, readServiceChannels: 0, changeServiceLinkPlace: 0, retryServiceLinks: 0, unlinkService: 0,
   readServiceWaits: 0, decideServiceWait: 0,
-  createBotTeam: 0, updateBotTeam: 0, removeBotTeam: 0, restoreBotTeam: 0, openBotTeamChat: 0, stopBotTeam: 0,
+  createBotTeam: 0, updateBotTeam: 0, pauseBotTeamHelper: 0, removeBotTeam: 0, restoreBotTeam: 0, openBotTeamChat: 0, stopBotTeam: 0,
   removeWidget: 0,
   saveApp: 0, savePageAsApp: 0, renameApp: 0, pinApp: 0, openedApp: 0, removeApp: 0, restoreApp: 0, purgeApp: 0, listRemovedApps: 0, writeApp: 0, setAppValues: 0, undoAppChange: 0,
   useAppVersion: 0, setAsideAppVersion: 0, setAppAccess: 0, readApp: 0, readAppSource: 0, readAppRecords: 0, exportApp: 0, readAppChanges: 0, readAppActivity: 0,

@@ -458,6 +458,7 @@ const WRITES_NOT = [
   ...["bot.picture", "bot.remove", "bot.restore", "bot.purge", "bots.deleted.said", "bots.move"],
   ...["bot.file.write", "bot.kept-always.remove", "bot.reference.add", "bot.reference.remove"],
   ...["bot.skill.add", "bot.skill.remove", "bot.skill.undo", "botTeam.create", "botTeam.update"],
+  "botTeam.pause",
   ...["botTeam.remove", "botTeam.restore", "library.share", "library.edit", "library.rename"],
   ...["library.switch", "library.delete", "library.restore", "library.undo"],
   ...["bot.skill.remove-checked", "library.delete-checked"],

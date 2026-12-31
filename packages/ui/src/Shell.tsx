@@ -2131,6 +2131,14 @@ export function Shell({
   });
   useEffect(() => notifyHost?.onOpen((target) => openNotice.current(target)), [notifyHost]);
 
+  // A row of Needs you goes to the very request it names, as a chosen notification does.
+  const showCard = (key: string, requestId: string): void => {
+    arriveAtCard(key, requestId);
+    forgetLastRead(chatOn(scopeHere, key));
+    returnTo(key, null);
+    setNoticesChosen((count) => count + 1);
+  };
+
   // Show the list. Only choosing a row opens its chat.
   const showWaiting = (): boolean => {
     if (inert || shellDialogOpen || leavingLoses(document)) return false;
@@ -3406,6 +3414,7 @@ export function Shell({
           onOpen={openDetail}
           onShowList={showList}
           onShowWaiting={showWaiting}
+          onShowCard={showCard}
           onFold={() => foldKeys.current.fold()}
           top={railTop}
           aboveList={onePane && !settingsShown && copiedCard}

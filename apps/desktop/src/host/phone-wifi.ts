@@ -320,6 +320,35 @@ export async function tailscaleLook(
   return { kind: "looked" };
 }
 
+/** The app on its background engine is a device. It can read availability there,
+ * never the owner's details or any of the commands that change sharing. */
+export async function backgroundTailscaleLook(
+  client: Partial<OwnerCalls> & { readonly state: Pick<ClawtrateState, "connection"> },
+  id: string,
+  shown: string | null | undefined,
+): Promise<TailscaleLook> {
+  const { connection: c } = client.state;
+  if (
+    !client.call ||
+    !id ||
+    id !== shown ||
+    c.gatewayId !== id ||
+    c.status !== "connected" ||
+    !c.engine ||
+    !c.tunnel ||
+    !c.scopes.includes("read")
+  )
+    return { kind: "failed", reason: "refused" };
+  try {
+    const result = (await client.call("tunnel.look", {})) as { tunnel?: { available?: unknown } };
+    const available = result?.tunnel?.available;
+    if (typeof available === "boolean") return { kind: "looked", available };
+  } catch {
+    /* Keep the last reason visible. */
+  }
+  return { kind: "failed", reason: "failed" };
+}
+
 /** The host's side of the three, on this computer's engine. */
 export interface PhoneWifiHost {
   code(caller: () => boolean): Promise<PhoneWifiCode>;

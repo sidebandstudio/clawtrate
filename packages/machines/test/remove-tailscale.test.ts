@@ -1,9 +1,9 @@
 // Removing a box while Tailscale may still hold the engine's address (#5139). The box is a home of
 // the test's own: a real engine runs there with a stand-in for Tailscale's command line, the
 // package's scripts run in it with `sh`, and its program is a scratch folder whose
-// `clawtrate-engine` runs the engine's own `bin.ts`. Only `service uninstall` is played: it would
-// reach this computer's own service manager, so here it ends the engine as the service's stop
-// does. Nothing here runs `ssh` or reaches this computer's own Tailscale.
+// `clawtrate-engine` runs the engine as one built file, as on a real box. Only `service uninstall`
+// is played: it would reach this computer's own service manager, so here it ends the engine as the
+// service's stop does. Nothing here runs `ssh` or reaches this computer's own Tailscale.
 import { spawn } from "node:child_process";
 import {
   chmodSync,
@@ -18,8 +18,7 @@ import {
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   startEngine,
   TUNNEL_COMMAND_MS,
@@ -29,17 +28,25 @@ import {
   type TunnelStarter,
 } from "@clawtrate/engine";
 import { askControlWithin } from "@clawtrate/engine/control";
+import { buildEngine } from "../../engine/scripts/build.ts";
 import { removeCommand } from "../../engine/src/tunnel/tailscale.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { remove, tailscaleOffCommandFor, tailscaleOffCommands } from "../src/remove.ts";
 import { TUNNEL_RECORD, TUNNEL_RECORD_LIMIT } from "../src/scripts.ts";
 import type { Answer, Transport } from "../src/transport.ts";
 import { answer, fakeTransport } from "./fake.ts";
 import { ENGINE_ID, REMOVE, STATUS, TUNNEL_OFF, UNINSTALL } from "./fixtures.ts";
 
-const BIN = fileURLToPath(new URL("../../engine/src/bin.ts", import.meta.url));
 const NAME = "box.tailnet.example";
 const SECRET = "owner-secret-5139-made-up-box-3e7a";
 const OFF_443 = "tailscale serve --https=443 --set-path=/ off";
+
+let builtEngine = "";
+// Built from this checkout on every run. One test starts the program up to seven times, and started
+// from its source it loads all of the engine's files each time, which takes about three times as long.
+beforeAll(async () => {
+  builtEngine = await buildEngine(tempDir("rm5139-built-"), undefined);
+}, 120_000);
 
 /** Tailscale's command line, as the engine's starter runs it: what it serves, in this process. */
 function tailscaleStandIn() {
@@ -165,7 +172,7 @@ async function box(options: { engine?: boolean } = {}) {
   mkdirSync(lib);
   symlinkSync(process.execPath, join(lib, "node"));
   const program = join(bin, "clawtrate-engine");
-  writeFileSync(program, `#!/bin/sh\nexec '${process.execPath}' '${BIN}' "$@"\n`);
+  writeFileSync(program, `#!/bin/sh\nexec '${process.execPath}' '${builtEngine}' "$@"\n`);
   chmodSync(program, 0o755);
   const played = new Map<string, Played>();
   const ran: string[] = [];

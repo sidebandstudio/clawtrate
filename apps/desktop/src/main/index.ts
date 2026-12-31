@@ -183,6 +183,7 @@ import {
   answerPhoneWifiCommand,
   isPhoneWifiCommand,
   openTailscaleCertificates,
+  openTailscaleApp,
 } from "./phone-wifi-commands.ts";
 import { googleCommands, isGoogleCommand } from "./google-commands.ts";
 import type { googleHost } from "../host/google.ts";
@@ -198,7 +199,12 @@ import { answerOwnMarkCommand, isOwnMarkCommand } from "./own-mark-commands.ts";
 import { terminalFiles } from "./open-terminal.ts";
 import { pairedDevicesHost } from "../host/paired-devices.ts";
 import { ownMarkHost } from "../host/owner-mark.ts";
-import { phoneWifiHost, type OwnerEngine, type PhoneWifiHost } from "../host/phone-wifi.ts";
+import {
+  backgroundTailscaleLook,
+  phoneWifiHost,
+  type OwnerEngine,
+  type PhoneWifiHost,
+} from "../host/phone-wifi.ts";
 import { ENGINE_PACKAGE } from "./engine-package.ts";
 import { installDraftReturn } from "./install-draft-return.ts";
 import { machineTransport } from "./machines/transport.ts";
@@ -319,6 +325,8 @@ let engine: MachinesRuntime | null = null;
 const asking = computerAsking();
 /** A phone on the same Wi-Fi, on this computer's own engine, whichever computer's bots show. */
 let thisMacPhone: PhoneWifiHost | null = null;
+/** On this Mac's paired background session only a look is available. */
+let pairedLook: ((engineId: string) => ReturnType<typeof backgroundTailscaleLook>) | undefined;
 /** Google sign-in and removal, on this computer's own engine, while its window shows it. */
 let thisMacGoogle: ReturnType<typeof googleHost> | null = null;
 const google = googleCommands({
@@ -1393,6 +1401,10 @@ async function startOnEngine(): Promise<boolean> {
       isLocal: () => engine?.devicesOn()?.client === started.client,
       subscribe: engine.client.store.subscribe,
     });
+  } else {
+    const paired = started.client as HostClient & Partial<Pick<EngineClient, "call">>;
+    pairedLook = (id) =>
+      backgroundTailscaleLook(paired, id, engine?.client.state.connection.gatewayId);
   }
   // A window that turns to another computer ends a Google sign-in on this one.
   engine.client.store.subscribe(google.check);
@@ -2049,6 +2061,8 @@ async function startInterface(): Promise<void> {
         ? asking.answer(command.askId, command.yes)
         : { kind: "failed" };
     // This computer on the same Wi-Fi, and Turn off sharing: the same guard, on its own engine.
+    if (command.type === "phoneTailscaleLook" && pairedLook && !quitting && stillAppPage(event)())
+      return pairedLook(command.engineId);
     if (isPhoneWifiCommand(command))
       return answerPhoneWifiCommand(command, thisMacPhone, stillAppPage(event));
     // A Google sign-in or removal: the same guard, on its own engine, for the connection drawn.
@@ -2423,6 +2437,9 @@ async function startInterface(): Promise<void> {
       if (window && !window.isDestroyed()) window.webContents.send("clawtrate:low-power", on);
     },
     { notifications: systemPreferences },
+  );
+  ipcMain.handle("clawtrate:tailscale:app", (event) =>
+    openTailscaleApp(fromAppPage(event), (path) => shell.openPath(path)),
   );
   ipcMain.handle("clawtrate:tailscale:certificates", (event) =>
     openTailscaleCertificates(fromAppPage(event), (url) => shell.openExternal(url)),

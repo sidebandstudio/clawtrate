@@ -834,6 +834,8 @@ export type BridgeCommand =
       key: string;
       questionId: string;
       answers: Record<string, QuestionAnswer[]>;
+      /** For the run that waits alone: it starts no other if that one is over by then. */
+      liveOnly?: true;
       stamp?: GatewayStamp;
     }
   /** With `skip`, a `needs_` question is answered with the skip's words (`dismissQuestion`). */
@@ -2301,6 +2303,14 @@ export type BridgeCommand =
       proposal?: BotTeamPress;
       stamp: GatewayStamp;
     }
+  | {
+      type: "pauseBotTeamHelper";
+      teamId: string;
+      botId: string;
+      revision: number;
+      paused: boolean;
+      stamp: GatewayStamp;
+    }
   /** Removes one, kept for an hour for `restoreBotTeam`. Its bots and chats stay. */
   | { type: "removeBotTeam"; teamId: string; stamp: GatewayStamp }
   | { type: "restoreBotTeam"; teamId: string; stamp: GatewayStamp }
@@ -2946,6 +2956,7 @@ export type BridgeResultByType = {
   decideServiceWait: void;
   createBotTeam: { teamId: string; unavailable?: true };
   updateBotTeam: void;
+  pauseBotTeamHelper: void;
   removeBotTeam: void;
   restoreBotTeam: void;
   /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
@@ -3158,6 +3169,8 @@ export type ClawtrateBridge = {
   notifications?: DesktopNotifications;
   /** Opens Tailscale's HTTPS certificate controls in the browser. Only the host knows the URL. */
   openTailscaleCertificates?(): Promise<boolean>;
+  /** Open the installed app on this computer. The host alone chooses its path. */
+  openTailscaleApp?(): Promise<boolean>;
   /**
    * Trackpad feedback for a moment, by its kind alone: the desktop host on a Mac, which gives it
    * only to the window in front and never in quick succession. Absent everywhere else.
@@ -6752,6 +6765,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         questionId: id(command.questionId, "question id"),
         answers: answers(command.answers),
+        ...(command.liveOnly === true && { liveOnly: true as const }),
         ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
       };
     case "dismissQuestion":
@@ -7423,6 +7437,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "stopBotTeam":
       return { type: command.type, key: sessionKey(command.key) };
+    case "pauseBotTeamHelper":
+      return {
+        type: command.type,
+        teamId: id(command.teamId, "team"),
+        botId: botId(command.botId),
+        revision: count(command.revision, Number.MAX_SAFE_INTEGER, "revision"),
+        paused: flag(command.paused),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "removeBotTeam":
     case "restoreBotTeam":
     case "openBotTeamChat":

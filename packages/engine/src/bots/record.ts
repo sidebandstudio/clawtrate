@@ -137,6 +137,7 @@ import {
   goneHandoffs,
   needsSubscription,
   STILL_ARRIVING,
+  stopTeamWorkOnDelete,
   stopTurn,
 } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
@@ -1116,9 +1117,13 @@ function instructionsOf(state: StateView, payload: Payload): Payload {
 }
 
 /** The bot `payload` names goes from the record, with everything of its tasks. */
-function purged(state: StateView, payload: BotPurged): Decision {
+function purged(state: StateView, payload: BotPurged, at: number, newId: () => string): Decision {
   const gone = goneHandoffs(state, state.pendingHandoffsTo(payload.botId));
-  return { events: [...gone, { kind: "bot.purged", payload: { ...payload } }], effects: [] };
+  const stopped = stopTeamWorkOnDelete(state, { leadId: payload.botId }, at, newId);
+  return {
+    events: [...stopped.events, ...gone, { kind: "bot.purged", payload: { ...payload } }],
+    effects: stopped.effects,
+  };
 }
 
 /** What a bot's file work settles in its row. */
@@ -1158,7 +1163,7 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     if (!ok && copy !== undefined) {
       // One a bot made says so in the chat it was asked in, before its make goes with it.
       const said = madeLine(state, botId, false, newId);
-      const gone = purged(state, { botId, copy });
+      const gone = purged(state, { botId, copy }, command.at, newId);
       return "refused" in gone ? gone : { ...gone, events: [...said, ...gone.events] };
     }
     const payload = ok
@@ -1184,7 +1189,7 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     // Where its folder went: the person's Trash, or deleted. None for a bot that had no folder.
     const { folder } = command.payload as { folder?: FolderGone };
     const went = folder === "trash" || folder === "deleted" ? { folder } : {};
-    return purged(state, { botId, ...went });
+    return purged(state, { botId, ...went }, command.at, newId);
   }
   const patch: Payload = { botId, done: 1, failure: failed };
   // A failed removal or a write that finished before the loss cannot confirm a return.
