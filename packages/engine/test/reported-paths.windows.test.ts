@@ -574,7 +574,9 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
     const wait = vi.spyOn(Atomics, "wait");
     try {
       const facts = () => botPathFacts(root, botId, [path]);
-      const unchecked = [{ size: null, linked: false, unsure: true, unchecked: true }];
+      const { dev, ino } = lstatSync(join(folder, path), { bigint: true });
+      const id = `${dev}:${ino}`;
+      const unchecked = [{ size: null, linked: false, unsure: true, unchecked: true, id }];
       expect(facts()).toEqual(unchecked);
       const { changes } = changeNamer(folder, []).report(
         [
@@ -584,7 +586,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
         "item",
       );
       expect(changes).toEqual([
-        { path, kind: "changed" },
+        { path, kind: "changed", unchecked: id },
         { path: "secret.txt", kind: "changed", outside: true },
       ]);
       expect(wait).not.toHaveBeenCalled();
@@ -597,7 +599,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
       const [preview, list] = await reads;
       expect(preview).toMatchObject({ value: { bytes: "b25l" } });
       expect(list.entries).toContainEqual(expect.objectContaining({ path, size: 3 }));
-      expect(facts()).toEqual([{ size: 3, linked: false }]);
+      expect(facts()).toEqual([{ size: 3, linked: false, id }]);
     } finally {
       wait.mockRestore();
       release();

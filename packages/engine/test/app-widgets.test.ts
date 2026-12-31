@@ -23,6 +23,7 @@ it("#7457: opening a version 133 record keeps widgets made before apps could sup
   });
   s.db.exec(`DROP INDEX app_records_by_collection;
     ALTER TABLE widgets DROP COLUMN app_json;
+    ALTER TABLE task_changes DROP COLUMN unchecked;
     UPDATE meta SET value = '133' WHERE key = 'schema_version';`);
   s.reopen();
   expect(s.record().view((state) => state.shellWidgets())).toMatchObject([

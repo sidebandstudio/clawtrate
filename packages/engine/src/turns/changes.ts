@@ -5,7 +5,7 @@
 import { type BigIntStats, lstatSync } from "node:fs";
 import { basename, isAbsolute, join, parse, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { pathFacts, walkedFolder } from "@clawtrate/agents";
+import { type PathFacts, pathFacts, walkedFolder } from "@clawtrate/agents";
 import { verifyPaths } from "../bots/hold-windows.ts";
 import { shownName } from "../bots/index.ts";
 import type { Reader, StoredEvent } from "../types.ts";
@@ -25,6 +25,9 @@ const TITLE_NAME_CHARS = 100;
 export const FILE_CHANGE_TITLE = "File change";
 const PATH_MAX_CHARS = 4096;
 const KINDS = new Set(["made", "changed", "removed"]);
+/** What `TaskChange.unchecked` says when nothing was at the path. */
+export const NO_FILE = "none";
+const UNCHECKED = /^(?:\d+:\d+|none)$/;
 
 /** A path some system takes: not empty, not too long, and with no NUL in it. */
 export const parses = (path: unknown): path is string =>
@@ -97,8 +100,11 @@ function realFolder(path: string): { dev: bigint; ino: bigint } | undefined {
 /** A change as the agent reported it, not yet checked. */
 type ReportedChange = { path: unknown; kind: unknown; applied?: unknown };
 
-/** Where a reported path is: its path in the bot's folder, or its name alone when it is outside. */
-type Place = Pick<TaskChange, "path" | "outside">;
+/**
+ * Where a reported path is: its path in the bot's folder, or its name alone when it is outside; and
+ * which file was there when its check had no answer.
+ */
+type Place = Pick<TaskChange, "path" | "outside" | "unchecked">;
 
 /**
  * Names a change the agent reported, in the work item `item` when one is given, as `changeNamer`
@@ -140,8 +146,8 @@ export interface NamedReport {
  * link is followed: a path with a link on the way, the last part included, is outside, so it stays
  * outside once the link is gone, and so is one whose walk cannot say where it leads (`pathFacts`),
  * as when a folder on the way changes meanwhile (but one that only lacks the native check's answer
- * keeps its path, and each list and read checks it again and gives nothing of it until that
- * works); a work item that reported it so names it outside
+ * keeps its path, with the file seen there, and each list and read checks it again and gives
+ * nothing of it until that finds the same file); a work item that reported it so names it outside
  * from then on, however the folder changes, as it spelled it, and on Windows with a stream or
  * periods and spaces at the end of any part, and in another case or with any part in another
  * spelling where either is a short name, which any long one may have, unless the folder above a
@@ -313,17 +319,23 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
     kept.short ||= parts.some((part) => SHORT_NAME.test(part));
     throughParts.set(at, kept);
   };
-  /** Whether the path `parts` below the folder may go through a link, as `changeNamer` says. */
-  const linked = (parts: string[], verify: ReturnType<typeof verifyPaths>): boolean => {
-    if (seen === undefined) return true;
-    if (windows && parts.some((part) => UNSURE.test(part))) return true;
-    if (linkLookups + parts.length > LINK_LOOKUPS) return true;
+  /**
+   * What is at the path `parts` below the folder; undefined when it may go through a link, as
+   * `changeNamer` says.
+   */
+  const reached = (
+    parts: string[],
+    verify: ReturnType<typeof verifyPaths>,
+  ): PathFacts | undefined => {
+    if (seen === undefined) return undefined;
+    if (windows && parts.some((part) => UNSURE.test(part))) return undefined;
+    if (linkLookups + parts.length > LINK_LOOKUPS) return undefined;
     linkLookups += parts.length;
     try {
       const facts = pathFacts(folder, parts, seen, verify);
-      return facts.linked || (facts.unsure === true && !facts.unchecked);
+      return facts.linked || (facts.unsure && !facts.unchecked) ? undefined : facts;
     } catch {
-      return true;
+      return undefined;
     }
   };
   /**
@@ -459,7 +471,11 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
         // `resolve` takes a `..` back from the text, as Windows does, but POSIX from where the part
         // before it leads, a link included: there the walk goes through the parts as written.
         const walk = !windows && written.split(sep).includes("..") ? walkedParts(written) : parts;
-        if (walk !== undefined && !linked(walk, verify)) return { path: inside, kept, away };
+        const there = walk && reached(walk, verify);
+        if (there !== undefined) {
+          const unchecked = there.unchecked && { unchecked: there.id ?? NO_FILE };
+          return { path: inside, kept, away, ...unchecked };
+        }
         if (item !== undefined) keepThroughLink(item, kept);
       }
     } else if (item !== undefined && stale !== undefined && stale.length > 0) {
@@ -483,6 +499,7 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
     kind: change.kind,
     ...(change.applied === false && { applied: false as const }),
     ...(place.outside && { outside: true as const }),
+    ...(place.unchecked !== undefined && { unchecked: place.unchecked }),
   });
   const named = (change: ReportedChange, item?: string): TaskChange | undefined => {
     if (!checks(change)) return undefined;
@@ -510,7 +527,11 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
         (linkLookups === Infinity || reportedThroughLink(item, place.kept));
       const at = moved ? place.away : place;
       if (at !== undefined) {
-        places.set(path, { path: at.path, ...(at.outside && { outside: true as const }) });
+        places.set(path, {
+          path: at.path,
+          ...(at.outside && { outside: true as const }),
+          ...(at.unchecked !== undefined && { unchecked: at.unchecked }),
+        });
       }
     }
     return {
@@ -548,7 +569,7 @@ export function fileChangeTitle(changes: readonly TaskChange[]): string {
 export function checkedChanges(value: unknown): TaskChange[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return value.slice(0, ITEM_CHANGES_MAX).flatMap((change: unknown): TaskChange[] => {
-    const { path, kind, outside, applied } = (change ?? {}) as Record<string, unknown>;
+    const { path, kind, outside, applied, unchecked } = (change ?? {}) as Record<string, unknown>;
     if (!parses(path) || typeof kind !== "string" || !KINDS.has(kind)) return [];
     const parts = path.split("/");
     if (
@@ -567,6 +588,9 @@ export function checkedChanges(value: unknown): TaskChange[] | undefined {
         kind: kind as TaskChange["kind"],
         ...(outside === true && { outside: true as const }),
         ...(applied === false && { applied: false as const }),
+        ...(outside !== true &&
+          typeof unchecked === "string" &&
+          UNCHECKED.test(unchecked) && { unchecked }),
       },
     ];
   });
@@ -586,8 +610,8 @@ export function recordChanges(db: DatabaseSync, event: StoredEvent, cut = false)
     "SELECT 1 FROM task_changes WHERE task_id = ? AND outside = ? AND path = ?",
   );
   const put = db.prepare(
-    `REPLACE INTO task_changes (task_id, path, outside, change, turn_id, changed_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+    `REPLACE INTO task_changes (task_id, path, outside, change, turn_id, changed_at, unchecked)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
   let added = 0;
   for (const change of changes) {
@@ -600,6 +624,7 @@ export function recordChanges(db: DatabaseSync, event: StoredEvent, cut = false)
       change.kind,
       String(event.payload.turnId),
       event.occurredAt,
+      change.unchecked ?? null,
     );
   }
   db.prepare(
@@ -640,13 +665,13 @@ export const TASK_CHANGE_READERS: Record<string, Reader> = {
       },
     };
   },
-  /** The task's bot, and whether the task's changes name `path` inside the bot's folder. */
+  /** The task's bot, and the row of the task's changes that names `path` inside the bot's folder. */
   "task.change"(db, payload) {
     const task = db.prepare("SELECT bot_id FROM tasks WHERE id = ?").get(String(payload.taskId));
     if (task === undefined) return { refused: NO_TASK };
     const found = db
-      .prepare("SELECT 1 FROM task_changes WHERE task_id = ? AND outside = 0 AND path = ?")
+      .prepare("SELECT * FROM task_changes WHERE task_id = ? AND outside = 0 AND path = ?")
       .get(String(payload.taskId), String(payload.path));
-    return { value: { botId: String(task.bot_id), listed: found !== undefined } };
+    return { value: { botId: String(task.bot_id), row: found ?? null } };
   },
 };

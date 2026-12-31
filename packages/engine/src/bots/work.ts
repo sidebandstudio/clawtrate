@@ -15,13 +15,14 @@ import { memoryPart } from "../turns/made-on.ts";
 import { turnGetsProfile } from "../turns/speaker.ts";
 import { typeOf } from "../tools/send-file.ts";
 import type { Payload, SentFor, StateView } from "../types.ts";
-import { TASK_FILES_PAGE } from "../turns/changes.ts";
+import { NO_FILE, TASK_FILES_PAGE } from "../turns/changes.ts";
 import {
   isOffered,
   missingFolderWords,
   NOT_OFFERED_LINE,
   NOT_ONE_LINE,
   BOT_REPLACED,
+  FILE_UNREADABLE,
   SETTING_UNDO_UNFINISHED,
   type BotCommand,
   type BotCommands,
@@ -1902,16 +1903,38 @@ const valueOf = <T>(
 ): T | { refused: string } =>
   answer === undefined ? { refused: BAD_READ } : "refused" in answer ? answer : (answer.value as T);
 
+const NOT_CHANGED = "That file is not one the task changed.";
+
 /**
  * `task.files`: a page of what the task's agent made, changed or removed, newest change first,
  * each with whether a plain file is at its path in its ready bot's folder now and its size.
  * `task.files.file`: a piece of one of them inside the bot's folder, read as `bot.workspace.file`.
+ * One whose report's check had no answer is neither listed nor read until a check finds the very
+ * file the report saw at its path; from then on it is as any other, whatever takes its place.
  */
 export function taskFileReaders(options: {
   record: EngineRecord;
   botsRoot: string;
 }): Record<string, DirectCall> {
   const { record, botsRoot } = options;
+  /** What is at each row's path; undefined for one that can't be told to be the file reported. */
+  const factsAt = (botId: string, rows: readonly Payload[]): (PathFacts | undefined)[] => {
+    const paths = rows.map((row) => String(row.path));
+    const facts: PathFacts[] = isReady(record, botId)
+      ? botPathFacts(botsRoot, botId, paths)
+      : paths.map(() => ({ size: null, linked: false }));
+    const found: number[] = [];
+    const told = rows.map(({ id, unchecked }, at) => {
+      const fact = facts[at] as PathFacts;
+      if (unchecked === null || fact.unsure) return fact;
+      if (fact.linked || (fact.id ?? NO_FILE) !== unchecked) return undefined;
+      // Nothing there may still become another file, so only a file settles it.
+      if (fact.id !== undefined) found.push(Number(id));
+      return fact;
+    });
+    if (found.length > 0) record.changesChecked(found);
+    return told;
+  };
   return {
     "task.files": fileReader((payload) => {
       const { taskId, after = null, limit = TASK_FILES_PAGE } = payload;
@@ -1932,19 +1955,17 @@ export function taskFileReaders(options: {
       );
       if ("refused" in page) return page;
       // Each row inside is walked as a file read walks it: one reached through a link is outside.
-      const inside = page.rows.filter((row) => row.outside === 0).map((row) => String(row.path));
-      const facts: PathFacts[] = isReady(record, page.botId)
-        ? botPathFacts(botsRoot, page.botId, inside)
-        : inside.map(() => ({ size: null, linked: false }));
+      const inside = page.rows.filter((row) => row.outside === 0);
+      const facts = factsAt(page.botId, inside);
       // Keep the original cursor even on a page with no checked files. The app says a
       // missing file isn't there, so never turn a failed check into a missing file or give its name
       // to the caller.
       let unchecked = 0;
-      const factsOf = new Map(inside.map((path, index) => [path, facts[index]]));
+      const factsOf = new Map(inside.map((row, index) => [row, facts[index]]));
       const files: TaskChangedFile[] = [];
       for (const row of page.rows) {
-        const fact = row.outside === 1 ? undefined : factsOf.get(String(row.path));
-        if (fact?.unsure) {
+        const fact = factsOf.get(row);
+        if (fact ? fact.unsure : row.outside === 0) {
           unchecked++;
           continue;
         }
@@ -1975,12 +1996,18 @@ export function taskFileReaders(options: {
     "task.files.file": fileReader((payload, caller) => {
       const { taskId, path } = payload;
       if (typeof taskId !== "string" || typeof path !== "string") return { refused: BAD_READ };
-      const found = valueOf<{ botId: string; listed: boolean }>(
+      const found = valueOf<{ botId: string; row: Payload | null }>(
         record.readers()["task.change"]?.({ taskId, path }),
       );
       if ("refused" in found) return found;
-      if (!found.listed) return { refused: "That file is not one the task changed." };
-      return folderFile(record, botsRoot, found.botId, payload, caller);
+      const { botId, row } = found;
+      if (row === null) return { refused: NOT_CHANGED };
+      if (row.unchecked !== null && isReady(record, botId)) {
+        const [fact] = factsAt(botId, [row]);
+        if (fact === undefined) return { refused: NOT_CHANGED };
+        if (fact.unsure) return { refused: FILE_UNREADABLE };
+      }
+      return folderFile(record, botsRoot, botId, payload, caller);
     }),
   };
 }

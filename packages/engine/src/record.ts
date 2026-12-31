@@ -792,6 +792,14 @@ export class EngineRecord {
     this.#db.prepare("UPDATE turns SET files_before = ? WHERE id = ?").run(look, turnId);
   }
 
+  /** A check found the very files these rows of a task's changes were reported with. */
+  changesChecked(rows: readonly number[]): void {
+    const settle = this.#db.prepare("UPDATE task_changes SET unchecked = NULL WHERE id = ?");
+    transaction(this.#db, () => {
+      for (const id of rows) settle.run(id);
+    });
+  }
+
   /** The look at its bot's files kept with the turn. */
   lookOf(turnId: string): string | undefined {
     const row = this.#db.prepare("SELECT files_before FROM turns WHERE id = ?").get(turnId);

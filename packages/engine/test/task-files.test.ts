@@ -421,6 +421,102 @@ describe("a task's files", () => {
     }
   });
 
+  it("#8703: a file whose check had no answer is the run's only once a check finds the very file it reported", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    const at = (name: string) => join(folder, name);
+    const theirs = "put there by someone else";
+    /** Another file at `name`, as a program that saves a new file over the old one leaves it. */
+    const replace = (name: string) => {
+      writeFileSync(at("new.tmp"), theirs);
+      renameSync(at("new.tmp"), at(name));
+    };
+    for (const name of ["kept.md", "replaced.md", "linked.md"]) writeFileSync(at(name), NOTES);
+    const reported = [
+      { path: "kept.md", kind: "changed" as const },
+      { path: "replaced.md", kind: "made" as const },
+      { path: "linked.md", kind: "made" as const },
+      { path: "gone.md", kind: "removed" as const },
+      { path: "back.md", kind: "removed" as const },
+    ];
+    e.plan(() => [[changed("first", reported)], [changed("second", reported.slice(1, 2))]]);
+    // The native check, on every system: it has no answer while the run reports.
+    const check = vi.spyOn(helper, "verifyPaths").mockImplementation(() => () => undefined);
+    onTestFinished(() => check.mockRestore());
+    await turn(e.peer, taskId, 1);
+    replace("replaced.md");
+    replace("back.md");
+    unlinkSync(at("linked.md"));
+    symlinkSync(tempDir("engine-task-files-away-"), at("linked.md"), "junction");
+    const page = () => read(e.peer, "task.files", { taskId });
+    const open = (path: string) => read(e.peer, "task.files.file", { taskId, path });
+    // Still no answer: nothing is told of any of them.
+    expect(await page()).toEqual({ files: [], next: null, complete: true, unchecked: 5 });
+    for (const path of ["kept.md", "replaced.md", "gone.md", "back.md"])
+      expect(await open(path)).toEqual({ refused: "The bot can't read this file." });
+
+    check.mockImplementation(() => () => true);
+    const others = ["replaced.md", "linked.md", "back.md"];
+    for (const path of others) {
+      expect(await open(path)).toEqual({ refused: "That file is not one the task changed." });
+    }
+    const listed = await page();
+    expect(listed).toMatchObject({
+      files: [
+        { path: "gone.md", change: "removed", present: false },
+        { path: "kept.md", change: "changed", present: true, size: NOTES.length },
+      ],
+      unchecked: others.length,
+    });
+    expect((await readAll(e.peer, taskId, "kept.md", 20)).bytes).toBe(NOTES);
+
+    // Settled, it is as any other: listed whatever takes its place.
+    replace("kept.md");
+    expect((await readAll(e.peer, taskId, "kept.md", 20)).bytes).toBe(theirs);
+    expect(await files(e.peer, taskId)).toMatchObject([
+      { path: "gone.md" },
+      { path: "kept.md", present: true, size: theirs.length },
+    ]);
+    // A later report whose check has an answer makes the file there the run's.
+    await turn(e.peer, taskId, 2);
+    expect(await files(e.peer, taskId)).toMatchObject([
+      { path: "replaced.md", present: true, size: theirs.length },
+      { path: "gone.md" },
+      { path: "kept.md" },
+    ]);
+  });
+
+  it("#8703: reading a file whose check had no answer settles it, and it stays the run's after a restart", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    for (const name of ["read.md", "other.md"]) writeFileSync(join(folder, name), NOTES);
+    const paths = ["read.md", "other.md"];
+    e.plan(() => [
+      [
+        changed(
+          "first",
+          paths.map((path) => ({ path, kind: "made" as const })),
+        ),
+      ],
+    ]);
+    const check = vi.spyOn(helper, "verifyPaths").mockImplementation(() => () => undefined);
+    onTestFinished(() => check.mockRestore());
+    await turn(e.peer, taskId, 1);
+    check.mockImplementation(() => () => true);
+    expect((await readAll(e.peer, taskId, "read.md", 20)).bytes).toBe(NOTES);
+    await e.started.close();
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    const rows = db.prepare("SELECT path, unchecked FROM task_changes ORDER BY id").all();
+    db.close();
+    const { dev, ino } = lstatSync(join(folder, "other.md"), { bigint: true });
+    expect(rows.map((row) => [row.path, row.unchecked])).toEqual([
+      ["read.md", null],
+      ["other.md", `${dev}:${ino}`],
+    ]);
+  });
+
   it("#2111: a page of unchecked files keeps its cursor and the rest of the task stays available", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);
@@ -504,9 +600,10 @@ describe("a task's files", () => {
     const shared = botPathFacts(root, id, ["draft.md"]);
     expect(looking.then.size).toBe(0);
     expect(lstatSync(file, { bigint: true })).toMatchObject({ ino, nlink: 2n });
+    const same = expect.stringMatching(new RegExp(`:${ino}$`));
     expect([edited, shared]).toEqual([
-      [{ size: 8, linked: false }],
-      [{ size: null, linked: false }],
+      [{ size: 8, linked: false, id: same }],
+      [{ size: null, linked: false, id: same }],
     ]);
   });
 
@@ -1077,7 +1174,7 @@ describe("a task's files", () => {
       looking.paths = undefined;
     });
     const paths = ["note.md", "out/note.md"];
-    const ours = { size: NOTES.length, linked: false };
+    const ours = { size: NOTES.length, linked: false, id: expect.any(String) };
     const unsure = { size: null, linked: false, unsure: true };
     expect(botPathFacts(root, id, paths)).toEqual([ours, ours]);
     // What is looked at past the folder, but for the `bot.json` the bot is read from.
@@ -2797,6 +2894,7 @@ describe("a task's files", () => {
     expect(pathFacts(folder, ["plain", "..", "draft.txt"])).toEqual({
       size: "the bot's own".length,
       linked: false,
+      id: expect.any(String),
     });
     const unsure = { size: null, linked: false, unsure: true };
     expect(pathFacts(folder, ["gone", "..", "draft.txt"])).toEqual(unsure);

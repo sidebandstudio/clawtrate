@@ -391,6 +391,37 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
     // The run waits up to ten seconds for the helper before it goes on.
   }, 40_000);
 
+  it("#8703: a file put in place of the run's before a late helper answers is never listed or read as the run's", async () => {
+    const resume = join(tempDir("engine-late-helper-"), "resume");
+    const waits = `while (![IO.File]::Exists('${resume.replaceAll("'", "''")}')) { [Threading.Thread]::Sleep(20) }`;
+    const starts = replaceHelper((own) => `${waits}\n${own}`);
+    const { startEngine: start } = await import("../src/index.ts");
+    const e = await engine(undefined, start);
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    for (const name of ["kept.md", "plan.md"]) writeFileSync(join(folder, name), NOTES);
+    e.plan(() => [
+      [
+        changed("first", [
+          { path: "kept.md", kind: "made" },
+          { path: "plan.md", kind: "made" },
+        ]),
+      ],
+    ]);
+    // The run waits up to ten seconds for the helper before it goes on.
+    await turn(e.peer, taskId, 1);
+    writeFileSync(join(folder, "new.tmp"), "put there by someone else");
+    renameSync(join(folder, "new.tmp"), join(folder, "plan.md"));
+    writeFileSync(resume, "");
+    const page = await read(e.peer, "task.files", { taskId });
+    expect(page).toMatchObject({ files: [{ path: "kept.md", present: true }], unchecked: 1 });
+    expect(await read(e.peer, "task.files.file", { taskId, path: "plan.md" })).toEqual({
+      refused: "That file is not one the task changed.",
+    });
+    expect((await readAll(e.peer, taskId, "kept.md", 3)).bytes).toBe(NOTES);
+    expect(starts).toEqual(["helper"]);
+  }, 40_000);
+
   it("#6400: a run that starts with the engine never takes a file put in place of its own for it, with a helper later than five seconds", async () => {
     const resume = join(tempDir("engine-late-helper-"), "resume");
     const waits = `while (![IO.File]::Exists('${resume.replaceAll("'", "''")}')) { [Threading.Thread]::Sleep(20) }`;
