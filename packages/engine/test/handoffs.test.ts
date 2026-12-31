@@ -741,10 +741,15 @@ describe("what a message_bot call asked (#3844)", () => {
     const { ada, bo } = run;
     ends(e, run, "finished");
     const { events } = e.commit("message.send", { taskId: bo.taskId, text: "The list?" });
-    const turnId = String(events.find((event) => event.kind === "message.sent")?.payload.turnId);
+    const turnId = String(
+      events.find((event) => event.kind === "message.sent")?.payload.startsTurn,
+    );
     e.commit("turn.begin", { turnId });
     sendFile(e, bo.taskId);
     e.commit("turn.end", { turnId, status: "finished" });
+    const { messages, turns } = e.record().snapshot(bo.taskId);
+    expect(turns.map(({ id }) => id)).toEqual([bo.turnId, turnId]);
+    expect(messages.at(-1)).toMatchObject({ turnId, file: { name: "flats.csv" } });
     expect(says(e, ada)).toBe("no-reply");
   });
 
