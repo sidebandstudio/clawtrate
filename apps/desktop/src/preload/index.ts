@@ -337,12 +337,6 @@ const api: DesktopHostApi = {
   ...(process.platform === "darwin"
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
-        setUnsent: (
-          unsent: boolean | number,
-          lost: readonly string[],
-          entries: number,
-          edits: PageEdits,
-        ) => ipcRenderer.send("clawtrate:unsent", unsent, lost, entries, edits),
         macPermissions: {
           read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),
           open: (permission: MacPermission) =>
@@ -362,6 +356,14 @@ const api: DesktopHostApi = {
       ipcRenderer.removeListener("clawtrate:device-menu:show", show);
     };
   },
+  ...((process.platform === "darwin" || process.platform === "win32") && {
+    setUnsent: (
+      unsent: boolean | number,
+      lost: readonly string[],
+      entries: number,
+      edits: PageEdits,
+    ) => ipcRenderer.send("clawtrate:unsent", unsent, lost, entries, edits),
+  }),
   onChatLink(listener) {
     // Each subscription is its own, even for a listener given twice.
     const subscribed = (link: ChatLinkDelivery) => listener(link);

@@ -120,10 +120,11 @@ export interface UpdateAttemptOutcome {
   running: string | null;
   /**
    * When the update did not take, and the build that handed it off records its quit: whether
-   * that app finished quitting (`quitMs` after it asked to) or was stopped first. macOS installs
-   * a staged update only once the app has quit.
+   * that app finished quitting (`quitMs` after it asked to) or was stopped first, or that its
+   * record is there and couldn't be read. macOS installs a staged update only once the app has
+   * quit.
    */
-  quit?: "finished" | "not-finished";
+  quit?: "finished" | "not-finished" | "not-read";
   quitMs?: number;
 }
 

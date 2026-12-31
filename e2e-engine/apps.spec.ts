@@ -400,7 +400,7 @@ test("#7032: the packing list keeps ten ticks from another device and a draft st
     const drops = page
       .getByRole("status")
       .filter({ hasText: "This page changed on another device." })
-      .getByText("Refreshing drops what you typed here.");
+      .getByText("Refreshing replaces what you entered in “Note”.");
     const changed = stays.or(drops);
     const refresh = page.getByRole("button", { name: "Refresh", exact: true });
     await note.fill("Still typing");

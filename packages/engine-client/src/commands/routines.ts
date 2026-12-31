@@ -589,7 +589,7 @@ function lister(client: EngineClient) {
           seen.size === listed.length &&
           [...seen].every(([id, row], i) => id === listed[i]?.id && row === now.get(id))
         )
-          return settle(on);
+          return await settle(on);
         for (const routine of current.routines) {
           // Older engines can omit the change id that distinguishes edits past the preview.
           if (

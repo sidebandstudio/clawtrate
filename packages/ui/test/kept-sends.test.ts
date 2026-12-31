@@ -2499,6 +2499,63 @@ const restarted = (engine: string) => {
   return next;
 };
 
+it.each(["refusal", "recovery", "little space"])(
+  "#6900: closing on either side of the draft write during %s returns one message and keeps the next one",
+  async (when) => {
+    const engine = engineId();
+    const key = `engine:${engine}|t1`;
+    const answer = Promise.withResolvers<unknown>();
+    const words = "Water the beds";
+    const next = `${words}\nAnd the ferns`;
+    const whole = `${words}\n${next}`;
+    if (when === "refusal") {
+      const at = await box(engine, () => answer.promise);
+      await at.type(words);
+      await at.press();
+      await at.type(next);
+      await at.close();
+    } else {
+      left(engine, { emptied: true, handTo: JUNIPER });
+      kept.set(ENTRY + key, entryValue(next, null));
+      writeDraftHandTo(key, JUNIPER);
+    }
+    const cuts: string[] = [];
+    const write = localStorage.setItem.bind(localStorage);
+    const spy = vi.spyOn(localStorage, "setItem").mockImplementation((name, value) => {
+      if (
+        when === "little space" &&
+        name.startsWith(SENDING) &&
+        value.length > kept.get(name)!.length
+      )
+        throw new Error("QuotaExceededError");
+      if (name !== ENTRY + key || value !== entryValue(whole, null)) return write(name, value);
+      cuts.push(restarted(engine));
+      write(name, value);
+      cuts.push(restarted(engine));
+    });
+    try {
+      if (when === "refusal") await act(async () => answer.reject(new Error("Not now.")));
+      else await (await box(engine, () => ({ found: "unsure" }))).close();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(cuts).toHaveLength(2);
+    for (const cut of cuts) {
+      const again = await box(cut, () => ({ found: "unsure" }));
+      expect(again.words()).toBe(whole);
+      expect(again.goesTo()).toBe(when === "refusal" ? null : "Juniper");
+      if (when !== "refusal")
+        expect(again.said).toContainEqual({ ...CAME_BACK.unsure, back: true });
+      expect(sends(again.sent)).toEqual([]);
+      await again.close();
+      const last = await box(restarted(cut), none);
+      expect(last.words()).toBe(whole);
+      expect(last.sent).toEqual([]);
+      await last.close();
+    }
+  },
+);
+
 it("#6649: with no room for a copy, Stop and settle leaves a message in its chat beside an ordinary draft too", async () => {
   const engine = engineId();
   ordinary(engine);

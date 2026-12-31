@@ -172,6 +172,7 @@ import {
   type LateFiles,
 } from "./late-files.ts";
 import {
+  alreadyBack,
   askOf,
   keepSend,
   NO_ROOM,
@@ -182,6 +183,7 @@ import {
   type Became,
   type KeptSend,
   type KeptSendFile,
+  type MarkReturn,
 } from "./kept-sends.ts";
 import { addLinkWords, onLinkWords, takeLinkWords } from "./link-words.ts";
 import {
@@ -2027,7 +2029,7 @@ export function Composer({
   const storeDraft = useCallback(() => storeAgain(draftHome(draftNow.current), place), [place]);
   /** The words of a message that didn't go, back among those that did so before, as pressed. */
   const restoreSent = useCallback(
-    (at: number, words: string) => {
+    (at: number, words: string, mark?: (draft: string) => void) => {
       const home = draftHome(draftNow.current);
       // boxTaken has checked who these words are for. Keep another window's message too,
       // before setText replaces the shared draft.
@@ -2041,6 +2043,7 @@ export function Composer({
       const { start, end } = dictatedAt.current;
       dictatedAt.current = { ...dictatedAt.current, start: moved(start), end: moved(end) };
       const to = back.from + back.text.length - box.length;
+      mark?.(back.text);
       setText(back.text, {
         answers: null,
         message: true,
@@ -2052,16 +2055,16 @@ export function Composer({
   );
   /** Null once it is in its chat or back in the box, else why it is back while it waits for that. */
   const comeBack = useCallback(
-    (send: KeptSend, became: Became, behind: boolean) => {
+    (send: KeptSend, became: Became, behind: boolean, mark: MarkReturn) => {
       const home = draftHome(draftNow.current);
-      // Ended before the box was emptied: its words are there still.
+      // The app can end before the box is emptied, or while putting the message back.
+      const returned = alreadyBack(send, readDraft(home));
       const there =
-        !send.emptied &&
-        stillHolds(home, send.text) &&
+        ((!send.emptied && stillHolds(home, send.text)) || returned) &&
         readDraftHandTo(home)?.botId === send.handTo?.botId;
       if (became.found === "sent") {
         letGoIds(heldOf(send.files), bridge);
-        if (!there) return null;
+        if (!there || returned) return null;
         const at = { from: 0, to: 0 };
         setText(withoutSent(home, send.text), { answers: null, sent: send.text, at });
         setHandTo(null);
@@ -2085,8 +2088,8 @@ export function Composer({
       if (!there && (behind || boxTaken(send.handTo, queuedOn))) return why;
       if (!there) {
         returnDraftApp(home, send.app);
-        if (send.text !== "") restoreSent(send.at, send.text);
         setHandTo(send.handTo);
+        if (send.text !== "") restoreSent(send.at, send.text, (draft) => mark(draft, why));
       }
       if (queuedOn !== null) queueAgain(queuedOn);
       const files = send.files.map(
@@ -2260,12 +2263,12 @@ export function Composer({
   }, [dictation, speech]);
   const listening = dictating.phase !== "off";
   const dictationLine = dictating.phase === "off" ? dictating.line : null;
-  // What Done says of words never settled holds for the draft as it left it: a change of the words,
-  // a send or the switch turned off ends it.
-  const unsettled = dictationLine?.kind === "unconfirmed" || dictationLine?.kind === "unheard";
+  // What is said of a dictation that ended holds for the draft as it left it: a change of the words,
+  // a send or the switch turned off ends it. Access that was refused still is.
+  const passingLine = dictationLine !== null && dictationLine.kind !== "refused";
   useLayoutEffect(() => {
-    if (unsettled) return () => dictation?.clearLine();
-  }, [unsettled, text, dictation]);
+    if (passingLine) return () => dictation?.clearLine();
+  }, [passingLine, text, dictation]);
   // A recording that waits: with Dictate off it does so out of sight, and is back with it.
   const kept = (dictation && dictating.phase === "off" && dictating.kept) || null;
   const listensWith = useSpeechServices(bridge.speech?.services)?.dictation;
@@ -2810,8 +2813,8 @@ export function Composer({
     for (const notice of notices)
       if (notice.title === STILL_IN_COMPOSER || (notice.week && "how" in notice.week))
         onDismissNotice(notice.id);
-    if (unsettled) dictation?.clearLine();
-  }, [notices, onDismissNotice, unsettled, dictation]);
+    if (passingLine) dictation?.clearLine();
+  }, [notices, onDismissNotice, passingLine, dictation]);
 
   // A page's edits, applied (#3866): one message of this task, sent as Send sends one, with its
   // notices, as a reply to the message of the version on screen. Whatever is in the field stays
@@ -3192,7 +3195,8 @@ export function Composer({
         const back = !there && !keptSend?.dropped();
         if (back) {
           const said = { title: COULDNT_SEND, reason };
-          if (!boxTaken(goingTo, queuedOn)) restoreSent(pressed, words);
+          if (!boxTaken(goingTo, queuedOn))
+            restoreSent(pressed, words, (draft) => keptSend?.returning(draft, said));
           else if (keptSend?.waits(said, [])) return;
           else restoreMeant({ text: words, handTo: goingTo }, "failed send");
         }
@@ -3310,11 +3314,13 @@ export function Composer({
         if (asBefore) {
           asPressed(home, pressed, before);
           const at = { from: 0, to: before.length - left.length };
+          setHandTo(goingTo);
+          keptSend?.returning(before, { title, reason });
           setText(before, { answers: null, message: true, at });
-          setHandTo(goingTo);
         } else if (!full) {
-          if (words !== "") restoreSent(pressed, words);
           setHandTo(goingTo);
+          if (words !== "")
+            restoreSent(pressed, words, (draft) => keptSend?.returning(draft, { title, reason }));
         } else if (words !== "") restoreMeant({ text: words, handTo: goingTo }, "failed send");
         if (queuedOn !== null) queueAgain(queuedOn);
         changeFiles((current) => {

@@ -381,6 +381,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...routineRunOf(task),
     ...(task.personAtMac === true && { personAtMac: true as const }),
     ...(task.loadsTools === true && { loadsTools: true as const }),
+    ...(task.limitIn !== undefined && { limitIn: task.limitIn }),
     ...(task.usesMac === true && { usesMac: true as const }),
     ...(task.sawMac === true && { sawMac: true as const }),
     ...((task.macNeeds === "accessibility" || task.macNeeds === "recording") && {
@@ -692,6 +693,7 @@ export function foldShell(
   const reviews = shell.reviewsStarts === true;
   const hasTeam = shell.you !== undefined;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
+  const checksTurnLimit = shell.checksTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
   const ownersAlone = shell.ownersAlone === true;
   // A device that is nobody's changes nothing that `manage` lets one change.
@@ -706,6 +708,7 @@ export function foldShell(
     profileRev === state.connection.profileRev &&
     hasTeam === (state.connection.hasTeam === true) &&
     cantSetTurnLimit === (state.connection.cantSetTurnLimit === true) &&
+    checksTurnLimit === (state.connection.checksTurnLimit === true) &&
     cantRunComputer === (state.connection.cantRunComputer === true) &&
     ownersAlone === (state.connection.ownersAlone === true) &&
     onlyReads === didOnlyRead &&
@@ -784,6 +787,7 @@ export function foldShell(
     profileRev: _profile,
     hasTeam: _team,
     cantSetTurnLimit: _limit,
+    checksTurnLimit: _checksLimit,
     cantRunComputer: _runs,
     ownersAlone: _alone,
     onlyReads: _reads,
@@ -829,6 +833,7 @@ export function foldShell(
             ...(profileRev !== undefined && { profileRev }),
             ...(hasTeam && { hasTeam }),
             ...(cantSetTurnLimit && { cantSetTurnLimit }),
+            ...(checksTurnLimit && { checksTurnLimit }),
             ...(cantRunComputer && { cantRunComputer }),
             ...(ownersAlone && { ownersAlone }),
             ...(onlyReads && { onlyReads }),

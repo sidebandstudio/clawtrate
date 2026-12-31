@@ -89,6 +89,7 @@
         - radio "Claude Code, Not on this Mac" [disabled]: Claude Code Not on this Mac
       - listitem:
         - radio "Codex · Work, Not signed in" [disabled]: Codex · Work Not signed in
+        - button "Sign in to Codex · Work": Sign in
       - listitem:
         - radio "OpenCode, Not set up" [disabled]: OpenCode
         - button "Set up OpenCode": Set up
