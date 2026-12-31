@@ -54,9 +54,18 @@ test("#5979: scrolling up reaches a long chat's first message, scrolling down mi
     for (let n = 2; n <= ENTRIES; n++) await sendFrom(other, key, `Entry ${n}`);
     await seedTask(engine.url, bot, "Birch log");
     await expect.poll(() => other.state().transcripts[key]?.runs.at(-1)?.state).toBe("completed");
+    // Both viewers share the host's one client, which holds every message it saw come. So the other
+    // one is in this chat only while it sends, and the page has to read it.
+    await other.call({ type: "closeSession", key });
+    const fromOther = async (send: () => Promise<unknown>) => {
+      await other.call({ type: "openSession", key });
+      await send();
+      await other.call({ type: "closeSession", key });
+    };
     await openBot(page, engine.url, "Bayberry", "Alder log");
     const entry = (n: number) => transcript(page).getByText(`Entry ${n}`, { exact: true });
     await expect(entry(ENTRIES)).toBeInViewport();
+    expect(await drawn(page)).not.toContain(1);
     await composer(page).fill("Keep this draft");
 
     const seen = new Set<number>();
@@ -95,7 +104,7 @@ test("#5979: scrolling up reaches a long chat's first message, scrolling down mi
     await expect(page.getByTestId("earlier-not-shown")).toHaveCount(0);
 
     // An answer that comes meanwhile moves nothing, and is said to be there.
-    await sendFrom(other, key, `Entry ${ENTRIES + 1}`);
+    await fromOther(() => sendFrom(other, key, `Entry ${ENTRIES + 1}`));
     await expect(entry(ENTRIES + 1)).toHaveCount(1);
     await expect(entry(1)).toBeInViewport();
     await expect(page.getByTestId("jump-latest")).toBeVisible();
@@ -145,10 +154,12 @@ test("#5979: scrolling up reaches a long chat's first message, scrolling down mi
 
     // And a quote at the end leads to the first answer.
     expect(first).toBeDefined();
-    await other.call({
-      ...{ type: "sendMessage", key, text: "About this", mode: "auto", attachmentIds: [] },
-      quotes: [{ messageId: first, at: 0, text: "Hello from", comment: "Say more" }],
-    });
+    await fromOther(() =>
+      other.call({
+        ...{ type: "sendMessage", key, text: "About this", mode: "auto", attachmentIds: [] },
+        quotes: [{ messageId: first, at: 0, text: "Hello from", comment: "Say more" }],
+      }),
+    );
     await page.getByTestId("jump-latest").click();
     const quote = transcript(page).locator(".quoted-passage button").last();
     await expect(quote).toBeInViewport();

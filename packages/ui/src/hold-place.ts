@@ -73,6 +73,10 @@ const loadingIn = (row: Element): HTMLElement[] =>
  * under way, and not for one in or after what was pressed since, or what the app put in view (the
  * way back, Find, a quoted passage): that grows down from it.
  *
+ * The gap of a chat being read back (#5979) is one more thing that grows, by a whole page. While its
+ * line is above the middle of the view, the text under it holds the place, whatever was pressed and
+ * however the view scrolls: that is the side read then, and the messages come in above it (`gapFrom`).
+ *
  * A fold Find opens for a match grows the content with nothing scrolled. The place is read again
  * once Find has put the view, and an end the fold pushed below the view is no longer followed.
  *
@@ -145,6 +149,8 @@ export function useHoldPlace(
       items: Map<string, number>;
       /** It is the text under what is loading, not the text at the reading line. */
       underLoading: boolean;
+      /** That is the gap of a chat being read back. */
+      underGap: boolean;
     } | null = null;
 
     /** Where the reading line is, and where a held place is drawn, relative to the scroller. */
@@ -221,6 +227,17 @@ export function useHoldPlace(
         ? { block, edge }
         : null;
     };
+    /** The text right under the gap, while its line is between the reading line and the middle. */
+    const underGap = (column: Element, line: number, middle: number) => {
+      const gap = column.querySelector("[data-gap]");
+      if (!gap?.checkVisibility()) return null;
+      const { top, bottom } = gap.getBoundingClientRect();
+      if (bottom <= line + 1 || top + bottom >= 2 * middle) return null;
+      const block = blockAtLine(column, bottom);
+      return block && gap.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING
+        ? { block, edge: bottom }
+        : null;
+    };
 
     let remainder = 0;
     const record = () => {
@@ -241,7 +258,10 @@ export function useHoldPlace(
       const from = rowAtEdge(rows, line - height);
       const to = rowAtEdge(rows, line + height, "bottom");
       const near = Array.from(rows).slice(from, to + 1);
-      const under = kept ? null : underLoading(column, near, line, top + height / 2);
+      const middle = top + height / 2;
+      const gap = kept ? null : underGap(column, line, middle);
+      const loading = kept ? null : underLoading(column, near, line, middle);
+      const under = gap && loading ? (loading.edge > gap.edge ? loading : gap) : (gap ?? loading);
       const read = kept ?? under?.block ?? blockAtLine(column, line);
       const live = read?.closest(".status-line");
       const block = live ?? read;
@@ -290,6 +310,7 @@ export function useHoldPlace(
         scrollTop: element.scrollTop,
         items,
         underLoading: under !== null,
+        underGap: gap !== null,
       };
       const at = priorTop ?? drawnAt(held) ?? rect.top;
       place = {
@@ -347,7 +368,9 @@ export function useHoldPlace(
           if (was === undefined || !turn.checkVisibility()) continue;
           const box = turn.getBoundingClientRect();
           shift = box.top - top + element.scrollTop - was;
-          if (box.bottom > line + 1) break;
+          // What comes into the gap moves only what is under it, so the text there still tells.
+          if (held.underGap ? itemIdentity(turn.dataset.item) === held.item : box.bottom > line + 1)
+            break;
         }
         if (shift !== null) return shift;
       }

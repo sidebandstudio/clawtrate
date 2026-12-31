@@ -143,6 +143,28 @@ test("#5979: from the newest messages the gap is read upwards, and what is read 
   expect(Math.abs((await topOf(page, 54)) - before)).toBeLessThanOrEqual(1);
 });
 
+test("#5979: a page of the gap tried again as the reader scrolls on moves the view by their scroll alone", async ({
+  page,
+}) => {
+  await openGap(page);
+  await readAt(page, 54);
+  await expect.poll(async () => (await asked(page)).length).toBe(1);
+  await settle(page);
+  await answer(page, "failed");
+  await page.getByTestId("gap").getByRole("button", { name: "Try again" }).click();
+  await expect.poll(async () => (await asked(page)).length).toBe(2);
+  expect((await asked(page))[1]).toMatchObject({ way: "newest" });
+  await settle(page);
+  const before = await topOf(page, 54);
+  await page.evaluate(() => {
+    document.querySelector('[data-testid="transcript"]')!.scrollTop -= 40;
+    (window as unknown as Asked).answer.came();
+  });
+  await expect(note(page, 40)).toHaveCount(1);
+  await settle(page);
+  expect(Math.abs((await topOf(page, 54)) - before - 40)).toBeLessThanOrEqual(1);
+});
+
 test("#5979: nothing is let go while text is selected, and a press loads it all the same", async ({
   page,
 }) => {

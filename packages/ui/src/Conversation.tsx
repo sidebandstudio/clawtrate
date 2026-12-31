@@ -1256,7 +1256,7 @@ const TranscriptView = memo(function TranscriptView({
       const element = scroller.current;
       // A page is asked for only once every message here is drawn.
       if (!element || asking.current || !readEarlier || firstDrawn !== null) return false;
-      const gap = gapBefore === undefined ? null : gapFrom(element, following.current);
+      const gap = gapBefore === undefined ? null : gapFrom(element, followsEnd());
       const unasked = source === "scroll" || source === "auto";
       let way: Way | null;
       if (unasked) {
@@ -1292,7 +1292,17 @@ const TranscriptView = memo(function TranscriptView({
         });
       return true;
     },
-    [readEarlier, earlierAvailable, firstDrawn, gapBefore, edge, failed, full, threadOpen],
+    [
+      readEarlier,
+      earlierAvailable,
+      firstDrawn,
+      gapBefore,
+      edge,
+      failed,
+      full,
+      threadOpen,
+      followsEnd,
+    ],
   );
   // A scroll moves the view after its own event, and at the top not at all: so the event asks too.
   useEffect(() => {
@@ -1335,11 +1345,11 @@ const TranscriptView = memo(function TranscriptView({
           ? null
           : () => {
               const element = scroller.current;
-              const from = element && gapFrom(element, following.current);
+              const from = element && gapFrom(element, followsEnd());
               if (from) askEarlier(from.way);
             },
     }),
-    [loading, failed, edge, readEarlier, askEarlier],
+    [loading, failed, edge, readEarlier, askEarlier, followsEnd],
   );
   useEffect(() => {
     if (!loadingEarlier) askEarlier("auto");
