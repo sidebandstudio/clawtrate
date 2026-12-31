@@ -120,7 +120,7 @@ function ofForm(name: string, kind: Kind): boolean {
  * What `look` finds of a file, or undefined where there is none by that name. Any other failure is
  * thrown: a file that can't be looked at now is no file that is gone.
  */
-function unlessGone<T>(look: () => T): T | undefined {
+export function unlessGone<T>(look: () => T): T | undefined {
   try {
     return look();
   } catch (error) {
@@ -219,6 +219,19 @@ function noteWritten(home: string, added: readonly Written[], dropped: readonly 
 function idOf(home: string, name: string): string | undefined {
   const found = fileAt(home, name);
   return found && `${found.dev}:${found.ino}:${found.mtimeNs}:${found.size}`;
+}
+
+/**
+ * The record in `home` as it is on the disk, to be told from the same one written since: undefined
+ * where some of it is in its write-ahead file, or that can't be told now.
+ */
+export function recordId(home: string): string | undefined {
+  try {
+    const beside = fileAt(home, `${RECORD}-wal`);
+    return beside === undefined || beside.size === 0n ? idOf(home, RECORD) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The file `name` in `home`, not followed if a link; undefined for none, or not a file. */
