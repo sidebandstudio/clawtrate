@@ -414,7 +414,7 @@ export interface EngineClient extends HostClient {
   /**
    * A person's Stop of a turn. One that didn't go through is told on its run (`Run.stopError`), in
    * the refusal's own words, until the next Stop of it is pressed, a Stop takes, or the run ends;
-   * one no answer came to is marked so (`Run.stopUnconfirmed`).
+   * one no answer came to, or that isn't saved yet, is marked so (`Run.stopUnconfirmed`).
    */
   stopTurn(taskId: string, turnId: string): Promise<void>;
   /**
@@ -2293,7 +2293,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (stopErrors.delete(turnId)) show(taskId);
       const kept = stopErrors;
       try {
-        await client.command("turn.stop", { turnId });
+        const { committed, sequence } = await client.command("turn.stop", { turnId });
+        // An older engine's word for one it hasn't saved: it is nowhere in the record.
+        if (committed === false && sequence === 0) throw new OutcomeUnknownError();
       } catch (error) {
         const unknown = error instanceof OutcomeUnknownError;
         // Once taken it went through, though the shell never caught up to it. And nothing is kept

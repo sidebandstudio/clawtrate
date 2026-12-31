@@ -694,7 +694,7 @@ export type Run = {
   stopError: string | null;
   /** With `stopError`: when it came. A person dismisses that one, never the next in the same words. */
   stopErrorAt?: number;
-  /** With `stopError`: no answer came to that Stop, so the run may be stopped all the same. */
+  /** With `stopError`: no answer came to that Stop, or it isn't saved: the run may be stopped or not. */
   stopUnconfirmed?: true;
   /** On the engine: the run's message went again, from any device, and that one is in its task. */
   sentAgain?: true;

@@ -5448,6 +5448,8 @@ export type RefusalKind =
   | "app-record-changed"
   // A bot's weekly limit is reached: the result carries `weekLimit` (`WeekLimitRefused`).
   | "week-limit"
+  // A Stop that reached its bot and isn't in the record yet, so a restart can lose it.
+  | "unconfirmed"
   | ConnectionRefusal;
 export function isConnectionRefusal(kind: unknown): kind is ConnectionRefusal {
   return (
