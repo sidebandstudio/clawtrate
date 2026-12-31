@@ -2141,7 +2141,8 @@ async function goBack(
   if (reads === undefined) throw refuse("no-previous");
   // The record's schema: this version's, but for an engine holding the record closed, which says
   // the schema it holds it at, and for one that isn't running, whose record says it. One that
-  // gave no answer says neither.
+  // gave no answer says neither. Asked only where it decides: a version that reads this one's
+  // schema opens the record either way.
   const service = serviceFor(options, root, undefined);
   let held: ControlAnswer | undefined;
   let schema = options.schema;
@@ -2149,9 +2150,11 @@ async function goBack(
     try {
       held = await options.ask(service.home);
     } catch (error) {
-      const stopped = error instanceof NoEngineError ? stoppedSchema(service.home) : undefined;
-      if (stopped === undefined) throw refuse("failed", RECORD_UNKNOWN);
-      schema = stopped;
+      if (reads < schema) {
+        const stopped = error instanceof NoEngineError ? stoppedSchema(service.home) : undefined;
+        if (stopped === undefined) throw refuse("failed", RECORD_UNKNOWN);
+        schema = stopped;
+      }
     }
     if (held?.ok === false && held.reason === "held" && Number.isSafeInteger(held.schema))
       schema = held.schema as number;

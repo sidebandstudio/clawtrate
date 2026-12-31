@@ -788,9 +788,10 @@ describe("a look that fails during an update", () => {
     });
   }
 
-  it("#8670: going back refuses while a running engine gives no answer about its record", async () => {
+  it("#8670: going back refuses while a running engine gives no answer about a record the version before may not read", async () => {
     const s = stand(["1.0.0", "0.9.0"]);
     symlinkSync("0.9.0", join(s.root, "previous"));
+    writeFileSync(join(s.root, "0.9.0", "lib", "node"), standInNode("0.9.0", BEFORE));
     await installService(s);
     const ask = () => Promise.reject(new Error("No answer came."));
     await expect(runUpdate(s.options(["--back"], { ask }))).rejects.toThrow(
@@ -801,9 +802,34 @@ describe("a look that fails during an update", () => {
     );
     expect(restarts(s)).toBe(0);
     expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
-    expect(await s.update(["--back", "--json"])).toBeUndefined();
-    expect(s.engine).toBe("0.9.0");
   });
+
+  for (const state of ["gives no answer", "isn't running, its record damaged", "is starting"]) {
+    it(`#8670: going back to a version that reads the same record never waits for an engine that ${state}`, async () => {
+      const s = stand(["1.0.0", "0.9.0"]);
+      symlinkSync("0.9.0", join(s.root, "previous"));
+      await installService(s);
+      const path = seedRecord(s.home);
+      if (state !== "gives no answer") s.engine = undefined;
+      if (state === "isn't running, its record damaged")
+        writeFileSync(path, "No record. ".repeat(1000));
+      if (state === "is starting") {
+        const lock = takeHomeLock(s.home);
+        onTestFinished(() => lock.release());
+      }
+      const { ask } = s.options();
+      let first = state === "gives no answer";
+      const once = (home: string) => {
+        if (!first) return ask(home);
+        first = false;
+        return Promise.reject(new Error("No answer came."));
+      };
+      expect(await s.update(["--back", "--json"], { ask: once })).toBeUndefined();
+      expect(readlinkSync(join(s.root, "current"))).toBe("0.9.0");
+      expect(restarts(s)).toBe(1);
+      expect(s.engine).toBe("0.9.0");
+    });
+  }
 
   for (const [state, said] of [
     ["one the version before reads", undefined],

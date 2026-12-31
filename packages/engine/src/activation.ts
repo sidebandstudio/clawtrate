@@ -4,9 +4,9 @@
 // send it back (`update.ts`); its switch (`SWITCH_FILE`) says so until the update retires it. Until
 // then the new version answers its control socket as running but runs nothing that leaves the
 // record: no turn, effect, check-in or agent call. So a version sent back never did anything.
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
-import { SWITCH_FILE } from "./record-copy.ts";
+import { SWITCH_FILE, unlessGone } from "./record-copy.ts";
 import {
   BACK_FILE,
   linksAgree,
@@ -16,6 +16,7 @@ import {
   retireSwitch,
   switchIn,
 } from "./record-switch.ts";
+import { LOCK_STALE_MS, lookAtLock, UPDATE_LOCK } from "./update-lock.ts";
 import { tryUpdateLock } from "./update.ts";
 
 /** How often a start held for an update's decision looks again. */
@@ -28,12 +29,30 @@ export const ACTIVATION_LOOK_MS = 1000;
  * switch there with the lock free, or held by a process that ended, was left by a run that is gone
  * and can never send it back: this start takes the lock, retires the switch and runs. With
  * `current` no longer at it, it is being sent back, and never runs. A switch that can't be read may
- * name it: held too, until it can.
+ * name it: held too, until it can, or until that run is surely gone with `current` at `version`.
  */
 export function mayRunWork(home: string, version: string, root: string | undefined): boolean {
   if (root === undefined) return true;
   try {
     return decidedOn(home, version, root);
+  } catch {
+    // The run first: one that sends this version back moves `current` before it lets go of its lock.
+    return runGone(root) && linksAgree(root, version);
+  }
+}
+
+/**
+ * Whether no update run of `root` goes on, looked at without taking its lock. False when that can't
+ * be told, unlike `updateRuns` and `updateRunning`: a full disk, or a lock that can't be opened,
+ * says nothing of a run. A live one marks its lock as new, so an old one is a gone run's.
+ */
+function runGone(root: string): boolean {
+  const lock = join(root, UPDATE_LOCK);
+  try {
+    const looked = lookAtLock(lock);
+    if (looked !== undefined) return looked.gone;
+    const found = unlessGone(() => lstatSync(lock));
+    return found === undefined || Date.now() - found.mtimeMs > LOCK_STALE_MS;
   } catch {
     return false;
   }
