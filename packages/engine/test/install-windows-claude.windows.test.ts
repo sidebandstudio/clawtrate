@@ -2,11 +2,8 @@
 // maker's: nothing is fetched, and Node, which its own maker signed, stands in for the program. In
 // a profile that no PowerShell ran in before, one can take half a minute on a hosted runner, so the
 // cases run side by side, each with a profile of its own.
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  accessSync,
-  constants,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -25,7 +22,6 @@ import { claudeInstall, PUBLISHER } from "../src/agents/install-windows-claude.t
 import {
   installOnWindows,
   windowsPlaces,
-  type WindowsAttempt,
   type WindowsInstall,
 } from "../src/agents/install-windows.ts";
 import { spawnAwayProgram, spawnSetUpProgram } from "../src/agents/setup.ts";
@@ -61,7 +57,7 @@ const maker =
 const sum = (program: Buffer) => createHash("sha256").update(program).digest("hex");
 
 /**
- * The whole install in a new profile, of `program`. Node runs `install.js` of its own folder as
+ * The whole install in a new profile, of `program`. Node runs the profile's `install.js` as
  * `claude.exe install`: it says what it was started with, and whether its own file can be changed.
  */
 async function installed({
@@ -78,23 +74,21 @@ async function installed({
   mkdirSync(join(local, "Temp"), { recursive: true });
   const windows = windowsPlaces(
     { SYSTEMROOT: process.env.SystemRoot!, USERPROFILE: home, LOCALAPPDATA: local },
-    home,
+    { home, root: join(home, "installs") },
     existsSync,
   )!;
   const ran = join(home, "ran.json");
   const attempts = join(home, "installs");
+  // The installer runs in the home folder, where `install` is this file to Node.
+  writeFileSync(
+    join(home, "install.js"),
+    `const fs = require("node:fs");
+    let change = "changed";
+    try { fs.closeSync(fs.openSync(process.execPath, "r+")); } catch (error) { change = error.code; }
+    fs.writeFileSync(${JSON.stringify(ran)}, JSON.stringify({ args: process.argv.slice(2), change }));`,
+  );
   const result = await installOnWindows({
-    ...{ agent: "claude", windows, home, root: attempts, get: maker(program, checksum) },
-    async install(at) {
-      writeFileSync(
-        join(at.folder, "install.js"),
-        `const fs = require("node:fs");
-        let change = "changed";
-        try { fs.closeSync(fs.openSync(process.execPath, "r+")); } catch (error) { change = error.code; }
-        fs.writeFileSync(${JSON.stringify(ran)}, JSON.stringify({ args: process.argv.slice(2), change }));`,
-      );
-      return install(at);
-    },
+    ...{ agent: "claude", windows, home, root: attempts, install, get: maker(program, checksum) },
     start: (launch) => spawnSetUpProgram(launch),
     startTalk: spawnAwayProgram,
     after(ms, fn) {
@@ -107,24 +101,13 @@ async function installed({
     stopped: () => false,
     began: () => {},
     ended: () => {},
+    endedLate: () => {},
     limitMs: SLOW,
   });
   return {
     result,
     ran: existsSync(ran) ? (JSON.parse(readFileSync(ran, "utf8")) as unknown) : undefined,
     left: readdirSync(attempts),
-  };
-}
-
-/** Who has access to what is at `path`, and whether it takes any from above, as Windows saves it. */
-function access(at: WindowsAttempt, path: string) {
-  const saved = join(at.folder, "access.txt");
-  execFileSync(at.windows.icacls, [path, "/save", saved, "/q"], { windowsHide: true });
-  const text = readFileSync(saved, "utf16le");
-  rmSync(saved);
-  return {
-    closed: /^D:P/mu.test(text),
-    who: [...text.matchAll(/;;;([^)]+)\)/gu)].map((match) => match[1]).toSorted(),
   };
 }
 
@@ -139,32 +122,32 @@ describe.runIf(process.platform === "win32")(
     });
 
     it(
-      "#2109: runs the very file it checked: in a folder of the person's own, and nothing can change, move or delete it from the check to its end",
+      "#2109: runs the very file it checked: nothing can change, move or delete it or its folder from the check to its start, nor change it while it runs",
       async () => {
         const tried: string[] = [];
         const got = await installed({
-          async install(at) {
-            const ready = await claudeInstall(SIGNER)(at);
-            expect(ready).toBeTypeOf("object");
-            const path = join(at.folder, "claude.exe");
-            expect(access(at, at.folder)).toEqual({ closed: true, who: ["OW", "SY"] });
-            expect(access(at, path).who).toEqual(["OW", "SY"]);
-            for (const change of [
-              () => writeFileSync(path, "another program"),
-              () => renameSync(path, `${path}.old`),
-              () => rmSync(path),
-            ])
-              try {
-                change();
-                tried.push("done");
-              } catch {
-                tried.push("refused");
-              }
-            accessSync(path, constants.R_OK);
-            return ready;
+          install: {
+            ...claudeInstall(SIGNER),
+            async prepare(at) {
+              const ready = await claudeInstall(SIGNER).prepare(at);
+              const path = join(at.folder, "claude.exe");
+              for (const change of [
+                () => writeFileSync(path, "another program"),
+                () => renameSync(path, `${path}.old`),
+                () => rmSync(path),
+                () => renameSync(at.folder, `${at.folder}.old`),
+              ])
+                try {
+                  change();
+                  tried.push("done");
+                } catch {
+                  tried.push("refused");
+                }
+              return ready;
+            },
           },
         });
-        expect(tried).toEqual(["refused", "refused", "refused"]);
+        expect(tried).toEqual(["refused", "refused", "refused", "refused"]);
         expect(got).toEqual({
           result: "ran",
           ran: { args: ["latest"], change: expect.stringMatching(/^E(?:BUSY|PERM|ACCES)$/u) },
@@ -209,18 +192,14 @@ describe.runIf(process.platform === "win32")(
 );
 
 /** The install where PowerShell has only the language that such a policy leaves it. */
-const limited: WindowsInstall = (at) =>
-  claudeInstall(SIGNER)({
-    ...at,
-    talk: ({ args, ...launch }, pick) =>
-      at.talk(
-        {
-          ...launch,
-          args: [
-            ...args.slice(0, -1),
-            `$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'\n${args.at(-1)!}`,
-          ],
-        },
-        pick,
-      ),
-  });
+const limited: WindowsInstall = {
+  ...claudeInstall(SIGNER),
+  prepare: (at) =>
+    claudeInstall(SIGNER).prepare({
+      ...at,
+      talk({ command, args }, pick) {
+        const limit = "$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'\n";
+        return at.talk({ command, args: [...args.slice(0, -1), limit + args.at(-1)!] }, pick);
+      },
+    }),
+};

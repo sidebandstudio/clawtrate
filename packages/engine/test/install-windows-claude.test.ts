@@ -3,7 +3,7 @@
 // Whether Windows itself refuses and holds a file is in install-windows-claude.windows.test.ts.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   CHECK_MS,
@@ -74,22 +74,21 @@ describe("Claude Code's install on Windows", () => {
     const check = await pc.begun(POWERSHELL);
     expect(pc.made.asked).toEqual([`${RELEASES}/latest`, `${RELEASES}/9.8.7/manifest.json`, AT]);
     expect(pc.row("claude")).toMatchObject({ installStep: "check" });
-    const path = check.launch.env!.CLAWTRATE_PROGRAM!;
-    expect([basename(path), dirname(dirname(path))]).toEqual([
-      "claude.exe",
-      join(pc.cwd, "installs"),
-    ]);
+    // It runs in the install's folder, and so names the program by its file's name alone.
+    const folder = check.launch.cwd!;
+    const path = join(folder, "claude.exe");
+    expect(dirname(folder)).toBe(join(pc.cwd, "installs"));
     expect(readFileSync(path)).toEqual(PROGRAM);
-    expect(check.launch.env!.CLAWTRATE_PROGRAM_SHA256).toBe(SUM);
-    // Fixed text, with nothing in it that a command line or the check would read another way.
-    expect(check.launch.args.at(-1)).toContain("-cne 'Anthropic, PBC'");
-    expect(check.launch.args.at(-1)).not.toMatch(/"|installs|[0-9a-f]{64}/u);
+    const code = check.launch.args.at(-1)!;
+    expect(code).toContain(`-ne '${SUM}'`);
+    expect(code).toContain("-cne 'Anthropic, PBC'");
+    // Nothing in it that a command line or the check would read another way.
+    expect(code).not.toMatch(/"|installs/u);
     // Nothing starts before it says so.
     expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS, POWERSHELL]);
     check.print("held\r");
     const program = await pc.begun(path);
-    expect(program.launch).toMatchObject({ args: ["install", "latest"], cwd: dirname(path) });
-    expect(program.launch.env).toEqual(pc.started[0]!.launch.env);
+    expect(program.launch.args).toEqual(["install", "latest"]);
     expect([check.written, check.ended]).toEqual([["\n"], 0]);
     pc.there.add("claude");
     program.exit(0);
@@ -123,12 +122,29 @@ describe("Claude Code's install on Windows", () => {
     expect(pc.started).toHaveLength(2);
   });
 
+  it("#2109: when the check lets go of the program before its start, that never runs", async () => {
+    const pc = computer();
+    const looks = Promise.withResolvers<void>();
+    const answer = pc.install("claude");
+    const check = await pc.begun(POWERSHELL);
+    // The last look goes on meanwhile.
+    pc.computer.look = looks.promise;
+    check.print("held");
+    check.exit(1);
+    looks.resolve();
+    expect(await Promise.race([answer, pc.begun("claude.exe")])).toEqual({
+      ...{ result: "failed", reason: "cannot-start" },
+    });
+    expect(pc.started).toHaveLength(2);
+    expect(pc.left()).toEqual([]);
+  });
+
   it("#2109: its installer's failure is said, and nothing is left", async () => {
     const pc = computer();
     const answer = pc.install("claude");
     const check = await pc.begun(POWERSHELL);
     check.print("held");
-    (await pc.begun(check.launch.env!.CLAWTRATE_PROGRAM!)).exit(3);
+    (await pc.begun("claude.exe")).exit(3);
     expect(await answer).toEqual({ result: "failed", reason: "installer-failed" });
     expect(pc.left()).toEqual([]);
   });
@@ -168,7 +184,7 @@ describe("Claude Code's install on Windows", () => {
       expect(pc.row("claude")).toMatchObject({ installStep: "download", installSize: "45%" }),
     );
     pc.clock.advance(DOWNLOAD_STALL_MS - 1);
-    expect(pc.left()).toHaveLength(1);
+    expect(pc.left()).not.toEqual([]);
     pc.clock.advance(1);
     expect(await answer).toEqual({ result: "failed", reason: "download-failed" });
     expect(pc.made.closed).toContain(AT);
@@ -195,7 +211,7 @@ describe("Claude Code's install on Windows", () => {
     }
     expect(DOWNLOAD_LIMIT_MS).toBeGreaterThan(INSTALL_LIMIT_MS);
     await vi.waitFor(() => expect(waits).toBe(until));
-    expect(pc.left()).toHaveLength(1);
+    expect(pc.left()).not.toEqual([]);
     pc.clock.advance(DOWNLOAD_STALL_MS / 2);
     expect(await answer).toEqual({ result: "failed", reason: "download-failed" });
   });

@@ -2,7 +2,8 @@
 // takes it, and its own `install`. No script of theirs runs. The checksum comes from the same place
 // as the program, so it only tells a broken download. That the program is Anthropic's is Windows'
 // own word: its signature must be good and name them. A PowerShell command checks both with the file
-// open so that nothing can change, rename or delete it, and holds it so until it has started.
+// open so that nothing can change, rename or delete it, and holds it so until it has started. If the
+// hold ended before that, nothing starts.
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { fetchInstaller, httpsGet, INSTALLER_FETCH_MS, INSTALLERS } from "./install.ts";
@@ -11,6 +12,8 @@ import type { WindowsAttempt, WindowsInstall } from "./install-windows.ts";
 /** The host its maker's script downloads from, and the folder of its versions there. */
 const HOST = "downloads.claude.ai";
 const VERSIONS = `https://${HOST}/claude-code-releases`;
+/** What the program is called there and in the install's folder. */
+const PROGRAM = "claude.exe";
 /** Whom Windows must name as the program's signer. */
 export const PUBLISHER = "Anthropic, PBC";
 
@@ -47,7 +50,7 @@ async function newest(at: WindowsAttempt): Promise<Program> {
   if (typeof checksum !== "string" || !CHECKSUM.test(checksum)) throw new Error("no checksum");
   if (!Number.isInteger(size) || (size as number) < 1 || (size as number) > MAX_BYTES)
     throw new Error("no size");
-  const url = new URL(`${VERSIONS}/${version}/${platform}/claude.exe`);
+  const url = new URL(`${VERSIONS}/${version}/${platform}/${PROGRAM}`);
   return { url, checksum, size: size as number };
 }
 
@@ -108,18 +111,18 @@ const REFUSED = new Map([
 ] as const);
 
 /**
- * The check's code: fixed text with single quotes only, the same each time. An error ends it without
- * a word. A policy that limits PowerShell's language leaves it nothing to check with. Its input ends
+ * The check's code, run in the install's folder: fixed text but for the checksum, with single quotes
+ * only and no path in it, as a folder can have any name. An error ends it without a word. A policy that limits PowerShell's language leaves it nothing to check with. Its input ends
  * when the engine does, however that ends, and then it lets go.
  */
-export const checkCode = (publisher: string): string =>
+export const checkCode = (publisher: string, checksum: string): string =>
   [
     "$ErrorActionPreference='Stop'",
     "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {'blocked'; exit}",
-    "$file=$env:CLAWTRATE_PROGRAM",
+    `$file=[IO.Path]::Combine([Environment]::CurrentDirectory,'${PROGRAM}')`,
     "$open=[IO.File]::Open($file,'Open','Read','Read')",
     "$sum=[BitConverter]::ToString([Security.Cryptography.SHA256CryptoServiceProvider]::new().ComputeHash($open)).Replace('-','')",
-    "if ($sum -ne $env:CLAWTRATE_PROGRAM_SHA256) {'broken'; exit}",
+    `if ($sum -ne '${checksum}') {'broken'; exit}`,
     "$signed=Get-AuthenticodeSignature -LiteralPath $file",
     `if ($signed.Status -ne 'Valid' -or $signed.SignerCertificate.GetNameInfo('SimpleName',$false) -cne '${publisher}') {exit}`,
     `'${HELD}'`,
@@ -127,10 +130,10 @@ export const checkCode = (publisher: string): string =>
   ].join("\n");
 
 /** Its install, of a program `publisher` signed: only the tests name another. */
-export const claudeInstall =
-  (publisher: string): WindowsInstall =>
-  async (at) => {
-    const path = join(at.folder, "claude.exe");
+export const claudeInstall = (publisher: string): WindowsInstall => ({
+  files: [PROGRAM],
+  async prepare(at) {
+    const path = join(at.folder, PROGRAM);
     let program: Program;
     try {
       program = await newest(at);
@@ -139,25 +142,27 @@ export const claudeInstall =
       return "download-failed";
     }
     at.step("check");
-    const { powershell, env } = at.windows;
+    const code = checkCode(publisher, program.checksum);
     const check = at.talk(
       {
-        command: powershell,
-        args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", checkCode(publisher)],
-        env: { ...env, CLAWTRATE_PROGRAM: path, CLAWTRATE_PROGRAM_SHA256: program.checksum },
-        cwd: at.folder,
+        command: at.windows.powershell,
+        args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", code],
       },
       (line) => line.trim() || undefined,
     );
+    let holds = true;
+    void check.exited.then(() => (holds = false));
     const cancel = at.after(CHECK_MS, () => void check.end());
     const said = await check.address;
     cancel();
     if (said !== HELD) return REFUSED.get(said as "broken") ?? "not-genuine";
     return {
-      launch: { command: path, args: ["install", "latest"], env: { ...env }, cwd: at.folder },
-      failed: ({ code }) => (code === 0 ? undefined : "installer-failed"),
+      launch: { command: path, args: ["install", "latest"] },
+      failed: ({ code: ended }) => (ended === 0 ? undefined : "installer-failed"),
+      isHeld: () => holds,
       release: () => void check.write("\n"),
     };
-  };
+  },
+});
 
 export const installClaude = claudeInstall(PUBLISHER);

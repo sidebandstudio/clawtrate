@@ -51,6 +51,8 @@ export const INSTALL_WORDS = {
       "change that.",
     "as-administrator": () =>
       "Clawtrate doesn't run an installer as administrator. Quit Clawtrate and open it normally.",
+    "path-unreadable": (program) =>
+      `Clawtrate couldn't read your PATH on this PC, so it didn't install ${program}.`,
     "too-long": (program) =>
       `${program} didn't finish installing. It took too long, so Clawtrate stopped it.`,
     "timed-out": (program) =>
