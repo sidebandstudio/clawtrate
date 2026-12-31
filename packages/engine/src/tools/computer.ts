@@ -51,6 +51,8 @@ export const COMPUTER_RULES =
   "no one signed in, stop and say why in one line. Do not retry or ask anyone to unlock it. " +
   "If screen capture fails or needs confirmation, stop and tell the person why in one line. " +
   "Do not retry or use a script or another tool to get around it. " +
+  "If the Mac didn't answer in time, pass on the reply exactly and stop. Do not guess why, " +
+  "repeat the action or use another tool. " +
   "Only the person answers Mac permission dialogs. Never answer one yourself. " +
   "Before you click something that sends, posts, buys, deletes, or changes an account or a " +
   "setting for the person, ask them with ask_question, unless they already asked for exactly " +
@@ -134,6 +136,7 @@ function resultOf(
     case "locked":
     case "display":
     case "accessibility":
+    case "check-timeout":
     case "recording":
       return refuse(
         words[result.status],
@@ -817,6 +820,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
                 ? await askMac(() => host.perform({ action: "check" }, signal))
                 : undefined;
             if (signal.aborted) return cutOff();
+            // An unanswered check is neither a missing grant nor a request to set up the Mac.
+            if (state?.status === "check-timeout") return refuse(words[state.status]);
             if (
               state?.status === "locked" ||
               state?.status === "display" ||

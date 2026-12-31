@@ -8,7 +8,7 @@ import type {
   ComputerSession,
 } from "../computer.ts";
 import {
-  KNOWS_STOP_FROM,
+  KNOWS_CHECK_TIMEOUT_FROM,
   lane,
   readChannel,
   response,
@@ -44,7 +44,7 @@ function session(
   let actor = first;
   let ready = false;
   let heard = false;
-  let last = KNOWS_STOP_FROM - 1;
+  let last = KNOWS_CHECK_TIMEOUT_FROM - 1;
   const lifetime = new AbortController();
   const socket = open(lifetime.signal);
   const pending = new Map<Lane, Pending>();
@@ -82,7 +82,7 @@ function session(
       return;
     }
     if ("stopped" in message) return lost("stopped");
-    if (!ready || message.id < KNOWS_STOP_FROM || message.id > last) return lost();
+    if (!ready || message.id < KNOWS_CHECK_TIMEOUT_FROM || message.id > last) return lost();
     for (const work of pending.values()) {
       if (work.id !== message.id) continue;
       const { result } = message;

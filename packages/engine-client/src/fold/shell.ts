@@ -695,6 +695,7 @@ export function foldShell(
   const makesNone = shell.cantMakeBots === true;
   const runsHeld = shell.runsHeld === true;
   const reviews = shell.reviewsStarts === true;
+  const projects = shell.projectFolders === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
   const checksTurnLimit = shell.checksTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
@@ -754,6 +755,7 @@ export function foldShell(
     makesNone === (state.cantMakeBots === true) &&
     runsHeld === (state.runsHeld === true) &&
     reviews === (state.reviewsStarts === true) &&
+    projects === (state.projectFolders === true) &&
     sameWork &&
     sameCopied &&
     sameJoining
@@ -775,6 +777,7 @@ export function foldShell(
     cantMakeBots: _none,
     reviewsStarts: _reviews,
     runsHeld: _held,
+    projectFolders: _projects,
     ...known
   } = others;
   const {
@@ -811,6 +814,7 @@ export function foldShell(
     ...(makesNone && { cantMakeBots: true as const }),
     ...(runsHeld && { runsHeld: true as const }),
     ...(reviews && { reviewsStarts: true as const }),
+    ...(projects && { projectFolders: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     ...(taskNews && { taskNews }),

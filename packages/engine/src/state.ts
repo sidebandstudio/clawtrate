@@ -64,6 +64,7 @@ import {
   sentAgain,
 } from "./turns/again-kept.ts";
 import type { AwakeTime } from "./turns/awake.ts";
+import { leftOutOf } from "./turns/left-out.ts";
 import { repeatsAnswer } from "./turns/repeats-answer.ts";
 import { writtenFrom } from "./tools/written.ts";
 import {
@@ -588,10 +589,12 @@ const SQL_WORK_OF = `SELECT messages.via, messages.person_id,
                    AND role = 'owner' AND removed_at IS NULL))) AS holds
            FROM messages WHERE id = ? AND work IS NOT NULL`;
 const SQL_SPEAKER = `SELECT person_id, ${allowedNow("messages")} AS allowed FROM messages WHERE id = ?`;
+const HANDED = "(SELECT handed_at FROM messages WHERE id = ?2)";
 // The turn's own message, every person's message in the turns given, and all its bot was given late:
-// with its message, by the mark they share (`SQL_LATE_REPLIES`); an answer that came back to a call
-// of these turns and was given to a retry's call (`handoff.take`); and one a call waited for. Oldest
-// first, each reply a call waited for at the end, under the id of the task that gave it.
+// with its message, by the mark they share (`SQL_LATE_REPLIES`), and what was left out there
+// (`turns/left-out.ts`); an answer that came back to a call of these turns and was given to a
+// retry's call (`handoff.take`); and one a call waited for. Oldest first, each reply a call waited
+// for at the end, under the id of the task that gave it.
 const SQL_WORDS_OF = `SELECT id, ${whose("id = ?2")} AS person_id,
              ${allowedNow("messages")} AS allowed, by_client,
              id <> ?2 AND turn_id IS NULL AS late, ${PRESSED} AS pressed, ordinal,
@@ -600,10 +603,10 @@ const SQL_WORDS_OF = `SELECT id, ${whose("id = ?2")} AS person_id,
              FROM messages
            WHERE task_id = ?1 AND (id = ?2
              OR (role = 'person' AND turn_id IN (SELECT value FROM json_each(?3)))
-             OR (${givenLate("messages")} AND handed_at IS NOT NULL
-               AND (handed_at = (SELECT handed_at FROM messages WHERE id = ?2)
-                 OR from_task IN (SELECT task_id FROM handoffs WHERE tool = 'message_bot'
-                   AND source_turn_id IN (SELECT value FROM json_each(?3))))))
+             OR (${givenLate("messages")} AND (handed_at = ${HANDED} OR id IN ${leftOutOf("?2")}
+               OR (handed_at IS NOT NULL
+                 AND from_task IN (SELECT task_id FROM handoffs WHERE tool = 'message_bot'
+                   AND source_turn_id IN (SELECT value FROM json_each(?3)))))))
            UNION ALL SELECT task_id, person_id, ${allowedNow("handoffs")}, 0, 1, 0, NULL,
              ${UNKNOWN_REPLY}, NULL FROM handoffs
            WHERE reply_back = ${REPLY_GIVEN} AND source_turn_id IN (SELECT value FROM json_each(?3))

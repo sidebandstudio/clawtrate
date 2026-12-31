@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { readMeta, writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
 import { isMessageSendId } from "../wire/frames.ts";
+import { LEFT_OUT } from "./left-out.ts";
 
 const AGAIN = "sent-again:";
 /** With a copy's id: whether what it sends again was an instruction, `1`, or not or not known, `0`. */
@@ -67,6 +68,6 @@ export function passAgain(db: DatabaseSync, messageId: string): void {
 
 /** The marks of messages about to be removed: `ids` is SQL that lists them, by `value`. */
 export function forgetAgain(db: DatabaseSync, ids: string, value: string): void {
-  for (const mark of [AGAIN, INSTRUCTION, SETUP])
+  for (const mark of [AGAIN, INSTRUCTION, LEFT_OUT, SETUP])
     db.prepare(`DELETE FROM meta WHERE key IN (SELECT '${mark}' || id FROM (${ids}))`).run(value);
 }

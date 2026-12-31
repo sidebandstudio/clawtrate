@@ -2877,6 +2877,8 @@ export type ClawtrateState = {
   runsHeld?: true;
   /** The engine holds a bot to what the person saw (`ReviewedStart`); absent from one before that. */
   reviewsStarts?: true;
+  /** This connection may preview a project on this engine for New bot. */
+  projectFolders?: true;
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
   /** A hint to read the result when no progress reached this window. */

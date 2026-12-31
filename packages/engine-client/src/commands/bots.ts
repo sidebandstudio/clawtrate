@@ -8,6 +8,7 @@ import {
   SKILL_NEEDS_CHECK,
   REFERENCE_NEEDS_CHECK,
   type CopyOrigin,
+  type ProjectFolder,
   CHANGED_WHILE_CHOOSING,
   EFFORT_CHANGED_ELSEWHERE,
   JOB_CHANGED,
@@ -338,11 +339,18 @@ async function instruction(client: EngineClient, botId: string, name: Instructio
 const isNote = (name: string) => /^memory\/.+\.md$/i.test(name);
 
 export const BOT_COMMANDS = {
+  async previewBotFolder(command, { client }) {
+    heldToHello(client, command.stamp);
+    const preview = await client.read("bot.folder.preview", { path: command.path });
+    heldToHello(client, command.stamp);
+    return preview as ProjectFolder;
+  },
   async createBot(command, { client }) {
     heldTo(client, command.stamp);
     const payload = {
       name: command.name,
       job: command.job ?? "",
+      ...(command.instructions === undefined ? {} : { instructions: command.instructions }),
       ...runsOn(client, command.account, command.provider),
       model: modelOf(command.model),
       effort: command.effort,

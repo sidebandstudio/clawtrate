@@ -397,6 +397,7 @@ it("#7296: the linked Mac says that an app isn't in front or a press may have go
     [3_000_000, "elsewhere", "elsewhere"],
     // Only the app's own engine knows this one.
     [3_000_000, "slow", "failed"],
+    [4_000_000, "check-timeout", "failed"],
   ] as const) {
     perform.mockResolvedValue({ status: answer });
     const [app, peer] = duplexPair();
@@ -407,6 +408,21 @@ it("#7296: the linked Mac says that an app isn't in front or a press may have go
     await vi.waitFor(() => expect(said).toContain(`{"id":${id},"result":{"status":"${status}"}}`));
     peer.destroy();
   }
+});
+
+it("#8694: a linked Mac reports an unanswered check and the next request still reaches it", async () => {
+  const perform = vi
+    .fn<ComputerHost["perform"]>()
+    .mockResolvedValueOnce({ status: "check-timeout" })
+    .mockResolvedValueOnce(picture);
+  const engine = viaMacSession({ perform, close: vi.fn() });
+  const active = actor();
+  engine.activity!(active);
+  expect(await engine.perform(shot, signal)).toEqual({ status: "check-timeout" });
+  expect(perform).toHaveBeenCalledOnce();
+  expect(await engine.perform(shot, signal)).toEqual(picture);
+  expect(active.stop).not.toHaveBeenCalled();
+  engine.activity!(null);
 });
 
 it("#4192: the linked Mac says when input would land in Clawtrate, and the session stays open", async () => {
