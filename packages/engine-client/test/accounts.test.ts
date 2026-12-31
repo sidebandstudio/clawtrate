@@ -16,9 +16,14 @@ import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
 import {
   cantAskLine,
   ENGINE_AGENT_NAMES,
+  engineCreateLine,
   engineState,
   firstBotModel,
+  newBotState,
+  stateWord,
 } from "../../ui/src/bots/words.ts";
+import { providerRowState } from "../../ui/src/bots/runs-on-words.ts";
+import { toSetUp } from "../../ui/src/setup/first-run-words.ts";
 import { foldAccounts, machineCatalog } from "../src/fold/accounts.ts";
 import { welcomed } from "../src/fold/connection.ts";
 import { foldShell } from "../src/fold/shell.ts";
@@ -274,6 +279,55 @@ describe("accounts' words on the engine", () => {
     expect(says(seen({ state: "ready" }, old))).toEqual([null, null, true]);
   });
 
+  it("#5684: a Codex launcher Clawtrate can't start says so wherever it said not there, for its own and a named subscription, and an engine that doesn't send it reads as before", () => {
+    const PC = { host: "studio", os: "Windows 11", arch: "x64" };
+    const named = { id: "work", name: "Work", isDefault: false, state: "not-found" } as const;
+    const seen = (row: Partial<ShellAgent>, from = welcomedOn(PC)) => {
+      const shell = shellOf(
+        [subscription("codex"), subscription("codex", named)],
+        [agentRow("codex", row)],
+      );
+      // Also what the page is let keep of it: a field no bound names would be dropped.
+      return enforceState(foldShell(foldAccounts(from, shell, READ, 10), shell, READ));
+    };
+    const says = (state: ClawtrateState) =>
+      state.accounts.accounts.map((account, _, all) => [
+        engineState(account, "this PC"),
+        newBotState(account, "this PC"),
+        stateWord(account, 0, "this PC").word,
+        engineCreateLine(account, true, "this PC"),
+        providerRowState(account, all, 0, "this PC", 0).line,
+      ]);
+    const refused = seen({ state: "not-found", launcherRefused: true });
+    const cant = "Can't start on this PC";
+    const line = "Clawtrate can't start Codex on this PC, so it can't run this bot.";
+    expect(refused.engineAgents?.[0]).toMatchObject({ launcherRefused: true });
+    expect(says(refused)).toEqual([
+      [cant, cant, cant, line, cant],
+      [cant, cant, cant, line, cant],
+    ]);
+    expect(firstBotModel(refused.accounts, null)).toBeNull();
+    // A look under way says nothing new of it.
+    expect(says(seen({ state: "looking" }, refused))[0]![4]).toBe(cant);
+    const gone = "Not on this PC";
+    const before = "Codex isn't on this PC, so it can't run this bot.";
+    const without = seen({ state: "not-found" }, refused);
+    expect(without.engineAgents?.[0]).not.toHaveProperty("launcherRefused");
+    expect(says(without)).toEqual([
+      [gone, gone, gone, before, gone],
+      [gone, gone, gone, before, gone],
+    ]);
+    expect(seen({ state: "ready" }, refused).accounts.accounts[0]).not.toHaveProperty(
+      "launcherRefused",
+    );
+    expect(toSetUp("codex", "this PC", true)).toBe(
+      "Works with any ChatGPT plan, even the free one. Clawtrate can't start the copy on this PC.",
+    );
+    expect(toSetUp("codex", "this PC")).toBe(
+      "Works with any ChatGPT plan, even the free one. Not on this PC.",
+    );
+  });
+
   it("#5467: an OpenCode no bot runs on yet can't be chosen in New bot, also while a look runs", () => {
     const seen = (row: Parameters<typeof agentRow>[1], from = welcomedOn(MAC)) =>
       foldAccounts(
@@ -327,9 +381,23 @@ describe("accounts' words on the engine", () => {
     expect(seen({ programNeeds: "asks", updateTo: "1.19.6" })).toMatchObject({
       updateTo: "1.19.6",
     });
-    const theirs = ["updateCommand", "homebrewAhead", "updateTo"];
+    expect(seen({ programNeeds: "asks", updateFrom: "2.1.331" })).toMatchObject({
+      updateFrom: "2.1.331",
+    });
+    const theirs = ["updateCommand", "homebrewAhead", "updateTo", "updateFrom"];
     for (const none of ["canUpdate", "updateWaits", "updating", "updateBroke", ...theirs])
       expect(seen({})).not.toHaveProperty(none);
+  });
+
+  it("#8992: that a look found the same old copy again reaches the row only when the engine says so", () => {
+    const seen = (more: Partial<ShellAgent>) =>
+      foldShell(
+        welcomedOn(MAC),
+        shellOf([subscription("claude")], [agentRow("claude", more)]),
+        READ,
+      ).engineAgents?.[0];
+    expect(seen({ programNeeds: "runs", sameCopy: true })).toMatchObject({ sameCopy: true });
+    expect(seen({ programNeeds: "runs" })).not.toHaveProperty("sameCopy");
   });
 
   it("#6602: an install's step, its download's size and that it goes on reach the row only when the engine gives them", () => {

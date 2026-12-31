@@ -19,7 +19,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, win32 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { PassThrough } from "node:stream";
 import {
@@ -66,6 +66,7 @@ import {
   SIGN_IN_END_WAIT_MS,
   type SetUpChild,
   type SetUpEnd,
+  WINDOWS_COPY_MS,
 } from "../src/agents/setup.ts";
 import type { WindowsPrograms } from "../src/agents/windows-sign-in.ts";
 import { runEngine } from "../src/bin.ts";
@@ -2017,6 +2018,14 @@ describe("an install", () => {
       expect(fetcher.asked).toEqual([]);
       expect(stand.launches).toEqual([]);
     }
+  });
+
+  it("#8657: a Windows engine's row gives a sign-in command that runs in PowerShell, however the program came", () => {
+    const entry = (platform: "win32" | "linux") => setUpWork({ platform }).entry("codex");
+    expect(entry("win32").signInCommand).toBe(
+      'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& codex login"',
+    );
+    expect(entry("linux").signInCommand).toBe("codex login");
   });
 
   it("refuses at the start anything but the command built from the table", () => {
@@ -3986,6 +3995,181 @@ async function windowsWork(
 }
 
 describe("a sign-in on Windows", () => {
+  it("#5684: a launcher Clawtrate doesn't start is said beside not-found, kept by a look cut short, and gone once a program is found", async () => {
+    let now: AgentLook = { found: false, launcherRefused: true };
+    let hangs = false;
+    const adapter = {
+      kind: "codex",
+      look: async () => (hangs ? new Promise<never>(() => {}) : now),
+    } as unknown as AgentAdapter;
+    const windows = windowsComputer({});
+    const agents = new Map([["codex", adapter]]);
+    const { work, clock, entry, call } = setUpWork({ platform: "win32", windows, agents });
+    await work.lookAll();
+    expect(entry("codex")).toMatchObject({ state: "not-found", launcherRefused: true });
+    // Nothing more is offered for it, and no path is told.
+    expect(entry("codex")).toMatchObject({ canInstall: false, canSignIn: false });
+    expect(JSON.stringify(entry("codex"))).not.toContain(".cmd");
+    hangs = true;
+    clock.advance(LOOK_AGAIN_MS);
+    const looked = call("agents.look", { subscription: "codex", fresh: true });
+    await settle();
+    // Kept while that look runs, for what reads the row then.
+    expect(entry("codex")).toMatchObject({ launcherRefused: true });
+    clock.advance(LOOK_DEADLINE_MS);
+    await looked;
+    expect(entry("codex")).toMatchObject({
+      state: "not-found",
+      launcherRefused: true,
+      checkFailed: "timed-out",
+    });
+    hangs = false;
+    for (const next of [{ found: false }, { found: true, signedIn: false }] as AgentLook[]) {
+      now = next;
+      clock.advance(LOOK_AGAIN_MS);
+      await call("agents.look", { subscription: "codex", fresh: true });
+      expect(entry("codex").state).toBe(next.found ? "not-signed-in" : "not-found");
+      expect(entry("codex")).not.toHaveProperty("launcherRefused");
+    }
+  });
+
+  it("#8992: a program too old has the line that updates that copy, and says when the next look finds the same one", async () => {
+    const npm = `${PROFILE}AppData\\Roaming\\npm\\node_modules`;
+    const opencode = `${npm}\\opencode-ai\\bin\\opencode`;
+    const launcher = `${PROFILE}AppData\\Roaming\\npm\\opencode.cmd`;
+    const real = Object.fromEntries(
+      [CLAUDE_EXE, win32.dirname(CLAUDE_EXE), npm, opencode].map((path) => [path, path]),
+    );
+    const windows = {
+      ...windowsComputer({ claude: CLAUDE_EXE }, real),
+      fileOf: async (path: string) => (path === launcher ? opencode : path),
+    };
+    let tooOld = "1.0.0";
+    const agents = new Map(
+      (["claude", "opencode"] as const).map((kind) => [
+        kind as string,
+        {
+          kind,
+          look: async (): Promise<AgentLook> => ({
+            ...{ found: true, signedIn: true, needs: "runs", tooOld },
+            ...(kind === "opencode" && { program: launcher }),
+          }),
+        } as unknown as AgentAdapter,
+      ]),
+    );
+    const env = { USERPROFILE: PROFILE, APPDATA: `${PROFILE}AppData\\Roaming` };
+    const { work, clock, entry, call } = setUpWork({ platform: "win32", windows, agents, env });
+    const checkAgain = async () => {
+      clock.advance(LOOK_AGAIN_MS);
+      await call("agents.look", { fresh: true });
+    };
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({
+      programNeeds: "runs",
+      updateCommand: '& "$env:USERPROFILE\\.local\\bin\\claude.exe" update',
+    });
+    expect(entry("opencode").updateCommand).toBe(
+      'npm.cmd install -g --prefix "$env:APPDATA\\npm" --allow-scripts=opencode-ai opencode-ai@1',
+    );
+    // The engine updates none there, and says no place of a copy.
+    for (const agent of ["claude", "opencode"]) {
+      expect(entry(agent)).not.toHaveProperty("canUpdate");
+      expect(entry(agent)).not.toHaveProperty("sameCopy");
+      expect(JSON.stringify(entry(agent))).not.toContain("Zoë");
+    }
+    await checkAgain();
+    expect(entry("claude").sameCopy).toBe(true);
+    expect(JSON.stringify(entry("claude"))).not.toContain("Zoë");
+    // Still too old, but another version: that copy did change.
+    tooOld = "1.0.1";
+    await checkAgain();
+    expect(entry("claude")).toMatchObject({ programNeeds: "runs" });
+    expect(entry("claude")).not.toHaveProperty("sameCopy");
+  });
+
+  it("#8992: a folder that never answers costs a program too old its command, and not what the look knows", async () => {
+    const opencode = `${PROFILE}AppData\\Roaming\\npm\\opencode.cmd`;
+    const computer = windowsComputer({ claude: CLAUDE_EXE }, { [CLAUDE_EXE]: CLAUDE_EXE });
+    const asked: string[] = [];
+    const windows = {
+      ...computer,
+      realpath: (path: string) => {
+        if (path === CLAUDE_EXE) return computer.realpath(path);
+        asked.push(path);
+        return new Promise<string>(() => {});
+      },
+    };
+    const agents = new Map(
+      (["claude", "opencode"] as const).map((kind) => [
+        kind as string,
+        {
+          kind,
+          look: async (): Promise<AgentLook> => ({
+            ...{ found: true, signedIn: true, needs: "runs", tooOld: "1.0.0" },
+            ...(kind === "opencode" && { program: opencode }),
+          }),
+        } as unknown as AgentAdapter,
+      ]),
+    );
+    const env = { USERPROFILE: PROFILE, APPDATA: `${PROFILE}AppData\\Roaming` };
+    const { work, clock, entry } = setUpWork({ platform: "win32", windows, agents, env });
+    const looked = work.lookAll();
+    await until(() => expect(asked).toHaveLength(2));
+    clock.advance(WINDOWS_COPY_MS);
+    await until(() => {
+      for (const agent of ["claude", "opencode"]) expect(entry(agent).state).not.toBe("looking");
+    });
+    await looked;
+    for (const agent of ["claude", "opencode"]) {
+      expect(entry(agent)).toMatchObject({ state: "ready", programNeeds: "runs" });
+      expect(entry(agent)).not.toHaveProperty("updateCommand");
+      expect(entry(agent)).not.toHaveProperty("checkFailed");
+    }
+  });
+
+  it("#8657: the command to copy names the `.cmd` of a program npm installed, and is the plain one for any other", async () => {
+    const npm = `${PROFILE}AppData\\Roaming\\npm\\node_modules\\`;
+    const byNpm = await windowsWork(
+      windowsComputer({
+        claude: `${npm}@anthropic-ai\\claude-code\\bin\\claude.exe`,
+        codex: `${npm}@openai\\codex\\bin\\codex.exe`,
+      }),
+    );
+    expect(byNpm.entry("claude").signInCommand).toBe("claude.cmd auth login");
+    expect(byNpm.entry("codex").signInCommand).toBe("codex.cmd login");
+    const other = await windowsWork(windowsComputer({ claude: CLAUDE_EXE, codex: CODEX_EXE }));
+    expect(other.entry("claude").signInCommand).toBe("claude auth login");
+    expect(other.entry("codex").signInCommand).toBe("codex login");
+  });
+
+  it("#5684: a PATH folder that answers slowly still ends in not found, never in a check that timed out", async () => {
+    let asked = 0;
+    const isFile = () => {
+      asked += 1;
+      return new Promise<boolean>((resolve) => void clock.after(6_000, () => resolve(false)));
+    };
+    const files = { isFile, real: async () => undefined, head: async () => undefined };
+    const adapter = new CodexAdapter({
+      version: "0.0.0",
+      host: { platform: "win32", arch: "x64", files },
+    });
+    const { work, clock, entry } = setUpWork({
+      platform: "win32",
+      windows: windowsComputer({}),
+      env: { Path: "\\\\gone\\tools" },
+      agents: new Map([["codex", adapter]]),
+    });
+    const looked = work.lookAll();
+    for (let step = 0; step < 4; step += 1) {
+      await settle();
+      clock.advance(6_000);
+    }
+    await looked;
+    expect(asked).toBe(2);
+    expect(entry("codex")).toMatchObject({ state: "not-found" });
+    expect(entry("codex")).not.toHaveProperty("checkFailed");
+  });
+
   it("#2108: starts the .exe a session would start, directly, for each agent and a named subscription", async () => {
     const windows = windowsComputer({ claude: CLAUDE_EXE, codex: CODEX_EXE });
     const { cwd, env, stand, call, entry, addSubscription } = await windowsWork(windows);

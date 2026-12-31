@@ -3,13 +3,19 @@
 // or the Wi-Fi. The host turns it on (`backgroundEngineLetIn`); once the engine says a phone can get
 // in, the row that makes its code takes this card's place.
 import type { BackgroundEngine, BackgroundEngineAnswer, LetInWay } from "@clawtrate/core";
-import { useId, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import { BACKGROUND_WORDS, drawnOf } from "../background-engine.ts";
 import { FailedNote } from "../BackgroundEngine.tsx";
 import { useBridge } from "../bridge.tsx";
 import { askedAgain, KEY_WORDS, MakeNewKey, type KeyStop } from "../EngineKey.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { problemLine, tailscaleLine, WIFI_WORDS } from "../ThisMacPhone.tsx";
+import {
+  OpenTailscale,
+  tailscaleOpener,
+  problemLine,
+  tailscaleLine,
+  WIFI_WORDS,
+} from "../ThisMacPhone.tsx";
 
 const W = BACKGROUND_WORDS.phonesIn;
 const HERE = "this Mac";
@@ -19,13 +25,7 @@ export function letInFailedWords(way: LetInWay, answer: BackgroundEngineAnswer):
   if (answer.kind === "done" || answer.kind === "changed") return null;
   if (answer.kind === "busy" || answer.kind === "refused") return answer.message;
   if (answer.kind === "not-let-in") {
-    if ("tailscale" in answer) {
-      const line = tailscaleLine(answer.tailscale, HERE);
-      // Unlike the phone sheet, this card has no button to open Tailscale.
-      return answer.tailscale === "no-https"
-        ? `${line} Turn them on in Tailscale's admin console, then press Try again.`
-        : line;
-    }
+    if ("tailscale" in answer) return tailscaleLine(answer.tailscale, HERE);
     if (answer.wifi.kind !== "no-key") return problemLine(answer.wifi, HERE);
     const { why, again }: KeyStop = answer.wifi;
     if (why === "gone") return W.keyGone;
@@ -79,6 +79,49 @@ export function LetPhonesIn({
   const words = failed && letInFailedWords(shown, failed);
   const help = failed && letInHelp(shown, failed, wifiOff);
   const busy = press !== null && failed === null;
+  const reason =
+    shown === "tailscale" && failed?.kind === "not-let-in" && "tailscale" in failed
+      ? failed.tailscale
+      : undefined;
+  const open = tailscaleOpener(reason, bridge);
+  useEffect(() => {
+    if (!open || typeof window === "undefined") return;
+    const { gatewayId: engineId, target, hello } = bridge.getState().connection;
+    if (typeof engineId !== "string") return;
+    let live = true;
+    const current = () => {
+      const c = bridge.getState().connection;
+      return (
+        live &&
+        !running.current &&
+        c.status === "connected" &&
+        c.gatewayId === engineId &&
+        c.target === target &&
+        c.hello === hello
+      );
+    };
+    const look = () => {
+      if (!current()) return;
+      void bridge.invoke({ type: "phoneTailscaleLook", engineId }).then(
+        (answer) => {
+          if (current() && answer.kind === "looked" && answer.available === true) {
+            if (
+              typeof document !== "undefined" &&
+              document.activeElement?.closest('[data-testid="let-phones-in"]')
+            )
+              button.current?.focus();
+            setPress((now) => (now === press ? null : now));
+          }
+        },
+        () => {},
+      );
+    };
+    window.addEventListener("focus", look);
+    return () => {
+      live = false;
+      window.removeEventListener("focus", look);
+    };
+  }, [bridge, open, press]);
   const letIn = (by: LetInWay) => {
     if (running.current) return;
     running.current = true;
@@ -125,6 +168,7 @@ export function LetPhonesIn({
         </div>
         <InfoCard id={info}>{W.info[shown]}</InfoCard>
         <FailedNote failed={words === null ? null : { words }}>
+          {open && <OpenTailscale key={reason} open={open} busy={busy} />}
           {help === "wifi" && (
             <button
               type="button"

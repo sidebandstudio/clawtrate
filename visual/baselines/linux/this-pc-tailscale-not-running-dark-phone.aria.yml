@@ -23,7 +23,8 @@
     - button "About With Tailscale"
     - text: Connects from anywhere when it uses Tailscale too.
     - button "Try again"
-    - alert: Tailscale isn't running on this PC. Open it, then press Try again.
+    - alert: Tailscale isn't running on this PC.
+    - button "Open Tailscale"
     - button "Have a secure address?"
   - region "Paired devices":
     - heading "Paired devices" [level=4]

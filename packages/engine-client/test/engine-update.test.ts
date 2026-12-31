@@ -989,6 +989,20 @@ describe("through the session", () => {
   });
 });
 
+it("#8111: an update waiting on a helper goes ahead as soon as the team holds its task", () => {
+  const s = stand();
+  s.tasks("queued");
+  s.updates.update(false);
+  expect(s.calls).toEqual([]);
+  s.store.update((state) => ({
+    ...state,
+    tasksByBot: {
+      ada: state.tasksByBot.ada!.map((task) => ({ ...task, teamHeld: true as const })),
+    },
+  }));
+  expect(s.calls.map((call) => call.kind)).toEqual(["engine.update"]);
+});
+
 it("#8164: a released app can still check and start an update against a newer engine", async () => {
   const s = stand();
   s.welcome("new-start", "0.2.258");

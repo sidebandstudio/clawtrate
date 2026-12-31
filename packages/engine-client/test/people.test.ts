@@ -43,6 +43,22 @@ it("#3617: no build shows the people of a shared engine, and the engine lists no
   expect(owner.client.state).not.toHaveProperty("people");
 });
 
+it("#7154: the shell tells the owner when the first teammate joins, even without a people list", async () => {
+  const shared = await engine([], { people: true });
+  const owner = await peer(shared.address);
+  await until(owner.client, (state) => state.discovery.botsRead != null);
+  expect(owner.client.state.hasTeam).toBe(false);
+  const { code } = (await owner.client.call("person.invite", { name: "Sam", role: "member" })) as {
+    code: string;
+  };
+  const sam = await peer(shared.address, { pair: { code, name: "Sam's phone" } });
+  await until(sam.client, (state) => state.discovery.botsRead != null);
+  expect(sam.client.state.hasTeam).toBe(true);
+  expect(sam.client.state).not.toHaveProperty("people");
+  await until(owner.client, (state) => state.hasTeam === true);
+  expect(owner.client.state).not.toHaveProperty("people");
+});
+
 it("#3617: the owner reads who is here, gives a role, and removes someone, each told to the page at once", async () => {
   const shared = await engine([], { people: true });
   const owner = await peer(shared.address, { people: true });

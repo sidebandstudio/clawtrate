@@ -142,7 +142,10 @@ export function visibleItems(transcript: Transcript): SavedItem[] {
     transcript.runs.filter((run) => !isTerminal(run.state)).map((run) => run.id),
   );
   const kept: SavedItem[] = [];
-  for (const item of transcript.items) {
+  // Of a chat being read back, its newest part: what is kept has nothing missing between.
+  const { items, gapBefore } = transcript;
+  const from = gapBefore === undefined ? 0 : items.findIndex(({ id }) => id === gapBefore);
+  for (const item of from < 0 ? [] : items.slice(from)) {
     if (item.role !== "user" && item.role !== "assistant") continue;
     if (item.gatewayEvent || item.sessionNotice || item.skillNote || item.engineLine) continue;
     // A bot's message in the person's place (another bot's, a check-in's) is never kept as theirs.

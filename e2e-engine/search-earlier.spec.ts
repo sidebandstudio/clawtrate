@@ -14,7 +14,7 @@ import {
 import { seedBot, seedTask } from "./seed.ts";
 import { openViewer, sendFrom } from "./viewer.ts";
 
-test("#6505: Search reads earlier pages and opens the latest reply past the limit despite a saved place", async ({
+test("#6505: Search reads earlier pages, past what a chat shows at once too, and the latest reply is one press away despite a saved place", async ({
   page,
 }) => {
   const engine = await startScriptEngine();
@@ -67,12 +67,11 @@ test("#6505: Search reads earlier pages and opens the latest reply past the limi
     await expect(birch).toHaveAttribute("aria-current", "true");
     await search(page, "PEBBLE");
     await rows(page).filter({ hasText: "Seven PEBBLE stones" }).click();
-    await expect(palette(page)).toContainText("earlier than");
-    const latest = rows(page).filter({ hasText: "Open the task at its latest" });
-    await expect(latest).toBeVisible();
-    await expect(transcript(page).getByText("Seven PEBBLE stones", { exact: true })).toHaveCount(0);
-    await latest.click();
+    // #5979: older than the 200 messages a chat shows at once, and opened in its place all the same.
     await expect(palette(page)).toHaveCount(0);
+    const pebble = transcript(page).getByText("Seven PEBBLE stones", { exact: true });
+    await expect(pebble).toBeInViewport();
+    await page.getByTestId("jump-latest").click();
     await expect(transcript(page).getByText("Entry 110", { exact: true })).toBeInViewport();
     await expect(transcript(page).locator("[data-message]").last()).toBeInViewport();
     await expect(page.getByTestId("jump-latest")).toHaveCount(0);

@@ -40,6 +40,6 @@
   - status
   - alert:
     - paragraph: No one answered in time.
-    - paragraph: That code is used up. Make a new one on that computer.
+    - paragraph: That code is used up. On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code.
   - button "Where do I get one?"
   - button "Connect"

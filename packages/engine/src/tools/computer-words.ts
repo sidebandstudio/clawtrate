@@ -5,7 +5,7 @@ import { data } from "../situation.ts";
 /**
  * What the computer tool and its view say when they can't go on, to the bot and in its action's
  * card. `host` is the engine's own computer as its sentences name it (`computerNames`): a
- * sentence is read on any device, so it never says "this Mac". With no name it says the bot's.
+ * named computer can be elsewhere. The timeout is a fixed reply for the bot to pass on unchanged.
  */
 export function computerWords(host?: string) {
   const name = data(host ?? "") || undefined;
@@ -16,6 +16,7 @@ export function computerWords(host?: string) {
     display: `${It} has no available display.`,
     inUse: `${It} is already in use.`,
     failed: `${It} couldn't carry out that action.`,
+    "check-timeout": "This Mac didn't answer in time. Try again.",
     accessibility: `Clawtrate needs Accessibility access on ${it}.`,
     recording: `Clawtrate needs Screen Recording access on ${it}.`,
     noHost: `Computer use is unavailable on ${it}.`,
@@ -73,16 +74,24 @@ export function computerWords(host?: string) {
   };
 }
 
+/** `inUse` for who may be told which bot has it. `asks`: that one waits for an answer. */
+export const usedByBot = (bot: string, asks: boolean, host?: string): string =>
+  `${data(bot)} is using ${data(host ?? "") || "the bot's computer"}. ` +
+  `${asks ? "Answer or stop" : "Stop"} ${data(bot)} first.`;
+
 export type ComputerWords = ReturnType<typeof computerWords>;
 
 export function typedCount({ count, unsure }: Typed) {
   return `${unsure ? "at least " : ""}${count} ${count === 1 ? "character" : "characters"}`;
 }
 
+export const typingStopped = (typed: Typed) => `Typing stopped after ${typedCount(typed)}.`;
+
 const heldBecause = {
   slow: "System Settings didn't answer in time",
   dialog: "a prompt needed your answer",
   person: "someone was using the Mac",
+  "check-timeout": "the Mac didn't answer in time",
   behind: "the app wasn't in front",
   "own-window": "it could have reached Clawtrate's own window",
   setup: "the bot needed a new screenshot",

@@ -1434,6 +1434,34 @@ describe("steps", () => {
     const line = lineOf(callFromStep(stepOf(recorded(done)), ended));
     expect([line.verb, line.object]).toEqual(["Read", "a.ts"]);
   });
+
+  it("#8972: reads an ACP agent's search of files as that, not as a search of the web", () => {
+    const updates = new TurnUpdates("u");
+    const call = { toolCallId: "c1", title: "grep", kind: "search" };
+    updates.apply({ sessionUpdate: "tool_call", ...call, status: "pending", rawInput: {} });
+    const searching = updates.apply({
+      ...{ sessionUpdate: "tool_call_update", ...call, status: "in_progress" },
+      rawInput: { pattern: "TODO", path: "src" },
+    });
+    const running = callFromStep(stepOf(recorded(searching)), working);
+    expect(lineOf(running).running).toBe("Using grep");
+    const done = updates.apply({
+      ...{ sessionUpdate: "tool_call_update", toolCallId: "c1", title: "TODO" },
+      status: "completed",
+    });
+    const line = lineOf(callFromStep(stepOf(recorded(done)), ended));
+    expect([line.kind, line.object, line.detail]).toEqual(["tool", "grep", "TODO"]);
+  });
+
+  it("#8973: says why an ACP agent's step failed", () => {
+    const failed = new TurnUpdates("u").apply({
+      ...{ sessionUpdate: "tool_call", toolCallId: "c1", title: "a.ts", kind: "edit" },
+      status: "failed",
+      content: [{ type: "content", content: { type: "text", text: "oldString not found" } }],
+    });
+    const line = lineOf(callFromStep(stepOf(recorded(failed)), ended));
+    expect([line.outcome, line.detail]).toEqual(["failed", "oldString not found"]);
+  });
 });
 
 describe("approvals", () => {
@@ -1687,6 +1715,13 @@ describe("the shell and the connection", () => {
     subscriptions: [],
   });
   const read = { gatewayId: "engine", target: 1, connectedAt: 7 };
+
+  it("#8669: the original owner's app knows when the engine gains or loses a team even with People hidden", () => {
+    const alone = foldShell(initialState, shell("Garden"), read);
+    const shared = foldShell(alone, { ...shell("Garden"), you: { owner: true, you: true } }, read);
+    expect(shared.hasTeam).toBe(true);
+    expect(foldShell(shared, shell("Garden"), read).hasTeam).toBe(false);
+  });
 
   it("#4315: carries when each action was allowed beside the actions, and nothing from an engine that keeps no times", () => {
     const frame = shell("Garden");
@@ -3771,6 +3806,23 @@ describe("a routine's message", () => {
       undefined,
     ]);
     expect(items[1]?.blocks).toEqual([{ kind: "text", text }]);
+  });
+
+  it("#6703: a line for several missed days carries how many, the first and why, and leaves out what it can't read", () => {
+    const row = { role: "system", checkInId: "c1", status: "whole", text: "Missed" };
+    const fields = { kind: "routine-missed", name: "A_B", dueAt: 9, timeZone: "UTC", wallAt: 9 };
+    const gap = { sinceWallAt: 5, days: 3, why: "closed" };
+    const events = [gap, { sinceWallAt: "5", days: -1, why: "off" }].map((more, i) =>
+      event("message.sent", {
+        ...{ ...row, messageId: `s${i}`, ordinal: i + 1 },
+        missedRun: { ...fields, ...more },
+      }),
+    );
+    const items = transcriptOf("t1", applyEvents(empty, events), 5).items;
+    expect(items.map((item) => item.missedRun)).toEqual([
+      { ...fields, routineId: "c1", ...gap },
+      { ...fields, routineId: "c1" },
+    ]);
   });
 
   it("#3612: a missed run uses its recorded fields alone and an older row keeps its words", () => {

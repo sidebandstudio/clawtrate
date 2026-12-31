@@ -31,7 +31,8 @@ import {
 } from "./bots/record.ts";
 import { keepLeadOnly } from "./bots/lead-only.ts";
 import { withTeamChats } from "./bots/team-chat.ts";
-import { shellBotTeams } from "./bots/teams.ts";
+import { heldForTeam, teamHoldsTask } from "./bots/team-stop.ts";
+import { anyHelperPaused, shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
 import {
   bindConnectionSubject,
@@ -51,6 +52,8 @@ import { broughtFrom, markLines, othersIn, shellImport, type Product } from "./i
 import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
+import type { AwakeTime } from "./turns/awake.ts";
+import { keepAwakeAt } from "./turns/state.ts";
 import { HIDDEN_QUESTION } from "./turns/still-asks.ts";
 import { MESSAGE_SETTLED } from "./turns/settle.ts";
 import { keepWriters } from "./import/writers.ts";
@@ -174,6 +177,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
     row.refused_kind === "new-messages" ||
     row.refused_kind === "bot-kept" ||
     row.refused_kind === "undo-blocked" ||
+    row.refused_kind === "undo-rules-full" ||
     row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
     row.refused_kind === "week-limit" ||
@@ -225,6 +229,8 @@ export class EngineRecord {
   >();
   /** The models an agent's program lists on another computer (`MachineHub.models`). */
   modelsThere: ModelsThere = () => undefined;
+  /** How long this computer was awake: what the runner and a restart hold a run's time limit to. */
+  awake: AwakeTime | undefined;
   /** The chat service checks current links, rights and expiry inside the archive decision. */
   serviceChoices?: StateView["serviceChoices"];
   /** Set where computers can bring bots: only their open links know it. */
@@ -752,21 +758,22 @@ export class EngineRecord {
    * asking. `but` leaves out one turn to see whether another holds the restart.
    */
   turnsRunning(but = ""): boolean {
-    return (
-      this.#db
-        .prepare(
-          `SELECT 1 FROM turns WHERE status IN ('queued', 'running') AND id <> ?
+    const turns = this.#db.prepare(
+      `SELECT task_id FROM turns WHERE status IN ('queued', 'running') AND id <> ?
              AND NOT (status = 'queued' AND (works_on IS NOT NULL
                OR EXISTS (SELECT 1 FROM meta WHERE key = 'asks-turn:' || turns.id)))
              AND NOT (
                EXISTS (SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
                  AND kind = 'question')
                AND NOT EXISTS (SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
-                 AND (kind <> 'question' OR ${HIDDEN_QUESTION})))
-           LIMIT 1`,
-        )
-        .get(but) !== undefined
+                 AND (kind <> 'question' OR ${HIDDEN_QUESTION})))`,
     );
+    if (!anyHelperPaused(this.#db)) return turns.get(but) !== undefined;
+    // A held start and the messages behind it all survive the restart.
+    const state = this.#state(this.#db);
+    for (const row of turns.iterate(but))
+      if (!teamHoldsTask(state, String(row.task_id))) return true;
+    return false;
   }
 
   /**
@@ -839,6 +846,11 @@ export class EngineRecord {
   keepLastLook(botId: string, look: string | null): void {
     if (look === null) forgetLastLook(this.#db, botId);
     else writeMeta(this.#db, lastLookOf(botId), look);
+  }
+
+  /** Keeps how long this computer had been awake as the running turn first began. */
+  keepAwakeAt(turnId: string, at: number): void {
+    keepAwakeAt(this.#db, turnId, at);
   }
 
   /** What couldn't be looked at of a bot's files, to be looked at again (`finishLate`); null for none. */
@@ -1223,6 +1235,11 @@ export class EngineRecord {
       {
         db: this.#db,
         commitInside: (command, alsoInside) => this.#commit(command, alsoInside),
+        // Avoid walking task ancestry when no helper is paused. Rechecked just before turn.begin.
+        held: (effect) =>
+          effect.kind === "turn.start" &&
+          anyHelperPaused(this.#db) &&
+          this.view((state) => heldForTeam(state, String(effect.payload.turnId))),
         onQueued: (wake) => {
           this.#wakers.add(wake);
           return () => this.#wakers.delete(wake);
@@ -1276,6 +1293,7 @@ export class EngineRecord {
       this.modelsThere,
       this.pendingDrafts,
       this.movingBots,
+      this.awake,
     );
     if (this.serviceChoices) state.serviceChoices = this.serviceChoices;
     if (this.chatArriving) state.chatArriving = this.chatArriving;
@@ -1292,7 +1310,12 @@ export class EngineRecord {
       this.#accessExpiry.schedule();
     if (privateAnswer) this.holdPrivateAnswer?.(privateAnswer);
     if (result.committed) this.#announce(result.events);
-    if (queued) for (const wake of [...this.#wakers]) wake();
+    // Resume releases a pending effect without enqueuing another. Stop can remove the last one.
+    if (
+      queued ||
+      result.events.some(({ kind }) => kind === "botTeam.pauseChanged" || kind === "turn.cancelled")
+    )
+      for (const wake of [...this.#wakers]) wake();
     return result;
   }
 

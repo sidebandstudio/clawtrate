@@ -61,6 +61,8 @@ import {
   keepInstruction,
   sentAgain,
 } from "./turns/again-kept.ts";
+import type { AwakeTime } from "./turns/awake.ts";
+import { leftOutOf } from "./turns/left-out.ts";
 import { repeatsAnswer } from "./turns/repeats-answer.ts";
 import { writtenFrom } from "./tools/written.ts";
 import {
@@ -78,7 +80,7 @@ import {
   latestAttempt,
   queueTurn,
   refreshTask,
-  STOPPED_UNGIVEN,
+  stoppedUngivenIn,
   toRequest,
   TURN_PROJECTORS,
   turnView,
@@ -585,10 +587,12 @@ const SQL_WORK_OF = `SELECT messages.via, messages.person_id,
                    AND role = 'owner' AND removed_at IS NULL))) AS holds
            FROM messages WHERE id = ? AND work IS NOT NULL`;
 const SQL_SPEAKER = `SELECT person_id, ${allowedNow("messages")} AS allowed FROM messages WHERE id = ?`;
+const HANDED = "(SELECT handed_at FROM messages WHERE id = ?2)";
 // The turn's own message, every person's message in the turns given, and all its bot was given late:
-// with its message, by the mark they share (`SQL_LATE_REPLIES`); an answer that came back to a call
-// of these turns and was given to a retry's call (`handoff.take`); and one a call waited for. Oldest
-// first, each reply a call waited for at the end, under the id of the task that gave it.
+// with its message, by the mark they share (`SQL_LATE_REPLIES`), and what was left out there
+// (`turns/left-out.ts`); an answer that came back to a call of these turns and was given to a
+// retry's call (`handoff.take`); and one a call waited for. Oldest first, each reply a call waited
+// for at the end, under the id of the task that gave it.
 const SQL_WORDS_OF = `SELECT id, ${whose("id = ?2")} AS person_id,
              ${allowedNow("messages")} AS allowed, by_client,
              id <> ?2 AND turn_id IS NULL AS late, ${PRESSED} AS pressed, ordinal,
@@ -597,10 +601,10 @@ const SQL_WORDS_OF = `SELECT id, ${whose("id = ?2")} AS person_id,
              FROM messages
            WHERE task_id = ?1 AND (id = ?2
              OR (role = 'person' AND turn_id IN (SELECT value FROM json_each(?3)))
-             OR (${givenLate("messages")} AND handed_at IS NOT NULL
-               AND (handed_at = (SELECT handed_at FROM messages WHERE id = ?2)
-                 OR from_task IN (SELECT task_id FROM handoffs WHERE tool = 'message_bot'
-                   AND source_turn_id IN (SELECT value FROM json_each(?3))))))
+             OR (${givenLate("messages")} AND (handed_at = ${HANDED} OR id IN ${leftOutOf("?2")}
+               OR (handed_at IS NOT NULL
+                 AND from_task IN (SELECT task_id FROM handoffs WHERE tool = 'message_bot'
+                   AND source_turn_id IN (SELECT value FROM json_each(?3)))))))
            UNION ALL SELECT task_id, person_id, ${allowedNow("handoffs")}, 0, 1, 0, NULL,
              ${UNKNOWN_REPLY}, NULL FROM handoffs
            WHERE reply_back = ${REPLY_GIVEN} AND source_turn_id IN (SELECT value FROM json_each(?3))
@@ -702,7 +706,7 @@ const SQL_WRITERS = `SELECT id, ${WHOSE} AS person_id, person_id AS sent_by, ${P
            FROM messages WHERE id IN (SELECT value FROM json_each(?))`;
 const SQL_MEMBERS_IN = `SELECT ${WHOSE} AS person_id FROM messages WHERE task_id = ?1
              AND ${allowedNow("messages")} = 'operate' AND NOT ${PRESSED}
-             AND (?2 = 0 OR NOT ${STOPPED_UNGIVEN})
+             AND (?2 = 0 OR NOT ${stoppedUngivenIn("?1")})
            UNION SELECT person_id FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
              AND ${allowedNow("handoffs")} = 'operate'`;
@@ -722,12 +726,12 @@ const SQL_USES_OWNERS = `SELECT 1 FROM connection_grants AS g
 const SQL_LINES_GOING_ON = "SELECT id, task_id, text FROM messages WHERE id >= ? AND id < ?";
 const SQL_LINK_REACH = `SELECT link.value AS link FROM tasks
              JOIN messages ON messages.task_id = tasks.id AND ${PERSON_WROTE}
-               AND messages.handed_to_json IS NULL AND NOT ${STOPPED_UNGIVEN}
+               AND messages.handed_to_json IS NULL AND NOT ${stoppedUngivenIn("?1")}
              JOIN json_each(messages.links_json) AS link
-           WHERE tasks.id = ? AND tasks.bot_id = ? AND tasks.archived_at IS NULL
+           WHERE tasks.id = ?1 AND tasks.bot_id = ?2 AND tasks.archived_at IS NULL
              AND NOT EXISTS (SELECT 1 FROM bots WHERE bots.id = tasks.bot_id
                AND bots.status = 'removed')
-             AND json_extract(link.value, '$.taskId') = ?`;
+             AND json_extract(link.value, '$.taskId') = ?3`;
 // A link on the copy of a message handed to another bot never reached this task's bot: nothing to tell.
 const SQL_UNTOLD_UNLINKS = `SELECT messages.id, link.value AS link FROM messages
              JOIN json_each(messages.links_json) AS link
@@ -746,7 +750,7 @@ const SQL_UNTOLD_LINES = `SELECT id FROM messages AS line
  * Reads the state rows; it has no way to write them. `pendingMail`: the live calls waiting on an
  * email's card, by its request's id, which name the account the card itself doesn't. `modelsThere`:
  * what the programs on other computers list, as those said last. `pendingDrafts`: as `pendingMail`,
- * of a draft's card.
+ * of a draft's card. `awake`: how long this computer was awake.
  */
 export function stateView(
   db: DatabaseSync,
@@ -758,6 +762,7 @@ export function stateView(
     { turnId: string; botId: string; connectionId: string }
   > = new Map(),
   movingBots: ReadonlySet<string> = new Set(),
+  awake?: AwakeTime,
 ): StateView {
   const turns = turnView(db);
   const beganWith = (taskId: string): string | null => {
@@ -767,6 +772,7 @@ export function stateView(
   return {
     modelsThere,
     movingBots,
+    awake,
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
     },

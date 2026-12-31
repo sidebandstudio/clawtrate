@@ -105,6 +105,33 @@ describe("help.check", () => {
     });
   });
 
+  it("#5684: a launcher Clawtrate can't start is said beside not-found, also while the next look runs, and never beside another state", async () => {
+    let state: ShellAgent["state"] = "not-found";
+    const server = await serve(testRecord(), {
+      programs: {
+        list: () => [{ ...row("codex", state), launcherRefused: true }],
+        signInOf: () => ({
+          state: state === "looking" ? "not-found" : state,
+          signingIn: false,
+          lastSignIn: null,
+        }),
+        subscribe: () => () => {},
+        followed: () => {},
+        endSignInsBy: () => {},
+      },
+    });
+    const peer = await owner(server.port);
+    const refused = async () => {
+      const answer = (await read(peer, { botId: "bot-1" })) as { agents: Frame[] };
+      return answer.agents[0]!.launcherRefused;
+    };
+    expect(await refused()).toBe(true);
+    state = "looking";
+    expect(await refused()).toBe(true);
+    state = "not-signed-in";
+    expect(await refused()).toBeUndefined();
+  });
+
   it("#1649: Check again looks at the bot's program again and answers once that look ends", async () => {
     const record = testRecord();
     let state: "not-signed-in" | "ready" = "not-signed-in";

@@ -65,7 +65,7 @@ export interface EngineProcessOptions<Port> {
    * A restart found the engine holding its record closed (`EngineHeld`): true starts it again at
    * once, which tries again; false leaves it down for the app to leave. Without it, it stays down.
    */
-  held?(held: Omit<EngineHeld, "type" | "code">): boolean;
+  held?(held: Omit<EngineHeld, "type" | "code">): boolean | Promise<boolean>;
   clock?: EngineClock;
 }
 
@@ -132,8 +132,9 @@ export class EnginePortTakenError extends Error {
  * The engine didn't start: it holds its record closed, as it was before this version changed it
  * (`failing`; as this version changed it where the copy is gone), or unchanged for want of a copy
  * (`no-copy`), or as it was found where it can't read or change a file it needs (`blocked`), or it
- * had no room to change it or to put it back (`no-space`). Told apart from a start still under way
- * and from an engine that can't be reached by this code alone.
+ * had no room to change it or to put it back (`no-space`), or a newer version opened it
+ * (`too-new`). Told apart from a start still under way and from an engine that can't be reached by
+ * this code alone.
  */
 export class EngineHeldError extends Error {
   readonly code = "HELD";
@@ -146,9 +147,11 @@ export class EngineHeldError extends Error {
         ? `The engine failed to start after changing its record, and ${held.copyGone ? "could not put it back" : "put it back"}.`
         : why === "no-space"
           ? "The engine had no room to change its record or to put it back."
-          : why === "blocked"
-            ? `The engine is staying closed.${held.reason === undefined ? "" : ` ${held.reason}`}`
-            : "The engine could not keep a copy of its record before changing it.",
+          : why === "too-new"
+            ? "A newer version of Clawtrate opened the record."
+            : why === "blocked"
+              ? `The engine is staying closed.${held.reason === undefined ? "" : ` ${held.reason}`}`
+              : "The engine could not keep a copy of its record before changing it.",
     );
     this.name = "EngineHeldError";
     this.why = why;
@@ -162,7 +165,7 @@ const isHeld = (data: unknown): data is EngineHeld => {
   return (
     failed?.type === "failed" &&
     failed.code === "HELD" &&
-    ["failing", "no-copy", "blocked", "no-space"].includes(failed.why!) &&
+    ["failing", "no-copy", "blocked", "no-space", "too-new"].includes(failed.why!) &&
     whole(failed.failures) &&
     whole(failed.needed) &&
     whole(failed.free) &&
@@ -276,7 +279,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     let taken: number | undefined;
     /** Why the engine holds its record closed, when this start found it so. */
     let heldWhy: EngineHeld | undefined;
-    void exited.then(() => {
+    void exited.then(async () => {
       if (child?.process === forked) child = null;
       up = null;
       clearWork();
@@ -294,7 +297,8 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       }
       // Nor one that found it held: it would only hold again, so the person is asked.
       if (heldWhy !== undefined) {
-        if (options.held?.({ why: heldWhy.why, ...heldFields(heldWhy) }) === true) start();
+        const again = await options.held?.({ why: heldWhy.why, ...heldFields(heldWhy) });
+        if (again && stopping === null && child === null) start();
         return;
       }
       // Unasked: again, in the same home with a secret of its own, after a wait that grows to a
@@ -598,6 +602,9 @@ export function heldDetail(
   held: Omit<EngineHeld, "type" | "code">,
   platform: NodeJS.Platform = process.platform,
 ): string {
+  if (held.why === "too-new") {
+    return "These chats need a newer Clawtrate. Open the newer copy or install the latest version.";
+  }
   if (held.why === "no-space") {
     return "Not enough space to update your chats. Free up some space, then try again. Your chats are safe.";
   }
@@ -628,25 +635,38 @@ export function heldDetail(
 }
 
 /**
- * Says the engine holds its record closed, and why. True for "Try again", the default, which
- * starts it again and so tries again; the other button, which Esc and a close box press too, is
- * false.
+ * Only "Try again" starts this copy again. If only a newer one can read the chats,
+ * wait for the download page to open before the app exits.
  */
-export function tryAgainWhenHeld(
+export async function tryAgainWhenHeld(
   dialog: StartFailureDialog,
   held: Omit<EngineHeld, "type" | "code">,
   platform: NodeJS.Platform = process.platform,
-): boolean {
+  openExternal?: (url: string) => Promise<void>,
+): Promise<boolean> {
+  const newer = held.why === "too-new";
   const choice = dialog.showMessageBoxSync({
     type: "error",
     title: START_FAILED,
     message: START_FAILED,
     detail: heldDetail(held, platform),
-    buttons: ["Try again", quitWord(platform)],
+    buttons: [newer ? "Get latest version" : "Try again", quitWord(platform)],
     defaultId: 0,
     cancelId: 1,
   });
-  return choice === 0;
+  if (choice !== 0) return false;
+  if (!newer) return true;
+  const page = "https://clawtrate.dev/download/";
+  try {
+    if (openExternal) {
+      await openExternal(page);
+      return false;
+    }
+  } catch {
+    // The browser couldn't open. Leave an address the person can use.
+  }
+  dialog.showErrorBox(START_FAILED, `Get the latest version of Clawtrate at ${page}`);
+  return false;
 }
 
 /**
@@ -659,6 +679,7 @@ export async function startSayingWhy<T>(
   start: () => Promise<T>,
   dialog: StartFailureDialog,
   leaving: () => boolean,
+  openExternal?: (url: string) => Promise<void>,
 ): Promise<T | null> {
   for (;;) {
     try {
@@ -667,7 +688,8 @@ export async function startSayingWhy<T>(
       if (leaving()) return null;
       console.error(`[engine] ${error instanceof Error ? error.message : String(error)}`);
       if (error instanceof EngineHeldError) {
-        if (!tryAgainWhenHeld(dialog, error.held) || leaving()) return null;
+        const again = await tryAgainWhenHeld(dialog, error.held, process.platform, openExternal);
+        if (!again || leaving()) return null;
         continue;
       }
       if (!(error instanceof EnginePortTakenError)) {

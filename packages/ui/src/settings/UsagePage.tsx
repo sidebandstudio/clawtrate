@@ -987,6 +987,7 @@ export function PlanLimits({
         name,
         provider: account.provider,
         status: planStatus(account),
+        refused: account.launcherRefused,
         windows: live.length > 0 ? live : windows,
         none,
         noReading: noReadingYet(account.provider),

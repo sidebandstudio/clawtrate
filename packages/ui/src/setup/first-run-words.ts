@@ -77,6 +77,37 @@ export const AGENT_FACTS: Readonly<
   },
 };
 
+/**
+ * Whether an install's command is npm's on a Windows PC, which comes with Node.js. Only `npm.cmd`
+ * says so: up to v0.2.243 an engine on a Mac or Linux gave a line that starts with `npm` too.
+ */
+export const usesNpm = (command: string): boolean => /^npm\.cmd /u.test(command);
+
+/** Whether an install's command is for Windows' PowerShell: the row says nothing else of its system. */
+export const onWindows = (command: string | null): boolean =>
+  command !== null && (usesNpm(command) || /\| iex$/u.test(command));
+
+/** Above its command on Windows: which program it is, for one whose maker has a desktop app too. */
+export const NOT_THE_APP: Partial<Record<EngineAgentKind, string>> = {
+  claude:
+    "Clawtrate uses Claude Code, not the Claude desktop app. Run this in PowerShell, then press Check again.",
+  codex:
+    "Clawtrate uses Codex, not the ChatGPT desktop app. Run this in PowerShell, then press Check again.",
+};
+
+/**
+ * An agent that isn't there and whose row leads with its command: Claude Code, Codex and OpenCode on
+ * Windows. The pages of the first two offer a desktop app first, which Clawtrate doesn't use.
+ * OpenCode's is a list of loose files, which no look finds where a person unpacks them.
+ */
+export const leadsWithCommand = (
+  row: Pick<EngineAgent, "agent" | "state" | "canInstall" | "installCommand">,
+): boolean =>
+  (row.agent in NOT_THE_APP || row.agent === "opencode") &&
+  row.state === "not-found" &&
+  !row.canInstall &&
+  onWindows(row.installCommand);
+
 /** Agents with a separate setup row when the engine cannot start the next step. */
 export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
 
@@ -155,14 +186,19 @@ export const FIRST_RUN_WORDS = {
   didntUpdate: (name: string) => `${name} didn't update.`,
   brokeUpdating: (name: string) => `${name} didn't update, and now it doesn't start.`,
   updateByHand: "Run this command in Terminal, then press Check again.",
+  updateInPowerShell: "Run this in PowerShell to update it, then press Check again.",
+  /** On Windows, once Check again found the same copy as before, not updated. */
+  oldCopyFirst:
+    "Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.",
   /**
    * Once bots run on OpenCode 2, this becomes "Homebrew installed this copy, so it updates there."
    * with `brew upgrade opencode` under Other ways.
    */
   homebrewAhead:
     "Homebrew installed this copy, and it now only has OpenCode 2, which can't run a bot yet.",
-  updateYourself: (name: string, version: string) =>
-    `Clawtrate can't update this copy of ${name}. Update it to version ${version} the way you installed it, then press Check again.`,
+  /** `later`: any later version will do too. */
+  updateYourself: (name: string, version: string, later = false) =>
+    `Clawtrate can't update this copy of ${name}. Update it to version ${version}${later ? " or later" : ""} the way you installed it, then press Check again.`,
   ready: "Ready",
   needsPlan: "Needs a paid plan",
   setUp: "Set up",
@@ -192,12 +228,29 @@ export const FIRST_RUN_WORDS = {
   install: (name: string) => `Install ${name}`,
   get: (name: string) => `Get ${name}`,
   cantInstall: (where: string, _maker: string) => `Clawtrate can't install it on ${where}.`,
+  /** On Windows, in its place where a launcher of the program's name is there and can't be started. */
+  cantStartCopy: (name: string, where: string, maker: string) =>
+    `Clawtrate found ${name} on ${where} but can't start this copy. Install ${name} from ${maker}, then press Check again.`,
+  /** The same right above the command that installs it, whose own line says the rest. */
+  cantStartFound: (name: string, where: string) =>
+    `Clawtrate found ${name} on ${where} but can't start this copy.`,
   didntInstall: (name: string) => `${name} didn't finish installing.`,
   /** Another copy of the app or another engine started it. */
   beingInstalled: (name: string) => `${name} is being installed already.`,
   otherWays: "Other ways",
   runCommand: (maker: string, shell: string) =>
     `Run ${maker}'s command in ${shell}, then press Check again.`,
+  /** In its place for npm's command (`usesNpm`): this, `nodeSite`, then `afterNode`. */
+  needsNode: "If you don't have Node.js, install it from",
+  nodeSite: "nodejs.org",
+  afterNode: (maker: string) =>
+    `first. Then run ${maker}'s command in PowerShell and press Check again.`,
+  /**
+   * On Windows, once Check again found nothing: Clawtrate keeps the PATH it was started with. There
+   * `computer` is "this PC", and elsewhere that computer's name, or "your computer".
+   */
+  openAgain: (computer: string) =>
+    `If you just installed it, quit Clawtrate${computer === "this PC" ? "" : ` on ${computer}`} and open it again.`,
   /** OpenCode's own sign-in, which takes any provider. */
   anotherProvider: (_shell: string) => "After signing in to another provider, press Check again.",
   slow: "Installing is taking longer than usual.",
@@ -286,6 +339,7 @@ export const FIRST_RUN_WORDS = {
   cantAnswer: (bot: string) => `${bot} can't answer yet`,
   notSignedInOn: (name: string, where: string) => `${name} isn't signed in on ${where}.`,
   notOn: (name: string, where: string) => `${name} isn't on ${where}.`,
+  cantStartOn: (name: string, where: string) => `Clawtrate can't start ${name} on ${where}.`,
   // Its agent ready since: the turn can go again.
   readyOn: (name: string, where: string) => `${name} is ready on ${where}.`,
   // Settings' row that opens the page again, and its end once the first run is past.
@@ -302,16 +356,19 @@ export const FIRST_RUN_WORDS = {
 export const UPDATE_WITH_GET = {
   updateByHand: "After the update, press Check again.",
   homebrewAhead: "Homebrew offers OpenCode 2, but bots need OpenCode 1.",
-  updateYourself: (name: string, version: string) =>
-    `Clawtrate can't update this copy of ${name} to version ${version}.`,
+  updateYourself: (name: string, version: string, later = false) =>
+    `Clawtrate can't update this copy of ${name} to version ${version}${later ? " or later" : ""}.`,
 };
 
 /**
  * Under an agent to set up, on the first-run page and in Settings' Providers: the account it takes
- * and, once the engine has looked (`where`), that it isn't on the computer.
+ * and, once the engine has looked (`where`), that it isn't on the computer, or can't be started
+ * there (`refused`).
  */
-export function toSetUp(agent: EngineAgentKind, where?: string): string {
-  return `${AGENT_FACTS[agent].needs}.${where === undefined ? "" : ` ${FIRST_RUN_WORDS.notHere(where)}`}`;
+export function toSetUp(agent: EngineAgentKind, where?: string, refused = false): string {
+  const { needs } = AGENT_FACTS[agent];
+  if (where === undefined) return `${needs}.`;
+  return `${needs}. ${refused ? `Clawtrate can't start the copy on ${where}.` : FIRST_RUN_WORDS.notHere(where)}`;
 }
 
 /** An open row's step, with what `toSetUp` said before for the one that needs a paid plan. */

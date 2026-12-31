@@ -14,7 +14,7 @@
   - textbox "Setup code"
   - button "Paste"
   - status
-  - text: Where to get the code In Clawtrate on the other computer, use Connect a phone or computer to make and copy a code. No Clawtrate there yet? Get it at clawtrate.dev.
+  - text: Where to get the code On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code. No Clawtrate there yet? Get it at clawtrate.dev.
   - group:
     - text: Other ways
     - button "Over SSH For a server, or a computer you already use with ssh."

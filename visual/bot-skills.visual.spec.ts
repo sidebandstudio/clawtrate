@@ -4,6 +4,8 @@
 // Save and Remove; and Remove's Undo. The fixture's engine keeps the skills in memory
 // (apps/desktop/src/fixture/skills.ts); its agent program's skills are added here, as reported.
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { SKILL_NEEDS_CHECK } from "../packages/core/src/index.ts";
+import { olderEngine } from "./feature-update-helpers.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import { holdFrames, onEngine, releaseFrames } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
@@ -358,6 +360,25 @@ for (const size of skillSizes)
 for (const size of skillSizes)
   test.describe(`failed skill removals at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
+
+    test("#8666: a bot editor without computer access sees why Remove must wait and keeps the skill", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PANE}&skills=own`, "dark");
+      await onEngine(page);
+      await olderEngine(page, "removeBotSkill", SKILL_NEEDS_CHECK, false);
+      await skillsOf(page)
+        .getByRole("button", { name: /^disk-report/ })
+        .click();
+      const skill = page.getByTestId("skill-page");
+      await skill.getByRole("button", { name: "Remove" }).click();
+      const alert = skill.getByRole("alert");
+      await expect(alert).toContainText("The engine on this Mac needs an update");
+      await expect(alert.getByRole("button")).toHaveCount(0);
+      await expect(skill.getByRole("textbox", { name: "Instructions" })).toBeVisible();
+      await settle(page);
+      await expect(alert).toHaveScreenshot(`skill-remove-needed-dark-${size.name}.png`);
+    });
 
     test("#2112: the bot's skill rows show failed removals after Off and Delete", async ({
       page,

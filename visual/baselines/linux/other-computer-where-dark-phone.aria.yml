@@ -14,7 +14,7 @@
   - textbox "Setup code"
   - button "Paste"
   - status
-  - text: Clawtrate is open on that computer In Connect a phone or computer, press Make a code, then Copy code. You can sign in to it over SSH No code needed. Clawtrate connects for you.
+  - text: Clawtrate is open on that computer On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code. You can sign in to it over SSH No code needed. Clawtrate connects for you.
   - button "Connect over SSH"
   - group: Other ways
   - button "Connect" [disabled]

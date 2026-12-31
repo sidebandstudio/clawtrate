@@ -250,16 +250,27 @@ if (args[0] === "serve") {
         "#3348: without a clear answer about a prompt nothing goes in",
         async () => {
           show(USUAL);
+          const starts = () => readFileSync(join(folder, "started"), "utf8");
+          await picture();
           for (const says of ["unknown", "recordin", " ", "silent"]) {
             for (const action of says === "silent" ? [enter] : every) {
-              await picture();
+              const before = starts();
               prompt(says);
-              expect(await does(action), says).toEqual({ status: "failed" });
-              rmSync(join(folder, "prompt"));
+              try {
+                expect(await does(action), says).toEqual({ status: "failed" });
+                expect(starts()).toBe(before);
+                expect(inputs()).toEqual([]);
+              } finally {
+                // A refusal closes the driver and discards its picture. Leave the
+                // next case a fresh one even when this assertion failed.
+                rmSync(join(folder, "prompt"), { force: true });
+                await picture();
+              }
+              expect(starts()).toBe(before + "driver\n");
             }
           }
-          expect(inputs()).toEqual([]);
-          await picture();
+          expect(await does(enter)).toEqual(sent);
+          expect(inputs()).toEqual([{ name: "press_key", key: "enter", modifiers: [] }]);
         },
         60_000,
       );

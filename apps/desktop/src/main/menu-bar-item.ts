@@ -1,9 +1,16 @@
 import type { ComputerActivity } from "@clawtrate/engine";
-import { Menu, nativeImage, Tray } from "electron";
+import { app, Menu, nativeImage, Tray } from "electron";
+import { deviceMenus, type DeviceChoice } from "./device-menu.ts";
 import { MENU_BAR_IMAGE } from "./menu-bar-image.ts";
 import { computerMenuTemplate, menuBarTemplate, type MenuBar } from "./menu-bar.ts";
 
-function createTray() {
+function createTray(icon: string) {
+  if (process.platform === "win32") {
+    const tray = new Tray(icon);
+    tray.setToolTip("Clawtrate");
+    tray.on("click", () => tray.popUpContextMenu());
+    return tray;
+  }
   const image = nativeImage.createFromBuffer(Buffer.from(MENU_BAR_IMAGE[1], "base64"));
   image.addRepresentation({ scaleFactor: 2, buffer: Buffer.from(MENU_BAR_IMAGE[2], "base64") });
   image.setTemplateImage(true);
@@ -16,9 +23,15 @@ type Actions = Parameters<typeof menuBarTemplate>[1] & {
 };
 
 /** One item for the app. The local session can start before there is a window or a usual menu. */
-export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: () => void) {
+export function createMenuBarItem(
+  icon: string,
+  windowVisible: () => boolean,
+  sessionEnded: () => void,
+) {
   let tray: Tray | undefined;
   let usual: { bar: MenuBar; actions: Actions } | undefined;
+  let device: DeviceChoice | null = null;
+  let dockOrigin: string | undefined;
   let current: ComputerActivity | null = null;
   let shown: string | undefined;
   let shownStop: (() => void) | undefined;
@@ -40,15 +53,24 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
 
   function refresh() {
     if (quitting) return;
+    if (process.platform === "darwin" && dockOrigin !== device?.origin) {
+      try {
+        app.dock?.setMenu(Menu.buildFromTemplate(deviceMenus("darwin", device, []).dock));
+        dockOrigin = device?.origin;
+      } catch {
+        // A Dock failure must leave the menu bar and its Stop action available.
+      }
+    }
     try {
       // A visible window can be showing a different bot or another machine.
       const actor = current && (current.kind === "bot" || !windowVisible()) ? current : null;
-      if (!actor && !usual) return remove();
+      if (!actor && !usual && !device) return remove();
       if (open) return;
       // Two successive sessions can show the same name but have different Stop actions.
-      const next = JSON.stringify([usual?.bar, actor]);
+      const next = JSON.stringify([usual?.bar, actor, device?.origin]);
       if (next === shown && actor?.stop === shownStop) return;
-      const lines = usual ? menuBarTemplate(usual.bar, usual.actions) : [];
+      const usualLines = usual ? menuBarTemplate(usual.bar, usual.actions) : [];
+      const lines = deviceMenus(process.platform, device, usualLines).tray;
       // In a menu that stayed open, Stop is for whichever session has the Mac by then.
       const stop = () => (shownMenu === menu ? current : actor)?.stop();
       // In a menu that stayed open, a press does what it says, while a bot still has the Mac.
@@ -68,8 +90,9 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
         // macOS closes the menu before it carries out the line the person chose in it.
         setImmediate(refresh);
       });
-      tray ??= createTray();
-      tray.setTitle(usual?.bar.count ?? "", { fontType: "monospacedDigit" });
+      tray ??= createTray(icon);
+      if (process.platform === "darwin")
+        tray.setTitle(usual?.bar.count ?? "", { fontType: "monospacedDigit" });
       tray.setContextMenu(menu);
       shown = next;
       shownStop = actor?.stop;
@@ -85,8 +108,9 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
   }
 
   return {
-    show(bar: MenuBar | null, actions: Actions) {
+    show(bar: MenuBar | null, actions: Actions, choice: DeviceChoice | null) {
       if (quitting) return;
+      device = choice;
       usual = bar ? { bar, actions } : undefined;
       refresh();
     },

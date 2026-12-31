@@ -22,11 +22,14 @@ export const botTeamsOf = (shell: Shell): BotTeam[] | undefined =>
     // An engine from before the choice says none: its bots talk through the lead.
     route: team.route ?? "lead",
     chatKey: team.chatId,
-    members: team.members.map(({ botId, role, removedName, unreachable }): BotTeamMember => ({
-      ...{ botId, role },
-      ...(removedName !== undefined && { removed: removedName }),
-      ...(unreachable && { unreachable }),
-    })),
+    members: team.members.map(
+      ({ botId, role, removedName, unreachable, paused }): BotTeamMember => ({
+        ...{ botId, role },
+        ...(removedName !== undefined && { removed: removedName }),
+        ...(unreachable && { unreachable }),
+        ...(paused && { paused }),
+      }),
+    ),
   }));
 
 /** What the shell says of a task that is a chat of a team. */

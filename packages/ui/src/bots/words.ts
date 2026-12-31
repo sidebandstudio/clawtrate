@@ -206,7 +206,7 @@ export function stateWord(
   if (computer !== undefined && account.status === "unchecked")
     return { tone: "warn", word: uncheckedLine(account) };
   if (computer !== undefined && account.status === "not-found")
-    return { tone: "warn", word: `Not on ${computer}` };
+    return { tone: "warn", word: notThere(account, computer) };
   if (account.status === "missing" || account.status === "not-found")
     return { tone: "warn", word: "Needs sign-in" };
   if (account.type === "token" && account.status === "expired")
@@ -235,6 +235,16 @@ export function uncheckedLine(account: GatewayAccount): string {
 export const uncheckedAgent = (account: GatewayAccount): string =>
   ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider);
 
+/** On the engine, an account whose agent's program wasn't found on `computer`, or can't be started. */
+export const notThere = (account: GatewayAccount, computer: string): string =>
+  `${account.launcherRefused ? "Can't start" : "Not"} on ${computer}`;
+
+/** On the engine, whether `agent` is there and can't be started: kept through a look, as its row isn't. */
+export const cantStart = (accounts: readonly GatewayAccount[], agent: string): boolean =>
+  accounts.some(
+    (each) => each.provider === agent && each.status === "not-found" && each.launcherRefused,
+  );
+
 /** An agent with nothing but free models of its own, which nobody chose yet. */
 export const NOT_SET_UP = "Not set up";
 
@@ -257,7 +267,7 @@ export const stillLooking = (account: GatewayAccount): boolean => account.status
 export function engineState(account: GatewayAccount, computer: string): string | null {
   if (stillLooking(account)) return "Checking…";
   if (account.status === "unchecked") return uncheckedLine(account);
-  if (account.status === "not-found") return `Not on ${computer}`;
+  if (account.status === "not-found") return notThere(account, computer);
   if (account.programNeeds === "runs") return "Needs an update";
   if (account.programUntried !== undefined)
     return `Version ${account.programUntried} doesn't work yet`;
@@ -358,7 +368,9 @@ export function engineCreateLine(
   if (needsSignIn(programOnly(chosen))) return signedOut;
   const own = ownProblem(chosen);
   if (chosen.status === "not-found" || own === "not-found")
-    return `${agent} isn't on ${computer}, so it can't run this bot.`;
+    return chosen.launcherRefused
+      ? `Clawtrate can't start ${agent} on ${computer}, so it can't run this bot.`
+      : `${agent} isn't on ${computer}, so it can't run this bot.`;
   if (chosen.status === "unchecked") return uncheckedLine(chosen);
   if (chosen.freeModels === "offered")
     return `${agent} isn't set up on ${computer}, so it can't run this bot.`;

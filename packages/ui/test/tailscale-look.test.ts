@@ -30,6 +30,7 @@ const { create, act } = createRequire(import.meta.url)(
   act(work: () => Promise<void> | void): Promise<void>;
 };
 
+const openApp = vi.hoisted(() => vi.fn(async () => true));
 const openCertificates = vi.hoisted(() => vi.fn(async () => true));
 let sent: BridgeCommand[];
 let reply: () => Promise<unknown>;
@@ -37,6 +38,7 @@ vi.mock("../src/bridge.tsx", () => {
   const bridge = {
     info: { kind: "desktop", version: "test" },
     openTailscaleCertificates: openCertificates,
+    openTailscaleApp: openApp,
     invoke: (command: BridgeCommand) => {
       sent.push(command);
       return reply();
@@ -501,3 +503,29 @@ it("#8540: returning from Tailscale checks certificates without making a code", 
   });
   expect(sent).toHaveLength(2);
 });
+
+it.each(["not-running", "not-signed-in"] as const)(
+  "#8792: when Tailscale is %s the phone sheet opens the app and returning only checks availability",
+  async (reason) => {
+    const browser = new EventTarget();
+    vi.stubGlobal("window", browser);
+    openApp.mockClear();
+    const certificates = openCertificates.mock.calls.length;
+    await show("sheet", pc({ ...off, available: false, reason }));
+    const press = tree!.root
+      .findAllByType("button")
+      .find((each) => text(each) === "Open Tailscale");
+    await act(() => (press!.props.onClick as () => Promise<void>)());
+    expect(openApp).toHaveBeenCalledTimes(1);
+    expect(openCertificates).toHaveBeenCalledTimes(certificates);
+    await act(() => {
+      browser.dispatchEvent(new Event("focus"));
+    });
+    await show("sheet", pc(off));
+    expect(all()).not.toContain("Open Tailscale");
+    await act(() => {
+      browser.dispatchEvent(new Event("focus"));
+    });
+    expect(sent).toEqual(Array(2).fill({ type: "phoneTailscaleLook", engineId: ENGINE }));
+  },
+);

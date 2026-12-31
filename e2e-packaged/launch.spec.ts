@@ -29,12 +29,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
 import { appScripts, appsProblem, holdsLiteral } from "../apps/desktop/packaging/app-scripts.ts";
+import { PUSH_SENDER_URL } from "../apps/desktop/packaging/beta-files.ts";
 import { fuseMismatches } from "../apps/desktop/packaging/fuse-check.ts";
 import { checkUniversal } from "../apps/desktop/packaging/mac-slices.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { applicationMenu, type MenuShortcut } from "../apps/desktop/src/main/application-menu.ts";
-import { SLOW_START_MS, STARTING_TITLE } from "../apps/desktop/src/main/starting-window.ts";
+import { SLOW_START_MS } from "../apps/desktop/src/main/starting-window.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
@@ -270,7 +271,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // shown, `setBadge` gives it the number of
   // unread tasks for the dock badge, `storageWritten` says that the page changed what it keeps, and
   // nothing of what, `onChatLink` hears each Clawtrate link the main process
-  // validated, never the raw link, `onMenuShortcut` hears a menu choice, `onStatePatch` hears
+  // validated, never the raw link, `onConnectDevice` hears a request for a device code,
+  // `onMenuShortcut` hears a menu choice, `onStatePatch` hears
   // what changed in the state since the last one sent, `onThermalState` reports the thermal state, `onLowPower` whether Low Power Mode is on,
   // `onDifferentiateColor` whether macOS asks for more than colour,
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
@@ -305,6 +307,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "notifications",
     "onAppSetting",
     "onChatLink",
+    "onConnectDevice",
     "onDifferentiateColor",
     "onDraftCopyState",
     "onFullScreen",
@@ -316,6 +319,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "onThermalState",
     "onWindowMenuKey",
     "openPicture",
+    ...(process.platform === "darwin" || WINDOWS ? ["openTailscaleApp"] : []),
     "openTailscaleCertificates",
     "pasteSetupLink",
     "platform",
@@ -1027,6 +1031,13 @@ test("#6292: the Mac app's own engine carries the sender its build was given, an
   expect(scripts.filter((text) => text.includes("push.clawtrate.dev"))).toEqual([]);
 });
 
+test("#8605: a package made outside a release doesn't hold the address a release notifies through", () => {
+  const resources = WINDOWS ? "resources" : "Contents/Resources";
+  const scripts = appScripts(join(realpathSync(APP), resources, "app.asar"));
+  expect(scripts).not.toEqual([]);
+  expect(scripts.filter((text) => text.includes(PUSH_SENDER_URL))).toEqual([]);
+});
+
 test("a package made with CLAWTRATE_APPS=off has an engine without apps, and its window shows none", async () => {
   test.skip(!appsAskedOff(process.env.CLAWTRATE_APPS), "Only for a package made with apps off");
   const resources = WINDOWS ? "resources" : "Contents/Resources";
@@ -1363,7 +1374,7 @@ test("#311: denying the first edit on Windows leaves the file unchanged and tell
   await withCopy(task.dir, [], () => {}, task.send);
 });
 
-test("#5901: a long start shows the small window first, then a chat with every reply in it", async () => {
+test("#5901: a long start keeps to the app's one window, then has a chat with every reply in it", async () => {
   test.setTimeout(150_000);
   // An engine that changes its record keeps closed for a while, longer than a start may take unsaid.
   expect(CLOSED_MS).toBeGreaterThan(SLOW_START_MS);
@@ -1402,8 +1413,8 @@ test("#5901: a long start shows the small window first, then a chat with every r
       } finally {
         record.close();
       }
-      // On a busy Mac the small window can come and go between two looks at Chromium.
-      // Hold this copy at its read of the previous migration attempt until we see the window.
+      // Hold this copy at its read of the previous migration attempt for longer than a start may take
+      // unsaid.
       // Removing the pipe and closing the writer leaves it with no previous attempt.
       if (!WINDOWS) {
         const path = join(home, ATTEMPT_FILE);
@@ -1434,7 +1445,10 @@ test("#5901: a long start shows the small window first, then a chat with every r
     async (opened) => {
       port = opened;
       try {
-        await expect.poll(titles, { timeout: 20_000, intervals: [100] }).toContain(STARTING_TITLE);
+        await expect.poll(titles, { timeout: 20_000 }).toEqual(["Clawtrate"]);
+        // The logo comes up in that window. It is no page, and neither is there one beside it.
+        await sleep(SLOW_START_MS + 1_000);
+        expect(await titles()).toEqual(["Clawtrate"]);
       } finally {
         releaseMigration();
       }

@@ -158,7 +158,7 @@
         - button "Edit" [disabled]
         - button "Forget" [disabled]
     - heading "Otto remembers" [level=4]
-    - paragraph: Only Otto sees these.
+    - paragraph: Clawtrate gives these only to Otto, except the ones you share.
     - list:
       - listitem:
         - text: Memory text

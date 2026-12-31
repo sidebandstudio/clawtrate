@@ -42,6 +42,7 @@
           - button "Copy"
           - link "Open the page":
             - /url: https://auth.example.test/codex/device-made-up-page-5e1
+          - button "Cancel"
           - status: Waiting for you to enter the code
   - paragraph: You're set.
   - button "Set up your first bot"

@@ -1,0 +1,14 @@
+- dialog "Connect a phone or computer":
+  - heading "Connect a phone or computer" [level=2]
+  - button "Close"
+  - img "QR code of the setup code"
+  - paragraph: Scan this with Clawtrate on your iPhone
+  - paragraph: It leads to desk-pc.pictures-only.ts.net, a Tailscale name. Expires at 5:45 PM.
+  - paragraph: For another computer, press Copy code and paste it in Clawtrate there.
+  - button "Copy code"
+  - status
+  - button "Make a new code"
+  - text: Don't have the app?
+  - link "Get it on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show TestFlight code"

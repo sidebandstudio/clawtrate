@@ -5,7 +5,7 @@ import { UnansweredError } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { ProgramNeedsError, programNeedsLine } from "../find.ts";
 import { refuseUntried, TRIED } from "../tried.ts";
-import type { AgentTransport, ProgramExit } from "../transport.ts";
+import { ProgramEndedError, type AgentTransport, type ProgramExit } from "../transport.ts";
 import type { InitializeParams } from "./protocol/InitializeParams.ts";
 import type { InitializeResponse } from "./protocol/InitializeResponse.ts";
 
@@ -82,7 +82,7 @@ export class Rpc {
     this.#unsubscribe = [
       transport.onFrame((frame) => this.#receive(frame, handlers)),
       transport.onExit((exit) => {
-        this.#end(new Error("the Codex process ended"));
+        this.#end(new ProgramEndedError("the Codex process ended"));
         try {
           handlers.exit(exit);
         } catch {
@@ -202,12 +202,16 @@ export function isFrom(oldest: string, userAgent: unknown): boolean {
   return order > 0 || (order === 0 && early === undefined);
 }
 
+/** The version in what Codex calls itself; undefined when none can be read there. */
+export const versionIn = (userAgent: unknown): string | undefined =>
+  /^[^/]*\/(\d\S*)/u.exec(String(userAgent))?.[1];
+
 /**
  * Refuses, for a bot that asks before changes, the Codex that calls itself `userAgent` when its
  * version is later than any tried (`TRIED`) or can't be read.
  */
 export function refuseUntriedCodex(userAgent: unknown): void {
-  const version = /^[^/]*\/(\d\S*)/u.exec(String(userAgent))?.[1];
+  const version = versionIn(userAgent);
   if (version === undefined)
     throw new ProgramNeedsError(programNeedsLine("Codex", "version"), "version");
   refuseUntried("Codex", version, [TRIED.codex], true);

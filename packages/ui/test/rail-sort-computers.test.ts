@@ -76,6 +76,7 @@ function RailOnState() {
     ...{ tasksByBot: state.tasksByBot, discovery: state.discovery, connection: state.connection },
     ...{ catchingUp: false, selection, onePane: false, inert: false, interactive: true },
     ...{ sidebar: state.sidebar, onOpen() {}, onShowList() {}, onShowWaiting: () => false },
+    onShowCard() {},
     ...{ onOpenSettings() {}, onNewBot() {} },
   });
 }

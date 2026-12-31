@@ -122,7 +122,8 @@ describe("a wait for a yes, in words", () => {
   it.each(ENDS)("#4124: a wait that %s says so on the setup code's sheet", (ended, line) => {
     expect(connectProblem({ kind: "not-let-in", ended }, "this Mac")).toEqual({
       line,
-      reason: "That code is used up. Make a new one on that computer.",
+      reason:
+        "That code is used up. On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code.",
     });
   });
 

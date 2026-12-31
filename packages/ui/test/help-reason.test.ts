@@ -100,13 +100,13 @@ it("#6495: the panel says the reason the engine recorded, and what to do next", 
   const free = (error: Partial<RunError>, manage = true) =>
     saidOf(stateOf([failed("r", { kind: "usage-limit", free: true, ...error })], "r", { manage }));
   expect(free({}).line).toBe("This run reached the limit for free models.");
-  expect(free({}).instead).toBe("Try again later or choose a model from another provider.");
+  expect(free({}).fix).toBe("model");
   const until = NOW + 60 * 60_000;
-  expect(free({ resetsAt: until }, false).instead).toBe(
-    `The limit lasts until ${untilWords(until, NOW)}. Try again later.`,
+  expect(free({ resetsAt: until }, false).line).toContain(
+    `The limit lasts until ${untilWords(until, NOW)}.`,
   );
   // A reset that has passed is no limit any more.
-  expect(free({ resetsAt: NOW }, false).instead).toBe("Try again later.");
+  expect(free({ resetsAt: NOW }, false).line).toBe(free({}).line);
   // Someone who can't change the bot is told who can.
   const theirs = stateOf([failed("r", { rules: true })], "r", { manage: false });
   expect(sheet(theirs)).not.toContain(">Open Rules</button>");
@@ -227,4 +227,19 @@ it("#6495: an incomplete chat record cannot replace a confirmed sign-in or model
     state.transcripts.chat!.runs = [failed("r", { kind: null })];
     expect(saidOf(state)).toEqual(confirmed);
   }
+});
+
+it("#8618: Get help offers Change model at a free model limit only while this person can act", () => {
+  const run = failed("r", { kind: "usage-limit", free: true, resetsAt: NOW + 60_000 });
+  const state = stateOf([run]);
+  expect(sheet(state)).toContain('data-testid="help-attempt-fix"');
+  expect(sheet(state)).toContain("Change model");
+  expect(sheet(state)).toContain("The limit lasts until");
+  expect(sheet(stateOf([run], "r", { manage: false }))).not.toContain(
+    'data-testid="help-attempt-fix"',
+  );
+  const readOnly = { ...state, connection: { ...state.connection, onlyReads: true as const } };
+  expect(sheet(readOnly)).not.toContain('data-testid="help-attempt-fix"');
+  expect(saidOf(readOnly).line).toContain("The limit lasts until");
+  expect(saidOf({ ...state, bots: [] }).fix).toBeUndefined();
 });

@@ -27,7 +27,7 @@
 - region "studio":
   - button "Back to Computers": Computers
   - heading "studio" [level=3]
-  - text: studio shows a new key Clawtrate checks a computer's key before it signs in, and this isn't the one it knows. If a new key was made on studio, make a setup code there and paste it here. If not, another computer may be answering at its address, so don't connect. Key changed
+  - text: studio shows a new key Clawtrate checks a computer's key before it signs in, and this isn't the one it knows. If a new key was made on studio, get a new setup code. On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code. If no new key was made, another computer may be answering at its address, so don't connect. Key changed
   - button "Paste a setup code"
   - button "Remove studio from This Mac…"
   - status

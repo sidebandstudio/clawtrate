@@ -364,6 +364,16 @@ describe("New bot on the engine", () => {
       expect(create(form({ choice: "legacy" }))).not.toContain("disabled");
     });
 
+    it("#8632: a person without permission sees who can enable free models and can still pick a paid model", () => {
+      const blocked = form({ model: free.id, canSetUp: false }, standard);
+      expect(blocked).toContain("Only the owner can enable free models.</p>");
+      expect(blocked).not.toContain(">Enable free models</button>");
+      expect(create(blocked)).toContain("disabled");
+      expect(create(form({ model: standard.id, canSetUp: false }, standard))).not.toContain(
+        "disabled",
+      );
+    });
+
     it("#6461: naming a free model also waits, and someone who cannot enable it can still choose another", () => {
       const html = form({ model: free.id, canSetUp: false }, standard);
       expect(html).toContain("Only the owner");
@@ -731,6 +741,19 @@ describe("New bot on the engine", () => {
         expect(before).not.toContain('data-value="opencode:work"');
         expect(after).toContain('data-value="opencode:work"');
       }
+    });
+
+    it("#5741: so has a Claude Code too old for any bot, and it says nothing of older chats", () => {
+      const claude = { ...CLAUDE, status: "ok", programNeeds: "runs" as const };
+      const named = { ...claude, id: "claude:work", label: "Work", title: "Work" };
+      const row = { ...oldRow("runs"), agent: "claude" as const };
+      const html = draw({ engine: true }, [CODEX, claude, named], { engineAgents: [row] });
+      const [before, after, ...more] = html.split('data-testid="agent-update"') as string[];
+      expect(more).toEqual([]);
+      expect(before).toContain('data-value="claude:claude"');
+      expect(after).toContain('data-value="claude:work"');
+      expect(after).toContain(">Update<");
+      expect(html).not.toContain("Any chats you had");
     });
 
     it("#5658: Update stands once under each of those lines, and only there", () => {

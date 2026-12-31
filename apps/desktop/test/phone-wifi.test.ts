@@ -25,6 +25,7 @@ import { freePort, heldAfter } from "../../../packages/engine/test/socket.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   addressHost,
+  backgroundTailscaleLook,
   phoneWifiCode,
   phoneWifiHost,
   type OwnerCalls,
@@ -35,6 +36,8 @@ import { startHostRuntime } from "../src/host/runtime.ts";
 import {
   answerPhoneWifiCommand,
   openTailscaleCertificates,
+  openTailscaleApp,
+  tailscaleApp,
 } from "../src/main/phone-wifi-commands.ts";
 
 const SECRET = "owner-secret-3b9e-4c1d-8a2f-6e0b-77d4";
@@ -360,7 +363,7 @@ function tailscaleEngineOf(answers: Record<string, () => unknown>) {
   const connection = (change: Record<string, unknown>) => {
     state.connection = { ...state.connection, ...change } as ClawtrateState["connection"];
   };
-  return { engine, calls, paired, connection, window };
+  return { engine, calls, paired, connection, window, state, owner };
 }
 
 const tailscaleCode = { type: "phoneTailscaleCode", engineId: ENGINE_ID } as const;
@@ -1284,4 +1287,46 @@ it("#8540: only the app can open Tailscale’s certificate page and a failed lau
   expect(open.mock.calls).toEqual([["https://login.tailscale.com/admin/dns"]]);
   open.mockRejectedValueOnce(new Error("Unavailable"));
   expect(await openTailscaleCertificates(true, open)).toBe(false);
+});
+
+it("#8792: only the app opens the installed Tailscale client and a failed launch is reported", async () => {
+  const open = vi.fn(async (_path: string) => "");
+  const installed = () => tailscaleApp("darwin", {});
+  expect(await openTailscaleApp(false, open, installed)).toBe(false);
+  expect(await openTailscaleApp(true, open, () => undefined)).toBe(false);
+  expect(open).not.toHaveBeenCalled();
+  expect(await openTailscaleApp(true, open, installed)).toBe(true);
+  expect(open.mock.calls).toEqual([["/Applications/Tailscale.app"]]);
+  open.mockResolvedValueOnce("Missing");
+  expect(await openTailscaleApp(true, open, installed)).toBe(false);
+  const inspect = (path: string) => ({
+    isDirectory: () => !path.endsWith(".exe"),
+    isFile: () => path.endsWith(".exe"),
+    isSymbolicLink: () => false,
+  });
+  const env = { ProgramFiles: "C:\\Program Files" };
+  expect(tailscaleApp("win32", env, inspect)).toBe(
+    "C:\\Program Files\\Tailscale\\tailscale-ipn.exe",
+  );
+  expect(tailscaleApp("win32", { ProgramFiles: "." }, inspect)).toBeUndefined();
+  expect(
+    tailscaleApp("win32", env, (path) => ({ ...inspect(path), isSymbolicLink: () => true })),
+  ).toBeUndefined();
+});
+
+it("#8792: a background session can only read availability on this computer while it is shown", async () => {
+  const { state, owner, connection, calls } = tailscaleEngineOf({
+    "tunnel.look": () => ({ tunnel: { available: true, on: false, host: "private.example" } }),
+  });
+  connection({ scopes: ["read"] });
+  const device = { state, call: owner.call };
+  const refused = { kind: "failed", reason: "refused" };
+  expect(await backgroundTailscaleLook(device, ENGINE_ID, "other")).toEqual(refused);
+  expect(await backgroundTailscaleLook(device, "other", "other")).toEqual(refused);
+  expect(calls).toEqual([]);
+  expect(await backgroundTailscaleLook(device, ENGINE_ID, ENGINE_ID)).toEqual({
+    kind: "looked",
+    available: true,
+  });
+  expect(calls).toEqual([["tunnel.look", {}]]);
 });

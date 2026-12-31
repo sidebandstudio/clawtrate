@@ -5,16 +5,18 @@
 
 import {
   gatewayStamp,
+  MEMORY_FORMAT_UPDATE,
   type ConnectionState,
   type MemoryEntry,
   type MemoryFile,
   type MemoryItems,
   type MemoryUnread,
 } from "@clawtrate/core";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
 import { NextDraft } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { featureUpdate } from "../feature-update.tsx";
 import { machineName } from "../format.ts";
 import type { FolderWords } from "../live.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
@@ -23,6 +25,7 @@ import { PageAction } from "../settings/parts.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { BotNotes, NotePage } from "./BotNotes.tsx";
 import { EMPTY_IMPORT, ImportNotes } from "./ImportNotes.tsx";
+import { NoteSharing, type ShareFocus } from "./NoteSharing.tsx";
 import { PREVIEW_CONTEXT } from "./context-preview.ts";
 import { ContextPreview } from "./ContextPreview.tsx";
 import { noteMemoryChanged, useMemoryChanges } from "./memory-changes.ts";
@@ -35,6 +38,7 @@ import {
   memoryGroups,
   memorySourceParts,
   OPENING_CHAT,
+  memoryWriterFor,
   profileOffLine,
   readingTurns,
   readsFromHere,
@@ -49,7 +53,6 @@ import {
   type MemoryNames,
 } from "./memory-groups.ts";
 import {
-  engineTooOld,
   memoryEdits,
   notPutBack,
   sameItem,
@@ -116,6 +119,7 @@ export function useMemoryItems({
   slotOf,
   nextDraft,
   changedLine,
+  activity,
   onList,
 }: {
   connection: ConnectionState;
@@ -128,6 +132,8 @@ export function useMemoryItems({
   slotOf: (draft: Draft) => (next: (was: Draft | null) => Draft | null) => void;
   /** Said over an edit whose item changed meanwhile. */
   changedLine: string;
+  /** A run can change what the bot remembers without a press in this window. */
+  activity?: string;
   /** Each list as it is read; null when it couldn't be. */
   onList?: (list: MemoryItems | null) => void;
 }) {
@@ -135,6 +141,8 @@ export function useMemoryItems({
   const state = useClawtrateState();
   const notices = useActionRunner(announce);
   const editor = useRef<HTMLTextAreaElement>(null);
+  const [missingShares, setMissingShares] = useState<MemoryItems["missingShares"]>();
+  const [shareTeams, setShareTeams] = useState<string[]>([]);
   const [items, setItems] = useState<MemoryEntry[] | null>(null);
   const [canImport, setCanImport] = useState(false);
   // Preview context replaces the list. Keep the selection and Undo here for this bot and machine.
@@ -164,14 +172,36 @@ export function useMemoryItems({
   const { profileRev } = connection;
   const online = connection.status === "connected";
   const canEdit = online && connection.canManage;
+  // Re-read shares after a roster change or a visit to another window.
+  const roster =
+    botId === null
+      ? ""
+      : state.botTeams
+          ?.filter((team) => team.members.some((m) => m.botId === botId))
+          .map((team) => team.id + ":" + team.revision)
+          .join(",");
+  useEffect(() => {
+    if (!visible || !online || !roster) return;
+    const refresh = () => setRevision((v) => v + 1);
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [visible, online, roster]);
   // A missing folder keeps every change shown but unusable, and the page says why.
   const locked = busy || !!missingFolder;
+  const botNames = useMemo(
+    () => new Map(state.bots.map((bot) => [bot.id, bot.name])),
+    [state.bots],
+  );
+  const titles = useMemo(() => {
+    const byKey = new Map<string, string>();
+    for (const tasks of Object.values(state.tasksByBot))
+      for (const { key, title } of tasks) if (!byKey.has(key)) byKey.set(key, title);
+    return byKey;
+  }, [state.tasksByBot]);
   const names: MemoryNames = {
-    bot: (id) => state.bots.find((bot) => bot.id === id)?.name ?? null,
-    task: (id) =>
-      Object.values(state.tasksByBot)
-        .flat()
-        .find((task) => task.key === id)?.title ?? null,
+    person: memoryWriterFor(state),
+    bot: (id) => botNames.get(id) ?? null,
+    task: (id) => titles.get(id) ?? null,
   };
 
   // The chat a memory was saved in, being opened from its row, or why it wasn't (#6696).
@@ -261,6 +291,8 @@ export function useMemoryItems({
         if (!active) return;
         setItems(list.items);
         setCanImport(list.importNotes === true);
+        setShareTeams(list.shareTeams ?? []);
+        setMissingShares(list.missingShares);
         setUnread(list.unread);
         setLoadError(null);
         onList?.(list);
@@ -282,10 +314,13 @@ export function useMemoryItems({
     online,
     revision,
     changes,
+    activity,
     filesRev,
     profileRev,
     visible,
     connection.connectedAt,
+    connection.canManage,
+    roster,
     missingFolder,
     onList,
   ]);
@@ -298,17 +333,27 @@ export function useMemoryItems({
     [bridge, botId, online, revision, changes, visible, connection.connectedAt, missingFolder],
   );
 
+  // Undo re-creates the row. Match the lasting entry id on the next list, never a later refresh.
+  const shareFocus = useRef<ShareFocus | null>(null);
+  useEffect(() => {
+    // Sharing may have stopped while the note was missing. Undo still restored the note.
+    const pending = shareFocus.current;
+    shareFocus.current = null;
+    if (pending && !pending.teamId && visible && !loadError) announce("Memory saved");
+  }, [items, loadError, visible, announce]);
+
   /** Runs a change and says so once it is made; `failed` takes the reason when it isn't. */
   async function write(
     run: () => Promise<void>,
-    said: string,
+    said: string | ShareFocus,
     failed: (error: string) => void = setActionError,
   ): Promise<boolean> {
     setBusy(true);
     setActionError(null);
     try {
       await run();
-      announce(said);
+      if (typeof said === "string") announce(said);
+      else shareFocus.current = said;
       return true;
     } catch (error) {
       failed(errorText(error));
@@ -319,6 +364,11 @@ export function useMemoryItems({
     }
   }
 
+  const update = featureUpdate("memory", machineName(connection));
+  const formatting =
+    actionError === MEMORY_FORMAT_UPDATE
+      ? featureUpdate("formatting", machineName(connection))
+      : null;
   const edits = memoryEdits((command) => bridge.invoke(command), botId, connection);
 
   /** Opens an item's editor on what its file holds, its links, code and line breaks among it. */
@@ -326,7 +376,7 @@ export function useMemoryItems({
     setActionError(null);
     openNone();
     if (item.revision === undefined) {
-      setUnopened({ item, error: engineTooOld(connection) });
+      setUnopened({ item, error: update.line });
       return;
     }
     const mine = (asked.current = {});
@@ -372,7 +422,7 @@ export function useMemoryItems({
         onSelect: () =>
           void write(
             () => edits.putBack(receipt),
-            "Memory saved",
+            item.entryId && item.sharedWith?.length ? { entryId: item.entryId } : "Memory saved",
             (error) => setLost({ text: receipt.words, error: notPutBack(error, whose) }),
           ),
       },
@@ -401,11 +451,16 @@ export function useMemoryItems({
         />
       </label>
       {(changed || !canSave(current)) && (
-        <p role="status">{changed ? changedLine : engineTooOld(connection)}</p>
+        <p role="status">
+          {changed
+            ? changedLine
+            : "This draft has no original text to compare with the note. You can still copy it."}
+        </p>
       )}
-      {actionError && <p role="alert">{actionError}</p>}
+      {actionError && <p role="alert">{formatting?.line ?? actionError}</p>}
       {/* With why it wasn't saved, which stands right over them. */}
       <div className="b-actions" ref={actionError ? intoView : undefined}>
+        {formatting?.button}
         <NextDraft announce={announce} field={() => editor.current} show={nextDraft} busy={busy} />
         <button
           type="button"
@@ -465,6 +520,12 @@ export function useMemoryItems({
       </>
     );
   };
+  const repeated = new Set<string>();
+  const seen = new Set<string>();
+  for (const item of items ?? []) {
+    if (seen.has(item.id)) repeated.add(item.id);
+    seen.add(item.id);
+  }
   const row = (item: MemoryEntry) =>
     draft && "item" in draft && sameItem(draft.item, item) ? (
       <li key={keyOf(item)}>{form(draft, item.revision !== undefined && !canSave(draft))}</li>
@@ -477,6 +538,11 @@ export function useMemoryItems({
             {trip.line}
           </p>
         )}
+        {!canEdit &&
+          item.sharedWith?.map((teamId) => {
+            const team = state.botTeams?.find((t) => t.id === teamId);
+            return team && <small key={teamId}>Shared with {team.name}</small>;
+          })}
         {canEdit && !item.cantChange && item.tooLarge && (
           <small>
             {TOO_LARGE_TO_FORGET} <code>{item.file}</code>
@@ -504,11 +570,38 @@ export function useMemoryItems({
                 Forget
               </button>
             )}
+            {botId !== null &&
+              item.scope === "bot" &&
+              item.entryId &&
+              item.revision &&
+              state.botTeams &&
+              (shareTeams.length > 0 || item.sharedWith?.length) && (
+                <NoteSharing
+                  botId={botId}
+                  id={item.id}
+                  entryId={item.entryId}
+                  revision={item.revision}
+                  bots={state.bots}
+                  teams={state.botTeams}
+                  available={item.text.length <= 2000 && !repeated.has(item.id) ? shareTeams : []}
+                  sharedWith={item.sharedWith ?? []}
+                  connection={connection}
+                  locked={locked || draft !== null}
+                  write={write}
+                  stopButton={(teamId, button) => {
+                    const pending = shareFocus.current;
+                    if (!visible || !pending || pending.entryId !== item.entryId) return;
+                    if (pending.teamId !== undefined && pending.teamId !== teamId) return;
+                    shareFocus.current = null;
+                    button.focus();
+                  }}
+                />
+              )}
           </div>
         )}
         {unopened && unopenedAt === item && (
           <p role="alert" ref={intoView}>
-            {unopened.error}
+            {unopened.error} {unopened.item.revision === undefined && update.button}
           </p>
         )}
       </li>
@@ -603,9 +696,46 @@ export function useMemoryItems({
         {heading !== null && <h4 className="b-group">{heading}</h4>}
         <p className="b-hint">{line}</p>
         {couldnt(failed)}
+        {key === "bot" &&
+          canEdit &&
+          missingShares?.map(({ teamId, entryId }) => {
+            const team = state.botTeams?.find((t) => t.id === teamId);
+            return (
+              team && (
+                <div className="b-note memory-item" key={teamId + ":" + entryId}>
+                  <p>
+                    A note shared with {team.name} is missing. If it comes back, sharing resumes.
+                  </p>
+                  <div className="b-actions">
+                    <button
+                      type="button"
+                      className="button"
+                      data-size="sm"
+                      disabled={locked || draft !== null}
+                      aria-label={`Stop sharing the missing note with ${team.name}`}
+                      onClick={() =>
+                        void write(
+                          () =>
+                            bridge.invoke({
+                              type: "unshareMemoryItem",
+                              teamId,
+                              entryId,
+                              stamp: gatewayStamp(connection),
+                            }),
+                          `Stopped sharing with ${team.name}.`,
+                        )
+                      }
+                    >
+                      Stop sharing
+                    </button>
+                  </div>
+                </div>
+              )
+            );
+          })}
         {kept(list, (item) => item.scope === key)}
         {list.length > 0 ? (
-          <MemoryList rows={list.map(rowOf)} />
+          <MemoryList items={list} row={rowOf} />
         ) : (
           !adding &&
           failed.length === 0 && (
@@ -650,7 +780,11 @@ export function useMemoryItems({
     </>
   );
   const refusal = actionError ?? (unopenedAt ? null : unopened?.error);
-  const foot = refusal && !draft && <p role="alert">{refusal}</p>;
+  const foot = refusal && !draft && (
+    <p role="alert">
+      {refusal} {!actionError && unopened && unopened.item.revision === undefined && update.button}
+    </p>
+  );
   return { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit };
 }
 
@@ -692,8 +826,19 @@ export function EngineMemory({
   // About you isn't shown while the bot doesn't use it, so a draft kept for it isn't open then. It
   // is again once the bot does, after any memory begun meanwhile is saved or cancelled.
   const draft = botDraft ?? (usesProfile ? yourDraft : null);
+  const tasks = state.tasksByBot[botId];
+  // Reread the lists as runs settle. Only the open file also needs each recorded file change.
+  const activity = useMemo(
+    () => JSON.stringify(tasks?.map(({ key, status }) => [key, status]) ?? []),
+    [tasks],
+  );
+  const noteRevision = useMemo(
+    () => JSON.stringify([connection.connectedAt, activity, tasks?.map((task) => task.filesRev)]),
+    [connection.connectedAt, activity, tasks],
+  );
   const listed = useMemoryItems({
     botId,
+    activity,
     missingFolder,
     connection,
     announce,
@@ -724,6 +869,8 @@ export function EngineMemory({
     if (document.activeElement !== noteRow.current) title.current?.focus();
   }, [note]);
 
+  const groups = useMemo(() => items && memoryGroups(items, usesProfile), [items, usesProfile]);
+  const turns = useMemo(() => groups && readingTurns(groups), [groups]);
   if (previewing)
     return (
       <ContextPreview
@@ -734,8 +881,6 @@ export function EngineMemory({
       />
     );
 
-  const groups = items && memoryGroups(items, usesProfile);
-  const turns = groups && readingTurns(groups);
   const tooLong = !!turns && turns.size > 0;
   /** An item's row, under the line where the bot's reading stops or starts when it does so there. */
   const rowOf = (item: MemoryEntry) =>
@@ -753,9 +898,10 @@ export function EngineMemory({
   const editedTask = draft && "item" in draft ? draft.item.taskId : undefined;
   // So does one whose notes couldn't be read, which says so under its name.
   const unreadTasks = unread.flatMap((file) => (file.taskId === undefined ? [] : [file.taskId]));
+  const conversations = [...(groups?.tasks ?? [])];
   for (const taskId of [editedTask, ...unreadTasks])
-    if (groups && taskId && !groups.tasks.some((each) => each.taskId === taskId))
-      groups.tasks.push({ taskId, items: [] });
+    if (taskId && !conversations.some((each) => each.taskId === taskId))
+      conversations.push({ taskId, items: [] });
   const page = (
     // Kept while a note is open, so the list is as it was after it.
     <div data-testid="memory-page" hidden={note !== null}>
@@ -809,23 +955,23 @@ export function EngineMemory({
             { scope: "bot", label: `Add something ${name} remembers` },
             rowOf,
           )}
-          {groups.tasks.length > 0 && (
+          {conversations.length > 0 && (
             <section data-group="task">
               <h4 className="b-group">{THIS_CONVERSATION}</h4>
               <p className="b-hint">{conversationLine(name)}</p>
-              {groups.tasks.map(({ taskId, items: notes }) => (
+              {conversations.map(({ taskId, items: notes }) => (
                 <section key={taskId}>
                   <h5 className="b-group">{names.task(taskId) ?? "A conversation"}</h5>
                   {couldnt(unread.filter((file) => file.taskId === taskId))}
                   {kept(notes, (item) => item.taskId === taskId)}
-                  <MemoryList rows={notes.map(rowOf)} />
+                  <MemoryList items={notes} row={rowOf} />
                 </section>
               ))}
             </section>
           )}
           {!missingFolder && (
             <BotNotes
-              {...{ botId, name, connection }}
+              {...{ botId, name, connection, activity }}
               // Read again after a note: it may have been renamed or deleted meanwhile.
               visible={visible && note === null}
               onRead={() => {
@@ -849,7 +995,13 @@ export function EngineMemory({
   );
   return (
     <>
-      {note && <NotePage {...{ botId, name, note, announce }} onBack={() => setNote(null)} />}
+      {note && (
+        <NotePage
+          {...{ botId, name, note, announce, visible }}
+          revision={noteRevision}
+          onBack={() => setNote(null)}
+        />
+      )}
       {page}
     </>
   );

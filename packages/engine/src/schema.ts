@@ -2890,6 +2890,9 @@ export function openDatabase(
     const found = storedVersion(db);
     if (found > SCHEMA_VERSION) throw new RecordTooNewError(path, found);
     db.exec("PRAGMA journal_mode = WAL");
+    // A big chat's deletion fills this file with hundreds of MB, and an engine that runs for months
+    // never closes the record, which is all that would give them back. 16 MB is above what it needs.
+    db.exec("PRAGMA journal_size_limit = 16777216");
     // What is deleted or cleared is overwritten with zeros, so a settled effect's text (a bot's job
     // or instructions) cannot be read from the file's bytes. Not FAST: it leaves the freelist pages,
     // where a long text's overflow pages go, as they were.

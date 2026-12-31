@@ -10,8 +10,9 @@
 // older Undo never replaces it, whatever it set.
 import { settingRefusal } from "../setting-refusal.ts";
 import { levelName } from "@clawtrate/agents";
-import { effortOn, shownList } from "../agents/models.ts";
+import { effortOn } from "../agents/models.ts";
 import type { BotRow } from "./record.ts";
+import { modelOf, EFFORT_NOT_OFFERED } from "./effort.ts";
 import { BOT_DECIDERS, changeTakenBack } from "./record.ts";
 import { SETTING_CHANGED_SINCE, SETTING_NOTHING_TO_UNDO } from "./own-settings.ts";
 import { isRunsADay, personBegan } from "../turns/run-limit.ts";
@@ -33,13 +34,9 @@ import type {
   Projector,
   StateView,
 } from "../types.ts";
-import {
-  WEEK_TOKENS_MAX,
-  WEEK_TOKENS_MIN,
-  type Message,
-  type ShellModel,
-  type TaskLine,
-} from "../wire/frames.ts";
+import { WEEK_TOKENS_MAX, WEEK_TOKENS_MIN, type Message, type TaskLine } from "../wire/frames.ts";
+
+export { modelOf };
 
 export type RunSetting = "effort" | "fast";
 type Line = Extract<TaskLine, { kind: "run-setting-changed" }>;
@@ -93,36 +90,6 @@ const WEEK_TOKENS_REFUSED = {
 
 const NOT_THE_BOTS = { refused: "That task is not the bot's." };
 const NOT_A_SETTING = { refused: "That change is not one of a bot's own settings." };
-/** An effort the bot's model doesn't list: the tool refuses it first, naming those it does. */
-const NOT_OFFERED = { refused: "The bot's model doesn't offer that effort." };
-
-/**
- * The models a bot chooses from, as its settings list them: its named subscription's own list when
- * that has one, else its agent's (`modelsOf` in `tools/subscriptions.ts`); none before a list. For
- * a bot on another computer, its program's own there, once that computer said it.
- */
-function modelsFor(state: StateView, bot: Pick<BotRow, "agent" | "subscription" | "worksOn">) {
-  const there = bot.worksOn === null ? undefined : state.modelsThere(bot.worksOn, bot.agent);
-  if (there !== undefined) return there;
-  const listed = (id: string): readonly ShellModel[] | null => {
-    const kept = state.subscriptionState(id);
-    const shown = shownList(kept?.models, kept?.modelsAt);
-    return shown.modelsListed ? shown.models : null;
-  };
-  return listed(bot.subscription) ?? listed(bot.agent) ?? [];
-}
-
-/**
- * The bot's model as its list has it: the one it names, or the list's default for the agent's own
- * choice; undefined when the list doesn't have it, which offers no effort and no fast mode.
- */
-export const modelOf = (
-  state: StateView,
-  bot: Pick<BotRow, "agent" | "subscription" | "model" | "worksOn">,
-): ShellModel | undefined =>
-  modelsFor(state, bot).find((each) =>
-    bot.model === null ? each.isDefault : each.id === bot.model,
-  );
 
 /** What a line says, as the task's text holds it. */
 function lineText(line: Line | Lowered | WeekLowered, name: string): string {
@@ -260,7 +227,7 @@ export const RUN_SETTING_DECIDERS: Record<string, Decider> = {
     }
     if (setting !== "effort" || typeof effort !== "string") return NOT_A_SETTING;
     const model = modelOf(state, bot);
-    if (!(model?.efforts ?? []).includes(effort)) return NOT_OFFERED;
+    if (!(model?.efforts ?? []).includes(effort)) return EFFORT_NOT_OFFERED;
     // What its runs think at: the bot's own level, or, with none set, the one the effort menu shows.
     const fromShown = bot.effort ?? effortOn(model, null)!;
     if (fromShown === effort) return NOTHING;

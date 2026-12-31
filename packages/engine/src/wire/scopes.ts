@@ -60,6 +60,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   // A bot team's settings: its bots gain nothing by it, but who works together is a setting.
   "botTeam.create": "manage",
   "botTeam.update": "manage",
+  "botTeam.pause": "manage",
   "botTeam.remove": "manage",
   "botTeam.restore": "manage",
   // Its chat is a task of its lead's, opened and stopped as any task is.
@@ -171,6 +172,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "task.item": "read",
   // They read another product's folder on this computer.
   "import.homes": "manage",
+  "bot.folder.preview": "manage",
   "import.preview": "manage",
   "import.result": "manage",
   // What became of an import.start, by its command's exact id: started, refused, settled or none yet.
@@ -316,6 +318,9 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file.write": "manage",
   // One of the entries `bot.kept-always` lists, taken out of its file.
   "bot.kept-always.remove": "manage",
+  // Sharing a bot note with its team and stopping that share.
+  "bot.memory.share": "manage",
+  "bot.memory.unshare": "manage",
   // One memory item changed or removed, saved as the person's.
   "bot.memory.item": "manage",
   // One item's source changed, only while its file is as it was listed (#6382).
