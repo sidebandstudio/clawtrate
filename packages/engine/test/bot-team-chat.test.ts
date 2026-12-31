@@ -9,7 +9,7 @@ import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/ag
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { AT_WORK, BOT_TEAM_CHAT_GONE } from "../src/bots/team-chat.ts";
-import { BOT_TEAM_GONE, BOT_TEAM_LEAD_GONE } from "../src/bots/teams.ts";
+import { BOT_TEAM_CHANGED, BOT_TEAM_GONE, BOT_TEAM_LEAD_GONE } from "../src/bots/teams.ts";
 import { startEngine, type EngineRecord } from "../src/index.ts";
 import { MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../src/turns/first-message.ts";
 import {
@@ -20,7 +20,7 @@ import {
   unfinishedIntro,
   unfinishedTurnText,
 } from "../src/turns/handoff.ts";
-import { OPEN_CHAT_TEXT } from "../src/situation.ts";
+import { FIGURES_TEXT, NAMED_FILE_TEXT, OPEN_CHAT_TEXT, TRASH_TEXT } from "../src/situation.ts";
 import type { Message } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
@@ -149,7 +149,7 @@ describe("a bot team's chat", () => {
     const chatOf = (taskId: string) => e.record().view((state) => state.botTeamChat(taskId));
     // The name, the goal and a role are the team's now; who is in it and who leads are the chat's.
     expect(chatOf(first)).toEqual({
-      ...{ taskId: first, leadBotId: "pip", name: "Flats", goal: "Rent one." },
+      ...{ taskId: first, leadBotId: "pip", teamId: e.teamId, name: "Flats", goal: "Rent one." },
       members: [
         { botId: "pip", role: "Reads" },
         { botId: "june", role: "Leads" },
@@ -161,6 +161,91 @@ describe("a bot team's chat", () => {
     e.commit("botTeam.remove", { teamId: e.teamId });
     expect(chatOf(first)).toBeUndefined();
     expect(e.tried("botTeam.chat", { teamId: e.teamId }).receipt.error).toBe(BOT_TEAM_GONE);
+  });
+
+  it("#6796: a renamed team takes its chats of the old name along, settled ones too, and back again", () => {
+    const e = homes();
+    const [first, settled, mine] = [e.chat(), e.chat(), e.chat()];
+    e.answers(e.says(first), "Two flats.");
+    e.commit("task.mark", { taskId: first, unread: true });
+    e.commit("task.archive", { taskId: settled });
+    e.commit("task.rename", { taskId: mine, title: "Friday visits" });
+    // Another team's chat and an ordinary task can have the same name.
+    const other = e.commit("botTeam.create", {
+      ...{ name: "Visits", leadBotId: "pip" },
+      members: ["pip", "june"].map((botId) => ({ botId, role: "" })),
+    }).receipt.made[0]!;
+    const theirs = e.commit("botTeam.chat", { teamId: other }).receipt.made[0]!;
+    const alone = e.commit("task.create", { botId: "pip", title: "Homes" }).receipt.made[0]!;
+    e.commit("task.rename", { taskId: theirs, title: "Homes" });
+    const titles = () =>
+      [first, settled, mine, theirs, alone].map((id) => e.record().snapshot(id).task!.title);
+    const rename = (name: string) => {
+      const { revision } = e
+        .record()
+        .view((state) => state.botTeams())
+        .find(({ id }) => id === e.teamId)!;
+      return e.commit("botTeam.update", { teamId: e.teamId, revision, name }).events;
+    };
+    const unread = () => e.db.prepare("SELECT unread FROM tasks WHERE id = ?").get(first)!.unread;
+    const said = e.messages(first);
+    expect(unread()).toBe(1);
+    // One write: the team, then each chat that had its name.
+    expect(rename("Flats").map(({ kind, taskId }) => [kind, taskId ?? null])).toEqual([
+      ["botTeam.changed", null],
+      ["task.titled", first],
+      ["task.titled", settled],
+    ]);
+    expect(titles()).toEqual(["Flats", "Flats", "Friday visits", "Homes", "Homes"]);
+    expect(unread()).toBe(1);
+    expect(e.messages(first)).toEqual(said);
+    e.restart();
+    expect(rename("Homes")).toHaveLength(3);
+    expect(titles()).toEqual(["Homes", "Homes", "Friday visits", "Homes", "Homes"]);
+    // A name typed in between stays, whatever the team is called next or was before.
+    rename("Flats");
+    e.commit("task.rename", { taskId: first, title: "Kept" });
+    expect(rename("Homes").map(({ taskId }) => taskId ?? null)).toEqual([null, settled]);
+    expect(titles()).toEqual(["Kept", "Homes", "Friday visits", "Homes", "Homes"]);
+    // Any other change of the team names nothing.
+    expect(rename("Homes").map(({ kind }) => kind)).toEqual(["botTeam.changed"]);
+  });
+
+  it("#7390: Undo adds the team's number to matching chats and keeps a chosen title", () => {
+    const e = homes();
+    const { teamId } = e;
+    const [first, settled, mine] = [e.chat(), e.chat(), e.chat()];
+    e.commit("task.archive", { taskId: settled });
+    e.commit("task.rename", { taskId: mine, title: "Friday visits" });
+    e.commit("botTeam.remove", { teamId });
+    const other = e.commit("botTeam.create", {
+      name: "Homes",
+      leadBotId: "pip",
+      members: ["pip", "june"].map((botId) => ({ botId, role: "" })),
+    }).receipt.made[0]!;
+    const theirs = e.commit("botTeam.chat", { teamId: other }).receipt.made[0]!;
+    const titles = () =>
+      [first, settled, mine, theirs].map((id) => e.record().snapshot(id).task!.title);
+
+    const restored = e.commit("botTeam.restore", { teamId });
+    expect(titles()).toEqual(["Homes 2", "Homes 2", "Friday visits", "Homes"]);
+    expect(restored.events.map(({ kind, taskId }) => [kind, taskId ?? null])).toEqual([
+      ["botTeam.restored", null],
+      ["task.titled", first],
+      ["task.titled", settled],
+    ]);
+    e.restart();
+    e.commit("botTeam.update", { teamId, revision: 2, name: "Flats" });
+    expect(titles()).toEqual(["Flats", "Flats", "Friday visits", "Homes"]);
+  });
+
+  it("#6796: a refused rename leaves the team and its chats as they were", () => {
+    const e = homes();
+    const chat = e.chat();
+    e.commit("botTeam.update", { teamId: e.teamId, revision: 1, goal: "Rent one." });
+    const late = e.tried("botTeam.update", { teamId: e.teamId, revision: 1, name: "Flats" });
+    expect(late.receipt.error).toBe(BOT_TEAM_CHANGED);
+    expect(e.record().snapshot(chat).task!.title).toBe("Homes");
   });
 
   it("#4322: which chats have a run going is read from the tasks at work, never from every run there was", () => {
@@ -285,6 +370,89 @@ describe("a bot team's chat", () => {
     expect(tasks).toHaveLength(MAX_TASKS_PER_MESSAGE);
     // The person's next message starts afresh.
     e.asks(e.says(chat), "otto");
+  });
+});
+
+/** Who waits for the bot's answer, as the question before its delete is told (`bot.teams`). */
+const waitingFor = (e: ReturnType<typeof homes>, botId: string) => {
+  const answer = e.record().readers()["bot.teams"]!({ botId }) as {
+    value: { waiting: unknown[] };
+  };
+  return answer.value.waiting;
+};
+
+describe("who waits for a bot that is about to be deleted", () => {
+  it("#6680: names the lead and its team while the helper's answer is still to come, once however often it asked", () => {
+    const e = homes();
+    const team = { id: e.teamId, name: "Homes" };
+    const chat = e.chat();
+    const lead = e.says(chat);
+    expect(waitingFor(e, "june")).toEqual([]);
+    const first = e.asks(lead, "june");
+    const second = e.asks(lead, "june");
+    expect(waitingFor(e, "june")).toEqual([{ botId: "pip", by: "bot", team }]);
+    expect(waitingFor(e, "otto")).toEqual([]);
+    expect(waitingFor(e, "pip")).toEqual([]);
+    // The lead's run is over, and the answer still comes back to it.
+    e.ends(lead, "finished");
+    e.answers(e.begin("june", first.taskId), "Two flats");
+    expect(waitingFor(e, "june")).toEqual([{ botId: "pip", by: "bot", team }]);
+    e.answers(e.begin("june", second.taskId), "One more");
+    expect(waitingFor(e, "june")).toEqual([]);
+  });
+
+  it("#6680: a call that holds for the answer waits, and one that answers a reply is said to only while it is known to", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat);
+    const holds = { replyBack: false };
+    const june = e.asks(lead, "june", holds);
+    expect(waitingFor(e, "june")).toMatchObject([{ botId: "pip", by: "bot" }]);
+    // Otto's answer starts a run of Pip's, whose own request may be one nobody waits for.
+    const otto = e.asks(lead, "otto");
+    e.answers(e.begin("june", june.taskId), "Two flats");
+    e.ends(lead, "finished");
+    e.answers(e.begin("otto", otto.taskId), "Booked");
+    const answering = e.begin("pip", chat);
+    const again = e.asks(answering, "june");
+    expect(waitingFor(e, "june")).toEqual([]);
+    e.commit("turn.item", {
+      ...{ turnId: answering.turnId, itemId: "call", kind: "tool", status: "running" },
+      ...{ title: "message_bot", startedTaskId: again.taskId },
+    });
+    expect(waitingFor(e, "june")).toMatchObject([{ botId: "pip", by: "bot" }]);
+  });
+
+  it("#6680: a person's own message to the helper leaves the chat waiting, not its bot, and no team is named outside one", () => {
+    const e = homes();
+    const chat = e.chat();
+    e.commit("task.handTo", { taskId: chat, botId: "june", text: "And the rent?" });
+    const team = { id: e.teamId, name: "Homes" };
+    expect(waitingFor(e, "june")).toEqual([{ botId: "pip", by: "chat", team }]);
+    const own = String(e.commit("task.create", { botId: "kai" }).events[0]?.taskId);
+    const kai = e.says(own, "kai");
+    e.asks(kai, "otto");
+    expect(waitingFor(e, "otto")).toEqual([{ botId: "kai", by: "bot" }]);
+    e.commit("botTeam.remove", { teamId: e.teamId });
+    expect(waitingFor(e, "june")).toEqual([{ botId: "pip", by: "chat" }]);
+  });
+
+  it("#6680: deleting the helper tells the lead its answer won't come, and its Undo asks nothing again", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat);
+    const june = e.asks(lead, "june");
+    e.begin("june", june.taskId);
+    e.ends(lead, "finished");
+    e.commit("bot.remove", { botId: "june", stopWork: true });
+    expect(waitingFor(e, "june")).toEqual([]);
+    e.ends(june, "stopped");
+    e.db.exec("UPDATE bots SET status = 'removed', removed_entry = 'june-1' WHERE id = 'june'");
+    e.commit("bot.restore", { botId: "june" });
+    e.db.exec("UPDATE bots SET status = 'ready' WHERE id = 'june'");
+    expect(e.turns(june.taskId).map(({ status }) => status)).toEqual(["stopped"]);
+    expect(e.atWork()).toEqual([]);
+    expect(waitingFor(e, "june")).toEqual([]);
   });
 });
 
@@ -622,6 +790,21 @@ describe("a helper's run that didn't finish", () => {
       .filter(({ fromTask }) => fromTask !== undefined)
       .map(said);
 
+  it("#8155: a preview names the bot that answered and leaves an engine notice in the engine’s words", () => {
+    const e = homes();
+    const { chat, june } = asked(e);
+    const task = () =>
+      e
+        .record()
+        .shell()
+        .tasks.find(({ id }) => id === chat)!;
+    e.ends(june, "failed", LIMIT);
+    expect(task().preview).toBe(LIMIT_LINE);
+    expect(task().teamPreviewBy).toBeUndefined();
+    e.answers(e.begin("pip", chat), "One flat so far");
+    expect(task().teamPreviewBy).toEqual({ botId: "pip" });
+  });
+
   it("#4322: tells the lead, who finishes with what it has, and a late answer after a plan's limit comes back", () => {
     const e = homes();
     const { chat, june } = asked(e);
@@ -743,12 +926,12 @@ describe("a helper's run that didn't finish", () => {
 });
 
 /** A whole engine with the team Homes: each bot's runs play its scripts, in order. */
-async function engine(scripts: Record<string, ScriptStep[][]>, route = "lead") {
+async function engine(scripts: Record<string, ScriptStep[][]>, route = "lead", leadRole = "") {
   const clock = manualClock();
   clock.advance(RESET);
   /** What each bot's program was given: its session's text, then each turn's. */
   const opened: Record<string, string[]> = {};
-  const given: Record<string, { text: string; context: string }[]> = {};
+  const given: Record<string, { text: string; context: string; history: string }[]> = {};
   const adapter: AgentAdapter = {
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
@@ -760,7 +943,11 @@ async function engine(scripts: Record<string, ScriptStep[][]>, route = "lead") {
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn: (turn) => {
-          (given[bot] ??= []).push({ text: turn.text, context: turn.context ?? "" });
+          (given[bot] ??= []).push({
+            text: turn.text,
+            context: turn.context ?? "",
+            history: turn.history ?? "",
+          });
           turns.push(scripts[bot]?.shift() ?? []);
           return session.startTurn(turn);
         },
@@ -817,13 +1004,20 @@ async function engine(scripts: Record<string, ScriptStep[][]>, route = "lead") {
   const teamId = await command("botTeam.create", {
     ...{ name: "Homes", goal: "Find a flat.", leadBotId: "pip", route },
     members: [
-      { botId: "pip", role: "" },
+      { botId: "pip", role: leadRole },
       { botId: "june", role: "Reads the listings" },
     ],
   });
   const chat = await command("botTeam.chat", { teamId });
   follow(chat);
-  return { clock, opened, given, bots, command, happened, follow, until, teamId, chat };
+  /** Send to Pip in a followed task and wait for that exact run to finish. */
+  const run = async (taskId: string, text: string) => {
+    const messageId = await command("message.send", { taskId, text });
+    const sent = await happened("message.sent", (each) => each.messageId === messageId);
+    await happened("turn.ended", (each) => each.turnId === sent.startsTurn);
+    return given.pip!.at(-1)!;
+  };
+  return { clock, opened, given, bots, command, happened, follow, until, teamId, chat, run };
 }
 
 const ASK_JUNE: ScriptStep = {
@@ -839,6 +1033,118 @@ const juneTask = async (e: Awaited<ReturnType<typeof engine>>) => {
 };
 
 describe("a bot team through the engine", () => {
+  it.each(["lead", "open"])(
+    "#6460: with route %s the lead gets its own role and the helper gets only its own role",
+    async (route) => {
+      const role = "Compare the deposits";
+      const e = await engine(
+        { pip: [[ASK_JUNE], []], june: [[{ type: "say", pieces: ["Two."] }]] },
+        route,
+        role,
+      );
+      await e.command("message.send", { taskId: e.chat, text: "Find a place" });
+      await e.happened("message.sent", (each) => each.text === "Two.");
+      const lead = e.opened.pip![0]!;
+      const helper = e.opened.june![0]!;
+      expect(helper).toContain(
+        [
+          'This task is for the bot team "Homes", led by the bot Pip.',
+          "The team's goal: Find a flat.",
+          "Your part in it: Reads the listings",
+        ].join("\n"),
+      );
+      expect(helper).not.toContain("The other bots on it");
+      expect(helper).not.toContain(role);
+      expect(JSON.stringify(e.given.june)).not.toContain(role);
+      expect(lead).toContain("The team's goal: Find a flat.\nYour part in it: " + role);
+      expect(lead.split(role)).toHaveLength(2);
+      expect(lead).toContain("- June: Reads the listings");
+      expect(lead.includes(OPEN_CHAT_TEXT)).toBe(route === "open");
+      expect(JSON.stringify(e.given.pip)).not.toContain(role);
+    },
+  );
+
+  it.each(["lead", "open"])(
+    "#6460: with route %s the next run tells the lead once when its role changes or clears",
+    async (route) => {
+      const e = await engine({}, route, "Compare the deposits");
+      const change = async (revision: number, role: string) => {
+        await e.command("botTeam.update", {
+          teamId: e.teamId,
+          revision,
+          members: [
+            { botId: "pip", role },
+            { botId: "june", role: "Reads the listings" },
+          ],
+        });
+      };
+      const next = (text: string) => e.run(e.chat, text);
+      await next("Start");
+      await change(1, "Check the lease");
+      const edited = await next("Again");
+      expect(edited.context).toContain("Your part in it: Check the lease");
+      expect(JSON.stringify(edited)).not.toContain("Compare the deposits");
+      expect((await next("Continue")).context).not.toContain("Check the lease");
+      await change(2, "");
+      const cleared = await next("And now?");
+      expect(cleared.context).toContain("You lead this chat with no additional role.");
+      expect(cleared.context).toContain("- June: Reads the listings");
+      expect(JSON.stringify(cleared)).not.toMatch(
+        /Your part in it|Check the lease|Compare the deposits/u,
+      );
+      expect((await next("Finish")).context).not.toContain("additional role");
+      expect(e.opened.pip).toHaveLength(1);
+    },
+  );
+
+  it("#6460: the same lead keeps roles separate across teams, a new chat and a solo task", async () => {
+    const e = await engine({}, "lead", "Compare the deposits");
+    const members = (role: string) => [
+      { botId: "pip", role },
+      { botId: "june", role: "Check the dates" },
+    ];
+    const start = async (taskId: string) => {
+      if (taskId !== e.chat) e.follow(taskId);
+      const turn = await e.run(taskId, "Start");
+      return [e.opened.pip!.at(-1), turn.context, turn.history, turn.text].join("\n");
+    };
+    const teamId = await e.command("botTeam.create", {
+      name: "Travel",
+      route: "open",
+      leadBotId: "pip",
+      members: members("Plan the route"),
+    });
+    const home = await start(e.chat);
+    const trip = await start(await e.command("botTeam.chat", { teamId }));
+    const solo = await start(await e.command("task.create", { botId: "pip" }));
+    await e.command("botTeam.update", {
+      teamId,
+      revision: 1,
+      route: "lead",
+      members: members("Check the fares"),
+    });
+    const changed = await start(await e.command("botTeam.chat", { teamId }));
+    await e.command("botTeam.update", { teamId, revision: 2, members: members("") });
+    const fresh = await start(await e.command("botTeam.chat", { teamId }));
+    expect(home).toContain("Your part in it: Compare the deposits");
+    expect(home).not.toContain("Plan the route");
+    expect(trip).toContain("Your part in it: Plan the route");
+    expect(trip).not.toContain("Compare the deposits");
+    expect(trip).toContain(OPEN_CHAT_TEXT);
+    expect(solo).not.toMatch(
+      /This task is for the bot team|Your part in it|Compare the deposits|Plan the route|Check the dates|Reads the listings/u,
+    );
+    expect(changed).toContain("Your part in it: Check the fares");
+    expect(changed).not.toMatch(/Compare the deposits|Plan the route/u);
+    expect(changed).not.toContain(OPEN_CHAT_TEXT);
+    expect(fresh).toContain("- June: Check the dates");
+    expect(fresh).not.toContain(OPEN_CHAT_TEXT);
+    expect(fresh).not.toMatch(
+      /Your part in it|Compare the deposits|Plan the route|Check the fares/u,
+    );
+    expect(e.opened.pip).toHaveLength(5);
+  });
+
   it("#4322: the lead is told the goal and who does what, a helper its own part and who leads, and a change once, at the next run", async () => {
     const e = await engine({ pip: [[ASK_JUNE], []], june: [[{ type: "say", pieces: ["Two."] }]] });
     await e.command("message.send", { taskId: e.chat, text: "Go" });
@@ -861,12 +1167,7 @@ describe("a bot team through the engine", () => {
     expect(e.given.pip?.[0]?.context).not.toContain("bot team");
     const reply = await e.happened("message.sent", (each) => each.text === "Two.");
     await e.happened("turn.ended", (each) => each.turnId === reply.startsTurn);
-    const next = async (text: string) => {
-      const messageId = await e.command("message.send", { taskId: e.chat, text });
-      const sent = await e.happened("message.sent", (each) => each.messageId === messageId);
-      await e.happened("turn.ended", (each) => each.turnId === sent.startsTurn);
-      return e.given.pip!.at(-1)!.context;
-    };
+    const next = async (text: string) => (await e.run(e.chat, text)).context;
     await e.command("botTeam.update", { teamId: e.teamId, revision: 1, goal: "Rent a flat." });
     const told = await next("Again");
     expect(told).toContain("The bot team changed.");
@@ -874,6 +1175,18 @@ describe("a bot team through the engine", () => {
     expect(await next("Once more")).not.toContain("bot team");
     await e.command("botTeam.remove", { teamId: e.teamId });
     expect(await next("And now")).toContain("This task is no longer for a bot team.");
+  });
+
+  it("#6570: a lead and its helper are each told of named files, the Trash and figures as their first session starts", async () => {
+    const e = await engine({ pip: [[ASK_JUNE], []], june: [[{ type: "say", pieces: ["Two."] }]] });
+    await e.command("message.send", { taskId: e.chat, text: "Go" });
+    await e.happened("message.sent", (each) => each.text === "Two.");
+    expect(e.opened.pip![0]).toContain("and you lead it.");
+    expect(e.opened.june![0]).toContain("led by the bot Pip.");
+    for (const words of [NAMED_FILE_TEXT, TRASH_TEXT, FIGURES_TEXT]) {
+      expect(e.opened.pip![0]!.split(words)).toHaveLength(2);
+      expect(e.opened.june![0]!.split(words)).toHaveLength(2);
+    }
   });
 
   it("#4322: the lead's program is given a helper's unfinished run as Clawtrate's word, then its late answer as the helper's", async () => {

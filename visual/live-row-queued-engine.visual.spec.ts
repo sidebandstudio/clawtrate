@@ -120,22 +120,23 @@ async function withQueued(page: Page, routineStarted: boolean) {
   );
 }
 
-/** What the engine's row of the task says while the bot waits for the person at its Mac. */
-const personAtMac = (page: Page, waiting: boolean) =>
+/** What the engine's row of the task says while the bot waits: for the person at its Mac, or because
+ * someone took control of it. */
+const macWait = (page: Page, says: "personAtMac" | "macWaits" | null) =>
   page.evaluate(
-    ({ id, waiting }) => {
+    ({ id, says }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       clawtrateFixture.setState((state: ClawtrateState) => ({
         ...state,
         tasksByBot: {
           ...state.tasksByBot,
-          otto: state.tasksByBot.otto!.map(({ personAtMac: _, ...task }) =>
-            task.key === id && waiting ? { ...task, personAtMac: true as const } : task,
+          otto: state.tasksByBot.otto!.map(({ personAtMac: _, macWaits: _waits, ...task }) =>
+            task.key === id && says ? { ...task, [says]: true as const } : task,
           ),
         },
       }));
     },
-    { id: TASK, waiting },
+    { id: TASK, says },
   );
 
 /** Where each of `texts` first is in the transcript, in document order; -1 where it isn't. */
@@ -180,7 +181,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(rows.nth(0)).toHaveAttribute("data-state", "working");
       await expect(rows.nth(1)).toHaveAttribute("data-state", "queued");
       await expect(page.getByLabel("Otto, thinking.")).toBeVisible();
-      await expect(page.getByText(REPLY)).toHaveCount(1);
+      await expect(page.getByText(REPLY, { exact: true })).toHaveCount(1);
       expect(sorted(await places(page, [ASKED, REPLY, ROUTINE, "Thinking", FROM_PIP]))).toBe(true);
       await page.mouse.move(0, 0);
       await settle(page);
@@ -191,13 +192,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       await withQueued(page, false);
-      await personAtMac(page, true);
+      await macWait(page, "personAtMac");
       const phrase = page.getByTestId("status-phrase");
       await expect(phrase).toHaveText("Waiting while you use the Mac");
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-live-row-person-at-mac-dark-${size.name}.png`);
-      await personAtMac(page, false);
+      await macWait(page, null);
+      await expect(phrase).toHaveText("Thinking");
+    });
+
+    test("#6835: while someone has control of the Mac the live row says where the bot is paused, then goes back", async ({
+      page,
+    }) => {
+      await withQueued(page, false);
+      await macWait(page, "macWaits");
+      const phrase = page.getByTestId("status-phrase");
+      await expect(phrase).toHaveText("Paused on this Mac");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-live-row-mac-paused-dark-${size.name}.png`);
+      await macWait(page, null);
       await expect(phrase).toHaveText("Thinking");
     });
   });

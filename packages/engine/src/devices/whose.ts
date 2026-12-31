@@ -3,7 +3,7 @@
 // (`writes.ts`). A Member also changes only their own chats and their own messages, removes only
 // their own files from what is still to be sent, and may stop any run. The engine refuses the rest,
 // and marks a chat and a message, so an app hides it without knowing a role.
-import { ANOTHER_COMPUTER } from "../bots/ask-words.ts";
+import { ANOTHER_COMPUTER, forOthers } from "../bots/ask-words.ts";
 import { takenBack } from "../bots/team-stop.ts";
 import { waitsFor } from "../tools/put.ts";
 import type { StateView, StoredEvent } from "../types.ts";
@@ -64,6 +64,7 @@ const MESSAGE_KINDS: ReadonlySet<string> = new Set([
   "queued.cancel",
   "queued.take-back",
   "queued.send-now",
+  "queued.send-with",
   "message.delete",
   "message.unlink",
 ]);
@@ -71,13 +72,19 @@ const MESSAGE_KINDS: ReadonlySet<string> = new Set([
 /** What puts words or files into a chat that is there, or sends on what waits there. */
 export const WRITES: ReadonlySet<string> = new Set([
   "message.send",
+  "task.suggestions.dismiss",
   "message.settle",
   "message.at-reset",
+  "task.branch",
   "task.handTo",
   "queued.send-now",
+  "queued.send-with",
   "queued.take-back",
   "call.start",
   "file.put.begin",
+  "app.save-page",
+  "app.restore",
+  "app.purge",
 ]);
 /** What starts a chat, or a routine with words of its own: anyone's but a device's that is nobody's. */
 export const STARTS: ReadonlySet<string> = new Set([
@@ -85,6 +92,7 @@ export const STARTS: ReadonlySet<string> = new Set([
   "task.main.new",
   "botTeam.chat",
   "checkin.create",
+  "checkin.team.create",
 ]);
 
 /** Someone, null for the original owner, as `viewer` is shown them. */
@@ -126,7 +134,10 @@ export function notWritten(
     if (typeof payload.taskId !== "string") return undefined;
     return cantWrite(state, viewer, payload.taskId, computer);
   }
-  if (WRITES.has(kind)) {
+  if (kind === "app.purge" || kind === "app.restore") {
+    const app = state.removedApp(payload.appId);
+    if (app?.fileId && app.taskId) return cantWrite(state, viewer, app.taskId, computer);
+  } else if (WRITES.has(kind)) {
     const taskId = MESSAGE_KINDS.has(kind)
       ? state.message(String(payload.messageId))?.taskId
       : String(payload.taskId);
@@ -138,12 +149,17 @@ export function notWritten(
       : undefined;
   const given = kind === "checkin.line.undo" ? wordsPutBack(state, payload.messageId) : payload;
   // Its unread runs are its person's alone, and so is keeping it on all the same.
-  const runs = kind === "checkin.run" || kind === "checkin.keep";
+  const runs =
+    kind === "checkin.run" ||
+    kind === "checkin.run.reviewed" ||
+    kind === "checkin.confirmTeam" ||
+    kind === "checkin.keep";
   if (given === undefined || (!runs && kind !== "checkin.update" && given === payload))
     return other;
   const checkIn = state.checkIn(String(given.checkInId));
   if (checkIn === undefined) return other;
-  if (!runs && reworded(checkIn, given).length === 0) return other;
+  // What its runs are given to read is said by the routine, as its words are.
+  if (!runs && given.files === undefined && reworded(checkIn, given).length === 0) return other;
   const whose = routinePerson(state, checkIn);
   if (isTheirs(viewer, whose)) return undefined;
   return isNobodys(viewer)
@@ -337,11 +353,38 @@ export function lineFor(
 /** Whether a message's line names a computer, which goes by who it is sent to (`movedLineFor`). */
 export const namesComputer = (line: unknown): boolean => isLine(line, "bot-moved");
 
-/** A message as told where a moved bot's line names its computer only if they see the computers. */
+/**
+ * A message as told where a moved bot's line names its computer only if they see the computers. To
+ * anyone else it says whom to ask, where the bot's runs don't start yet: they can't change the bot.
+ */
 export const movedLineFor = <T extends { line?: unknown }>(said: T, seesComputers: boolean): T =>
-  !seesComputers && isLine(said.line, "bot-moved") && said.line.from !== undefined
-    ? { ...said, line: { ...said.line, from: ANOTHER_COMPUTER } }
+  !seesComputers &&
+  isLine(said.line, "bot-moved") &&
+  (said.line.from !== undefined || said.line.notYet !== undefined)
+    ? {
+        ...said,
+        line: {
+          ...said.line,
+          ...(said.line.from !== undefined && { from: ANOTHER_COMPUTER }),
+          ...(said.line.notYet !== undefined && { others: true }),
+        },
+      }
     : said;
+
+/** A message as anyone is sent it: what its line keeps for the engine's own Undo stays here. */
+export function sentLineFor<T extends { line?: unknown }>(said: T): T {
+  if (!isLine(said.line, "runs-on-changed") || said.line.chats === undefined) return said;
+  const { chats: _, ...line } = said.line;
+  return { ...said, line };
+}
+
+/** A turn, or the event of its end, with why it failed as they read it (`forOthers`). */
+export function failureFor<T extends object>(turn: T, seesComputers: boolean): T {
+  if (seesComputers || !("failureMessage" in turn) || typeof turn.failureMessage !== "string")
+    return turn;
+  const failureMessage = forOthers(turn.failureMessage);
+  return failureMessage === turn.failureMessage ? turn : { ...turn, failureMessage };
+}
 
 /** A Member, or a device that is nobody's, changes no chat but their own. */
 const changesNot = (viewer: Viewer, person: string | null): boolean =>
@@ -367,6 +410,20 @@ export function hitsFor<T extends { messageId: string; taskId: string; archived?
     return { ...hit, ...(sender && { from: sender }), ...(shut && { cantChange: true as const }) };
   });
 }
+
+/** Saved answers as the viewer is told them: with a team, which settled chats they can't restore. */
+export const answersFor = <T extends { taskId: string; archivedTitle?: string }>(
+  state: StateView,
+  answers: readonly T[],
+  viewer: Viewer,
+): (T & { cantChange?: true })[] =>
+  answers.map((answer) =>
+    answer.archivedTitle !== undefined &&
+    state.team() &&
+    changesNot(viewer, chatPerson(state, answer.taskId))
+      ? { ...answer, cantChange: true as const }
+      : answer,
+  );
 
 /**
  * A chat as `viewer` is told of it, with a team: whose it is when they can't write there, and what a
@@ -450,6 +507,9 @@ export function whoseMessages(
 ): ReadonlyMap<string, Pick<Message, "from" | "cantChange" | "directInstruction">> {
   if (messageIds.length === 0) return new Map();
   const writers = state.writersOf(messageIds);
+  const again = state.repeatsAnswer(
+    messageIds.filter((id) => writers.get(id)?.directInstruction === true),
+  );
   const team = state.team();
   const senders = new Set(team ? [...writers.values()].map(({ sender }) => sender) : []);
   const names = new Map<string | null | undefined, PersonShown | undefined>();
@@ -468,7 +528,8 @@ export function whoseMessages(
         team &&
         (isNobodys(viewer) ||
           (viewer.standing === "member" && (person === null || person !== viewer.person)));
-      const direct = directInstruction && (viewer.owner ? owners : person === viewer.person);
+      const direct =
+        directInstruction && !again.has(id) && (viewer.owner ? owners : person === viewer.person);
       return [
         id,
         {

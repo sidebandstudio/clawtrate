@@ -84,6 +84,7 @@ export function PageNote({
   onWrite,
   onAdd,
   onCancel,
+  onEscape,
 }: {
   note: PageEdit;
   field: RefObject<HTMLTextAreaElement | null>;
@@ -91,6 +92,8 @@ export function PageNote({
   onWrite: (text: string) => void;
   onAdd: () => void;
   onCancel: () => void;
+  /** The person leaves the field. Words in it stay. */
+  onEscape: () => void;
 }) {
   const name = partName(note.part);
   const ready = !held && note.text.trim() !== "";
@@ -108,10 +111,10 @@ export function PageNote({
         onChange={(event) => onWrite(event.target.value)}
         onKeyDown={(event) => {
           event.stopPropagation();
-          if (event.key === "Escape") {
-            // Only the note goes: an expanded page stays open.
+          if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+            // Only the field is left: an expanded page stays open.
             event.preventDefault();
-            onCancel();
+            onEscape();
           }
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();

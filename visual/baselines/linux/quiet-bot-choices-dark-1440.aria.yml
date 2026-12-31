@@ -1,0 +1,6 @@
+- menu "Notifications from Juniper":
+  - text: Notifications from Juniper
+  - menuitem "For an hour"
+  - menuitem "Until tomorrow morning": Until tomorrow morning Tomorrow, 8 AM
+  - menuitem "Until…"
+  - menuitem "Until I turn them on"

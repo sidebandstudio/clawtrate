@@ -340,6 +340,9 @@ it("#3617: a link in a bot's folder is told apart by where it leads, and the eng
   const shown = await e.changes(e.me);
   const before = lookAt(e.record, e.botsRoot, e.otto);
   await linkBotSkills(e.botsRoot, e.otto);
+  // On Windows the program that makes the links, started as the skill was added, may still work.
+  // Until it ends it holds the skill's folder, which can't be removed.
+  expect(await junctionsEnded(join(e.botsRoot, e.otto))).toBe(true);
   rmSync(e.file("CLAUDE.md"));
   keepChanges(e.record, e.botsRoot, before, { turnId, found: true }, 20_000);
   expect(await e.changes(e.me)).toEqual(shown);

@@ -2,10 +2,17 @@
 
 import { useSyncExternalStore } from "react";
 import { engineMachine } from "../../../packages/ui/src/format.ts";
+import { watchMachine } from "./engine.ts";
 import { sharedMachineInside } from "./machine-name.ts";
 import { useRuntime, type Runtime } from "./runtime.ts";
 
-export { machineLabel, sharedMachineInside, sharedMachineLabel } from "./machine-name.ts";
+export {
+  endedMachineInside,
+  machineInside,
+  machineLabel,
+  sharedMachineInside,
+  sharedMachineLabel,
+} from "./machine-name.ts";
 
 const unchanging = () => () => {};
 
@@ -13,7 +20,7 @@ const unchanging = () => () => {};
 export function useMachine(): string | undefined {
   const runtime = useRuntime();
   const { client, engine } = runtime;
-  const name = useSyncExternalStore(engine ? client.store.subscribe : unchanging, () =>
+  const name = useSyncExternalStore(engine ? watchMachine(client.store) : unchanging, () =>
     engine ? engineMachine(client.store.get().connection) : undefined,
   );
   return sharedMachineInside(runtime) ?? name;

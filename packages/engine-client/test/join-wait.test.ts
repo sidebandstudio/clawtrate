@@ -158,6 +158,27 @@ describe("a device's hello", () => {
 });
 
 describe("a later connection", () => {
+  it("#6646: only an engine without task.unseen needs the window to mark hidden replies unread", async () => {
+    const { client, sockets } = await standIn(DEVICE);
+    const first = sockets[0]!;
+    first.say(WELCOME);
+    client.follow("chat", true);
+    const [call] = calls(first.sent, "task.unseen");
+    expect(call).toBeDefined();
+    const answer = { t: "answer", id: call!.id, ok: false };
+    first.say({ ...answer, reason: "not followed" });
+    expect(client.state.connection.needsUnreadMark).toBeUndefined();
+    client.follow("another", true);
+    first.say({ ...answer, reason: "unknown call" });
+    expect(client.state.connection.needsUnreadMark).toBe(true);
+
+    first.end();
+    client.retry();
+    sockets[1]!.open();
+    sockets[1]!.say(WELCOME);
+    expect(client.state.connection.needsUnreadMark).toBeUndefined();
+  });
+
   it("#4124: says where it runs after its welcome, with no new key in its hello; an engine without the call goes on", async () => {
     const { client, sockets } = await standIn(DEVICE, { here: false });
     expect(sockets[0]!.sent).toEqual([

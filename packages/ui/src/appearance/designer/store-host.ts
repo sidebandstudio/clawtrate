@@ -7,7 +7,7 @@ import { appearanceStore, coloursOf, SESSION_LINE, type AppearanceStore } from "
 import { themeColors } from "../theme-overrides.ts";
 import { artworkPreview } from "./picture.ts";
 import { wasGenerated, rememberGeneration } from "./image-plan.ts";
-import { themeSettings, type ThemeSettings } from "../theme-settings.ts";
+import { DEFAULT_LOOK, themeSettings, type ThemeSettings } from "../theme-settings.ts";
 import { loadWallpaper, saveWallpaper, photoFile } from "../wallpaper.ts";
 import { saveMoving } from "../moving-read.ts";
 import { landscape } from "../landscape.ts";
@@ -281,7 +281,8 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
             id: "",
             name: store.uniqueName(stem),
             ...colours,
-            ...(sameScene && { seed: original.seed }),
+            // With its look, a side whose colours stay the same keeps the original's painting.
+            ...(sameScene && { seed: original.seed, look: colours.look ?? DEFAULT_LOOK }),
             ...(sameScene && !colours.layout && inUse.alive && { alive: inUse.alive }),
             ...theme.artwork,
             designed: true,

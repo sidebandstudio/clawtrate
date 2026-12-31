@@ -1,5 +1,6 @@
 import {
   botMainConversationKey,
+  gatewayStamp,
   createStore,
   type Bot,
   type ClawtrateState,
@@ -21,12 +22,16 @@ import {
 import {
   LayoutAnimation,
   Pressable,
+  ScrollView,
   StyleSheet,
   useWindowDimensions,
   View,
   type FlatList,
   type FlatListProps,
 } from "react-native";
+import { macSession } from "../../../../packages/ui/src/settings/mac-session.ts";
+import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { macRun, MacSessionRow } from "../components/MacSessionRow.tsx";
 import { useHomeRefresh } from "../components/HomeRefresh.tsx";
 import { ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
 import type { FirstBotFlow } from "../presentation/first-bot.ts";
@@ -55,7 +60,16 @@ import { SwipeRow, type SwipeAction } from "../components/SwipeRow.tsx";
 import { SettleCircle, type Circle, type HeldRow } from "../components/TaskActions.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { makesBots } from "../../../../packages/ui/src/whose.ts";
-import { ComposeIcon, PinIcon, PlusIcon, SortIcon } from "../components/icons.tsx";
+import {
+  AppsIcon,
+  ClockIcon,
+  ComposeIcon,
+  PinIcon,
+  PlusIcon,
+  SortIcon,
+} from "../components/icons.tsx";
+import { AppTile } from "../components/AppTile.tsx";
+import { APPS_WORDS, keptApps } from "../presentation/apps.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { barBack, barAction } from "../presentation/vertical-bar.ts";
 import {
@@ -69,12 +83,13 @@ import {
 } from "../components/Top.tsx";
 import { Button, Dot, dotColor, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
-import { GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
+import { GATEWAY_APPEARANCE, gatewayState, phoneMachine } from "../presentation/gateway-state.ts";
 import { StateMark } from "../components/StateMark.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
-import { BotTaskHost, HostedList, type TaskActions } from "./ConversationList.tsx";
+import { BotTaskHosts, HostedList, type TaskActions } from "./ConversationList.tsx";
 import {
   homeModel,
+  unreadSeenOnPhone,
   needsList,
   newTaskBots,
   type homeWork,
@@ -89,6 +104,8 @@ import {
   type NeedsYouRow,
 } from "../../../../packages/ui/src/needs-you/words.ts";
 import { BOT_ACTION_WORDS, hiddenToggleWords, movesAt } from "../presentation/bot-actions.ts";
+import { homeTeams } from "../presentation/bot-teams.ts";
+import { settled } from "../engine.ts";
 import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
 import { sharedMachineInside, sharedMachineLabel } from "../machine.ts";
@@ -623,7 +640,7 @@ function WorkItem({
           .filter(Boolean)
           .join(", ")}
         {...press}
-        onPressIn={() => row.task && prepareChat(runtime, { botId: row.bot.id, key: row.task.key })}
+        onPressIn={() => row.task && prepareChat(runtime, row.chat ?? row.task)}
         onPress={() => onOpen()}
         style={({ pressed }) => ({
           minHeight: TOUCH.taskRow,
@@ -724,6 +741,45 @@ function WorkItem({
   );
 }
 
+/** A place to go from Home: Apps, Routines. */
+function Place({
+  id,
+  name,
+  onPress,
+  children,
+}: {
+  id: string;
+  name: string;
+  onPress: () => void;
+  children: ReactNode;
+}) {
+  const { c } = useTheme();
+  return (
+    <Pressable
+      testID={id}
+      accessibilityRole="button"
+      accessibilityLabel={name}
+      onPress={() => onPress()}
+      style={({ pressed }) => ({
+        flexGrow: 1,
+        flexBasis: 0,
+        minHeight: 52,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: S["space-2"],
+        paddingHorizontal: S["space-4"],
+        borderRadius: S["radius-md"],
+        backgroundColor: pressed ? c["bg-inset"] : c["bg-bubble"],
+      })}
+    >
+      {children}
+      <Txt weight="medium" style={{ flexShrink: 1 }}>
+        {name}
+      </Txt>
+    </Pressable>
+  );
+}
+
 type Work = ReturnType<typeof homeWork> & {
   allTasks: boolean;
   open: (row: WorkRow) => void;
@@ -767,6 +823,13 @@ function useSettledNeeds(state: ClawtrateState) {
 }
 
 type Entry =
+  | {
+      kind: "mac";
+      id: string;
+      runId: string | null;
+      session: NonNullable<ReturnType<typeof macSession>>;
+    }
+  | { kind: "team"; id: string; row: ReturnType<typeof homeTeams>[number] }
   | { kind: "work"; id: string; group: string; row: WorkRow; divided: boolean }
   | {
       kind: "heading";
@@ -778,6 +841,7 @@ type Entry =
       count?: number;
     }
   | { kind: "needs-more"; id: string; hidden: number; open: boolean }
+  | { kind: "places"; id: string }
   | { kind: "main"; id: string; row: BotRow; group: BotRow[]; pinned: boolean }
   | { kind: "row"; id: string; row: BotRow; group: BotRow[] }
   | { kind: "section"; id: string; name: string }
@@ -789,6 +853,7 @@ type Entry =
 function HomeInner({
   state,
   embedded = false,
+  onSessionEnded,
   otherMachines,
   firstBot,
   work,
@@ -810,9 +875,11 @@ function HomeInner({
   onSettings,
   onSearch,
   onRoutines,
+  apps,
 }: {
   state: ClawtrateState;
   embedded?: boolean;
+  onSessionEnded?: (() => void) | undefined;
   otherMachines?: ReactNode;
   firstBot?: FirstBotFlow | undefined;
   work?: Work | undefined;
@@ -839,10 +906,13 @@ function HomeInner({
   /** The round button at the top right: Search, pushed over Home. */
   onSearch: () => void;
   onRoutines?: (() => void) | undefined;
+  /** On an engine that keeps apps. `onAll`: absent where Apps has a place of its own, beside Bots. */
+  apps?: { onAll: (() => void) | undefined; onOpen: (id: string) => void } | undefined;
 }) {
   const runtime = useRuntime();
   const { redact, sample, drafts, send } = runtime;
   const machine = sharedMachineLabel(runtime);
+  const stack = stacked(useWindowDimensions().fontScale);
   const multiple = !!machine;
   const reduceMotion = useReduceMotion(true);
   const [hosts] = useState(() => createStore<ReadonlyMap<string, TaskActions>>(new Map()));
@@ -859,6 +929,50 @@ function HomeInner({
   const rail = useVerticalBar();
   const vertical = rail && !navBar;
   const settingsValue = settingsButtonValue(state);
+  const [opening, setOpening] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const pending = useRef<string | null>(null);
+  useEffect(
+    () => () => {
+      pending.current = null;
+    },
+    [active, state.connection.gatewayId],
+  );
+  const openTeam = async ({ team, task, start }: ReturnType<typeof homeTeams>[number]) => {
+    if (task) return onOpenChat(task);
+    if (!start || pending.current) return;
+    pending.current = team.id;
+    setOpening(team.id);
+    setFailed(null);
+    try {
+      const opened = await send({
+        type: "openBotTeamChat",
+        teamId: team.id,
+        stamp: gatewayStamp(state.connection),
+      });
+      const matches = () => {
+        const now = runtime.client.state;
+        return (
+          now.connection.gatewayId === state.connection.gatewayId &&
+          now.botTeams?.some(
+            (each) =>
+              each.id === team.id && each.revision === team.revision && each.chatKey === opened.key,
+          ) &&
+          now.tasksByBot[opened.botId]?.some(
+            (each) => each.key === opened.key && each.teamChat?.teamId === team.id,
+          )
+        );
+      };
+      await settled(runtime.client, () => !!matches());
+      if (pending.current === team.id && matches()) onOpenChat(opened);
+      else setFailed(team.id);
+    } catch {
+      setFailed(team.id);
+    } finally {
+      pending.current = null;
+      setOpening(null);
+    }
+  };
   const model = homeModel(state, seen, now, kept, actions.arrangement);
   // The engine has no Main Bot: there Home starts with the list, as the sample bots' Home does.
   const mainId = state.connection.engine === true ? null : "clawtrate-main-bot";
@@ -1035,8 +1149,27 @@ function HomeInner({
     state.connection.canManage &&
     makes &&
     (!multiple || state.connection.status === "connected");
+  const pinnedApps = apps ? keptApps(state).filter((app) => app.pinnedAt !== null) : [];
   const entries: Entry[] = [];
   const all = work?.allTasks;
+  const session = !all && macSession(state);
+  if (session) {
+    const { connection } = state;
+    const runId = macRun(state, session.task.key, session.bot.name);
+    entries.push({
+      kind: "mac",
+      runId,
+      id: JSON.stringify([
+        runtime.generation,
+        shownStamp(connection),
+        connection.hello,
+        session.bot.id,
+        session.task.key,
+        runId,
+      ]),
+      session,
+    });
+  }
   const preset =
     work && canOperate(state.connection)
       ? newTaskBots(
@@ -1078,9 +1211,20 @@ function HomeInner({
             open: needsOpen,
           });
       }
+      if (onRoutines || apps?.onAll || (apps && pinnedApps.length))
+        entries.push({ kind: "places", id: "places" });
       if (work.recent.length) {
         entries.push({ kind: "heading", id: "recent", name: "Recent", more: true });
         add("recent", work.recent);
+      }
+      if (state.botTeams?.length) {
+        entries.push({ kind: "heading", id: "teams", name: "Bot teams" });
+        for (const row of homeTeams(
+          state,
+          unreadSeenOnPhone(state, seen),
+          drafts.list(state.connection.gatewayId),
+        ))
+          entries.push({ kind: "team", id: `team:${row.team.id}`, row });
       }
       // With no Recent, All tasks sits beside the Bots heading.
       if (state.bots.length || newBot)
@@ -1217,31 +1361,39 @@ function HomeInner({
       >
         <Dot tone={dot === "disconnected" ? "off" : dot} />
         <Txt size={S["text-sm"]} color="text-muted" style={{ flexShrink: 1 }}>
-          {status}
+          {onSessionEnded ? "Session ended" : status}
         </Txt>
       </View>
-      {(link === "trying" || dot === "error" || dot === "disconnected") && (
+      {onSessionEnded ? (
         <Button
           small
-          label="Reconnect"
-          spoken={`Reconnect to ${sharedMachineInside(runtime)}`}
-          onPress={() => void send({ type: "retry" }).catch(() => {})}
+          label="Options"
+          spoken={`Session options for ${sharedMachineInside(runtime)}`}
+          onPress={onSessionEnded}
         />
+      ) : (
+        (link === "trying" || dot === "error" || dot === "disconnected") && (
+          <Button
+            small
+            label="Reconnect"
+            spoken={`Reconnect to ${sharedMachineInside(runtime)}`}
+            onPress={() => void send({ type: "retry" }).catch(() => {})}
+          />
+        )
       )}
     </View>
   );
-  const taskHosts = state.bots.map((bot) => (
-    <BotTaskHost
-      key={bot.id}
+  const taskHosts = (
+    <BotTaskHosts
+      bots={state.bots}
       hosts={hosts}
       state={state}
-      bot={bot}
       now={now}
       openKey={selectedKey}
       onTaskGone={onTaskGone}
       onOpenBeside={onOpenBeside}
     />
-  ));
+  );
   if (actions.orderEditor) return actions.orderEditor;
   if (embedded)
     return (
@@ -1491,9 +1643,30 @@ function HomeInner({
           </>
         }
         ref={listRef}
-        renderRow={({ item, index }, taskActions) => {
+        botId={(item) =>
+          item.kind === "work"
+            ? item.row.bot.id
+            : item.kind === "chat"
+              ? item.chat.bot.id
+              : undefined
+        }
+        renderRow={({ item, index }, host) => {
           const animate = active && visible.has(item.id);
           switch (item.kind) {
+            case "mac":
+              return (
+                <MacSessionRow
+                  {...item.session}
+                  runId={item.runId}
+                  connection={state.connection}
+                  mac={
+                    sharedMachineInside(runtime) ??
+                    phoneMachine(state.connection, runtime.engineSession)
+                  }
+                  onOpen={onOpenChat}
+                  onLost={actions.tell}
+                />
+              );
             case "heading":
               return (
                 <View
@@ -1544,6 +1717,59 @@ function HomeInner({
                   {item.bots && botControls}
                 </View>
               );
+            case "places":
+              return (
+                <View style={{ marginTop: index ? S["space-4"] : 0, gap: S["space-3"] }}>
+                  <View
+                    style={{
+                      flexDirection: stack ? "column" : "row",
+                      gap: S["space-2"],
+                      paddingHorizontal: S["space-3"],
+                    }}
+                  >
+                    {apps?.onAll && (
+                      <Place id="home-apps" name={APPS_WORDS.title} onPress={apps.onAll}>
+                        <AppsIcon color={c.text} />
+                      </Place>
+                    )}
+                    {onRoutines && (
+                      <Place id="home-routines" name="Routines" onPress={onRoutines}>
+                        <ClockIcon color={c.text} />
+                      </Place>
+                    )}
+                  </View>
+                  {apps && pinnedApps.length > 0 && (
+                    <ScrollView
+                      horizontal
+                      testID="home-pinned-apps"
+                      showsHorizontalScrollIndicator={false}
+                    >
+                      {pinnedApps.map((app) => (
+                        <Pressable
+                          key={app.id}
+                          testID={`home-app-${app.id}`}
+                          accessibilityRole="button"
+                          accessibilityLabel={redact(app.name)}
+                          onPress={() => apps.onOpen(app.id)}
+                          style={({ pressed }) => ({
+                            width: stack ? 120 : 76,
+                            alignItems: "center",
+                            gap: S["space-1"],
+                            paddingVertical: S["space-1"],
+                            borderRadius: S["radius-md"],
+                            backgroundColor: pressed ? c["bg-hover"] : "transparent",
+                          })}
+                        >
+                          <AppTile app={app} size={52} />
+                          <Txt size={S["text-xs"]} numberOfLines={1}>
+                            {redact(app.name)}
+                          </Txt>
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+                  )}
+                </View>
+              );
             case "needs-more":
               return (
                 <Pressable
@@ -1566,7 +1792,6 @@ function HomeInner({
               );
             case "work": {
               const row = item.row;
-              const host = taskActions.get(row.bot.id);
               const task = host && row.task;
               const swipe = task ? host.swipe(task, () => setSwipedTask(null)) : [];
               const drawn = (
@@ -1600,6 +1825,63 @@ function HomeInner({
                 >
                   {drawn}
                 </SwipeRow>
+              );
+            }
+            case "team": {
+              const { team, bots, preview, unread, task, start } = item.row;
+              const detail =
+                opening === team.id
+                  ? "Opening…"
+                  : failed === team.id
+                    ? "Check the team and try again."
+                    : runtime.redactExcerpt(preview);
+              const selected = !!task && selectedKey === task.key;
+              return (
+                <Pressable
+                  testID={item.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={[
+                    redact(team.name),
+                    ...bots.map((bot) => redact(bot.name)),
+                    unread ? "Unread" : null,
+                    detail,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                  accessibilityState={{ selected }}
+                  disabled={!task && (!start || !!opening)}
+                  onPress={() => void openTeam(item.row)}
+                  style={({ pressed }) => ({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    minHeight: TOUCH.taskRow,
+                    padding: S["space-2"],
+                    gap: S["space-2"],
+                    borderRadius: S["radius-sm"],
+                    backgroundColor: pressed
+                      ? c["bg-hover"]
+                      : selected
+                        ? c["bg-selected"]
+                        : "transparent",
+                  })}
+                >
+                  <View style={{ flexDirection: "row" }}>
+                    {bots.map((bot, i) => (
+                      <View key={bot.id} style={{ marginLeft: i ? -12 : 0 }}>
+                        <Avatar bot={bot} size={28} />
+                      </View>
+                    ))}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Name weight="strong" size={S["text-base"]} numberOfLines={1}>
+                      {redact(team.name)}
+                    </Name>
+                    <Txt size={S["text-md"]} color="text-muted" numberOfLines={stack ? 2 : 1}>
+                      {detail}
+                    </Txt>
+                  </View>
+                  {unread && <UnreadDot />}
+                </Pressable>
               );
             }
             case "main":
@@ -1664,7 +1946,6 @@ function HomeInner({
               );
             }
             case "chat": {
-              const host = taskActions.get(item.chat.bot.id);
               const task = state.tasksByBot[item.chat.bot.id]?.find(
                 (each) => each.key === item.chat.key,
               );
@@ -1718,27 +1999,6 @@ function HomeInner({
               <Txt size={S["text-sm"]} color="text-faint" style={{ padding: 10 }}>
                 {LIST_WORDS.partial}
               </Txt>
-            )}
-            {!all && onRoutines && (
-              <Pressable
-                testID="home-routines"
-                accessibilityRole="button"
-                onPress={() => onRoutines()}
-                style={({ pressed }) => ({
-                  minHeight: TOUCH.taskRow,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: S["space-2"],
-                  paddingHorizontal: S["space-3"],
-                  borderRadius: S["radius-sm"],
-                  backgroundColor: pressed ? c["bg-hover"] : "transparent",
-                })}
-              >
-                <Txt weight="medium" style={{ flex: 1 }}>
-                  Routines
-                </Txt>
-                <ChevronIcon color={c["text-faint"]} />
-              </Pressable>
             )}
             {otherMachines}
           </>

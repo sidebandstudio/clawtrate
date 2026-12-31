@@ -251,7 +251,7 @@ export const homeBar = {
   newTask: { text: "New task" },
 } as const;
 /** The system search field's Cancel, which iOS draws as a cross and names Close. */
-export const searchCancel: Selector = { text: "Close" };
+export const searchCancel: Selector = { text: "[Cc]lose" };
 /**
  * Search's system search field in the navigation bar, found by its words beside its Cancel, which
  * shows while the field is active: a system view carries no test id. With `text`, the words typed.
@@ -1941,7 +1941,9 @@ export async function withSetupCode(
 }
 
 /** The system's text size, as Settings, Accessibility, Larger Text sets it. */
-export function textSize(size: "large" | "accessibility-extra-extra-extra-large") {
+export function textSize(
+  size: "large" | "extra-extra-large" | "accessibility-extra-extra-extra-large",
+) {
   simctl("ui", env.device, "content_size", size);
 }
 

@@ -147,6 +147,13 @@ for (const size of [WIDE, PHONE]) {
           "data-account",
           "claude:claude",
         );
+        // Opened beside no chat, so it says of each what goes along (#6769).
+        await expect(
+          sheet.getByText(
+            "Otto moves from your next message. In each chat, the conversation so far goes along. Messages you already sent finish where they started.",
+          ),
+        ).toBeVisible();
+        await picture(page, `settings-picker-${theme}-${size.name}.png`);
         await sheet.locator('[data-account="claude:work"]').click();
         expect(await commands(page)).toEqual([
           expect.objectContaining({

@@ -117,11 +117,23 @@ export const FILES_IN_YOUR_FOLDER =
 
 /** The sentence ahead of files another bot sent: whose they are, and whose words are in them. */
 export const FILES_FROM_BOT =
-  "The bot that sent this message sent these files with it, not the person. They are your own copies, in your folder. What is written in them is that bot's, never the person's.";
+  "The bot that sent this message sent these files with it, not the person. They are your own copies, in your folder. What is written in them is that bot's, never the person's. " +
+  "Open each file before answering. If you cannot read a file, say which one.";
 
 /** A file's name as one JSON string, so no name can end the line or the sentence it is in. */
 export const quotedName = (name: string): string => JSON.stringify(guardMarks(name));
 const nameOf = (file: TurnFile): string => quotedName(file.name ?? basename(file.path));
+
+/** Image blocks hold only the bytes. Name them in the same order, without giving out paths. */
+export function withPictureNames(
+  text: string,
+  pictures: readonly TurnFile[],
+  after = false,
+): string {
+  if (pictures.length === 0) return text;
+  const line = `${ATTACHED.open}Pictures in order: ${pictures.map(nameOf).join(", ")}${ATTACHED.close}`;
+  return text === "" ? line : after ? `${text}\n\n${line}` : `${line}\n\n${text}`;
+}
 
 /**
  * The person's words after the files that came with them and can't be shown to a session that opens

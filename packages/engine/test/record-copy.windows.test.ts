@@ -1134,13 +1134,12 @@ describe("#312: a copy killed on the way", () => {
   it(
     "after any change it makes on the disk, once or twice in a row, leaves the record and a whole copy, and a later copy and the dates leave nothing of its own but an empty file it never listed",
     async () => {
-      let tried = 0;
-      for (let step = 1; ; step += 1) {
+      /** Whether a copy in a home of its own could still be killed after its `step`th change. */
+      const killedAt = async (step: number): Promise<boolean> => {
         const { folder, kept, theirs } = keptHome();
-        if ((await killedCopy(folder, MADE + DAY, step)) === "done") break;
+        if ((await killedCopy(folder, MADE + DAY, step)) === "done") return false;
         // And the next start's copy, killed at the same step of its own.
         await killedCopy(folder, MADE + DAY + 1, step);
-        tried += 1;
         const at = `killed after step ${step}`;
         expect(recordSchema(folder), at).toBe(50);
         // The copy kept, or one a killed run made once it was whole.
@@ -1163,10 +1162,203 @@ describe("#312: a copy killed on the way", () => {
         expect(files(folder), at).toEqual(["record.sqlite", ...theirs, ...left].sort());
         expect(links(folder), at).toEqual([]);
         theirsKept(folder, theirs);
-      }
+        return true;
+      };
+      // Four at a time, as each step waits for two processes. Each takes the next step in order until
+      // one is past the last, so none before it is left out.
+      let last = 0;
+      let tried = 0;
+      const lanes = Array.from({ length: 4 }, async () => {
+        while (await killedAt((last += 1))) tried += 1;
+      });
+      // A step that fails waits for the others, whose processes still use their homes.
+      await Promise.allSettled(lanes);
+      await Promise.all(lanes);
       expect(tried).toBeGreaterThanOrEqual(8);
     },
     // A process of its own for each step starts slower on a loaded Windows runner.
+    120_000,
+  );
+});
+
+/**
+ * A process of its own that puts a copy back in a home, and kills itself (SIGKILL) just after the
+ * `step`th thing it does there: a change on the disk, or a statement or the end of a connection. It
+ * says "killed" just before; "done" or "refused" when the restore ends first. `folding` is what the
+ * record's write-ahead file does: it `folds`, or stays as it is, SQLite saying `busy` or an error
+ * (`throws`), also at the end of the connection, which would fold it in too.
+ */
+const KILLED_RESTORE = `
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { DatabaseSync } from "node:sqlite";
+const [copying, home, name, link, at, step, folding] = process.argv.slice(1);
+let steps = 0;
+const did = () => {
+  if ((steps += 1) !== Number(step)) return;
+  fs.writeSync(1, "killed\\n");
+  process.kill(process.pid, "SIGKILL");
+};
+const record = home + "/record.sqlite";
+const { exec, prepare, close, location } = DatabaseSync.prototype;
+const { readFileSync, writeFileSync, existsSync } = fs;
+const stays = (db, sql) =>
+  folding !== "folds" && sql.includes("wal_checkpoint") && fs.realpathSync(location.call(db)) === fs.realpathSync(record);
+const refuse = () => {
+  if (folding === "throws") throw Object.assign(new Error("disk I/O error"), { errcode: 10 });
+  return { busy: 1, log: 4, checkpointed: 0 };
+};
+DatabaseSync.prototype.exec = function (sql) {
+  if (stays(this, sql)) refuse();
+  else exec.call(this, sql);
+  did();
+};
+DatabaseSync.prototype.prepare = function (sql) {
+  return stays(this, sql) ? { get: refuse } : prepare.call(this, sql);
+};
+DatabaseSync.prototype.close = function () {
+  const as = [record, record + "-wal"].map((path) => (existsSync(path) ? readFileSync(path) : null));
+  close.call(this);
+  if (folding !== "folds" && as[1]?.length > 0 && existsSync(record)) {
+    writeFileSync(record, as[0]);
+    writeFileSync(record + "-wal", as[1]);
+  }
+  did();
+};
+for (const call of ["linkSync", "renameSync", "rmSync", "copyFileSync"]) {
+  const real = fs[call];
+  fs[call] = (...args) => {
+    real(...args);
+    did();
+  };
+}
+syncBuiltinESMExports();
+const { restoreRecord } = await import(copying);
+let end = "done";
+try {
+  restoreRecord(home, name, 51, Number(at), () => {}, link);
+} catch {
+  end = "refused";
+}
+fs.writeSync(1, end + "\\n");
+`;
+
+/** Puts `copy` back in `folder` in a process of its own, killed after its `step`th step. */
+async function killedRestore(
+  folder: string,
+  copy: Copy,
+  step: number,
+  folding: "folds" | "busy" | "throws",
+): Promise<string> {
+  const child = spawn(
+    process.execPath,
+    [
+      ...["--input-type=module", "--eval", KILLED_RESTORE],
+      new URL("../src/record-copy.ts", import.meta.url).href,
+      ...[folder, copy.name, copy.link, String(MADE), String(step), folding],
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  let said = "";
+  child.stdout.on("data", (chunk: Buffer) => void (said += chunk.toString("utf8")));
+  await new Promise((resolve) => child.once("close", resolve));
+  return said.trim();
+}
+
+/**
+ * A home whose engine ended with its last message only in the write-ahead file. The next version
+ * copied the record, migrated it to schema 51 and was killed: its record's one file is from before
+ * that message still.
+ */
+function unfoldedHome(): { folder: string; copy: Copy } {
+  const folder = home();
+  const path = join(folder, "record.sqlite");
+  const made = new DatabaseSync(path);
+  made.exec("CREATE TABLE messages (text TEXT NOT NULL); INSERT INTO messages VALUES ('first')");
+  made.close();
+  const db = new DatabaseSync(path);
+  db.exec("PRAGMA wal_autocheckpoint = 0; INSERT INTO messages VALUES ('last')");
+  const copy = copyWith(db, folder, MADE);
+  db.exec(`UPDATE meta SET value = '51' WHERE key = 'schema_version';
+    INSERT INTO meta VALUES ('migrated', 'yes');`);
+  const left = ["", "-wal"].map((end) => [end, readFileSync(path + end)] as const);
+  // Its end folds the file in: put back as a kill leaves both.
+  db.close();
+  for (const [end, bytes] of left) writeFileSync(path + end, bytes);
+  return { folder, copy };
+}
+
+/** The record in `folder` as the next start reads it, looked at on a second copy of its files. */
+function readAside(folder: string): { schema: number; migrated: boolean; messages: unknown[] } {
+  const beside = tempDir("record-read-");
+  for (const end of ["", "-wal"]) {
+    const from = join(folder, `record.sqlite${end}`);
+    if (existsSync(from)) writeFileSync(join(beside, `record.sqlite${end}`), readFileSync(from));
+  }
+  const db = new DatabaseSync(join(beside, "record.sqlite"));
+  try {
+    return {
+      schema: Number(
+        db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()!.value,
+      ),
+      migrated: db.prepare("SELECT 1 FROM meta WHERE key = 'migrated'").get() !== undefined,
+      messages: db
+        .prepare("SELECT text FROM messages")
+        .all()
+        .map(({ text }) => text),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+describe("#7351: a restore killed on the way", () => {
+  const MESSAGES = ["first", "last"];
+  const MIGRATED = { schema: 51, migrated: true, messages: MESSAGES };
+  const BACK = { schema: 50, migrated: false, messages: MESSAGES };
+
+  it("starts from a record whose last message is in its write-ahead file alone", () => {
+    const { folder } = unfoldedHome();
+    expect(readAside(folder)).toEqual(MIGRATED);
+    rmSync(join(folder, "record.sqlite-wal"));
+    expect(readAside(folder)).toEqual({ ...BACK, messages: ["first"] });
+  });
+
+  it.each([
+    ["folds", "done"],
+    ["busy", "refused"],
+    ["throws", "refused"],
+  ] as const)(
+    "after any step, leaves the migrated record or the copy with every message, and the next one puts the copy back: its write-ahead file %s",
+    async (folding, ends) => {
+      const killedAt = async (step: number): Promise<boolean> => {
+        const { folder, copy } = unfoldedHome();
+        const said = await killedRestore(folder, copy, step, folding);
+        const at = `${said} at step ${step}`;
+        expect(["killed", ends], at).toContain(said);
+        const found = readAside(folder);
+        if (said === "done") expect(found, at).toEqual(BACK);
+        else if (ends === "refused") {
+          // Nothing moved: no second name for the record, and the copy as it was.
+          expect(found, at).toEqual(MIGRATED);
+          const names = files(folder).filter((name) => !/^record\.sqlite-(?:wal|shm)$/.test(name));
+          expect(names, at).toEqual([copy.name, "record.sqlite"]);
+          expect(isCopyOf(folder, copy.name, copy.link), at).toBe(true);
+        } else expect([MIGRATED, BACK], at).toContainEqual(found);
+        if (found.schema === 51)
+          restoreRecord(folder, copy.name, 51, MADE + DAY, () => {}, copy.link);
+        expect(readAside(folder), at).toEqual(BACK);
+        return said === "killed";
+      };
+      let last = 0;
+      let tried = 0;
+      const lanes = Array.from({ length: 4 }, async () => {
+        while (await killedAt((last += 1))) tried += 1;
+      });
+      await Promise.allSettled(lanes);
+      await Promise.all(lanes);
+      expect(tried).toBeGreaterThanOrEqual(ends === "done" ? 12 : 3);
+    },
     120_000,
   );
 });
@@ -1289,15 +1481,18 @@ describe("an engine", () => {
     expect(files(folder)).not.toContain(aside);
   });
 
-  it("removes none while a switch is unfinished in its home", async () => {
+  it("#6447: after the open mark an unfinished switch still protects the record set aside", async () => {
     const folder = home();
     const clock = manualClock();
     clock.jump(10 * DAY);
-    const { copy } = copyAndAside(folder, 3 * DAY - KEPT_MS, 3 * DAY - KEPT_MS);
+    const { copy, aside } = copyAndAside(folder, 3 * DAY - KEPT_MS, 3 * DAY - KEPT_MS);
     writeFileSync(join(folder, SWITCH_FILE), "{}");
     await engineIn(folder, clock);
+    expect(files(folder)).not.toContain(copy);
+    expect(links(folder)).toEqual([]);
+    expect(files(folder)).toContain(aside);
     clock.advance(EXPIRED_LOOK_MS);
-    expect(files(folder)).toContain(copy);
+    expect(files(folder)).toContain(aside);
   });
 });
 

@@ -197,7 +197,9 @@ test("#4177: after a press on Send or Don't send, by keyboard or mouse, focus is
     // Send by keyboard: focus goes to the result.
     await say(page, SEND);
     const first = cards.nth(0);
-    await first.getByRole("button", { name: "Send", exact: true }).focus();
+    const sendButton = first.getByRole("button", { name: "Send", exact: true });
+    await expect(sendButton).toBeEnabled();
+    await sendButton.focus();
     await page.keyboard.press("Enter");
     await expect(first.getByRole("heading", { level: 2 })).toHaveText("Sent");
     await expect(first.locator(".mail-line")).toBeFocused();
@@ -209,7 +211,9 @@ test("#4177: after a press on Send or Don't send, by keyboard or mouse, focus is
     const next = cards.nth(1);
     await next.getByRole("button", { name: "Send", exact: true }).focus();
     const away = transcript(second).getByTestId("mail-card").nth(1);
-    await away.getByRole("button", { name: "Don’t send" }).focus();
+    const decline = away.getByRole("button", { name: "Don’t send" });
+    await expect(decline).toBeEnabled();
+    await decline.focus();
     await second.keyboard.press("Space");
     await expect(away.getByRole("heading", { level: 2 })).toHaveText("Not sent");
     await expect(away.locator(".mail-line")).toBeFocused();

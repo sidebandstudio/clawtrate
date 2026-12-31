@@ -1,15 +1,25 @@
-// Update Clawtrate on a computer, opened from Settings (F-791): what the engine's update says in its phase
+// Update Clawtrate on a computer, opened from Settings (F-791) and from each line that says a
+// computer needs the update (#8489): what the engine's update says in its phase
 // (`presentation/engine-update.ts`) and its buttons, in the app's page sheet.
-import { repairFor, type EngineUpdateState } from "@clawtrate/core";
+import { repairFor, type ConnectionState, type EngineUpdateState } from "@clawtrate/core";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Modal, ScrollView, useWindowDimensions, View } from "react-native";
+import { FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
+import { sharedMachineInside } from "../machine.ts";
 import {
+  mayUpdateEngine,
   UPDATE_COMMAND,
   updateAsked,
+  updateEnded,
   updateOn,
+  updateView,
+  workingBots,
   type UpdatePress,
   type UpdateView,
 } from "../presentation/engine-update.ts";
-import { FONTS, S, stacked, useTheme } from "../theme/index.ts";
+import { phoneMachine } from "../presentation/gateway-state.ts";
+import { useRuntime, type Runtime } from "../runtime.ts";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { CloseIcon } from "./icons.tsx";
 import { EngineScene } from "./EngineScene.tsx";
 import { useSheetAnimation } from "./motion.ts";
@@ -178,4 +188,68 @@ export function EngineUpdateSheet({
       </ScreenFrame>
     </Modal>
   );
+}
+
+/** The sheet over any page, for `runtime`'s computer. It looks for a newer version as it opens. */
+export function EngineUpdate({ runtime, onClose }: { runtime: Runtime; onClose: () => void }) {
+  const { client, send, redact, engineSession } = runtime;
+  const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+  const { connection, engineUpdate } = state;
+  const connected = connection.status === "connected";
+  const press = (command: UpdatePress) => void send(command).catch(() => {});
+  useEffect(() => {
+    if (!updateAsked(engineUpdate)) press({ type: "checkEngineUpdate" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const gone = !mayUpdateEngine(runtime, connection) || !(connected || updateAsked(engineUpdate));
+  useEffect(() => {
+    if (gone) onClose();
+  }, [gone, onClose]);
+  if (gone) return null;
+  const computer = sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession));
+  const update = engineUpdate ?? { phase: "checking" };
+  return (
+    <EngineUpdateSheet
+      view={updateView(update, { computer, working: workingBots(state).map(redact), connected })}
+      update={update}
+      computer={computer}
+      version={connection.serverVersion}
+      onPress={press}
+      onClose={() => {
+        if (updateEnded(engineUpdate)) press({ type: "dismissEngineUpdate" });
+        onClose();
+      }}
+    />
+  );
+}
+
+/**
+ * Update beside a line that says this computer's Clawtrate is too old. `sheet` is drawn apart from
+ * that line, which goes with the update's restart while the sheet still says how it ended.
+ */
+export function useEngineUpdate(connection: ConnectionState) {
+  const runtime = useRuntime();
+  const { redact, engineSession } = runtime;
+  const [updating, setUpdating] = useState<Runtime | null>(null);
+  const spoken = updateOn(
+    sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession)),
+  );
+  const open =
+    connection.status === "connected" && mayUpdateEngine(runtime, connection)
+      ? () => setUpdating(runtime)
+      : null;
+  return {
+    open,
+    spoken,
+    button: open && (
+      <Button
+        testID="engine-update-here"
+        label={FIRST_RUN_WORDS.update}
+        spoken={spoken}
+        style={{ minHeight: TOUCH.taskRow }}
+        onPress={open}
+      />
+    ),
+    sheet: updating && <EngineUpdate runtime={updating} onClose={() => setUpdating(null)} />,
+  };
 }

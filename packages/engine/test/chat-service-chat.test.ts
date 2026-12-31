@@ -1,6 +1,7 @@
 // A thread's chat with a bot (#4187): files that come with a message, the order in a thread, and
 // a new chat. Stand-ins only, on loopback.
 import { expect, it } from "vitest";
+import { FIGURES_TEXT, NAMED_FILE_TEXT, TRASH_TEXT } from "../src/situation.ts";
 import { CHANNEL, chatEngine, chatService, DIRECT, soon } from "./chat-service-stand-in.ts";
 
 const NOTES = { id: "F1", name: "notes.txt", type: "text/plain", size: 11 };
@@ -64,6 +65,9 @@ it("#4187: a text file the person attached is given as text with its message, ne
   expect(context!.match(/<\/attached-files>/g)).toHaveLength(1);
   expect(context!.endsWith("</attached-files>")).toBe(true);
   expect(engine.opened[0]!.instructions).not.toContain("Petrel");
+  // A run that opens no file isn't told where to look for one, nor to run a command.
+  for (const words of [NAMED_FILE_TEXT, TRASH_TEXT, FIGURES_TEXT])
+    expect(engine.opened[0]!.instructions).not.toContain(words);
 
   // It goes with its own message alone: later the bot knows that it was there, and to ask for it.
   service.deliver(linkId, { threadId: "100.1", text: "And the others?" });
@@ -391,6 +395,20 @@ it("#4187: each thread is a chat of its own, and a new one in a thread leaves th
   );
 });
 
+it("#5895: new chat in a mention's label or after a mention is a question", async () => {
+  const service = await chatService();
+  const seen: string[] = [];
+  const engine = await chatEngine(service, { answer: (given) => (seen.push(given), "Yes.") });
+  const linkId = await engine.link();
+  const threadId = "100.1";
+  service.deliver(linkId, { threadId, text: "<@U9> New chat." });
+  await soon(() => expect(service.texts()).toEqual(["Yes."]));
+  service.deliver(linkId, { threadId, text: "<@U9|new chat>" });
+  await soon(() => expect(service.texts()).toEqual(["Yes.", "Yes."]));
+  expect(seen.map((one) => givenIn(one).text)).toEqual(["<@U9> New chat.", "new chat"]);
+  expect(engine.tasks()).toHaveLength(1);
+});
+
 it('#4187: "new chat" begins one, in any case, and is no message to the bot', async () => {
   const service = await chatService();
   const seen: string[] = [];
@@ -398,7 +416,7 @@ it('#4187: "new chat" begins one, in any case, and is no message to the bot', as
   const linkId = await engine.link();
   service.deliver(linkId, { threadId: "100.1" });
   await soon(() => expect(service.texts()).toHaveLength(1));
-  const typed = service.deliver(linkId, { threadId: "100.1", text: "<@U9> New chat." });
+  const typed = service.deliver(linkId, { threadId: "100.1", text: "New chat." });
   expect(await service.got(typed)).toBe("duplicate");
   await soon(() => expect(service.texts().at(-1)).toBe("New chat. What should Maple do?"));
   // Handed over twice, it counts once.

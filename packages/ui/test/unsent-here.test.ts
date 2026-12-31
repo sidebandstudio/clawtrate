@@ -15,13 +15,33 @@ import {
   holdRecording,
   holdWords,
   listEngines,
+  pageEditsHere,
   taskDeleted,
 } from "../src/unsent-here.ts";
+import type { QuitDialog } from "../../../apps/desktop/src/main/menu-bar.ts";
+import type { PageEdits } from "../../../apps/desktop/src/page-edits.ts";
 import { restartWaitingMessages } from "../src/update-restart.ts";
 
 const none = { transcripts: {}, tasksByBot: {}, bots: [] };
 
 describe("F-231: what a restart would discard", () => {
+  it("#7096: a recording names only its own computer's bot, beside other unsent work", () => {
+    const home = (gatewayId: string, name: string) => ({
+      gatewayId,
+      bots: [{ id: "a", name }],
+      tasksByBot: { a: [{ key: "t" }] },
+    });
+    const state = {
+      ...none,
+      botHomes: [home("one", "Ivy"), home("two", "Ada")],
+    } as unknown as ClawtrateState;
+    const asks = (id: string) =>
+      restartWaitingMessages(state, { files: 1, passages: 0, recording: `engine:${id}|t` });
+    const file = "1 file added to a message hasn't been sent yet. Restarting discards it.";
+    expect(asks("two")).toBe(`${file} A recording is waiting in Ada's chat. Restart and lose it?`);
+    expect(asks("unknown")).toBe(`${file} A recording is waiting. Restart and lose it?`);
+  });
+
   it("names files and passages that live only in this window", () => {
     expect(restartWaitingMessages(none)).toBe("");
     expect(restartWaitingMessages(none, { files: 1, passages: 0 })).toBe(
@@ -47,27 +67,59 @@ describe("F-231: what a restart would discard", () => {
     const going = (id: string, more: object = {}) => ({
       ...{ id, status: "sending", leftAt: null, onItsWay: true, ...more },
     });
+    const queued = { status: "queued" };
     const again = { carried: "waiting" };
-    expect(asked(["a"], going("a"))).toBe(
+    expect(asked(["a"], going("a", queued))).toBe(
       "1 message to Otto hasn't been sent yet. If it doesn't go out before the restart, it's back in its message box afterwards.",
     );
     expect(asked(["a"], going("a", again))).toBe(
       "1 message to Otto isn't confirmed yet. After the restart, Clawtrate checks whether it arrived.",
     );
-    expect(asked(["a", "b"], going("a"), going("b", { status: "held" }))).toBe(
+    expect(asked(["a", "b"], going("a", queued), going("b", queued))).toBe(
       "2 messages to Otto haven't been sent yet. The ones that don't go out before the restart are back in their message boxes afterwards.",
     );
     expect(asked(["a", "b"], going("a", again), going("b", again))).toBe(
       "2 messages to Otto aren't confirmed yet. After the restart, Clawtrate checks whether they arrived.",
     );
-    const both = asked(["a"], going("a"), going("b"));
+    const both = asked(["a"], going("a", queued), going("b", queued));
     expect(both).toContain("it's back in its message box afterwards. 1 message to Otto hasn't");
     expect(both).toContain("Restarting discards it: it isn't kept as a draft.");
     const lost = asked([], going("b", again));
-    expect(lost).toContain("isn't confirmed yet. Restarting stops following it.");
+    expect(lost).toContain("isn't confirmed yet. This device hasn't kept a copy.");
     expect(lost).not.toContain("gateway");
     // The engine has these: a restart takes nothing from them.
     expect(asked([], going("c", { unanswered: true }), { id: "d", status: "queued" })).toBe("");
+  });
+
+  it("#8021: Restart distinguishes an unconfirmed send from a queued one and never promises the app's own runs will continue", () => {
+    const waiting = (kept: boolean, ...statuses: string[]) =>
+      restartWaitingMessages(
+        {
+          connection: {
+            ...initialState.connection,
+            engine: true,
+            computer: "this Mac",
+            bundledEngine: true,
+          },
+          bots: [{ id: "otto", name: "Otto" }],
+          tasksByBot: { otto: [{ key: "task", status: "running" }] },
+          transcripts: {
+            task: { outbox: statuses.map((status) => ({ status, onItsWay: true, leftAt: null })) },
+          },
+        } as never,
+        undefined,
+        () => kept,
+      );
+    expect(waiting(true, "sending")).toBe(
+      "1 message to Otto isn't confirmed yet. After the restart, Clawtrate checks whether it arrived.",
+    );
+    expect(waiting(false, "sending", "held")).toBe(
+      "2 messages to Otto aren't confirmed yet. This device hasn't kept copies. Check your chats before sending them again.",
+    );
+    const mixed = waiting(false, "sending", "queued");
+    expect(mixed).toContain("1 message to Otto hasn't been sent yet.");
+    expect(mixed).toContain("1 message to Otto isn't confirmed yet.");
+    expect(mixed).not.toContain("keep going");
   });
 
   it("#5864: on a gateway, says that the gateway may still have a message", () => {
@@ -96,27 +148,82 @@ describe("F-231: what a restart would discard", () => {
 });
 
 describe("#4317: unsent work in the window", () => {
-  it("#4317: tells main once when a composer starts and stops holding files", () => {
-    const told: (boolean | number)[] = [];
-    const stop = followUnsent((holds) => told.push(holds));
-    holdFiles("a", 1);
-    holdFiles("a", 1);
-    holdFiles("b", 2);
+  it("#7988: Quit hears every edited page and only attachments a restart loses, even while an idle update already waits", () => {
+    const told: unknown[] = [];
+    const stop = followUnsent((_hold, _lost, _entries, edits) => told.push(edits));
+    const first = pageEditsHere();
+    const second = pageEditsHere();
+    const key = "engine:forms|chat";
+    try {
+      holdFiles(key, 2, ["one"]);
+      first(true);
+      first(true);
+      expect(told.at(-1)).toMatchObject({ pages: 1, files: 1 });
+      second(true);
+      expect(told.at(-1)).toMatchObject({ pages: 2, files: 1 });
+      listEngines([]);
+      expect(told.at(-1)).toMatchObject({ pages: 2, files: 0 });
+      listEngines(["forms"]);
+      expect(told.at(-1)).toMatchObject({ pages: 2, files: 1 });
+      holdFiles(key, 2);
+      first(false);
+      expect(told.at(-1)).toMatchObject({ pages: 1, files: 0 });
+      second(false);
+      expect(told.at(-1)).toMatchObject({ pages: 0, files: 0 });
+    } finally {
+      stop();
+      first(false);
+      second(false);
+      holdFiles(key, 0);
+      listEngines([null]);
+    }
+    expect(restartWaitingMessages(none, { pages: 2, files: 1, passages: 0 })).toBe(
+      "Restarting discards 1 unsent attachment and changes on 2 pages.",
+    );
+  });
+
+  it("#4317: tells main once for each change in the number of files at risk", () => {
+    const told: [boolean | number, number][] = [];
+    const stop = followUnsent((holds, _lost, _entries, { files }) => told.push([holds, files]));
+    holdFiles("a", 1, ["one"]);
+    holdFiles("a", 1, ["one"]);
+    holdFiles("b", 2, ["two", "three"]);
     holdFiles("a", 0);
     holdFiles("b", 0);
     stop();
-    holdFiles("a", 1);
+    holdFiles("a", 1, ["one"]);
     holdFiles("a", 0);
-    expect(told).toEqual([false, true, false]);
+    expect(told).toEqual([
+      [false, 0],
+      [true, 1],
+      [true, 3],
+      [true, 2],
+      [false, 0],
+    ]);
   });
 
-  it("#4658: a recording that waits holds an update back, and Restart asks nothing about it", () => {
+  it("#6134: a file that a restart brings back holds an update back all the same", () => {
+    const told: [boolean | number, number][] = [];
+    const stop = followUnsent((holds, _lost, _entries, { files }) => told.push([holds, files]));
+    holdFiles("a", 1, ["one"]);
+    holdFiles("a", 1, []);
+    holdFiles("a", 0);
+    stop();
+    expect(told).toEqual([
+      [false, 0],
+      [true, 1],
+      [true, 0],
+      [false, 0],
+    ]);
+  });
+
+  it("#4658: live dictation holds an update back without a waiting recording", () => {
     const told: (boolean | number)[] = [];
     const stop = followUnsent((holds) => told.push(holds));
-    holdRecording(true);
-    holdFiles("a", 1);
+    holdRecording(null, true);
+    holdFiles("a", 1, []);
     holdFiles("a", 0);
-    holdRecording(false);
+    holdRecording(null);
     stop();
     expect(told).toEqual([false, true, false]);
     expect(restartWaitingMessages(none, { files: 0, passages: 0 })).toBe("");
@@ -208,7 +315,7 @@ describe("#4124: words typed on the page", () => {
     expect(at.told).toEqual([false, NOON]);
     at.type(rule, "Water at dawn");
     expect(at.told).toEqual([false, NOON, NOON + 2 * HOUR]);
-    holdFiles("a", 1);
+    holdFiles("a", 1, ["one"]);
     holdFiles("a", 0);
     expect(at.told.slice(3)).toEqual([true, NOON + 2 * HOUR]);
     at.stop();
@@ -257,8 +364,7 @@ describe("#4124: words typed on the page", () => {
     const read = (name: string) => readFileSync(join(src, name), "utf8");
     const secret = files.filter((name) => /type="password"/.test(read(name)) && name.endsWith("x"));
     expect(secret).toContain(join("bots", "Connect.tsx"));
-    const keeps =
-      /\b(?:writeDraft|keepWords|keepTyped|usePageDraft|keptAnswers)\b|data-keeps-words/;
+    const keeps = /\b(?:writeDraft|keepWords|saveForm|usePageDraft|keptAnswers)\b|data-keeps-words/;
     expect(secret.filter((name) => keeps.test(read(name)))).toEqual([]);
     // Nor is one drawn within what says it keeps its words: a component inside such an element.
     const names = secret.flatMap((name) =>
@@ -332,7 +438,7 @@ describe("#4124: what waits where nobody can get to it", () => {
     ];
     const ends = [
       () => holdFiles("engine:e2|beds", 0),
-      () => holdRecording(false),
+      () => holdRecording(null),
       () => removeQuote(place, quotesAt(place)[0]!.id),
     ];
     for (const [index, hold] of holds.entries()) {
@@ -416,7 +522,7 @@ describe("#4124: what waits where nobody can get to it", () => {
     holdFiles("engine:e3|new", 1);
     expect(await look(home([], { bots: [] }))).toBe(true);
     holdFiles("engine:e3|new", 0);
-    holdRecording(false);
+    holdRecording(null);
     removeQuote(place, quotesAt(place)[0]!.id);
     stop();
   });
@@ -431,7 +537,7 @@ describe("#4124: what waits where nobody can get to it", () => {
     const place = { gatewayId: "e1", taskKey: "gate" };
     const adds = [
       [() => holdFiles("engine:e1|wall", 1), () => holdFiles("engine:e1|wall", 0)],
-      [() => holdRecording("engine:e1|gate"), () => holdRecording(false)],
+      [() => holdRecording("engine:e1|gate"), () => holdRecording(null)],
       [
         () => void addQuote(place, quoteOf("Bed 3", "beds.md", "line 1")!),
         () => removeQuote(place, quotesAt(place)[0]!.id),
@@ -451,4 +557,62 @@ describe("#4124: what waits where nobody can get to it", () => {
     }
     stop();
   });
+});
+
+it("#7988: Restart checks a replacement file, a different page and a later edit even at the same counts", async () => {
+  const { quitAsker, restartQuestion } = await import("../../../apps/desktop/src/main/menu-bar.ts");
+  const { attachedAs, holdFilesOf } = await import("../src/kept-files.ts");
+  const key = "engine:one|chat";
+  const file = (id: string) =>
+    attachedAs({ id, fileName: "photo.png", mimeType: "image/png", sizeBytes: 1 });
+  const first = pageEditsHere();
+  const second = pageEditsHere();
+  let current: PageEdits = { pages: 0, files: 0 };
+  const stop = followUnsent((_held, _lost, _entries, edits) => {
+    current = edits;
+  });
+  try {
+    first(true);
+    holdFilesOf(key, [file("private-first"), file("private-other")]);
+    const shown: QuitDialog[] = [];
+    const answers = [1, 1, 0];
+    const ask = quitAsker({
+      now: () => ({ own: null, background: null }),
+      show(dialog) {
+        shown.push(dialog);
+        return answers.shift() ?? 2;
+      },
+      caughtUp: async () => {},
+      quit: vi.fn(),
+      stayed: vi.fn(),
+    });
+    const restart = restartQuestion(
+      () => null,
+      (edits) => ask(true, edits),
+      ask.losses,
+      () => current,
+    );
+    expect(restart()).toBeUndefined();
+    holdFilesOf(key, [file("private-first")]);
+    expect(restart()).toBeUndefined();
+    expect(shown).toHaveLength(0);
+    holdFilesOf(key, [file("private-new")]);
+    expect(JSON.stringify(current)).not.toContain("private");
+    expect(restart()).toBe("again");
+    holdFilesOf(key, [file("private-new")]);
+    expect(restart()).toBeUndefined();
+    first(false);
+    second(true);
+    expect(restart()).toBe("again");
+    second(true);
+    expect(restart()).toBe("cancel");
+    expect(shown.map(({ message }) => message)).toEqual(
+      Array(3).fill("Quit and lose 1 unsent attachment and changes on 1 page?"),
+    );
+  } finally {
+    stop();
+    first(false);
+    second(false);
+    holdFilesOf(key, []);
+  }
 });

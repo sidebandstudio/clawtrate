@@ -1,0 +1,7 @@
+- status
+- region "Google":
+  - button "Back to Connections": Connections
+  - heading "Google" [level=3]
+  - paragraph: Google accounts are only shown on Devbox.
+  - status
+- status

@@ -30,7 +30,9 @@ import * as helper from "../src/bots/hold-windows.ts";
 import { FILE_GONE, FILE_UNREADABLE, startEngine } from "../src/index.ts";
 import { changeNamer } from "../src/turns/changes.ts";
 import { DETAIL_PATH_LINE } from "../src/turns/runner.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { keepFolderHelper, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+keepFolderHelper();
 
 const looking = vi.hoisted(() => ({
   then: new Map<string, () => void>(),

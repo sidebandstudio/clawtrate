@@ -88,7 +88,7 @@ const READ_ONLY_COMMANDS = new Set([
   "readStepRaw",
   // Settings reads what is kept about the person as it opens: General has a row for it.
   "listProfileItems",
-  // Settings opens on Usage, which reads what the bots used, and each one's week for its limit.
+  // Usage reads what the bots used, and each one's week for its limit.
   "readUsageHistory",
   "readBotWeek",
   "readUsageLimits",
@@ -219,7 +219,10 @@ test.describe("on a read-only device", () => {
       const question = reader.getByTestId("question-card");
       await expect(question).toHaveAttribute("data-state", "pending");
       await expect(question.locator(".request-title")).toHaveText("Which trail should I map?");
-      await expect(question.getByRole("radio")).toHaveText([/Lake loop/, /Ridge trail/]);
+      await expect(question.getByRole("group").getByRole("button")).toHaveText([
+        /Lake loop/,
+        /Ridge trail/,
+      ]);
       await expect(question).toContainText(
         "You can read this question but not answer it from this device.",
       );
@@ -228,7 +231,7 @@ test.describe("on a read-only device", () => {
       await expect(question.getByRole("button", { name: /^Send answer/ })).toHaveCount(0);
       // The options say they can't be chosen; a press of one, its letter, Enter and Escape
       // answer nothing and skip nothing.
-      const lake = question.getByRole("radio", { name: /Lake loop/ });
+      const lake = question.getByRole("button", { name: /Lake loop/ });
       await expect(lake).toHaveAttribute("aria-disabled", "true");
       await lake.click({ force: true });
       await lake.focus();
@@ -245,7 +248,7 @@ test.describe("on a read-only device", () => {
       // The owner answers: the reader reads the answer, live and after a reload.
       await page
         .getByTestId("question-card")
-        .getByRole("radio", { name: /Ridge trail/ })
+        .getByRole("button", { name: /Ridge trail/ })
         .click();
       await answeredAs(reader, "Which trail should I map?", "Ridge trail");
       await expect(said(reader, "Mapped the trail you chose.")).toHaveCount(1);

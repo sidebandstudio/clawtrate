@@ -10,6 +10,7 @@
 
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { createReadStream } from "node:fs";
 import type { Stats } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -112,10 +113,20 @@ export function markDownloaded(
 }
 
 /** What is at `path` now: absent, a digest of its bytes, or present but not read. */
-async function look(fs: SaveFs, path: string): Promise<"absent" | "unreadable" | string> {
+async function look(
+  fs: SaveFs,
+  path: string,
+  written = false,
+): Promise<"absent" | "unreadable" | string> {
   try {
     const info = await fs.stat(path);
-    if (!info.isFile() || info.size > MAX_REMEMBERED_BYTES) return "unreadable";
+    if (!info.isFile()) return "unreadable";
+    if (info.size > MAX_REMEMBERED_BYTES) {
+      if (!written) return "unreadable";
+      const hash = createHash("sha256");
+      for await (const part of createReadStream(path, { end: info.size - 1 })) hash.update(part);
+      return fileVersion(info) === (await versionOf(fs, path)) ? hash.digest("hex") : "unreadable";
+    }
     return digest(await fs.readFile(path));
   } catch (error) {
     return (error as { code?: string }).code === "ENOENT" ? "absent" : "unreadable";
@@ -150,11 +161,30 @@ async function folderOf(fs: SaveFs, target: string) {
   }
 }
 
+/** One folder for the whole batch. Once it goes away, never continue at its old name. */
+export async function chosenFolder(fs: Pick<SaveFs, "stat">, folder: string) {
+  const current = async () => {
+    const info = await fs.stat(folder).catch(() => null);
+    return info?.isDirectory() ? identity(info) : null;
+  };
+  let chosen = await current();
+  return async () => {
+    if (chosen === null || (await current()) !== chosen) {
+      chosen = null;
+      throw new Error(CHANGED);
+    }
+  };
+}
+
+type CheckFolder = () => Promise<void>;
+
 /** The identity and last edit are available even for a file too large to read back. */
+const fileVersion = (file: Stats) =>
+  `${identity(file)}:${file.birthtimeMs}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`;
+
 async function versionOf(fs: SaveFs, target: string) {
   try {
-    const file = await fs.stat(target);
-    return `${identity(file)}:${file.birthtimeMs}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`;
+    return fileVersion(await fs.stat(target));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return "absent";
     if (held(error)) throw error;
@@ -294,7 +324,7 @@ async function writeAll(file: Awaited<ReturnType<PiecesFs["open"]>>, data: Uint8
 async function receive(
   fs: PiecesFs,
   path: string,
-  size: number,
+  size: number | null,
   pieces: AsyncIterable<Uint8Array>,
 ): Promise<string> {
   const hash = createHash("sha256");
@@ -303,11 +333,11 @@ async function receive(
     let at = 0;
     for await (const piece of pieces) {
       at += piece.length;
-      if (at > size) throw new Error(NOT_THE_FILE);
+      if (size !== null && at > size) throw new Error(NOT_THE_FILE);
       await writeAll(file, piece);
       hash.update(piece);
     }
-    if (at !== size) throw new Error(INCOMPLETE);
+    if (size !== null && at !== size) throw new Error(INCOMPLETE);
   } finally {
     await file.close();
   }
@@ -326,13 +356,20 @@ const taken = (error: unknown) => (error as { code?: string } | null)?.code === 
  * the name is that empty file, never a part of this one. Something else there by then is kept, and
  * this throws.
  */
-async function nameNew(fs: NewFileFs, from: string, target: string): Promise<boolean> {
+async function nameNew(
+  fs: NewFileFs,
+  from: string,
+  target: string,
+  check: CheckFolder,
+): Promise<boolean> {
+  await check();
   try {
     await fs.link(from, target);
     return true;
   } catch (error) {
     if (taken(error)) return false;
   }
+  await check();
   let claim: number;
   try {
     const file = await fs.open(target, "wx", 0o644);
@@ -347,6 +384,7 @@ async function nameNew(fs: NewFileFs, from: string, target: string): Promise<boo
   }
   const stillClaimed = async () => {
     const now = await fs.stat(target).catch(() => null);
+    await check();
     return now !== null && now.ino === claim && now.size === 0;
   };
   if (!(await stillClaimed())) throw new Error(NAME_LOST);
@@ -372,22 +410,38 @@ export async function writeNew(
   size: number,
   pieces: AsyncIterable<Uint8Array>,
   mark: Mark,
+  checkFolder?: CheckFolder,
 ): Promise<string> {
+  const check = checkFolder ?? (await chosenFolder(fs, folder));
+  await check();
   const temp = besideOf(join(folder, name));
+  const clean = async () => {
+    // A namesake in a replacement folder is never ours to clean up.
+    await check();
+    await fs.rm(temp, { force: true }).catch(() => {});
+  };
   try {
     const wanted = await receive(fs, temp, size, pieces);
+    await check();
     if ((await look(fs, temp)) !== wanted) throw new Error(NOT_SAME_BYTES);
+    await check();
     await mark(temp);
     for (let number = 1; ; number += 1) {
       const next = number === 1 ? name : numberedFileName(name, number);
-      if (await nameNew(fs, temp, join(folder, next))) return next;
+      if (await nameNew(fs, temp, join(folder, next), check)) {
+        // If the folder moves now, stop cleanup and later saves. This file moved with it.
+        await clean().catch(() => {});
+        return next;
+      }
     }
-  } finally {
-    await fs.rm(temp, { force: true }).catch(() => {});
+  } catch (error) {
+    await clean();
+    throw error;
   }
 }
 
 /**
+ * For a generated export, size is null: only the generator knows when the last page arrives.
  * Write a file that arrives a piece at a time to `target`: each piece to a new file beside it as it
  * comes, marked (`mark`) and moved over the target only once exactly `size` bytes have come, then
  * read back. A piece that fails, fewer bytes than `size` or more, and the file beside it is removed
@@ -396,7 +450,7 @@ export async function writeNew(
 export async function writePieces(
   fs: PiecesFs,
   target: string,
-  size: number,
+  size: number | null,
   pieces: AsyncIterable<Uint8Array>,
   mark: Mark,
   signal?: AbortSignal,
@@ -436,6 +490,43 @@ export async function* untilStopped(
   }
 }
 
+const NO_ROOM = "There isn't enough room on the disk. Free some space, then save it again.";
+const NO_QUOTA = "You've used up your space on that disk. Free some of it, then save it again.";
+const NOT_ALLOWED = "Clawtrate isn't allowed to write there. Choose where to save it again.";
+const FOLDER_GONE = "The folder isn't there anymore. Choose where to save it again.";
+const SAID: Readonly<Record<string, string>> = {
+  ENOSPC: NO_ROOM,
+  EDQUOT: NO_QUOTA,
+  EACCES: NOT_ALLOWED,
+  EPERM: NOT_ALLOWED,
+  EROFS: "That disk can only be read. Choose a folder on another one.",
+  ENOENT: FOLDER_GONE,
+  ENOTDIR: FOLDER_GONE,
+  ENAMETOOLONG: "Its name is too long to save there. Save it under a shorter one.",
+  EBUSY: HELD,
+};
+
+/** Words with a path or a system's error code in them: no sentence of the app's or the engine's. */
+const NOT_OURS = /[\\/]|\bE[A-Z]{3,}\b/;
+
+/**
+ * Why a save failed, and what to do about it. The system's own words name the call and the folder,
+ * so they are never shown, also where they come without their code, as from the read of the file.
+ * Windows refuses a file another program holds open with `EPERM` too.
+ */
+export function saveFailure(
+  failure: unknown,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const code = (failure as { code?: unknown } | null)?.code;
+  if (typeof code !== "string" || !/^E[A-Z0-9]+$/.test(code)) {
+    const said = failure instanceof Error ? failure.message : String(failure);
+    return NOT_OURS.test(said) ? NOT_THE_FILE : said;
+  }
+  if (platform === "win32" && held(failure)) return HELD;
+  return SAID[code] ?? "Something went wrong as it was saved. Choose where to save it again.";
+}
+
 /** How a write ended, said from what is at `target` now. */
 async function outcome(
   fs: SaveFs,
@@ -444,17 +535,11 @@ async function outcome(
   wanted: string,
   failure: unknown,
 ): Promise<SaveResult> {
-  const after = await look(fs, target);
+  const after = await look(fs, target, failure === null);
   if (failure === null && after === wanted) return { status: "saved", name: basename(target) };
-  const message =
-    failure instanceof Error
-      ? failure.message
-      : failure === null
-        ? NOT_SAME_BYTES
-        : String(failure);
   return {
     status: "failed",
-    message,
+    message: failure === null ? NOT_SAME_BYTES : saveFailure(failure),
     target:
       after === wanted
         ? "saved-anyway"

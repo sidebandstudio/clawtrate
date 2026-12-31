@@ -151,3 +151,28 @@ it("#5864: messages back for different reasons have a line each, and the one tha
     ...["Couldn't send these messages.", "Couldn't confirm these messages."],
   ]);
 });
+
+it("#6738: the original words are kept with their line, and are offered no more once another message joins them", async () => {
+  const app = await start();
+  app.writeDraft(CHAT, "Put thirty jars out");
+  app.sayWhy(CHAT, app.checkDictated("Put seven jars out"));
+  const later = await start();
+  expect(later.whyBack(CHAT)).toMatchObject([{ original: "Put seven jars out", tone: "warn" }]);
+  // To the conversation of its stand-in, whole.
+  later.writeDraft("engine:e1|t2", "Put thirty jars out");
+  later.moveWhy(CHAT, "engine:e1|t2");
+  expect(later.whyBack("engine:e1|t2")).toMatchObject([{ original: "Put seven jars out" }]);
+  later.writeDraft("engine:e1|t2", "Water the beds\nPut thirty jars out");
+  later.sayWhy("engine:e1|t2", LOST);
+  const lines = later.whyBack("engine:e1|t2");
+  expect(lines).toMatchObject([{ title: "Check the dictated words." }, LOST]);
+  expect(lines.some((line) => "original" in line)).toBe(false);
+});
+
+it("#6738: a secret's words are kept with no line about them", async () => {
+  const app = await start();
+  app.writeDraft(CHAT, "hunter2", true);
+  app.sayWhy(CHAT, app.checkDictated(null));
+  expect(app.whyBack(CHAT)).toHaveLength(1);
+  expect([...kept]).toEqual([]);
+});

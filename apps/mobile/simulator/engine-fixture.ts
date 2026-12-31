@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
+import { SHOPPING_COLLECTIONS, SHOPPING_HTML } from "../../../tools/sample-apps.ts";
 import {
   ScriptedAgent,
   STARTED_TASK_ADDRESS,
@@ -170,6 +171,7 @@ export const ENGINE_LINK_UPDATE = "Update the review";
 /** A page a filer publishes with `render_page` rather than handing it over: a switch and a count. */
 export const PAGE_PATH = "pages/tally.html";
 export const PAGE_TITLE = "Tally";
+const SHOPPING_PATH = "pages/shopping.html";
 const PAGE = `<!doctype html><html><body style="margin:0;padding:16px;font:17px system-ui">
 <button id="remind" aria-pressed="false">Reminders off</button>
 <button id="count">Count 0</button>
@@ -190,6 +192,7 @@ export const FILED: Readonly<Record<string, string>> = {
   [ATTACH_PDF_PATH]: reviewsDraftPdf(),
   [ATTACH_TEXT_PATH]: ATTACH_NOTE,
   [PAGE_PATH]: PAGE,
+  [SHOPPING_PATH]: SHOPPING_HTML,
 };
 
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
@@ -1147,6 +1150,14 @@ async function filer(input: OpenSessionInput): Promise<AgentSession> {
         mkdirSync(dirname(join(input.cwd, path)), { recursive: true });
         writeFileSync(join(input.cwd, path), FILED[path]!);
         if (path === PAGE_PATH) await callTool(server, "render_page", { path, title: PAGE_TITLE });
+        else if (path === SHOPPING_PATH)
+          await callTool(server, "make_app", {
+            path,
+            name: "Groceries",
+            icon: "cart",
+            tint: "orchid",
+            collections: SHOPPING_COLLECTIONS,
+          });
         else await callTool(server, "send_file", { path });
       }
     })()
@@ -1168,6 +1179,19 @@ const clock = {
       setTimeout(resolve, ms).unref();
     }),
 };
+
+/** Runs each of `stops`, then removes `home`, each even when one before it failed, and throws every failure. */
+export async function closeHome(home: string, ...stops: (() => Promise<unknown>)[]): Promise<void> {
+  const failed: unknown[] = [];
+  for (const step of [...stops, () => rmSync(home, { recursive: true, force: true })])
+    try {
+      await step();
+    } catch (error) {
+      failed.push(error);
+    }
+  if (failed.length > 1) throw new AggregateError(failed, failed.map(String).join("; "));
+  if (failed.length === 1) throw failed[0];
+}
 
 export async function serveEngine() {
   const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-engine-"));
@@ -1211,10 +1235,7 @@ export async function serveEngine() {
     return {
       url: `ws://127.0.0.1:${engine.port}/ws`,
       credential,
-      close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
-      },
+      close: () => closeHome(home, () => engine.close()),
     };
   } catch (error) {
     rmSync(home, { recursive: true, force: true });
@@ -1263,8 +1284,7 @@ export async function serveBehindEngine() {
       finishUpdate: finish.resolve,
       close: async () => {
         finish.resolve();
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
+        await closeHome(home, () => engine.close());
       },
     };
   } catch (error) {
@@ -1350,10 +1370,7 @@ export async function serveSignedOutEngine() {
         codexIn = false;
         await asOwner(url, credential, (client) => client.call("agents.look", { fresh: true }));
       },
-      close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
-      },
+      close: () => closeHome(home, () => engine.close()),
     };
   } catch (error) {
     rmSync(home, { recursive: true, force: true });
@@ -1434,10 +1451,7 @@ export async function serveKiroEngine() {
         signedIn = true;
         for (const end of underWay.splice(0)) end();
       },
-      close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
-      },
+      close: () => closeHome(home, () => engine.close()),
     };
   } catch (error) {
     rmSync(home, { recursive: true, force: true });
@@ -1489,10 +1503,7 @@ export async function serveFreeModelsEngine() {
             return (want === undefined || said === want) && said;
           }),
         ),
-      close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
-      },
+      close: () => closeHome(home, () => engine.close()),
     };
   } catch (error) {
     rmSync(home, { recursive: true, force: true });
@@ -1586,11 +1597,7 @@ export async function serveMachineEngine({ kiro = false } = {}) {
       drop,
       remove: () =>
         asOwner(url, credential, (client) => client.call("machine.remove", { machineId })),
-      close: async () => {
-        await drop();
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
-      },
+      close: () => closeHome(home, drop, () => engine.close()),
     };
   } catch (error) {
     link.abort();
@@ -1668,8 +1675,7 @@ export async function serveJoinEngine() {
       join: async (name: string) => (await device(name)).welcomed,
       close: async () => {
         for (const client of clients) client.stop();
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
+        await closeHome(home, () => engine.close());
       },
     };
   } catch (error) {
@@ -2059,6 +2065,20 @@ export function engineSendFiles(
       ids.push(ended.fileId);
     }
     await client.command("message.send", { taskId: key, text, files: ids });
+  });
+}
+
+export async function engineShoppingList(url: string, credential: string, botId: string) {
+  const key = await engineTask(url, credential, botId, "Shopping list");
+  await engineHandOver(url, credential, key, [SHOPPING_PATH]);
+  return asOwner(url, credential, async (client) => {
+    const appId = await settled(
+      client,
+      "the shopping list",
+      (state) => state.apps?.find((app) => app.taskId === key)?.id,
+    );
+    await client.command("app.save", { appId });
+    return appId;
   });
 }
 

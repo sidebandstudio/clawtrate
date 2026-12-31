@@ -79,6 +79,17 @@ function withoutNews(db: DatabaseSync): string[] {
 }
 
 /**
+ * Takes out what the first start of an engine that ends what a deleted bot had asked for keeps
+ * (#6496): where nothing had to end, its receipt alone. Answers the rows it took out, whole.
+ */
+function withoutFirstStart(db: DatabaseSync): unknown[] {
+  const its = "command_id = 'effect:orphaned'";
+  for (const table of ["events", "effects"])
+    expect(db.prepare(`SELECT * FROM ${table} WHERE ${its}`).all(), table).toEqual([]);
+  return db.prepare(`DELETE FROM receipts WHERE ${its} RETURNING *`).all();
+}
+
+/**
  * Takes out who each message, routine and reply is from, who named a task, and when a reply was
  * given: no record before migration 85 kept them.
  */
@@ -132,8 +143,43 @@ describe("a record taken back to an earlier schema (#3871)", () => {
   it("a waited hand-off taken back to 74 is the record the release at 74 wrote, schema and rows", async () => {
     const { db, home } = await written();
     try {
-      // The release at 74 kept no chains, nor what a call asked on its item's event, nor its own
-      // key's pin, nor that a start looked at the chats from OpenClaw, at the lines under them or at
+      // What a turn runs on (#6726) is one word on the person's message and on each of the two
+      // runs' starts, and nothing else of it is left in the record.
+      const runsOn = db
+        .prepare(
+          `SELECT kind, json_extract(payload_json, '$.runsOn') AS word
+           FROM events WHERE json_type(payload_json, '$.runsOn') IS NOT NULL ORDER BY sequence`,
+        )
+        .all();
+      expect(runsOn.map(({ kind, word }) => [kind, /^[0-9a-f]{16}$/.test(String(word))])).toEqual([
+        ["message.sent", true],
+        ["turn.began", true],
+        ["turn.began", true],
+      ]);
+      // Nor is whether a run is fast (#6723), on the same two starts: neither was asked to be.
+      const speeds = db
+        .prepare(
+          `SELECT json_extract(payload_json, '$.fast') AS fast FROM events
+           WHERE kind = 'turn.began' ORDER BY sequence`,
+        )
+        .all();
+      expect(speeds.map(({ fast }) => fast)).toEqual([0, 0]);
+      // Release 74 kept nothing about suggestions (#8110). Ada was the first bot.
+      // The person sent one message to Ada. Ada asked Bo herself.
+      const first = db
+        .prepare(
+          `UPDATE events SET payload_json = json_remove(payload_json, '$.firstBot')
+           WHERE kind = 'bot.reserved' AND json_type(payload_json, '$.firstBot') = 'true'
+           RETURNING sequence`,
+        )
+        .all();
+      expect(first).toEqual([{ sequence: 1 }]);
+      const offers = db
+        .prepare("DELETE FROM meta WHERE key = 'first-suggestions' RETURNING value")
+        .all();
+      expect(offers.map(({ value }) => JSON.parse(String(value)))).toEqual([{ bot: 1, sent: 1 }]);
+      // The release at 74 kept no chains, nor what a call asked on its item's event, nor what a
+      // turn runs on, nor its own key's pin, nor that a start looked at the chats from OpenClaw, at the lines under them or at
       // those a Google account was read in: this check says so itself, so nothing this engine wrote
       // reaches the comparison unseen.
       db.exec(`
@@ -142,6 +188,10 @@ describe("a record taken back to an earlier schema (#3871)", () => {
         UPDATE events
           SET payload_json = json_remove(payload_json, '$.asked', '$.askedBot', '$.targetEnd')
           WHERE kind = 'item.changed';
+        UPDATE events SET payload_json = json_remove(payload_json, '$.runsOn')
+          WHERE json_extract(payload_json, '$.runsOn') IS NOT NULL;
+        UPDATE events SET payload_json = json_remove(payload_json, '$.fast')
+          WHERE kind = 'turn.began';
         DELETE FROM meta
           WHERE key IN ('key_pin', 'openclaw_writers', 'import_lines_go_on', 'begun_anew',
             'google-read-chats-marked');
@@ -150,6 +200,20 @@ describe("a record taken back to an earlier schema (#3871)", () => {
       db.exec(WITHOUT_FIRST_MESSAGES);
       expect(withoutNews(db)).toEqual(["item.changed", "handoff.target"]);
       recordAt(db, 74);
+      expect(withoutFirstStart(db)).toEqual([
+        {
+          command_id: "effect:orphaned",
+          kind: "turns.orphaned",
+          accepted_at: 0,
+          result_sequence: 0,
+          status: "accepted",
+          error: null,
+          connection_hash: null,
+          made_json: "[]",
+          refused_for: null,
+          refused_kind: null,
+        },
+      ]);
       expect(recordData(db, home)).toEqual(RELEASE_74);
     } finally {
       db.close();
