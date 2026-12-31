@@ -55,9 +55,14 @@ export interface UpdateServiceOptions {
   quitAfterLaunch?: () => void;
   /**
    * With `true`, resolves once no bot on this computer starts a run, from the last look before the
-   * installer until the app quits for it. With `false`, what waited starts.
+   * installer until the app quits for it. With `false`, what waited starts. `holdsAnswers`: nor is
+   * an answer to a bot taken, and one that came just before counts in the look that follows.
    */
-  pauseRuns?: (on: boolean, startsOnly?: boolean) => Promise<void | boolean>;
+  pauseRuns?: (
+    on: boolean,
+    startsOnly?: boolean,
+    holdsAnswers?: boolean,
+  ) => Promise<void | boolean>;
   /** Whether installing asks for an administrator's password: then nothing installs by itself. */
   asksPassword?: () => boolean;
   loopbackHttpForTests?: LoopbackHttpForTests;
@@ -1167,10 +1172,11 @@ export class DesktopUpdateService {
       install.offerId !== id
     )
       return this.reply("invalid");
-    const pause = async (startsOnly: boolean) => {
-      if (!this.options.pauseRuns) return true;
+    const pause = async (startsOnly: boolean, holdsAnswers?: true) => {
+      const { pauseRuns } = this.options;
+      if (!pauseRuns) return true;
       runs.paused = true;
-      return (await this.options.pauseRuns(true, startsOnly).catch(() => false)) !== false;
+      return (await pauseRuns(true, startsOnly, holdsAnswers).catch(() => false)) !== false;
     };
     // For a manual restart, stop new runs before asking which ones may end. Keep the
     // verified offer intact for Cancel, and renew the pause after a long question.
@@ -1266,7 +1272,8 @@ export class DesktopUpdateService {
     };
     if (looksAgain) {
       // What came since the answer is asked about with no run starting meanwhile, and each yes can
-      // outlast the pause. Nothing is waited for between the last look and the installer.
+      // outlast the pause. Nothing is waited for between the last look and the installer. No
+      // answer is taken from that look on, as nobody would be asked about the bot it sets to work.
       const ask = async () => {
         try {
           return this.closed ? "cancel" : await confirmQuit();
@@ -1277,7 +1284,7 @@ export class DesktopUpdateService {
       let answer: RestartAnswer;
       do {
         answer = (await pause(true)) ? await ask() : "cancel";
-        if (answer === undefined) answer = (await pause(false)) ? await ask() : "cancel";
+        if (answer === undefined) answer = (await pause(false, true)) ? await ask() : "cancel";
       } while (answer === "again");
       if (this.closed) return this.reply("superseded");
       if (answer === "cancel") {

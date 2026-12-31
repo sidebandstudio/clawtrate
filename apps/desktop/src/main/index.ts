@@ -911,11 +911,13 @@ let windowsQuestion: AbortController | undefined;
 let sessionAsked = false;
 /** On Windows, the Restarts to Update that ask or hand over: a close asked for meanwhile waits. */
 let restarting = 0;
+/** What the updater holds in the engine now, if anything: the runs, or answers to bots as well. */
+let updateHolds: "runs" | "answers" | undefined;
 // An engine starts no run while the Windows session ends: each would only be cut off. A question
 // that is up goes, answered with Cancel. A quit still asks, as the person may keep the session.
 const sessionMayEnd = () => {
   sessionAsked = true;
-  void engineProcess?.pauseRuns(true);
+  void engineProcess?.pauseRuns(true, false, updateHolds === "answers");
   windowsQuestion?.abort();
 };
 onSessionEnd(app, {
@@ -926,8 +928,10 @@ onSessionEnd(app, {
   },
   kept() {
     sessionAsked = false;
-    // A restart under way has a pause of its own.
-    if (!restarting) void engineProcess?.pauseRuns(false);
+    // The app quits all the same, so what it holds stays held.
+    if (quitting) return;
+    // A restart under way may have a pause of its own.
+    if (!restarting || !updateHolds) void engineProcess?.pauseRuns(false);
   },
 });
 
@@ -1770,13 +1774,16 @@ async function startInterface(): Promise<void> {
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
     // The Windows installer waits for the app to quit before it updates it. The restart has asked.
     ...(process.platform === "win32" && { quitAfterLaunch: quitNow }),
-    pauseRuns: async (on, startsOnly) => {
-      // The end of the Windows session paused them too, until the person keeps it.
-      if (!on && sessionAsked) return;
-      const confirmed = await engineProcess?.pauseRuns(on, startsOnly);
+    pauseRuns: async (on, startsOnly, holdsAnswers) => {
+      const heldAnswers = updateHolds === "answers";
+      updateHolds = on ? (holdsAnswers ? "answers" : "runs") : undefined;
+      // The end of the Windows session paused them too, until the person keeps it. It holds no answers.
+      if (!on && sessionAsked) return heldAnswers ? engineProcess?.pauseRuns(true) : undefined;
+      const confirmed = await engineProcess?.pauseRuns(on, startsOnly, holdsAnswers);
       if (confirmed === false) return false;
-      // Include runs which began just before the pause, even while the dialog blocked main.
-      if (on && thisMac && engine && startsOnly) return caughtUp([engine.local]);
+      // Include runs which began just before the pause, even while the dialog blocked main, and
+      // answers taken just before they were held.
+      if (on && thisMac && engine && (startsOnly || holdsAnswers)) return caughtUp([engine.local]);
     },
     ...(process.platform === "darwin" && { asksPassword }),
     ...(place && { misplaced }),
@@ -2851,6 +2858,11 @@ async function showWindowsQuit({ buttons, ...question }: QuitDialog): Promise<nu
   const quit = buttons.findIndex((each) => each !== "Cancel" && each !== "Keep working");
   const owner = windowsOwner();
   if (quitting || !owner) return cancel;
+  // The question can stay up, so answers are taken meanwhile. A yes to it looks again.
+  if (updateHolds === "answers") {
+    updateHolds = "runs";
+    void engineProcess?.pauseRuns(true, !sessionAsked);
+  }
   const away = (windowsQuestion = new AbortController());
   const gone = () => away.abort();
   owner.once("closed", gone);
