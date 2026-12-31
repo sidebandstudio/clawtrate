@@ -139,6 +139,8 @@ it("#8655: with two drives, each is held to what the update takes there", async 
   expect(await look(drives(more, unpacked))).toBeNull();
   expect((await look(drives(more, unpacked - 1)))!.bytes).toBe(1);
   expect((await look(drives(more - 5, unpacked)))!.bytes).toBe(5);
+  // Plenty on the other drive doesn't make up for it.
+  expect((await look(drives(unpacked, unpacked - 1)))!.bytes).toBe(1);
 });
 
 it("#8655: with room to spare the old app isn't measured", async () => {
