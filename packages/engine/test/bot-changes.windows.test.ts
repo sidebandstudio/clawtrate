@@ -1102,6 +1102,82 @@ it.each(["was told as changed already", "was never looked at"])(
   },
 );
 
+/** How often a change of the bot's instructions was told. */
+const timesTold = ({ db }: Awaited<ReturnType<typeof engine>>) =>
+  db
+    .prepare("SELECT payload_json AS payload FROM events WHERE kind = 'bot.changed'")
+    .all()
+    .filter(({ payload }) => String(payload).includes('"instructions"')).length;
+
+it("#6174: what a run changes is told beside someone's save that was told late, also when another run began meanwhile", async () => {
+  const e = await engine();
+  mkdirSync(e.file(".claude/commands"), { recursive: true });
+  e.write(".claude/commands/go.md", "Go.\n");
+  e.looks();
+  const run = e.runs(THEOS);
+  const folder = holds(e.file(".claude/commands"));
+  const wrote = ".claude/commands/go.md";
+  const save = () => e.write(wrote, "By Kit.\n");
+  e.saves(KITS, save, () => open.add(folder), { wrote });
+  e.write("AGENTS.md", "By Theo's run.\n");
+  const other = e.runs(KITS);
+  open.clear();
+  run.ends([other.turnId]);
+  other.ends([run.turnId]);
+  // Either run may have written it, so nobody is named for it.
+  expect(rowsOf(e, "instructions")).toEqual([
+    ["kit", "made"],
+    ["", "found in a run"],
+  ]);
+});
+
+it("#6174: a run's change that was told already isn't told again after someone's save that was told late", async () => {
+  const e = await engine();
+  mkdirSync(e.file(".claude/commands"), { recursive: true });
+  e.write(".claude/commands/go.md", "Go.\n");
+  e.looks();
+  const run = e.runs(THEOS);
+  const other = e.runs(KITS);
+  e.write("AGENTS.md", "By one of them.\n");
+  other.ends([run.turnId]);
+  expect(timesTold(e)).toBe(1);
+  const folder = holds(e.file(".claude/commands"));
+  // A new file that comes before the others there.
+  const wrote = ".claude/commands/a.md";
+  const save = () => e.write(wrote, "By Kit.\n");
+  e.saves(KITS, save, () => open.add(folder), { wrote });
+  open.clear();
+  run.ends([other.turnId]);
+  expect(rowsOf(e, "instructions")).toEqual([
+    ["", "found in a run"],
+    ["kit", "made"],
+  ]);
+  expect(timesTold(e)).toBe(2);
+});
+
+it.each(["as it began", "as it began and right after"])(
+  "#6174: what someone saves during another's run is theirs, in a folder nothing was known of that was shut %s",
+  async (how) => {
+    const e = await engine();
+    mkdirSync(e.file(".claude/commands"), { recursive: true });
+    e.write(".claude/commands/go.md", "Go.\n");
+    const folder = holds(e.file(".claude/commands"));
+    e.record.keepLastLook(e.otto, null);
+    open.add(folder);
+    const run = e.runs(THEOS);
+    const wrote = ".claude/commands/go.md";
+    const save = () => {
+      open.clear();
+      e.write(wrote, "By Kit.\n");
+    };
+    const shut = how.endsWith("after") ? () => void open.add(folder) : undefined;
+    e.saves(KITS, save, shut, { wrote });
+    open.clear();
+    run.ends();
+    expect(rowsOf(e, "instructions")).toEqual([["kit", "made"]]);
+  },
+);
+
 it("#6174: however many runs end while a folder can't be opened, what waits stays small, and nobody is named for it", async () => {
   const e = await engine();
   await skill(e, e.me, "invoices");

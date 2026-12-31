@@ -94,17 +94,22 @@ function pathsOpened(before: OwnFiles, after: OwnFiles): string[] {
   );
 }
 
+/** What tells a part's state in a look: null for none of its files. */
+function stateIn(files: Files, part: string): string | null {
+  const states = [...files].flatMap(([path, file]) => {
+    const state = file.part === part ? stateOf(file) : undefined;
+    return state === undefined ? [] : [`${path}:${state}`];
+  });
+  // Sorted, as a look put together from two has its files in another order.
+  return states.length === 0 ? null : hashText(states.sort().join("\n"));
+}
+
 /** The parts these paths are of, as they are `after`. */
 function partsChanged(paths: readonly string[], before: OwnFiles, after: OwnFiles): Change[] {
-  const states = new Map<string, string[]>();
-  for (const path of paths) states.set((after.files.get(path) ?? before.files.get(path)!).part, []);
-  for (const [path, file] of after.files) {
-    const state = stateOf(file);
-    if (state !== undefined) states.get(file.part)?.push(`${path}:${state}`);
-  }
-  return [...states].map(([part, now]): Change => {
-    return { ...partOf(part), state: now.length === 0 ? null : hashText(now.join("\n")) };
-  });
+  const parts = new Set(
+    paths.map((path) => (after.files.get(path) ?? before.files.get(path)!).part),
+  );
+  return [...parts].map((part) => ({ ...partOf(part), state: stateIn(after.files, part) }));
 }
 
 /**
@@ -308,7 +313,8 @@ function keepForLater(
   const { botId, files } = before;
   const unknown = new Set([...files.unseen, ...hiddenIn(files)]);
   const hidden = hiddenIn(now).filter((place) => !isIn(place, unknown));
-  const wroteIn = wrote !== undefined && isIn(wrote, new Set(hidden)) ? [wrote] : [];
+  // Also where nothing was known before: that something was written there is.
+  const wroteIn = wrote !== undefined && isIn(wrote, new Set(hiddenIn(now))) ? [wrote] : [];
   const places = isRuns(by) ? hidden : wroteIn;
   if (places.length === 0) return;
   const late = lateRead(record, botId);
@@ -362,10 +368,21 @@ export function finishLate(
       const paths = pathsChanged(before, now).filter((path) => isIn(path, places));
       // The state with only this change in it: a run that goes may have changed more of the part, and
       // its state is told as that run's later. One state told twice is one change.
-      const alone = withPaths(lastRead(record, botId) ?? now, paths, now.files);
-      const changes = partsChanged(paths, before, alone).filter(
-        ({ what, name }) => what !== "skill" || name !== late.told,
+      const alone = (look: OwnFiles) =>
+        partsChanged(paths, before, withPaths(look, paths, now.files));
+      const known = lastRead(record, botId) ?? now;
+      // A run that began since puts what another changed until then in the last look, told or not.
+      // Where it wasn't, the look the first run began with is without it.
+      const first = alone(looksOf(record, botId)[0]?.before.files ?? known);
+      const states = record.view(
+        (state) => new Map(lastChanges(state, botId).map((each) => [keyOf(each), each.state])),
       );
+      const changes = alone(known)
+        .map((each, index) => {
+          const part = keyOf(each);
+          return states.get(part) === stateIn(known.files, part) ? each : first[index]!;
+        })
+        .filter(({ what, name }) => what !== "skill" || name !== late.told);
       let still = late.places.flatMap((place) => [
         ...hidden.filter((each) => isIn(each, new Set([place]))),
         ...(hidden.some((each) => each !== place && isIn(place, new Set([each]))) ? [place] : []),
@@ -552,10 +569,14 @@ export function keepChanges(
   );
   const now = read && withPaths(read, older, before.files.files);
   keepLast(record, now && { botId, files: now });
-  const paths = now === undefined ? [] : pathsChanged(before.files, now);
-  // One too many is better than one that is told nowhere.
-  const opened = now !== undefined && isRuns(by) ? pathsOpened(before.files, now) : [];
-  const changes = now === undefined ? [] : changedIn(before.files, now, [...paths, ...opened]);
+  // Of a folder nothing was known of, a save is told by the path it wrote to, and a run by all that is
+  // there: one too many is better than one that is told nowhere.
+  const opened = now === undefined ? [] : pathsOpened(before.files, now);
+  const paths = [
+    ...(now === undefined ? [] : pathsChanged(before.files, now)),
+    ...opened.filter((path) => isRuns(by) || isIn(path, theirs)),
+  ];
+  const changes = now === undefined ? [] : changedIn(before.files, now, paths);
   const unseen =
     sure !== undefined && !changes.some(({ what, name }) => what === "skill" && name === sure.name);
   if (unseen) {
