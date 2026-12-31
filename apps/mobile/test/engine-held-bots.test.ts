@@ -487,7 +487,15 @@ describe("Home on the engine", () => {
     const one = await pair(1);
     const two = await pair(2);
     machines.set([one.runtime, two.runtime]);
-    const home = (bots: boolean, { chat, runtime } = two, change = {}) =>
+    let onMac = false;
+    const usingMac = ({ tasksByBot }: ClawtrateState) =>
+      Object.fromEntries(
+        Object.entries(tasksByBot).map(([id, tasks]) => [
+          id,
+          tasks.map((task) => ({ ...task, usesMac: true as const })),
+        ]),
+      );
+    const home = (bots: boolean, { chat, runtime } = two, change = {}, more = {}) =>
       drawOver(
         chat,
         (state) =>
@@ -496,6 +504,7 @@ describe("Home on the engine", () => {
               ...state,
               connection: { ...state.connection, ...change },
               ...(!bots && { bots: [], tasksByBot: {} }),
+              ...(onMac && { tasksByBot: usingMac(state) }),
             },
             seen: {},
             now: Date.now(),
@@ -507,12 +516,13 @@ describe("Home on the engine", () => {
             onOpenChat: () => {},
             onSettings: () => {},
             onSearch: () => {},
+            ...more,
           }),
         { runtime },
       );
     // The list's header is drawn on its own, as the test's list leaves it out.
-    const reconnect = async (away: typeof one) => {
-      const drawn = await home(true, away, { status: "disconnected" });
+    const pressed = async (away: typeof one, label: string, more = {}) => {
+      const drawn = await home(true, away, { status: "disconnected" }, more);
       const [list] = drawn.root.findAll(
         (node) => String(node.type) === "ScrollView" && node.props.testID === "home",
       );
@@ -528,7 +538,7 @@ describe("Home on the engine", () => {
         );
       });
       return header.root
-        .findAll((node) => String(node.type) === "Pressable" && textOf(node) === "Reconnect")
+        .findAll((node) => String(node.type) === "Pressable" && textOf(node) === label)
         .map((node) => node.props.accessibilityLabel);
     };
     const found = async (bots: boolean, id: RegExp) =>
@@ -545,8 +555,16 @@ describe("Home on the engine", () => {
     expect(textOf(note)).toBe(
       `${LIST_WORDS.emptyTitle}No bots on Garden Mac (while Clawtrate is open) yet.`,
     );
-    expect(await reconnect(one)).toEqual(["Reconnect to Garden Mac"]);
-    expect(await reconnect(two)).toEqual(["Reconnect to Garden Mac (while Clawtrate is open)"]);
+    expect(await pressed(one, "Reconnect")).toEqual(["Reconnect to Garden Mac"]);
+    expect(await pressed(two, "Reconnect")).toEqual([
+      "Reconnect to Garden Mac (while Clawtrate is open)",
+    ]);
+    expect(await pressed(two, "Options", { onSessionEnded: () => {} })).toEqual([
+      "Session options for Garden Mac (while Clawtrate is open)",
+    ]);
+    onMac = true;
+    const mac = await found(true, /^mac-session$/);
+    expect(mac.props.accessibilityLabel).toContain(" use Garden Mac (while Clawtrate is open), ");
   });
 
   it("F-707: one pull retries once with one impact, releases even on failure and lets you pull again", async () => {

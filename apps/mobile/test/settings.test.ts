@@ -5491,11 +5491,12 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => renderer.unmount());
   });
 
-  it("#4280: alerts, their update and the run limit say which of a Mac's two engines they mean", () => {
+  it("#4280: alerts and their update say which of a Mac's two engines they mean", () => {
     const where = "Garden Mac (while Clawtrate is open)";
+    const device = createStore<boolean | number>(true);
     const push = {
-      device: createStore<boolean | number>(true),
-      setDevice: () => {},
+      device,
+      setDevice: device.set,
       waiting: createStore(false),
       permission: createStore<Permission | null>("granted"),
       choices: createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT }),
@@ -5520,7 +5521,7 @@ describe("F-206: Notifications in iPhone Settings", () => {
     const line = () => textOf(host(renderer, "device-notifications-line")[0]!);
     expect(line()).toBe(`Update Clawtrate on ${where} to pause alerts.`);
     const button = host(renderer, "alerts-update-2")[0]!;
-    expect(button.props.accessibilityLabel).toBe(`Update Clawtrate on ${where}`);
+    expect(modifierOf(button.props, "accessibilityLabel")).toBe(`Update Clawtrate on ${where}`);
     press(renderer, "alerts-update-2");
     change(
       {},
@@ -5531,6 +5532,7 @@ describe("F-206: Notifications in iPhone Settings", () => {
     );
     press(renderer, "engine-update-close");
     change({ pushOffUntil: true, status: "disconnected" });
+    press(renderer, "device-notifications-hour");
     expect(line()).toContain(`${where} will pause alerts when it reconnects.`);
     act(() => renderer.unmount());
   });

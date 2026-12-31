@@ -1257,9 +1257,9 @@ describe("Files opened from another app", () => {
     }
   });
 
-  it("#4280: an opened file says which of a Mac's two engines it waits for, and which has no bot to message", async () => {
+  it("#4280: an opened file says which of a Mac's two engines it waits for", async () => {
     waitingForImport(true);
-    const { root } = await draw();
+    await draw();
     vi.useFakeTimers();
     try {
       await openFile(file("wren.clawtratebot"));
@@ -1272,20 +1272,19 @@ describe("Files opened from another app", () => {
     } finally {
       vi.useRealTimers();
     }
-    const { machines } = native.base!;
-    const [one, two] = machines!.get() as ReturnType<typeof pair>[];
-    two!.client.store.update((state) => ({
-      ...state,
-      bots: [],
-      connection: { ...state.connection, status: "connected" },
-    }));
-    machines!.set([one!, two!]);
+  });
+
+  it("#4280: an opened file says which of a Mac's two engines has no bot to message", async () => {
+    const { one, machines } = paired();
+    const two = pair(machines, 2, true);
+    two.client.store.update((state) => ({ ...state, bots: [] }));
+    machines.set([one, two]);
+    const { root } = await draw();
     await openFile(pdf);
-    expect(
-      root.findByProps({
-        children: ["No bots you can message on ", "Forge (while Clawtrate is open)", "."],
-      }),
-    ).toBeDefined();
+    const lines = root
+      .findAll((node) => Array.isArray(node.props.children))
+      .map((node) => node.props.children.join(""));
+    expect(lines).toContain("No bots you can message on Forge (while Clawtrate is open).");
   });
 
   it("#8187: reconnecting dismisses the wait and resumes the import without a late Cancel losing the file", async () => {
