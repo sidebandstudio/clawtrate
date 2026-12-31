@@ -544,7 +544,7 @@ describe("a task's files", () => {
     const taskId = await newTask(e.peer, botId);
     for (const name of names) writeFileSync(join(folder, name), NOTES);
     const changes = names.map((path) => ({ path, kind: "made" as const }));
-    e.plan(() => [[changed("first", changes)], [SAY[0] as ScriptStep]]);
+    e.plan(() => [[changed("first", changes)], SAY, SAY]);
     const check = vi.spyOn(helper, "verifyPaths").mockImplementation(() => () => undefined);
     const looks = vi.spyOn(helper, "onceHelperAnswers").mockImplementation(look);
     onTestFinished(() => {
@@ -602,7 +602,10 @@ describe("a task's files", () => {
     await vi.waitFor(() => expect(looks).toHaveBeenCalledTimes(2));
     expect(await read(e.peer, "task.files", { taskId })).toMatchObject({ unchecked: 25 });
     expect(looks).toHaveBeenCalledTimes(2);
+    // A run that ends after both looks are done has one too.
     check.mockImplementation(() => () => true);
+    await turn(e.peer, taskId, 3);
+    await vi.waitFor(() => expect(looks).toHaveBeenCalledTimes(4));
     expect(await files(e.peer, taskId)).toHaveLength(25);
   });
 
