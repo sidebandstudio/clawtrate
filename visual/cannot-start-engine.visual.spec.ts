@@ -103,7 +103,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const line = (name: string) =>
         settings
           .getByTestId("providers")
-          .getByRole("listitem")
+          .locator(".sp-row")
           .filter({ hasText: name })
           .locator(".sp-line");
       await expect(line("Codex")).toHaveText(
