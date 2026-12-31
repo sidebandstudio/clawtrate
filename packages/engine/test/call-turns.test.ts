@@ -4,8 +4,9 @@
 // call incomplete; and a call's subject is asked of its bot's agent once it ends, its first words
 // standing in until then. A scripted agent and scripted words only: no speech is heard or made.
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type NameTaskInput, type ScriptStep } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { HEARD_PART, NO_CALL, NOT_SPOKEN } from "../src/calls/record.ts";
 import { DECIDERS } from "../src/commands.ts";
 import {
@@ -546,6 +547,26 @@ describe("#3340: a reply made whole by its turn's end, after its call ended", ()
           });
         }
       });
+});
+
+it("#8579: a reply's first words look for their call in their own chat, never in every message", () => {
+  const path = recordPath();
+  const record = testRecord(path);
+  const taskId = taskIdOf(createTask(record));
+  const sent = run(record, "message.send", { taskId, text: "Hi" }).events[0]?.payload;
+  const turnId = String(sent?.startsTurn);
+  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  onTestFinished(() => prepare.mockRestore());
+  expect(record.view((state) => state.turnCall(turnId))).toBeUndefined();
+  const [sql] = prepare.mock.calls[0]!;
+  prepare.mockRestore();
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(turnId);
+  const steps = plan.map((step) => String(step.detail));
+  expect(steps.filter((step) => /^(SCAN|SEARCH) messages\b/.test(step))).toEqual([
+    expect.stringMatching(/^SEARCH messages USING INDEX \S+ \(task_id=\?\)$/),
+  ]);
 });
 
 describe("#3340: a turn's end, and the replies spoken on a call", () => {
