@@ -17,11 +17,18 @@ const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
 const openURL = vi.hoisted(() => vi.fn(async (_url: string) => {}));
 const screen = vi.hoisted(() => ({ fontScale: 1 }));
+const appChanges = vi.hoisted(() => new Set<(state: string) => void>());
 vi.mock("react-native", () => ({
   AccessibilityInfo: {
     announceForAccessibility: () => {},
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => false,
+  },
+  AppState: {
+    addEventListener: (_event: string, changed: (state: string) => void) => {
+      appChanges.add(changed);
+      return { remove: () => appChanges.delete(changed) };
+    },
   },
   Linking: { openURL },
   Image: "Image",
@@ -88,8 +95,10 @@ function phone(
   const listeners = new Set<() => void>();
   const picturePixels = vi.fn(async () => 16);
   const shareFile = vi.fn<ShareFile>(async () => "shared");
+  const photosOff = vi.fn(() => true);
   runtime.mockReturnValue({
     shareFile,
+    photosOff,
     previews: { picturePixels },
     inlinePictures: createInlinePictures(),
     client: {
@@ -108,6 +117,7 @@ function phone(
     connection,
     picturePixels,
     shareFile,
+    photosOff,
     identify: (id: string) =>
       act(async () => {
         connection.gatewayId = id;
@@ -206,6 +216,38 @@ it("#8489: with Photos refused, the picture viewer and a file's row open iPhone 
   await act(async () => host("bot-file-save").props.onPress({ nativeEvent: {} }));
   await act(async () => host("open-iphone-settings").props.onPress({ nativeEvent: {} }));
   expect(openURL.mock.calls).toEqual([["app-settings:"], ["app-settings:"]]);
+});
+
+it("#8716: back from iPhone Settings with Photos on, a picture and a file's row no longer say it is off", async () => {
+  const app = phone(vi.fn().mockResolvedValue(content));
+  const settings = async (off: boolean) => {
+    app.photosOff.mockReturnValue(off);
+    await act(async () => host("open-iphone-settings").props.onPress({ nativeEvent: {} }));
+    await act(async () => {
+      for (const change of [...appChanges]) change("active");
+    });
+  };
+  const refused = async (button: string) => {
+    app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.photosOff));
+    await act(async () => host(button).props.onPress({ nativeEvent: {} }));
+    await settings(true);
+    expect(host("open-iphone-settings")).toBeDefined();
+    await settings(false);
+    expect(() => host("open-iphone-settings")).toThrow();
+  };
+  await app.show(true);
+  await act(async () =>
+    images()[0]!.props.onLoad({ nativeEvent: { source: { width: 800, height: 400 } } }),
+  );
+  await act(async () => host("bot-picture").props.onPress({ nativeEvent: {} }));
+  await refused("picture-viewer-share");
+  expect(() => host("picture-viewer-share-error")).toThrow();
+  await act(async () => host("picture-viewer-close").props.onPress({ nativeEvent: {} }));
+  await app.show(true, true, true, [
+    { artifactId, name: "leaf.png", mimeType: "image/png", sizeBytes: 4 } as never,
+  ]);
+  await refused("bot-file-save");
+  expect(app.shareFile).toHaveBeenCalledTimes(2);
 });
 
 it("#5878: the picture viewer opens fitted in a view that zooms, under Share and Close; a double tap zooms in around the tap and back to fit, and it opens fitted again", async () => {

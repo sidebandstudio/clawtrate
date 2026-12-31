@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { createBot } from "../src/bots/index.ts";
 import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { asideName, copyName, WRITTEN_FILE } from "../src/record-copy.ts";
@@ -690,6 +691,12 @@ export function testRecord(path = recordPath(), options: RecordOptions = {}): En
   return record;
 }
 
+/** A folder with one of its own for each bot, as made at `at`: `testRecord`'s `bot-1` was at 0. */
+export function botFolders(ids: string[] = ["bot-1"], root = tempDir("bots-"), at = 0): string {
+  for (const id of ids) createBot(root, { id, name: "Bot", agent: "codex", at });
+  return root;
+}
+
 export function testConnection(record: EngineRecord, botId?: string) {
   const account = {
     provider: "google",
@@ -714,6 +721,35 @@ export function testConnection(record: EngineRecord, botId?: string) {
     if (receipt.status !== "accepted") throw new Error("Missing grant");
   }
   return { account, connectionId };
+}
+
+/** Gives a bot an account and a Slack link, and counts what it has of each when called. */
+export function testAccess(record: EngineRecord, path: string, botId: string) {
+  const asked = <T>(ask: (db: DatabaseSync) => T): T => {
+    const db = new DatabaseSync(path);
+    try {
+      return ask(db);
+    } finally {
+      db.close();
+    }
+  };
+  testConnection(record, botId);
+  asked((db) =>
+    db
+      .prepare(
+        `INSERT INTO chat_links (id, service, installation_id, workspace_id, place_id, sender_id,
+           person_id, bot_id, audience, name, linked_at)
+         VALUES ('l1', 'slack', 'i1', 'w1', 'c1', 's1', 'p1', ?, 'shared', 'Plans', 1)`,
+      )
+      .run(botId),
+  );
+  const count = (db: DatabaseSync, table: string) =>
+    db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE bot_id = ?`).get(botId)!.n;
+  return () =>
+    asked((db) => ({
+      connection_grants: count(db, "connection_grants"),
+      chat_links: count(db, "chat_links"),
+    }));
 }
 
 export const createTask = (record: EngineRecord, id = "create-1", at = 1000) =>

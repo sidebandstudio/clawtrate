@@ -1,7 +1,8 @@
 // A profile's own skills: every folder with a SKILL.md under `<profile>/skills/`, at any depth
 // (Hermes groups them in category folders), never through a link. The folders Hermes leaves out
 // follow agent/skill_utils.py (EXCLUDED_SKILL_DIRS).
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import {
   WHY,
   andFolder,
@@ -13,6 +14,7 @@ import {
   unchanged,
   type SeenFolder,
 } from "../files.ts";
+import { foldersOf, isWithin } from "../same-folder.ts";
 import { changedSkill, frontMatter, leaveSkills, linkedSkill } from "../skills.ts";
 import type { OpenClawSkill, Skipped } from "../types.ts";
 import type { SkillSettings } from "./settings.ts";
@@ -46,18 +48,22 @@ export function readHermesSkills(
   skipped: Skipped[],
 ): OpenClawSkill[] {
   const skills: OpenClawSkill[] = [];
+  const own = foldersOf([join(profile, "skills")]);
+  for (const named of settings.externalDirs) {
+    const where = resolve(profile, named.replace(/^~(?=[\\/]|$)/, homedir));
+    // One in the profile's own skills comes with them.
+    if (isWithin(where, own)) continue;
+    skipped.push({
+      what: "skill folder",
+      where,
+      why: HERMES_WHY.outsideHome,
+      left: "skillFolders",
+    });
+  }
   const top = findInside(profile, "skills");
   if (!isDir(top)) {
     leaveSkills(skipped, join(profile, "skills"), top);
     return skills;
-  }
-  if (settings.externalDirs > 0) {
-    const count = settings.externalDirs;
-    skipped.push({
-      what: `${count} skill ${count === 1 ? "folder" : "folders"}`,
-      where: join(profile, "config.yaml"),
-      why: HERMES_WHY.outsideHome,
-    });
   }
   /** The skills in the last of `folders`, which are the ones on the way to it. */
   const walk = (dir: string, folders: readonly SeenFolder[] | undefined) => {
@@ -95,6 +101,14 @@ export function readHermesSkills(
     }
     const front = frontMatter(body);
     const name = front.name ?? folder;
+    if (settings.disabled.has(name))
+      return void skipped.push({
+        what: "skill",
+        where: dir,
+        why: HERMES_WHY.off,
+        left: "skillsOff",
+        count: 1,
+      });
     if (skills.some((each) => each.name === name)) {
       skipped.push({ what: "skill", where: dir, why: "a skill of the same name comes first" });
       return;
@@ -105,7 +119,6 @@ export function readHermesSkills(
       id: own.at(-1)!.id,
       from: "profile",
       ...(front.description === undefined ? {} : { description: front.description }),
-      ...(settings.disabled.has(name) ? { disabled: true } : {}),
     });
   };
   walk(top.path, andFolder(above, top.path));

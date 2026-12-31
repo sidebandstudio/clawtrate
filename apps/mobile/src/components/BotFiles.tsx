@@ -178,7 +178,7 @@ export function BotFile({
   fill: boolean;
   onOpen?: ((file: Attachment) => void) | undefined;
 }) {
-  const { send, client, shareFile, redact, engine } = useRuntime();
+  const { send, client, shareFile, photosOff, redact, engine } = useRuntime();
   const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
   const stack = accessibilitySize(fontScale);
@@ -362,7 +362,9 @@ export function BotFile({
           />
         )}
       </View>
-      {phase.status === "failed" && phase.message === SHARE_WORDS.photosOff && <PhoneSettings />}
+      {phase.status === "failed" && phase.message === SHARE_WORDS.photosOff && (
+        <PhoneSettings onReturn={() => photosOff() || setPhase({ status: "ready" })} />
+      )}
       {canRead && previewError?.retry && (
         <Button
           label={W.tryAgain}

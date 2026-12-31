@@ -87,7 +87,7 @@ import {
 } from "./fold/record.ts";
 import { accountsOn, foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
-import { listAfter, type Listed } from "./fold/shell-changes.ts";
+import { holdsOf, listAfter, type Listed } from "./fold/shell-changes.ts";
 import { foldUsage, toldLimits } from "./fold/usage.ts";
 import { askedBotOf, isGoing, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
@@ -562,6 +562,8 @@ export interface EngineClient extends HostClient {
   readonly engineKey: string | null;
   /** The local network as the welcome on this connection said it; undefined when it said none. */
   readonly lan: Welcome["lan"];
+  /** Whether that welcome said that the engine runs only while Clawtrate is open on its computer. */
+  readonly withApp: boolean;
   /** Whether that shell tells this person how much of each subscription is used (`toldLimits`). */
   toldLimits(): boolean;
   /**
@@ -858,7 +860,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let shellRead = false;
   /**
    * The engine's list as this connection has it, which each shell with only the changes is put
-   * into; undefined before a whole one came, also while one is asked for again.
+   * into; undefined before a whole one came, also while one is asked for again. After a drop it
+   * stays what the last connection left, for the next to say what it holds (`holdsOf`).
    */
   let listed: Listed | undefined;
   let shellFollow: ClientFrame = { t: "follow", stream: "shell" };
@@ -1223,6 +1226,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         anothers = device ? undefined : false;
         sayCarries();
         sayCarriesApp();
+        const marks = frame.shellChanges && frame.shellMarks;
         shellFollow = {
           ...{ t: "follow", stream: "shell" },
           ...(frame.botTeams && { botTeams: true as const }),
@@ -1230,8 +1234,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           ...(frame.appsStay && { appsStay: true as const }),
           ...(frame.widgets && showsWidgets && { widgets: true as const }),
           ...(frame.shellChanges && { changes: true as const }),
+          ...(marks && { holds: "" }),
         };
-        send(shellFollow);
+        send({ ...shellFollow, ...(marks && { holds: holdsOf(listed) }) });
+        listed &&= { ...listed, nth: 0 };
         toldUnseen.clear();
         for (const taskId of follows.keys()) {
           send(followFrame(taskId));
@@ -1348,6 +1354,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const read = { gatewayId, target, connectedAt };
         // Before the fold, which shows no list whose machine carries no mark now.
         modelsOn.follow(frame.machines);
+        const { changed, ...shell } = frame;
         const fold = () =>
           update((state) =>
             foldUsage(
@@ -1355,7 +1362,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                 foldShell(
                   state,
                   {
-                    ...frame,
+                    ...shell,
+                    // Back after a break all of it is read anew, as from a whole one.
+                    ...(changed && !changed.lost && { changed }),
                     bots: frame.bots.map(shownAllowed),
                     tasks: next.tasks.map(shownPreview),
                   },
@@ -1836,6 +1845,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     reaching.clear();
     clearRecords();
     forgetSendings();
+    listed = undefined;
     bots = [];
     pictures.forget();
     modelsOn.forget();
@@ -2108,6 +2118,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     get lan() {
       return ready ? said?.lan : undefined;
     },
+    get withApp() {
+      return ready && said?.computer?.withApp === true;
+    },
     async start() {},
     async savedSettings(): Promise<ConnectionSettings | null> {
       return address === null ? null : { url: address, token: null };
@@ -2194,6 +2207,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       address = null;
       clearRecords();
       forgetSendings();
+      listed = undefined;
       bots = [];
       pictures.forget();
       modelsOn.forget();

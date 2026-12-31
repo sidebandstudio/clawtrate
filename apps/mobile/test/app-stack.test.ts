@@ -34,6 +34,7 @@ import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
 import { App } from "../src/App.tsx";
+import { SessionEnded } from "../src/screens/Connect.tsx";
 import { shortcutId } from "../src/navigation.ts";
 import {
   followShortcuts,
@@ -41,7 +42,7 @@ import {
   shortcutChoices,
   type Shortcuts,
 } from "../src/shortcuts.ts";
-import { machineLabel } from "../src/machine.ts";
+import { machineLabel, sharedMachineInside } from "../src/machine.ts";
 import { lostMachine, RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
 import { NavBar, useNavBar } from "../src/components/NavBar.tsx";
@@ -690,7 +691,7 @@ function shown(root: ReactTestInstance, type: string) {
 }
 
 /** A paired computer, Forge, numbered by when it was paired. */
-const pair = (machines: Store<readonly Runtime[]>, generation: number) => {
+const pair = (machines: Store<readonly Runtime[]>, generation: number, withApp = false) => {
   const gatewayId = `engine-${generation}`;
   const stamp = { gatewayId, target: 0, connectedAt: 1 };
   const state = {
@@ -721,6 +722,7 @@ const pair = (machines: Store<readonly Runtime[]>, generation: number) => {
       host: `machine-${generation}.example`,
       computer: "Forge",
       named: true,
+      withApp,
     },
     engine: true,
     drafts: createDrafts(memoryStorage()),
@@ -1211,9 +1213,9 @@ describe("Files opened from another app", () => {
     expect(rows(root)).toHaveLength(1);
   });
 
-  function waitingForImport() {
+  function waitingForImport(withApp = false) {
     const { one, machines } = paired();
-    const two = pair(machines, 2);
+    const two = pair(machines, 2, withApp);
     const online = two.client.store.get();
     one.client.store.update((state) => ({ ...state, cantMakeBots: true }));
     two.client.store.set({
@@ -1253,6 +1255,36 @@ describe("Files opened from another app", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("#4280: an opened file says which of a Mac's two engines it waits for", async () => {
+    waitingForImport(true);
+    await draw();
+    vi.useFakeTimers();
+    try {
+      await openFile(file("wren.clawtratebot"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      const [sheet, choose] = native.picker.mock.calls[0]!;
+      expect(sheet).toMatchObject({ title: "Waiting for Forge (while Clawtrate is open)…" });
+      await act(async () => choose(0));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#4280: an opened file says which of a Mac's two engines has no bot to message", async () => {
+    const { one, machines } = paired();
+    const two = pair(machines, 2, true);
+    two.client.store.update((state) => ({ ...state, bots: [] }));
+    machines.set([one, two]);
+    const { root } = await draw();
+    await openFile(pdf);
+    const lines = root
+      .findAll((node) => Array.isArray(node.props.children))
+      .map((node) => node.props.children.join(""));
+    expect(lines).toContain("No bots you can message on Forge (while Clawtrate is open).");
   });
 
   it("#8187: reconnecting dismisses the wait and resumes the import without a late Cancel losing the file", async () => {
@@ -2306,10 +2338,10 @@ describe("Undo after deleting a bot", () => {
 describe("#8154: iPhone shortcuts", () => {
   const request = { engineId: "engine-2", botId: shortcutId(bot) };
   const key = `engine-2|${mainKey}`;
-  function paired() {
+  function paired(withApp = false) {
     const machines = createStore<readonly Runtime[]>([]);
     const one = pair(machines, 1);
-    const two = pair(machines, 2);
+    const two = pair(machines, 2, withApp);
     machines.set([one, two]);
     native.base = one;
     let listener: () => void;
@@ -2447,6 +2479,28 @@ describe("#8154: iPhone shortcuts", () => {
     stop();
   });
 
+  it("#4280: Shortcuts lists a bot of each of a Mac's two engines apart, and says which can't be reached", async () => {
+    const { one, two, run } = paired(true);
+    expect(shortcutChoices([one, two], [])).toMatchObject([
+      { engineId: "engine-1", computer: "Forge" },
+      { engineId: "engine-2", computer: "Forge, while Clawtrate is open" },
+    ]);
+    const { connection } = two.client.store.get();
+    const away = {
+      ...connection,
+      status: "error" as const,
+      error: { code: "UNREACHABLE", message: "", hint: null },
+    };
+    two.client.store.update((state) => ({ ...state, connection: away }));
+    await draw();
+    vi.mocked(Alert.alert).mockClear();
+    await run();
+    expect(Alert.alert).toHaveBeenCalledExactlyOnceWith(
+      "Can’t reach Forge (while Clawtrate is open).",
+      "The chat will open when it reconnects.",
+    );
+  });
+
   it("#8154: one shortcut that fails leaves the next one its turn", async () => {
     const { one, two, shortcuts, run } = paired();
     const { root } = await draw();
@@ -2512,9 +2566,9 @@ describe("F-207: a tapped notification", () => {
     expect(machines.get().map(machineLabel)).toEqual(["studio", "mini", "Machine"]);
   });
 
-  function endedAndOther() {
+  function endedAndOther(withApp = false) {
     const machines = createStore<readonly Runtime[]>([]);
-    const ended = pair(machines, 1);
+    const ended = pair(machines, 1, withApp);
     const store = createStore<ClawtrateState>({
       ...ended.client.state,
       connection: {
@@ -2549,6 +2603,32 @@ describe("F-207: a tapped notification", () => {
       { userInterfaceStyle: "light" },
     );
     expect(lostMachine.get()).toBeNull();
+  });
+
+  it("#4280: a session that ended on one of a Mac's two engines says which, in the list and gone from it", async () => {
+    const { machines, ended, other } = endedAndOther(true);
+    const where = "Forge (while Clawtrate is open)";
+    native.base = ended;
+    const { root } = await draw();
+    expect(root.findByType(SessionEnded).props.computer).toBe(where);
+    vi.mocked(Alert.alert).mockClear();
+    await act(async () => {
+      machines.set([other]);
+      lostMachine.set(ended);
+    });
+    // The other engine's, beside this one: the computer's name alone.
+    await act(async () => {
+      machines.set([ended]);
+      lostMachine.set(other);
+    });
+    // Beside another that says the same, this one isn't told apart by it.
+    await act(async () => {
+      machines.set([pair(machines, 3, true)]);
+      lostMachine.set(ended);
+    });
+    expect(vi.mocked(Alert.alert).mock.calls.map(([title]) => title)).toEqual(
+      [where, "Forge", "Forge"].map((name) => `This iPhone is no longer connected to ${name}.`),
+    );
   });
 
   it("#6613: Home opens the ended computer's setup and forget choices", async () => {
@@ -2634,6 +2714,38 @@ describe("F-207: a tapped notification", () => {
     expect(sheet.options).toEqual(["Forge 1", "Forge 2", "Cancel"]);
     await act(async () => choose(0));
     expect(shown(root, "NewBotSheet").props.state.connection.gatewayId).toBe("engine-1");
+  });
+
+  it("#4280: a Mac's two engines are told apart by which runs only while Clawtrate is open, in lists, beside a bot and in a sentence", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const named = (...withApp: boolean[]) => {
+      machines.set(withApp.map((own, at) => pair(machines, at + 1, own)));
+      return machines.get().map((each) => [machineLabel(each), sharedMachineInside(each)]);
+    };
+    const open = "Forge, while Clawtrate is open";
+    const own = [open, "Forge (while Clawtrate is open)"];
+    const both = [["Forge", "Forge"], own];
+    expect(named(false, true)).toEqual(both);
+    expect(named(true, false)).toEqual(both.toReversed());
+    // Two that say the same, or nothing as an older engine does, are numbered as before.
+    const numbered = ["Forge 1", "Forge 2"].map((name) => [name, name]);
+    expect(named(true, true)).toEqual(numbered);
+    expect(named(false, false)).toEqual(numbered);
+    expect(named(false, true, false)).toEqual([numbered[0], own, numbered[1]]);
+    // Alone, it is the computer's one engine for this phone.
+    expect(named(true)).toEqual([["Forge", undefined]]);
+
+    named(false, true);
+    native.base = machines.get()[0]!;
+    const { root } = await draw();
+    await press(host(root, "Home")[0]!, "onNewBot");
+    expect(native.picker.mock.lastCall![0].options).toEqual(["Forge", open, "Cancel"]);
+
+    // A notification goes by its engine, whatever the two are called.
+    for (const engineId of ["engine-2", "engine-1"]) {
+      await act(async () => native.tapped!({ ...tap, engineId }));
+      expect(shown(root, "Chat").props.engineId).toBe(engineId);
+    }
   });
 
   it("#7457: a widget button fills an empty draft and adds each new line once without sending", async () => {

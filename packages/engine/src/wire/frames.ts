@@ -4787,6 +4787,9 @@ export interface MachineModels {
   agents: { agent: BotAgent; models: ShellModel[] }[];
 }
 
+/** How long the mark of one task of the shell is. */
+export const MARK_CHARS = 8;
+
 /**
  * How a shell's `tasks`, only those made or changed since the shell before it on the same
  * connection, go into the list the client holds: without `gone` and what `tasks` has anew, the held
@@ -4799,6 +4802,11 @@ export interface ShellChanges {
   at: number[];
   /** The tasks no longer listed. */
   gone: string[];
+  /**
+   * Only in the first shell of a client that said what it `holds`: the places there of the tasks
+   * that are gone or changed since. The engine never knew which tasks they were.
+   */
+  lost?: number[];
   /**
    * The listed tasks in which a run ended or a request opened since the shell before, when there
    * are any: one can stand there as it did, or be new, and the person is told of it all the same.
@@ -5363,6 +5371,9 @@ export type ClientFrame =
    * With `changes`, after a welcome that has `shellChanges`, the first shell is
    * whole and each later one has only the tasks that changed (`ShellChanges`). A follow sent again
    * starts with a whole one.
+   * With `holds` too, after a welcome that has `shellMarks`, each shell carries `marks`. `holds` is
+   * the marks of the tasks the client holds from an earlier connection, in their order, empty for
+   * none: the first shell then has only what changed since.
    */
   | {
       t: "follow";
@@ -5372,6 +5383,7 @@ export type ClientFrame =
       appsStay?: true;
       widgets?: true;
       changes?: true;
+      holds?: string;
     }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
@@ -5579,6 +5591,8 @@ export type ServerFrame =
       pageEdits?: true;
       /** It sends a client that asks (`follow` with `changes`) only the tasks that changed. */
       shellChanges?: true;
+      /** It marks each task for a client that says what it `holds`, and sends it only the others. */
+      shellMarks?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** This connection may read the skills bots share (`library.*`), and change them with `manage`. */
@@ -5616,9 +5630,10 @@ export type ServerFrame =
       /**
        * The computer the engine runs on: its name, its operating system with the version, and its
        * processor architecture. For an app to say which computer it is connected to; absent when
-       * the engine was not told.
+       * the engine was not told. `withApp` on the desktop app's own engine, which runs only while
+       * Clawtrate is open there: the same computer may have another that runs in the background.
        */
-      computer?: { host: string; os: string; arch: string };
+      computer?: { host: string; os: string; arch: string; withApp?: true };
       /**
        * Only to a device that came in over the local network: the port the engine listens on there,
        * the pin of its key, and every private address of the computer now, the first the one a link
@@ -5714,8 +5729,11 @@ export type ServerFrame =
       botIds?: string[];
       oldest?: string;
     }
-  /** With `changed`, `tasks` holds only the tasks that changed since the shell before it. */
-  | ({ t: "shell"; changed?: ShellChanges } & Shell)
+  /**
+   * With `changed`, `tasks` holds only the tasks that changed since the shell before it. `marks`
+   * has `MARK_CHARS` characters for each of `tasks`, to a client that follows with `holds`.
+   */
+  | ({ t: "shell"; changed?: ShellChanges; marks?: string } & Shell)
   | { t: "task.events"; taskId: string; events: StoredEvent[] }
   | {
       t: "task.snapshot";
@@ -5795,6 +5813,11 @@ export class MalformedFrameError extends Error {
 
 type Members = Record<string, unknown>;
 
+const marks = (value: unknown): string =>
+  typeof value === "string" && value.length % MARK_CHARS === 0 && /^[\w-]*$/.test(value)
+    ? value
+    : bad("Bad holds.");
+
 export function decodeClientFrame(text: string): ClientFrame {
   let parsed: unknown;
   try {
@@ -5843,6 +5866,7 @@ export function decodeClientFrame(text: string): ClientFrame {
           ...(frame.appsStay === true && { appsStay: true as const }),
           ...(frame.widgets === true && { widgets: true as const }),
           ...(frame.changes === true && { changes: true as const }),
+          ...(frame.changes === true && "holds" in frame && { holds: marks(frame.holds) }),
         };
         exactKeys(frame, ["t", "stream", ...Object.keys(asks)]);
         return { t: "follow", stream: "shell", ...asks };
@@ -5926,6 +5950,11 @@ function bad(message: string): never {
 }
 
 export {
+  PLACE_LABELS,
+  placeAddress,
+  parsePlaceAddress,
+  type PlaceLink,
+  type PlaceTarget,
   parseSettingAddress,
   settingAddress,
   SETTING_LABELS,

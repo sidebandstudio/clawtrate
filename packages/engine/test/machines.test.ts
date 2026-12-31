@@ -37,6 +37,8 @@ import {
 } from "../src/index.ts";
 import {
   BUSY,
+  desktopHome,
+  markLeaving,
   JOIN_MEANS,
   JOINED_FILE,
   joinHome,
@@ -1024,6 +1026,42 @@ describe("either side ends it", () => {
 describe("what the machine keeps for itself", () => {
   const botId = "pip";
   const asked = { botId, agent: "codex", instructions: "Helps." };
+
+  it("#8679: the app cannot list or leave a join made outside it", async () => {
+    const at = await home();
+    const work = await joined(at);
+    const current = readWork(work);
+    expect(desktopHome(current.home)).toBeNull();
+    const expected = desktopHome({ ...current.home!, desktop: true })!;
+    expect(() => markLeaving(work, expected)).toThrow();
+    expect(readWork(work)).toEqual(current);
+  });
+
+  it("#8679: Stop closes an active session and removes this Mac from the other computer", async () => {
+    const at = await home();
+    const work = join(tempDir("engine-work-"), "work");
+    await joinHome(
+      work,
+      homeAt(at),
+      await codeOf(at.me, "machine.code.create"),
+      NAME,
+      undefined,
+      true,
+    );
+    const agent = new ScriptedAgent({ turns: [] });
+    const running = working(work, { agents: new Map([["codex", agent]]) });
+    await connected(at.me);
+    const { session } = await running.open(asked);
+    const closed = closing(session);
+    const current = desktopHome(readWork(work).home)!;
+    markLeaving(work, current);
+    running.refresh();
+    await closed;
+    await running.done;
+    expect(readWork(work)).toEqual({ on: false, limit: null });
+    expect(await machines(at.me)).toEqual([]);
+    await expect(running.open(asked)).rejects.toThrow(NOT_JOINED);
+  });
 
   it("F-710 a session opens only once the machine has joined with its switch on, in its own bot folder with its own environment, and the switch ends it at once", async () => {
     const agent = new ScriptedAgent({ turns: [] });

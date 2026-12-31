@@ -3,6 +3,7 @@
 // the record, as no command adds one yet. No service, agent program or network.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { StatementSync } from "node:sqlite";
 import {
   CantAnswerOnlyError,
   ScriptedAgent,
@@ -133,8 +134,12 @@ async function open({
     /** The model its sessions say they run on. */
     model: undefined as string | undefined,
     posts: [] as ChatReply[],
-    posting: async (): Promise<boolean> => true,
+    posting: async (): Promise<boolean | "ended"> => true,
+    /** Whether the last reply handed over may still go on. */
+    holds: (): boolean => true,
     there: (): "unsure" | undefined => undefined,
+    /** The bots whose settings file was looked at again. */
+    looks: [] as string[],
     notices: [] as ChatNotice[],
     telling,
     /** What the runner asked the rest of the engine for, for the runs so far. */
@@ -177,11 +182,13 @@ async function open({
     record,
     db,
     onlyAnswers: () => f.limits,
-    post(reply) {
+    post(reply, { holds }) {
       f.posts.push(reply);
+      f.holds = holds;
       return f.posting();
     },
     there: () => f.there(),
+    look: (botId) => void f.looks.push(botId),
     notify(notice) {
       f.notices.push(notice);
       f.telling();
@@ -197,7 +204,7 @@ async function open({
     record,
     tools: { grant: () => asks("tools"), answer: () => false } as unknown as ToolGrants,
     situation: {
-      start: (_task, _messages, { instructions: text }) => ({ text, parts: [], told: TOLD }),
+      start: (_task, { instructions: text }) => ({ text, parts: [], told: TOLD }),
       note: () => (asks("note"), { context: "A note.", told: TOLD }),
     },
     replyFiles: { hand: (_taskId, text) => (asks("reply files"), text) },
@@ -1586,6 +1593,26 @@ it("#4187: it is told the task's last four finished exchanges, 8 KiB in all", as
   expect(history.length).toBeLessThanOrEqual(EXCHANGES_MAX_CHARS);
 });
 
+it("#8756: it is told them without every message and step of a very long chat being read", async () => {
+  const f = await open();
+  const link = f.link();
+  await f.take(f.message(link, { text: "The first" }));
+  f.db
+    .prepare(
+      `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4000)
+       INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, handed_at)
+       SELECT 'm-' || i, ?, iif(i % 2, 'person', 'bot'), 'Words', 'whole', i, 100 + i, i FROM n`,
+    )
+    .run(f.taskOf(link));
+  const all = vi.spyOn(StatementSync.prototype, "all");
+  onTestFinished(() => all.mockRestore());
+  await f.take(f.message(link, { text: "The last" }));
+  const read = all.mock.results.map(({ value }) => (value as unknown[]).length);
+  all.mockRestore();
+  expect(f.opened.at(-1)!.instructions).toContain("The first");
+  expect(Math.max(...read)).toBeLessThan(300);
+});
+
 it("#4187: it goes on in no session, no later run goes on in its, and each is told what was said", async () => {
   const f = await open();
   const link = f.link();
@@ -2321,9 +2348,8 @@ for (const leads of [true, false]) {
     const situation = createSituation({ record, botsRoot, clock });
     const told = [teamChat, theirs].map((taskId) => {
       const task = record.view((state) => state.task(taskId))!;
-      const { messages } = record.snapshot(taskId);
       const setup = { instructions: "", folder: join(botsRoot, task.botId) };
-      const { text } = situation.start(task, messages, setup as never);
+      const { text } = situation.start(task, setup as never);
       return [text, situation.note(task, undefined, undefined).context];
     });
     expect(told[0]![0]).toContain("Harbour");
@@ -2439,4 +2465,66 @@ it("#4187: a skill shared with a bot is put in its folder for no run that only a
   await f.idle();
   expect(existsSync(join(skill("maple"), "SKILL.md"))).toBe(true);
   await limited();
+});
+
+it("#8612: while a bot's settings file can't be opened no answer is put up for Post, and one going out stops", async () => {
+  const f = await open();
+  const link = f.link(CHANNEL);
+  const waits = await f.take(f.message(link));
+  expect(f.chat.asking()).toMatchObject([{ seq: waits }]);
+  const { digest } = f.chat.asking()[0]!;
+  let finish = (_: "ended"): void => {};
+  f.posting = () => new Promise((resolve) => (finish = resolve));
+  // Only its own person's Post looks at the file.
+  expect(await f.chat.approve(KIM, waits, digest)).toBeUndefined();
+  expect(f.looks).toEqual([]);
+  const posting = f.chat.approve(SAM, waits, digest);
+  expect(f.looks).toEqual(["maple"]);
+  expect(f.holds()).toBe(true);
+  const later = await f.take(f.message(link));
+  f.commit("bot.folder", { botId: "maple", held: true });
+  // The rest of a long answer isn't sent, and nothing else is asked about.
+  expect(f.holds()).toBe(false);
+  expect(f.chat.asking()).toEqual([]);
+  expect(f.chat.waiting(SAM).map(({ seq }) => seq)).toContain(later);
+  // Nor is anyone else told that the file can't be opened.
+  expect([f.chat.heldFor(SAM, waits), f.chat.heldFor(KIM, waits)]).toEqual([true, false]);
+  // As the service's own sender says of what it kept back.
+  finish("ended");
+  expect(await posting).toBe("failed");
+  f.posting = async () => true;
+  expect(await f.chat.again(SAM, waits)).toBeUndefined();
+  expect(f.posts).toHaveLength(1);
+  f.commit("bot.folder", { botId: "maple", held: false });
+  expect(f.chat.asking()).toMatchObject([{ seq: later }]);
+  expect(await f.chat.again(SAM, waits)).toBe("posted");
+});
+
+it("#8612: a run its person stopped isn't said to have ended because the settings file couldn't be opened", async () => {
+  const f = await open();
+  const link = f.link();
+  f.opening = async () => {
+    f.commit("turn.stop", { turnId: f.record.snapshot(f.taskOf(link)).turns[0]!.id });
+    f.commit("bot.folder", { botId: "maple", held: true });
+  };
+  const seq = await f.take(f.message(link));
+  expect(f.turns(f.taskOf(link))).toEqual(["stopped"]);
+  expect(f.chat.unanswered(seq)).toBeUndefined();
+  const { messages } = f.record.snapshot(f.taskOf(link));
+  expect(messages.map(({ text }) => text).join()).not.toContain("settings file");
+});
+
+it("#8612: an answer that was ready as the engine closed goes out once the settings file can be opened", async () => {
+  const f = await open();
+  const seq = await f.take(f.message(f.link()));
+  expect(f.posts).toHaveLength(1);
+  // As the record is when the process ends between the end of the run and its post.
+  f.db.exec("UPDATE chat_events SET state = 'running', outcome = NULL");
+  f.commit("bot.folder", { botId: "maple", held: true });
+  const next = await restart(f);
+  await next.idle();
+  expect([next.posts.length, next.chat.outcome(seq)]).toEqual([0, undefined]);
+  next.commit("bot.folder", { botId: "maple", held: false });
+  await next.idle();
+  expect([next.posts.length, next.chat.outcome(seq)]).toEqual([1, "posted"]);
 });

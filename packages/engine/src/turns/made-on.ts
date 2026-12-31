@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { ownSettingsOnly } from "@clawtrate/agents";
 import type { ChangedText, GivenKind } from "../situation.ts";
+import { memorySources } from "../memory/items.ts";
 import type { ContextPart, MemoryScope } from "../wire/frames.ts";
 import type { BotSetup } from "./runner.ts";
 
@@ -41,8 +42,6 @@ export interface GivenText {
    * read, or that its program reads again itself.
    */
   readonly parts: Readonly<Record<string, string | undefined>>;
-  /** Memory files whose visible part stops before the end of the file. */
-  readonly cut: ReadonlySet<string>;
   /** What it is told of each kind that changed, and of its memory without the person's profile. */
   readonly texts: Readonly<Record<GivenKind, string>>;
   readonly shared: string;
@@ -85,7 +84,6 @@ export function givenText(bot: BotSetup, machine: string | undefined): GivenText
       : scope === undefined || file === undefined
         ? kind
         : memoryPart(file, scope);
-  const cut = new Set(own.filter((part) => part.kind === "memory" && part.cut).map(partOf));
   const joined = (keep: (name: string) => boolean) =>
     own
       .filter((part) => keep(partOf(part)))
@@ -118,7 +116,7 @@ export function givenText(bot: BotSetup, machine: string | undefined): GivenText
   };
   const shared = memory((name) => name !== "personal");
   const hashes = PARTS.map((name) => hashOf(parts[name] ?? ""));
-  return { parts, cut, texts, shared, gives, hash: kept(gives, hashes) };
+  return { parts, texts, shared, gives, hash: kept(gives, hashes) };
 }
 
 /** Whether the conversation kept with `given` was given the bot's `AGENTS.md` by the engine. */
@@ -137,27 +135,57 @@ export function givenAfter(given: string | undefined, now: GivenText): string {
   );
 }
 
+/** Each note of the bot's memory in its start text, as its file has it, by `MEMORY`'s names. */
+const notesIn = ({ parts = [] }: BotSetup): Map<string, string[]> =>
+  new Map(
+    parts.flatMap(({ kind, file, scope, text }) => {
+      if (kind !== "memory" || file === undefined || scope === undefined) return [];
+      // Its first line is the engine's own, over the file's text.
+      const own = text.slice(text.indexOf("\n\n") + 2);
+      return [[memoryPart(file, scope), memorySources(own)]];
+    }),
+  );
+
+/** Whether the size limit leaves some of the bot's memory out of its start text. */
+export const memoryFull = (bot: BotSetup): boolean =>
+  bot.parts?.some((part) => part.kind === "left-out") === true;
+
 /**
- * The hashes a conversation that had `given` has once its bot saved the part `part` of its memory,
- * as `before` and `after` the save have it: the part as saved, only where it had the part as it
- * was. Every other part, and one it had not, is still told (`changedText`).
+ * The parts of its memory with a note in `after` that a conversation that had `before` was never
+ * told, its bot having saved the notes `saved`: a save can bring others into view.
+ */
+export function untoldAfter(
+  before: BotSetup,
+  after: BotSetup,
+  saved: readonly string[],
+): ReadonlySet<string> {
+  const [had, has] = [notesIn(before), notesIn(after)];
+  return new Set(
+    [...has].flatMap(([part, notes]) =>
+      notes.every((note) => had.get(part)?.includes(note) || saved.includes(note)) ? [] : [part],
+    ),
+  );
+}
+
+/**
+ * The hashes a conversation that had `given` has once its bot saved a note, as `before` and `after`
+ * the save have its text: each part as it is now, only where it had the part as it was. A part in
+ * `untold` (`untoldAfter`), and one it had not, is still told (`changedText`).
  */
 export function givenSaved(
   given: string | undefined,
-  part: string,
+  untold: ReadonlySet<string>,
   before: GivenText | undefined,
   after: GivenText | undefined,
 ): string | undefined {
+  if (given === undefined) return given;
   const hashes = hashesOf(given);
-  const at = PARTS.indexOf(part);
-  const was = before?.parts[part];
-  const now = after?.parts[part];
-  if (given === undefined || was === undefined || now === undefined || hashes[at] !== hashOf(was))
-    return given;
-  // Shortening a clipped file can bring other notes into view. The save itself
-  // told the bot nothing of them. Let the next turn receive the changed part.
-  if (before?.cut.has(part)) return given;
-  hashes[at] = hashOf(now);
+  for (const [at, part] of PARTS.entries()) {
+    const was = before?.parts[part];
+    const now = after?.parts[part];
+    if (!untold.has(part) && was !== undefined && now !== undefined && hashes[at] === hashOf(was))
+      hashes[at] = hashOf(now);
+  }
   return kept(engineGave(given), hashes);
 }
 

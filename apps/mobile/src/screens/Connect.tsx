@@ -866,7 +866,10 @@ export function SetupCodeEntry({
               {page.note}
             </Txt>
           )}
-          {page.note === C.cameraOff && <PhoneSettings />}
+          {page.note === C.cameraOff && (
+            // A code already typed stays: only an empty page goes back to look at the camera.
+            <PhoneSettings onReturn={() => value === "" && showPage({ name: "scan" })} />
+          )}
           <Field
             testID="setup-code-field"
             label={C.field}
