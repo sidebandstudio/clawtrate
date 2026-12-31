@@ -25,7 +25,6 @@ import {
 import {
   blank,
   fileReplacement,
-  firstLine,
   giveProblem,
   giveReference,
   knowledgeItems,
@@ -39,6 +38,7 @@ import {
   stepsNameOf,
   STEPS_WHEN_MAX,
   typed,
+  whenOf,
   type Confirm,
   type Draft,
   type ListedFile,
@@ -733,7 +733,7 @@ function GiveSheet({
               {field(
                 "stepsWhen",
                 W.STEPS_WHEN,
-                draft.stepsWhen ?? firstLine(text),
+                draft.stepsWhen ?? whenOf(text),
                 W.STEPS_WHEN_PLACEHOLDER,
               )}
             </>
