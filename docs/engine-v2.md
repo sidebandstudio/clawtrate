@@ -3225,7 +3225,7 @@ And these calls: `agent.sign-in.away` and `agent.update` answer `not-supported` 
 
 The `windows` job also runs every file named `<what>.windows.test.ts` whole, such as `packages/agents/test/find.windows.test.ts`, which makes Claude Code's and Codex's npm and pnpm installs on the real disk. In `packages/engine/test/`, `task-files.windows.test.ts` checks task files, folder listings, search and previews. `reported-paths.windows.test.ts` checks reported changes and the folder helper. Both require a test volume that creates short 8.3 names.
 
-The install runs on macOS (`/usr/bin/lockf`), Linux (`/usr/bin/flock`) and Windows (a PowerShell holder). Its Windows code is checked on Linux with a stand-in starter. CI's `windows` job runs the cases that need Windows PowerShell, `packages/engine/test/windows-install.windows.test.ts`. A runner has a policy set, so they stand in registry hives of their own for a PC where none is. No runner shows a real AppLocker or antivirus refusal, or a real installer: that takes a PC whose policy was never set.
+The install runs on macOS (`/usr/bin/lockf`), Linux (`/usr/bin/flock`) and Windows (a PowerShell holder). Its Windows code is checked on Linux with a stand-in starter. CI's `windows-engine` job runs the cases that need Windows PowerShell, `packages/engine/test/windows-install.windows.test.ts`. A runner has a policy set, so they stand in registry hives of their own for a PC where none is. No runner shows a real AppLocker or antivirus refusal, or a real installer: that takes a PC whose policy was never set.
 
 Verified by reading the code:
 
