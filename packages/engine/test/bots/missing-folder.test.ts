@@ -838,6 +838,9 @@ function granted() {
     use: () => record.view((state) => state.grantUse(connectionId, BOT_ID, "read")),
   };
 }
+const LINK = `INSERT INTO chat_links (id, service, installation_id, workspace_id, place_id,
+  sender_id, person_id, bot_id, audience, name, linked_at)
+  VALUES ('link-1', 'slack', 'slack:W1', 'W1', 'U1', 'U1', 'me', '${BOT_ID}', 'private', '', 1)`;
 const MAY_READ = [{ botId: BOT_ID, capability: "read", mode: "allow" }];
 
 it("#8612: a start of the engine that can't open bot.json keeps what the bot was allowed, for no use until it can", async () => {
@@ -876,13 +879,28 @@ it("#8612: a start that can't open bot.json keeps the bot from its accounts also
   expect([f.grants(), f.use()]).toEqual([MAY_READ, "allow"]);
 });
 
+it("#8612: a start that finds another bot's folder at the bot's path ends its access also while a change of it waits", async () => {
+  const f = granted();
+  f.db.exec(LINK);
+  commit(f.record, "bot.update", { botId: BOT_ID, model: "newer" }, "update");
+  const bot = JSON.parse(readFileSync(f.file, "utf8")) as object;
+  writeFileSync(f.file, JSON.stringify({ ...bot, createdAt: 7 }));
+  await checkBots(f);
+  const row = () => f.record.view((state) => state.bot(BOT_ID));
+  expect(row()).toMatchObject({ status: "ready", failure: "missing", pending: 1 });
+  // The write that waited can't open the file to find out.
+  unavailable.file = f.file;
+  await f.record.startWorker({ handlers: botEffectHandlers(f.record, f.botsRoot) }).drain();
+  expect(row()).toMatchObject({ failure: "missing", pending: 0 });
+  expect([f.grants(), f.use()]).toEqual([[], "off"]);
+  expect(f.db.prepare("SELECT id FROM chat_links").all()).toEqual([]);
+});
+
 it.each(["run", "start"])(
   "#8612: a %s that can't look at the bot's folder for a moment keeps its accounts and links",
   async (kind) => {
     const f = granted();
-    f.db.exec(`INSERT INTO chat_links (id, service, installation_id, workspace_id, place_id,
-      sender_id, person_id, bot_id, audience, name, linked_at)
-      VALUES ('link-1', 'slack', 'slack:W1', 'W1', 'U1', 'U1', 'me', '${BOT_ID}', 'private', '', 1)`);
+    f.db.exec(LINK);
     const has = () => [f.grants(), f.db.prepare("SELECT id FROM chat_links").all().length, f.use()];
     const look = async () => {
       if (kind === "start") return void (await checkBots(f));

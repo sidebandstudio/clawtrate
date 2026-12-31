@@ -11,6 +11,7 @@ import {
   type RequestOption,
   runsWithNoCard,
 } from "@clawtrate/agents";
+import { folderHeldNow } from "../bots/look-at-folder.ts";
 import { ENGINE_CARD } from "../chat/tables.ts";
 import { usableTimeZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
@@ -283,7 +284,10 @@ export async function askPerson(
           if ((payload.action as RequestAction | undefined)?.accessEnded === true) closed.abort();
         });
   if (stop !== undefined)
-    record.pendingDrafts.set(requestId, { turnId, botId, connectionId: account! });
+    record.pendingDrafts.set(requestId, {
+      ...{ turnId, botId, connectionId: account! },
+      held: () => folderHeldNow(record, context.botsRoot, botId),
+    });
   const answer = await context
     .awaitAnswer(
       turnId,

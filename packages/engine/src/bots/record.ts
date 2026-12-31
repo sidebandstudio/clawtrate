@@ -2322,8 +2322,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const closed = row.status === "ready" && !own && heldNow.has(row.id);
       if (closed ? !marked : own && marked) events.push(...heldChanged(row.id, closed).events);
       if (state.botWorkWaiting(row.id)) {
-        // As for a read during queued work, keep the row for the write and the loss for turns.
-        if (row.status === "ready" && row.failure !== "missing" && !present.has(row.id)) {
+        // As for a read during queued work, keep the row for the write and the loss for turns: its
+        // folder gone, or another bot's at its path.
+        const lost = bot === undefined ? !present.has(row.id) : !own;
+        if (row.status === "ready" && row.failure !== "missing" && lost) {
           events.push({ kind: "bot.settled", payload: { botId: row.id, failure: "missing" } });
         }
         continue;

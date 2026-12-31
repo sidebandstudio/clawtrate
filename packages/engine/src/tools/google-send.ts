@@ -39,6 +39,7 @@ import {
 } from "../wire/frames.ts";
 import { wordsMayUse } from "../turns/speaker.ts";
 import { shownName } from "../bots/index.ts";
+import { folderHeldNow } from "../bots/look-at-folder.ts";
 import { keysReviewed } from "./key-review.ts";
 import { EMAIL, type OutgoingFile, outgoingName, outgoingParts, readOutgoing } from "./outgoing.ts";
 import {
@@ -524,6 +525,8 @@ export function sendGmail(use: GoogleUse) {
         const began = since !== undefined;
         if (!began && (context.noAccess || !hasAccess(context, connectionId, "send"))) return "off";
         if (ranWithout(context)) return "held";
+        // What the record says of the bot's folder can be from before the card.
+        folderHeldNow(record, context.botsRoot, botId);
         // A confirmed disconnect under way stops the account here, as its record does.
         if (use.stopping(connectionId)) return "disconnected";
         const why = record.view((state) => state.grantUse(connectionId, botId, "send", began));
@@ -637,6 +640,7 @@ export function sendGmail(use: GoogleUse) {
           turnId,
           connectionId,
           digest: mail.digest,
+          held: () => folderHeldNow(record, context.botsRoot, botId),
           stop: () =>
             closed.abort(
               signInEnded()

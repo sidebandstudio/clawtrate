@@ -4060,8 +4060,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const before = record.view((state) => settingsOf(state, task.id, botId, turn.id));
       bot = await resolveBot(botId, task.id, sent);
       if (bot === undefined) {
-        const missing = record.view((state) => missingFolderLine(state.bot(botId)));
-        const line = missing ?? resolveBot.missing?.(botId) ?? "This bot no longer exists.";
+        const row = record.view((state) => state.bot(botId));
+        const line =
+          missingFolderLine(row) ??
+          resolveBot.missing?.(botId) ??
+          (row?.status === "ready" ? notOpenedLine(row.name) : "This bot no longer exists.");
         return finish(turn, "failed", { kind: "other" }, line);
       }
       const resolved = bot;

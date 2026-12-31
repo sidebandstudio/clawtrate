@@ -220,6 +220,20 @@ it("#8612: a chat is told once while bot.json stays closed, and again the next t
   expect(lines(await f.ended(taskId, 3))).toEqual([WITHOUT, WITHOUT]);
 });
 
+it("#8612: a run that can't look at the bot's folder at all says so, and never that the bot is gone", async () => {
+  const f = await setup();
+  const bots = join(f.engine.home, "bots");
+  onTestFinished(() => chmodSync(bots, 0o700));
+  chmodSync(bots, 0);
+  const held = await f.run(calendar);
+  chmodSync(bots, 0o700);
+  expect(failure(held)).toBe(NOT_ANSWERED);
+  expect(f.given()).toEqual(kept(f.linkId));
+  f.turns.splice(0);
+  expect((await f.run(calendar)).turns[0]!.status).toBe("finished");
+  expect(f.remote.fake.api).toHaveLength(1);
+});
+
 it("#8612: a bot that was given no account says nothing of one", async () => {
   const f = await setup();
   await f.command("grant.set", {

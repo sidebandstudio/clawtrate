@@ -41,6 +41,7 @@ import {
   type EffectHandler,
   type EffectReport,
 } from "../worker.ts";
+import { folderChanged, lookAtFolder } from "./look-at-folder.ts";
 import type { Bot, BotFileEntry, FoundBot, NewBot, PathFacts } from "./index.ts";
 import {
   clearUnfinishedCreate,
@@ -583,39 +584,6 @@ async function returningFolder(
 }
 
 /**
- * Looks at the folder of a ready bot, and records what doesn't stand as the record has it: a folder
- * gone or not known to be its own, and that its settings file can't be opened, or can be again.
- */
-export function lookAtFolder(
-  record: EngineRecord,
-  botsRoot: string,
-  bot: Pick<Bot, "id" | "createdAt">,
-): ReturnType<typeof folderIdentity> {
-  const identity = folderIdentity(botsRoot, bot);
-  if (identity !== "own" || record.view((state) => state.folderHeld(bot.id)) !== undefined)
-    folderChanged(record, bot.id, identity);
-  return identity;
-}
-
-function folderChanged(
-  record: EngineRecord,
-  botId: string,
-  identity: ReturnType<typeof folderIdentity>,
-): void {
-  record.commit({
-    id: `bot-folder:${randomUUID()}`,
-    kind: "bot.folder",
-    payload: {
-      botId,
-      missing: identity === "missing",
-      unverified: identity === "unverified",
-      held: identity === "held",
-    },
-    at: Date.now(),
-  });
-}
-
-/**
  * Marks a ready bot whose folder is gone missing, and a bot that was missing its folder ready again
  * once its own folder is back at its path. Only that bot waits for its Windows scan.
  */
@@ -832,6 +800,8 @@ export function createBotResolver(options: {
     const row = record.view((state) => state.bot(botId));
     const folder = join(botsRoot, botId);
     if (row?.status !== "ready" || existsSync(folder)) return undefined;
+    // One that can't be looked at now isn't known to be gone.
+    if (folderIdentity(botsRoot, row) === "held") return undefined;
     const { title, reason } = missingFolderWords(row.name, fromHome(folder, homedir()));
     return `${title} ${reason}`;
   };

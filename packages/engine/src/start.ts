@@ -37,6 +37,7 @@ import {
   onceChosen,
   STARTS_ON_AGENT,
 } from "./bots/record.ts";
+import { folderHeldNow } from "./bots/look-at-folder.ts";
 import { asReviewed, type ReviewedAt } from "./bots/reviewed.ts";
 import { settingChangeBot } from "./setting-changes.ts";
 import type { TrashPlace } from "./bots/trash.ts";
@@ -47,7 +48,6 @@ import {
   botReaders,
   checkBots,
   createBotResolver,
-  lookAtFolder,
   recheckFolder,
   taskFileReaders,
 } from "./bots/work.ts";
@@ -1539,10 +1539,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
               return can?.ownFolderOnly === true && (can.asksEveryTime ?? false);
             },
           }),
-          look: (botId) => {
-            const row = record.view((state) => state.bot(botId));
-            if (row !== undefined) lookAtFolder(record, botsRoot, row);
-          },
+          look: (botId) => void folderHeldNow(record, botsRoot, botId),
           uploads: uploads!,
           bytes: fileBytes,
           // A choice, an answer kept here or one that may not have arrived.

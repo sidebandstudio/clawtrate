@@ -212,6 +212,8 @@ export class EngineRecord {
       digest: string;
       connectionId: string;
       approvedBy?: "owner" | (() => boolean);
+      /** Looks whether the bot's settings file can't be opened now (`bots/look-at-folder.ts`). */
+      held?: () => boolean;
       /** Ends the call's wait once the record closed its card: see `googleAccounts`. */
       stop?: () => void;
     }
@@ -219,7 +221,7 @@ export class EngineRecord {
   /** The bot and account of each draft whose card a live call waits on, by its request's id. */
   readonly pendingDrafts = new Map<
     string,
-    { turnId: string; botId: string; connectionId: string }
+    { turnId: string; botId: string; connectionId: string; held?: () => boolean }
   >();
   /** The models an agent's program lists on another computer (`MachineHub.models`). */
   modelsThere: ModelsThere = () => undefined;
