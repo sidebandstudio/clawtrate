@@ -32,12 +32,14 @@ import { zonedTime } from "./schedule-check-in.ts";
 import {
   askable,
   elsewhere,
+  ACCOUNTS_HELD,
   hasAccess,
   heldFor,
   modelRefused,
   modelRefuses,
   notTheirs,
   openFor,
+  ranWithout,
   readRefused,
   sendGmail,
   WHERE,
@@ -127,6 +129,8 @@ function refusal(why: Exclude<Why, "off" | "model">, ability: Ability, address: 
       return `The owner set ${address} to ask before you ${what}. Clawtrate can't ask yet, so this was refused.`;
     case "stale":
       return `Your permission to ${what} on ${address} was given before your agent changed or you were set up again, so it no longer applies. Only the owner can allow it again.`;
+    case "held":
+      return ACCOUNTS_HELD;
     case "unconfirmed":
       return `The identity of ${address} is not confirmed, so it can't be used. The owner can only disconnect it.`;
     case "disconnected":
@@ -196,6 +200,7 @@ function blockedNow(
   if (!began && (context.noAccess || !hasAccess(context, connectionId, ability))) return "off";
   // The words before the grant.
   if (!wordsMay(context, connectionId)) return "someone-else";
+  if (ranWithout(context)) return "held";
   // A confirmed disconnect under way stops the account here, as its record does.
   if (use.stopping(connectionId)) return "disconnected";
   const why = context.record.view((s) => s.grantUse(connectionId, context.botId, ability, began));

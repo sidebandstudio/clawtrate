@@ -1331,3 +1331,24 @@ it("#5980: with a team, a page of history is measured by what each person is sen
   large("ls");
   expect(await read(sam)).toEqual({ ok: false, reason: "too large" });
 });
+
+it("#8612: that a run went without its bot's accounts is said to the owner, and with a team to nobody else", async () => {
+  for (const team of [false, true]) {
+    const s = await setup({ team });
+    const told = async (who: Who) => {
+      const peer = await s.enter(who);
+      await chatOf(peer, s.taskId);
+      s.ok("turn.notice", { taskId: s.taskId, accountsOff: true });
+      await caughtUp(peer);
+      // As it happened, and as the chat is sent anew.
+      const live = peer.texts.join("\n").includes("connected accounts");
+      const { messages } = (await chatOf(peer, s.taskId)) as Frame & { messages: Frame[] };
+      const lines = messages.filter(({ text }) => String(text).includes("connected accounts"));
+      expect(lines.every(({ line }) => line === null)).toBe(true);
+      return [live, lines.length > 0];
+    };
+    for (const who of ["me", "marked"] as const) expect(await told(who)).toEqual([true, true]);
+    for (const who of team ? OTHERS : (["phone"] as const))
+      expect(await told(who), who).toEqual([!team, !team]);
+  }
+});

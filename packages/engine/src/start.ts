@@ -47,6 +47,7 @@ import {
   botReaders,
   checkBots,
   createBotResolver,
+  lookAtFolder,
   recheckFolder,
   taskFileReaders,
 } from "./bots/work.ts";
@@ -1538,6 +1539,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
               return can?.ownFolderOnly === true && (can.asksEveryTime ?? false);
             },
           }),
+          look: (botId) => {
+            const row = record.view((state) => state.bot(botId));
+            if (row?.status === "ready" && row.failure !== "missing")
+              lookAtFolder(record, botsRoot, row);
+          },
           uploads: uploads!,
           bytes: fileBytes,
           // A choice, an answer kept here or one that may not have arrived.

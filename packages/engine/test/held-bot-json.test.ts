@@ -1,0 +1,368 @@
+// A bot's `bot.json` that can't be opened for a while, as while another program holds it: its runs go
+// without its connected accounts and its Slack and Discord links, and all of them are back once the
+// file can be read (#8612). A whole engine before stand-ins of Google and of the channel service.
+import { randomUUID } from "node:crypto";
+import { chmodSync } from "node:fs";
+import { join } from "node:path";
+import type { ScriptStep } from "@clawtrate/agents";
+import { expect, it, onTestFinished } from "vitest";
+import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
+import type { ServiceWaiting } from "../src/wire/frames.ts";
+import { CHANNEL, chatEngine, chatService, soon } from "./chat-service-stand-in.ts";
+import { googleServer } from "./google-server.ts";
+import { owner, type Frame } from "./socket.ts";
+
+const DESK = "desk@example.com";
+const calendar: ScriptStep = {
+  type: "tool",
+  id: "calendar",
+  tool: "read_calendar",
+  input: { account: DESK },
+};
+const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
+
+async function setup() {
+  const remote = await googleServer();
+  onTestFinished(remote.close);
+  Object.assign(remote.fake, { address: DESK, events: [{ id: "ev1", summary: "Harbour lunch" }] });
+  const service = await chatService();
+  /** What each run does, in the order they start. One it has to wait for holds its run until then. */
+  const turns: (ScriptStep[] | Promise<ScriptStep[]>)[] = [];
+  const options = { google: remote.google, answer: () => turns.shift() ?? [say("Done.")] };
+  let engine = await chatEngine(service, options);
+  const file = join(engine.home, "bots", "maple", "bot.json");
+  onTestFinished(() => chmodSync(file, 0o600));
+  const call = async (kind: string, payload: Frame): Promise<unknown> => {
+    const answered = await engine.ask("call", kind, payload);
+    if (answered.ok !== true) throw new Error(String(answered.reason));
+    return answered.value;
+  };
+  await signInGoogle(
+    { call },
+    { kind: "connection.connect", groups: ["mail", "calendar"] },
+    { remote: false },
+    new AbortController().signal,
+    remote.browser,
+  );
+  const account = await soon(() => {
+    const { connections } = engine.shell() as { connections?: { id: string }[] };
+    expect(connections).toHaveLength(1);
+    return connections![0]!.id;
+  });
+  const granted = await engine.ask("command", "grant.set", {
+    connectionId: account,
+    botId: "maple",
+    capability: "calendar-read",
+    mode: "allow",
+    reviewed: engine.shell().sequence,
+  });
+  expect(granted.ok).toBe(true);
+  const linkId = await engine.link();
+  /** Under an id of its own: a command sent again after a restart only gets its first answer. */
+  const command = async (kind: string, payload: Frame): Promise<Frame> => {
+    const peer = await owner(engine.engine.port);
+    const id = randomUUID();
+    peer.send({ t: "command", id, kind, payload });
+    for (;;) {
+      const frame = await peer.next();
+      if (frame.id !== id) continue;
+      peer.socket.close();
+      expect(frame, String(frame.reason)).toMatchObject({ ok: true });
+      return frame;
+    }
+  };
+  /** A chat as it is once its last run is over. */
+  const ended = (taskId: string, runs = 1) =>
+    soon(async () => {
+      const snapshot = await engine.snapshot(taskId);
+      expect(snapshot.turns).toHaveLength(runs);
+      expect(snapshot.turns.at(-1)?.status).toMatch(/finished|failed|stopped/);
+      return { ...snapshot, taskId };
+    });
+  return {
+    remote,
+    service,
+    turns,
+    linkId,
+    get engine() {
+      return engine;
+    },
+    account,
+    file,
+    command,
+    hold: () => chmodSync(file, 0o000),
+    release: () => chmodSync(file, 0o600),
+    /** What the person gave the bot, as their app shows it. */
+    given: () => ({
+      grants: (engine.shell().connections as { grants: unknown[] }[])[0]!.grants,
+      links: engine.links()?.links.map(({ id }) => id),
+    }),
+    ended,
+    async run(...steps: ScriptStep[]) {
+      turns.push([...steps, say("Done.")]);
+      const { made } = await command("task.create", { botId: "maple", text: "Go" });
+      return ended((made as string[])[0]!);
+    },
+    async restart() {
+      await engine.close();
+      engine = await chatEngine(service, { ...options, home: engine.home, clock: engine.clock });
+    },
+  };
+}
+
+const kept = (linkId: string) => ({
+  grants: [{ botId: "maple", capability: "calendar-read", mode: "allow" }],
+  links: [linkId],
+});
+type Ended = Awaited<ReturnType<Awaited<ReturnType<typeof setup>>["ended"]>>;
+const WITHOUT =
+  "Clawtrate couldn't open Maple's settings file, so this run went without its connected accounts. They come back once the file can be opened.";
+const NOT_ANSWERED =
+  "Clawtrate couldn't open Maple's settings file, so it didn't answer this. Close any program using the file, then send it again.";
+/** The lines of Clawtrate's own in a chat. */
+const lines = ({ messages }: Ended) =>
+  messages.filter(({ role }) => role === "system").map(({ text }) => text);
+/** The words of a run that ended. */
+const failure = ({ turns }: Ended) => turns.at(-1)!.failureMessage;
+
+/** A step that ends when the test says so. */
+function gate() {
+  let open = (): void => {};
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return { open: () => open(), then: (steps: ScriptStep[]) => opened.then(() => steps) };
+}
+
+it("#8612: a run that can't open bot.json keeps the bot's accounts and links", async () => {
+  const f = await setup();
+  expect(f.given()).toEqual(kept(f.linkId));
+  f.hold();
+  const held = await f.run(calendar);
+  // The run went on without them, and its chat says so, in words any app shows.
+  expect(held.turns[0]!.status).toBe("finished");
+  expect(lines(held)).toEqual([WITHOUT]);
+  expect(held.messages.find(({ role }) => role === "system")!.line).toBeNull();
+  expect(f.remote.fake.api).toHaveLength(0);
+  expect(f.given()).toEqual(kept(f.linkId));
+  f.release();
+  const after = await f.run(calendar);
+  expect(f.given()).toEqual(kept(f.linkId));
+  expect(f.remote.fake.api).toHaveLength(1);
+  expect(lines(after)).toEqual([]);
+});
+
+it("#8612: a start of the engine that can't open bot.json keeps the bot's accounts and links", async () => {
+  const f = await setup();
+  f.hold();
+  await f.restart();
+  expect(lines(await f.run(calendar))).toEqual([WITHOUT]);
+  expect(f.remote.fake.api).toHaveLength(0);
+  // Closed the next time too, and open at the one after that.
+  await f.restart();
+  f.release();
+  await f.restart();
+  await f.run(calendar);
+  expect(f.given()).toEqual(kept(f.linkId));
+  expect(f.remote.fake.api).toHaveLength(1);
+});
+
+it("#8612: a chat is told once while bot.json stays closed, and again the next time", async () => {
+  const f = await setup();
+  f.hold();
+  const { taskId } = await f.run();
+  await f.command("message.send", { taskId, text: "Again" });
+  expect(lines(await f.ended(taskId, 2))).toEqual([WITHOUT]);
+  expect(lines(await f.run())).toEqual([WITHOUT]);
+  f.release();
+  await f.run();
+  f.hold();
+  await f.command("message.send", { taskId, text: "Once more" });
+  expect(lines(await f.ended(taskId, 3))).toEqual([WITHOUT, WITHOUT]);
+});
+
+it("#8612: a bot that was given no account says nothing of one", async () => {
+  const f = await setup();
+  await f.command("grant.set", {
+    connectionId: f.account,
+    botId: "maple",
+    capability: "calendar-read",
+    mode: "off",
+    reviewed: f.engine.shell().sequence,
+  });
+  f.hold();
+  const held = await f.run();
+  expect(held.turns[0]!.status).toBe("finished");
+  expect(lines(held)).toEqual([]);
+});
+
+it("#8612: a run without accounts stays without when another run can open bot.json again", async () => {
+  const f = await setup();
+  const first = gate();
+  f.hold();
+  f.turns.push(first.then([calendar, say("Done.")]));
+  const { made } = await f.command("task.create", { botId: "maple", text: "Go" });
+  const taskId = (made as string[])[0]!;
+  await soon(async () =>
+    expect(lines((await f.engine.snapshot(taskId)) as Ended)).toEqual([WITHOUT]),
+  );
+  f.release();
+  await f.run(calendar);
+  expect(f.remote.fake.api).toHaveLength(1);
+  first.open();
+  await f.ended(taskId);
+  expect(f.remote.fake.api).toHaveLength(1);
+});
+
+it("#8612: a run that began before gets no account while another run can't open bot.json", async () => {
+  const f = await setup();
+  const first = gate();
+  f.turns.push(first.then([calendar, say("Done.")]));
+  const { made } = await f.command("task.create", { botId: "maple", text: "Go" });
+  const taskId = (made as string[])[0]!;
+  await soon(() => expect(f.turns).toHaveLength(0));
+  f.hold();
+  await f.run();
+  first.open();
+  await f.ended(taskId);
+  expect(f.remote.fake.api).toHaveLength(0);
+  expect(f.given()).toEqual(kept(f.linkId));
+});
+
+it("#8612: a routine runs without accounts while bot.json can't be opened, and with them after", async () => {
+  const f = await setup();
+  const made = await f.command("checkin.create", {
+    botId: "maple",
+    name: "Morning",
+    text: "Look at the day",
+    schedule: { kind: "every", ms: 86_400_000, anchor: 0 },
+  });
+  const checkInId = (made.made as string[])[0]!;
+  const run = async (nth: number) => {
+    f.turns.push([calendar, say("Done.")]);
+    await f.command("checkin.run", { checkInId });
+    await soon(() => expect(f.engine.tasks()).toHaveLength(nth));
+    const ran = await Promise.all(f.engine.tasks().map(({ id }) => f.ended(id)));
+    return ran.toSorted((a, b) => a.turns[0]!.startedAt! - b.turns[0]!.startedAt!).at(-1)!;
+  };
+  f.hold();
+  expect(lines(await run(1))).toContain(WITHOUT);
+  expect(f.remote.fake.api).toHaveLength(0);
+  f.release();
+  await run(2);
+  expect(f.remote.fake.api).toHaveLength(1);
+});
+
+for (const work of [false, true])
+  it(`#8612: a message from Slack${work ? " that may do real work" : ""} isn't answered while bot.json can't be opened, and is after`, async () => {
+    const f = await setup();
+    if (work) await f.engine.call("use", { linkId: f.linkId, on: true });
+    f.hold();
+    const send = async (runs: number) => {
+      f.service.deliver(f.linkId, { threadId: "100.1" });
+      const { id } = await soon(() => {
+        expect(f.engine.tasks()).toHaveLength(1);
+        return f.engine.tasks()[0]!;
+      });
+      return f.ended(id, runs);
+    };
+    for (const runs of [1, 2]) {
+      expect(failure(await send(runs))).toBe(NOT_ANSWERED);
+      await soon(() =>
+        expect(f.service.posted.at(-1)?.what).toEqual({
+          as: "status",
+          status: "failed",
+          why: "again",
+        }),
+      );
+    }
+    expect(f.service.texts()).toEqual([]);
+    expect(f.given()).toEqual(kept(f.linkId));
+    f.release();
+    await send(3);
+    await soon(() => expect(f.service.texts()).toEqual(["Done."]));
+    expect(f.engine.links()!.links[0]!.use).toBe(work ? "on" : "off");
+  });
+
+it("#8612: a run from Slack ends when another run can't open bot.json, and posts nothing", async () => {
+  const f = await setup();
+  const first = gate();
+  f.turns.push(first.then([say("The light is on.")]));
+  f.service.deliver(f.linkId, { threadId: "100.1" });
+  await soon(() => expect([f.turns.length, f.engine.tasks().length]).toEqual([0, 1]));
+  const { id } = f.engine.tasks()[0]!;
+  f.hold();
+  await f.run();
+  first.open();
+  expect((await f.ended(id)).turns[0]!.status).toBe("stopped");
+  expect(f.service.texts()).toEqual([]);
+  expect(f.given()).toEqual(kept(f.linkId));
+});
+
+it("#8612: the files of a Slack message aren't fetched while bot.json can't be opened", async () => {
+  const f = await setup();
+  f.service.files.set("F1", "Nine boats.");
+  const fetched: string[] = [];
+  f.service.filing = (method) => void fetched.push(method);
+  const send = () =>
+    f.service.deliver(f.linkId, {
+      threadId: "100.1",
+      files: [{ id: "F1", name: "plan.txt", type: "text/plain", size: 11 }],
+    });
+  f.hold();
+  await f.run();
+  send();
+  await soon(() =>
+    expect(f.service.posted.at(-1)?.what).toEqual({ as: "status", status: "failed", why: "again" }),
+  );
+  expect(fetched).toEqual([]);
+  // The next one looks again by itself.
+  f.release();
+  send();
+  await soon(() => expect(f.service.texts()).toEqual(["Done."]));
+  expect(fetched).toEqual(["GET"]);
+});
+
+it("#8612: an answer that waits for Post goes out only once bot.json can be opened", async () => {
+  const f = await setup();
+  const channel = await f.engine.link(CHANNEL.placeId);
+  f.service.deliver(channel, { threadId: "100.1" });
+  await soon(() => expect(f.service.cards()).toHaveLength(1));
+  const { seq, taskId } = f.engine.links()!.waiting![0]!;
+  const [waits] = await f.engine.call<ServiceWaiting[]>("waiting", { taskId });
+  const { digest } = waits!.reply!;
+  f.hold();
+  await f.run();
+  await expect(f.engine.call("post", { seq, digest })).rejects.toThrow(
+    "Clawtrate couldn't open this bot's settings file, so nothing was posted. Close any program using it, then try again.",
+  );
+  f.service.deliver(channel, {
+    kind: "press",
+    card: digest,
+    press: "post",
+    threadId: "",
+    eventId: "press-1",
+  } as never);
+  expect(await f.service.got("press-1")).toBe("waiting");
+  expect(f.service.texts()).toEqual([]);
+  expect(f.engine.links()!.waiting).toMatchObject([{ seq, stands: "post" }]);
+  f.release();
+  expect(await f.engine.call("post", { seq, digest })).toEqual({ outcome: "posted" });
+  expect(f.service.texts()).toEqual(["Done."]);
+});
+
+it("#8612: an answer that failed to post isn't sent again until bot.json can be opened", async () => {
+  const f = await setup();
+  f.service.sending = ({ what }) =>
+    what.as === "post" ? { outcome: "failed", why: "slow-down" } : { outcome: "posted" };
+  f.service.deliver(f.linkId, { threadId: "100.1" });
+  await soon(() =>
+    expect(f.service.posted.at(-1)?.what).toEqual({ as: "status", status: "failed", why: "kept" }),
+  );
+  f.service.sending = () => ({ outcome: "posted" });
+  f.hold();
+  await f.run();
+  await expect(f.engine.call("again", { seq: 1 })).rejects.toThrow("so nothing was posted");
+  expect(f.service.texts()).toEqual([]);
+  f.release();
+  expect(await f.engine.call("again", { seq: 1 })).toEqual({ outcome: "posted" });
+  expect(f.service.texts()).toEqual(["Done."]);
+});

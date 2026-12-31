@@ -72,6 +72,7 @@ import {
   answersFor,
   hitsFor,
   movedFor,
+  isAccountsOff,
   isToldApart,
   lineFor,
   failureFor,
@@ -2184,6 +2185,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const viewer = viewerOf(to);
     return record.view((state) => accountsClosedTo(state, viewer));
   };
+  /**
+   * Whether the connection is sent a message with this line: one for the owner only if it is theirs,
+   * and that a run went without its bot's accounts only if those aren't closed to it.
+   */
+  const readsLine = (line: unknown, to: Connection, viewer = viewerOf(to)): boolean =>
+    isAccountsOff(line) ? !accountsClosed(to) : viewer.owner || !isOwnersLine(line);
   /** A snapshot or a page of history as the connection is sent it. */
   const heldFor = <T extends Parameters<typeof callsFor>[0] & { items?: WorkItem[] }>(
     given: T,
@@ -2207,9 +2214,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ),
         }
       : called;
-    const lines = viewer.owner
-      ? all.messages
-      : all.messages.filter(({ line }) => !isOwnersLine(line));
+    const lines = all.messages.filter(({ line }) => readsLine(line, to, viewer));
     const sees = seesMachines(to);
     const said = lines.filter(({ role }) => role === "person").map(({ id }) => id);
     const finished = to.briefOutcomes
@@ -2359,7 +2364,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ? viewerOf(to)
       : undefined;
   /**
-   * Whether the connection is sent the event at all: a line for the owner only if it is theirs, and
+   * Whether the connection is sent the event at all: a line only some read as `readsLine` says, and
    * with a team a mark only if it is its own person's, and an email's file as the email is.
    */
   const isSent = (event: StoredEvent, to: Connection): boolean =>
@@ -2367,7 +2372,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ? isTheirMark(event.payload, viewerOf(to))
       : cardFile(event)
         ? !accountsClosed(to)
-        : !isOwnersLine(event.payload.line) || viewerOf(to).owner;
+        : readsLine(event.payload.line, to);
   /** A step's event with what its command does, where it is one (`WorkItem.does`). */
   const stepFor = ({ taskId }: StoredEvent, payload: Payload): Payload => {
     const { itemId, turnId, kind, title } = payload;

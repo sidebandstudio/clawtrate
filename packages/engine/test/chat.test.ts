@@ -134,6 +134,8 @@ async function open({
     model: undefined as string | undefined,
     posts: [] as ChatReply[],
     posting: async (): Promise<boolean> => true,
+    /** Whether the last reply handed over may still go on. */
+    holds: (): boolean => true,
     there: (): "unsure" | undefined => undefined,
     notices: [] as ChatNotice[],
     telling,
@@ -177,8 +179,9 @@ async function open({
     record,
     db,
     onlyAnswers: () => f.limits,
-    post(reply) {
+    post(reply, { holds }) {
       f.posts.push(reply);
+      f.holds = holds;
       return f.posting();
     },
     there: () => f.there(),
@@ -2439,4 +2442,30 @@ it("#4187: a skill shared with a bot is put in its folder for no run that only a
   await f.idle();
   expect(existsSync(join(skill("maple"), "SKILL.md"))).toBe(true);
   await limited();
+});
+
+it("#8612: while a bot's settings file can't be opened no answer is put up for Post, and one going out stops", async () => {
+  const f = await open();
+  const link = f.link(CHANNEL);
+  const waits = await f.take(f.message(link));
+  expect(f.chat.asking()).toMatchObject([{ seq: waits }]);
+  const { digest } = f.chat.asking()[0]!;
+  let finish = (_: boolean): void => {};
+  f.posting = () => new Promise<boolean>((resolve) => (finish = resolve));
+  const posting = f.chat.approve(SAM, waits, digest);
+  expect(f.holds()).toBe(true);
+  const later = await f.take(f.message(link));
+  f.commit("bot.folder", { botId: "maple", held: true });
+  // The rest of a long answer isn't sent, and nothing else is asked about.
+  expect(f.holds()).toBe(false);
+  expect(f.chat.asking()).toEqual([]);
+  expect(f.chat.waiting(SAM).map(({ seq }) => seq)).toContain(later);
+  finish(false);
+  expect(await posting).toBe("failed");
+  f.posting = async () => true;
+  expect(await f.chat.again(SAM, waits)).toBeUndefined();
+  expect(f.posts).toHaveLength(1);
+  f.commit("bot.folder", { botId: "maple", held: false });
+  expect(f.chat.asking()).toMatchObject([{ seq: later }]);
+  expect(await f.chat.again(SAM, waits)).toBe("posted");
 });

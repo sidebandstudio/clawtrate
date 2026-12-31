@@ -311,6 +311,8 @@ export interface ChatOptions {
    * to, which `line` says with why. At most once a request.
    */
   offer?: (turnId: string, line: string) => void;
+  /** Looks again whether the bot's settings file can be opened (`lookAtFolder`). */
+  look?: (botId: string) => void;
   clock: ServerClock;
   /** Read at each step. Off when left out. */
   on?: () => boolean;
@@ -336,6 +338,8 @@ interface Live {
   sentAt: number;
   cameAt: number;
   replyUntil: number | null;
+  /** Its bot's settings file couldn't be opened (`bots/folder-held.ts`): it waits, and nothing goes. */
+  held: boolean;
 }
 
 const STABLE_ID = /^[\w.:-]{1,128}$/;
@@ -1219,8 +1223,9 @@ export class Chat {
     const { files } = this.#options;
     const room = this.#room(link, seq);
     const from = { linkId: link.id, service: link.service, taskId, room };
+    // One whose bot can't be told to be itself brings none. Its turn looks for itself, and says so.
     const { ids, missing } =
-      files === undefined || held.files.length === 0
+      files === undefined || held.files.length === 0 || this.#isHeld(waiting)
         ? { ids: [], missing: held.files.map(({ name }) => name) }
         : await files.take(from, held.files, this.#stop.signal);
     // Closing: the next process begins again.
@@ -1456,7 +1461,7 @@ export class Chat {
     return this.#open().flatMap((seq) => {
       const live = this.#live(seq);
       const answer = live?.state === "asking" ? this.#answerOf(live.turnId) : undefined;
-      return live?.digest == null || answer === undefined
+      return live?.digest == null || live.held || answer === undefined
         ? []
         : [{ seq, link: live.link, place: live.place, digest: live.digest, ...answer }];
     });
@@ -1542,12 +1547,13 @@ export class Chat {
     forgetRemovedPeople(this.#db);
     for (const seq of this.#open()) {
       const live = this.#live(seq);
-      if (live === undefined) this.#end(seq);
+      const turnNow = live?.turnId == null ? undefined : this.#state.turn(live.turnId);
+      // What waits, waits on while its bot is held. A turn still to begin looks for itself.
+      if (live === undefined || (live.held && turnNow?.status === "running")) this.#end(seq);
       else if (this.#expired(live)) {
         if (live.state === "asking") this.#settle(seq, "expired");
         // Its time ran out between the end of its turn and its post.
-        const turn = live.turnId === null ? undefined : this.#state.turn(live.turnId);
-        if (live.state === "running" && turn?.status === "finished") {
+        if (live.state === "running" && turnNow?.status === "finished") {
           this.#settle(seq, "expired");
           this.#tell("here", live.messageId);
         }
@@ -1556,13 +1562,17 @@ export class Chat {
     // Every run of real work that may not go on, whatever became of its message: a retry's too.
     for (const { id } of this.#db
       .prepare(
-        `SELECT turns.id, turns.message_id FROM turns
-           JOIN messages ON messages.id = turns.message_id
+        `SELECT turns.id, turns.status, turns.message_id, tasks.bot_id FROM turns
+           JOIN messages ON messages.id = turns.message_id JOIN tasks ON tasks.id = turns.task_id
          WHERE turns.ended_at IS NULL AND turns.status IN ('queued', 'running')
            AND turns.stop_requested = 0 AND messages.work IS NOT NULL`,
       )
       .all()
-      .filter((row) => this.#state.workOf(String(row.message_id))?.holds !== true))
+      .filter(
+        (row) =>
+          this.#state.workOf(String(row.message_id))?.holds !== true &&
+          (row.status === "running" || this.#state.folderHeld(String(row.bot_id)) === undefined),
+      ))
       this.#commit("turn.stop", { turnId: String(id) });
   }
 
@@ -1774,9 +1784,12 @@ export class Chat {
     };
     const tooOld = Number(row.provider_at) <= this.#options.clock.now() - EVENTS_KEPT_MS;
     if (tooOld || !this.#mayLink(link.personId)) return undefined;
-    if (this.#state.workOf(String(row.message_id))?.holds === false) return undefined;
+    const held = this.#state.folderHeld(link.botId) !== undefined;
+    // While it is held no work holds, and that alone ends nothing.
+    if (!held && this.#state.workOf(String(row.message_id))?.holds === false) return undefined;
     return {
       link,
+      held,
       place,
       eventId: String(row.event_id),
       state: String(row.state),
@@ -1788,6 +1801,18 @@ export class Chat {
       cameAt: Number(row.received_at),
       replyUntil: row.reply_until === null ? null : Number(row.reply_until),
     };
+  }
+
+  /** Whether nothing of an event goes now, as its bot's settings file can't be opened. */
+  heldFor(seq: number): boolean {
+    return this.#live(seq, "1")?.held === true;
+  }
+
+  /** Whether its bot's settings file still can't be opened, looking again if it couldn't be. */
+  #isHeld({ held, link }: Live): boolean {
+    if (!held) return false;
+    this.#options.look?.(link.botId);
+    return this.#state.folderHeld(link.botId) !== undefined;
   }
 
   /** The work, when it still holds and the command is its person's. */
@@ -1868,9 +1893,11 @@ export class Chat {
     const db = this.#db;
     const press = approval && "pressed" in approval ? approval.eventId : undefined;
     const retried = approval !== undefined && "from" in approval && approval.digest === undefined;
+    const where = retried ? "e.state = 'settled' AND e.outcome = 'failed'" : undefined;
+    const due = this.#live(seq, where);
+    if (due !== undefined && this.#isHeld(due)) return undefined;
     const claimed = transaction(db, () => {
-      const where = "e.state = 'settled' AND e.outcome = 'failed'";
-      const live = retried ? this.#live(seq, where) : this.#live(seq);
+      const live = this.#live(seq, where);
       const answer = live && this.#answerOf(live.turnId);
       if (live === undefined || answer === undefined || this.#expired(live)) return undefined;
       const { digest, link, place } = live;
@@ -1946,7 +1973,7 @@ export class Chat {
     try {
       const holds = (): boolean => {
         const live = this.#live(seq, "e.state = 'claimed'");
-        return live !== undefined && !this.#expired(live);
+        return live !== undefined && !live.held && !this.#expired(live);
       };
       return await Promise.race([this.#options.post(reply, { seq, holds }), late]);
     } catch {

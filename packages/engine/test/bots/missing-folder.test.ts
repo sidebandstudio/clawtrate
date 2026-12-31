@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type * as fs from "node:fs";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -779,40 +780,142 @@ it.each([
   },
 );
 
-it.each(["invalid", "unavailable"])(
-  "#3616: restarting with an %s settings file keeps a ready bot working without its grants",
-  async (reason) => {
-    const path = recordPath();
-    const botsRoot = tempDir("bots-");
-    const options = { botsRoot, newId: randomUUID };
-    const first = testRecord(path, options);
-    putBack(botsRoot, true);
-    const { connectionId } = testConnection(first, BOT_ID);
-    const grant = {
-      connectionId,
-      botId: BOT_ID,
-      mode: "allow",
-      capability: "read",
-      reviewed: first.shell().sequence,
-    };
-    first.close();
-    const file = join(botsRoot, BOT_ID, "bot.json");
-    if (reason === "invalid") writeFileSync(file, "not json");
+it("#3616: restarting with a damaged settings file keeps a ready bot working without its grants", async () => {
+  const path = recordPath();
+  const botsRoot = tempDir("bots-");
+  const options = { botsRoot, newId: randomUUID };
+  const first = testRecord(path, options);
+  putBack(botsRoot, true);
+  const { connectionId } = testConnection(first, BOT_ID);
+  const grant = {
+    connectionId,
+    botId: BOT_ID,
+    mode: "allow",
+    capability: "read",
+    reviewed: first.shell().sequence,
+  };
+  first.close();
+  const file = join(botsRoot, BOT_ID, "bot.json");
+  writeFileSync(file, "not json");
+  expect(listBots(botsRoot).notBots).toEqual([{ folder: BOT_ID, reason: "invalid" }]);
+  const record = testRecord(path, options);
+  await checkBots({ record, botsRoot });
+  expect.soft(record.view((s) => s.bot(BOT_ID))).toMatchObject({ status: "ready", failure: null });
+  expect(record.shell().connections?.[0]?.grants).toEqual([]);
+  expect(commit(record, "grant.set", grant, "late").receipt.status).toBe("refused");
+  const resolve = createBotResolver({ record, botsRoot, rules: "" });
+  expect(await resolve(BOT_ID)).toMatchObject({ agent: "codex", instructions: "Its own.\n" });
+});
+
+/** bot-1 in its own folder, with an account it may read, and what the record says of that. */
+function granted() {
+  const path = recordPath();
+  const botsRoot = tempDir("bots-");
+  const record = testRecord(path, { botsRoot, newId: randomUUID });
+  putBack(botsRoot, true);
+  const { connectionId } = testConnection(record, BOT_ID);
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  db.exec("UPDATE connections SET subject_key = 'known'");
+  const file = join(botsRoot, BOT_ID, "bot.json");
+  onTestFinished(() => {
+    unavailable.file = "";
+  });
+  return {
+    ...{ db, botsRoot, record, file },
+    resolve: createBotResolver({ record, botsRoot, rules: "" }),
+    grants: () => record.shell().connections![0]!.grants,
+    use: () => record.view((state) => state.grantUse(connectionId, BOT_ID, "read")),
+  };
+}
+const MAY_READ = [{ botId: BOT_ID, capability: "read", mode: "allow" }];
+
+it("#8612: a start of the engine that can't open bot.json keeps what the bot was allowed, for no use until it can", async () => {
+  const f = granted();
+  unavailable.file = f.file;
+  const since = new Set<string | undefined>();
+  for (let start = 0; start < 2; start += 1) {
+    await checkBots(f);
+    since.add(f.record.view((state) => state.folderHeld(BOT_ID)));
+    expect(f.record.view((state) => state.bot(BOT_ID))).toMatchObject({
+      status: "ready",
+      failure: null,
+    });
+    expect([f.grants(), f.use()]).toEqual([MAY_READ, "held"]);
+  }
+  // All of it is one time, so a chat is told once.
+  expect(since.size).toBe(1);
+  expect(await f.resolve(BOT_ID)).toMatchObject({
+    instructions: "Its own.\n",
+    withoutAccounts: true,
+  });
+  unavailable.file = "";
+  await checkBots(f);
+  expect([f.grants(), f.use()]).toEqual([MAY_READ, "allow"]);
+  expect((await f.resolve(BOT_ID))!.withoutAccounts).toBeUndefined();
+});
+
+it("#8612: bot.json closed between two looks of one start is held, not taken as another bot's", async () => {
+  const f = granted();
+  afterRead.file = f.file;
+  afterRead.run = () => {
+    unavailable.file = f.file;
+  };
+  await checkBots(f);
+  expect([f.grants(), f.use()]).toEqual([MAY_READ, "held"]);
+});
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "#8612: a start that can read bot.json and not write in the folder takes nothing from the bot",
+  async () => {
+    const f = granted();
+    writeFileSync(f.file, readFileSync(f.file, "utf8").replaceAll("\n", ""));
+    chmodSync(join(f.botsRoot, BOT_ID), 0o500);
+    onTestFinished(() => chmodSync(join(f.botsRoot, BOT_ID), 0o700));
+    await checkBots(f);
+    expect([f.grants(), f.use()]).toEqual([MAY_READ, "allow"]);
+    // One that was missing isn't back yet, as before.
+    f.db.exec("UPDATE bots SET failure = 'missing'");
+    await checkBots(f);
+    expect(f.record.view((state) => state.bot(BOT_ID)?.failure)).toBe("missing");
+  },
+);
+
+it("#8612: a bot that works on another computer runs without accounts too while bot.json can't be opened", async () => {
+  const f = granted();
+  f.db.exec("UPDATE bots SET works_on = 'air'");
+  expect((await f.resolve(BOT_ID))!.withoutAccounts).toBeUndefined();
+  unavailable.file = f.file;
+  expect((await f.resolve(BOT_ID))!.withoutAccounts).toBe(true);
+  expect(f.use()).toBe("held");
+});
+
+it("#8612: a look at the bot that starts no run changes nothing", async () => {
+  const f = granted();
+  unavailable.file = f.file;
+  expect(f.resolve.preview(BOT_ID, "task-1")).toBeDefined();
+  recheckFolder(f.record, f.botsRoot, BOT_ID);
+  expect([f.grants(), f.use()]).toEqual([MAY_READ, "allow"]);
+});
+
+it.each(["damaged", "gone", "another bot's", "folder gone"])(
+  "#8612: a bot whose settings are %s after they couldn't be opened loses its access for good, as before",
+  async (settings) => {
+    const f = granted();
+    unavailable.file = f.file;
+    await f.resolve(BOT_ID);
+    expect(f.use()).toBe("held");
+    unavailable.file = "";
+    if (settings === "damaged") writeFileSync(f.file, "not json");
+    else if (settings === "gone") unlinkSync(f.file);
+    else if (settings === "folder gone")
+      renameSync(join(f.botsRoot, BOT_ID), join(tempDir("away-"), BOT_ID));
     else {
-      unavailable.file = file;
-      onTestFinished(() => {
-        unavailable.file = "";
-      });
+      const bot = JSON.parse(readFileSync(f.file, "utf8")) as object;
+      writeFileSync(f.file, JSON.stringify({ ...bot, createdAt: 7 }));
     }
-    expect(listBots(botsRoot).notBots).toEqual([{ folder: BOT_ID, reason }]);
-    const record = testRecord(path, options);
-    await checkBots({ record, botsRoot });
-    expect
-      .soft(record.view((s) => s.bot(BOT_ID)))
-      .toMatchObject({ status: "ready", failure: null });
-    expect(record.shell().connections?.[0]?.grants).toEqual([]);
-    expect(commit(record, "grant.set", grant, "late").receipt.status).toBe("refused");
-    const resolve = createBotResolver({ record, botsRoot, rules: "" });
-    expect(await resolve(BOT_ID)).toMatchObject({ agent: "codex", instructions: "Its own.\n" });
+    await f.resolve(BOT_ID);
+    expect([f.grants(), f.use()]).toEqual([[], "off"]);
+    expect(f.record.view((state) => state.folderHeld(BOT_ID))).toBeUndefined();
   },
 );

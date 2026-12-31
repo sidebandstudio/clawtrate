@@ -455,6 +455,11 @@ export interface StateView
    * an answer from before the team began.
    */
   decidedBy(turnIds: readonly string[]): (string | null)[];
+  /**
+   * Set while the bot's settings file can't be opened (`bots/folder-held.ts`), and then the same for
+   * as long as that lasts: its accounts and its Slack and Discord links give it nothing meanwhile.
+   */
+  folderHeld(botId: string): string | undefined;
   /** Whether the bot may use an account the original owner connected, in some way, as it is now. */
   usesOwnersAccounts(botId: string): boolean;
   /**

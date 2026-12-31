@@ -60,6 +60,7 @@ import {
   UNTITLED,
 } from "../tasks/commands.ts";
 import { emojiOf, giverOf, type KeptReaction, marksOf } from "../tasks/marks.ts";
+import { ACCOUNTS_OFF_LINE } from "../tasks/shown.ts";
 import { stillHere, writesIn } from "../devices/writes.ts";
 import type { Said } from "../earlier-answers.ts";
 import { senderOf } from "./sender.ts";
@@ -288,6 +289,10 @@ export function asksWithoutText(parts: string): string {
   if (added.length) groups.push(`your own ${new Intl.ListFormat("en-GB").format(added)}`);
   return `While this is on, ${groups.join(" and ")} stay off.`;
 }
+
+/** What a chat says of a run that began while the bot's settings file couldn't be opened. */
+const accountsOffText = (bot: string): string =>
+  `Clawtrate couldn't open ${bot}'s settings file, so this run went without its connected accounts. They come back once the file can be opened.`;
 
 /** What a chat says of a file that wasn't read because `agent` didn't say which it is. */
 const fileUnsaidText = (bot: string, agent: string): string =>
@@ -3148,22 +3153,29 @@ const RUNNER: Record<string, Decider> = {
    * means while it asks first: the connected tools it brings stay off (`folderToolsOff`), every
    * command asks (`folderAsksEach`), or its settings are left out (`folderSettingsOff`). The runner
    * has taken the paths out; each is cut again here. That a file wasn't read (`fileUnsaid`) is one
-   * of words, so an app of any version shows it.
+   * of words, so an app of any version shows it. That a run went without its bot's accounts
+   * (`accountsOff`) is too, under a mark by which only those who see the accounts are sent it.
    */
   "turn.notice"(state, command, newId) {
     const taskId = text(command, "taskId");
     if (taskId === undefined || !state.task(taskId)) return NOTHING;
-    const { fileUnsaid, agent } = command.payload;
-    const line = fileUnsaid === true ? undefined : noticeLine(command.payload);
-    if (line === undefined && fileUnsaid !== true) return NOTHING;
+    const { accountsOff, fileUnsaid, agent } = command.payload;
+    const words = accountsOff === true || fileUnsaid === true;
+    const line = words ? undefined : noticeLine(command.payload);
+    if (line === undefined && !words) return NOTHING;
     const bot = state.bot(state.task(taskId)!.botId)?.name ?? "The bot";
     const payload = {
       messageId: newId(),
       role: "system",
-      text: line ? noticeLineText(line, bot) : fileUnsaidText(bot, AGENT_NAMES[agent as BotAgent]),
+      text: line
+        ? noticeLineText(line, bot)
+        : accountsOff === true
+          ? accountsOffText(bot)
+          : fileUnsaidText(bot, AGENT_NAMES[agent as BotAgent]),
       status: "whole",
       ordinal: nextOrdinal(state, taskId),
       ...(line && { line }),
+      ...(accountsOff === true && { line: { kind: ACCOUNTS_OFF_LINE } }),
     };
     return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
   },

@@ -666,7 +666,10 @@ function holdFolder(record: EngineRecord, botsRoot: string, botId: string): Held
     const is = seen === undefined ? "missing" : folderIdentity(botsRoot, row, botId, seen);
     // One the engine holds missing gets nothing until its own check shows the folder is back.
     if (is === "own" && row.failure !== "missing") return;
-    throw new FolderInDoubt(is === "unverified" ? "unconfirmed" : "replaced", held.written);
+    throw new FolderInDoubt(
+      is === "unverified" || is === "held" ? "unconfirmed" : "replaced",
+      held.written,
+    );
   };
   const held = { seen: seen ?? { dev: 0n, ino: 0n }, createdAt, written: false, confirm };
   return held;

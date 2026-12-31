@@ -5,6 +5,7 @@
 // and marks a chat and a message, so an app hides it without knowing a role.
 import { ANOTHER_COMPUTER, forOthers } from "../bots/ask-words.ts";
 import { takenBack } from "../bots/team-stop.ts";
+import { ACCOUNTS_OFF_LINE } from "../tasks/shown.ts";
 import { waitsFor } from "../tools/put.ts";
 import type { StateView, StoredEvent } from "../types.ts";
 import { routineMark, type ShownCheckIn } from "../checkins/state.ts";
@@ -371,8 +372,16 @@ export const movedLineFor = <T extends { line?: unknown }>(said: T, seesComputer
       }
     : said;
 
-/** A message as anyone is sent it: what its line keeps for the engine's own Undo stays here. */
+/** Whether the line says that a run went without its bot's accounts (`turn.notice`). */
+export const isAccountsOff = (line: unknown): boolean =>
+  (line as { kind?: unknown } | null | undefined)?.kind === ACCOUNTS_OFF_LINE;
+
+/**
+ * A message as anyone is sent it: what its line keeps for the engine's own Undo stays here, and so
+ * does a mark that only says who is sent it.
+ */
 export function sentLineFor<T extends { line?: unknown }>(said: T): T {
+  if (isAccountsOff(said.line)) return { ...said, line: null };
   if (!isLine(said.line, "runs-on-changed") || said.line.chats === undefined) return said;
   const { chats: _, ...line } = said.line;
   return { ...said, line };

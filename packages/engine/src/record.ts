@@ -221,6 +221,11 @@ export class EngineRecord {
     string,
     { turnId: string; botId: string; connectionId: string }
   >();
+  /**
+   * Turns that began while their bot's settings file couldn't be opened: none of them, and no call of
+   * theirs, gets the bot's accounts, also once the file can be read again. A restart ends them all.
+   */
+  readonly turnsWithoutAccounts = new Set<string>();
   /** The models an agent's program lists on another computer (`MachineHub.models`). */
   modelsThere: ModelsThere = () => undefined;
   /** The chat service checks current links, rights and expiry inside the archive decision. */

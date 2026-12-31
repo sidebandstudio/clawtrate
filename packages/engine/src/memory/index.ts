@@ -133,7 +133,7 @@ export function sameSaveBot({ record, botsRoot }: MemoryPlace, id: string): () =
     if (now?.botSequence !== botSequence || now.createdAt !== createdAt) return false;
     // folderIdentity compares the original device and file number before reading the settings.
     const identity = folderIdentity(botsRoot, { id, createdAt }, id, folder);
-    if (identity === "unverified")
+    if (identity === "unverified" || identity === "held")
       throw new BotError("unavailable", asMessage(SETTINGS_UNVERIFIED));
     return identity === "own";
   };

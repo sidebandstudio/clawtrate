@@ -16,9 +16,11 @@ import { localPerson } from "../src/connections/record.ts";
 import { briefOf } from "../src/devices/brief.ts";
 import { createToolEndpoint, ENGINE_PROTOCOL, TOOLS } from "../src/index.ts";
 import { ACCESS_ENDED, CHANGED } from "../src/tools/asking.ts";
+import { ranWithout } from "../src/tools/google-send.ts";
 import { googleTools } from "../src/tools/google.ts";
+import type { ToolContext } from "../src/tools/tool.ts";
 import { taskHandoff } from "../src/turns/handoff.ts";
-import type { From } from "../src/turns/speaker.ts";
+import { missesAccounts, type From } from "../src/turns/speaker.ts";
 import { googleServer } from "./google-server.ts";
 import { addDevice, addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { leavingFor, MOVE_NO_LIMITS, MOVED_LIMITS, ownBots } from "../src/move.ts";
@@ -2218,3 +2220,135 @@ it.each([
     expect(await (await s.started(s.send(moved))).asksToRead()).toBe(read);
   },
 );
+
+/** While the bot's settings file can't be opened, and once it can be again. */
+const hold = (s: Awaited<ReturnType<typeof setup>>, held: boolean) =>
+  s.commit("bot.folder", { botId: BOT, held });
+const HELD =
+  "Clawtrate couldn't open your settings file, so this run has no connected accounts. What the owner allowed is kept, and a later run can use it once the file opens.";
+
+it.each(ALL)(
+  "#8612: $tool is refused with no card while the bot's settings file can't be opened, and works again after",
+  async ({ tool, capability, input }) => {
+    const s = await setup();
+    s.grant(capability, capability === "send" ? "ask" : "allow");
+    const { call, cards, card, answer } = await s.chat(OWNERS, false);
+    hold(s, true);
+    // With the account named, left out, and one the bot has no access to.
+    expect(await call(tool, input)).toEqual({ refused: true, text: HELD });
+    expect(await call(tool, { ...input, account: undefined })).toEqual({
+      refused: true,
+      text: HELD,
+    });
+    expect(await call(tool, input, NOBODY)).toEqual({ refused: true, text: HELD });
+    expect(cards()).toEqual([]);
+    expect(s.fake.api).toEqual([]);
+    expect(s.history()).toEqual([[capability, "blocked"]]);
+    hold(s, false);
+    const opened = card();
+    const reply = call(tool, input);
+    if (capability === "send") {
+      answer(await opened, "decline");
+      expect((await reply).text).not.toBe(HELD);
+    } else expect(await reply).toMatchObject({ refused: false });
+  },
+);
+
+it("#8612: a run that began while the settings file couldn't be opened gets no account later either", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  s.grant("send", "ask");
+  const chat = await s.chat();
+  s.record.turnsWithoutAccounts.add(chat.turnId);
+  for (const account of [DESK, NOBODY])
+    expect(await chat.call("read_calendar", {}, account)).toEqual({ refused: true, text: HELD });
+  const asked = chat.card();
+  const email = chat.call("send_gmail", DRAFT);
+  expect(await Promise.race([email, asked])).toEqual({ refused: true, text: HELD });
+  // A call that names no run is of the one that works.
+  expect(ranWithout({ record: s.record, taskId: chat.taskId } as ToolContext)).toBe(true);
+  expect([chat.cards(), s.fake.api]).toEqual([[], []]);
+  // The chat's next run is another.
+  const later = await s.next(chat);
+  expect(await later.call("read_calendar")).toMatchObject({ refused: false });
+  // A call of the first can go on after its run, and stays without.
+  const { record } = s;
+  const without = ({ taskId, turnId }: typeof chat) =>
+    ranWithout({ record, taskId, turnId } as ToolContext);
+  expect([without(chat), without(later)]).toEqual([true, false]);
+});
+
+it.each(["before the yes", "as it goes out"])(
+  "#8612: an email isn't sent when the settings file can't be opened %s, and the bot hears why",
+  async (when) => {
+    const s = await setup();
+    if (when === "as it goes out") {
+      // The yes then has to wait for a new sign-in, the last wait before the email.
+      s.fake.expires = 1;
+      await s.signIn(DESK, s.idOf(DESK));
+      s.fake.beforeRefresh = async () => void hold(s, true);
+    }
+    s.grant("send", "ask");
+    const { call, card, cards, answer } = await s.chat();
+    const opened = card();
+    const reply = call("send_gmail", DRAFT);
+    const requestId = await opened;
+    if (when === "before the yes") hold(s, true);
+    const digest = (cards()[0]!.action as { mail: { digest: string } }).mail.digest;
+    // The engine's socket would note whose yes it is.
+    s.record.pendingMail.get(requestId)!.approvedBy = "owner";
+    answer(requestId, "send", digest);
+    expect(await reply).toEqual({ refused: true, text: HELD });
+    expect(s.fake.refreshes).toBe(when === "as it goes out" ? 1 : 0);
+    expect(s.fake.sent).toHaveLength(0);
+    expect(cards()).toMatchObject([{ action: { mail: { state: "refused" } } }]);
+  },
+);
+
+it("#8612: a draft that waits for a yes is closed when the settings file can't be opened", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, cards } = await s.chat();
+  const opened = card();
+  const reply = call("save_gmail_draft", DRAFT);
+  await opened;
+  hold(s, true);
+  expect((await reply).refused).toBe(true);
+  expect(cards()).not.toContainEqual(expect.objectContaining({ status: "open" }));
+  expect(s.fake.drafts).toHaveLength(0);
+});
+
+it("#8612: what a read got is held back when the settings file couldn't be opened meanwhile", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const { call } = await s.chat();
+  s.fake.beforeApi = async () => void hold(s, true);
+  expect(await call("read_calendar")).toEqual({ refused: true, text: HELD });
+});
+
+it("#8612: a run counts as without accounts only when its words could have used one", async () => {
+  const s = await setup();
+  const misses = (turnId: string, botId = BOT) =>
+    s.record.view((state) => missesAccounts(state, botId, turnId));
+  const mine = await s.chat();
+  hold(s, true);
+  expect(misses(mine.turnId)).toBe(false);
+  s.grant("calendar-read");
+  expect(misses(mine.turnId)).toBe(true);
+  expect(misses(mine.turnId, "bot-2")).toBe(false);
+  addPerson(s.db, "sam");
+  const sams = await s.chat(SAMS);
+  expect(misses(sams.turnId)).toBe(false);
+  // Nor is its bot told of an account that they couldn't use.
+  expect((await sams.call("read_calendar", {}, NOBODY)).text).not.toBe(HELD);
+  hold(s, false);
+  expect(misses(mine.turnId)).toBe(false);
+});
+
+it("#8612: a bot that reads the chat isn't given the line that a run went without accounts", async () => {
+  const s = await setup();
+  const { taskId } = await s.chat();
+  s.commit("turn.notice", { taskId, accountsOff: true });
+  expect(JSON.stringify(s.record.snapshot(taskId))).toContain("without its connected accounts");
+  expect(JSON.stringify(s.record.givenMessages(taskId, 10))).not.toContain("connected accounts");
+});

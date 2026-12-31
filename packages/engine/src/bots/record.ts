@@ -35,6 +35,7 @@ import { forgetBotChat, keepOthersFiles } from "../chat/tables.ts";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
+import { forgetFolderHeld, keepFolderHeld } from "./folder-held.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { unsaidApps } from "./unsaid-apps.ts";
 import { leaveBotApps } from "../apps/apps.ts";
@@ -886,6 +887,12 @@ export function deletionUndone(state: StateView, botId: string): Decision {
   const put = restoration(row);
   return "refused" in put ? put : { ...put, made: [botId] };
 }
+
+/** Its settings file can't be opened now, or can be again (`folder-held.ts`). */
+const heldChanged = (botId: string, held: boolean) => ({
+  events: [{ kind: "bot.held", payload: { botId, held } }],
+  effects: [],
+});
 
 function settled(payload: Payload): Decision {
   return { events: [{ kind: "bot.settled", payload }], effects: [] };
@@ -2254,6 +2261,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     const row = state.bot(botId);
     if (row?.status === "ready" && payload.unverified) return settled({ botId, unverified: true });
     if (row === undefined) return NOTHING;
+    const marked = state.folderHeld(botId) !== undefined;
+    if (payload.held) return row.status === "ready" && !marked ? heldChanged(botId, true) : NOTHING;
+    if (!payload.missing && marked) return heldChanged(botId, false);
     if (state.botWorkWaiting(botId)) {
       // The queued work settles the row, which stays ready for it. A folder found gone meanwhile is
       // kept on it, so Check again and that work check a folder put back as a returning one, until
@@ -2288,12 +2298,14 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * At start, the bots root as found (`found`, the valid bots; `present`, every folder) against
-   * the rows. A row whose work is still queued is left to it. A folder with the id of a removed
+   * the rows; `held`, those whose settings file can't be opened now. A row whose work is still
+   * queued is left to it. A folder with the id of a removed
    * bot is moved to a new id and adopted, so both can be had. Nothing is deleted.
    */
   "bot.check"(state, command, newId) {
     const found = command.payload.found as Bot[];
     const present = new Set(command.payload.present as string[]);
+    const heldNow = new Set(command.payload.held as string[] | undefined);
     // Windows checks some folders later. Their answers must never settle another bot's row.
     const deferred = new Set(command.payload.deferred as string[] | undefined);
     const checked = command.payload.checked;
@@ -2327,6 +2339,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }
       let patch: Payload = {};
       const own = bot !== undefined && bot.createdAt === row.createdAt;
+      const marked = state.folderHeld(row.id) !== undefined;
+      const closed = row.status === "ready" && !own && heldNow.has(row.id);
+      if (closed ? !marked : own && marked) events.push(...heldChanged(row.id, closed).events);
       if ((row.status === "creating" || row.status === "failed") && own) {
         patch = { status: "ready", bot, failure: null, ...pictured(row, bot) };
       } else if (row.status === "ready" && row.failure === "missing" && own) {
@@ -2334,7 +2349,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         patch = { failure: null };
       } else if (row.status === "creating") {
         patch = { status: "failed", failure: "interrupted" };
-      } else if (row.status === "ready" && !own) {
+      } else if (row.status === "ready" && !own && !closed) {
         if (bot || !present.has(row.id)) patch = { status: "failed", failure: "missing" };
         // A present folder with unreadable settings can still run from the record.
         else if (isOffered(row.agent)) patch = { unverified: true };
@@ -2690,6 +2705,12 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     if (set.permissions === "full") forgetSaidWithout(db, id);
     forgetCommandsOf(db, id);
   },
+  /** What it was given stays, and gives it nothing while this holds. */
+  "bot.held"(db, event) {
+    const botId = String(event.payload.botId);
+    if (event.payload.held) keepFolderHeld(db, botId, event.sequence);
+    else forgetFolderHeld(db, botId);
+  },
   /** For its settings; the first with its chat's one line (`turn.asks-without`). */
   "bot.asks-without"(db, event) {
     const { botId, parts } = event.payload;
@@ -2834,6 +2855,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     if (is === "removed" || payload.failure === "missing" || payload.unverified) {
       db.prepare("DELETE FROM connection_grants WHERE bot_id = ?").run(id);
       forgetBotChat(db, id);
+      forgetFolderHeld(db, id);
     }
     if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
     if ((is === "ready" || is === "failed") && was === "removed") {
