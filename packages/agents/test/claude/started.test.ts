@@ -174,6 +174,43 @@ describe("a session says that its Claude Code started", () => {
     expect(e.last()).not.toMatchObject(CLOSED);
   });
 
+  it("#8789: and that next start has as long as the first had, from its own begin", async () => {
+    const e = await opened({ resumeSessionId: "s1" });
+    e.programs[0]!.ends(NOT_FOUND);
+    await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+    await settled();
+    const [first, second] = e.waits.filter(({ ms }) => ms === START_ANSWER_MS);
+    first!.over();
+    await settled();
+    expect(e.at.started).toBe(false);
+    second!.over();
+    await settled();
+    expect(e.at.started).toBe(true);
+    expect(e.last()).not.toMatchObject(CLOSED);
+  });
+
+  it("#8789: and not while no Claude Code runs between the two, though the first one's time is over", async () => {
+    const version = Promise.withResolvers<{ code: number; stdout: string; stderr: string }>();
+    const says = saysVersion(() => ASKS_EVERY_TIME_FROM);
+    let held = false;
+    const startProgram: StartProgram = (...given) =>
+      held ? { ended: version.promise, stop() {} } : says(...given);
+    const more = { resumeSessionId: "s1", permissionMode: "ask" } as const;
+    const e = await opened(more, { startProgram });
+    held = true;
+    e.programs[0]!.ends(NOT_FOUND);
+    await settled();
+    expect(e.programs).toHaveLength(1);
+    for (const wait of e.waits) if (wait.ms === START_ANSWER_MS) wait.over();
+    await settled();
+    expect(e.at.started).toBe(false);
+    version.resolve({ code: 0, stdout: `${ASKS_EVERY_TIME_FROM} (Claude Code)`, stderr: "" });
+    await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+    e.programs[1]!.answer();
+    await settled();
+    expect(e.at.started).toBe(true);
+  });
+
   it("#6186: and asked again after its next start, not before that one answered", async () => {
     const e = await opened({ resumeSessionId: "s1" });
     e.programs[0]!.answer();

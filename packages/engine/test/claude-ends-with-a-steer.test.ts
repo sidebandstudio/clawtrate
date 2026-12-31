@@ -5,7 +5,7 @@
 // message whose Claude Code ends before it shows that it started was never given to it, so it waits
 // and goes again (#6186).
 import { randomUUID } from "node:crypto";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -46,6 +46,8 @@ const settled = async () => {
  */
 async function firstRuns() {
   const programs: Program[] = [];
+  /** The conversation each was asked to go on with, or none. */
+  const resumed: (string | undefined)[] = [];
   const at: { next: (program: Program) => void } = { next: (program) => program.starts() };
   const run: RunQuery = ({ prompt, options }) => {
     const frames: Record<string, unknown>[] = [];
@@ -72,6 +74,7 @@ async function firstRuns() {
       },
     };
     programs.push(program);
+    resumed.push(options?.resume);
     void (async () => {
       for await (const { message, uuid } of prompt) {
         if (over) continue;
@@ -109,34 +112,51 @@ async function firstRuns() {
   const db = new DatabaseSync(path);
   db.exec("UPDATE bots SET agent = 'claude'");
   db.close();
-  const runner = createTurnRunner({
-    record,
-    agents: new Map([
-      [
-        "claude",
-        new ClaudeAdapter({
-          run,
-          startProgram,
-          newUuid: randomUUID,
-          clock: { sleep: (ms) => new Promise((done) => void clock.after(ms, done)) },
-        }),
-      ],
-    ]),
-    resolveBot: async () => ({ folder: bin, agent: "claude", instructions: "" }),
-    live: new Live(),
-    clock,
-    env: { PATH: bin },
-  });
-  const worker = record.startWorker({
-    handlers: runner.handlers,
-    wakes: runner.wakes,
-    now: clock.now,
-    wait: (ms) => new Promise((done) => void clock.after(ms, done)),
-  });
-  const close = async () => {
-    const stopped = worker.stop();
-    await runner.close();
-    await stopped;
+  /** An engine's runs on `record`. */
+  const works = (on: typeof record) => {
+    const runner = createTurnRunner({
+      record: on,
+      agents: new Map([
+        [
+          "claude",
+          new ClaudeAdapter({
+            run,
+            startProgram,
+            newUuid: randomUUID,
+            clock: { sleep: (ms) => new Promise((done) => void clock.after(ms, done)) },
+          }),
+        ],
+      ]),
+      resolveBot: async () => ({ folder: bin, agent: "claude", instructions: "" }),
+      live: new Live(),
+      clock,
+      env: { PATH: bin },
+    });
+    const worker = on.startWorker({
+      handlers: runner.handlers,
+      wakes: runner.wakes,
+      now: clock.now,
+      wait: (ms) => new Promise((done) => void clock.after(ms, done)),
+    });
+    return async () => {
+      const stopped = worker.stop();
+      await runner.close();
+      await stopped;
+    };
+  };
+  const close = works(record);
+  /** The next engine on the record as it is now, this one killed: what its chat's runs are then. */
+  const killed = () => {
+    const copy = recordPath();
+    for (const end of ["", "-wal"])
+      if (existsSync(path + end)) copyFileSync(path + end, copy + end);
+    const next = testRecord(copy, { newId: randomUUID });
+    const over = works(next);
+    onTestFinished(async () => {
+      await over();
+      next.close();
+    });
+    return () => next.snapshot(taskId).turns;
   };
   onTestFinished(async () => {
     version.resolve({ code: 1, stdout: "", stderr: "" });
@@ -178,6 +198,8 @@ async function firstRuns() {
     ...{
       at,
       programs,
+      resumed,
+      killed,
       clock,
       send,
       again,
@@ -194,9 +216,13 @@ async function firstRuns() {
   };
 }
 
-/** `firstRuns` with more waiting, three unless `texts` says, and "First" ended with its program. */
-async function threeWait(texts = ["Second", "Third", "Fourth"]) {
+/**
+ * `firstRuns` with more waiting, three unless `texts` says, and "First" ended with its program,
+ * which said its conversation's id before if it `says` so.
+ */
+async function threeWait(texts = ["Second", "Third", "Fourth"], says = false) {
   const e = await firstRuns();
+  if (says) e.programs[0]!.says({ type: "system", subtype: "init", tools: [], mcp_servers: [] });
   for (const text of texts) e.send(text, true);
   e.version.resolve({ code: 1, stdout: "", stderr: "" });
   e.programs[0]!.ends();
@@ -568,3 +594,95 @@ it.each([
     expect(e.times("Second")).toBe(0);
   },
 );
+
+const GONE = "No conversation found with session ID: conversation-1\n";
+
+/** "Second" waits as Claude Code starts again, its conversation gone just before 30 seconds were over. */
+async function startsAgain() {
+  const e = await threeWait(["Second"], true);
+  e.at.next = () => {};
+  await e.opens(2);
+  await e.passes(START_ANSWER_MS - 1);
+  e.programs[1]!.ends(GONE);
+  await vi.waitFor(() => expect(e.programs).toHaveLength(3));
+  expect(e.resumed).toEqual([undefined, "conversation-1", undefined]);
+  await e.passes(1);
+  /** From now on Claude Code starts, and says of the old conversation again that it is gone. */
+  const starts = () => {
+    e.at.next = (program) => (e.resumed.at(-1) ? program.ends(GONE) : program.starts());
+  };
+  return { ...e, starts };
+}
+
+it("#8789: a message isn't given while Claude Code starts again in a new conversation, and goes again by itself when that start ends too", async () => {
+  const e = await startsAgain();
+  expect(e.turns()[1]).toMatchObject({ status: "running", handed: false });
+  expect(e.times("Second")).toBe(0);
+  e.programs[2]!.ends();
+  await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued"]));
+  await settled();
+  e.starts();
+  await e.passes(PROGRAM_ENDED_WAIT_MS);
+  await e.given({ Second: 1 });
+  expect(e.programs).toHaveLength(5);
+  expect(e.programs[4]!.got[0]).toContain("First");
+  expect(e.turns()[1]).toMatchObject({ status: "running", handed: true });
+});
+
+it("#8789: it goes to that second start the moment it says that it started, once, with what was said before", async () => {
+  const e = await startsAgain();
+  await e.passes(START_ANSWER_MS - 2);
+  expect(e.times("Second")).toBe(0);
+  e.programs[2]!.starts();
+  await e.given({ Second: 1 });
+  expect(e.programs[2]!.got[0]).toContain("First");
+  await e.passes(START_ANSWER_MS);
+  expect(e.programs).toHaveLength(3);
+  expect(e.times("Second")).toBe(1);
+});
+
+it("#8789: a second start that says nothing for its own 30 seconds is given it then, and once that ends the card asks to check", async () => {
+  const e = await startsAgain();
+  await e.passes(START_ANSWER_MS - 2);
+  expect(e.times("Second")).toBe(0);
+  await e.passes(1);
+  await e.given({ Second: 1 });
+  e.programs[2]!.ends();
+  await vi.waitFor(() => expect(e.statuses()[1]).toBe("process-ended"));
+  const line = stoppedUnsaidLine("Claude Code", "Bot");
+  expect(e.turns()[1]).toMatchObject({ handed: true, failureMessage: line });
+  await e.passes(PROGRAM_ENDED_WAIT_MS);
+  expect(e.programs).toHaveLength(3);
+});
+
+it("#8789: a second start that ends when Claude Code couldn't start for a minute fails it, never given, with why", async () => {
+  const e = await startsAgain();
+  await e.passes(PROGRAM_STARTS_WITHIN_MS - PROGRAM_ENDED_WAIT_MS - START_ANSWER_MS);
+  e.programs[2]!.ends();
+  await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "process-ended"]));
+  expect(e.turns()[1]).toMatchObject({ status: "failed", handed: false });
+  // Nothing was given, so nothing asks to check.
+  expect(e.turns()[1]!.failureMessage).toBeNull();
+  expect(e.times("Second")).toBe(0);
+});
+
+it("#8789: Stop during that second start ends the run at once, and its message is never given", async () => {
+  const e = await startsAgain();
+  e.stop(e.turns()[1]!.id);
+  await vi.waitFor(() => expect(e.statuses()[1]).toBe("stopped"));
+  e.programs[2]!.starts();
+  await settled();
+  expect(e.turns()[1]).toMatchObject({ handed: false });
+  expect(e.times("Second")).toBe(0);
+});
+
+it("#8789: an engine killed during that second start gives the message once, at its next start", async () => {
+  const e = await startsAgain();
+  e.starts();
+  const turns = e.killed();
+  await e.given({ Second: 1 });
+  expect(e.programs).toHaveLength(5);
+  expect(e.programs[4]!.got[0]).toContain("First");
+  expect(turns()[1]).toMatchObject({ status: "running", handed: true });
+  expect(turns()).toHaveLength(2);
+});
