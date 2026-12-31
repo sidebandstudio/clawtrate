@@ -26,7 +26,7 @@ import { HandedNote, handedNote, useHandedText, type HandedRead } from "../Hande
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { draftScopeOf } from "../legacy-drafts.ts";
 import { stillMotion } from "../rail-motion.ts";
-import { pressedIn } from "../reading-line.ts";
+import { pressedIn, resized } from "../reading-line.ts";
 import { pageEditsHere } from "../unsent-here.ts";
 import { useLiveFrame } from "./live-frame.ts";
 import { useOnScreen } from "./PageFrame.tsx";
@@ -920,6 +920,10 @@ function PageSheet({
     if (expanded) modal.scrollTop = 0;
     if (expanded || closing) expand.current?.focus({ preventScroll: true });
   }, [expanded, host]);
+  // A new version drawn grows once it is seen, which can be as a button under it is pressed.
+  useLayoutEffect(() => {
+    if (inline.current) resized(inline.current);
+  }, [height]);
   if (expanded && drawn === null) setExpanded(false);
   // A note from another version points at nothing here: the frame is never asked about it.
   const boxOf = (each: MarkedEdit) => (each.on === version ? pinned.get(each.id) : undefined);
