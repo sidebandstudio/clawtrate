@@ -209,7 +209,7 @@ export const startClawtrateOn: typeof clawtrateOn = (mac, whose) =>
 /** How a request ended, for the tool to word. `mac` names the computer of the app asked, if known. */
 export type ComputerOutcome =
   /** No owner's app that carries requests is connected; `older`, one that can't is. */
-  | { kind: "no-app"; mac: string | undefined; older?: true }
+  | { kind: "no-app"; mac: string | undefined; older?: true; app?: string }
   | { kind: "answered"; answer: ComputerAnswer; mac: string | undefined }
   /** The app's connection went before it answered: whether it was done is not known. */
   | { kind: "gone"; mac: string | undefined }
@@ -244,16 +244,14 @@ export interface ComputerRequests {
   answer(carrier: ComputerCarrier, requestId: unknown, answer: unknown): boolean;
   /**
    * Remembers that the ids `made` by a client's message came from `from`, in memory only: after a
-   * restart, `ask` goes by its other choices.
+   * restart, a request without its origin cannot select a computer.
    */
   heard(made: readonly string[], from: string): void;
   /** Where the newest of `words` known to it came from (`heard`). */
   cameFrom(words: readonly string[]): string | undefined;
   /**
    * Asks a carrier, and resolves once it answers, goes, or `signal` aborts. `list` goes to the app
-   * the newest of `words` (a turn's message ids, newest first) came from, else the local owner's
-   * app, else the newest; any other action names a computer by an id a list gave, and goes only to
-   * the app that listed it. The ids in an answer are the engine's own.
+   * the newest message came from. Any other action goes only to the app that listed the computer. The ids in an answer are the engine's own.
    */
   ask(
     action: ComputerAction,
@@ -329,11 +327,8 @@ export interface ComputerRequests {
   nameOf(computer: string): string | undefined;
   /** Whether the app on the engine's own computer is connected, where the owner marks a device. */
   appHere(): boolean;
-  /**
-   * Tells it how to find an owner's app connected here that can't carry requests, by its computer's
-   * name: the engine server's own look at its connections.
-   */
-  olderApp(find: () => { mac: string | undefined } | undefined): void;
+  /** The server can name the original app even when it cannot carry a request. */
+  unavailableApp(look: (from: string) => { mac: string | undefined; older?: true }): void;
 }
 
 /** A computer's id as an app gives it and as a request names it. */
@@ -538,23 +533,21 @@ export function createComputerRequests(): ComputerRequests {
   /** The ids given, by the engine's id, oldest first; and each carrier's, by its own id. */
   const given = new Map<string, Given>();
   const byCarrier = new Map<ComputerCarrier, Map<string, string>>();
-  /** The computer of the last carrier seen, for the words when none is there now. */
-  let lastName: string | undefined;
-  let findOlder: () => { mac: string | undefined } | undefined = () => undefined;
+  let unavailable: (from: string) => { mac: string | undefined; older?: true } = () => ({
+    mac: undefined,
+  });
   /** Where each client's message came from, by an id it made, oldest first. */
   const heardFrom = new Map<string, string>();
 
   const cameFrom = (words: readonly string[]): string | undefined =>
     words.map((id) => heardFrom.get(id)).find((from) => from !== undefined);
 
+  const origin = (words: readonly string[]) =>
+    words.length === 0 ? undefined : heardFrom.get(words[0]!);
+
   const pick = (words: readonly string[]): ComputerCarrier | undefined => {
-    const eligible = carriers.filter((each) => each.eligible());
-    const from = cameFrom(words);
-    return (
-      eligible.find((each) => each.from === from) ??
-      eligible.find((each) => each.local) ??
-      eligible.at(-1)
-    );
+    const from = origin(words);
+    return carriers.findLast((each) => each.from === from && each.eligible());
   };
 
   /** The engine's id for `own` of `carrier`: the same one each list, as long as both are kept. */
@@ -609,9 +602,13 @@ export function createComputerRequests(): ComputerRequests {
     withdraws = false,
   ): Promise<ComputerOutcome> => {
     const { action } = asked;
-    lastName = carrier.name() ?? lastName;
     if (!carrier.carries(action))
-      return Promise.resolve({ kind: "no-app", mac: carrier.name(), older: true });
+      return Promise.resolve({
+        kind: "no-app",
+        mac: carrier.name(),
+        older: true,
+        app: carrier.from,
+      });
     const requestId = randomUUID();
     return new Promise<ComputerOutcome>((resolve) => {
       const ended = () =>
@@ -629,20 +626,20 @@ export function createComputerRequests(): ComputerRequests {
   };
 
   /** How a request that names no computer ends with no app to send it to. */
-  const noApp = (): ComputerOutcome => {
-    const older = findOlder();
-    return older === undefined
-      ? { kind: "no-app", mac: lastName }
-      : { kind: "no-app", mac: older.mac ?? lastName, older: true };
+  const noApp = (words: readonly string[]): ComputerOutcome => {
+    const app = origin(words);
+    if (!app) return { kind: "no-app", mac: undefined };
+    const status = unavailable(app);
+    return { kind: "no-app", ...status, ...(status.older && { app }) };
   };
   const cantAdd = (words: readonly string[]): ComputerOutcome | undefined => {
     const carrier = pick(words);
-    if (carrier === undefined) return noApp();
+    if (carrier === undefined) return noApp(words);
     // Only the app beside this engine adds one at a bot's word. The app holds to that too.
     if (!carrier.local) return { kind: "no-app", mac: undefined };
     return carrier.carries("add")
       ? undefined
-      : { kind: "no-app", mac: carrier.name(), older: true };
+      : { kind: "no-app", mac: carrier.name(), older: true, app: carrier.from };
   };
 
   /** Sends the app that listed `computer` what `asked` says of it, if that app is beside this engine. */
@@ -664,7 +661,6 @@ export function createComputerRequests(): ComputerRequests {
   return {
     join(carrier) {
       carriers.push(carrier);
-      if (carrier.eligible()) lastName = carrier.name() ?? lastName;
       return () => {
         const at = carriers.indexOf(carrier);
         if (at === -1) return;
@@ -709,7 +705,9 @@ export function createComputerRequests(): ComputerRequests {
         return send(held.carrier, { action, computer: held.own }, signal);
       }
       const carrier = pick(words);
-      return carrier === undefined ? Promise.resolve(noApp()) : send(carrier, { action }, signal);
+      return carrier === undefined
+        ? Promise.resolve(noApp(words))
+        : send(carrier, { action }, signal);
     },
     cantAdd,
     find(found, words, signal) {
@@ -737,7 +735,9 @@ export function createComputerRequests(): ComputerRequests {
         outcome.kind === "answered" &&
         "removal" in outcome.answer &&
         outcome.answer.removal.kind === "ssh";
-      return alone ? { kind: "no-app", mac: carrier.name(), older: true } : outcome;
+      return alone
+        ? { kind: "no-app", mac: carrier.name(), older: true, app: carrier.from }
+        : outcome;
     },
     remove: (computer, kind) => sendBeside(computer, { action: "remove", kind }),
     forget: (computer) => sendBeside(computer, { action: "forget" }),
@@ -763,7 +763,7 @@ export function createComputerRequests(): ComputerRequests {
       const held = heldBy(named);
       const carrier = held?.carrier ?? pick(words);
       return carrier === undefined
-        ? Promise.resolve(noApp())
+        ? Promise.resolve(noApp(words))
         : send(
             carrier,
             {
@@ -781,8 +781,8 @@ export function createComputerRequests(): ComputerRequests {
     },
     nameOf: (computer) => nameOf(heldBy(computer)?.name),
     appHere: () => carriers.some((each) => each.local && each.eligible()),
-    olderApp(find) {
-      findOlder = find;
+    unavailableApp(look) {
+      unavailable = look;
     },
   };
 }

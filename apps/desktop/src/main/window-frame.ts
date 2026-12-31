@@ -8,7 +8,7 @@ export const CAPTION_HEIGHT = 40;
 
 /** The text drawn on the title row in the dark theme and in the light one (tokens.css `--text`). */
 const LIGHT_TEXT = "#f3f3f2";
-const DARK_TEXT = "#111213";
+export const DARK_TEXT = "#111213";
 
 /** The dark title row (tokens.css `--bg-rail`) when the page has given no colour. */
 const DARK_ROW = "#0b0c0d";

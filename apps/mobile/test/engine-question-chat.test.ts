@@ -2314,9 +2314,16 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     await settle(() => transcript().outbox.length === 0);
     await settle(() => all(renderer, "composer-notice").length === 1);
     expect(noticed(renderer)).toEqual(["Message taken back.", AFTER_ANSWER]);
-    expect(native.announced).toContain(`Message taken back. ${AFTER_ANSWER}`);
+    const taken = () =>
+      native.announced.filter((said) => said === `Message taken back. ${AFTER_ANSWER}`).length;
+    expect(taken()).toBe(1);
     expect(one(renderer, "composer-field").props.value).toBe("");
     expect(runtime.drafts.aside(draftOf(drawn))).toBe(`Bring the map\n${EARLIER}`);
+    // #8954: another one says the same words, so it is said again.
+    await waiting(drawn);
+    await press(one(renderer, "outgoing-takeBackMessage"));
+    await settle(() => transcript().outbox.length === 0);
+    await settle(() => taken() === 2);
   });
 
   it("#6526: Edit that puts the message in the box says nothing, also when the task it links turns an emptied answer to a message", async () => {

@@ -236,6 +236,18 @@ it.each(CHECKED_FIRST)(
   },
 );
 
+it("#6290: when its computer disconnected during the run, it passes on to check first what the bot did", async () => {
+  const e = bench();
+  const kit = e.runs("kit");
+  e.commit("turn.hand", { turnId: kit, told: [] });
+  e.fails(kit, { failureKind: "machine-away" });
+  const said = (await e.look(e.runs("ada"))).replace(/\n/gu, " ");
+  expect(said).toContain(`: the computer it ran on disconnected. ${CHECK_FIRST}`);
+  // It may have worked for a while, so whether it had the message isn't what is in doubt.
+  expect(said).not.toContain(MAYBE_GIVEN);
+  expect(said).not.toMatch(/Try again/u);
+});
+
 it("#6186: any other failure still leaves Try again to the person", async () => {
   const line = "This conversation is too long. Start a new task.";
   for (const failure of [

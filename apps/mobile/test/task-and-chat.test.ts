@@ -52,6 +52,7 @@ import { createQuestionDrafts, questionKey } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { Chat, NoChat } from "../src/screens/Chat.tsx";
+import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import { ThreadLinksContext } from "../src/thread-links.ts";
 import { homeThreadList, openHomeThread } from "../src/lists.ts";
 import { loadReads, readsOn, readTask } from "../src/reads.ts";
@@ -730,7 +731,18 @@ describe("a setting the bot changed", () => {
     await update(setting({ undone: true }, "Otto asks again."));
     await act(async () => answer.resolve());
     expect(line()).toBe("Otto asks again.");
+    // #8954: VoiceOver hears it once the line says so.
+    expect(native.announced.filter((said) => said === "Undone")).toHaveLength(1);
     expect(all(drawn, undo)).toHaveLength(0);
+  });
+
+  it("#8954: VoiceOver hears Undone only once the line itself says so, not as the command ends", async () => {
+    const { press, answer, update } = await chat();
+    await act(async () => press());
+    await act(async () => answer.resolve());
+    expect(native.announced).not.toContain("Undone");
+    await update(setting({ undone: true }, "Otto asks again."));
+    expect(native.announced.filter((said) => said === "Undone")).toHaveLength(1);
   });
 
   it("#8251: the connection may undo a shared setting, but only the device's person may undo its own", async () => {
@@ -1780,6 +1792,36 @@ it("#4899: a refused setup ask says why above its button, in the engine's words"
     const drawn = await draw(client, { state: "unasked", ask: vi.fn(), refused });
     expect(one(drawn, "setup-ask-refused").children).toEqual([refused]);
     expect(one(drawn, "ask-to-set-up")).toBeDefined();
+  } finally {
+    client.stop();
+  }
+});
+
+it("#8954: a setup refused under Task info is said once the chat is in view again, and only once", async () => {
+  const { client } = await phone();
+  try {
+    const refused = "Otto has used its 1,000 tokens this week.";
+    const setup: ComponentProps<typeof Chat>["setupAsk"] = { state: "unasked", ask: vi.fn() };
+    const drawn = await draw(client, setup);
+    const details = async () => {
+      const more = one(drawn, "chat-more");
+      await act(async () =>
+        more.props.onChoose({ nativeEvent: { id: "details", offer: more.props.menu.offer } }),
+      );
+    };
+    const back = () => act(async () => drawn.renderer.root.findByType(TaskInfo).props.onClose());
+    const said = () => native.announced.filter((words) => words === refused).length;
+    await details();
+    await act(async () => {
+      setup.refused = refused;
+      client.store.update((now) => ({ ...now }));
+    });
+    expect(said()).toBe(0);
+    await back();
+    expect(said()).toBe(1);
+    await details();
+    await back();
+    expect(said()).toBe(1);
   } finally {
     client.stop();
   }

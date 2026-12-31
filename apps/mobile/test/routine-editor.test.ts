@@ -999,6 +999,41 @@ it("#8240: an unanswered Delete survives reconnect and Check now stays on the sa
   expect(send).toHaveBeenCalledTimes(calls);
 });
 
+it.each([
+  ["Couldn't delete it. No longer allowed.", { status: "refused", error: "No longer allowed." }],
+  ["This Mac didn't answer. This routine may have been deleted.", { status: "unknown" }],
+  [
+    "This routine changed. Check it before deleting it.",
+    { status: "conflict", current: { ...initialRoutine, change: "new" } },
+  ],
+])(
+  "#8954: deleted at once, a sheet that opens to say “%s” says it once it is up, after its focus, and again for the same answer",
+  async (words, result) => {
+    const said = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    const focus = vi.mocked(AccessibilityInfo.sendAccessibilityEvent);
+    const state = fixture();
+    state.connection.routineRestore = state.connection.routineGuards = true;
+    send.mockResolvedValue(EMPTY_RUNS);
+    await render(state, initialRoutine.id);
+    said.mockClear();
+    focus.mockClear();
+    send.mockResolvedValueOnce(result);
+    await press("routine-delete");
+    expect(said).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+    await act(async () => view!.root.findByType(nativeType("Modal")).props.onShow());
+    expect(said.mock.calls).toEqual([[words, { queue: true }]]);
+    if (result.status === "conflict")
+      expect(focus.mock.invocationCallOrder[0]).toBeLessThan(said.mock.invocationCallOrder[0]!);
+    if (result.status === "unknown") return;
+    const again = deferred<unknown>();
+    send.mockReturnValueOnce(again.promise);
+    await press("routine-delete-confirm");
+    await act(async () => again.resolve(result));
+    expect(said.mock.calls.map(([each]) => each)).toEqual([words, words]);
+  },
+);
+
 it("#8240: Delete again checks the original guard before asking about changed instructions", async () => {
   const routine = { ...initialRoutine, change: "original" };
   const current = { ...routine, change: "updated", text: "Read next week's notes." };
@@ -1209,6 +1244,7 @@ it("#6427: Delete is held to the version the sheet showed, and one changed since
   await render({ ...state, connection: { ...state.connection, routineGuards: true } }, shown.id);
   await press("routine-delete");
   expect(AccessibilityInfo.sendAccessibilityEvent).not.toHaveBeenCalled();
+  await act(async () => view!.root.findByType(nativeType("Modal")).props.onShow());
   await press("routine-delete-confirm");
 
   // Kept, and nothing says it was deleted: the sheet asks again about the routine as it is now.
@@ -1221,7 +1257,10 @@ it("#6427: Delete is held to the version the sheet showed, and one changed since
     [{ testID: "routine-delete-cancel" }, "focus"],
   ]);
   expect(onBack).not.toHaveBeenCalled();
-  expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
+  // #8954: VoiceOver, moved to Cancel, hears why.
+  expect(vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mock.calls).toEqual([
+    ["This routine changed. Check it before deleting it.", { queue: true }],
+  ]);
 
   // Only a new press deletes it, held to the version it asked about.
   await press("routine-delete-confirm");
