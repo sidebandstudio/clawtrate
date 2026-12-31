@@ -996,7 +996,7 @@ describe("previewing a task's next turn", () => {
 
     it.each([
       ["#8798", "Claude Code", "claude"],
-      ["#0000b", "Codex", "codex"],
+      ["#8971", "Codex", "codex"],
     ])(
       "%s: a conversation on %s compacted after its bot's own save is told it once, as it starts over from the text before it",
       async (_issue, _name, agent) => {

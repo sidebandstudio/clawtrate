@@ -105,6 +105,8 @@ describe("a Codex turn that failed because Codex is signed out", () => {
         turnFailure(
           { ...limit, message, codexErrorInfo: { [code]: { httpStatusCode } } as never },
           [],
+          false,
+          "openai",
         );
       expect(failed(401)).toEqual({ kind: "not_signed_in", message });
       expect(failed(500).kind).toBe("other");

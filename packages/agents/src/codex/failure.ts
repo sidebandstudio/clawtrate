@@ -10,19 +10,22 @@ export const DEFAULT_QUOTA = "codex";
 
 /**
  * `quotas`: what Codex last said of each of its quotas (`limitId`), each kept apart. `acted`: the
- * turn did something its events don't show (`Turn.acted`).
+ * turn did something its events don't show (`Turn.acted`). `provider`: whose model the conversation
+ * is on, as Codex names them.
  */
 export function turnFailure(
   error: TurnError | null,
   quotas: readonly RateLimitSnapshot[],
   acted = false,
+  provider?: string,
 ): TurnFailure {
   const message = error?.additionalDetails?.trim() || error?.message;
   const said = message ? { message } : {};
   const info = error?.codexErrorInfo ?? null;
   if (info === "serverOverloaded") return { kind: "busy", ...said };
   // Codex's own code is for a sign-in it could not renew; a key the service refused is a plain 401.
-  if (info === "unauthorized" || httpStatus(info) === 401)
+  // That of a provider of the person's own is no sign-in of Codex's: its words tell them more.
+  if (info === "unauthorized" || (httpStatus(info) === 401 && provider === "openai"))
     return { kind: "not_signed_in", ...said };
   if (info === "modelNotFound") return { kind: "model_refused", ...said };
   // Too many requests at once is no plan used up, unless one of its limits is full or none is known.

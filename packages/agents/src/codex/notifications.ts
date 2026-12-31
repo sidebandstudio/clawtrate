@@ -75,7 +75,12 @@ export function notificationEffect(
     (params as ItemCompletedNotification).item.type === "contextCompaction"
   ) {
     const agentSessionId = threadId;
-    return { notices: [{ type: "session", status: "ready", agentSessionId, compacted: true }] };
+    return {
+      notices: [{ type: "session", status: "ready", agentSessionId, compacted: true }],
+      // Its model answered with the summary.
+      events:
+        turn?.codexId === (params as ItemCompletedNotification).turnId ? answeredAgain(turn) : [],
+    };
   }
   if (!turn) return null;
   // Codex's id for the turn comes from turn/start's answer or turn/started, never from a frame

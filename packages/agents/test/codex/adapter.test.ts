@@ -425,6 +425,23 @@ describe("the Codex adapter", () => {
     expect(events.of("turn_ended")).toMatchObject([{ outcome: "finished" }]);
   });
 
+  it("#8970: a retry while Codex shortens the conversation is over once it has", async () => {
+    const item = { type: "contextCompaction", id: "c1" };
+    const events = await withFrames("item/started", 2, [
+      ["item/started", { item }],
+      retry("Reconnecting... 2/5", "other"),
+      ["item/completed", { item, turnId: "an-earlier-turn" }],
+      ["item/completed", { item }],
+      retry("Reconnecting... 1/5", "other"),
+    ]);
+    expect(events.of("trying_again").map(({ trying }) => trying?.attempt ?? null)).toEqual([
+      2,
+      null,
+      1,
+      null,
+    ]);
+  });
+
   it("#8971: says that Codex shortened the conversation, with its id", async () => {
     const item = { type: "contextCompaction", id: "c1" };
     const events = await withFrames("item/started", 2, [
@@ -471,6 +488,38 @@ describe("the Codex adapter", () => {
       },
     ]);
   });
+
+  it.each([
+    ["OpenAI's", "openai", "not_signed_in"],
+    ["the person's own provider's", "my-proxy", "other"],
+    ["one Codex doesn't name", undefined, "other"],
+  ])(
+    "#8974: a 401 of %s counts as signed out only where signing in can help",
+    async (_whose, modelProvider, kind) => {
+      const original = loadRecording("usage_limit/codex_transcript.ndjson");
+      const message = "unexpected status 401 Unauthorized: No such key";
+      const error = {
+        message,
+        codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } },
+        additionalDetails: null,
+        misalignment: null,
+      };
+      const entries = original.entries.map((each) => {
+        if (each.type !== "emit_inbound") return each;
+        const frame = structuredClone(each.frame) as { params?: Frame; result?: Frame };
+        if (each.label === "thread/start") frame.result!.modelProvider = modelProvider;
+        if (each.label === "error") frame.params!.error = error;
+        if (each.label === "turn/completed") (frame.params!.turn as Frame).error = error;
+        return { ...each, frame };
+      });
+      const play = playCodex({ ...original, entries });
+      const session = await play.open();
+      await session.startTurn(turn("Summarise the notes."));
+      expect(await play.events.until(ended)).toMatchObject({ failure: { kind, message } });
+      await play.events.until(closed);
+      play.player.finish();
+    },
+  );
 
   it("#3609: Codex quotas keep distinct windows both at open and during a turn", async () => {
     const original = loadRecording("limits_at_open/codex_transcript.ndjson");
