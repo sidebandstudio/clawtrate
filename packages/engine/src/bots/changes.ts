@@ -59,6 +59,11 @@ type Files = OwnFiles["files"];
 const isIn = (path: string, places: ReadonlySet<string>): boolean =>
   places.has(path) || (path.includes("/") && isIn(path.slice(0, path.lastIndexOf("/")), places));
 
+/** Whether one of `places` is, or is below or above, one of `others`. */
+const doMeet = (places: readonly string[], others: readonly string[]): boolean =>
+  places.some((each) => isIn(each, new Set(others))) ||
+  others.some((each) => isIn(each, new Set(places)));
+
 /** The places a look couldn't look at. */
 const hiddenIn = ({ files }: OwnFiles): string[] =>
   [...files].flatMap(([path, { hidden }]) => (hidden ? [path] : []));
@@ -71,6 +76,22 @@ function pathsChanged(before: OwnFiles, after: OwnFiles): string[] {
     if (stateOf(was) === stateOf(now) || isIn(path, unseen)) return false;
     return was === undefined || now === undefined || !sameUnread(was, now);
   });
+}
+
+/**
+ * What is there now of folders that `before` knew nothing of, as they couldn't be opened, and that
+ * `after` could. Any of it may have changed in between.
+ */
+function pathsOpened(before: OwnFiles, after: OwnFiles): string[] {
+  const shut = new Set(hiddenIn(after));
+  const opened = new Set(
+    hiddenIn(before).filter(
+      (place) => before.files.get(place)!.seen !== undefined && !isIn(place, shut),
+    ),
+  );
+  return [...after.files].flatMap(([path, file]) =>
+    stateOf(file) !== undefined && isIn(path, opened) ? [path] : [],
+  );
 }
 
 /** The parts these paths are of, as they are `after`. */
@@ -90,8 +111,12 @@ function partsChanged(paths: readonly string[], before: OwnFiles, after: OwnFile
  * What differs between two looks at a bot's files. That there is too much to see of what it goes by
  * is itself a change of the instructions.
  */
-function changedIn(before: OwnFiles, after: OwnFiles): Change[] {
-  const changes = partsChanged(pathsChanged(before, after), before, after);
+function changedIn(
+  before: OwnFiles,
+  after: OwnFiles,
+  paths = pathsChanged(before, after),
+): Change[] {
+  const changes = partsChanged(paths, before, after);
   const [wasCut, cut] = [before, after].map((look) => look.unseen.some((path) => path !== BELOW));
   if (cut && !wasCut && !changes.some(({ what }) => what === "instructions"))
     changes.push({ what: "instructions", state: "cut" });
@@ -335,7 +360,10 @@ export function finishLate(
       const places = new Set(late.places);
       const before: OwnFiles = { files: new Map(late.files), unseen: [] };
       const paths = pathsChanged(before, now).filter((path) => isIn(path, places));
-      const changes = partsChanged(paths, before, now).filter(
+      // The state with only this change in it: a run that goes may have changed more of the part, and
+      // its state is told as that run's later. One state told twice is one change.
+      const alone = withPaths(lastRead(record, botId) ?? now, paths, now.files);
+      const changes = partsChanged(paths, before, alone).filter(
         ({ what, name }) => what !== "skill" || name !== late.told,
       );
       let still = late.places.flatMap((place) => [
@@ -358,10 +386,15 @@ export function finishLate(
           return false;
         });
       if (isRuns(late.by)) {
-        // Any run since may have made it as well.
+        // Any run since may have made it as well, also one that waits for the same place itself.
         const { turnId, beside = [] } = late.by;
         const going = looksOf(record, botId).map((each) => each.turnId);
-        const others = [...new Set([...beside, ...going])].filter((each) => each !== turnId);
+        const waiting = lateRead(record, botId).flatMap(({ by, places: theirs }) =>
+          isRuns(by) && doMeet(theirs, late.places) ? [by.turnId, ...(by.beside ?? [])] : [],
+        );
+        const others = [...new Set([...beside, ...going, ...waiting])].filter(
+          (each): each is string => each !== undefined && each !== turnId,
+        );
         keepFound(record, botId, changes, { turnId, beside: others, found: true }, at);
       } else {
         const told = isOutside(late.by) ? changes.filter(({ what }) => OUTSIDE.has(what)) : changes;
@@ -519,7 +552,10 @@ export function keepChanges(
   );
   const now = read && withPaths(read, older, before.files.files);
   keepLast(record, now && { botId, files: now });
-  const changes = now === undefined ? [] : changedIn(before.files, now);
+  const paths = now === undefined ? [] : pathsChanged(before.files, now);
+  // One too many is better than one that is told nowhere.
+  const opened = now !== undefined && isRuns(by) ? pathsOpened(before.files, now) : [];
+  const changes = now === undefined ? [] : changedIn(before.files, now, [...paths, ...opened]);
   const unseen =
     sure !== undefined && !changes.some(({ what, name }) => what === "skill" && name === sure.name);
   if (unseen) {
@@ -529,7 +565,7 @@ export function keepChanges(
   const told = unseen ? sure.name : undefined;
   keepFound(record, botId, changes, by, at, told);
   if (now === undefined) return;
-  if (!isRuns(by)) notInRuns(record, botId, pathsChanged(before.files, now), now);
+  if (!isRuns(by)) notInRuns(record, botId, paths, now);
   keepForLater(record, before, now, by, at, { wrote, told });
 }
 
