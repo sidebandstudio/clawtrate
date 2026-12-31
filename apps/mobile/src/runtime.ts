@@ -50,7 +50,7 @@ import type { NoticeAnswer } from "./host/push.ts";
 import type { DocumentPreviews } from "./host/preview.ts";
 import type { ShareFile } from "./host/share.ts";
 import { READS_STORE, removeLegacyConversationSettings } from "./reads-store.ts";
-import { keepMachine, keptMachine } from "./kept-machine.ts";
+import { keepMachine, keptMachine, keptWithApp } from "./kept-machine.ts";
 import { createReadsForget, type ReadsForget, type ReadsStore } from "./reads.ts";
 import { createSampleBots, SAMPLE_READ_ONLY } from "./sample-bots.ts";
 import { SAMPLE_ROW_PROOF_ARG } from "./sample-bot-data.ts";
@@ -85,10 +85,12 @@ export type Runtime = {
   engineSession?: {
     computer: string;
     named: boolean;
+    /** Its engine runs only while Clawtrate is open on the computer, as it last said. */
+    withApp?: boolean;
     host: string;
     name: string;
     engineId?: string;
-    forget(replacement?: EngineSession, saved?: () => void): Promise<void>;
+    forget(replacement?: EngineSession, saved?: (session: EngineSession) => void): Promise<void>;
   };
   machines?: Store<readonly Runtime[]>;
   send: <C extends BridgeCommand>(
@@ -105,6 +107,8 @@ export type Runtime = {
   readOn: (items: readonly TranscriptItem[]) => ShownStamp;
   /** Offer a file in the system's share sheet (`host/share.ts`). */
   shareFile: ShareFile;
+  /** iOS has adding to Photos off for the app. Asks nothing. */
+  photosOff: () => boolean;
   previews: DocumentPreviews;
   inlinePictures: ReturnType<typeof createInlinePictures>;
   /** The device switches' saves, kept while the app runs (`switch-saves.ts`). */
@@ -383,18 +387,23 @@ function createRuntime(
   // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`), and
   // a Wi-Fi session's way there with each welcome (`keepWay`).
   let keptName = joined && keptMachine(READS_STORE, scope!);
+  let withApp = joined !== null && keptWithApp(READS_STORE, scope!);
   let welcomes = client.state.connection.hello;
   if (engine && joined)
     client.store.subscribe(() => {
       const { status, gatewayName, hello } = client.state.connection;
       if (ended || status !== "connected") return;
+      const was = withApp;
       if (hello !== welcomes) {
         welcomes = hello;
         keepWay(engine.lan);
+        withApp = engine.withApp;
       }
-      if (!gatewayName || gatewayName === keptName) return;
-      keptName = gatewayName;
-      keepMachine(READS_STORE, scope!, gatewayName);
+      // A welcome may leave the computer out: what it says is then kept with the last name.
+      const name = gatewayName ?? keptName;
+      if (!name || (name === keptName && withApp === was)) return;
+      keptName = name;
+      keepMachine(READS_STORE, scope!, name, withApp);
     });
   // A fresh code for the same engine replaces just its old session.
   const join: EngineJoin = {
@@ -402,7 +411,7 @@ function createRuntime(
     deviceModel: ios.deviceModel,
     loopback: ios.simulator,
     learn: (code) => secrets.learn(ENGINE_CODE, code),
-    joined: async (at, device, name, engineId, pin, saved) => {
+    joined: async (at, device, name, engineId, pin, saved, said) => {
       const next = {
         host: at,
         id: device.id,
@@ -417,9 +426,16 @@ function createRuntime(
           (each) =>
             (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) === engineId,
         );
-      if (previous) return previous.engineSession!.forget(next, saved);
+      // The app's own engine can close before the session's first welcome: its name is kept now.
+      const keep = (session: EngineSession) => {
+        saved();
+        const under = sessionScope(session);
+        const computer = said.computer ?? keptMachine(READS_STORE, under);
+        if (computer) keepMachine(READS_STORE, under, computer, said.withApp);
+      };
+      if (previous) return previous.engineSession!.forget(next, keep);
       await ios.engineSessions.save(next);
-      saved();
+      keep(next);
       addMachine(ios, next, ended ? shown : undefined);
     },
   };
@@ -577,6 +593,9 @@ function createRuntime(
           get named() {
             return keptName !== null;
           },
+          get withApp() {
+            return withApp;
+          },
           get host() {
             return wifi?.kept.host ?? joined.host;
           },
@@ -592,7 +611,7 @@ function createRuntime(
                 if (next.kept)
                   await Promise.all([drafts.saveBeforePairing(), openApps.saveBeforePairing()]);
                 await ios.engineSessions.save(next, joined);
-                saved?.();
+                saved?.(next);
               });
               // A late answer on the old connection must not overwrite the new session's work.
               await Promise.all([drafts.handOver(), openApps.handOver()]);
@@ -619,6 +638,7 @@ function createRuntime(
     redactExcerpt: secrets.excerpt,
     readOn: reads.of,
     shareFile,
+    photosOff: ios.photosOff,
     previews,
     saves: createSwitchSaves(send, secrets.redact),
     drafts,

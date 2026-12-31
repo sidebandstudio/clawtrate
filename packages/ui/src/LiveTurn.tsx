@@ -46,12 +46,15 @@ import {
   type RunCheck,
 } from "./setup/run-sign-in.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
+import { OpenSettings } from "./settings-close.ts";
 import { GetHelpButton, useOpenHelp } from "./help-context.tsx";
 import {
   chatsOwnModel,
   echoesRunError,
   gatewayStamp,
   modelsThere,
+  newSendId,
+  unansweredSend,
   withModelsOf,
   type ComputerUseChange,
   isPersonsOwn,
@@ -206,7 +209,11 @@ export function OutgoingBubble({
       else if (!connected || message.carried === "waiting")
         caption = (
           <>
-            <span>Sends when reconnected</span>
+            <span>
+              {message.carried === "waiting"
+                ? ON_ITS_WAY_WORDS.unconfirmed
+                : "Sends when reconnected"}
+            </span>
             {goes && takeBack}
           </>
         );
@@ -638,6 +645,10 @@ function RunEndingCard({
   const bridge = useBridge();
   const announce = useAnnounce();
   const openHelp = useOpenHelp();
+  const openSettings = useContext(OpenSettings);
+  const continuing = useRef(false);
+  const [continued, setContinued] = useState(false);
+  const [continueError, setContinueError] = useState<string | null>(null);
   const { bots, connection, computerUseUndo, accounts, apps, ...programs } = useClawtrateSelector(
     (s) => ({
       bots: s.bots,
@@ -1647,8 +1658,83 @@ function RunEndingCard({
   // A refused model leads with Change model: the same one sent again is refused again.
   const tryFirst =
     !refused && !repeated && (cause?.kind === "other" || cause?.kind === "computer-use-timeout");
-  // A way that leads (a refused model) stays the card's first choice, not Try again or Run now.
-  const retryIsFirst = error.retryLeads && (tryFirst || ways.length === 0);
+  const timedOut = ending.kind === "turn-limit" && !run.retryGatewayChanged;
+  const mayChangeLimit = (now: typeof connection) =>
+    now.status === "connected" &&
+    !now.onlyReads &&
+    !now.cantSetTurnLimit &&
+    (!now.engine || now.canManage) &&
+    now.gatewayId === connection.gatewayId &&
+    now.target === connection.target;
+  const changeLimit = timedOut && openSettings && mayChangeLimit(connection);
+  // Continue is a new message, never a replay of the request or its attachments.
+  const goOn =
+    timedOut &&
+    connection?.engine === true &&
+    connection.canOperate &&
+    !connection.onlyReads &&
+    !elses &&
+    !askThere &&
+    !runNow &&
+    persons !== null &&
+    !run.sentAgain &&
+    !bot.missingFolder &&
+    !bot.needsSubscription &&
+    transcript.runs.at(-1)?.id === run.id;
+  const continueReply = async () => {
+    if (!goOn || continuing.current || retrying || behind || refusing) return;
+    const now = bridge.getState();
+    const live = now.transcripts[taskKey];
+    const latest = live?.runs.at(-1);
+    const task = now.tasksByBot[bot.id]?.find((each) => each.key === taskKey);
+    if (
+      !now.connection.engine ||
+      now.connection.gatewayId !== connection.gatewayId ||
+      now.connection.target !== connection.target ||
+      now.connection.status !== "connected" ||
+      !now.connection.canOperate ||
+      now.connection.onlyReads ||
+      !task ||
+      task.cantWrite ||
+      task.running ||
+      !now.bots.some(
+        (each) =>
+          each.id === bot.id &&
+          each.createdAt === bot.createdAt &&
+          !each.missingFolder &&
+          !each.needsSubscription &&
+          takesChats(each),
+      ) ||
+      !transcriptInSync(now.connection, live) ||
+      !latest ||
+      latest.id !== run.id ||
+      latest.sentAgain
+    ) {
+      setContinueError("This chat changed. Check the latest message before continuing.");
+      return;
+    }
+    continuing.current = true;
+    setContinueError(null);
+    setContinued(true);
+    try {
+      await bridge.invoke({
+        type: "sendMessage",
+        key: taskKey,
+        text: "Go on",
+        mode: "auto",
+        attachmentIds: [],
+        sendId: newSendId(),
+      });
+    } catch (error) {
+      // An unanswered send has its own row and may still arrive.
+      if (unansweredSend(error)) return;
+      continuing.current = false;
+      setContinued(false);
+      setContinueError(error instanceof Error ? error.message : String(error));
+    }
+  };
+  // A specific action leads the card when there is one.
+  const retryIsFirst = !goOn && error.retryLeads && (tryFirst || ways.length === 0);
   const wayButton = (way: (typeof ways)[number]) => (
     <button
       key={way}
@@ -1844,7 +1930,14 @@ function RunEndingCard({
       {updates && <AgentUpdate agent={binding?.provider} className="turn-error-reason" />}
       {tries && <SendsAll count={sendsAll} className="turn-error-reason" />}
       {runNow?.under}
-      {(resend ||
+      {continueError && (
+        <p className="turn-error-reason" role="alert">
+          {continueError}
+        </p>
+      )}
+      {(goOn ||
+        changeLimit ||
+        resend ||
         runNow?.button ||
         openRules ||
         showDetails ||
@@ -1857,6 +1950,31 @@ function RunEndingCard({
         <div className="turn-error-actions">
           {refusedAtLimit}
           {stoppedAtReset}
+          {goOn && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-variant="primary"
+              disabled={continued || retrying || behind || refusing}
+              onClick={() => void continueReply()}
+            >
+              Go on
+            </button>
+          )}
+          {changeLimit && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => {
+                if (mayChangeLimit(bridge.getState().connection))
+                  openSettings?.("general", false, "turn-limit");
+              }}
+            >
+              Change the limit
+            </button>
+          )}
           {connectAccount && (
             <button
               type="button"
@@ -1889,6 +2007,7 @@ function RunEndingCard({
               data-variant={retryIsFirst ? "primary" : undefined}
               disabled={
                 changingComputerUse ||
+                (goOn && continued) ||
                 retrying ||
                 behind ||
                 (Boolean(notRun) && (connection?.status !== "connected" || !connection.gatewayId))

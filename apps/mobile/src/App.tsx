@@ -149,7 +149,7 @@ import {
 } from "./navigation.ts";
 import { chatPane, panes, setupWindowInsets } from "./presentation/panes.ts";
 import { ENGINE_CODE_WORDS } from "./presentation/connect-words.ts";
-import { connectingMachine, phoneMachine } from "./presentation/gateway-state.ts";
+import { connectingMachine } from "./presentation/gateway-state.ts";
 import { SEARCH_SCREEN_WORDS, type SearchPlace } from "./presentation/search.ts";
 import type { ReadingPlace } from "./presentation/reading-place.ts";
 import type { MenuActions } from "./presentation/chat-menu.ts";
@@ -177,7 +177,7 @@ import {
   useRuntime,
   type Runtime,
 } from "./runtime.ts";
-import { machineLabel, useMachines } from "./machine.ts";
+import { endedMachineInside, machineInside, machineLabel, useMachines } from "./machine.ts";
 import { dismissSheet, showSheet } from "./system-sheet.ts";
 import { openedJson, whenFileCanOpen } from "./host/index.ts";
 import type { PickedFile } from "./host/pickers.ts";
@@ -702,7 +702,7 @@ function Screens({
     )
       return;
     warned.current = shortcut;
-    Alert.alert(`Can’t reach ${machineLabel(target)}.`, "The chat will open when it reconnects.");
+    Alert.alert(`Can’t reach ${machineInside(target)}.`, "The chat will open when it reconnects.");
   }, [shortcut, missing, multiple, target, runtime, engineView]);
   const tappedTo = missing
     ? HOME
@@ -889,7 +889,7 @@ function Screens({
       };
       if (waiting) {
         const computer = waiting.engineSession
-          ? machineLabel(waiting)
+          ? machineInside(waiting)
           : waiting.client.store.get().connection.computer;
         return showSheet(
           file,
@@ -950,7 +950,7 @@ function Screens({
         );
         return (
           <SessionEnded
-            computer={phoneMachine(connection, engineSession)}
+            computer={endedMachineInside(runtime)}
             onScan={() => setCodeSource("scan")}
             onAnother={other && (() => visitMachine(other, HOME))}
           />
@@ -2720,7 +2720,7 @@ export function App() {
       const lost = lostMachine.get();
       if (!lost) return;
       lostMachine.set(null);
-      const name = lost.redact(phoneMachine(lost.client.state.connection, lost.engineSession));
+      const name = endedMachineInside(lost);
       Alert.alert(ENGINE_CODE_WORDS.ended(name), ENGINE_CODE_WORDS.endedWhy, undefined, {
         userInterfaceStyle: theme.scheme,
       });

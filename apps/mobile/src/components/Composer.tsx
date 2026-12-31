@@ -1880,6 +1880,7 @@ export function Composer({
           view={attach.view}
           line={attach.line}
           onRemove={attach.remove}
+          onCameraAgain={attach.cameraAgain}
           onHeight={setAttachmentsHeight}
           reply={
             quotes.length > 0 ? (
