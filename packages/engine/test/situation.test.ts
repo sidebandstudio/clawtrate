@@ -209,9 +209,19 @@ describe("the text a bot's session starts with", () => {
     expect(held).not.toContain("with a command");
     const before = { now: 0, timeZone: "UTC", current: FACTS, told: undefined };
     expect(lines(buildTurnNote(before))).toContain(FIGURES_TEXT);
-    const heldNote = buildTurnNote({ ...before, runsCommands: false });
+    const heldNote = buildTurnNote({
+      ...before,
+      current: { ...FACTS, runsCommands: false },
+    });
     expect(lines(heldNote)).toContain(COPY_TEXT);
     expect(heldNote).not.toContain("with a command");
+  });
+
+  it("#8795: a conversation that goes on is told how to work figures out when it may run commands now", () => {
+    const note = (told: typeof FACTS & { runsCommands?: boolean }) =>
+      buildTurnNote({ now: 0, timeZone: "UTC", current: { ...FACTS, runsCommands: true }, told });
+    expect(lines(note({ ...FACTS, runsCommands: false }))).toContain(FIGURES_TEXT);
+    expect(note({ ...FACTS, runsCommands: true })).not.toContain(FIGURES_TEXT);
   });
 
   it("#6994: tells a bot to work out small sums itself, on each agent told to use a command for long ones", () => {

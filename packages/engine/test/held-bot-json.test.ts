@@ -464,8 +464,9 @@ it("#8612: a Slack message's files aren't fetched when the look finds another bo
   f.service.deliver(f.linkId, {
     files: [{ id: "F1", name: "plan.txt", type: "text/plain", size: 11 }],
   });
-  await soon(() => expect(f.service.links.has(f.linkId)).toBe(false));
-  expect(f.given()).toEqual({ grants: [], links: [] });
+  // The engine lets go of its row once the service has answered.
+  await soon(() => expect(f.given()).toEqual({ grants: [], links: [] }));
+  expect(f.service.links.has(f.linkId)).toBe(false);
   expect(fetched).toEqual([]);
 });
 
@@ -562,4 +563,18 @@ it("#8612: an answer that failed to post isn't sent again until bot.json can be 
   f.release();
   expect(await f.engine.call("again", { seq: 1 })).toEqual({ outcome: "posted" });
   expect(f.service.texts()).toEqual(["Done."]);
+});
+
+it("#8823: the owner's app is told that a bot's access is paused while bot.json can't be opened, and its grants stay", async () => {
+  const f = await setup();
+  const paused = () => (f.engine.shell().connections as { heldBots?: string[] }[])[0]!.heldBots;
+  expect(paused()).toBeUndefined();
+  f.hold();
+  await f.run();
+  await soon(() => expect(paused()).toEqual(["maple"]));
+  expect(f.given()).toEqual(kept(f.linkId));
+  f.release();
+  await f.run();
+  await soon(() => expect(paused()).toBeUndefined());
+  expect(f.given()).toEqual(kept(f.linkId));
 });

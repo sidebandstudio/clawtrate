@@ -470,7 +470,7 @@ export interface BotSetup {
   /**
    * The bot's `AGENTS.md` where its program loads it itself, not in that text. It does so only as it
    * starts, or on Codex as a conversation begins, so the engine reads it too: a change here opens a
-   * new session (`keyOf`), and one on Codex is told of it.
+   * new session (`keyOf`), where Claude Code reads it again, and one on Codex is told of it.
    */
   readonly loadedInstructions?: string;
   /** The parts of its own text not known now (`givenText`): a file there could not be read. */
@@ -514,7 +514,8 @@ export interface TurnRunnerOptions {
    * has left only once a look found that very one signed in. Without it, none is held to that. One
    * for which no paid plan was named is looked at again after a run on it failed.
    */
-  signIns?: Pick<AgentWork, "isSignedIn" | "lookAt"> & Partial<Pick<AgentWork, "lookAtUnpaid">>;
+  signIns?: Pick<AgentWork, "isSignedIn" | "lookAt"> &
+    Partial<Pick<AgentWork, "lookAtUnpaid" | "ran">>;
   /**
    * Undefined when the bot is gone; for a turn, given its task. With `current`, the engine's own
    * (`createBotResolver`): a setup it resolved is held to the record's settings for the bot now
@@ -1268,8 +1269,12 @@ interface Held {
    * own: its limits are kept nowhere here, and its usage marks none here.
    */
   readonly machine: string | undefined;
-  /** The bot's own text as a conversation on Codex has it (`givenText`). */
+  /** The bot's own text as a conversation on Codex or Claude Code has it (`givenText`). */
   text: GivenText | undefined;
+  /** The hashes of that in the start text its program was opened with. */
+  readonly startHash: string | undefined;
+  /** What that start text says of what can change. */
+  readonly startTold: Told | undefined;
   /** The hashes of that its conversation has: older ones until a turn that told of new ones answers. */
   given?: string | undefined;
   /**
@@ -1309,7 +1314,7 @@ interface Held {
   carriedTo?: string | undefined;
   sessionId: string | null;
   closeIdle?: (() => void) | undefined;
-  /** What the session was last told of what can change; nothing yet when it resumed a conversation. */
+  /** What its conversation was last told of what can change; nothing while that isn't known. */
   told?: Told | undefined;
   /** Ends the session's tool token. */
   revoke?: () => void;
@@ -1422,6 +1427,8 @@ interface Running {
   waitingSince?: number | undefined;
   /** How long it waited on a person before that: its time limit doesn't count it. */
   waited: number;
+  /** Its age as last looked at, which tells how long the computer slept since. */
+  agedAt: number;
   /** Tells the worker its lane waits on a person, or no longer does. */
   rest?: ((resting: boolean) => void) | undefined;
   /** The lines about the bot's skills said so far this turn. */
@@ -1519,6 +1526,7 @@ function newRunning(id: string, taskId: string): Running {
     stirred: false,
     waits: new Map(),
     waited: 0,
+    agedAt: 0,
     skillLines: 0,
     beside: new Set(),
     warnings: { said: 0, more: 0 },
@@ -1597,6 +1605,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * its conversation is opened again, and `close()` waits for all of them.
    */
   const ending = new Map<string, Promise<void>>();
+  /** By task: what its conversation was last told, for the session that next carries it on. */
+  const lastTold = new Map<string, { conversation: string; told: Told }>();
   /** Each bot's last step on its skills, until it has ended: `close()` stops and waits for them. */
   const linking = new Map<string, Promise<void>>();
   const unlinked = new Map<string, Map<string, Set<string>>>();
@@ -2259,6 +2269,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         void options.signIns?.lookAtUnpaid?.(subscriptionId).catch(() => {});
     }
     const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
+    const refused = failure?.kind === "not_signed_in";
+    const { startedAt } = turn;
+    if (here && sameAccount && startedAt !== undefined && (refused || status === "finished"))
+      options.signIns?.ran?.(session.subscription, { startedAt, refused });
     const all = failure?.kind === "usage_limit" && (!failure.free || hasOnlyFree(session?.agent));
     if (all && here && sameAccount) {
       commitAs(turn.taskId, `${turn.prefix}:out`, "subscription.out", {
@@ -2273,6 +2287,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     if (active.size === 0) stopLimitCheck();
     const held = turn.session;
+    // How much of a turn that didn't finish its conversation kept isn't known. Work from a private
+    // chat is told less than the task's own turns.
+    if (held?.ownFolder === undefined) {
+      if (status === "finished" && held?.sessionId && held.told?.others !== undefined)
+        lastTold.set(turn.taskId, { conversation: held.sessionId, told: held.told });
+      else lastTold.delete(turn.taskId);
+      // One that started may have what its note told, or not. Compacted meanwhile, it has its
+      // start text's.
+      if (status !== "finished" && held !== undefined && held.told === turn.told)
+        held.told = undefined;
+    }
     if (held?.ownFolder !== undefined) void closeSession(turn.taskId, held);
     else if (held !== undefined && sessions.get(turn.taskId) === held) {
       held.closeIdle = clock.after(SESSION_IDLE_MS, () => void closeSession(turn.taskId, held));
@@ -2538,7 +2563,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   /**
    * Runs `save`, a write of the notes `saved` to the bot's memory by a call of the task's session
-   * granted `calls`. A conversation on Codex that had its memory as it was then has it as saved
+   * granted `calls`. A conversation that had its memory as it was then has it as saved
    * (`givenSaved`), so the bot isn't told its own save back (#4728). When the memory is full, it goes
    * on in its session too, on any program: each save there also moves an older note out.
    */
@@ -2687,9 +2712,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const waits = asks && !turn.stirred && others <= unknown.length;
     const since = turn.waitingSince;
     if (turn.age && waits !== (since !== undefined)) {
-      if (since === undefined) turn.waitingSince = turn.age();
+      const age = ageOf(turn, turn.age);
+      if (since === undefined) turn.waitingSince = age;
       else {
-        const age = turn.age();
         turn.waited += age - since;
         turn.waitingSince = undefined;
         if (near && !turn.ended && !turn.limitReached)
@@ -2721,6 +2746,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return blocked;
     });
 
+  /**
+   * The turn's age now. Two looks much further apart than the checks are of a computer that slept,
+   * when nobody worked: that goes with what it waited, unless it waits, which leaves it out already.
+   */
+  const ageOf = (turn: Running, read: () => number): number => {
+    const age = read();
+    const since = age - turn.agedAt;
+    if (turn.waitingSince === undefined && since >= 2 * TURN_LIMIT_CHECK_MS)
+      turn.waited += since - TURN_LIMIT_CHECK_MS;
+    turn.agedAt = age;
+    return age;
+  };
+
   const showLimit = (turn: Running, left: number) => {
     const says = turn.waitingSince === undefined && !turn.stopRequested;
     const soon = says && left > 0 && left <= LIMIT_SAID_FROM_MS;
@@ -2728,14 +2766,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
   /**
    * Stops each running turn whose age by the clock is past the engine's limit as it is now: the
-   * whole run from when it began, time the computer slept included, but for the time it waited on
-   * a person's answer.
+   * whole run from when it began, but for the time it waited on a person's answer and the time the
+   * computer slept.
    */
   const checkLimits = (): void => {
     const limit = record.view((state) => state.settings().turnLimitMinutes) * 60_000;
     for (const turn of [...active.values()]) {
       if (turn.ended || turn.limitReached || !turn.age) continue;
-      const left = limit - ((turn.waitingSince ?? turn.age()) - turn.waited);
+      const age = ageOf(turn, turn.age);
+      const left = limit - ((turn.waitingSince ?? age) - turn.waited);
       showLimit(turn, left);
       if (left > 0) continue;
       turn.limitReached = true;
@@ -2746,9 +2785,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
   /**
-   * The check, every `TURN_LIMIT_CHECK_MS` while a turn runs, as the check-in scheduler ticks: a
-   * timer does not count time asleep, so the clock is read each time. It stops with the last
-   * turn and lives only in this process.
+   * The check, every `TURN_LIMIT_CHECK_MS` while a turn runs, as the check-in scheduler ticks. It
+   * stops with the last turn and lives only in this process.
    */
   let cancelLimitCheck: (() => void) | undefined;
   const watchLimits = (): void => {
@@ -3016,17 +3054,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // its first reply. One report a session carries a model, whichever process says it first, so
     // the record keeps one through resumes and restarts.
     const again = id === held.sessionId;
-    if (again && event.model === undefined) return;
+    // The summary may lack what it was told or saved since it opened: only its start text is sure.
+    const compacted = again && event.compacted === true;
+    if (compacted) held.told = held.startTold;
+    if (again && event.model === undefined && (!compacted || held.given === held.startHash)) return;
     held.sessionId = id;
     // Another conversation than the one it asked for began with the start text of now.
-    if (!again) held.given = held.text?.hash;
+    if (!again || compacted) held.given = held.startHash;
     const isNew = !again && (held.gone || held.moved || (held.fresh && held.carries));
     // Kept before the conversation is the task's: a restart never goes on with it unaware.
     if (isNew && held.carries && !held.tookHistory) {
       commitAs(taskId, owedHistoryId(taskId, id), "turn.history.owed", { taskId });
     }
-    const key =
-      model === undefined
+    const key = compacted
+      ? `session-compacted:${randomUUID()}`
+      : model === undefined
         ? `session:${taskId}:${held.subscription}:${id}`
         : `session-model:${taskId}:${id}`;
     commitAs(taskId, key, "turn.session", {
@@ -3485,12 +3527,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     bot: BotSetup,
     adapter: AgentAdapter | undefined,
     machine: string | undefined,
-    resumed: boolean,
   ) => {
     // An agent that asks as its own settings say is given no mode, and its start text names none.
     const ownPermissions = adapter?.capabilities().ownPermissions === true;
     const { permissions: _permissions, ...unmoded } = bot;
-    return situation?.start(task, ownPermissions ? unmoded : bot, machine, resumed);
+    return situation?.start(task, ownPermissions ? unmoded : bot, machine);
   };
 
   // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
@@ -3516,9 +3557,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const reskilled =
       skills !== undefined && (kept.skills === undefined || skillsChanged(kept.skills, skills));
     // A session belongs to the folder it was opened in: another confirmed in its place opens anew.
+    // So does another sign-in there: a program that runs goes on with the one it started on.
     return (
       kept.key === keyOf(bot, machine) &&
       kept.home === confirmedHome(bot) &&
+      (machine !== undefined || kept.account === limitReads?.account(kept.subscription)) &&
       !drops(kept.choice, choice) &&
       !remodel &&
       !reskilled &&
@@ -3553,7 +3596,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         !conversationGoesOn(bot.home !== undefined, saved.made, openedIn));
     const resume = moved ? null : earlier;
     const given = resume === null ? text?.hash : (saved.given ?? undefined);
-    return { saved, subscription, moved, resume, text, given };
+    const last = lastTold.get(task.id);
+    const told = resume !== null && last?.conversation === resume ? last.told : undefined;
+    return { saved, subscription, moved, resume, text, given, told };
   };
 
   /**
@@ -3645,7 +3690,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // What was read before the wait may be of a folder replaced and confirmed meanwhile.
     checkHome(turn, bot);
     const openedIn = confirmedHome(bot);
-    const { saved, subscription, moved, resume, text, given } = carriedOn(
+    const { saved, subscription, moved, resume, text, given, told } = carriedOn(
       task,
       bot,
       adapter,
@@ -3655,7 +3700,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const onlyAnswers = bot.onlyAnswers !== undefined;
     const ownPermissions = adapter.capabilities().ownPermissions === true;
     const elsewhere = worksElsewhere(machine);
-    const start = onlyAnswers ? undefined : startOf(task, bot, adapter, machine, resume !== null);
+    const start = onlyAnswers ? undefined : startOf(task, bot, adapter, machine);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session. Its calls of the engine's
     // tools are told to this session's turns alone.
@@ -3791,6 +3836,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           account,
           machine,
           text,
+          startHash: text?.hash,
+          startTold: start?.told,
           given,
           unconfirmed: 0,
           moved,
@@ -3814,8 +3861,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ran: granted?.ran,
         };
         if (granted !== undefined) kept.revoke = granted.revoke;
-        // A resumed conversation keeps what it was told when it began: it is told everything again.
-        if (!resume) kept.told = start?.told;
+        // A resumed conversation has what it was told. After a restart of the engine, or a turn
+        // that didn't finish, that isn't known: it is told everything again.
+        kept.told = resume ? told : start?.told;
         held = kept;
         sessions.set(task.id, kept);
         session.subscribe((event) => onEvent(task.id, kept, event));
@@ -4289,6 +4337,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
     turn.age = turnAge(clock, turn.startedAt);
+    turn.agedAt = turn.age();
     watchLimits();
     // A brief routine's run: what it may read is frozen as its turn begins, before its session
     // opens, so nothing that happens while it opens can widen it.
@@ -5129,6 +5178,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     const held = sessions.get(taskId);
     if (held !== undefined) void closeSession(taskId, held);
+    lastTold.delete(taskId);
     // What waited to be written of it goes with it.
     saveNow(taskId);
   });
@@ -5171,8 +5221,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const adapter = bot && agents.get(bot.agent);
       const machine = record.view((state) => state.bot(task.botId)?.worksOn) ?? undefined;
       if (bot === undefined || adapter === undefined || !situation) return undefined;
-      // As `sessionFor` decides, opening nothing: a session kept goes on from what it was told; a
-      // resumed one was told nothing, so its note tells everything; a new one, since its start.
+      // As `sessionFor` decides, opening nothing: a session kept or resumed goes on from what its
+      // conversation was told; a new one, since its start.
       const kept = sessions.get(task.id);
       const { choice } = choiceFor(task, bot, modelsOf(bot));
       const skillsNow = kept && marksOf(machine, readSkills(task.botId));
@@ -5180,11 +5230,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         kept !== undefined && keeps(kept, bot, adapter, choice, machine, skillsNow)
           ? kept
           : carriedOn(task, bot, adapter, confirmedHome(bot), machine);
-      const resumed = "resume" in goesOn ? goesOn.resume !== null : goesOn.resumed;
-      const start = startOf(task, bot, adapter, machine, resumed);
+      const start = startOf(task, bot, adapter, machine);
       if (start === undefined) return undefined;
-      const told =
-        "resume" in goesOn ? (goesOn.resume === null ? start.told : undefined) : goesOn.told;
+      const told = "resume" in goesOn && goesOn.resume === null ? start.told : goesOn.told;
       const changed = changedText(goesOn.given, goesOn.text, profile);
       const note = situation.note(task, told, machine, title, changed);
       return { bot, parts: start.parts, note: note.context };

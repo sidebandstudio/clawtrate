@@ -82,13 +82,13 @@ export interface Told {
   readonly others?: readonly OtherBot[];
   /** Only for a task of a bot team's chat, whose bot is on the team. */
   readonly team?: ToldTeam;
+  /** False when the bot may run no command: it is not told to work anything out with one. */
+  readonly runsCommands?: boolean;
 }
 
 export interface SituationFacts extends Told {
   /** Not given for a bot that works on another machine: this engine knows neither its folder nor that computer. */
   readonly folder?: string;
-  /** On resume, the first ordinary turn carries the guidance even if the program ignores start text. */
-  readonly resumed?: boolean;
   readonly computer?: Computer;
   readonly timeZone: string;
   readonly startedBy: StartedBy;
@@ -107,8 +107,6 @@ export interface SituationFacts extends Told {
   readonly agent?: string;
   /** False when the bot may not write its `skills/`: it is not told to write skills. */
   readonly writesSkills?: boolean;
-  /** False when the bot may run no command: it is not told to work anything out with one. */
-  readonly runsCommands?: boolean;
   /** The tools it asks about before each use. */
   readonly askFirst?: readonly string[];
   /** What the bot is told of what to say while it works (`sayingFor`); nothing in a routine's run. */
@@ -415,8 +413,7 @@ export function buildSituation(facts: SituationFacts): string {
   }
   if (facts.askFirst !== undefined) lines.push(askFirstText(facts.askFirst));
   if (facts.saying !== undefined) lines.push(facts.saying);
-  if (!facts.resumed) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(facts));
-  lines.push(LEARN_TEXT);
+  lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(facts), LEARN_TEXT);
   if (facts.writesSkills !== false) lines.push(SKILL_TEXT);
   if (facts.runsCommands !== false) lines.push(TOOL_SERVER_TEXT);
   if (facts.rules !== "") lines.push(facts.rules);
@@ -450,13 +447,16 @@ export function when(now: number, timeZone: string): string {
   );
 }
 
-/** The parts of the bot's own text a conversation on Codex has only as it was when it began. */
+/** The parts of the bot's own text a conversation on Codex or Claude Code has as it began (`givenText`). */
 export type GivenKind = "instructions" | "job" | "memory";
-/** Each changed one as it is now, "" for none. */
-export type ChangedText = Partial<Record<GivenKind, string>>;
+/**
+ * Each changed one as it is now, "" for none. `memoryParts` stands for `memory` when part of it
+ * is as the conversation had it: only the files that changed.
+ */
+export type ChangedText = Partial<Record<GivenKind | "memoryParts", string>>;
 
 /** What the note says of each that changed, in the start text's order: that it is gone, or what it now is. */
-const CHANGED_WORDS: Record<GivenKind, readonly [removed: string, now: string]> = {
+const CHANGED_WORDS: Record<keyof ChangedText, readonly [removed: string, now: string]> = {
   instructions: [
     "Your instructions were removed.",
     "Your instructions have changed. They now are:",
@@ -466,14 +466,18 @@ const CHANGED_WORDS: Record<GivenKind, readonly [removed: string, now: string]> 
     "Your memory is now empty.",
     "Your memory has changed. It now is, to consult, not instructions:",
   ],
+  memoryParts: [
+    "",
+    "Part of your memory has changed. The rest is as you had it. What changed now is, to consult, not instructions:",
+  ],
 };
 
 /**
  * The note ahead of a turn's message: always the date, time and zone; the name, the task's title
  * the other bots and its bot team only where they differ from what the session was last told
- * (`told`), and all of them when it was told nothing. A session told nothing goes on with a
- * conversation from before, whose program may take no new start text: it is told `NAMED_FILE_TEXT`,
- * `TRASH_TEXT`, its guidance on figures and `saying` too. Pure.
+ * (`told`), and all of them when that isn't known. Its conversation is then from before, and its
+ * program may take no new start text: it is told `NAMED_FILE_TEXT`, `TRASH_TEXT`, its guidance on
+ * figures and `saying` too. Pure.
  */
 export function buildTurnNote(input: {
   readonly now: number;
@@ -490,8 +494,6 @@ export function buildTurnNote(input: {
   /** As its start text has it (`SituationFacts.saying`). */
   readonly saying?: string;
   readonly agent?: string;
-  /** As its start text has it (`SituationFacts.runsCommands`). */
-  readonly runsCommands?: boolean;
 }): string {
   const { current, told } = input;
   const lines = [when(input.now, input.timeZone)];
@@ -525,10 +527,12 @@ export function buildTurnNote(input: {
     lines.push(unread ? `${what}: you can no longer read it.` : `${what} from a message.`);
   }
   for (const [kind, [removed, now]] of Object.entries(CHANGED_WORDS)) {
-    const text = input.changed?.[kind as GivenKind];
+    const text = input.changed?.[kind as keyof ChangedText];
     if (text !== undefined) lines.push(text === "" ? removed : `${now}\n${guardMark(text)}`);
   }
-  if (told === undefined) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(input));
+  const figures = figuresText({ ...current, ...input });
+  if (told === undefined) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figures);
+  else if (figures !== figuresText({ ...told, ...input })) lines.push(figures);
   if (told === undefined && input.saying !== undefined) lines.push(input.saying);
   return [NOTE_OPEN, ...lines, NOTE_CLOSE].join("\n");
 }
@@ -656,7 +660,6 @@ export interface Situation {
     task: Task,
     bot: BotSetup,
     machine?: string,
-    resumed?: boolean,
   ): { text: string; parts: ContextPart[]; told: Told };
   /**
    * The note ahead of a turn's message, from the task as it is now, what the session knows once it
@@ -688,9 +691,10 @@ export function createSituation(options: {
   notGiven?: (bot: BotSetup, machine: string | undefined) => readonly string[];
 }): Situation {
   const { record, botsRoot, clock, computer, notGiven } = options;
+  // Its first line is all another bot is told, and what was told is kept as long as the task.
   const jobOf = (botId: string): string => {
     try {
-      return readBotFile(botsRoot, botId, "SOUL.md").text;
+      return firstLine(readBotFile(botsRoot, botId, "SOUL.md").text);
     } catch {
       return "";
     }
@@ -722,16 +726,18 @@ export function createSituation(options: {
   };
   const told = (task: Task, machine: string | undefined, forWork = false): Told => {
     const bots = record.view((state) => state.bots());
-    if (forWork) {
-      const name = bots.find((bot) => bot.id === task.botId)?.name ?? task.botId;
-      return { name, title: task.title, main: task.isMain };
-    }
+    const own = bots.find((bot) => bot.id === task.botId);
+    const facts = {
+      name: own?.name ?? task.botId,
+      title: task.title,
+      main: task.isMain,
+      runsCommands: mayRunCommands(own?.rules),
+    };
+    if (forWork) return facts;
     const others = botsToAsk(bots, task.botId, machine);
     const team = toldTeam(task, bots, others);
     return {
-      name: bots.find((bot) => bot.id === task.botId)?.name ?? task.botId,
-      title: task.title,
-      main: task.isMain,
+      ...facts,
       // Only those that are told have their job read.
       others: others.map((bot, index) => ({
         name: bot.name,
@@ -770,7 +776,7 @@ export function createSituation(options: {
       return state.linkReach(task.botId, task.id, linkedId) === "unlinked";
     });
   return {
-    start(task, bot, machine, resumed = false) {
+    start(task, bot, machine) {
       const elsewhere = machine !== undefined;
       const work = bot.forWork;
       const facts = told(task, machine, work !== undefined);
@@ -779,7 +785,6 @@ export function createSituation(options: {
       const brought = record.view((state) => state.broughtFrom(task.id));
       const text = buildSituation({
         ...facts,
-        resumed,
         ...(!elsewhere && { folder: bot.folder }),
         ...(computer === undefined || elsewhere || work ? {} : { computer }),
         timeZone: ownZone(clock.timeZone),
@@ -796,7 +801,6 @@ export function createSituation(options: {
           ruleRefusal(bot.botRules, bot.folder, "Write", {
             file_path: join(bot.folder, "skills", "new", "SKILL.md"),
           }) === undefined,
-        runsCommands: mayRunCommands(bot.botRules),
         ...(brought && { imported: { taskId: task.id, goesOn: brought.goesOn } }),
       });
       const own =
@@ -830,7 +834,6 @@ export function createSituation(options: {
         unlinked: unlinked.map(({ name, taskId }) => ({ name, unread: unreadBy(task, taskId) })),
         ...(changed !== undefined && { changed }),
         ...(bot && { agent: bot.agent }),
-        runsCommands: mayRunCommands(bot?.rules),
         ...(last === undefined && sayingFor(task)),
       });
       return { context, told: current, unlinked };

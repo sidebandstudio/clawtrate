@@ -1939,6 +1939,7 @@ export const Rail = memo(function Rail({
     const shown = listedOn();
     const choice = selection.choice.current;
     const wasOpen = selection.task?.key === task.key;
+    const wasUnread = isUnread(task, selection.unreadSeen);
     const act = async (stop: boolean) => {
       setSettling((current) => new Set(current).add(task.key));
       const stays = leavesHere(shown.gatewayId, [task.key]);
@@ -1965,7 +1966,8 @@ export const Rail = memo(function Rail({
           label: UNDO_SETTLE,
           undo: true,
           // The task that was open opens again.
-          onSelect: () => restore({ key: task.key, title, botId: bot.id }, wasOpen),
+          onSelect: () =>
+            restore({ key: task.key, title, botId: bot.id }, wasOpen, wasUnread ? task : null),
         },
         // Reopened somewhere else, from Search or Settled, it is listed again: nothing to undo.
         still: () => !bridge.getState().tasksByBot[bot.id]?.some((other) => other.key === task.key),
@@ -2165,10 +2167,14 @@ export const Rail = memo(function Rail({
     );
   };
 
-  /** Reopen a settled task (the engine's restore): `open` opens its conversation too. */
+  /**
+   * Reopen a settled task (the engine's restore): `open` opens its conversation too. The engine
+   * reads a task it settles, so Undo marks the one that was `unread` again.
+   */
   const restore = (
     task: Pick<ArchivedTask, "key" | "title" | "botId"> & { archivedAt?: number | null },
     open = false,
+    unread: Task | null = null,
   ) => {
     notSettling(task.key);
     const stillHere = captureChat();
@@ -2177,6 +2183,7 @@ export const Rail = memo(function Rail({
       haptic("return");
       goneFromArchive(task);
       setAnnouncement(TASK_SAID.restored(task.title));
+      if (unread) mark(unread, true);
       if (!stillHere()) return;
       if (open) openTask(task.botId, task.key);
       setFocusTask({ key: task.key, bot: task.botId });

@@ -20,6 +20,7 @@ import {
   turnText,
   TURN_MEMORY_MAX_BYTES,
   TURN_MEMORY_SHARE_BYTES,
+  writeBotFile,
 } from "../src/bots/index.ts";
 import { EVENT_RETENTION_MS } from "../src/log.ts";
 import {
@@ -27,6 +28,7 @@ import {
   changeItem,
   editItem,
   forget,
+  landedNotes,
   listMemory,
   memoryChange,
   placeChange,
@@ -58,10 +60,16 @@ vi.mock("node:fs", async (actual) => {
 
 /** Runs just before each write of a bot's file, by its name: how a test changes a file meanwhile. */
 const writing = vi.hoisted(() => ({ before: undefined as ((name: string) => void) | undefined }));
+/** The bot's file that can't be read for now, by its name. */
+const unread = vi.hoisted(() => ({ name: undefined as string | undefined }));
 vi.mock("../src/bots/index.ts", async (actual) => {
   const real = await actual<typeof Bots>();
   return {
     ...real,
+    readBotFile: (...args: Parameters<typeof real.readBotFile>) => {
+      if (args[2] === unread.name) throw Object.assign(new Error("File in use"), { code: "EBUSY" });
+      return real.readBotFile(...args);
+    },
     writeBotFile: (...args: Parameters<typeof real.writeBotFile>) => {
       writing.before?.(args[2]);
       return real.writeBotFile(...args);
@@ -277,6 +285,87 @@ describe("memory edge cases", () => {
     expect(record.memoryRows().kept(`bot/${id}/memory/tasks/${TASK}.md`).size).toBe(0);
     expect(listMemory(place, id).items).toEqual([]);
   });
+
+  it("#6377: a bot's save to its task's notes is refused once the task is deleted, and writes no file", () => {
+    const { place, record, botsRoot, id } = setUp();
+    remember(place, id, TASK, "task", "The hotel is by the lake.", PLANNER, 100);
+    const stop = watchMemory(place, () => 200);
+    record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 200 });
+    const notes = join(botsRoot, id, "memory", "tasks", `${TASK}.md`);
+    expect(existsSync(notes)).toBe(false);
+    expect(() =>
+      remember(place, id, TASK, "task", "The train leaves at nine.", PLANNER, 300),
+    ).toThrow("this task was deleted, and its notes with it");
+    expect(existsSync(notes)).toBe(false);
+    // Its other scopes stay open to it.
+    remember(place, id, TASK, "bot", "Likes trains.", PLANNER, 300);
+    expect(items(place, id).map(({ text }) => text)).toEqual(["Likes trains."]);
+    stop();
+  });
+
+  const HOTEL = "The hotel is by the lake.";
+  it.each([
+    ["forget", (place, id) => forget(place, id, TASK, "task", HOTEL, PLANNER, 300)],
+    [
+      "replace_memory",
+      (place, id) => replace(place, id, TASK, "task", HOTEL, "It has no pool.", PLANNER, 300),
+    ],
+  ] as [string, (place: ReturnType<typeof setUp>["place"], id: string) => unknown][])(
+    "#6377: a bot's late %s changes neither the held notes of its deleted task, nor a person's file under their name, nor the archive",
+    (_tool, late) => {
+      const { place, record, botsRoot, id } = setUp();
+      remember(place, id, TASK, "task", HOTEL, PLANNER, 100);
+      const stop = watchMemory(place, () => 200);
+      const name = `memory/tasks/${TASK}.md`;
+      const notes = join(botsRoot, id, name);
+      held.path = notes;
+      try {
+        record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 200 });
+      } finally {
+        held.path = undefined;
+        stop();
+      }
+      const text = `- ${HOTEL}\n`;
+      const refused = () => {
+        expect(() => late(place, id)).toThrow("this task was deleted, and its notes with it");
+        expect(readFileSync(notes, "utf8")).toBe(text);
+        expect(existsSync(join(botsRoot, id, "archive", "memory.md"))).toBe(false);
+      };
+      refused();
+      // The next start still knows the file, and removes it.
+      watchMemory(place, () => 400)();
+      expect(existsSync(notes)).toBe(false);
+      writtenByPerson(place, id, name, text, 500, () => writeFileSync(notes, text));
+      refused();
+    },
+  );
+
+  it.each([
+    ["go", false],
+    ["stay when a person put another file in their place", true],
+  ])(
+    "#6377: notes a move wrote that can't be read right after, of a chat deleted as the engine stops, %s when it starts again",
+    (_what, replaced) => {
+      const { place, record, botsRoot, id } = setUp();
+      const name = `memory/tasks/${TASK}.md`;
+      const notes = join(botsRoot, id, name);
+      const text = "- The launch is on Friday.\n";
+      unread.name = name;
+      try {
+        writeBotFile(botsRoot, id, name, text, null);
+        landedNotes(place, id, TASK, text, 100);
+      } finally {
+        unread.name = undefined;
+      }
+      record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 200 });
+      if (replaced) {
+        unlinkSync(notes);
+        writeFileSync(notes, "- My own list.\n");
+      }
+      watchMemory(place, () => 300)();
+      expect(existsSync(notes)).toBe(replaced);
+    },
+  );
 
   it("#3546: notes of a task deleted while the engine was stopped go when it starts again", () => {
     const { place, record, botsRoot, id } = setUp();

@@ -415,6 +415,23 @@ export function takeIn(place: MemoryPlace, botId: string, path: string): void {
   }
 }
 
+/**
+ * Keeps a chat's notes as known from the write a move just made of them: a start then removes that
+ * very file when the chat was deleted right before the engine stopped.
+ */
+export function landedNotes(
+  place: MemoryPlace,
+  botId: string,
+  taskId: string,
+  text: string,
+  at: number,
+): void {
+  const file = notesOf(taskId);
+  if (file === undefined) return;
+  const identity = savedNotes(place, botId, file);
+  place.record.memoryRows().seen(keyOf(botId, file), text, at, undefined, identity);
+}
+
 /** Refuses a change of the notes of a chat that isn't theirs who asks (`cantNote`). */
 function heldNotes(place: MemoryPlace, { taskId }: MemoryFile): void {
   const why = taskId === undefined ? undefined : place.cantNote?.(taskId);
@@ -480,6 +497,21 @@ const refuseNotes = (): never => {
   throw new BotError("invalid", "this task's id cannot name a notes file");
 };
 
+/**
+ * Refuses a bot's own change of its task's notes once the task is deleted, as a call can still come
+ * for a moment. What is under their name then goes with the task, or is a person's own file.
+ */
+function heldToTask(
+  place: MemoryPlace,
+  scope: MemoryScope,
+  taskId: string,
+  { by }: MemorySource,
+): void {
+  if (scope !== "task" || by !== "bot") return;
+  if (place.record.view((state) => state.task(taskId)) === undefined)
+    throw new BotError("not-found", "this task was deleted, and its notes with it");
+}
+
 /** The file a scope's new item goes to: the profile, `MEMORY.md`, or the task's notes. */
 function fileFor(scope: MemoryScope, taskId: string): MemoryFile {
   if (scope === "personal") return PROFILE;
@@ -507,6 +539,7 @@ export function remember(
   const reference = source.by === "person" && source.from !== undefined;
   const line = reference ? typedBody(text) : itemText(text);
   const file = fileFor(scope, taskId);
+  heldToTask(place, scope, taskId, source);
   let saved = { text: line, existed: false };
   change(
     place,
@@ -1074,6 +1107,7 @@ export function forget(
   row?: string,
 ): { text: string; id: string } | undefined {
   const files = scope === "bot" ? [...BOT_FILES].reverse() : [fileFor(scope, taskId)];
+  heldToTask(place, scope, taskId, source);
   // The very item in any of the files comes before one that only reads the same on one line.
   const looks = [true, false].flatMap((exact) => files.map((file) => ({ file, exact })));
   for (const { file, exact } of looks) {
@@ -1297,6 +1331,7 @@ export function replace(
 ): { was: string; text: string; id?: string; reads?: string } | undefined {
   const line = itemText(text);
   const files = scope === "bot" ? [...BOT_FILES].reverse() : [fileFor(scope, taskId)];
+  heldToTask(place, scope, taskId, source);
   // As `forget` looks: the very item first.
   const looks = [true, false].flatMap((exact) => files.map((file) => ({ file, exact })));
   let current: string | undefined;

@@ -188,11 +188,13 @@ export function EngineUpdate({ runtime, onClose }: { runtime: Runtime; onClose: 
   const { connection, engineUpdate } = state;
   const connected = connection.status === "connected";
   const press = (command: UpdatePress) => void send(command).catch(() => {});
+  const asked = updateAsked(engineUpdate);
+  // Again once an update that was asked for is cleared, as Cancel does: nothing else is known then.
   useEffect(() => {
-    if (!updateAsked(engineUpdate)) press({ type: "checkEngineUpdate" });
+    if (!asked) press({ type: "checkEngineUpdate" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const gone = !mayUpdateEngine(runtime, connection) || !(connected || updateAsked(engineUpdate));
+  }, [asked]);
+  const gone = !mayUpdateEngine(runtime, connection) || !(connected || asked);
   useEffect(() => {
     if (gone) onClose();
   }, [gone, onClose]);

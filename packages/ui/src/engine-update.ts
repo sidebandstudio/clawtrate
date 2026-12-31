@@ -14,10 +14,11 @@ import {
 import {
   ENGINE_REASONS,
   MAKE_ROOM,
-  UPDATE_BOT_WAIT_MINUTES,
   UPDATE_REASONS,
+  UPDATE_THE_APP,
   updateBackSaid,
   updateBusy,
+  updatedByApp,
   updateDiskFull,
   updateFileKept,
   updateInApp,
@@ -26,6 +27,7 @@ import {
   updateUnexpected,
   updateUnfinished,
   updateUnsupported,
+  updateWaits,
 } from "@clawtrate/engine/update-words";
 import { runsComputer } from "./access.ts";
 import { BACKGROUND_WORDS, onBackground } from "./background-engine.ts";
@@ -213,6 +215,13 @@ const tryAgain = (update: { ssh?: EngineUpdateSsh }, stops: boolean): EngineCard
 });
 
 /**
+ * After a check of the engine that the Clawtrate app there runs: it has no update of its own to
+ * check for, so what updates it is said, and not that the check failed.
+ */
+export const appUpdatesIt = (connection: ClawtrateState["connection"]): string =>
+  updatedByApp(` on ${machineName(connection)}`);
+
+/**
  * A check that failed: nobody asked for an update, and nothing was changed. What ended it is said
  * only where its reason is one of a check's own: the rest speak of a file or an update.
  */
@@ -220,10 +229,12 @@ const checkFailed = (
   { reason, detail }: Extract<EngineUpdateState, { phase: "failed" }>,
   connection: ClawtrateState["connection"],
 ): EngineCard => {
+  if (detail === "in-app")
+    return { title: appUpdatesIt(connection), line: UPDATE_THE_APP, actions: [] };
   const on = machineName(connection);
   const there = updatedElsewhere(connection);
   const line =
-    detail === "disk-full" || detail === "unfinished" || detail === "in-app"
+    detail === "disk-full" || detail === "unfinished"
       ? DETAILS[detail](on, undefined)
       : reason === "failed"
         ? undefined
@@ -339,8 +350,7 @@ export function engineCard(
         return {
           title: `Updating ${it ?? `the engine on ${on}`}…`,
           line: update.waitsForBots
-            ? `Waiting up to ${UPDATE_BOT_WAIT_MINUTES} minutes for runs to finish. The restart stops any runs still in progress.` +
-              (state.connection.status === "connected" ? " Update now stops them immediately." : "")
+            ? updateWaits(state.connection.status === "connected")
             : "Downloading and checking the new version.",
           ...(update.stopsBots && {
             still: it

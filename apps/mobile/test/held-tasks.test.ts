@@ -676,6 +676,31 @@ describe("the circle at a task's left (#3602)", () => {
     expect(made.chat.sent("task.restore")).toEqual([{ taskId: disk }]);
   });
 
+  it("#8882: Undo puts a settled chat back unread when it was, and read when it was read", async () => {
+    const made = await phone();
+    const { client } = made.chat.me;
+    const task = (key: string) =>
+      client.state.tasksByBot[made.chat.botId]?.find((each) => each.key === key);
+    const drawn = await draw(made);
+    await act(() =>
+      made.chat.me.apply({
+        ...{ type: "markTask", key: made.disk, unread: true, opened: false },
+        stamp: stamp(client),
+      }),
+    );
+    await settle(() => task(made.disk)?.unread === true);
+    expect(task(made.backups)?.unread).toBe(false);
+    for (const key of [made.backups, made.disk]) {
+      await press(one(drawn, `settle-${key}`));
+      await settle(() => all(drawn, `task-${key}`).length === 0);
+      await settle(() => all(drawn, "task-notice-restore").length === 1);
+      await press(one(drawn, "task-notice-restore"));
+      await settle(() => all(drawn, `task-${key}`).length === 1);
+    }
+    await settle(() => task(made.disk)?.unread === true);
+    expect(task(made.backups)?.unread).toBe(false);
+  });
+
   it("#3602: on a task with a run going it is the working ring, and a tap settles and stops nothing", async () => {
     const made = await phone({ running: ["disk"] });
     const drawn = await draw(made);
