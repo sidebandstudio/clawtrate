@@ -4760,6 +4760,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(screens && { pushWidgets: true as const, pushActivities: true as const }),
       routineRestore: true,
       sendsAtReset: true,
+      sendsRunAgain: true,
       ...(callsOn && { calls: true as const }),
       briefs: true,
       briefRoutines: true,
