@@ -135,6 +135,8 @@ export type ConnectionState = {
   routineRestore?: boolean;
   /** The engine can send a message again at its plan's reset (its welcome's `sendsAtReset`). */
   sendsAtReset?: boolean;
+  /** Try again takes along all the person said into a run (its welcome's `sendsRunAgain`). */
+  sendsRunAgain?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
   /**
@@ -1007,6 +1009,11 @@ export type Task = {
    * true only meanwhile.
    */
   loadsTools?: true;
+  /**
+   * On the engine, how many whole minutes are left before the time limit stops its run, as the
+   * engine counts them: present only in the last few, and not while the run waits for the person.
+   */
+  limitIn?: number;
   /**
    * On the engine, its bot has the engine's Mac: present and true only meanwhile, and only on a
    * connection that may watch it.

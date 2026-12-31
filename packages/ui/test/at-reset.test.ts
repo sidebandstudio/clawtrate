@@ -284,6 +284,39 @@ function paged(how: "sent-ahead" | "clock-back", withOrder = true) {
   return { transcript: transcriptOf(taskId, all, NOW, undefined, [], {}), runId };
 }
 
+describe("how many messages Try again sends", () => {
+  const on = { sendsRunAgain: true };
+  const broke = { message: "It broke.", kind: "process-ended" as const };
+  const cards: [string, Given][] = [
+    ["used-up card, for the reset", {}],
+    ["used-up card, once its bot moved", { other: "moved" }],
+    ["failed card", { run: { error: broke } }],
+    ["note of a restart", { run: { state: "stopped", error: null, restarted: true } }],
+  ];
+
+  it.each(cards)("#6185: stands by the button of the %s, for more than one", async (_, given) => {
+    const card = (sendsAgain?: number, engine: Partial<ConnectionState> = on) =>
+      drawn({ ...given, on: engine, run: { ...given.run, ...(sendsAgain && { sendsAgain }) } });
+    expect((await card(3)).words()).toContain("Try again sends all 3 messages from this run.");
+    expect((await card(2)).words()).toContain("Try again sends both messages from this run.");
+    expect((await card()).words().join(" ")).not.toContain("messages from this run");
+    // An engine from before sends the first alone.
+    expect((await card(3, {})).words().join(" ")).not.toContain("messages from this run");
+  });
+
+  it("#6185: isn't said while it waits, once it went again, or where nothing can be sent", async () => {
+    for (const given of [
+      { run: { atReset: { at: RESET, state: "waiting" as const } } },
+      { run: { error: broke, sentAgain: true as const } },
+      { run: { error: broke }, item: { sender: "bot" } },
+    ]) {
+      const card = await drawn({ ...given, on, run: { ...given.run, sendsAgain: 3 } });
+      expect(card.names()).not.toContain("Try again");
+      expect(card.words().join(" ")).not.toContain("messages from this run");
+    }
+  });
+});
+
 describe("a message sent again at its plan's reset", () => {
   it.each([
     ["was sent behind one that never began", () => paged("sent-ahead")],

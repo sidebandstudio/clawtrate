@@ -272,6 +272,7 @@ import { allBotsListed } from "./whole-lists.ts";
 import { addedInUse, onSavedMachine, useHeldChatLink, useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { openFoldsAround } from "./folds.ts";
+import { isMac } from "./shortcut-keys.ts";
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the
@@ -289,9 +290,6 @@ export function reloadCommand(
 /** "Show in chat" on a step the chat draws, and on one it doesn't. */
 const SHOWING_STEP = "Showing the step in the chat";
 const NOT_IN_CHAT = "This step isn't in the chat: it is not loaded here, or not kept.";
-
-/** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
-const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 
 /** Opens a bot's conversation, or one of its tasks with `words` for its message box. */
 export type OpenBot = (botId: string, task?: { key: string; words?: string | undefined }) => void;
@@ -777,6 +775,18 @@ export function Shell({
   const canOpenNewBot =
     ((interactive || multipleHomes) && makesBotsSomewhere(state)) || waitsForMark(state.connection);
   const [newBot, setNewBot] = useState<{ first: boolean; setUp?: AgentsPage["open"] } | null>(null);
+  const afterSubscription = useRef<{
+    first: boolean;
+    gateway: string | null;
+    home: typeof botHomeId;
+  } | null>(null);
+  useEffect(() => {
+    const back = afterSubscription.current;
+    if (!back || settingsShown) return;
+    afterSubscription.current = null;
+    if (back.gateway === state.connection.gatewayId && back.home === botHomeId)
+      setNewBot({ first: back.first });
+  }, [settingsShown, state.connection.gatewayId, botHomeId]);
   const [firstPromptedTarget, setFirstPromptedTarget] = useState<number | null>(null);
   const focusCreatedComposer = useRef<{ botId: string; target: number } | null>(null);
   /** Counts asks for that handoff, so one for the bot already open is taken too. */
@@ -3387,7 +3397,6 @@ export function Shell({
           onShowList={showList}
           onShowWaiting={showWaiting}
           onFold={() => foldKeys.current.fold()}
-          foldKeys={mac ? "⌘B" : "Ctrl+B"}
           top={railTop}
           aboveList={onePane && !settingsShown && copiedCard}
           botsPaused={state.engineCopied?.state !== undefined}
@@ -3414,7 +3423,6 @@ export function Shell({
           onOpenSettings={onOpenSettings}
           updating={updating}
           engineRestarting={state.engineUpdate?.phase === "restarting"}
-          settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={canOpenNewBot ? openNewBot : null}
           onDuplicateBot={
             makesHere
@@ -3450,11 +3458,9 @@ export function Shell({
           }
           appsOpen={apps !== null && !appChat}
           onOpenPalette={() => openPalette()}
-          paletteKeys={mac ? "⌘K" : "Ctrl+K"}
           inert={drawerOpen || appChatOver || inert || searchOpen || wideShown}
           interactive={interactive}
           sidebar={state.sidebar}
-          newTaskHint={info.kind === "desktop" ? "⌘T" : "⌥T"}
           settingsSlot={settingsShown ? setSettingsNav : null}
           onCloseSettings={onCloseSettings}
         />
@@ -3831,6 +3837,14 @@ export function Shell({
             setUp={newBot.setUp ?? null}
             canSetUp={interactive && engineAgents.length > 0}
             onClose={() => setNewBot(null)}
+            onSubscription={() => {
+              afterSubscription.current = {
+                first: newBot.first,
+                gateway: state.connection.gatewayId,
+                home: botHomeId,
+              };
+              setNewBot(null);
+            }}
             // A bot made on the plan, then undone: Delete bot… as anywhere, with its confirmation.
             onDeleteBot={(each) => {
               setNewBot(null);

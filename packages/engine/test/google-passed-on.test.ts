@@ -26,7 +26,7 @@ import type { Payload } from "../src/types.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { connected, FREE, LIST, PAID } from "./google-models-setup.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
-import { moveTo, otherComputer } from "./moved.ts";
+import { moveTo, otherComputer, removeUnfinished } from "./moved.ts";
 import { manualClock, serve } from "./socket.ts";
 
 /** What was read, which no bot on a model that may not is ever given. */
@@ -316,6 +316,7 @@ describe("a chat's mark", () => {
     await expect(moving).rejects.toThrow(MOVE_CHANGED);
     expect(parts).toContain("file");
     expect(parts).not.toContain("messages");
+    await removeUnfinished(record);
     const { chatOf } = await moveTo({ record, botsRoot, working: true }, from, "Mac");
     expect(record.view((state) => state.googleReadIn(chatOf("Read")))).toEqual(["calendar"]);
   });

@@ -40,6 +40,7 @@ import {
 import { bundleTrial, checkDesktopArtifact, trialOutput } from "./computer-desktop.ts";
 import { takeConnections } from "./connections.ts";
 import { checkHaptics, checkNotices } from "./haptics.ts";
+import { checkInstalledFiles } from "./installed-files.ts";
 import { checkMicrophone } from "./mac-sign.ts";
 import { OUTPUT_VARIABLE, packageOutput } from "./output.ts";
 import { checkMacSignature, signingPlan, signingProblems, signingSummary } from "./signing.ts";
@@ -160,6 +161,7 @@ export async function packageDesktop(
   };
   if (target === "win") {
     const output = packageOutput(env, APP_DIR);
+    checkInstalledFiles(join(output.path, "win-unpacked"));
     requireApps(
       join(output.path, "win-unpacked", "resources", "app.asar"),
       `${output.label}/win-unpacked`,

@@ -277,10 +277,10 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
   // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
   // alone and `onFullScreen` hears the window enter and leave full screen.
-  // On both, `chatOnScreen` says which chat is on screen, by its id, or none.
-  // Only on a Mac, `haptic` asks for a tap on the trackpad, `setUnsent` says whether the window
-  // holds anything unsent, and `macPermissions` reads whether macOS lets the app see and use the
-  // screen, and opens the page of each in System Settings. `draftCopy`, `draftsAre` and
+  // On both, `chatOnScreen` says which chat is on screen, by its id, or none, and `setUnsent` says
+  // what the window holds that a quit would lose.
+  // Only on a Mac, `haptic` asks for a tap on the trackpad, and `macPermissions` reads whether macOS
+  // lets the app see and use the screen, and opens the page of each in System Settings. `draftCopy`, `draftsAre` and
   // `draftsChanged` read and write the second copy of unsent messages, and `onDraftCopyState` hears
   // whether it could be written (#6853). `copiedTheme` reads the theme in it for the first picture
   // (#6863). Anything else here is a regression.
@@ -312,6 +312,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "onThermalState",
     "onWindowMenuKey",
     "openPicture",
+    "openTailscaleCertificates",
     "pasteSetupLink",
     "platform",
     "save",
@@ -322,7 +323,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "send",
     "setBackground",
     "setBadge",
-    ...(process.platform === "darwin" ? ["setUnsent"] : []),
+    ...(process.platform === "linux" ? [] : ["setUnsent"]),
     "showPicture",
     "storageWritten",
     "undoInPage",

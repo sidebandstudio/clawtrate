@@ -208,15 +208,20 @@ test("F-212: an item another editor changed meanwhile is refused, and the draft 
   const memory = await openMemory(page);
   const item = memory.getByRole("listitem").filter({ hasText: revised });
   await item.getByRole("button", { name: "Edit", exact: true }).click();
+  const editor = memory.getByLabel("Memory text");
+  await expect(editor).toHaveValue(revised);
+  await editor.fill("My unsaved draft.");
+  await expect(editor).toHaveValue("My unsaved draft.");
+  // Only now: the open page follows the file, and moves the form as it does. A fill halfway through
+  // that move types into a field that is gone.
   const newer = "Another editor saved this revision.";
   await seedWriteMemory(own.url, botId, "MEMORY.md", newer);
-  const editor = memory.getByLabel("Memory text");
-  await editor.fill("My unsaved draft.");
+  const changed = memory.getByRole("status").filter({ hasText: "changed while you were editing" });
+  await expect(changed).toBeVisible();
+  await expect(editor).toHaveValue("My unsaved draft.");
   await memory.getByRole("button", { name: "Save memory" }).click();
   await expect(memory.getByRole("alert")).toContainText("changed since it was listed");
-  await expect(
-    memory.getByRole("status").filter({ hasText: "changed while you were editing" }),
-  ).toBeVisible();
+  await expect(changed).toBeVisible();
   await expect(editor).toHaveValue("My unsaved draft.");
   expect(await memoryFile("MEMORY.md")).toBe(newer);
 });
@@ -263,9 +268,15 @@ test("#6382: Save keeps the link and a refused edit keeps the draft", async ({ p
   expect(await memoryFile("MEMORY.md")).toBe(read + rest);
 
   // Only the address changed elsewhere: that change stands, and the draft is there after a reload.
+  await editor.fill("Read my plan.");
+  await expect(editor).toHaveValue("Read my plan.");
   const elsewhere = read.replace("/plan)", "/plan-2)") + rest;
   await seedWriteMemory(own.url, botId, "MEMORY.md", elsewhere);
-  await editor.fill("Read my plan.");
+  // The form has moved to the list's head, with the draft in it.
+  await expect(
+    memory.getByRole("status").filter({ hasText: "changed while you were editing" }),
+  ).toBeVisible();
+  await expect(editor).toHaveValue("Read my plan.");
   await save.click();
   await expect(memory.getByRole("alert")).toContainText("changed since it was listed");
   await openMemory(page);
