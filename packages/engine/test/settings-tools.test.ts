@@ -509,7 +509,35 @@ describe("a bot's tools for Settings › Providers", () => {
     await s.run(listSubscriptions, {});
     expect(await s.run(setBotModel, { subscription: "codex", model: "default" })).toBe(
       "Ada now runs on Codex, with the model Codex picks. Codex is not signed in, so Ada can't " +
-        "answer until the person signs it in from Settings.",
+        "answer until the person signs it in.",
+    );
+  });
+
+  it("#8570: a move to a missing program says why the bot cannot answer without asking for sign-in", async () => {
+    const s = await settings();
+    s.canSign.add("codex");
+    s.asked();
+    const context = s.context();
+    const programs = context.programs!;
+    const result = await s.run(
+      setBotModel,
+      { subscription: "codex", model: "default" },
+      {
+        ...context,
+        ownerOnly: () => true,
+        programs: {
+          ...programs,
+          list: () =>
+            programs
+              .list()
+              .map((row) =>
+                row.agent === "codex" ? { ...row, state: "not-found" as const } : row,
+              ),
+        },
+      },
+    );
+    expect(result).toBe(
+      "Ada now runs on Codex, with the model Codex picks. Ada can't answer because Codex isn't installed on the bot's computer.",
     );
   });
 
@@ -540,6 +568,29 @@ describe("a bot's tools for Settings › Providers", () => {
     expect(s.record.view((state) => state.task(s.taskId))).toMatchObject({
       ...{ model: null, effort: null },
     });
+  });
+
+  it("#8890: set_bot_model says when the chat it was asked in keeps a model of its own", async () => {
+    const s = await settings({ claude: true, codex: true });
+    await s.run(listSubscriptions, {});
+    s.commit("task.model.set", { taskId: s.taskId, model: "sonnet", effort: "low" });
+    const kept =
+      " This task has its own model, sonnet (Sonnet), and its own effort, low, which it keeps: Ada's holds in its other tasks and new ones.";
+    const opus = { subscription: "claude", model: "opus" };
+    const changed = await s.run(setBotModel, opus);
+    expect(changed).toContain(kept);
+    expect(await s.run(setBotModel, opus)).toBe(
+      `Ada already runs on that: nothing changed.${kept}`,
+    );
+    s.commit("task.model.set", { taskId: s.taskId, model: null, effort: "low" });
+    expect(await s.run(setBotModel, { subscription: "claude", model: "sonnet" })).toContain(
+      " This task has its own effort, low, which it keeps:",
+    );
+    s.commit("task.model.set", { taskId: s.taskId, model: "sonnet", effort: null });
+    expect(await s.run(setBotModel, { ...opus, bot: "bo" })).not.toContain("This task");
+    expect(await s.run(setBotModel, { subscription: "codex", model: "gpt-b" })).not.toContain(
+      "This task",
+    );
   });
 
   it("#4093: set_bot_model takes default only where a turn runs with no model chosen", async () => {
@@ -727,7 +778,7 @@ describe("a bot adds a named subscription", () => {
     const id = String(/, id (\S+), /.exec(String(text))?.[1]);
     expect(text).toBe(
       `Added Codex\u00a0·\u00a0Side, id ${id}, in a new, empty folder Clawtrate made for it. It isn't ` +
-        "signed in yet: the person signs it in from Settings. No bot runs on it.",
+        "signed in yet: the person can press Sign in beside it if shown. No bot runs on it.",
     );
     // The one write, as Settings' Add sends it, but with the bot and its task.
     expect(s.committed).toEqual([
@@ -790,11 +841,13 @@ describe("a bot adds a named subscription", () => {
     // Words sign_in_agent doesn't take, as a paired device's or a routine's.
     const theirs = { ...s.context(), ownerOnly: () => false };
     const text = String(await s.run(addSubscription, { agent: "codex", name: "Side" }, theirs));
-    expect(text).toContain("It isn't signed in yet: the person signs it in from Settings.");
+    expect(text).toContain(
+      "It isn't signed in yet: the person can press Sign in beside it if shown.",
+    );
     expect(text).not.toContain("sign_in_agent");
   });
 
-  it("#2108: on a Windows engine, a bot asked from another device says the sign-in is in Settings on the bot's computer", async () => {
+  it("#2108: on a Windows engine, a bot asked from another device says the person signs in on the bot's computer", async () => {
     const s = await settings({ claude: true, codex: false });
     // The engine starts Codex's sign-in, but only for its own computer's app.
     s.canSign.add("codex");
@@ -802,15 +855,13 @@ describe("a bot adds a named subscription", () => {
     s.asked();
     const theirs = { ...s.context(), ownerOnly: () => false };
     const text = String(await s.run(addSubscription, { agent: "codex", name: "Side" }, theirs));
-    expect(text).toContain(
-      "It isn't signed in yet: the person signs it in from Settings on the bot's computer.",
-    );
+    expect(text).toContain("It isn't signed in yet: the person signs it in on the bot's computer.");
     await s.run(listSubscriptions, {});
     expect(await s.run(setBotModel, { subscription: "codex", model: "default" }, theirs)).toMatch(
-      /so Ada can't answer until the person signs it in from Settings on the bot's computer\.$/,
+      /so Ada can't answer until the person signs it in on the bot's computer\.$/,
     );
     expect(await s.run(installAgent, { agent: "codex" }, theirs)).toBe(
-      "Codex is on the bot's computer already. The person signs it in from Settings on the bot's computer.",
+      "Codex is on the bot's computer already. The person signs it in on the bot's computer.",
     );
   });
 
@@ -832,12 +883,10 @@ describe("a bot adds a named subscription", () => {
     expect(await move(true)).toMatch(
       /so Ada can't answer until it is signed in: open its sign-in page with sign_in_agent\.$/,
     );
-    expect(await move(false)).toMatch(
-      /so Ada can't answer until the person signs it in from Settings\.$/,
-    );
+    expect(await move(false)).toMatch(/so Ada can't answer until the person signs it in\.$/);
     // Nor where the engine can't start its sign-in here.
     s.canSign.delete("codex");
-    expect(await move(true)).toMatch(/until the person signs it in from Settings\.$/);
+    expect(await move(true)).toMatch(/until the person signs it in\.$/);
   });
 
   it("#4119: add_subscription adds at most one a turn, only in a turn the person's own message started", async () => {
@@ -905,6 +954,12 @@ describe("a bot adds a named subscription", () => {
     const next = s.asked();
     s.commit("turn.hand", { turnId: next, told: [], replies: [reply] });
     const before = s.record.view((state) => state.subscriptions());
+    await expect(
+      addSubscription.run({ agent: "codex", name: "Side" } as never, s.context()),
+    ).rejects.toMatchObject({
+      message: ADD_REFUSALS.notTheOwner,
+      setting: { place: "add-subscription" },
+    });
     expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toEqual({
       refused: ADD_REFUSALS.notTheOwner,
     });
@@ -1003,7 +1058,7 @@ describe("a bot adds a named subscription", () => {
     expect(why("work")).toBe("Another subscription of that agent has that name.");
     expect(why("Si\nde")).toContain("A subscription's name is one line");
     s.canSign.delete("codex");
-    expect(why("Side")).toBe(ADD_TOOL_REFUSALS.noSignIn("codex"));
+    expect(() => why("Side")).toThrow(ADD_TOOL_REFUSALS.noSignIn("codex"));
     s.canSign.add("codex");
     expect(why("Side", "codex", s.context(undefined, false))).toBe(
       SUBSCRIPTION_REFUSALS.noPrograms,
@@ -1079,8 +1134,7 @@ describe("a bot adds a named subscription", () => {
       error: ADD_UNDO_REFUSALS.inUse("Codex\u00a0·\u00a0Side"),
     };
     expect(ADD_UNDO_REFUSALS.inUse("Codex\u00a0·\u00a0Side")).toBe(
-      "Codex\u00a0·\u00a0Side is signed in or a bot has run on it since, so this can't be undone. Remove it in " +
-        "Settings instead.",
+      "Codex\u00a0·\u00a0Side is signed in or a bot has run on it since, so this can't be undone.",
     );
     // A bot on it.
     const moved = s.commit("bot.update", { botId: "bo", agent: "codex", subscription: id });

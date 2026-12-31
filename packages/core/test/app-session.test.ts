@@ -6,6 +6,7 @@ import {
   hasQueuedAppWrites,
   mergePageValues,
   PAGE_CHANGED,
+  PAGE_FULL,
   PAGE_UPDATE,
   type PageValues,
   initialState,
@@ -528,6 +529,34 @@ describe("what a page writes", () => {
     session.retry();
     await settled();
     expect(engine.values).toEqual([["a", "2"]]);
+  });
+
+  it("#8782: a page without room for its last change says so until one fits", async () => {
+    const { page: here, engine, session } = await opened({}, { values: [["days", "1"]] });
+    here.frame.receive({ kept: [["days", "1"]], full: true });
+    expect(session.state.why).toBe(PAGE_FULL);
+    here.frame.receive({
+      kept: [
+        ["days", "1"],
+        ["last", "2"],
+      ],
+      full: true,
+    });
+    await settled();
+    expect(engine.values).toEqual([
+      ["days", "1"],
+      ["last", "2"],
+    ]);
+    expect(session.state.why).toBe(PAGE_FULL);
+    here.frame.receive({
+      kept: [
+        ["days", "2"],
+        ["last", "2"],
+      ],
+      full: false,
+    });
+    await settled();
+    expect(session.state).toMatchObject({ why: null, unsaved: 0 });
   });
 
   it("#6634: a short confirming read has to reach the add before the next write", async () => {
@@ -1251,27 +1280,30 @@ describe("what a page writes", () => {
     submit(1, "x".repeat(4001));
     expect(result).toHaveBeenCalledWith(expect.stringContaining("4,000"));
     submit(2, "good");
-    for (let n = 0; n < 99; n++) here.write(add(n));
-    submit(102, "no room");
+    for (let n = 0; n < 199; n++) here.write(add(n));
+    await vi.advanceTimersByTimeAsync(10_000);
+    submit(202, "no room");
     expect(result).toHaveBeenLastCalledWith("Too many entries are waiting to be saved.");
-    expect(session.state.pending).toBe(100);
+    expect(session.state.pending).toBe(200);
     here.frame.close();
     follow();
     await settled();
     expect(result.mock.calls).toHaveLength(3);
     expect(result).toHaveBeenLastCalledWith(undefined);
-    expect(engine.writes).toHaveLength(100);
+    expect(engine.writes).toHaveLength(200);
     expect([...engine.records.values()].map((record) => record.values.reps)).toEqual([
       "good",
-      ...Array.from({ length: 99 }, (_, n) => n),
+      ...Array.from({ length: 199 }, (_, n) => n),
     ]);
   });
 
-  it("#6634: at most 100 writes wait", async () => {
+  it("#6634: at most 200 writes wait", async () => {
     const { page: here, session, follow } = await opened();
     follow(false);
-    for (let n = 0; n < 101; n++) here.write(add(n));
-    expect(session.state.unsaved).toBe(100);
+    for (let n = 0; n < 199; n++) here.write(add(n));
+    await vi.advanceTimersByTimeAsync(10_000);
+    for (let n = 0; n < 2; n++) here.write(add(n));
+    expect(session.state.unsaved).toBe(200);
     expect(here.seen.replies.size).toBe(1);
   });
 });
@@ -1348,7 +1380,7 @@ describe("an app that was a page", () => {
     async (fresh) => {
       const value = (n: number): PageValues => [["n", String(n)]];
       let kept: string | null = JSON.stringify(
-        Array.from({ length: 100 }, (_, i) => ({
+        Array.from({ length: 200 }, (_, i) => ({
           id: String(i),
           order: i,
           fresh,
@@ -1367,8 +1399,8 @@ describe("an app that was a page", () => {
       });
       session.follow(known(0));
       const here = page(session);
-      here.frame.receive({ kept: value(101) });
-      expect(session.values()).toEqual(value(100));
+      here.frame.receive({ kept: value(201) });
+      expect(session.values()).toEqual(value(200));
       expect(session.state.why).toContain("not saved");
       expect(here.seen.version).toBe(1);
       here.frame.receive({ edited: true });

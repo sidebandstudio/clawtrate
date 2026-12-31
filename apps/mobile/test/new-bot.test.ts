@@ -9,6 +9,7 @@ import {
   initialAccountsState,
   initialState,
   BOT_PROPOSAL_ANSWERED,
+  JOB_TOO_LONG,
   NEEDS_A_JOB,
   setupMessage,
   type AvatarChoice,
@@ -50,6 +51,7 @@ import { creates, engineCreates } from "./fixtures/engine-creates.ts";
 import { plainBot } from "./fixtures/plain-state.ts";
 import { NewBotSheet } from "../src/screens/NewBot.tsx";
 import { Creature } from "../src/components/Creature.tsx";
+import { keepSheetMotion } from "../src/components/motion.ts";
 import { BotJob } from "../src/components/BotJob.tsx";
 import { BotJobInput } from "../src/components/BotJobInput.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -58,7 +60,7 @@ const chooser = vi.hoisted(() => vi.fn());
 const dimensions = vi.hoisted(() => ({ scale: 3, fontScale: 1 }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => true) }));
 vi.mock("react-native", () => ({
-  AppState: { currentState: "active" },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
   Linking: { openURL: vi.fn(async () => {}) },
   ActionSheetIOS: { showActionSheetWithOptions: chooser, dismissActionSheet: vi.fn() },
   StyleSheet: { hairlineWidth: 1 },
@@ -204,11 +206,14 @@ async function sheet(
     nodes?: (node: ReactElement) => object | null;
     connection?: Partial<ClawtrateState["connection"]>;
     engineAgents?: ClawtrateState["engineAgents"];
+    bots?: Bot[];
+    accountsStatus?: ClawtrateState["accounts"]["status"];
   },
 ) {
   let state: ClawtrateState = {
     ...initialState,
     ...(options?.engineAgents && { engineAgents: options.engineAgents }),
+    ...(options?.bots && { bots: options.bots }),
     connection: {
       ...initialState.connection,
       ...stamp,
@@ -223,7 +228,7 @@ async function sheet(
     accounts: {
       ...initialAccountsState,
       readOn: stamp,
-      status: "ready",
+      status: options?.accountsStatus ?? "ready",
       modelsStatus: "ready",
       accounts: options?.accounts ?? [
         account,
@@ -310,7 +315,13 @@ async function sheet(
       renderer.root.findAll(
         (node) => typeof node.type === "string" && node.props.testID?.startsWith("creature-"),
       ),
-    job: (text = JOB) => act(async () => void host("new-bot-job").props.onChangeText(text)),
+    /** Fills the form as Next takes it: a name too, where none is there. */
+    job: (text = JOB) =>
+      act(async () => {
+        if (host("new-bot-name").props.value === "")
+          host("new-bot-name").props.onChangeText("Fern");
+        host("new-bot-job").props.onChangeText(text);
+      }),
     host,
     press: (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} })),
     text: () => JSON.stringify(renderer.toJSON()),
@@ -346,11 +357,15 @@ async function sheet(
       state = { ...state, accounts: { ...state.accounts, creation: next } };
       return revise();
     },
-    setAccounts: (next: GatewayAccount[], engineAgents = state.engineAgents) => {
+    setAccounts: (
+      next: GatewayAccount[],
+      engineAgents = state.engineAgents,
+      status = state.accounts.status,
+    ) => {
       state = {
         ...state,
         ...(engineAgents && { engineAgents }),
-        accounts: { ...state.accounts, accounts: next },
+        accounts: { ...state.accounts, accounts: next, status },
       };
       return revise();
     },
@@ -812,6 +827,40 @@ describe("New bot on iPhone", () => {
     expect(100 + bottom - at).toBeLessThanOrEqual(400);
   });
 
+  it.each([
+    [true, false],
+    [false, true],
+  ])(
+    "#8956: with Reduce Motion %s, the job field's focus sweeps the page to it %s",
+    async (reduce, animated) => {
+      vi.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(reduce);
+      const stop = keepSheetMotion();
+      const scrollTo = vi.fn();
+      const ui = await sheet("openai/model", true, {
+        nodes: (node) => {
+          if (node.type === "ScrollView")
+            return {
+              measureInWindow: (done: (...at: number[]) => void) => done(0, 100, 390, 300),
+              getInnerViewRef: () => ({}),
+              scrollTo,
+            };
+          return (node.props as { testID?: string }).testID === "new-bot-job"
+            ? {
+                isFocused: () => true,
+                measureInWindow: (done: (...at: number[]) => void) => done(0, 300, 390, 250),
+                measureLayout: (_content: object, done: (...at: number[]) => void) =>
+                  done(0, 200, 390, 250),
+              }
+            : null;
+        },
+      });
+      await act(async () => ui.host("new-bot-job").props.onFocus());
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ animated }));
+      stop();
+      vi.mocked(AccessibilityInfo.isReduceMotionEnabled).mockRestore();
+    },
+  );
+
   it("#7848: Change picture shows Color and gives VoiceOver the same group name", async () => {
     const ui = await sheet("openai/model");
     await ui.press("new-bot-picture");
@@ -906,6 +955,65 @@ describe("New bot on iPhone", () => {
     expect(ui.text()).not.toContain("new-bot-create");
     await ui.job();
     expect(ui.text()).not.toContain(NEEDS_A_JOB);
+  });
+
+  it("#8490: a long job stays whole on iPhone and is said, and Next waits until it fits", async () => {
+    const ui = await sheet("openai/model");
+    const long = "Sorts my mail. ".repeat(40);
+    await ui.job(long);
+    expect(ui.host("new-bot-job").props.maxLength).toBeUndefined();
+    expect(ui.host("new-bot-job").props.value).toBe(long);
+    expect(ui.host("new-bot-job-too-long").props.children).toBe(JOB_TOO_LONG);
+    await ui.press("new-bot-next");
+    expect(ui.focus).toHaveBeenCalledOnce();
+    expect(ui.text()).not.toContain("new-bot-create");
+    await ui.job();
+    expect(ui.text()).not.toContain(JOB_TOO_LONG);
+    await ui.press("new-bot-next");
+    expect(ui.text()).toContain("new-bot-create");
+  });
+
+  it("#8491: on iPhone, Next says that a bot needs a name, and that another bot has it, until the name is edited", async () => {
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [account],
+      bots: [plainBot("moss", "Moss")],
+    });
+    await ui.job();
+    for (const [name, problem] of [
+      [" ", "A bot needs a name."],
+      ["moss", "Another bot is already called Moss."],
+    ] as const) {
+      await ui.type(name);
+      expect(ui.text()).not.toContain("new-bot-name-error");
+      await ui.press("new-bot-next");
+      expect(ui.host("new-bot-name-error").props.children).toBe(problem);
+      expect(ui.text()).not.toContain("new-bot-create");
+    }
+    await ui.type("Fern");
+    expect(ui.text()).not.toContain("new-bot-name-error");
+    await ui.press("new-bot-next");
+    expect(ui.text()).toContain("new-bot-create");
+  });
+
+  it("#8492: on iPhone, New bot takes a ready account while another is still being checked, and keeps it", async () => {
+    const slow = { ...account, id: "openai:home", label: "Home", status: null } as GatewayAccount;
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [account, slow],
+      accountsStatus: "loading",
+    });
+    await ui.job();
+    await ui.press("new-bot-next");
+    // Not chosen for the person: the one still being checked may be the one they want.
+    expect(ui.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);
+    expect(ui.radio("OpenAI · Home").props.accessibilityState).toMatchObject({ disabled: true });
+    expect(ui.radio("OpenAI · Home").props.accessibilityLabel).toContain("Checking…");
+    await act(async () => ui.radio("OpenAI · Work").props.onPress({ nativeEvent: {} }));
+    expect(ui.host("new-bot-create").props.disabled).toBeFalsy();
+    await ui.setAccounts([account, { ...slow, status: "ok" }], undefined, "ready");
+    expect(ui.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
+    expect(ui.radio("OpenAI · Home").props.accessibilityState.disabled).toBeFalsy();
   });
 
   it.each([true, false])(
@@ -1142,7 +1250,7 @@ describe("New bot on iPhone", () => {
     await ui.press("new-bot-create");
     expect(ui.send).toHaveBeenCalledWith({
       type: "createBot",
-      name: "",
+      name: "Fern",
       avatar: expect.stringMatching(/^data:image\/png;base64,/),
       job: JOB,
       account: account.id,
@@ -1410,8 +1518,8 @@ describe("New bot on iPhone", () => {
     ["a gateway", undefined],
     ["the engine", true],
   ] as const)("Create and set up's ask on %s", async (_, engine) => {
-    // A job past the most a bot's job keeps.
-    const long = `Keeps my reading list. ${"Notes every book. ".repeat(30)}`;
+    // Nearly the most a bot's job keeps.
+    const long = `Keeps my reading list. ${"Notes every book. ".repeat(20)}`.trim();
     const ui = await sheet("openai/model", true, engine ? { engine } : undefined);
     await ui.type("Test bot");
     await ui.job(long);
@@ -1426,9 +1534,7 @@ describe("New bot on iPhone", () => {
       expect(ask.text).not.toContain("Keeps my reading list.");
     } else {
       expect(ask.text).toBe(setupMessage(long));
-      const said = /^What you're for: (.*)\n\n/s.exec(ask.text)![1]!;
-      expect(Array.from(said)).toHaveLength(400);
-      expect(long.startsWith(said)).toBe(true);
+      expect(ask.text).toContain(long);
     }
     expect(ask).toMatchObject({
       botId: "test-bot",
@@ -1776,6 +1882,11 @@ it("F-627: the phone reads the job, and saves in place on the read's stamp", asy
   await press("bot-job-save");
   expect(JSON.stringify(renderer.toJSON())).toContain(NEEDS_A_JOB);
   expect(send).not.toHaveBeenCalled();
+  // #8490: never the first 400 characters of it.
+  await act(async () => field.props.onChangeText("Keeps my notes. ".repeat(40)));
+  await press("bot-job-save");
+  expect(find("bot-job-field-too-long")[0]!.props.children).toBe(JOB_TOO_LONG);
+  expect(send).not.toHaveBeenCalled();
   await act(async () => field.props.onChangeText("  Keeps my notes.  "));
   await press("bot-job-save");
   expect(send).toHaveBeenLastCalledWith({
@@ -2114,6 +2225,8 @@ describe("Setting up an agent in New bot", () => {
     const ui = await open(rows);
     expect(ui.text()).not.toContain("setup-install-codex");
     expect(ui.text()).not.toContain("setup-sign-in-kiro");
+    await ui.press("setup-other-ways-kiro");
+    await ui.press("setup-other-ways-codex");
     expect(ui.host("setup-copy-kiro").props.accessibilityLabel).toBe("Copy kiro-cli login");
     expect(ui.host("setup-copy-codex").props.accessibilityLabel).toBe("Copy install codex");
     await ui.press("setup-check");
@@ -2122,6 +2235,34 @@ describe("Setting up an agent in New bot", () => {
       const other = await open([missing], access);
       expect(other.text()).toContain("Only the owner can do this.");
       expect(other.text()).not.toContain("setup-install-codex");
+    }
+  });
+
+  it("#8714: setting up an agent on iPhone leads with its button, and a command stands only under Other ways, closed", async () => {
+    const ui = await open([
+      { ...missing, installUnfinished: true },
+      { agent: "claude", state: "not-found", canInstall: false, installCommand: "install claude" },
+      { agent: "kiro", state: "not-signed-in", signInCommand: "kiro-cli login" },
+    ] as EngineAgent[]);
+    expect(ui.host("setup-install-codex").props.accessibilityLabel).toBe(
+      "Install Codex on Garden Mac",
+    );
+    expect(ui.text()).toContain("Clawtrate can't install it on Garden Mac.");
+    expect(ui.text()).toContain("Kiro isn't signed in on Garden Mac.");
+    for (const [agent, maker, command] of [
+      ["codex", "OpenAI", "install codex"],
+      ["claude", "Anthropic", "install claude"],
+      ["kiro", "Kiro", "kiro-cli login"],
+    ]) {
+      const line = `Run ${maker}'s command in Terminal, then press Check again.`;
+      const ways = () => ui.host(`setup-other-ways-${agent}`).props;
+      expect(ways().accessibilityState).toEqual({ expanded: false });
+      expect(ui.text()).not.toContain(line);
+      expect(ui.text()).not.toContain(`setup-copy-${agent}`);
+      await ui.press(`setup-other-ways-${agent}`);
+      expect(ways().accessibilityState).toEqual({ expanded: true });
+      expect(ui.text()).toContain(line);
+      expect(ui.host(`setup-copy-${agent}`).props.accessibilityLabel).toBe(`Copy ${command}`);
     }
   });
 
@@ -2148,6 +2289,7 @@ describe("Setting up an agent in New bot", () => {
     ui.send.mockResolvedValueOnce({ result: "failed", reason: "download-failed" });
     await ui.press("setup-install-codex");
     expect(ui.text()).toContain("The download didn't finish.");
+    await ui.press("setup-other-ways-codex");
     expect(ui.text()).toContain("Copy install codex");
     await ui.reconnect("other");
     ui.send.mockClear();

@@ -7,6 +7,7 @@ import {
 } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { shortcutKeys } from "../packages/ui/src/shortcut-keys.ts";
 import { PICTURES, SYSTEM_RECORDS } from "../playwright.visual.config.ts";
 
 /**
@@ -514,6 +515,12 @@ export async function openRunActions(page: Page): Promise<void> {
  */
 export async function settle(page: Page): Promise<void> {
   await page.waitForFunction((seen) => ++seen.runs > 2, { runs: 0 }, { polling: "raf" });
+}
+
+/** Names a shortcut, written as the Mac has it, as this browser's system does. */
+export async function keysIn(page: Page): Promise<(label: string) => string> {
+  const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+  return (label) => shortcutKeys(label, mac);
 }
 
 /** The page sees a key's repeats and its release, and no first press, as if that went to another app. */

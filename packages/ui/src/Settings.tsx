@@ -34,6 +34,7 @@ import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
+import { calendarRowBot } from "./connections/task-words.ts";
 import { t3CodeListed, useT3Code } from "./connections/T3Code.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
@@ -114,6 +115,7 @@ import {
 } from "./settings-meta.ts";
 import { runsBots } from "./whose.ts";
 import { OFFLINE_TRYING_AGAIN } from "./format.ts";
+import { isMac, shortcutKeys } from "./shortcut-keys.ts";
 export {
   sectionNameOn,
   SETTINGS_SECTIONS,
@@ -269,7 +271,10 @@ export function Settings({
   initialService?: AskedService | null;
   /** Told the service whose page in Connections is on screen, and null for none. */
   onServiceShown?: (service: ChatServiceName | null) => void;
-  /** The row to focus by test id, or the team id when opening Bot teams. */
+  /**
+   * The row to focus by test id, the team id when opening Bot teams, or in Connections the bot to
+   * give the calendar (`calendarRow`).
+   */
   initialRow?: string | null;
   /** With `initialSection` "updates": open at its OpenClaw section, with focus on its heading. */
   atOpenClaw?: boolean;
@@ -628,6 +633,8 @@ export function Settings({
     announce,
     shown: sectionShown && section === "access",
     asked: initialService,
+    calendarFor: initialSection === "access" ? calendarRowBot(initialRow) : null,
+    onCalendarDone: onClose,
     onServiceShown,
     engine: updateReading.engine,
     openUpdates: () => setSection("updates"),
@@ -670,6 +677,12 @@ export function Settings({
     onClose,
     announce,
     initialMachine,
+    initialComputer:
+      initialRow === "machine-page" || initialRow === "connect-device"
+        ? { current: true }
+        : initialRow?.startsWith("saved-computer-")
+          ? { id: initialRow.slice("saved-computer-".length) }
+          : null,
     initialOwnMark: initialRow === OWN_MARK_ROW || initialRow === OWN_MARK_FROM_CONNECTIONS,
     initialDevices: initialRow === MARKED_DEVICES,
     // Its switch, once this device is marked; until then the button that led there.
@@ -877,7 +890,6 @@ export function Settings({
   const onPane = slots?.onPane;
   useLayoutEffect(() => onPane?.(pane), [onPane, pane]);
 
-  const searchKeys = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "") ? "⌘K" : "Ctrl+K";
   const nav = (
     <nav className="b-nav" aria-label="Settings" ref={navRef}>
       <div className="b-nav-head">
@@ -888,12 +900,12 @@ export function Settings({
         <button
           type="button"
           className="b-nav-search"
-          aria-keyshortcuts={searchKeys === "⌘K" ? "Meta+K" : "Control+K"}
+          aria-keyshortcuts={isMac() ? "Meta+K" : "Control+K"}
           onClick={slots.openSearch}
         >
           <SearchIcon />
           <span>Search settings</span>
-          <kbd aria-hidden="true">{searchKeys}</kbd>
+          <kbd aria-hidden="true">{shortcutKeys("⌘K")}</kbd>
         </button>
       )}
       {settingsGroupsOn(engine, shown).map(([group, entries]) => (

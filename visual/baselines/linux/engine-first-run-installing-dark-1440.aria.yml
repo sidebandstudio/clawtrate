@@ -30,11 +30,11 @@
       - list:
         - listitem:
           - paragraph: Installing Claude Code…
-          - paragraph:
-            - text: With Anthropic's own installer. It keeps going if you leave this page.
-            - button "Hide command" [expanded]
-          - code: curl -fsSL https://claude.ai/install.sh | bash
-          - button "Copy"
+          - paragraph: With Anthropic's own installer. It keeps going if you leave this page.
+          - group:
+            - text: Other ways
+            - code: curl -fsSL https://claude.ai/install.sh | bash
+            - button "Copy"
         - listitem:
           - paragraph: Sign in
           - paragraph: With your Claude account, in your browser.

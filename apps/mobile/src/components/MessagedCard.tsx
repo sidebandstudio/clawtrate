@@ -52,7 +52,7 @@ import { useEngineUpdate } from "./EngineUpdateSheet.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { HOLD_MS, type MessageEnv } from "./MessageActions.tsx";
 import { MessageFiles, type FileOpening } from "./MessageFiles.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, Txt, foldState } from "./ui.tsx";
 
 /** Where "Open in <bot>" goes: the task, and the run the message started there, if named. */
 export type OpenTarget = {
@@ -360,8 +360,7 @@ export function MessagedCard({
         testID="messaged-toggle"
         accessibilityRole="button"
         accessibilityLabel={view.spoken}
-        accessibilityState={{ expanded: open }}
-        accessibilityValue={open ? undefined : { text: "collapsed" }}
+        {...foldState(open)}
         accessibilityActions={choices.map((choice, i) => ({
           name: `copy-${i}`,
           label: choice.label,
@@ -540,7 +539,7 @@ export function MessagedCard({
               testID="messaged-raw-toggle"
               accessibilityRole="button"
               accessibilityLabel={RAW_WORDS.raw}
-              accessibilityState={{ expanded: rawOpen }}
+              {...foldState(rawOpen)}
               onPress={() => {
                 onDisclosureChange(!rawOpen);
                 setRawOpen(!rawOpen);

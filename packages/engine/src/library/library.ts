@@ -671,6 +671,7 @@ export function createLibrary(options: {
           gives = givingWay([botId], skill, payload.archiveOwn === true).length > 0;
         }
         rows.switchBot(skillId, botId, payload.on, caller?.from, now(), gives);
+        record.filesChanged(botId);
         return {};
       }),
       // A switch with `archiveOwn` as if it never was; an edit from a bot's copy, by the version

@@ -87,6 +87,7 @@ const LEFT_OUT = {
   ],
   "What moves the copy, and all else kept, to a copied Mac's own engine, and that it did.": [
     "copied-words.ts kept.setItem(MOVED",
+    "copied-words.ts kept.setItem(name",
     "copied-words.ts kept.setItem(now",
   ],
   "A draft an old version kept under an address: nobody can say whose it is. And what became of it.":
@@ -133,6 +134,7 @@ const LEFT_OUT = {
     'Shell.tsx writePreference("workTab"',
     'apps/nav.ts writePreference("app"',
     "bots/setup-offers.ts writePreference(key(scope)",
+    "routines/calendar.ts writePreference(DISMISSED",
     "selection.ts writeIdSet(`unfolded:${key}`",
     "selection.ts writeIdSet(`unfolded:${scope}`",
     'selection.ts writePreference("firstHome"',
@@ -190,6 +192,13 @@ const NAMES = {
     "clawtrate.draft.ws://sample.invalid/ws|t1",
     "clawtrate.draft.kept/theme-question",
     "clawtrate.drafts-per-engine-since",
+    // A copied Mac moves these preferences, but the backup of unsent words excludes them.
+    "clawtrate.app",
+    "clawtrate.firstHome",
+    "clawtrate.hiddenMac",
+    'clawtrate.hiddenMac.["e1","t1"]',
+    "clawtrate.libraryPins:gateway:e1:wren",
+    "clawtrate.list.home1",
     "clawtrate.sidebarPictures",
     "clawtrate.voice",
   ],

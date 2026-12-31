@@ -86,10 +86,15 @@ test("#4127: a bot opens Codex's sign-in from its chat, waits for the person, an
     await botRow(second, "Ostrel").click();
     await send(second, ASK);
     const refused =
-      "A sign-in page opens only when the owner asks for it in Clawtrate on the bot's computer. " +
-      "Ask there, or use Settings.";
-    await expect(said(second, refused)).toBeVisible();
-    await expect(said(page, refused)).toBeVisible();
+      "A bot can open a sign-in page only when the owner asks from the bot's computer.";
+    for (const screen of [second, page]) {
+      const reply = transcript(screen)
+        .locator('.msg[data-role="assistant"]')
+        .filter({ hasText: refused });
+      await expect(reply.getByRole("button", { name: "Open agent setup" })).toBeVisible();
+    }
+    await transcript(second).getByRole("button", { name: "Open agent setup" }).click();
+    await expect(second.getByTestId("first-run").locator('[data-agent="codex"]')).toBeVisible();
     expect(engine.here).toEqual([]);
 
     // Asked here: the page opens once and the bot waits. Stop ends the sign-in itself.

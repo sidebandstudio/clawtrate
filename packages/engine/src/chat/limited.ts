@@ -144,9 +144,7 @@ function filesText(record: EngineRecord, folder: string, botId: string, bytes: n
 
 /** What was said in the task's last finished turns before this one. */
 function historyText(record: EngineRecord, { id, taskId, timeZone }: LimitedTurn) {
-  const { messages, turns } = record.snapshot(taskId);
-  const finished = turns.filter((turn) => turn.status === "finished" && turn.id !== id);
-  const last = finished.slice(-EXCHANGES_MAX);
+  const { messages, earlier } = record.view((state) => state.lastSaid(taskId, id, EXCHANGES_MAX));
   // With a team, whoever isn't known to be the one this turn's message is from is someone else.
   const others = record.view((state) => {
     if (!state.team()) return new Set<string>();
@@ -160,8 +158,7 @@ function historyText(record: EngineRecord, { id, taskId, timeZone }: LimitedTurn
       (message) =>
         message.role !== "system" &&
         message.progress !== true &&
-        (message.text.trim() !== "" || message.files.length > 0) &&
-        last.some((turn) => turn.messageId === message.id || turn.id === message.turnId),
+        (message.text.trim() !== "" || message.files.length > 0),
     )
     .map((message): HandoffEntry => ({
       id: message.id,
@@ -186,7 +183,7 @@ function historyText(record: EngineRecord, { id, taskId, timeZone }: LimitedTurn
       .filter(Boolean)
       .join(" "),
     entries,
-    earlier: finished.length > last.length,
+    earlier,
     files: [],
     moreFiles: false,
     timeZone,

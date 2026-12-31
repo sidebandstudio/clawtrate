@@ -37,6 +37,7 @@ import { mayUpdateAgent, updateForRun } from "../../../../packages/ui/src/setup/
 import { AGENT_FACTS, FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { awayWords } from "../../../../packages/ui/src/background-engine.ts";
+import { startInstead } from "../../../../packages/ui/src/bots/reviewed-start.ts";
 import {
   carryOnWith,
   providerName,
@@ -78,7 +79,7 @@ import { CodeBlock, copy } from "./ActionCard.tsx";
 import { HelpSheet } from "./HelpSheet.tsx";
 import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { SystemLine } from "./SystemLine.tsx";
-import { Button, RoundButton, Txt } from "./ui.tsx";
+import { Button, RoundButton, Txt, foldState } from "./ui.tsx";
 
 /**
  * What an ending acts in: the task, its bot's id and name, the gateway the chat was opened on, and
@@ -380,6 +381,9 @@ export function TurnError({
   // Its writes only on a connection that is connected and may manage, as the engine's other writes.
   const live = state.connection.status === "connected" && state.connection.canManage;
   const other = used && live && !movedTo ? carryOnWith(used.account, accounts, now) : undefined;
+  const held = state.bots.find((each) => each.id === env.botId)?.google?.choice !== undefined;
+  const instead =
+    other && binding ? startInstead(state.accounts, other, binding, { bot: env.bot, held }) : null;
   // As the Mac's: the person's own message, the chat's last, can go again at the reset the run
   // gave, where the engine holds that wait and the person may send. One that waits stands until
   // the engine says what became of it.
@@ -533,7 +537,7 @@ export function TurnError({
   };
 
   const yesTo = useYesToChange();
-  /** Move: one write, the Mac's (`UsedUp`), the bot's model and effort kept. */
+  /** Move: one write, the bot's model and effort kept unless the card says otherwise (`instead`). */
   const move = async (withoutAsking?: string) => {
     if (!other || !binding || pressing.current) return;
     pressing.current = true;
@@ -545,8 +549,8 @@ export function TurnError({
         botId: binding.botId,
         account: other.id,
         provider: other.provider,
-        model: binding.model ?? "",
-        effort: binding.effort,
+        model: instead?.model ?? binding.model ?? "",
+        effort: instead ? instead.effort : binding.effort,
         ...(withoutAsking === undefined ? {} : { withoutAsking }),
         stamp: await screenStamp(
           { getState: client.store.get, subscribe: client.store.subscribe },
@@ -720,6 +724,11 @@ export function TurnError({
             ]
           : [],
       )}
+      {instead && (
+        <Txt testID="turn-error-move-model" size={S["text-sm"]} color="text-muted">
+          {redact(instead.line)}
+        </Txt>
+      )}
       {refused && (
         <Txt testID="turn-error-refused" size={S["text-sm"]} color="danger">
           {refused}
@@ -811,7 +820,7 @@ export function TurnError({
             <Pressable
               testID="turn-error-raw-toggle"
               accessibilityRole="button"
-              accessibilityState={{ expanded: rawOpen }}
+              {...foldState(rawOpen)}
               onPress={() => showRaw(!rawOpen)}
               style={{
                 minHeight: TOUCH.roundButton,

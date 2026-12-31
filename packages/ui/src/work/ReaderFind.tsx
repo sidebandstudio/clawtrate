@@ -19,6 +19,7 @@ import { composing } from "../held-keys.ts";
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CloseIcon, SearchIcon } from "../icons.tsx";
 import { focusNextFrame } from "../chat-focus.ts";
 import { menuHasKeyboard } from "../window-keys.ts";
+import { isMac, shortcutKeys } from "../shortcut-keys.ts";
 import { useOutline } from "./MarkdownOutline.tsx";
 import { heldHeight, useHeldHead } from "./reader-head.ts";
 import {
@@ -47,8 +48,6 @@ const HighlightClass = (
 
 /** Find's name, on its button, its field and its item in the head's "More" menu. */
 export const FIND_NAME = "Find in this file";
-
-const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 
 /** What the reader shows of Find, Wrap lines and Outline for the file open now. */
 export type ReaderTools = {
@@ -146,7 +145,7 @@ export function useReaderTools({
     return true;
   };
 
-  const shortcut = isMac() ? "⌘F" : "Ctrl+F";
+  const shortcut = shortcutKeys("⌘F");
   const find = scope && (
     <button
       ref={buttonRef}

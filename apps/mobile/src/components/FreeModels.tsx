@@ -11,7 +11,7 @@ import { engineState } from "../../../../packages/ui/src/bots/words.ts";
 import { FIRST_RUN_WORDS as W } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { useRuntime } from "../runtime.ts";
 import { S } from "../theme/index.ts";
-import { Button, Txt } from "./ui.tsx";
+import { Button, Txt, useSpoken } from "./ui.tsx";
 
 export function FreeModels({
   account,
@@ -28,6 +28,7 @@ export function FreeModels({
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
+  useSpoken(refused);
   if (!connection.canManage || !runsComputer(connection))
     return (
       <Txt testID={testID} size={S["text-sm"]} color="text-muted">
