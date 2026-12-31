@@ -148,8 +148,9 @@ textarea {
   place-items: center;
 }
 
+/* Not `visibility: hidden`: where these words are the button's only name, a screen reader keeps it. */
 .copy-face > .copy-face-was {
-  visibility: hidden;
+  opacity: 0;
 }
 
 .copy-face-check {
