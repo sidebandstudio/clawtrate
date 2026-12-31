@@ -335,7 +335,7 @@ it.each(["kept", "ended", "sent again"] as const)(
     await ends.world.host.settled();
     await ends.passes(MINUTE);
     const posts = slack.of("chat.postMessage").map(({ body }) => body.text);
-    const gone = "No bot is linked here anymore. Link one in Clawtrate › Settings › Connections.";
+    const gone = "No bot is linked here anymore.";
     expect(posts).toEqual([first, { kept: notice, ended: gone, "sent again": second }[then]]);
     expect(timer.mock.calls.filter(([ms]) => ms === 15_000)).toHaveLength(1);
   },
@@ -643,7 +643,7 @@ describe("a channel at Slack, for someone whose direct messages are linked", () 
       await person.chooses("channel");
       expect(person.sees("channel")).toEqual([
         ...(when === "after it" ? said : []),
-        "(only you) No bot of yours is linked here. You can link one in Clawtrate, in Settings.",
+        "(only you) No bot of yours is linked here. [Open Clawtrate]",
       ]);
       expect(ends.engine.links()?.links).toMatchObject([{ placeId: "C0OTHER" }]);
       expect(ends.given).toEqual([]);
@@ -731,8 +731,7 @@ describe("a bot that may read its linked Slack channel", () => {
     const { post, event, mention } = ends.world;
     const asks = `<@${BOT}> Which lamp?`;
     expect((await post(event(mention(asks, {}, "U0BEN")))).status).toBe(200);
-    const notTheirs =
-      "(only you) No bot of yours is linked here. You can link one in Clawtrate, in Settings.";
+    const notTheirs = "(only you) No bot of yours is linked here. [Open Clawtrate]";
     await sees(notTheirs);
     expect(ends.world.slack.of("chat.postEphemeral").at(-1)!.body).toMatchObject({ user: "U0BEN" });
     await ends.quiet();

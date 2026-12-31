@@ -2910,8 +2910,7 @@ export { AGENT_NAMES };
  * (by `AGENT_NAMES`) has another tool server under their server's name, and what to change.
  */
 export const toolsShadowedText = (bot: string, program: string): string =>
-  `${bot} can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
-  `Rename or remove that server in ${program}'s settings.`;
+  `${bot} can't use Clawtrate's tools. Rename the other tool server called “clawtrate” in ${program}.`;
 
 /** A `folder-tools-off` line's sentence, of the task's bot. */
 export const folderToolsOffText = (bot: string): string =>
