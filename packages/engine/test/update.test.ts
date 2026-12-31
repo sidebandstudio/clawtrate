@@ -886,6 +886,67 @@ describe("a look that fails during an update", () => {
   }
 });
 
+describe("#8908: a start while the engine goes back", () => {
+  /**
+   * 2.0.0 in use, its update's change of the record not made yet, and 1.0.0, which reads only the
+   * record as it is, kept from before. 2.0.0 isn't running, or holds the record closed.
+   */
+  async function unchanged(held: boolean) {
+    const s = stand(["2.0.0", "1.0.0"]);
+    symlinkSync("1.0.0", join(s.root, "previous"));
+    s.reads.set("1.0.0", BEFORE);
+    s.reads.set("2.0.0", SCHEMA_VERSION);
+    writeFileSync(join(s.root, "1.0.0", "lib", "node"), standInNode("1.0.0", BEFORE));
+    await installService(s);
+    const path = seedRecord(s.home);
+    const before = rowsAt(path);
+    s.engine = undefined;
+    onTestFinished(() => stopEngine(s));
+    if (held) {
+      s.lock = takeHomeLock(s.home);
+      s.heldOn = { version: "2.0.0", schema: BEFORE };
+    }
+    return { s, path, before };
+  }
+  /** The service manager starts 2.0.0 again, the one before it ended. */
+  const startsAgain = (s: Stand) => void (s.engine = engineOn(s, "2.0.0"));
+  /** `update --back` with 2.0.0 started again right before the links move, or before the restart. */
+  const goingBack = (s: Stand, when: "links" | "restart", start = () => startsAgain(s)) => {
+    let met = false;
+    const once = () => {
+      if (!met) start();
+      met = true;
+    };
+    return s.update(["--back", "--json"], {
+      critical: (on) => void (on && when === "links" && once()),
+      service: {
+        unitFolder: s.unitFolder,
+        uid: 501,
+        starter: (command) => {
+          if (command.includes("restart") && when === "restart") once();
+          return s.starter(command);
+        },
+      },
+    });
+  };
+
+  for (const held of [false, true])
+    for (const when of ["links", "restart"] as const)
+      it(`#8908: it never changes the record, and the engine goes back: ${held ? "held closed" : "not running"}, right before the ${when === "links" ? "links move" : "restart"}`, async () => {
+        const { s, path, before } = await unchanged(held);
+        expect(await goingBack(s, when)).toBeUndefined();
+        expect(s.engine).toBe("1.0.0");
+        expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+        expect(restarts(s)).toBe(1);
+        expect(readSwitch(s.home)).toBeUndefined();
+        stopEngine(s);
+        expect(rowsAt(path)).toEqual(before);
+        // Nothing holds a later start off.
+        expect(await s.update(["--back", "--json"], { version: "1.0.0" })).toBeUndefined();
+        expect(s.engine).toBe("2.0.0");
+      });
+});
+
 describe("update", () => {
   it("brings a packaged engine to the newest release, keeps the one before, and removes older ones", async () => {
     const s = stand(["1.0.0", "0.9.0"]);
