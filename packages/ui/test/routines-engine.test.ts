@@ -539,9 +539,9 @@ describe("the Routines page on the engine", () => {
     onTestFinished(() => void vi.useRealTimers());
     const at = new Date(2026, 6, 15, 10).getTime();
     const job = routine("garden", "Garden", true);
-    expect(editor({ ...job, nextRunAt: at })).toContain("at 10:00 AM");
+    expect(editor({ ...job, nextRunAt: at })).toContain("at 10:00\u202fAM");
     const after = editor({ ...job, nextRunAt: at + 3_600_000, skipAt: at, skipAction: "undo" });
-    expect(after).toContain("at 11:00 AM");
+    expect(after).toContain("at 11:00\u202fAM");
     expect(after).toMatch(/Next run · Today at 11:00\sAM<br\/>Skipping · Today at 10:00\sAM</u);
     const day = 24 * 3_600_000;
     const days = (skipAt: number, nextRunAt: number) =>
@@ -1164,12 +1164,12 @@ describe("the Routines page on the engine", () => {
   });
 });
 
-it("#6762: before saving, the editor distinguishes a fresh task, a reused task and a missing chat", () => {
+it("#6762: the editor names a reused or missing chat and keeps just the approval for a fresh task", () => {
   const current = routine("garden", "Count the plants", true);
   const state = stateOf([current]);
   state.bots = [{ ...bot, permissions: "ask" }];
   const created = editor(undefined, state);
-  expect(created).toContain("The next answer will be in a new task under Otto.");
+  expect(created).not.toContain("The next answer will be in a new task");
   const footer = created.match(/<footer[^>]*>(.*?)<\/footer>/)?.[1] ?? "";
   expect(footer).toMatch(/routine-summary.*Otto asks before changes.*Bot settings.*Create routine/);
   expect(editor(current, state)).toContain("Otto asks before changes");

@@ -295,6 +295,10 @@ const ALLOWED: Record<string, string> = {
     "one recording's sound, at most `MAX_RECORDING_BYTES` (ten minutes), gone with that recording",
   "apps/desktop/src/main/speech-request.ts:TOO_FAST":
     "static, the services' codes for a pace that is too fast",
+  "apps/desktop/src/main/opening-window.ts:openingWindow>placed":
+    "per window, the logo and at most one line; both go with the cover, once its page is there",
+  "apps/desktop/src/main/opening-window.ts:openingWindow>timers":
+    "per window, its two waits; cleared once its page is there, a start fails or the window closes",
   "apps/desktop/src/main/window-used.ts:MODIFIERS": "static, the four keys held with another",
   "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.bots":
     "static, an empty list copied on write",

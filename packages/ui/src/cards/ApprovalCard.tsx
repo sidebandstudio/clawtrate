@@ -50,6 +50,7 @@ import { RoutineSummary } from "../routines/RoutineSummary.tsx";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS } from "../bots/MacLevel.tsx";
 import { ADD_RECORDING_APP, OPENING_SETTINGS } from "../recording-settings.ts";
+import { allowedFull } from "@clawtrate/engine/ask-words";
 import { SettingLinkButton } from "../bots/SettingLink.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
@@ -967,6 +968,16 @@ function PendingApproval({
     </DecideButton>
   );
 
+  // The bridge passes only words. An older engine adds a direction after the refusal.
+  const full = allowedFull(name);
+  const rulesBot =
+    chosen === "allow-always" &&
+    env.connected &&
+    env.connection.canManage &&
+    !env.connection.onlyReads &&
+    (refused?.words === full || refused?.words === `${full} Remove one in Rules first.`)
+      ? env.bot
+      : null;
   /** The line where the form's sentence, or the decision's outcome, goes. */
   const outcomeLine = (sentence: ReactNode): ReactNode =>
     sending ? (
@@ -986,7 +997,19 @@ function PendingApproval({
           </>
         ) : (
           <>
-            <b>Couldn't send your decision.</b> {refused.words}
+            <b>Couldn't send your decision.</b> {rulesBot ? full : refused.words}
+            {rulesBot && (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => requestBotSettings(rulesBot.id, "rules")}
+                >
+                  Rules
+                </button>
+              </>
+            )}
           </>
         )}
       </div>

@@ -47,6 +47,9 @@ type FakeWindow = {
   destroy(): void;
   show(): void;
   listeners: Map<string, Listener>;
+  /** What stands over the page. */
+  contentView: { children: unknown[] };
+  accessibleTitle: string;
 };
 
 const recorded = vi.hoisted(() => ({
@@ -132,6 +135,18 @@ vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
 
 vi.mock("electron", () => {
   const { calls } = recorded;
+  // When the app's process began: now, as far as a test's own clock goes.
+  process.getCreationTime = () => null;
+  class View {
+    children: unknown[] = [];
+    addChildView = (view: unknown) => void this.children.push(view);
+    removeChildView = (view: unknown) =>
+      void (this.children = this.children.filter((each) => each !== view));
+    setBackgroundColor() {}
+    setBackgroundBlur() {}
+    setBounds() {}
+    setImage() {}
+  }
   class BrowserWindow {
     static getFocusedWindow() {
       return null;
@@ -144,6 +159,8 @@ vi.mock("electron", () => {
     focused = false;
     bounds: Partial<Rectangle>;
     closed = false;
+    accessibleTitle = "";
+    contentView = new View();
     listeners = new Map<string, Listener>();
     webContents = {
       mainFrame: { url: "about:blank", detached: false },
@@ -342,6 +359,8 @@ vi.mock("electron", () => {
   return {
     app,
     BrowserWindow,
+    View,
+    ImageView: View,
     Notification: { isSupported: () => false },
     screen: {
       getPrimaryDisplay: () => ({ workArea: { x: 0, y: 24, width: 1440, height: 840 } }),
@@ -389,7 +408,11 @@ vi.mock("electron", () => {
     },
     nativeImage: {
       createFromBitmap: () => ({}),
-      createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
+      createFromBuffer: () => ({
+        addRepresentation() {},
+        setTemplateImage() {},
+        resize: () => ({ toPNG: () => Buffer.alloc(0) }),
+      }),
     },
     Menu: {
       getApplicationMenu: () => ({
@@ -1685,31 +1708,36 @@ it("#6091: on Windows somebody is at a chat only in a window that can be seen, o
   }
 });
 
-it("#5901: a start that takes long shows the small window until the app's own is up, and never quits for it", async () => {
-  recorded.ranBefore = true;
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  onTestFinished(() => void vi.useRealTimers());
-  let engineReady!: () => void;
-  recorded.engineReady = new Promise<void>((resolve) => (engineReady = resolve));
-  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
-  recorded.packaged = true;
-  recorded.appPath = join(import.meta.dirname, "..");
-  const { SLOW_START_MS } = await import("../src/main/starting-window.ts");
-  await import("../src/main/index.ts");
-  while (recorded.windows.length === 0) await new Promise((resolve) => setImmediate(resolve));
-  const own = recorded.windows[0]!;
+it("#8771: a start that takes long has one window, which shows the logo until its page has something", async () => {
+  const { window: own, first, engineReady } = await pageWaits();
+  const content = Promise.withResolvers<unknown>();
+  own.webContents.executeJavaScript = () => content.promise;
   const shown = own.listeners.get("ready-to-show")!();
-  vi.advanceTimersByTime(SLOW_START_MS);
-  expect(recorded.windows).toHaveLength(2);
-  const small = recorded.windows[1]!;
-  small.listeners.get("ready-to-show")!();
-  expect([own.visible, small.visible]).toEqual([false, true]);
-  // Command-W leaves it: the start would go on unseen.
-  small.close();
-  expect(small.closed).toBe(false);
+  vi.advanceTimersByTime(2_999);
+  expect([own.visible, own.contentView.children.length]).toEqual([false, 0]);
+  vi.advanceTimersByTime(1);
+  expect([own.visible, own.contentView.children.length]).toEqual([true, 1]);
+  vi.advanceTimersByTime(7_000);
+  // Its chats are what takes long, as after an update.
+  expect(own.accessibleTitle).toContain("Getting your chats ready");
+  // Opened again meanwhile, it comes to the front, and no second one opens.
+  recorded.calls.length = 0;
+  emit("activate");
+  expect(recorded.calls).toEqual(["show"]);
+  recorded.calls.length = 0;
   engineReady();
+  await first;
+  for (let turn = 0; turn < 3; turn += 1) await new Promise((next) => setImmediate(next));
+  expect(own.contentView.children, "the page is still empty").toHaveLength(1);
+  content.resolve(undefined);
   await shown;
-  expect([own.visible, small.closed]).toEqual([true, true]);
+  expect([own.visible, own.contentView.children.length, own.accessibleTitle]).toEqual([
+    true,
+    0,
+    "",
+  ]);
+  expect(recorded.calls, "it isn't brought forward again").not.toContain("show");
+  expect(recorded.windows).toEqual([own]);
   expect(recorded.quits).toBe(0);
 });
 
@@ -1719,19 +1747,55 @@ it.each([
   // On Windows the system decides which app may come to the front.
   ["win32", false, "show"],
 ] as const)(
-  "#5901: on %s, with Clawtrate in front: %s, the small window comes up by %s",
+  "#8771: on %s, with Clawtrate in front: %s, the logo comes up by %s",
   async (system, active, how) => {
     recorded.active = active;
     const { engineReady, first } = await pageWaits(true, system);
-    vi.advanceTimersByTime(10_000);
-    const small = recorded.windows[1]!;
     recorded.calls.length = 0;
-    small.listeners.get("ready-to-show")!();
+    vi.advanceTimersByTime(3_000);
     expect(recorded.calls).toEqual([how]);
     engineReady();
     await first;
   },
 );
+
+it.each([
+  [1, 0, null],
+  [4, 1, null],
+  [12, 1, "This Mac is busy. Clawtrate is still opening."],
+])(
+  "#8771: a page that is there after %i s finds the logo up %i times, and the line %j",
+  async (seconds, times, line) => {
+    const { window, engineReady, first } = await pageWaits(false);
+    engineReady();
+    await first;
+    await turnsUntil(() => recorded.handlers.has("clawtrate:link:take"));
+    recorded.calls.length = 0;
+    vi.advanceTimersByTime(seconds * 1_000);
+    expect(recorded.calls.filter((call) => /^show/u.test(call))).toHaveLength(times);
+    expect(window.contentView.children).toHaveLength(times);
+    expect(window.accessibleTitle || null).toBe(line);
+    await window.listeners.get("ready-to-show")!();
+    // Nothing of it comes later.
+    vi.advanceTimersByTime(60_000);
+    expect([window.visible, window.contentView.children.length]).toEqual([true, 0]);
+    expect(recorded.calls.filter((call) => /^show/u.test(call))).toEqual(["show"]);
+    expect(recorded.windows).toEqual([window]);
+  },
+);
+
+it("#8771: a window closed while the logo stands stays away once its page is there", async () => {
+  const { window, engineReady, first } = await pageWaits(false);
+  engineReady();
+  await first;
+  await turnsUntil(() => recorded.handlers.has("clawtrate:link:take"));
+  vi.advanceTimersByTime(3_000);
+  window.close();
+  expect([window.closed, window.visible]).toEqual([false, false]);
+  await window.listeners.get("ready-to-show")!();
+  vi.advanceTimersByTime(60_000);
+  expect([window.visible, window.contentView.children.length]).toEqual([false, 0]);
+});
 
 it.each([
   ["darwin", true, ["show"]],
@@ -1753,14 +1817,20 @@ it.each([
   },
 );
 
-it("#5901: the very first start shows no small window, however long it takes", async () => {
+it("#5901: the very first start speaks of no chats, however long it takes", async () => {
   const { window, first, engineReady } = await pageWaits(false);
   vi.advanceTimersByTime(60_000);
   expect(recorded.windows).toEqual([window]);
+  expect(window.accessibleTitle).toBe("This Mac is busy. Clawtrate is still opening.");
   engineReady();
   await first;
   expect(recorded.windows).toEqual([window]);
 });
+
+/** Waits without a turn of the test's own clock, which `vi.waitFor` would move. */
+async function turnsUntil(there: () => boolean) {
+  while (!there()) await new Promise((resolve) => setImmediate(resolve));
+}
 
 /** The app's page asks for its first state, and the engine isn't there until `engineReady`. */
 async function pageWaits(before = true, system: NodeJS.Platform = "darwin") {
@@ -1792,8 +1862,8 @@ async function pageWaits(before = true, system: NodeJS.Platform = "darwin") {
 it("#6109: after a start that takes long, the app's window is told of every change", async () => {
   const { first, engineReady, change } = await pageWaits();
   vi.advanceTimersByTime(10_000);
-  // The small window came up meanwhile.
-  expect(recorded.windows).toHaveLength(2);
+  // The logo came up meanwhile, in the same window.
+  expect(recorded.windows).toHaveLength(1);
   engineReady();
   await first;
   expect(change("a")).toEqual([
@@ -1825,12 +1895,29 @@ it("#5901: the small window going ends nothing that the app's own page waits for
   onTestFinished(() => {
     vi.restoreAllMocks();
   });
-  const { window, first, engineReady } = await pageWaits();
+  // At login, where the person opens Clawtrate before its own window is made.
+  vi.doMock("../src/main/login-item.ts", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    opensWindow: () => false,
+  }));
+  onTestFinished(() => void vi.doUnmock("../src/main/login-item.ts"));
+  recorded.ranBefore = true;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  let engineReady!: () => void;
+  recorded.engineReady = new Promise<void>((resolve) => (engineReady = resolve));
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  recorded.packaged = true;
+  recorded.appPath = join(import.meta.dirname, "..");
+  await import("../src/main/index.ts");
+  await turnsUntil(() => recorded.handlers.has("clawtrate:hello") && !recorded.dockVisible);
+  emit("activate");
   vi.advanceTimersByTime(10_000);
-  expect(recorded.windows).toHaveLength(2);
-  const small = recorded.windows[1]!;
+  expect(recorded.windows).toHaveLength(1);
+  const small = recorded.windows[0]!;
   engineReady();
-  await first;
+  await turnsUntil(() => recorded.windows.length === 2);
+  const window = recorded.windows[1]!;
   leave.mockClear();
   commit(small, "data:text/html,");
   small.webContents.emit("render-process-gone", {}, { reason: "crashed" });

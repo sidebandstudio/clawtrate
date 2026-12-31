@@ -23,8 +23,14 @@ export const COMPUTER_NAME_WORDS = {
   said: (bot: string, from: string, to: string) => `${bot} renamed ${from} to ${to}.`,
   undone: (from: string, to: string) => `${to} is called ${from} again.`,
   /** Why an Undo is refused, said after "Undo didn't go through:". */
-  noApp: (mac: string | undefined) => `Open ${clawtrateOn(mac)} to change this.`,
-  olderApp: (mac: string | undefined) => `Update ${clawtrateOn(mac)} to change this.`,
+  noApp: (mac: string | undefined) =>
+    mac
+      ? `Clawtrate on ${mac} is unavailable for this change.`
+      : "The Clawtrate app for this change is unavailable.",
+  olderApp: (mac: string | undefined) =>
+    mac
+      ? `This version of Clawtrate on ${mac} can't make this change.`
+      : "That version of Clawtrate can't make this change.",
   busy: (mac: string | undefined) =>
     `${startClawtrateOn(mac)} is already changing a computer. Try again once that's done.`,
   notSaved: "The name couldn't be saved. Try again.",
@@ -32,10 +38,9 @@ export const COMPUTER_NAME_WORDS = {
   notListed: (mac: string | undefined) =>
     `That computer is no longer in ${clawtrateOn(mac)}, so there's nothing to undo.`,
   /** The app that has the name is a device whose pairing ended: it never answers here again. */
-  notPaired:
-    "The app that renamed it isn't paired here any more. Rename it in Settings › Computers.",
+  notPaired: "The app that renamed it isn't paired here any more.",
   notKnown: (mac: string | undefined) =>
-    `${startClawtrateOn(mac)} closed before it answered. Try again.`,
+    `${startClawtrateOn(mac)} didn't answer, so the name may already have changed back.`,
 } as const;
 
 /** Whether a line's setting is a computer's name, which only its app can put back. */
@@ -100,7 +105,7 @@ export const COMPUTER_NAME_DECIDERS: Record<string, Decider> = {
   },
 };
 
-/** Why an Undo of a rename didn't go; `undo-unfinished` when pressing it again may work. */
+/** A lost answer leaves the result unknown. Both retryable kinds keep Undo available. */
 export type NotPutBack = { reason: string; kind?: RefusalKind };
 
 /**
@@ -121,7 +126,7 @@ export async function putNameBack(
   const again = (reason: string): NotPutBack => ({ reason, kind: "undo-unfinished" });
   if (outcome.kind === "no-app")
     return again(outcome.older ? W.olderApp(outcome.mac ?? mac) : W.noApp(mac));
-  if (outcome.kind !== "answered") return again(W.notKnown(mac));
+  if (outcome.kind !== "answered") return { reason: W.notKnown(mac), kind: "undo-unknown" };
   const { answer } = outcome;
   if ("renamed" in answer) return undefined;
   if (!("refused" in answer)) return again(W.notSaved);

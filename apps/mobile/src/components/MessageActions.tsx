@@ -110,7 +110,7 @@ import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, CopyIcon } from "./icons.tsx";
-import { Txt } from "./ui.tsx";
+import { Txt, foldState } from "./ui.tsx";
 
 /** How long a finger holds a message before its menu opens, as iOS's own long press. */
 export const HOLD_MS = 500;
@@ -1307,9 +1307,7 @@ function QuoteLine({
       testID={unfolds ? "question-quote" : "reply-quote"}
       accessibilityRole="button"
       accessibilityLabel={unfolds ? questionQuoteWords(words) : `Replying to ${spoken}`}
-      {...(unfolds
-        ? { accessibilityState: { expanded: open } }
-        : { accessibilityHint: "Opens the thread" })}
+      {...(unfolds ? foldState(open) : { accessibilityHint: "Opens the thread" })}
       onPress={() => onPress()}
       style={{
         alignSelf: "flex-end",
