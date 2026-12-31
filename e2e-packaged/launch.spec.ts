@@ -971,10 +971,14 @@ test("runs its renderer in the operating system's sandbox", () => {
     const renderers = helpers().filter(({ command }) => /\s--type=renderer(\s|$)/.test(command));
     expect(renderers.length, "the app's renderer processes").toBeGreaterThan(0);
     const levels = integrityLevels([APP_PID, ...renderers.map(({ pid }) => pid)]);
-    for (const { pid, command } of renderers) {
-      expect(command, `renderer ${pid}`).not.toMatch(/\s--no-sandbox(\s|$)/);
+    // One can end before its level is read, as the frame of a page that was closed does.
+    const now = new Set(helpers().map(({ pid }) => pid));
+    const read = renderers.filter(({ pid }) => levels.has(pid) || now.has(pid));
+    expect(read.length, "renderers that still ran").toBeGreaterThan(0);
+    for (const { pid } of read)
       expect(levels.get(pid), `integrity level of renderer ${pid}`).toBe(0);
-    }
+    for (const { pid, command } of renderers)
+      expect(command, `renderer ${pid}`).not.toMatch(/\s--no-sandbox(\s|$)/);
     expect(levels.get(APP_PID), "integrity level of the main process").toBeGreaterThan(0);
     return;
   }
