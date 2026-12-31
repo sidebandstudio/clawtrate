@@ -14,7 +14,7 @@ import {
   settingsPage,
   SIZES,
 } from "./fixture.ts";
-import { agentRow, agents, answers, calls, firstRun, row } from "./first-run-helpers.ts";
+import { agentRow, agents, answers, calls, firstRun, release, row } from "./first-run-helpers.ts";
 
 const PC = "this PC";
 const LINES = {
@@ -159,8 +159,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(shown.locator("code")).toHaveText(LINES.claude);
       await expect(shown.getByRole("button")).toHaveText(["Copy", "Check again", "Get help"]);
       await picture(page, `does-not-start-setup-dark-${size.name}.png`);
+      // As the engine answers it: the row says that a look runs before it says what it found.
+      await answers(page, { refreshAccounts: "hold" });
       await shown.getByRole("button", { name: "Check again" }).click();
       expect(await calls(page)).toEqual([{ type: "refreshAccounts", fresh: true }]);
+      await looking(page, [broken(), row("codex", "ready")], "claude");
+      await release(page, "refreshAccounts", undefined);
       await agents(page, [broken(true), row("codex", "ready")], PC);
       await expect(shown.getByRole("status")).toHaveText(
         "Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.",
@@ -171,11 +175,45 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       const settings = await openProviders(page, [broken(), row("codex", "ready")]);
-      await expect(settings).toContainText("Claude Code is installed, but it doesn't start.");
+      const line = settings.getByText("Claude Code is installed, but it doesn't start.");
+      await expect(line).toBeVisible();
+      // Whole, on a phone too: its end is what it says.
+      expect(
+        await line.evaluate((at) => at.parentElement!.scrollWidth <= at.parentElement!.clientWidth),
+      ).toBe(true);
       await picture(page, `does-not-start-providers-dark-${size.name}.png`);
       await settings.getByRole("button", { name: "Set up Claude Code" }).click();
       await expect(agentRow(page, "claude").locator("code")).toHaveText(LINES.claude);
     });
+
+    for (const [says, found, buttons, name] of [
+      [
+        "Claude Code is installed, but it doesn't start.",
+        broken(),
+        ["Copy", "Check again", "Get help"],
+        "does-not-start",
+      ],
+      [
+        "Couldn't check Claude Code.",
+        { ...broken(), doesntStart: undefined },
+        ["Check again", "Get help"],
+        "not-checked",
+      ],
+    ] as const)
+      test(`#8989: Sign in under a failed run says "${says}", with what a person can do`, async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+        await expect(page.getByTestId("turn-error")).toBeVisible();
+        await answers(page, { refreshAccounts: undefined });
+        await signedOutRun(page, [row("claude", "not-signed-in")], "not-signed-in");
+        await page.getByTestId("agent-missing").getByRole("button", { name: "Sign in" }).click();
+        await agents(page, [found as EngineAgent], PC);
+        const shown = page.getByTestId("run-sign-in").locator(".fr-card");
+        await expect(shown.getByRole("status")).toHaveText(says);
+        await expect(shown.getByRole("button")).toHaveText([...buttons]);
+        await picture(page, `${name}-run-dark-${size.name}.png`);
+      });
 
     test("#5684: the card of a run that found no program says it, and Set up opens setup there", async ({
       page,
