@@ -2468,10 +2468,11 @@ describe("serve on a record a file keeps closed", () => {
       return { stop, closed: serving.closed.then(() => "stopped", String) };
     };
     const own = await serve({ [SERVICE_ENV]: "1" });
-    expect(await own.closed).toContain("look again");
+    const upAfter = (ms: number) => new Promise<string>((resolve) => setTimeout(resolve, ms, "up"));
+    onTestFinished(() => own.stop.abort());
+    expect(await Promise.race([own.closed, upAfter(5_000)])).toContain("look again");
     const byHand = await serve({});
-    const later = new Promise((resolve) => setTimeout(resolve, 200, "up"));
-    expect(await Promise.race([byHand.closed, later])).toBe("up");
+    expect(await Promise.race([byHand.closed, upAfter(200)])).toBe("up");
     byHand.stop.abort();
     expect(await byHand.closed).toBe("stopped");
   });

@@ -664,7 +664,8 @@ describe("the app's own engine after an app update that changes its record", () 
     }) as typeof readFileSync;
     syncBuiltinESMExports();
     const held = serve({ home: where, secret: secret() });
-    expect(await held.main.answer()).toMatchObject({
+    // An end with nothing sent fails here at once.
+    expect(await Promise.race([held.main.answer(), held.closed])).toMatchObject({
       code: "HELD",
       why: "blocked",
       reason: `Another program is using ${note}.`,

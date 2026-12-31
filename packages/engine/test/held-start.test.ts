@@ -1475,6 +1475,38 @@ describe("a start after an update while another program holds a file it needs", 
     free();
   });
 
+  it("#5672: each later start of the version before waits for that note too, and removes it once it can", () => {
+    const { home, record } = oldHome();
+    openDatabase(record).close();
+    const db = new DatabaseSync(record);
+    markOpened(db, SCHEMA_VERSION);
+    db.close();
+    // 3.0.0 failed on it and its copy is back already; this is the version before it.
+    const [from, to] = [SCHEMA_VERSION, SCHEMA_VERSION + 1];
+    writeAttempt(home, { version: "3.0.0", from, to, failures: MAX_FAILED_STARTS, copy: "gone" });
+    const free = holdFile(["remove", NOTE]);
+    for (const now of [1, 2])
+      expect(heldAt(home, { version: "2.0.0", now })).toMatchObject({
+        why: "blocked",
+        detail: inUse(home, ATTEMPT_FILE),
+      });
+    free();
+    expect(heldAt(home, { version: "2.0.0", now: 3 }).mode).toBe("open");
+    expect(readAttempt(home)).toBeUndefined();
+  });
+
+  it("#5672: names the file also while the record itself is held", async () => {
+    const { home, record } = oldHome();
+    endedStarts(home, 1);
+    const other = new DatabaseSync(record);
+    onTestFinished(() => void (other.isOpen && other.close()));
+    other.exec("BEGIN IMMEDIATE");
+    holdFile(["read", NOTE]);
+    const said = await appsOwn(home);
+    expect(said).toBeInstanceOf(EngineHeldError);
+    expect(said).toMatchObject({ why: "blocked", detail: inUse(home, ATTEMPT_FILE) });
+  });
+
   for (const [who, times, start] of [
     ["the version that failed three times", 3, { version: "2.0.0", now: 9 }],
     ["the version before", 1, OLDER],
