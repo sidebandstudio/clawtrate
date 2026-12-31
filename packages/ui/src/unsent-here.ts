@@ -221,6 +221,9 @@ export const reachable = (key: string): boolean => {
   return engineId === undefined || listed === null || listed.has(engineId);
 };
 
+/** Has `look` run after each change here: a chat may be there again (`reachable`). */
+export const onReachable = (look: () => void): void => void listeners.add(look);
+
 const waitingKey = () => (recording !== null && reachable(recording) ? recording : null);
 const holdsAny = () =>
   dictating ||

@@ -2015,6 +2015,11 @@ describe("#6804: a file added beside a secret, left in a message that is sent", 
     const later = await start(engine, dir);
     later.keepsWhy = true;
     const back = await later.chat();
+    // What was begun to that question keeps the box, though it is gone by now.
+    if (typed) {
+      expect(back.words()).toBe(typed);
+      await back.type("");
+    }
     expect(back.words()).toContain(WHOLE.text);
     expect(later.why()).toMatchObject([{ title: "Couldn't send this message." }]);
     expect(JSON.stringify(later.why())).not.toMatch(PRIVATE);

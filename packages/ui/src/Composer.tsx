@@ -41,6 +41,7 @@ import {
   type ClawtrateBridge,
   type LinkedThread,
   type Bot,
+  type ClawtrateState,
   type MenuRow,
   type MeantFor,
   type OutgoingMessage,
@@ -647,6 +648,19 @@ export function followDraft(
   moveQuotes(gatewayId, from, to);
   return text === drawn;
 }
+
+/** Whether a question is open in the chat of the draft `home`, as its engine lists that. */
+const asksIn = ({ botHomes, connection, tasksByBot }: ClawtrateState, home: string): boolean =>
+  (botHomes ?? [{ gatewayId: connection.gatewayId, tasksByBot }]).some((on) =>
+    Object.values(on.tasksByBot)
+      .flat()
+      .some(
+        (task) => task.waitingFor === "question" && home === `engine:${on.gatewayId}|${task.key}`,
+      ),
+  );
+
+/** A question the list alone tells of: which one it is, and whether it asks for a secret, isn't said. */
+const LISTED_ASK = { question: null, secret: false };
 
 /** What Edit gives back of a waiting message. */
 type TakenBack = Pick<
@@ -2073,23 +2087,30 @@ export function Composer({
   );
   /**
    * Whether a message put in the box would be the answer to a question there. One that was queued
-   * behind that question goes in as that again, where the box has no answer yet.
+   * behind that question goes in as that again, where the box has no answer yet. One the person took
+   * out themselves (`edited`) goes ahead of an answer whose question has gone, as Edit puts it there.
    */
-  const boxAnswers = useCallback((queuedOn: string | null) => {
-    const home = draftHome(draftNow.current);
-    const words = readDraft(home).trim() !== "";
-    if (words && isSecretDraft(home)) return true;
-    const asks = asksNow.current;
-    if (asks === null) return false;
-    return words || asks.secret || queuedOn === null || asks.question !== queuedOn;
-  }, []);
+  const boxAnswers = useCallback(
+    (queuedOn: string | null, edited = false) => {
+      const home = draftHome(draftNow.current);
+      const words = readDraft(home).trim() !== "";
+      if (words && isSecretDraft(home)) return true;
+      // Once this box is gone it no longer hears of a question: the engine's list says.
+      const listed = !here.current && asksIn(bridge.getState(), home);
+      const asks = here.current ? asksNow.current : listed ? LISTED_ASK : null;
+      // An answer that was begun is one still with its question gone, or begun in another box.
+      if (asks === null) return words && !edited && draftAnswers(home) !== null;
+      return words || asks.secret || queuedOn === null || asks.question !== queuedOn;
+    },
+    [bridge],
+  );
   /**
    * Whether the box holds what a message for `to` can't go in with: an answer, or anything for
    * another bot, as either would then go where the other does.
    */
   const boxTaken = useCallback(
-    (to: HandTo | null, queuedOn: string | null, apart = false) => {
-      if (boxAnswers(queuedOn)) return true;
+    (to: HandTo | null, queuedOn: string | null, apart = false, edited = false) => {
+      if (boxAnswers(queuedOn, edited)) return true;
       const home = draftHome(draftNow.current);
       // A send empties this window's box. Another window may since have filled it for a
       // different bot or a question. Leave the return beside that draft, also on a later retry.
@@ -2183,7 +2204,8 @@ export function Composer({
         keptOut.current = true;
         return why;
       }
-      if (!there && (behind || boxTaken(send.handTo, queuedOn, send.checking))) return why;
+      const edited = send.edit !== undefined;
+      if (!there && (behind || boxTaken(send.handTo, queuedOn, send.checking, edited))) return why;
       if (!there) {
         returnDraftApp(home, send.app);
         setHandTo(send.handTo);
@@ -2732,14 +2754,21 @@ export function Composer({
   // While a secret is asked for, whatever else keeps the box from answering now.
   const asks = secret !== null || (view.answers !== null && view.mode === "hold");
   const { queueQuestion } = view;
+  // Until the chat is read on this connection, the engine's list says whether a question is open.
+  const notRead = transcript?.status !== "ready" || transcript.behind === true;
+  const listAsks = useClawtrateSelector(
+    (state) => engine && notRead && asksIn(state, draftHome(draftKey)),
+  );
   useLayoutEffect(() => {
-    asksNow.current = asks ? { question: queueQuestion, secret: secret !== null } : null;
-  }, [asks, queueQuestion, secret]);
+    if (asks) asksNow.current = { question: queueQuestion, secret: secret !== null };
+    else asksNow.current = listAsks ? LISTED_ASK : null;
+  }, [asks, listAsks, queueQuestion, secret]);
   // What came back and waits for the box goes in once that is free. Also with no connection: the
   // host may have it on its way still, or have seen its end.
   const boxFree =
     !answering &&
     !asks &&
+    !listAsks &&
     handTo === null &&
     !holdsContent({ text, files, tokens, quotes, linked: taskKeys });
   const cameToWait = useSyncExternalStore(onKeptSends, sendsBack, sendsBack);
