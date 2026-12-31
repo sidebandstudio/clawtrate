@@ -19,6 +19,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
+import type * as FsPromises from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { PassThrough } from "node:stream";
@@ -107,6 +108,18 @@ import { MODEL_DESCRIPTION_MAX_CHARS, offerUnreleased } from "../src/wire/frames
 import { callScope } from "../src/wire/scopes.ts";
 import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
+
+/** Runs as an attempt's folder is made, before anything is done with it. */
+const made = vi.hoisted(() => ({ folder: (_path: string): void => {} }));
+vi.mock("node:fs/promises", async (actual) => {
+  const real = await actual<typeof FsPromises>();
+  const mkdtemp = async (prefix: string) => {
+    const folder = await real.mkdtemp(prefix);
+    made.folder(folder);
+    return folder;
+  };
+  return { ...real, mkdtemp };
+});
 
 /** Something a check printed that must never be passed on. */
 const PRINTED = "someone@example.com";
@@ -4824,6 +4837,23 @@ describe("an install on Windows", () => {
     clock.advance(INSTALL_SETTLE_MS);
     expect(await installing).toEqual({ value: { result: "installed" } });
     expect(steps()).toEqual([undefined, undefined]);
+  });
+
+  it("#5944: an engine that closes as the attempt's folder is made starts no program for it, and the folder goes", async () => {
+    const { work, stand, call, attempts } = windowsInstallWork();
+    const folders: string[] = [];
+    let closing: Promise<void> | undefined;
+    onTestFinished(() => void (made.folder = () => {}));
+    made.folder = (path) => {
+      folders.push(path);
+      expect(readdirSync(path)).toEqual([]);
+      closing = work.close();
+    };
+    const asked = await call("agent.install", { agent: "claude" });
+    expect(asked).toHaveProperty("refused");
+    await closing;
+    expect(folders).toHaveLength(1);
+    expect([stand.icacls.launches, stand.launches, attempts()]).toEqual([[], [], []]);
   });
 
   it("#2109: ends its installer as the engine closes", async () => {

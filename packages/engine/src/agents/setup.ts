@@ -2212,6 +2212,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   /** On Windows, an attempt's empty folder closed to everyone but the person, or a throw. */
   const closeFolder = async (folder: string): Promise<void> => {
+    // Closed since the folder was made: its close has seen every program it ends.
+    if (closed) throw new Error("the engine is closing");
     const child = setUp!.start(closeFolderLaunch(windowsInstall!, folder));
     windowsInstallers.add(child);
     const cancel = clock.after(LOCK_TRY_MS, () => void child.end());
