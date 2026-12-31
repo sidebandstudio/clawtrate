@@ -1,7 +1,8 @@
 // A profile's own skills: every folder with a SKILL.md under `<profile>/skills/`, at any depth
 // (Hermes groups them in category folders), never through a link. The folders Hermes leaves out
 // follow agent/skill_utils.py (EXCLUDED_SKILL_DIRS).
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import {
   WHY,
   andFolder,
@@ -13,6 +14,7 @@ import {
   unchanged,
   type SeenFolder,
 } from "../files.ts";
+import { foldersOf, isWithin } from "../same-folder.ts";
 import { changedSkill, frontMatter, leaveSkills, linkedSkill } from "../skills.ts";
 import type { OpenClawSkill, Skipped } from "../types.ts";
 import type { SkillSettings } from "./settings.ts";
@@ -46,14 +48,16 @@ export function readHermesSkills(
   skipped: Skipped[],
 ): OpenClawSkill[] {
   const skills: OpenClawSkill[] = [];
-  if (settings.externalDirs > 0) {
-    const count = settings.externalDirs;
+  const own = foldersOf([join(profile, "skills")]);
+  for (const named of settings.externalDirs) {
+    const where = resolve(profile, named.replace(/^~(?=[\\/]|$)/, homedir));
+    // One in the profile's own skills comes with them.
+    if (isWithin(where, own)) continue;
     skipped.push({
-      what: `${count} skill ${count === 1 ? "folder" : "folders"}`,
-      where: join(profile, "config.yaml"),
+      what: "skill folder",
+      where,
       why: HERMES_WHY.outsideHome,
       left: "skillFolders",
-      count,
     });
   }
   const top = findInside(profile, "skills");

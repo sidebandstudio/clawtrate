@@ -2,7 +2,7 @@
 // bot's alone, the list says it again on every look, and once it can be read it comes without
 // bringing a chat twice or taking back a change made here.
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -139,7 +139,7 @@ it("#8737: a skill turned off in Hermes stays there and is named, until it is tu
   expect(atlas!.items).toEqual(
     expect.arrayContaining([
       { code: "skillsOff", where: join("skills", "house", "tidy") },
-      { code: "skillFolders", where: "config.yaml" },
+      { code: "skillFolders", where: resolve("/opt/team-skills") },
     ]),
   );
   const tidy = e.inFolder(atlas!.botId, "skills/tidy");
