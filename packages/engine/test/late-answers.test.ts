@@ -415,6 +415,8 @@ it("#8946: a Member's words in an answer that one try left out hold the next, al
   await e.became(task, cut, "failed");
   expect(e.last()).toMatchObject({ answers: upTo(5), wait: 2 });
   await e.command("turn.retry.schedule", { turnId: cut });
+  // Its question was an earlier run's: what this one asked itself counts here in any case.
+  opened.db!.exec("UPDATE handoffs SET source_turn_id = NULL");
   opened.db!.exec("UPDATE messages SET handed_at = 1 WHERE text LIKE 'Answer 7:%'");
   const retry = await again(cut);
   await e.became(task, retry, "finished");
