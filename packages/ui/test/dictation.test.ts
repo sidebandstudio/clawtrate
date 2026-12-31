@@ -809,6 +809,30 @@ describe("where the words go", () => {
     });
   });
 
+  it.each([
+    ["a question mark", "Do you have milk|", "?", "Do you have milk?"],
+    ["a comma and more", "Milk|", ", eggs and bread.", "Milk, eggs and bread."],
+    ["a full stop before a word", "Send it|then rest", ".", "Send it. then rest"],
+    ["Chinese after Chinese", "请给花园|", "浇水。", "请给花园浇水。"],
+    ["Chinese after its full stop", "你好。|", "请浇水。", "你好。请浇水。"],
+    ["Chinese inside Chinese", "请给|浇水", "花园", "请给花园浇水"],
+    ["Japanese after Japanese", "今日は|", "暑いです。", "今日は暑いです。"],
+    ["a long vowel's sign before Japanese", "コーヒー|", "をください", "コーヒーをください"],
+    ["Thai after Thai", "สวัสดี|", "ครับ", "สวัสดีครับ"],
+    // Each of these keeps its space.
+    ["cents", "It costs|", ".95", "It costs .95"],
+    ["a file's name", "Open|", ".env", "Open .env"],
+    ["a face", "Thanks|", ":)", "Thanks :)"],
+    ["an English word after Chinese", "请用|", "Safari", "请用 Safari"],
+    ["Korean", "안녕|", "하세요", "안녕 하세요"],
+  ])(
+    "#8556: dictated at the caret, a space comes only where one is written: %s",
+    (_, marked, words, expected) => {
+      const at = marked.indexOf("|");
+      expect(placeWords(marked.replace("|", ""), at, at, words).text).toBe(expected);
+    },
+  );
+
   // A quote that opens, one that closes, an inch and an apostrophe can be the same sign. `[` and `]`
   // stand around what is selected, `|` where the caret is.
   it.each([
@@ -897,7 +921,7 @@ describe("with a speech service of the person's own", () => {
       after: 0,
       event: {
         kind: "failed",
-        message: "OpenAI refused the key. Check it in Settings › Voice.",
+        message: "OpenAI refused the key.",
         kept: true,
         key: true,
       },
@@ -958,6 +982,28 @@ describe("with a speech service of the person's own", () => {
     expect(dictation.view()).toEqual({ phase: "off", line: null });
   });
 
+  it("#8542: a missing key before recording points to the service that tried to listen", () => {
+    const source = scriptedSpeech(
+      [{ after: 0, event: { kind: "failed", message: "Add your ElevenLabs API key.", key: true } }],
+      { stepped: true },
+    );
+    source.services = {
+      now: () => ({ dictation: "elevenlabs", offered: ["elevenlabs"], keys: [] }),
+    } as unknown as NonNullable<SpeechSource["services"]>;
+    const dictation = createDictation(
+      source,
+      () => {},
+      () => {},
+    );
+    dictation.start();
+    source.step();
+    expect(dictation.view()).toMatchObject({
+      phase: "off",
+      line: { kind: "failed", started: false, key: "elevenlabs" },
+    });
+    expect(dictation.hasRecording()).toBe(false);
+  });
+
   it("#4658: words that don't come leave a line, and Try again brings them, once", () => {
     const { source, dictation, inserted, advance } = record(REFUSED);
     source.step();
@@ -969,10 +1015,10 @@ describe("with a speech service of the person's own", () => {
     expect(inserted).toEqual([]);
     const line = {
       kind: "failed",
-      message: "OpenAI refused the key. Check it in Settings › Voice.",
+      message: "OpenAI refused the key.",
       started: true,
       language: undefined,
-      key: true,
+      key: "openai",
       kept: { service: "openai", ms: 4_000, sent: true },
     };
     expect(dictation.view()).toEqual({ phase: "off", line: null, kept: line });

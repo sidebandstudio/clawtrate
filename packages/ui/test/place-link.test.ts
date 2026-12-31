@@ -1,0 +1,177 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it } from "vitest";
+import { initialState, type ClawtrateState, type ClawtrateBridge } from "@clawtrate/core";
+import {
+  placeAddress,
+  parsePlaceAddress,
+  PLACE_LABELS,
+  type PlaceTarget,
+  type PlaceLink,
+} from "@clawtrate/engine/wire";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { Markdown } from "../src/Markdown.tsx";
+import { ThreadLinksContext } from "../src/ThreadLink.tsx";
+import { OpenSettings } from "../src/settings-close.ts";
+import { openPlace } from "../src/bots/place-link.ts";
+
+const engine = "one";
+const app = "device";
+function here(): ClawtrateState {
+  return {
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      engine: true,
+      status: "connected",
+      gatewayId: engine,
+      pairingId: app,
+      scopes: ["owner"],
+      canManage: true,
+    },
+    botHomeId: "here",
+    botHomes: [
+      { id: "here", gatewayId: engine, kind: "ssh", current: true, connected: true },
+      { id: "there", kind: "code", current: false, connected: true },
+    ],
+    accounts: {
+      ...initialState.accounts,
+      status: "ready",
+      accounts: [
+        { id: "codex:work", provider: "codex", subscription: "work", ownSignIn: "not-signed-in" },
+        { id: "codex:second", provider: "codex", subscription: "second", homeChanged: true },
+      ],
+    },
+    engineAgents: [
+      { agent: "codex", state: "ready", canSignIn: true },
+      { agent: "claude", state: "not-found" },
+    ],
+  } as unknown as ClawtrateState;
+}
+const on = (state: ClawtrateState) =>
+  ({
+    getState: () => state,
+    subscribe: () => () => {},
+    info: { kind: "desktop" },
+    speech: { choice: {}, services: { now: () => ({ offered: ["openai"] }) } },
+  }) as unknown as ClawtrateBridge;
+function pressed(link: PlaceLink, shown: ClawtrateState, now = shown) {
+  const opened: string[] = [];
+  openPlace(link, shown, on(now), {
+    settings: (section, _, row) => opened.push(row ? section + "/" + row : section),
+    account: (id) => opened.push("account/" + id),
+    agent: (id) => opened.push("agent/" + id),
+  });
+  return opened;
+}
+
+it("#8570: every app link opens its page or control without starting the action", () => {
+  const places: [PlaceTarget, string][] = [
+    [{ place: "connect" }, "gateway/connect-device"],
+    [{ place: "current-computer" }, "gateway/machine-page"],
+    [{ place: "computer", app, id: "there" }, "gateway/saved-computer-there"],
+    [{ place: "paired-devices" }, "gateway/paired-devices"],
+    [{ place: "add-computer" }, "gateway/add-computer-button"],
+    [{ place: "subscription", id: "work" }, "account/codex:work"],
+    [{ place: "confirm-folder", id: "second" }, "account/codex:second"],
+    [{ place: "agent", id: "claude" }, "agent/claude"],
+    [{ place: "subscriptions" }, "accounts"],
+    [{ place: "add-subscription" }, "accounts/add-subscription-button"],
+    [{ place: "speech-key", app, id: "openai" }, "voice/speech-service-openai"],
+    [{ place: "usage" }, "usage"],
+    [{ place: "appearance" }, "appearance"],
+    [{ place: "updates", app }, "updates"],
+  ];
+  expect(places.map(([target]) => target.place).sort()).toEqual(Object.keys(PLACE_LABELS).sort());
+  for (const [target, destination] of places) {
+    const link = { engine, ...target };
+    expect(PLACE_LABELS[target.place]).toMatch(/^Open /u);
+    const parsed = parsePlaceAddress(placeAddress(link)!);
+    expect(parsed).toEqual(link);
+    expect(pressed(parsed!, here())).toEqual([destination]);
+  }
+});
+
+it("#8570: a reply cannot supply a switch value, a code, an address or another kind of page", () => {
+  for (const bad of [
+    "usage/one/on",
+    "agent/one/unknown",
+    "computer/one/device/https://example.com",
+    "connect/one/123456",
+    "agent/one/codex?install",
+    "constructor/one",
+    "speech-key/one/device/other",
+    "subscription/one/a%2Fb",
+    "updates/one/device/yes",
+    "computer/one/there",
+  ]) {
+    expect(parsePlaceAddress("clawtrate-setting:place/" + bad)).toBeNull();
+  }
+});
+
+it("#8570: a foreign or removed item, a new connection and lost rights all stop the press", () => {
+  const state = here();
+  for (const link of [
+    { engine: "another", place: "usage" },
+    { engine, place: "computer", app: "another", id: "there" },
+    { engine, place: "computer", app, id: "removed" },
+    { engine, place: "subscription", id: "old" },
+    { engine, place: "confirm-folder", id: "work" },
+    { engine, place: "agent", id: "kiro" },
+    { engine, place: "speech-key", app, id: "elevenlabs" },
+  ] as const)
+    expect(pressed(link, state)).toEqual([]);
+  const now = here();
+  now.connection.hello++;
+  expect(pressed({ engine, place: "appearance" }, state, now)).toEqual([]);
+  const lost = here();
+  lost.connection.onlyReads = true;
+  for (const target of [
+    { place: "agent", id: "claude" },
+    { place: "connect" },
+    { place: "paired-devices" },
+    { place: "add-subscription" },
+    { place: "subscription", id: "work" },
+  ] as const)
+    expect(pressed({ engine, ...target }, state, lost)).toEqual([]);
+  const changed = here();
+  changed.connection.scopes = [];
+  expect(pressed({ engine, place: "confirm-folder", id: "second" }, state, changed)).toEqual([]);
+  changed.botHomes![1]!.replaced = true;
+  expect(pressed({ engine, place: "computer", app, id: "there" }, state, changed)).toEqual([]);
+});
+
+it("#8570: a reply shows the app's label and gives no button to a device without access", () => {
+  const state = here();
+  const draw = () =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: on(state),
+        children: createElement(
+          OpenSettings.Provider,
+          { value: () => {} },
+          createElement(
+            ThreadLinksContext.Provider,
+            {
+              value: {
+                gatewayId: engine,
+                engine: true,
+                bot: () => null,
+                tasks: [],
+                open: () => {},
+              },
+            },
+            createElement(Markdown, {
+              reply: true,
+              text: "[Make a code](clawtrate-setting:place/paired-devices/one)",
+            }),
+          ),
+        ),
+      }),
+    );
+  expect(draw()).toContain(">Open Paired devices</button>");
+  expect(draw()).not.toContain("Make a code");
+  state.connection.canManage = false;
+  expect(draw()).not.toContain("<button");
+  expect(draw()).toContain("Only the owner");
+});

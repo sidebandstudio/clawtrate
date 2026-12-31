@@ -17,7 +17,7 @@ export interface VerifiedArtifact {
 }
 
 /** Once macOS has the update, "defer" leaves it staged for the next quit. */
-export type UpdateHanded = () => "defer" | void;
+export type UpdateHanded = () => "defer" | void | Promise<"defer" | void>;
 
 export interface UpdateInstaller {
   /** Build policy, or a refusal that holds until the app quits. Reading it does no I/O. */

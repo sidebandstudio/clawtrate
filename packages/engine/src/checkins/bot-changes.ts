@@ -19,10 +19,18 @@ import {
   isTooSoonAfter,
   nextRun,
   parseSchedule,
+  sameSchedule,
   scheduleKind,
   type Schedule,
 } from "./schedule.ts";
-import { MAX_BOT_CHECKINS, REMOVED_KEEP_MS, type CheckIn, type KeptUndo } from "./state.ts";
+import {
+  BOT_CHECKINS_FULL,
+  isOver,
+  MAX_BOT_CHECKINS,
+  REMOVED_KEEP_MS,
+  type CheckIn,
+  type KeptUndo,
+} from "./state.ts";
 import { besideSender, forRoutine, keptSpeaker, turnPerson } from "../turns/speaker.ts";
 import { MOVED_DURING_RUN } from "../tools/tool.ts";
 import { ownWritten, writtenFrom } from "../tools/written.ts";
@@ -102,8 +110,6 @@ export function routineLineText(
   }
 }
 
-const sameSchedule = (a: Schedule, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
 /**
  * The run of a routine that led to the turn running in `taskId`: the routine, when its run sent its
  * message, and whether that message started the turn itself. It leads to a turn through the tasks
@@ -177,19 +183,20 @@ function tooSoon(
   const zone = lineZone(schedule);
   const minutes = BOT_MIN_EVERY_MS / 60_000;
   const would = `That would run "${checkIn.name}" at ${clockTime(next, zone)}, `;
-  const sooner = "The person can set a sooner time on the Routines page.";
+  const sooner =
+    checkIn.madeBy === "bot" ? "" : " The person can set a sooner time on the Routines page.";
   const last = state.lastPlannedRun(checkIn.id)?.firedAt;
   if (last !== undefined && isTooSoonAfter(next, last)) {
     return (
       `${would}less than ${minutes} minutes after its last planned run at ${clockTime(last, zone)}. A ` +
-      `routine you change runs no sooner than ${minutes} minutes after its last planned run. ${sooner}`
+      `routine you change runs no sooner than ${minutes} minutes after its last planned run.${sooner}`
     );
   }
   const soon = soonAfterRun(state, checkIn.botId, taskId, next, zone);
   if (soon === undefined) return undefined;
   return (
     `${would}${soon.after}. A routine you change ${soon.within} runs no sooner than ${minutes} ` +
-    `minutes after that run. ${sooner}`
+    `minutes after that run.${sooner}`
   );
 }
 
@@ -292,6 +299,14 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
     if (checkIn === undefined || checkIn.botId !== bot.id) return { refused: NOT_YOUR_ROUTINE };
     const asked = changeOf(checkIn, change, command.payload);
     if ("refused" in asked) return asked;
+    // One that is over takes none of the bot's places until it is given a new time.
+    if (
+      change === "schedule" &&
+      checkIn.madeBy === "bot" &&
+      isOver(state, checkIn) &&
+      state.botMadeCheckIns(bot.id) >= MAX_BOT_CHECKINS
+    )
+      return { refused: BOT_CHECKINS_FULL };
     // A schedule that can't be read is refused by the Routines command, in its words.
     const schedule = change === "schedule" ? parseSchedule(command.payload.schedule) : undefined;
     const given = schedule === undefined || "refused" in schedule ? undefined : schedule;

@@ -11,7 +11,7 @@
 //   delname=<name>     the gateway names Pip this instead
 //   delroutines=team  Pip has a routine of its own, and one of Marlow's team stops without Pip
 //   delwaiting=team   Marlow waits for Pip's answer in the team Homes, until Pip is deleted
-//   delapps=1          Pip made two saved apps, which go with it
+//   delapps=1          Pip made two saved apps
 //   delread=loading|failed   the dialog's read never answers, or fails
 //   delresult=partial|purge|refused|unconfirmed|replaced|failed   how the delete goes:
 //            partial: the bot is removed and one folder couldn't be moved; purge: the task records
@@ -162,7 +162,8 @@ export function botDeleteCommands(params: BotDeleteParams) {
         params.waiting && {
           waiting: asked ? [{ bot: "Marlow", by: "bot" as const, team: "Homes" }] : [],
         }),
-      ...(self && params.apps && { apps: { count: 2, names: ["Workouts", "Shopping list"] } }),
+      ...(self &&
+        params.apps && { apps: { count: 2, names: ["Workouts", "Shopping list"], stay: true } }),
       // On the engine with bot teams (`teams=`): each one it leads, with three chats.
       ...(state.botTeams && {
         leads: state.botTeams

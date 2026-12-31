@@ -30,5 +30,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: "Otto: Cleared 9 GB of old logs. The media box now has 31% free."
+  - status: "Otto: The media box's disk is at 12% free. Every other disk has more than 40% free. Otto: Cleared 9 GB of old logs. The media box now has 31% free."
 - status

@@ -128,9 +128,10 @@ test("#6474: two passages, one over a plain line break, keep their comments thro
     const from = { messageId, from: "Rowan", cut: false };
     const first = { ...from, at: COUNTED.lastIndexOf(FIRST), text: FIRST };
     const second = { ...from, at: COUNTED.lastIndexOf(SECOND), text: SECOND };
+    // Both selections counted visible tags, even though these passages have none.
     expect(quoted()).toEqual([
-      { ...first, comment: "Use two low shelves." },
-      { ...second, comment: "Assign a helper." },
+      { ...first, tags: true, comment: "Use two low shelves." },
+      { ...second, tags: true, comment: "Assign a helper." },
     ]);
 
     // An app that draws that break as a line may send one. It is recorded as the others are, so it

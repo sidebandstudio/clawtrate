@@ -903,7 +903,18 @@ describe("Discord", () => {
     const stranger = await said(ask("me too", "800000000000000002"));
     expect(stranger.value).toMatchObject({
       type: 4,
-      data: { content: LINES.notLinked(), flags: 68 },
+      data: {
+        content: LINES.notLinked(),
+        flags: 68,
+        components: [
+          {
+            type: 1,
+            components: [
+              { type: 2, style: 5, label: "Open Clawtrate", url: `${ORIGIN}/open/discord` },
+            ],
+          },
+        ],
+      },
     });
     engine.socket.close();
     await engine.closed;

@@ -68,6 +68,311 @@
   ${endif}
 !macroend
 
+; What an update or an uninstall takes out of the install folder: the files this version's installer
+; put there, by name, and a folder only once it is empty (#8653). The template removes the whole
+; folder with everything in it, which can be a folder of the person's own. The names come from the
+; packaged app (packaging/installed-files.ts); the uninstaller adds itself. A file of the person's
+; with one of these names counts as Clawtrate's, as the installer has already written over it.
+; Clawtrate installs no link, so a file or folder that is one is somebody else's: it stays, and
+; nothing is reached through it. The install folder itself may be a link, or be behind one.
+!ifdef BUILD_UNINSTALLER
+  !include "LogicLib.nsh"
+  !include "$%CLAWTRATE_INSTALLED_FILES%"
+  !define CLAWTRATE_UNINSTALLER "Uninstall ${PRODUCT_FILENAME}.exe"
+  ; The first file an update couldn't move away.
+  Var clawtrateBusy
+
+  ; A name in the install folder on the stack becomes what is there: "file", "folder", "link" for a
+  ; link or anything behind one, "nothing", or "unknown" when Windows doesn't say.
+  Function un.clawtrateLook
+    Exch $0
+    Push $1
+    Push $2
+    Push $3
+    Push $4
+    StrCpy $1 0
+    ${do}
+      StrCpy $2 $0 1 $1
+      ${if} $2 == "\"
+      ${orIf} $2 == ""
+        StrCpy $4 $0 $1
+        StrCpy $4 "$INSTDIR\$4"
+        System::Call 'kernel32::GetFileAttributesW(w r4) i.r3 ?e'
+        Pop $4
+        ${if} $3 = -1
+          StrCpy $3 "unknown"
+          ; No such file, no such path.
+          ${if} $4 = 2
+          ${orIf} $4 = 3
+            StrCpy $3 "nothing"
+          ${endIf}
+          ${exitDo}
+        ${endIf}
+        IntOp $4 $3 & 0x400
+        ${if} $4 <> 0
+          StrCpy $3 "link"
+          ${exitDo}
+        ${endIf}
+        IntOp $4 $3 & 0x10
+        ${if} $2 == ""
+          StrCpy $3 "folder"
+          ${if} $4 = 0
+            StrCpy $3 "file"
+          ${endIf}
+          ${exitDo}
+        ${endIf}
+        ${if} $4 = 0
+          StrCpy $3 "nothing"
+          ${exitDo}
+        ${endIf}
+      ${endIf}
+      IntOp $1 $1 + 1
+    ${loop}
+    StrCpy $0 $3
+    Pop $4
+    Pop $3
+    Pop $2
+    Pop $1
+    Exch $0
+  FunctionEnd
+
+  Function un.clawtrateDelete
+    Exch $0
+    Push $1
+    Push $0
+    Call un.clawtrateLook
+    Pop $1
+    ${if} $1 == "file"
+      Delete "$INSTDIR\$0"
+    ${endIf}
+    Pop $1
+    Pop $0
+  FunctionEnd
+
+  ; Moving to another drive can copy a file that is in use and leave it, without an error, so it
+  ; counts as moved only once it is gone. A file Windows says nothing about counts as in use.
+  Function un.clawtrateMoveAway
+    Exch $0
+    Push $1
+    ${if} $clawtrateBusy == ""
+      Push $0
+      Call un.clawtrateLook
+      Pop $1
+      ${if} $1 == "file"
+        Rename "$INSTDIR\$0" "$PLUGINSDIR\old-install\$0"
+        Push $0
+        Call un.clawtrateLook
+        Pop $1
+      ${endIf}
+      ${if} $1 == "file"
+      ${orIf} $1 == "unknown"
+        StrCpy $clawtrateBusy $0
+      ${endIf}
+    ${endIf}
+    Pop $1
+    Pop $0
+  FunctionEnd
+
+  ; A program that only looks at new files, as a virus scanner does, can hold one for a moment.
+  Function un.clawtratePutBack
+    Exch $0
+    Push $1
+    Push $2
+    ${for} $2 1 20
+      ${ifNot} ${FileExists} "$PLUGINSDIR\old-install\$0"
+        ${exitFor}
+      ${endIf}
+      Push $0
+      Call un.clawtrateLook
+      Pop $1
+      ${if} $1 == "file"
+        ${exitFor}
+      ${endIf}
+      ClearErrors
+      Rename "$PLUGINSDIR\old-install\$0" "$INSTDIR\$0"
+      ${if} ${Errors}
+        Sleep 250
+      ${endIf}
+    ${next}
+    Pop $2
+    Pop $1
+    Pop $0
+  FunctionEnd
+
+  ; RMDir without /r removes only an empty folder. On a link it would remove the link.
+  Function un.clawtrateRemoveFolder
+    Exch $0
+    Push $1
+    Push $0
+    Call un.clawtrateLook
+    Pop $1
+    ${if} $1 == "folder"
+      RMDir "$INSTDIR\$0"
+    ${endIf}
+    Pop $1
+    Pop $0
+  FunctionEnd
+
+  !macro CLAWTRATE_DELETE NAME
+    Push "${NAME}"
+    Call un.clawtrateDelete
+  !macroend
+  !macro CLAWTRATE_MOVE_AWAY NAME
+    Push "${NAME}"
+    Call un.clawtrateMoveAway
+  !macroend
+  !macro CLAWTRATE_PUT_BACK NAME
+    Push "${NAME}"
+    Call un.clawtratePutBack
+  !macroend
+  !macro CLAWTRATE_HOLD_FOLDER NAME
+    CreateDirectory "$PLUGINSDIR\old-install\${NAME}"
+  !macroend
+  !macro CLAWTRATE_REMOVE_FOLDER NAME
+    Push "${NAME}"
+    Call un.clawtrateRemoveFolder
+  !macroend
+!endif
+
+; In place of the template's removal. An update moves every file away first, as the template does.
+; When one can't be moved, all go back and the old version stays whole.
+!macro customRemoveFiles
+  ; Out of the install folder, so that it can be removed.
+  SetOutPath $TEMP
+  ${if} ${isUpdated}
+    StrCpy $clawtrateBusy ""
+    CreateDirectory "$PLUGINSDIR\old-install"
+    !insertmacro CLAWTRATE_FOLDERS CLAWTRATE_HOLD_FOLDER
+    !insertmacro CLAWTRATE_FILES CLAWTRATE_MOVE_AWAY
+    !insertmacro CLAWTRATE_MOVE_AWAY "${CLAWTRATE_UNINSTALLER}"
+    ${if} $clawtrateBusy != ""
+      DetailPrint "File is busy, aborting: $clawtrateBusy"
+      !insertmacro CLAWTRATE_FILES CLAWTRATE_PUT_BACK
+      !insertmacro CLAWTRATE_PUT_BACK "${CLAWTRATE_UNINSTALLER}"
+      Abort `Can't move "$INSTDIR\$clawtrateBusy" to "$PLUGINSDIR\old-install".`
+    ${endIf}
+  ${else}
+    !insertmacro CLAWTRATE_FILES CLAWTRATE_DELETE
+    !insertmacro CLAWTRATE_DELETE "${CLAWTRATE_UNINSTALLER}"
+  ${endIf}
+  !insertmacro CLAWTRATE_FOLDERS CLAWTRATE_REMOVE_FOLDER
+  ; The install folder itself, unless it is a link or a whole drive. A closing backslash would look
+  ; behind a link.
+  StrCpy $0 $INSTDIR
+  StrCpy $1 $0 1 -1
+  ${if} $1 == "\"
+    StrCpy $0 $0 -1
+  ${endIf}
+  StrLen $1 $0
+  ${if} $1 > 2
+    System::Call 'kernel32::GetFileAttributesW(w r0) i.r1'
+    ${if} $1 <> -1
+      IntOp $1 $1 & 0x410
+      ${if} $1 = 0x10
+        RMDir $0
+      ${endIf}
+    ${endIf}
+  ${endIf}
+!macroend
+
+; After the folder page. As in the template, a folder without Clawtrate in its path gets a Clawtrate
+; folder inside it. So does one that already holds other files, or that Windows doesn't list. The
+; folder of an install that this one replaces stays its folder, also when that install is damaged:
+; an install for one account leaves the one for all users alone. A silent install and /D= skip this.
+!macro customPageAfterChangeDir
+  ; What the install folder holds, on the stack: "nothing", also when it isn't there, "something", or
+  ; "unknown" when Windows doesn't say. NSIS's own FindNext doesn't tell the end from a failure.
+  Function clawtrateLookInside
+    Push $0
+    Push $1
+    Push $2
+    Push $3
+    StrCpy $1 "$INSTDIR\*.*"
+    StrCpy $3 "unknown"
+    ; A WIN32_FIND_DATAW, which has the name after 11 numbers.
+    System::Alloc 592
+    Pop $2
+    System::Call 'kernel32::FindFirstFileW(w r1, p r2) p.r0 ?e'
+    Pop $1
+    ${if} $0 = -1
+      ; No such file, no such path.
+      ${if} $1 = 2
+      ${orIf} $1 = 3
+        StrCpy $3 "nothing"
+      ${endIf}
+    ${else}
+      ${do}
+        System::Call '*$2(i, i, i, i, i, i, i, i, i, i, i, &w260 .r1)'
+        ${if} $1 != "."
+        ${andIf} $1 != ".."
+          StrCpy $3 "something"
+          ${exitDo}
+        ${endIf}
+        System::Call 'kernel32::FindNextFileW(p r0, p r2) i.r3 ?e'
+        Pop $1
+        ${if} $3 = 0
+          StrCpy $3 "unknown"
+          ; No more files.
+          ${if} $1 = 18
+            StrCpy $3 "nothing"
+          ${endIf}
+          ${exitDo}
+        ${endIf}
+      ${loop}
+      System::Call 'kernel32::FindClose(p r0)'
+    ${endIf}
+    System::Free $2
+    StrCpy $0 $3
+    Pop $3
+    Pop $2
+    Pop $1
+    Exch $0
+  FunctionEnd
+
+  Page custom clawtrateOwnFolder
+  Function clawtrateOwnFolder
+    !insertmacro GetDParameter $R0
+    ${ifNot} ${isUpdated}
+    ${andIf} $INSTDIR != $R0
+      StrCpy $R2 $INSTDIR
+      ${StrContains} $0 "${APP_FILENAME}" $INSTDIR
+      ${if} $0 == ""
+        StrCpy $INSTDIR "$INSTDIR\${APP_FILENAME}"
+      ${endIf}
+      ; How many folders gave no answer: a drive that can't be read never does.
+      StrCpy $R1 0
+      ${do}
+        ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+        ${if} $INSTDIR == $0
+          ${exitDo}
+        ${endIf}
+        ${if} $installMode == "all"
+          ReadRegStr $0 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+          ${if} $INSTDIR == $0
+            ${exitDo}
+          ${endIf}
+        ${endIf}
+        Call clawtrateLookInside
+        Pop $0
+        ${if} $0 == "nothing"
+          ${exitDo}
+        ${endIf}
+        ${if} $0 == "unknown"
+          IntOp $R1 $R1 + 1
+          ${if} $R1 > 3
+            MessageBox MB_OK|MB_ICONEXCLAMATION "Windows doesn't show what is in this folder:$\r$\n$R2$\r$\n$\r$\nRun the installer again and choose another folder." /SD IDOK
+            SetErrorLevel 2
+            Quit
+          ${endIf}
+        ${endIf}
+        StrCpy $INSTDIR "$INSTDIR\${APP_FILENAME}"
+      ${loop}
+    ${endIf}
+    ; No page to show.
+    Abort
+  FunctionEnd
+!macroend
+
 ; electron-builder finds a running app with PowerShell before it replaces files
 ; (allowOnlyOneInstallerInstance.nsh in app-builder-lib 26.18.1). Its command holds the install
 ; folder between single quotes, so a straight or curly quote in the folder's name breaks it, and

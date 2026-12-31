@@ -46,13 +46,16 @@ export function createProfileReader() {
 
 type Redactors = { redact: (text: string) => string; redactExcerpt: (text: string) => string };
 
+export function profileText(text: string, scrub: (text: string) => string) {
+  // Again once the direction controls are out: one could have split a credential.
+  return scrub(scrub(text).replace(/\p{Bidi_Control}/gu, ""));
+}
+
 export function profileWords(
   { text, cut }: { text: string; cut: boolean },
   { redact, redactExcerpt }: Redactors,
 ): string {
-  const scrub = cut ? redactExcerpt : redact;
-  // Again once the direction controls are out: one could have split a credential.
-  const clean = scrub(scrub(text).replace(/\p{Bidi_Control}/gu, ""));
+  const clean = profileText(text, cut ? redactExcerpt : redact);
   return cut ? `${clean}…` : clean;
 }
 

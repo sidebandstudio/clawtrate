@@ -122,6 +122,25 @@
   margin: 0;
 }
 
+.b-foot:has(.b-first-permission) {
+  gap: 6px;
+}
+
+.b-first-permission {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+}
+
+.b-first-permission > .b-hint {
+  margin: 0;
+}
+
+.b-first-permission > .b-hint:only-child {
+  text-align: center;
+}
+
 /* New bot's Create, and Create and ask beside it once there is a request to send (#3734). */
 .b-create-pair {
   display: flex;
@@ -1567,6 +1586,12 @@ button.b-choice[data-state="unready"]:hover {
   color: var(--danger);
 }
 
+/* new: New bot's name and job have the keyboard as they say why: clear of the focus ring. */
+.b-create-options > .b-field-error,
+.b-job + .b-field-error {
+  padding-top: 4px;
+}
+
 /* new: a field's hint and its error in one place. The error covers the hint, which keeps
    its height, so a centred dialog does not move by a fraction of a pixel as you type; the
    browser can then show part of it from before the move, a pixel off. */
@@ -2363,6 +2388,7 @@ button.b-open > .icon {
   color: var(--text-muted);
 }
 
+.b-delete-lead + .b-delete-lead,
 [data-testid="delete-teams"] > .b-delete-lead {
   margin-top: 8px;
   overflow-wrap: anywhere;
@@ -3618,6 +3644,10 @@ button.b-open > .icon {
   color: var(--text-faint);
 }
 
+#bot-ask-first-line {
+  white-space: pre-line;
+}
+
 /* What the bot may do on its Mac, under that switch (MacLevel.tsx). */
 .b-mac-level {
   margin-top: 8px;
@@ -3951,6 +3981,28 @@ pre.instructions-text {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   line-height: 1.5;
+}
+
+.b-skill-sample .b-field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.b-skill-sample textarea.input {
+  height: auto;
+  resize: vertical;
+  padding: 10px 12px;
+  line-height: 1.5;
+}
+
+.b-skill-sample .b-actions,
+.b-sample-answer {
+  margin-top: 8px;
+}
+
+.b-sample-answer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .b-skill-removed .button {

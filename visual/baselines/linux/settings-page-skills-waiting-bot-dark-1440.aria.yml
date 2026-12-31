@@ -38,7 +38,7 @@
     - switch "Otto"
     - text: Pip planning
     - switch "Pip"
-    - text: Quartermaster of the Family Calendar and Errands From its next run
+    - text: Quartermaster of the Family Calendar and Errands Used from the next run that starts on its own.
     - switch "Quartermaster of the Family Calendar and Errands" [checked]
     - paragraph: Turn on another bot and both follow this text.
   - group "What it says":

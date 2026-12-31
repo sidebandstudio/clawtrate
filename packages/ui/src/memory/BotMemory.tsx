@@ -14,6 +14,7 @@ import {
   type MemoryItem,
 } from "@clawtrate/engine/memory-items";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { NOTHING_SAVED } from "./memory-groups.ts";
 import { useBridge } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { knowsHeading, remembersHeading } from "../bots/file-words.ts";
@@ -59,7 +60,7 @@ export const MEMORY_ITEM_CHARS = 300;
 
 export const memoryInfo = (name: string) =>
   `Changes reach ${name}'s new tasks. A task already open keeps what it had.`;
-export const NOTHING_SAVED = "Nothing saved yet.";
+export { NOTHING_SAVED };
 
 export type Item = { file: MemoryDocument; item: MemoryItem };
 export type Draft = {
@@ -168,11 +169,13 @@ export function MemoryList<T>(
 /** The page's head: Back, its name and the "i" that says when a change takes effect. */
 export function MemoryHead({
   name,
+  info = memoryInfo(name),
   title,
   busy,
   onBack,
 }: {
   name: string;
+  info?: string;
   title?: Ref<HTMLHeadingElement> | undefined;
   busy: boolean;
   onBack: () => void;
@@ -196,7 +199,7 @@ export function MemoryHead({
         </h3>
         <InfoTip id="memory-info" about={`${name}'s memory`} />
       </div>
-      <InfoCard id="memory-info">{memoryInfo(name)}</InfoCard>
+      <InfoCard id="memory-info">{info}</InfoCard>
     </>
   );
 }

@@ -854,6 +854,178 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(of(watched.events, "message")).toEqual([]);
   });
 
+  /**
+   * What the usage limit's turn says of its retries, each retry's frame given by `edit`, with what
+   * `before` gives put in before a retry, and before the answer as `nth` 11.
+   */
+  async function retried(
+    edit: (frame: Record<string, unknown>, nth: number) => unknown,
+    before: (nth: number, own: string) => Record<string, unknown>[] = () => [],
+  ) {
+    let nth = 0;
+    const recording = edited("usage_limit", (frame) =>
+      frame.subtype === "api_retry" ? edit(frame, ++nth) : frame,
+    );
+    const session_id = recording.metadata?.nativeSessionId;
+    let own = "";
+    nth = 0;
+    const entries = recording.entries.flatMap((entry): Recording["entries"] => {
+      const { frame } = entry as { frame?: Record<string, unknown> };
+      if (frame?.type === "prompt.offer") own = (frame.message as { uuid: string }).uuid;
+      if (frame?.subtype !== "api_retry" && frame?.type !== "assistant") return [entry];
+      const put = before(++nth, own).map((each, n) => {
+        const uuid = `00000000-0000-4000-8000-${String(nth * 100 + n).padStart(12, "0")}`;
+        return { ...each, uuid, session_id };
+      });
+      return [
+        ...put.map((frame) => ({ type: "emit_inbound" as const, label: "put in", frame })),
+        entry,
+      ];
+    });
+    const played = play({ ...recording, entries });
+    const watched = await open(played);
+    const text = prompts(played.recording)[0]!;
+    await watched.session.startTurn({ turnId: "t1", text, files: [] });
+    await watched.ended("t1");
+    played.player.finish();
+    const said = of(watched.events, "trying_again").map(({ trying }) => trying);
+    return { said, events: watched.events, logged: played.logged };
+  }
+
+  it("#7313: says each retry's attempt, and that they are over before the turn ends", async () => {
+    const { said, events } = await retried((frame) => frame);
+    expect(said).toEqual([
+      ...Array.from({ length: 10 }, (_, n) => ({ attempt: n + 1, of: 10, reason: "rate_limit" })),
+      null,
+    ]);
+    const kinds = events.map(({ type }) => type);
+    expect(kinds.lastIndexOf("trying_again")).toBeLessThan(kinds.indexOf("turn_ended"));
+    expect(of(events, "trying_again").every(({ turnId }) => turnId === "t1")).toBe(true);
+  });
+
+  it("#7313: says why in one of three words or not at all, and nothing else Claude Code said", async () => {
+    const PRIVATE = ["juniper@example", "Juniper Garden Club"];
+    const words = `${PRIVATE[0]} of ${PRIVATE[1]} is over its limit`;
+    const why: [error: string, status: number | null][] = [
+      ["rate_limit", null],
+      ["unknown", 429],
+      ["overloaded", null],
+      ["server_error", 529],
+      ["unknown", null],
+      ["server_error", 500],
+      [words, 503],
+    ];
+    const { said, events, logged } = await retried((frame, nth) => {
+      const [error, error_status] = why[nth - 1] ?? [words, 500];
+      return { ...frame, error, error_status, message: words, account: { email: PRIVATE[0] } };
+    });
+    expect(said.map((trying) => trying?.reason)).toEqual([
+      ...["rate_limit", "rate_limit", "busy", "busy", "connection"],
+      ...Array.from({ length: 6 }, () => undefined),
+    ]);
+    const everywhere = JSON.stringify([events, logged]);
+    for (const each of PRIVATE) expect(everywhere).not.toContain(each);
+  });
+
+  it("#7313: a retry whose numbers say no attempt is not said, and the next one is", async () => {
+    const odd = [0, -1, 1.5, "2", null, undefined, 11];
+    const { said } = await retried((frame, nth) => {
+      if (nth <= odd.length) return { ...frame, attempt: odd[nth - 1] };
+      return nth === 10 ? frame : { ...frame, max_retries: "10" };
+    });
+    expect(said).toEqual([{ attempt: 10, of: 10, reason: "rate_limit" }, null]);
+  });
+
+  /** A reply of the model's, a helper's with `parent`, with one call in it. */
+  const calls = (id: string, parent: string | null) => ({
+    type: "assistant",
+    parent_tool_use_id: parent,
+    message: {
+      ...{ id: `msg-${id}`, type: "message", role: "assistant", model: "claude-sonnet-4-6" },
+      content: [{ type: "tool_use", id, name: "Read", input: { file_path: "/tmp/notes.md" } }],
+    },
+  });
+  /** What that call gave back. */
+  const gave = (id: string, parent: string | null) => ({
+    type: "user",
+    parent_tool_use_id: parent,
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "Ok." }] },
+  });
+  const attempts = (said: ({ attempt: number } | null)[]) =>
+    said.map((trying) => trying?.attempt ?? null);
+
+  it("#7313: a helper at work beside the turn ends nothing: only the turn's own model does", async () => {
+    const helper = "toolu_helper";
+    const { said, events } = await retried(
+      (frame) => frame,
+      (nth) =>
+        nth === 4 || nth === 11
+          ? [
+              {
+                type: "stream_event",
+                parent_tool_use_id: helper,
+                event: { type: "message_start", message: { id: `msg-stream-${nth}` } },
+              },
+              {
+                ...calls(`think-${nth}`, helper),
+                message: {
+                  ...calls(`think-${nth}`, helper).message,
+                  content: [{ type: "thinking", thinking: "The notes.", signature: "" }],
+                },
+              },
+              calls(`toolu_${nth}`, helper),
+              gave(`toolu_${nth}`, helper),
+            ]
+          : [],
+    );
+    expect(attempts(said)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, null]);
+    // The helper's work was shown, all of it before the turn's own model ended it.
+    const last = events.findLastIndex(({ type }) => type === "work_item");
+    expect(of(events, "work_item").length).toBeGreaterThanOrEqual(6);
+    expect(events.findIndex((each) => each.type === "trying_again" && each.trying === null)).toBe(
+      last + 1,
+    );
+  });
+
+  it("#7313: while the turn waits for a call of its own, a retry is a helper's and isn't said", async () => {
+    const { said } = await retried(
+      (frame) => frame,
+      (nth) =>
+        nth === 4 ? [calls("toolu_own", null)] : nth === 6 ? [gave("toolu_own", null)] : [],
+    );
+    expect(attempts(said)).toEqual([1, 2, 3, null, 6, 7, 8, 9, 10, null]);
+  });
+
+  it("#7313: a retry that belongs to work of an ended turn isn't said of this one", async () => {
+    const at = (uuid: string) => ({
+      ...{ type: "system", subtype: "status", status: "requesting" },
+      user_message_uuids: [uuid],
+    });
+    const { said } = await retried(
+      (frame) => frame,
+      (nth, own) =>
+        nth === 4 ? [at("00000000-0000-4000-8000-0000000000ff")] : nth === 6 ? [at(own)] : [],
+    );
+    expect(attempts(said)).toEqual([1, 2, 3, 6, 7, 8, 9, 10, null]);
+  });
+
+  it("#8798: says that the conversation was compacted, with its id", async () => {
+    const boundary = {
+      ...{ type: "system", subtype: "compact_boundary" },
+      compact_metadata: { trigger: "auto", pre_tokens: 160_000 },
+    };
+    const { events } = await retried(
+      (frame) => frame,
+      (nth) => (nth === 4 ? [boundary] : []),
+    );
+    const sessions = of(events, "session").filter(({ status }) => status === "ready");
+    const { agentSessionId } = sessions.find((event) => event.agentSessionId !== undefined)!;
+    expect(sessions).toContainEqual({
+      ...{ type: "session", status: "ready" },
+      ...{ agentSessionId, compacted: true },
+    });
+  });
+
   it("reports each limit window it is told of, once a value in it changes", async () => {
     // Hand-made with made-up values: the recorded events name no window.
     const played = play("rate_limits/claude_transcript.ndjson");
@@ -963,7 +1135,7 @@ describe("the Claude Code adapter, against recordings", () => {
   });
 
   it.each(["allowed", "allowed_warning"])(
-    "#5276: a refusal while the limit was last %s gives no time it ends",
+    "#7384: too many requests while the limit was last %s is busy, not a plan used up",
     async (status) => {
       const recording = rejectedBeforeFirstResult(1790310000, status);
       const entries = recording.entries.map((entry) => {
@@ -977,13 +1149,59 @@ describe("the Claude Code adapter, against recordings", () => {
       const watched = await open(played);
       await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
       const ended = await watched.ended("t1");
-      expect(ended).toMatchObject({ failure: { kind: "usage_limit" } });
-      expect(ended).not.toHaveProperty("failure.resetsAt");
+      expect(ended).toMatchObject({ failure: { kind: "busy" } });
       await watched.session.startTurn({ turnId: "t2", text: second!, files: [] });
       expect(await watched.ended("t2")).toMatchObject({ outcome: "finished" });
       played.player.finish();
     },
   );
+
+  it.each([
+    { status: "rejected", resetsAt: true, kind: "usage_limit" },
+    { status: "allowed", resetsAt: false, kind: "busy" },
+  ])(
+    "#8846: a second try refused for too many requests goes by the limit told in the turn before, last $status",
+    async ({ status, resetsAt, kind }) => {
+      const recording = rejectedBeforeFirstResult(1790310000, status);
+      const entries = recording.entries.map((entry) => {
+        const frame = "frame" in entry ? (entry.frame as Record<string, unknown>) : {};
+        return frame.type === "result"
+          ? { ...entry, frame: { ...frame, is_error: true, api_error_status: 429 } }
+          : entry;
+      });
+      const played = play({ ...recording, entries } as Recording);
+      const [first, second] = prompts(played.recording);
+      const watched = await open(played);
+      const failure = {
+        kind,
+        message: expect.any(String),
+        ...(resetsAt && { resetsAt: new Date(1790310000 * 1000).toISOString() }),
+      };
+      await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
+      expect(await watched.ended("t1")).toHaveProperty("failure", failure);
+      await watched.session.startTurn({ turnId: "t2", text: second!, files: [] });
+      expect(await watched.ended("t2")).toHaveProperty("failure", failure);
+      played.player.finish();
+    },
+  );
+
+  it("#8846: a limit told in the turn before fails no turn that failed for another reason", async () => {
+    const recording = rejectedBeforeFirstResult(1790310000);
+    const entries = recording.entries.map((entry) => {
+      const frame = "frame" in entry ? (entry.frame as Record<string, unknown>) : {};
+      return frame.type === "result" && frame.is_error !== true
+        ? { ...entry, frame: { ...frame, is_error: true, api_error_status: 500 } }
+        : entry;
+    });
+    const played = play({ ...recording, entries } as Recording);
+    const [first, second] = prompts(played.recording);
+    const watched = await open(played);
+    await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
+    expect(await watched.ended("t1")).toMatchObject({ failure: { kind: "usage_limit" } });
+    await watched.session.startTurn({ turnId: "t2", text: second!, files: [] });
+    expect(await watched.ended("t2")).toMatchObject({ failure: { kind: "other" } });
+    played.player.finish();
+  });
 
   it("gives a usage limit's ordinary reset time as a date", async () => {
     const played = play(rejectedBeforeFirstResult(1790310000));
@@ -1613,6 +1831,8 @@ describe("a person's files, sent to Claude Code", () => {
       .map((file) => `"${file.path.split("/").at(-1)}" at ${JSON.stringify(file.path)}`)
       .join("; ") +
     "</attached-files>";
+  const names = (...given: string[]) =>
+    `<attached-files>Pictures in order: ${given.map((name) => JSON.stringify(name)).join(", ")}</attached-files>`;
   const image = {
     type: "image",
     source: { type: "base64", media_type: "image/png", data: png.toString("base64") },
@@ -1630,10 +1850,34 @@ describe("a person's files, sent to Claude Code", () => {
     return { ...recording, entries };
   };
 
+  it("#7405: names each picture by its original name in image order, even with a document between", async () => {
+    const second = HEADERS.png(320, 240);
+    const firstName = 'North "before".png';
+    const nextName = "South.png";
+    const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
+      image,
+      { ...image, source: { ...image.source, data: second.toString("base64") } },
+      { type: "text", text: `${line(notes)}\n\n${names(firstName, nextName)}\n\n${text}` },
+    ]);
+    const played = play(recording);
+    const watched = await open(played);
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(recording)[0]!,
+      files: [
+        { ...picture, name: firstName },
+        notes,
+        { ...picture, name: nextName, path: write("second.png", second) },
+      ],
+    });
+    await watched.closed();
+    played.player.finish();
+  });
+
   it("sends a picture as a picture and names any other file ahead of the words", async () => {
     const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
       image,
-      { type: "text", text: `${line(notes)}\n\n${text}` },
+      { type: "text", text: `${line(notes)}\n\n${names("photo.png")}\n\n${text}` },
     ]);
     const played = play(recording);
     const watched = await open(played);
@@ -1647,7 +1891,7 @@ describe("a person's files, sent to Claude Code", () => {
   it("#5080: comes to a bot with rules as to any other", async () => {
     const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
       image,
-      { type: "text", text: `${line(notes)}\n\n${text}` },
+      { type: "text", text: `${line(notes)}\n\n${names("photo.png")}\n\n${text}` },
     ]);
     const played = play(recording);
     const watched = await open(played, { rules: { deny: ["shell", "Read"] } });
@@ -1680,10 +1924,11 @@ describe("a person's files, sent to Claude Code", () => {
         type: "image",
         source: { type: "base64", media_type: each.mimeType, data: each.bytes.toString("base64") },
       }));
+    const shown = cases.filter((each) => each.picture).map((each) => each.name);
     const others = cases.filter((each) => !each.picture);
     const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
       ...pictures,
-      { type: "text", text: `${line(...others)}\n\n${text}` },
+      { type: "text", text: `${line(...others)}\n\n${names(...shown)}\n\n${text}` },
     ]);
     const played = play(recording);
     const watched = await open(played);
@@ -1697,7 +1942,10 @@ describe("a person's files, sent to Claude Code", () => {
     const recording = expecting(
       "message_steering/claude_transcript.ndjson",
       "prompt.offer:2",
-      (text) => [image, { type: "text", text: `${line(notes)}\n\n${text}` }],
+      (text) => [
+        image,
+        { type: "text", text: `${line(notes)}\n\n${names("photo.png")}\n\n${text}` },
+      ],
     );
     const played = play(recording);
     const [initial, steer] = prompts(recording);

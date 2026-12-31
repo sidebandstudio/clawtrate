@@ -349,13 +349,14 @@ export type ReplyInfo = {
   first: boolean;
 } & Pick<Run, "textCall">;
 
-/** Its message to go again at its plan's reset; nothing once something else ended that wait. */
+/** Its message to go again at its plan's reset; nothing once a person ended that wait. */
 function atResetOf({ retry }: Turn): Pick<Run, "atReset"> {
   if (retry === undefined) return {};
-  const { at, state, why, week } = retry;
-  if (state !== "cancelled")
-    return { atReset: { at, state: state === "queued" ? "sent" : "waiting" } };
-  if (why === "missed") return { atReset: { at, state: "missed" } };
+  const { at, state, why, week, triedAt } = retry;
+  if (state === "scheduled") return { atReset: { at, state: "waiting" } };
+  if (state === "queued")
+    return { atReset: { at, state: "sent", ...(triedAt !== undefined && { triedAt }) } };
+  if (why === "missed" || why === "moved") return { atReset: { at, state: why } };
   return why === "not-runnable" || why === "folder"
     ? { atReset: { at, state: "not-sent", ...(week && { week }) } }
     : {};
@@ -446,6 +447,7 @@ export function runOf(
     ...(turn.handed ? { startSaid: true as const } : {}),
     ...atResetOf(turn),
     endedAt: turn.endedAt,
+    ...(turn.status === "failed" && turn.worksOn !== undefined && { failedOn: turn.worksOn }),
     error:
       turn.status === "failed"
         ? {
@@ -493,6 +495,7 @@ export function runOf(
     stopRequestedAt: turn.stopRequested ? (turn.endedAt ?? turn.startedAt ?? turn.createdAt) : null,
     // What a message sent now does: steer this turn, or wait for one of its own.
     ...(turn.status === "running" ? { steerable: turn.canSteer && !turn.stopRequested } : {}),
+    ...(turn.status === "running" && turn.worksOn !== undefined && { filesWait: true as const }),
     // What that Stop did to the runs the turn's messages to other bots started, as the record says.
     ...(turn.handoffs?.length
       ? { handoffs: turn.handoffs.map(({ taskId, botId, stop }) => ({ taskId, botId, stop })) }

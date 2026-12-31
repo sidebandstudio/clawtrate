@@ -12,6 +12,13 @@ import { daysAgo, listDay, rowTime } from "../format.ts";
 
 export const ABOUT_YOU = "About you";
 export const ABOUT_YOU_LINE = "Shared with every bot that uses your profile.";
+export const ABOUT_YOU_ROW_LINE = "What your bots remember across chats.";
+export const factsWord = (count: number) =>
+  count === 0 ? "None yet" : count === 1 ? "1 fact" : `${count} facts`;
+export const ABOUT_YOU_FOOT = "A detail meant for just one bot belongs in its own memory.";
+export const ABOUT_YOU_CHANGED = "This changed while you were editing. Your text is kept here.";
+export const ADD_FACT = "Add fact";
+export const NOTHING_SAVED = "Nothing saved yet.";
 export const remembersGroup = (bot: string) => `${bot} remembers`;
 export const botGroupLine = (bot: string) => `Only ${bot} sees these.`;
 export const THIS_CONVERSATION = "This conversation";
@@ -38,9 +45,10 @@ export const usesProfileLine = (bot: string, on = true) =>
 
 /** Over the page of a memory longer than a turn is given, beside Preview context. */
 export const tooLongLine = (bot: string) =>
-  `This is too long for ${bot} to read at once. It reads the first part and misses the rest.`;
-/** After the last memory the bot is given whole. */
+  `This is too long for ${bot} to read at once. The lines below show what it reads.`;
+/** Between a memory the bot is given and one it isn't, and the other way round. */
 export const readsToHere = (bot: string) => `${bot} reads up to here.`;
+export const readsFromHere = (bot: string) => `${bot} reads from here.`;
 
 export type MemoryGroups = {
   /** Null while the bot doesn't use the person's profile. */
@@ -66,16 +74,23 @@ export function memoryGroups(items: readonly MemoryEntry[], usesProfile: boolean
 }
 
 /**
- * The items the bot's reading stops before: the first one left out of About you, and of its own
- * memory, or of each conversation's notes when it gets all of its own.
+ * The items the bot's reading stops before, and those it starts at again, in each group: with too
+ * much memory it mostly misses the oldest, at the top.
  */
-export function readingStops({ personal, bot, tasks }: MemoryGroups): ReadonlySet<MemoryEntry> {
-  const stop = (items: readonly MemoryEntry[]) => items.filter((item) => item.leftOut).slice(0, 1);
-  const own = stop(bot);
-  return new Set([
-    ...stop(personal ?? []),
-    ...(own.length > 0 ? own : tasks.flatMap(({ items }) => stop(items))),
-  ]);
+export function readingTurns({
+  personal,
+  bot,
+  tasks,
+}: MemoryGroups): ReadonlyMap<MemoryEntry, "stops" | "starts"> {
+  const turns = new Map<MemoryEntry, "stops" | "starts">();
+  for (const items of [personal ?? [], bot, ...tasks.map((task) => task.items)]) {
+    const none = items.every((item) => item.leftOut);
+    items.forEach((item, at) => {
+      const before = at === 0 ? !none && !!item.leftOut : !!items[at - 1]!.leftOut;
+      if (!!item.leftOut !== before) turns.set(item, item.leftOut ? "stops" : "starts");
+    });
+  }
+  return turns;
 }
 
 const fromApp = (product: ImportProduct) => `From ${PRODUCT_NAMES[product]}`;

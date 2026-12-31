@@ -1465,6 +1465,7 @@ export function liveScene(
             message:
               "⚠️ Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`.",
             kind: null,
+            subscription: "work",
           },
         }),
         steps: [],
@@ -2124,6 +2125,15 @@ export function liveCommand(
       return Promise.resolve();
     case "createTask":
       return Promise.resolve({ key: `agent:${command.botId}:new-task` });
+    case "answerCopied": {
+      const { engineCopied, ...rest } = get();
+      const { state: _state, ...known } = engineCopied ?? {};
+      set({
+        ...rest,
+        engineCopied: command.here ? known : { ...known, state: "not-here" },
+      });
+      return Promise.resolve();
+    }
     case "setTurnLimit":
       set({ ...get(), turnLimitMinutes: command.minutes });
       return Promise.resolve();

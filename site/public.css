@@ -909,7 +909,7 @@ summary::-webkit-details-marker {
     grid-template-columns: 37% 58%;
   }
 }
-@media (max-width: 810px) {
+@media (max-width: 980px) {
   .navtoggle {
     display: inline-flex;
   }
@@ -1955,6 +1955,125 @@ summary::-webkit-details-marker {
   width: min(920px, 100%);
   margin: 34px auto 0;
 }
+.marketplace main {
+  padding-block: clamp(24px, 4vw, 64px) var(--section);
+}
+.market-intro,
+.bot-list,
+.bot-detail {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 6%;
+}
+.market-intro {
+  align-items: center;
+  margin-bottom: clamp(32px, 5vw, 80px);
+}
+.market-intro img {
+  border-radius: var(--corner);
+}
+.marketplace h1 {
+  font-size: clamp(44px, 5vw, 76px);
+}
+.bot-list {
+  padding: 0;
+  list-style: none;
+}
+.bot-list a {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding-block: 28px;
+  border-top: 1px solid var(--raised);
+}
+.bot-list a:hover h2 {
+  color: var(--link);
+  text-decoration: underline;
+}
+.bot-list h2,
+.bot-detail h2 {
+  font-size: clamp(23px, 2vw, 30px);
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+.bot-list p,
+.bot-import p,
+.bot-job p {
+  color: var(--soft);
+  margin-top: 8px;
+}
+.bot-list img {
+  flex: none;
+}
+.marketplace main > .textlink {
+  margin: 0 0 22px;
+}
+.bot-detail {
+  row-gap: 44px;
+}
+.bot-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 22px;
+  margin-top: 20px;
+}
+.bot-links .textlink {
+  margin: 0;
+}
+.bot-preview {
+  grid-column: 2;
+  grid-row: 1 / 3;
+}
+.bot-detail .job-prompt {
+  margin-top: 18px;
+  max-width: none;
+}
+.bot-detail .example {
+  font-size: 19px;
+  letter-spacing: -0.02em;
+}
+.bot-detail .starter p + p,
+.bot-import p {
+  margin-top: 16px;
+}
+.bot-import {
+  grid-column: 1;
+  grid-row: 2;
+}
+.bot-import strong {
+  display: block;
+  color: var(--fg);
+}
+.bot-import b {
+  color: var(--fg);
+  white-space: nowrap;
+}
+.bot-job {
+  margin-top: 44px;
+}
+@media (max-width: 800px) {
+  .market-intro,
+  .bot-detail,
+  .bot-list {
+    display: block;
+  }
+  .market-intro img {
+    margin-top: 28px;
+  }
+  .bot-list a {
+    align-items: flex-start;
+    gap: 14px;
+    padding-block: 22px;
+  }
+  .bot-list img {
+    width: 44px;
+  }
+  .bot-detail section {
+    margin-top: 40px;
+  }
+}
+
 .connections,
 .native,
 .iphone-section,
@@ -3130,7 +3249,7 @@ summary::-webkit-details-marker {
     height: 45px;
   }
 }
-@media (max-width: 810px) {
+@media (max-width: 980px) {
   .mobile-get {
     display: block;
   }

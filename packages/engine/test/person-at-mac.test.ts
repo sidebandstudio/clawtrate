@@ -3,15 +3,21 @@
 import { once } from "node:events";
 import { duplexPair } from "node:stream";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { macTime, type ComputerAction, type ComputerActivity } from "../src/computer.ts";
+import {
+  macTime,
+  type ComputerAction,
+  type ComputerActivity,
+  type ComputerHost,
+} from "../src/computer.ts";
 import { acceptComputer } from "../src/mac/accept.ts";
 import { linkedComputer } from "../src/mac/linked.ts";
-import { inputUse } from "../src/mac/person.ts";
+import { inputUse, personWatch } from "../src/mac/person.ts";
 import type { macPipe } from "../src/mac/preview.ts";
 import { request, response } from "./mac-link-v1.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
 const signal = new AbortController().signal;
+type Sending = Parameters<ReturnType<typeof personWatch>["sending"]>[0];
 const shot = { action: "screenshot" } as const;
 const quiet = { action: "quiet" } as const;
 const key: ComputerAction = { action: "key", key: "enter", modifiers: [] };
@@ -49,7 +55,7 @@ describe("#4626: a bot using the Mac waits for the person", () => {
     ["press of another button", "other"],
     ["scroll", "scroll"],
     ["pointer move", undefined],
-  ] as const)("#4626: the person's %s holds the bot until 3 quiet seconds", async (_, kind) => {
+  ] as const)("#4626: the person's %s holds the bot until 15 quiet seconds", async (_, kind) => {
     const { does, use, landed } = await looked();
     use(kind);
     now += 500;
@@ -62,7 +68,7 @@ describe("#4626: a bot using the Mac waits for the person", () => {
       { action: "scroll", ...at, direction: "down", amount: 3 },
     ] as const)
       expect(await does(action)).toEqual(person);
-    now += 2000;
+    now += 14_000;
     expect(await does(quiet)).toEqual(person);
     now += 499;
     expect(await does(quiet)).toEqual(person);
@@ -104,8 +110,11 @@ describe("#4626: a bot using the Mac waits for the person", () => {
     expect(landed).toHaveLength(2);
     now += 1000;
     expect(await does(type(line.slice(32)))).toEqual(person);
+    // Quiet again, but what they typed isn't in the bot's picture (#7296).
+    now += 15_000;
+    expect(await does(type(line.slice(32)))).toEqual({ status: "stale" });
+    expect(await does(shot)).toMatchObject({ status: "picture" });
     // In the last piece all of the text went in. Only what comes next waits.
-    now += 3000;
     mac.typing = () => use("key");
     expect(await does(type("the rest"))).toEqual(sent);
     expect(await does(key)).toEqual(person);
@@ -135,6 +144,8 @@ describe("#4626: a bot using the Mac waits for the person", () => {
       done: () => void,
       ms: number,
     ) => {
+      // The host's look at the keyboard while a piece is typed (#7296): each piece is in before it.
+      if (ms === 20) return 0;
       waits.push(ms);
       meanwhile();
       now += ms;
@@ -238,6 +249,185 @@ describe("#4626: a bot using the Mac waits for the person", () => {
     }
   });
 
+  /**
+   * A busy Mac: the last `short` keys of each piece are counted `late` ms after the driver answered.
+   * `meanwhile` runs in each wait of the host's.
+   */
+  async function busyMac(late: number, short = 1, meanwhile: () => void = () => {}) {
+    const at = await looked();
+    let owed = 0;
+    let due = 0;
+    const count = () => {
+      if (now < due) return;
+      if (owed > 0) at.use("key", owed);
+      owed = 0;
+    };
+    at.mac.typing = () => {
+      now += 250;
+      at.use("key", -short);
+      owed += short;
+      due = now + late;
+    };
+    at.mac.checking = () => {
+      now += 10;
+      count();
+    };
+    const waits = waiting(() => {
+      meanwhile();
+      count();
+    });
+    return { ...at, waits };
+  }
+
+  it.each([
+    [20, 1],
+    [199, 2],
+    [201, 1],
+    // Every key of the last piece, which has 12.
+    [300, 12],
+    [900, 2],
+    [1900, 1],
+  ])(
+    "#4856: the bot's own keys, counted %i ms after the driver answered, never stop its text or what comes next",
+    async (late, short) => {
+      for (const later of [30, 5000]) {
+        const { does, landed } = await busyMac(late, short);
+        expect(await does(type(LINE))).toEqual(sent);
+        expect(landed.map(([, text]) => text).join("")).toBe(LINE);
+        now += later;
+        expect(await does(key)).toEqual(sent);
+        expect(await does(click)).toEqual(sent);
+        vi.mocked(globalThis.setTimeout).mockRestore();
+      }
+    },
+  );
+
+  it("#4856: keys of the bot's own that come in one by one never stop its text either", async () => {
+    const { mac, does, use, landed } = await looked();
+    let left = 0;
+    const waits = waiting(() => {
+      if (left === 0 || waits.length % 6 !== 0) return;
+      left--;
+      use("key");
+    });
+    mac.typing = () => use("key", -(left = 5));
+    expect(await does(type(LINE))).toEqual(sent);
+    expect(landed).toHaveLength(4);
+    expect(await does(key)).toEqual(sent);
+  });
+
+  it.each<[Sending, "key" | "left" | "right", number]>([
+    [{ action: "key", key: "s", modifiers: ["cmd"] }, "key", 1],
+    [{ action: "click", ...at }, "left", 1],
+    [{ action: "double_click", ...at }, "left", 2],
+    [{ action: "right_click", ...at }, "right", 1],
+    [{ action: "drag", ...at, to: at }, "left", 1],
+  ])(
+    "#4856: %o counted late is the bot's own, and one more is the person's",
+    async (action, kind, times) => {
+      for (const more of [0, 1]) {
+        const counts = { key: 0, left: 0, right: 0, other: 0, scroll: 0, move: 0 };
+        let usedAt = now - 60_000;
+        const watch = personWatch(async () => ({ ...counts, idle: now - usedAt }));
+        expect(await watch.busy(signal)).toBe(false);
+        watch.sending(action);
+        const waits = waiting(() => {
+          if (waits.length !== 12) return;
+          counts[kind] += times + more;
+          usedAt = now;
+        });
+        expect(await watch.sent(signal)).toBe(more ? "used" : undefined);
+        now += 1000;
+        expect(await watch.busy(signal)).toBe(more === 1);
+        vi.mocked(globalThis.setTimeout).mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    ["key", "key", 1],
+    ["click", "left", 1],
+    ["press of another button", "other", 1],
+    ["scroll", "scroll", 1],
+    ["pointer move", "move", 1],
+    ["swipe", "move", 0],
+  ] as const)(
+    "#4856: the person's %s while the bot's own key isn't counted yet stops the text at that piece",
+    async (_, kind, times) => {
+      const { does, use, landed, waits } = await busyMac(400, 1, () => {
+        if (waits.length === 6) use(kind, times);
+      });
+      expect(await does(type(LINE))).toEqual({ ...person, typed: { count: 16 } });
+      expect(landed).toHaveLength(1);
+      // At the next look. A key is told from the bot's once that one is counted too.
+      expect(waits).toHaveLength(kind === "key" ? 9 : 6);
+      expect(await does(key)).toEqual(person);
+    },
+  );
+
+  it("#4856: keys that are never counted hold each piece for two seconds, and a person who types is seen", async () => {
+    const { does, landed, waits } = await busyMac(Infinity);
+    expect(await does(type(LINE))).toEqual(sent);
+    expect(waits).toEqual(Array.from({ length: landed.length * 40 }, () => 50));
+    vi.mocked(globalThis.setTimeout).mockRestore();
+    const typing = await busyMac(Infinity, 1, () => {
+      if ([20, 22].includes(typing.waits.length)) typing.use("key");
+    });
+    expect(await typing.does(type(LINE))).toEqual({ ...person, typed: { count: 16 } });
+    expect(typing.landed).toHaveLength(1);
+  });
+
+  it("#4856: on a Mac that counts at once nothing waits, with one look after each input", async () => {
+    const { does } = await looked();
+    const waits = waiting();
+    for (const action of [type(LINE), key, click]) expect(await does(action)).toEqual(sent);
+    const counts = { key: 0, left: 0, right: 0, other: 0, scroll: 0, move: 0, idle: 0 };
+    const read = vi.fn(async () => ({ ...counts }));
+    const watch = personWatch(read);
+    await watch.busy(signal);
+    for (const [action, kind, times] of [
+      [{ action: "type", text: "The garden opens" }, "key", 16],
+      [{ action: "key", key: "enter", modifiers: [] }, "key", 1],
+      [{ action: "click", ...at }, "left", 1],
+    ] as [Sending, "key" | "left", number][]) {
+      watch.sending(action);
+      counts[kind] += times;
+      read.mockClear();
+      expect(await watch.sent(signal)).toBeUndefined();
+      expect(read).toHaveBeenCalledOnce();
+    }
+    expect(waits).toEqual([]);
+  });
+
+  it.each(["Stop", "Take control"])(
+    "#4856: %s ends the wait for the bot's own keys at once, with no further letter",
+    async (how) => {
+      const { host, landed } = await busyMac(900);
+      const run = new AbortController();
+      const waits = Promise.withResolvers<void>();
+      // This wait never ends by itself.
+      vi.mocked(globalThis.setTimeout).mockImplementation(((_: () => void, ms: number) => {
+        if (ms === 50) waits.resolve();
+        return 0;
+      }) as unknown as typeof setTimeout);
+      const text = host.perform(type(LINE), run.signal);
+      await waits.promise;
+      if (how === "Stop") run.abort();
+      else host.close();
+      expect(await text).toMatchObject({ status: "failed" });
+      expect(landed).toHaveLength(1);
+    },
+  );
+
+  it("#4856: a screen sharing session that opens ends that wait too", async () => {
+    const { mac, does, landed, waits } = await busyMac(900, 1, () => {
+      if (waits.length === 2) mac.sessions = 1;
+    });
+    mac.sessions = 0;
+    expect(await does(type(LINE))).toEqual({ ...person, typed: { count: 0, unsure: true } });
+    expect([landed.length, waits.length]).toEqual([1, 2]);
+  });
+
   // As the driver types: each letter's key goes up, and 8 ms later the next goes down or it answers.
   const LONG = "The garden opens at nine, and the gate stays open until six.";
   describe.each([10, 60, 150])("#4626: %i ms between two pieces of a text", (gap) => {
@@ -268,12 +458,11 @@ describe("#4626: a bot using the Mac waits for the person", () => {
         typed(count);
         use("key", -(late = 2));
       };
-      mac.checking = () => {
-        now += gap / 2;
+      // The bot waits for them before it goes on (#4856).
+      waiting(() => {
         if (late > 0) use("key", late);
         late = 0;
-        now += gap / 2;
-      };
+      });
       expect(await does(type(LONG))).toEqual(sent);
     });
 
@@ -305,27 +494,51 @@ describe("#4626: a bot using the Mac waits for the person", () => {
       });
       expect(await at.does(type(LONG))).toEqual({ ...person, typed: { count: 32 } });
       expect(at.landed).toHaveLength(2);
-      now += 3000;
+      now += 15_000;
       expect(await at.does(quiet)).toEqual({ status: "stale" });
     });
   });
 
-  it("#4626: what the person did before the bot's latest picture only makes it wait", async () => {
+  it.each([
+    ["just over 15 seconds", 15_001],
+    ["ten minutes", 600_000],
+  ])(
+    "#7341: a bot that hasn't looked since the person used the Mac has to look first, also after %s",
+    async (_, later) => {
+      const { does, use, landed } = await looked();
+      use("key");
+      now += later;
+      for (const action of [key, click, type("hello"), { action: "move", ...at }] as const)
+        expect(await does(action)).toEqual({ status: "stale" });
+      expect(landed).toEqual([]);
+      // Nothing to wait for: it is told at once to look.
+      expect(await does(quiet)).toEqual({ status: "stale" });
+      expect(await does(shot)).toMatchObject({ status: "picture" });
+      for (const action of [key, click, type("hello")]) {
+        expect(await does(action)).toEqual(sent);
+        now += 5000;
+      }
+    },
+  );
+
+  it("#7341: a picture taken before the 15 seconds are over doesn't count", async () => {
     const { does, use } = await looked();
     use("left");
     now += 400;
     await does(shot);
     now += 400;
     expect(await does(click)).toEqual(person);
-    now += 2200;
-    expect(await does(quiet)).toEqual({ status: "ready" });
+    now += 14_200;
+    expect(await does(quiet)).toEqual({ status: "stale" });
+    expect(await does(click)).toEqual({ status: "stale" });
+    await does(shot);
     expect(await does(click)).toEqual(sent);
-    // Anything after that picture may have changed the screen.
+    // The same again after the next thing the person does.
     now += 400;
     use();
     now += 100;
     expect(await does(click)).toEqual(person);
-    now += 3000;
+    now += 15_000;
     expect(await does(quiet)).toEqual({ status: "stale" });
   });
 
@@ -478,7 +691,7 @@ describe("#4830: macOS drops all input as a screen sharing session opens or clos
     expect(landed).toHaveLength(2);
   });
 
-  it("#4830: a person who uses the keyboard during that wait holds the bot for their 3 seconds as ever", async () => {
+  it("#4830: a person who uses the keyboard during that wait holds the bot for their 15 seconds as ever", async () => {
     const { mac, use, does } = await sharing(0);
     mac.sessions = 1;
     expect(await does(key)).toEqual(person);
@@ -486,7 +699,7 @@ describe("#4830: macOS drops all input as a screen sharing session opens or clos
     use("key");
     now += 1000;
     expect(await does(quiet)).toEqual(person);
-    now += 1999;
+    now += 13_999;
     expect(await does(quiet)).toEqual(person);
     now += 1;
     expect(await does(quiet)).toEqual({ status: "stale" });
@@ -510,6 +723,9 @@ describe("#4830: macOS drops all input as a screen sharing session opens or clos
     mac.sessions = 1;
     expect(await does(key)).toEqual(person);
     lose(mac);
+    // What was known before that isn't forgotten: the bot looks once (#7296).
+    for (const action of every) expect(await does(action)).toEqual({ status: "stale" });
+    expect(await does(shot)).toMatchObject({ status: "picture" });
     for (const action of every) expect(await does(action)).toEqual(sent);
     // Known again, with nothing to compare it with: no change was seen.
     Object.assign(mac, { sessions: 0, silent: undefined });
@@ -574,8 +790,8 @@ async function app() {
   onTestFinished(
     acceptComputer(
       near,
-      (_, waits) => {
-        const stand = standInMac("cG5n", undefined, waits);
+      () => {
+        const stand = standInMac("cG5n");
         stand.mac.focus = "TextEdit";
         use = stand.use;
         return stand.host;
@@ -597,13 +813,57 @@ describe("#4626: an app and an added Mac's engine of different ages", () => {
     say({ op: "show", actor: { kind: "bot", name: "Ada" } });
     say({ op: "bot", id: 1, action: shot });
     expect(await next()).toMatchObject({ id: 1, result: { status: "picture" } });
-    for (const [index, action] of [key, click, type("a text of two pieces"), key].entries()) {
+    let id = 1;
+    const says = async (action: ComputerAction) => {
+      say({ op: "bot", id: ++id, action });
+      return next();
+    };
+    const again = () => ({ id, result: { status: "stale" } });
+    for (const action of [key, click, type("a text of two pieces"), key]) {
       use("key");
-      say({ op: "bot", id: index + 2, action });
-      expect(await next()).toEqual({ id: index + 2, result: sent });
+      // It is told to look again, however long the person goes on (#7296).
+      expect(await says(action)).toEqual(again());
+      now += 1;
+      expect(await says(shot)).toMatchObject({ result: { status: "picture" } });
+      expect(await says(action)).toEqual(again());
+      now += 15_000;
+      expect(await says(action)).toEqual(again());
+      expect(await says(shot)).toMatchObject({ result: { status: "picture" } });
+      expect(await says(action)).toEqual({ id, result: sent });
+      now += 20_000;
     }
     expect(ended).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [7, "person", "stale"],
+    [7, "old", "failed"],
+    [1_000_007, "person", "person"],
+    [1_000_007, "old", "failed"],
+    [2_000_007, "person", "person"],
+    [2_000_007, "old", "old"],
+  ] as const)(
+    "#7296: an engine that numbers its question %i and is answered %s hears %s, and how much of a text is in",
+    async (id, status, heard) => {
+      const [far, near] = duplexPair();
+      const ended = vi.fn();
+      const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status, typed: { count: 3 } }));
+      onTestFinished(acceptComputer(near, () => ({ perform, close() {} }), vi.fn(), ended));
+      const read = lines(far);
+      await read.next();
+      for (const message of [
+        { op: "show", actor: { kind: "bot", name: "Ada" } },
+        { op: "bot", id, action: key },
+      ])
+        far.write(JSON.stringify(request.parse(message)) + "\n");
+      const { value } = await read.next();
+      expect(value).toMatchObject({ id, result: { status: heard } });
+      // The strict rule of the engine that asked.
+      if (id < 1_000_000) response.parse(value);
+      if (heard === "stale") expect(value).toMatchObject({ result: { typed: { count: 3 } } });
+      expect(ended).not.toHaveBeenCalled();
+    },
+  );
 
   it("#4626: with an older app a newer engine sends only what that app knows", async () => {
     const [near, far] = duplexPair();
@@ -669,7 +929,7 @@ describe("#4626: an app and an added Mac's engine of different ages", () => {
     expect(await engine.perform(quiet, signal)).toEqual(person);
     expect(menu.mock.lastCall?.[0]).toMatchObject({ kind: "bot", name: "Ada", waiting: true });
     engine.activity!(actor);
-    now += 3000;
+    now += 15_000;
     expect(await engine.perform(quiet, signal)).toEqual({ status: "stale" });
     expect(menu.mock.lastCall?.[0]).not.toHaveProperty("waiting");
     expect(ended).not.toHaveBeenCalled();

@@ -47,11 +47,13 @@ export function MacDesktop({
   frameId,
   until,
   send,
+  missedKey,
 }: {
   jpeg: string;
   frameId: string | undefined;
   until: number;
   send: (id: string, input: MacInput) => void;
+  missedKey: () => void;
 }) {
   const desktop = useRef<HTMLImageElement>(null);
   const press = useRef<Press | undefined>(undefined);
@@ -75,6 +77,7 @@ export function MacDesktop({
       !document.hidden
     )
       send(start?.frameId ?? frameId, input);
+    else if (input.action === "type" || input.action === "key") missedKey();
   };
   return (
     <img
